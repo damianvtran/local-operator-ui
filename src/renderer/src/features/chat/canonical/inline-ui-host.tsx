@@ -9,6 +9,19 @@ import type { InlineUi } from "./inline-ui-parts";
 
 type Table = Extract<InlineUi, { type: "table" | "spreadsheet" }>;
 
+// Cache Intl.NumberFormat per locale; constructing one per grid render is costly.
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+function getGridNumberFormat(locale: string): Intl.NumberFormat {
+	let formatter = numberFormatCache.get(locale);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(locale, {
+			maximumSignificantDigits: 21,
+		});
+		numberFormatCache.set(locale, formatter);
+	}
+	return formatter;
+}
+
 function InlineDataGrid({
 	titleId,
 	columns,
@@ -21,9 +34,7 @@ function InlineDataGrid({
 	sheet?: boolean;
 }) {
 	const locale = useI18nLocale();
-	const number = new Intl.NumberFormat(locale, {
-		maximumSignificantDigits: 21,
-	});
+	const number = getGridNumberFormat(locale);
 	const hasRowHeader = Boolean(sheet);
 	return (
 		// As with MarkdownTable, Chromium adds a keyboard stop only when

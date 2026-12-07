@@ -131,6 +131,117 @@ export type LinkSubjectState = {
 	dismiss: () => void;
 };
 
+type LinkSubjectRegistration = {
+	turn: HTMLElement;
+	read: () => void;
+	onOutsidePointerDown: () => void;
+};
+
+type LinkSubjectDocRegistry = {
+	entries: Map<HTMLElement, LinkSubjectRegistration>;
+	active: Set<LinkSubjectRegistration>;
+	onSelectionChange: () => void;
+	onPointerDown: (event: Event) => void;
+};
+
+/**
+ * One shared `selectionchange` and one capture `pointerdown` listener per
+ * `Document` across all mounted transcript rows (ref-counted 0 -> 1 / 1 -> 0).
+ * Keeps global listener work O(depth + active) instead of O(mountedRows).
+ */
+const linkSubjectRegistries = new WeakMap<Document, LinkSubjectDocRegistry>();
+
+function addEntryForNode(
+	node: Node | null | undefined,
+	entries: Map<HTMLElement, LinkSubjectRegistration>,
+	targets: Set<LinkSubjectRegistration>,
+): void {
+	if (!node) return;
+	let el: HTMLElement | null =
+		node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+	while (el !== null) {
+		const entry = entries.get(el);
+		if (entry) targets.add(entry);
+		el = el.parentElement;
+	}
+}
+
+function getOrCreateLinkRegistry(doc: Document): LinkSubjectDocRegistry {
+	const existing = linkSubjectRegistries.get(doc);
+	if (existing) return existing;
+	const entries = new Map<HTMLElement, LinkSubjectRegistration>();
+	const active = new Set<LinkSubjectRegistration>();
+	const onSelectionChange = () => {
+		const targets = new Set<LinkSubjectRegistration>(active);
+		let selection: Selection | null = null;
+		try {
+			selection =
+				doc.defaultView?.getSelection?.() ??
+				(typeof window !== "undefined" ? window.getSelection() : null);
+		} catch {
+			selection = null;
+		}
+		if (selection) {
+			addEntryForNode(selection.anchorNode, entries, targets);
+			if (selection.focusNode !== selection.anchorNode) {
+				addEntryForNode(selection.focusNode, entries, targets);
+			}
+			if (selection.rangeCount > 0) {
+				const range = selection.getRangeAt(0);
+				if (range?.startContainer) {
+					addEntryForNode(range.startContainer, entries, targets);
+					if (range.startContainer.nodeType === 1) {
+						addEntryForNode(
+							range.startContainer.childNodes[range.startOffset],
+							entries,
+							targets,
+						);
+					}
+				}
+				if (
+					range?.endContainer &&
+					range.endContainer !== range.startContainer
+				) {
+					addEntryForNode(range.endContainer, entries, targets);
+				}
+			}
+		}
+		for (const entry of targets) {
+			entry.read();
+		}
+	};
+	const onPointerDown = (event: Event) => {
+		if (active.size === 0) return;
+		const target = event.target as Node | null;
+		// Snapshot active entries since `onOutsidePointerDown` removes from `active`.
+		const snapshot = Array.from(active);
+		for (const entry of snapshot) {
+			if (target && entry.turn.contains(target)) continue;
+			entry.onOutsidePointerDown();
+		}
+	};
+	doc.addEventListener("selectionchange", onSelectionChange);
+	doc.addEventListener("pointerdown", onPointerDown, true);
+	const registry: LinkSubjectDocRegistry = {
+		entries,
+		active,
+		onSelectionChange,
+		onPointerDown,
+	};
+	linkSubjectRegistries.set(doc, registry);
+	return registry;
+}
+
+function releaseLinkRegistry(
+	doc: Document,
+	registry: LinkSubjectDocRegistry,
+): void {
+	if (registry.entries.size > 0) return;
+	doc.removeEventListener("selectionchange", registry.onSelectionChange);
+	doc.removeEventListener("pointerdown", registry.onPointerDown, true);
+	linkSubjectRegistries.delete(doc);
+}
+
 export function useLinkSubject(turnRef: {
 	readonly current: HTMLElement | null;
 }): LinkSubjectState {
@@ -164,20 +275,25 @@ export function useLinkSubject(turnRef: {
 	 */
 	const suppressedRef = useRef<Element | null>(null);
 
+	const syncActiveRef = useRef<(() => void) | null>(null);
 	const read = useCallback(() => {
 		const turn = turnRef.current;
 		if (!turn) {
 			pinnedRef.current = null;
+			subjectRef.current = null;
 			setSubject((previous) => (previous === null ? previous : null));
 			setQuoteAvailable((previous) => (previous === false ? previous : false));
+			syncActiveRef.current?.();
 			return;
 		}
 		const highlighted = selectionLinkIn(turn);
 		if (highlighted) {
+			subjectRef.current = highlighted;
 			setSubject((previous) =>
 				previous === highlighted ? previous : highlighted,
 			);
 			setQuoteAvailable((previous) => (previous === true ? previous : true));
+			syncActiveRef.current?.();
 			return;
 		}
 		setQuoteAvailable((previous) => (previous === false ? previous : false));
@@ -190,19 +306,25 @@ export function useLinkSubject(turnRef: {
 		 * to the turn's own Quote control instead of to a link that owns half of it.
 		 */
 		if (hasHighlight()) {
+			subjectRef.current = null;
 			setSubject((previous) => (previous === null ? previous : null));
+			syncActiveRef.current?.();
 			return;
 		}
 		const pinned =
 			pinnedRef.current && turn.contains(pinnedRef.current)
 				? pinnedRef.current
 				: null;
+		subjectRef.current = pinned;
 		setSubject((previous) => (previous === pinned ? previous : pinned));
+		syncActiveRef.current?.();
 	}, [turnRef]);
 
 	useEffect(() => {
 		const turn = turnRef.current;
 		if (!turn) return;
+		const doc = turn.ownerDocument;
+		const registry = getOrCreateLinkRegistry(doc);
 
 		/*
 		 * The pointer's dwell (see the module header): `reveal` is deferred for a
@@ -212,6 +334,26 @@ export function useLinkSubject(turnRef: {
 		 * has actually stopped on.
 		 */
 		let dwell = 0;
+		const registration: LinkSubjectRegistration = {
+			turn,
+			read,
+			onOutsidePointerDown: () => {
+				reveal(null);
+			},
+		};
+		const syncActive = () => {
+			if (
+				subjectRef.current !== null ||
+				pinnedRef.current !== null ||
+				dwell !== 0
+			) {
+				registry.active.add(registration);
+			} else {
+				registry.active.delete(registration);
+			}
+		};
+		syncActiveRef.current = syncActive;
+		registry.entries.set(turn, registration);
 		const reveal = (link: Element | null) => {
 			if (dwell) {
 				clearTimeout(dwell);
@@ -235,6 +377,7 @@ export function useLinkSubject(turnRef: {
 				pinnedRef.current = link;
 				read();
 			}, HOVER_DWELL_MS) as unknown as number;
+			syncActive();
 		};
 
 		/**
@@ -460,26 +603,11 @@ export function useLinkSubject(turnRef: {
 			});
 		};
 
-		/*
-		 * A press anywhere outside this turn is the reader moving on, and it
-		 * clears the subject even when no pointerout follows (a click on the
-		 * composer does not move the pointer out of the transcript's DOM first in
-		 * every path). Captured, so a handler that stops propagation inside a row
-		 * cannot keep a stale toolbar alive.
-		 */
-		const onPointerDown = (event: Event) => {
-			const target = event.target as Node | null;
-			if (target && turn.contains(target)) return;
-			reveal(null);
-		};
-
 		turn.addEventListener("pointerover", onPointerOver);
 		turn.addEventListener("pointerout", onPointerOut);
 		turn.addEventListener("focusin", onFocusIn);
 		turn.addEventListener("focusout", onFocusOut);
 		turn.addEventListener("keydown", onKeyDown);
-		document.addEventListener("pointerdown", onPointerDown, true);
-		document.addEventListener("selectionchange", read);
 		// A row can mount under a highlight that already exists: this pane is
 		// windowed, and a scroll can bring a highlighted, already-selected row
 		// back into the window.
@@ -491,8 +619,12 @@ export function useLinkSubject(turnRef: {
 			turn.removeEventListener("focusin", onFocusIn);
 			turn.removeEventListener("focusout", onFocusOut);
 			turn.removeEventListener("keydown", onKeyDown);
-			document.removeEventListener("pointerdown", onPointerDown, true);
-			document.removeEventListener("selectionchange", read);
+			registry.active.delete(registration);
+			if (registry.entries.get(turn) === registration) {
+				registry.entries.delete(turn);
+			}
+			if (syncActiveRef.current === syncActive) syncActiveRef.current = null;
+			releaseLinkRegistry(doc, registry);
 		};
 	}, [turnRef, read]);
 

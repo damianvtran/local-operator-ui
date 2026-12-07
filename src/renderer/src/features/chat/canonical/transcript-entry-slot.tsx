@@ -57,6 +57,7 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 	gap,
 	media,
 	live,
+	active = false,
 	arrival,
 	fromHeight,
 	fromFirstHeight,
@@ -75,6 +76,8 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 	gap: number;
 	media: boolean;
 	live: boolean;
+	/** Whether this slot holds an actively streaming/running record. */
+	active?: boolean;
 	arrival: boolean;
 	fromHeight: number | null;
 	fromFirstHeight: number | null;
@@ -404,7 +407,14 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 			data-lo-entry-key={entryKey}
 			data-lo-entry-signature={signature}
 			className="flex shrink-0 flex-col"
-			style={{ paddingTop: gap }}
+			style={
+				active
+					? { paddingTop: gap }
+					: // Isolate layout & style recalc of settled slots from streaming tail
+						// growth without `paint` containment (which would clip focus rings
+						// or floating quote/link toolbars).
+						{ paddingTop: gap, contain: "layout style" }
+			}
 		>
 			<div
 				ref={shellRef}

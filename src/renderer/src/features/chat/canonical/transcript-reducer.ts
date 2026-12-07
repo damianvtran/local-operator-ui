@@ -91,6 +91,7 @@ import {
 	type JournalPosition,
 	type SourceCoordinate,
 	journalOrderedRecords,
+	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
 } from "./journal-order";
@@ -101,7 +102,10 @@ import {
 	profileHistoryReplacements,
 	retainAppliedProfileReplacement,
 } from "./profile-history-replacement";
-import { freezeRecordDeep } from "./record-immutability";
+import {
+	RECORD_IMMUTABILITY_ENFORCED,
+	freezeRecordDeep,
+} from "./record-immutability";
 import { type SkillRow, skillOf } from "./skill-row";
 import {
 	SUPPLEMENT_CUSTOM_TYPE,
@@ -2165,11 +2169,22 @@ function withTimeOrder(
 	 */
 	ownerIds: ReadonlySet<string> = NO_OWNER_IDS,
 	orderState?: TranscriptState,
+	tailAppended = false,
 ): TranscriptRecord[] {
 	// The doctrine below is the explicit OLD-backend fallback. Negotiated
 	// source positions have their own transitive policy; no ts hybrid/guess.
-	if (orderState?.journalMode)
-		return journalOrderedRecords(orderState, records).map(freezeRecordDeep);
+	if (orderState?.journalMode) {
+		const ordered = journalOrderedRecords(orderState, records, tailAppended);
+		// Freeze in place only when dev immutability checks are enabled; avoiding
+		// `.map(freezeRecordDeep)` preserves `ordered === records` identity so tail
+		// appends take the O(1) `withStringMapEntry` index update.
+		if (RECORD_IMMUTABILITY_ENFORCED) {
+			for (let i = 0; i < ordered.length; i += 1) {
+				freezeRecordDeep(ordered[i]);
+			}
+		}
+		return ordered;
+	}
 	/*
 	 * `provisional` is the hold; `appendPendingUser` sets it on every echo and
 	 * the owner's stamped row is what clears it — `isPendingEcho` is the one
@@ -2549,6 +2564,12 @@ function upsert(
 		// `journalOrderedRecords` cannot reorder or mutate `records`, so skip
 		// O(N log N) sorting and index rebuilding.
 		if (orderUnchanged && alreadyStampedOrPlaced) {
+			if (
+				current.kind !== "assistant" ||
+				(next.kind === "assistant" && current.streaming === next.streaming)
+			) {
+				preserveJournalOrderMeta(state.records, records);
+			}
 			return { ...state, records };
 		}
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
@@ -2556,9 +2577,22 @@ function upsert(
 	}
 	const appended = [...state.records, record];
 	const records = state.journalMode
-		? withTimeOrder(appended, NO_OWNER_IDS, state)
+		? withTimeOrder(appended, NO_OWNER_IDS, state, true)
 		: appended;
-	const stayedAtTail = records === appended;
+	let stayedAtTail = records === appended;
+	if (
+		!stayedAtTail &&
+		records.length === state.records.length + 1 &&
+		records[records.length - 1].id === record.id
+	) {
+		stayedAtTail = true;
+		for (let i = 0; i < state.records.length; i += 1) {
+			if (records[i].id !== state.records[i].id) {
+				stayedAtTail = false;
+				break;
+			}
+		}
+	}
 	const index = stayedAtTail
 		? withStringMapEntry(state.index, record.id, records.length - 1)
 		: withIndex(records);

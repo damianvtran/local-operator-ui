@@ -85,13 +85,21 @@ import {
 } from "@shared/store/speech-store";
 import { Check, Copy, Quote } from "lucide-react";
 import type { FC } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { copyTarget } from "../utils/link-open";
 import { COPY_FEEDBACK_MS } from "./message-actions";
 import { QUOTE_TOOLKIT_ATTR, quoteSelectionIn } from "./quote-model";
 import { useFloatingControl } from "./use-floating-control";
 import { useHighlightText } from "./use-highlight-text";
 import { useQuotePress } from "./use-quote-press";
+
+const quoteLiveCounts = new WeakMap<Element, number>();
 
 type QuoteToolkitProps = {
 	/**
@@ -156,6 +164,27 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	 * (not display) preserves zero layout and pointer-events:none takes the
 	 * controls out of the hit test.
 	 */
+	// Publish a direct attribute on `[data-lo-transcript-content]` before paint
+	// so `styles/index.css` hides fallback/row toolbars without ancestor `:has()`
+	// subtree invalidation on every streaming token mutation.
+	useLayoutEffect(() => {
+		if (!owns) return;
+		const content = turnRef.current?.closest("[data-lo-transcript-content]");
+		if (!content) return;
+		const next = (quoteLiveCounts.get(content) ?? 0) + 1;
+		quoteLiveCounts.set(content, next);
+		if (next === 1) content.setAttribute("data-lo-quote-toolkit-live", "");
+		return () => {
+			const remaining = (quoteLiveCounts.get(content) ?? 1) - 1;
+			if (remaining <= 0) {
+				quoteLiveCounts.delete(content);
+				content.removeAttribute("data-lo-quote-toolkit-live");
+			} else {
+				quoteLiveCounts.set(content, remaining);
+			}
+		};
+	}, [owns, turnRef]);
+
 	useEffect(() => {
 		const turn = turnRef.current;
 		if (!turn || !owns) return;
@@ -233,7 +262,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	 * characters; the press re-reads the highlight (`getText`) for the same
 	 * reason Quote does - the strip can outlive the drag that raised it.
 	 */
-	const { speak } = useSpeechStore();
+	const speak = useSpeechStore((state) => state.speak);
 	/*
 	 * THE SCOPE IS NOT THE TARGET. `conversationId` keys the cache; the daemon
 	 * synthesises against the conversation's ROLE AGENT, and it reaches that

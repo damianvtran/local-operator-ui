@@ -462,9 +462,9 @@
  * this app ships. The rule is scoped to the column's content root so the
  * legacy transcript's strip - which shares this component - is unaffected.
  */
-[data-lo-transcript-content]:has([data-lo-quote-toolkit])
+[data-lo-transcript-content][data-lo-quote-toolkit-live]
 	[data-lo-selection-toolbar],
-[data-lo-transcript-content]:has([data-lo-link-toolbar])
+[data-lo-transcript-content][data-lo-link-toolbar-live]
 	[data-lo-selection-toolbar] {
 	display: none;
 }
@@ -501,20 +501,19 @@
 [data-lo-selection-active] [data-lo-gutter-actions],
 [data-lo-selection-active] [data-lo-user-actions],
 [data-lo-selection-active] [data-lo-response-actions],
-[data-lo-transcript-content]:has([data-lo-quote-toolkit])
+[data-lo-transcript-content][data-lo-quote-toolkit-live]
 	[data-lo-answer-actions],
-[data-lo-transcript-content]:has([data-lo-quote-toolkit])
+[data-lo-transcript-content][data-lo-quote-toolkit-live]
 	[data-lo-gutter-actions],
-[data-lo-transcript-content]:has([data-lo-quote-toolkit])
-	[data-lo-user-actions],
-[data-lo-transcript-content]:has([data-lo-quote-toolkit])
+[data-lo-transcript-content][data-lo-quote-toolkit-live] [data-lo-user-actions],
+[data-lo-transcript-content][data-lo-quote-toolkit-live]
 	[data-lo-response-actions],
-[data-lo-transcript-content]:has([data-lo-link-toolbar])
+[data-lo-transcript-content][data-lo-link-toolbar-live]
 	[data-lo-answer-actions],
-[data-lo-transcript-content]:has([data-lo-link-toolbar])
+[data-lo-transcript-content][data-lo-link-toolbar-live]
 	[data-lo-gutter-actions],
-[data-lo-transcript-content]:has([data-lo-link-toolbar]) [data-lo-user-actions],
-[data-lo-transcript-content]:has([data-lo-link-toolbar])
+[data-lo-transcript-content][data-lo-link-toolbar-live] [data-lo-user-actions],
+[data-lo-transcript-content][data-lo-link-toolbar-live]
 	[data-lo-response-actions] {
 	visibility: hidden;
 	pointer-events: none;

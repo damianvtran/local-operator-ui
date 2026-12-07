@@ -211,7 +211,10 @@ import {
 	toolOp,
 } from "../components/trace/tool-row-model";
 import { TurnSummary } from "../components/trace/turn-summary";
-import { WorkingLine } from "../components/trace/working-line";
+import {
+	WorkingLine,
+	type WorkingLineProps,
+} from "../components/trace/working-line";
 import { focusComposer } from "../composer-field";
 import {
 	MISSING_SESSION_NOTICE_ID,
@@ -275,6 +278,7 @@ import {
 } from "./music-generating-card";
 import {
 	MusicJobSettlementsContext,
+	isMusicGenTool,
 	jobResultStatus,
 	musicJobSettlementsOf,
 } from "./music-generating-model";
@@ -362,6 +366,7 @@ import {
 	slotCarriesTurnHead,
 	splitFirstLine,
 } from "./transcript-rows";
+import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 import {
 	TranscriptViewState,
 	TranscriptViewStateContext,
@@ -1344,6 +1349,8 @@ const UserRow = memo(function UserRow({
 	refusedAttachments = NO_REFUSALS,
 	conversationId,
 	undelivered = null,
+	remote = false,
+	placementKnown = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "user" }>;
 	isSmallView: boolean;
@@ -1353,6 +1360,9 @@ const UserRow = memo(function UserRow({
 	conversationId?: string;
 	/** §F3's per-message failure state, when this row is the one it names. */
 	undelivered?: UndeliveredTurn | null;
+	/** Hoisted from `CanonicalTranscriptPane` so rows do not scan `sessions` per store write. */
+	remote?: boolean;
+	placementKnown?: boolean;
 }) {
 	/*
 	 * The element a highlight has to BEGIN inside to count as a quote of THIS
@@ -1461,30 +1471,6 @@ const UserRow = memo(function UserRow({
 	 * The video player's seat is the card's done body.
 	 */
 	const pictures = record.images.filter(isPictureRef);
-	/*
-	 * Whether this conversation lives on another device. Read from the store
-	 * because the placement fact is not on the transcript row, and a remote
-	 * conversation's file cards make no existence claim (contract v1 §5): the
-	 * path never lived on this machine.
-	 */
-	const remote = useCanonicalSessionsStore((state) =>
-		conversationId
-			? remoteOwnedId(state.sessions, state.placementFacts, conversationId)
-			: false,
-	);
-	/*
-	 * "Not remote" is not "local" until the catalogue has stated where this
-	 * conversation lives: the placement fact or the row's own `locality` is that
-	 * statement, and until one exists the file card must make no existence claim
-	 * (contract §5; agent review round 1, n3).
-	 */
-	const placementKnown = useCanonicalSessionsStore((state) => {
-		if (!conversationId) return false;
-		if (state.placementFacts[conversationId]?.locality) return true;
-		return state.sessions.some(
-			(row) => row.session_id === conversationId && row.locality !== undefined,
-		);
-	});
 	/*
 	 * D2's eight-line clamp. The CAP is a class applied whenever the turn is
 	 * collapsed, from the first paint, so a long turn's first painted height IS
@@ -3430,11 +3416,14 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 	isSmallView,
 	scope,
 	insideGroup = false,
+	remote = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "custom" }>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
 	insideGroup?: boolean;
+	/** Hoisted from `CanonicalTranscriptPane` so bridge rows do not scan `sessions` per write. */
+	remote?: boolean;
 }) {
 	useI18nLocale();
 	const receipt = record.bridgeReceipt ?? bridgeReceiptOf({});
@@ -3449,11 +3438,6 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 	 */
 	const bodyCapable = usePassiveDesktopFeature("team_bridge_card_body");
 	const sessionId = scope && !scope.childId ? scope.sessionId : null;
-	const remote = useCanonicalSessionsStore((state) =>
-		sessionId
-			? remoteOwnedId(state.sessions, state.placementFacts, sessionId)
-			: false,
-	);
 	const bodyEnabled = bodyCapable && sessionId !== null && !remote;
 	const sender = receipt.sender.name || t("ui.teamBridge.page.title");
 	const received = t("ui.chat.bridgeReceipt.received", { sender });
@@ -4120,20 +4104,65 @@ const WakeRow = memo(function WakeRow({
 });
 // ---------------------------------------------------------------- list
 
-// Rich markdown bodies own disclosure/editor state not yet migrated to the
-// transcript registry. The opt-in virtualizer must not reset that state.
-const STATEFUL_TRANSCRIPT_MARKUP = /```|!\[|<|\$\$/;
+// Only genuinely stateful markdown constructs (mermaid diagram viewers and
+// image elements) hold unmigrated local React state. Plain fenced code blocks,
+// escaped `<` characters (`Array<T>`, JSX, `a < b`), and static KaTeX `$$...$$`
+// are stateless (there is no `rehype-raw`), so pinning them disabled
+// virtualization across coding conversations (`pinned-state-density`).
+const STATEFUL_TRANSCRIPT_MARKUP =
+	/(?:^|\n)[ \t]*(?:```+|~~~+)[ \t]*mermaid\b|!\[/i;
+/** Additive virtualization trigger for short transcripts with very large bodies. */
+const TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS = 12;
+const TRANSCRIPT_DOM_WINDOW_LARGE_CHARS = 60_000;
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const statefulMarkupCache = new WeakMap<TranscriptRecord, boolean>();
 
 function recordHasStatefulMarkup(
 	record: Extract<TranscriptRecord, { kind: "user" | "assistant" }>,
 ): boolean {
+	if (record.kind === "assistant" && record.inlineUi !== undefined) return true;
 	const cached = statefulMarkupCache.get(record);
 	if (cached !== undefined) return cached;
 	const result = STATEFUL_TRANSCRIPT_MARKUP.test(paintedTextOf(record));
 	statefulMarkupCache.set(record, result);
 	return result;
+}
+
+/**
+ * True only when a settled row carries unmigrated local interactive/media state
+ * that unmounting out of the virtual DOM window would lose. Stateless notices,
+ * compaction separators, collapsed segments, and plain settled rows stay free
+ * to virtualize.
+ */
+function recordHasStatefulLocalState(record: TranscriptRecord): boolean {
+	switch (record.kind) {
+		case "user":
+		case "assistant":
+			return recordHasStatefulMarkup(record);
+		case "ask_response":
+		case "ask_timeout":
+		case "supplement":
+			return true;
+		case "tool":
+			return (
+				record.phase !== "done" ||
+				record.images.length > 0 ||
+				isMusicGenTool(record.toolName) ||
+				isSoundGenTool(record.toolName) ||
+				record.toolName === "generate_image" ||
+				record.toolName === "generate_video" ||
+				record.toolName === "video_status"
+			);
+		case "custom":
+			return Boolean(
+				record.music ||
+					record.receipt ||
+					record.customType === "team_bridge_message" ||
+					(record.customType === "job_result" && record.level !== "error"),
+			);
+		default:
+			return false;
+	}
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
@@ -4310,6 +4339,9 @@ const TranscriptRow = memo(function TranscriptRow({
 	onInterruptTurn,
 	approvalEpoch = null,
 	insideGroup = false,
+	remote = false,
+	placementKnown = false,
+	bridgeRemote = false,
 }: {
 	row: Row;
 	animateStream?: boolean;
@@ -4401,6 +4433,9 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * treatment applies only inside an expanded group summary.
 	 */
 	insideGroup?: boolean;
+	remote?: boolean;
+	placementKnown?: boolean;
+	bridgeRemote?: boolean;
 }) {
 	rowRenderCount.current += 1;
 	/*
@@ -4483,6 +4518,8 @@ const TranscriptRow = memo(function TranscriptRow({
 					refusedAttachments={refusedAttachments}
 					conversationId={conversationId}
 					undelivered={undelivered?.recordId === record.id ? undelivered : null}
+					remote={remote}
+					placementKnown={placementKnown}
 				/>
 			);
 			break;
@@ -4546,6 +4583,7 @@ const TranscriptRow = memo(function TranscriptRow({
 						isSmallView={isSmallView}
 						scope={scope}
 						insideGroup={insideGroup}
+						remote={bridgeRemote}
 					/>
 				) : record.receipt ? (
 					<HubRow
@@ -4792,22 +4830,660 @@ type SectionGroup = { kind: "row"; row: Row };
  * subscription. A wrapper rather than a provider inside the pane's JSX so the
  * pane's own render tree, and its diff, are untouched.
  */
-export const CanonicalTranscript: FC<CanonicalTranscriptProps> = (props) => {
-	/*
-	 * Settled detached jobs by id, for the music generating card: a fact about
-	 * the LIST (the settlement is a later row), so it is derived once here and
-	 * read by context rather than threaded through every row's memo props.
-	 */
-	const records = props.transcript.records;
-	const settlements = useMemo(() => musicJobSettlementsOf(records), [records]);
-	return (
-		<MusicJobSettlementsContext.Provider value={settlements}>
-			<SpeechGateScope>
-				<CanonicalTranscriptPane {...props} />
-			</SpeechGateScope>
-		</MusicJobSettlementsContext.Provider>
+type ChatEntry =
+	| {
+			kind: "ask";
+			card: InlineAskCard;
+			fallback?: boolean;
+			requestId?: string;
+	  }
+	| {
+			kind: "group";
+			group: SectionGroup;
+			suppressClosingLine: boolean;
+			/**
+			 * Whether this group renders below a bar of its run. The row beneath
+			 * the bar's rule re-tiers at the render pass (`atItemTierGroup`); this
+			 * flag is the walk's half of that decision, set where the bar is
+			 * placed.
+			 */
+			afterBar?: boolean;
+			/**
+			 * The run whose collapse plan the supplement block's condensed state
+			 * reads, carried ONLY by a supplement group.
+			 *
+			 * An object rather than a boolean, deliberately: `segment.collapsed`
+			 * is reader-independent (an OPEN bar still renders), so the answer must
+			 * be read at RENDER time against the live `openRuns` - baking a boolean
+			 * into this memo would freeze the reader's expansion one commit behind.
+			 * And it is set only where it is consumed: every other group carries
+			 * nothing, so a bar opening re-renders one block, not the run.
+			 */
+			supplementRun?: RunCollapsePlan;
+	  }
+	| {
+			kind: "bar";
+			segment: SegmentPlan;
+			/** The whole run's ids: the bar's long-standing `data-run-ids`. */
+			runIds: readonly string[];
+			children: SectionGroup[];
+			/**
+			 * The segment's pictures, computed HERE because the bar's children
+			 * are unmounted while it is collapsed and these are what they would
+			 * have shown. The segment's own rows rather than the whole run: a bar
+			 * shows exactly what it hides, and a pinned row that stays on screen
+			 * keeps drawing its own media.
+			 */
+			images: TranscriptImage[];
+	  };
+
+type BarEntry = Extract<ChatEntry, { kind: "bar" }>;
+type GroupEntry = Extract<ChatEntry, { kind: "group" }>;
+type AskEntry = Extract<ChatEntry, { kind: "ask" }>;
+
+type RenderGroupFn = (
+	group: SectionGroup,
+	suppressClosingLine: boolean,
+	supplementCondensed?: boolean,
+	opensTurn?: boolean,
+	insideGroup?: boolean,
+) => JSX.Element | null;
+
+const GAP_PX = { first: 0, trace: 2, item: 12, turn: 32 } as const;
+
+/**
+ * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
+ * `getPayload` (only when the context menu opens) instead of twice per bar on
+ * every render, and keeps `condensedMedia` identity stable across renders so
+ * `TurnSummary` stays memoized for media-bearing collapsed bars.
+ */
+const CollapsedBarEntry = memo(function CollapsedBarEntry({
+	entry,
+	isSmallView,
+	isActivityBar,
+	activityWorking,
+	isOpen,
+	marksHead,
+	agentMark,
+	agentName,
+	mediaScope,
+	onOpenChange,
+	hasSpans,
+	spanLoading,
+	spanRetrying,
+	spanLoadingMore,
+	spanError,
+	continuationAfterId,
+	remainingRows,
+	onRetry,
+	onLoadMore,
+	openRenderToken,
+	renderGroupRef,
+}: {
+	entry: BarEntry;
+	isSmallView: boolean;
+	isActivityBar: boolean;
+	activityWorking: WorkingLineProps | null;
+	isOpen: boolean;
+	marksHead: boolean;
+	agentMark: AvatarMark | null;
+	agentName: string | null;
+	mediaScope: AttachmentScope | null;
+	onOpenChange: (next: boolean) => void;
+	hasSpans: boolean;
+	spanLoading: boolean;
+	spanRetrying: boolean;
+	spanLoadingMore: boolean;
+	spanError: boolean;
+	continuationAfterId?: string;
+	remainingRows?: number | null;
+	onRetry?: () => void;
+	onLoadMore?: () => void;
+	/** Null while closed so unrelated pane updates never re-render closed bars. */
+	openRenderToken: number | null;
+	renderGroupRef: { readonly current: RenderGroupFn };
+}) {
+	void openRenderToken;
+	const latestSegment = useRef(entry.segment);
+	latestSegment.current = entry.segment;
+	const copyCache = useRef<{
+		segment: SegmentPlan;
+		payload: TranscriptCopyPayload;
+	} | null>(null);
+	const getCopyPayload = useCallback((): TranscriptCopyPayload => {
+		const segment = latestSegment.current;
+		const cached = copyCache.current;
+		if (cached && cached.segment === segment) return cached.payload;
+		const sentence = condenseSentence(segment);
+		const payload = { text: sentence, markdown: sentence };
+		copyCache.current = { segment, payload };
+		return payload;
+	}, []);
+	const renderCondensedMedia = useCallback(
+		(expand: () => void) => (
+			<FoldMedia
+				images={entry.images}
+				scope={mediaScope}
+				onRevealMore={expand}
+				indent="flush"
+			/>
+		),
+		[entry.images, mediaScope],
 	);
-};
+	const spanExpansion = useMemo(
+		() =>
+			hasSpans && onRetry
+				? {
+						loading: spanLoading,
+						retrying: spanRetrying,
+						loadingMore: spanLoadingMore,
+						error: spanError,
+						onRetry,
+						continuationAfterId,
+						remainingRows,
+						onLoadMore,
+					}
+				: null,
+		[
+			hasSpans,
+			spanLoading,
+			spanRetrying,
+			spanLoadingMore,
+			spanError,
+			onRetry,
+			continuationAfterId,
+			remainingRows,
+			onLoadMore,
+		],
+	);
+	const { segment } = entry;
+	return (
+		<TranscriptCopyMenu getPayload={getCopyPayload}>
+			<div className={GAP[segment.gap][isSmallView ? 1 : 0]}>
+				{marksHead && agentMark ? (
+					<MessageAvatar mark={agentMark} name={agentName} />
+				) : null}
+				<TurnSummary
+					recordIds={entry.runIds}
+					segmentIds={segment.segmentIds}
+					anchorRecordId={segment.firstId}
+					durationS={segment.facts.durationS}
+					actionCount={segment.facts.actions}
+					partial={segment.facts.partial}
+					title={segment.facts.title}
+					active={isActivityBar}
+					turnActive={segment.turnActive}
+					activeStartedAtMs={
+						isActivityBar &&
+						activityWorking?.clock !== false &&
+						!segment.facts.partial
+							? ((segment.facts.actions > 0
+									? segment.facts.activeStartedAtMs
+									: null) ??
+								activityWorking?.startedAt ??
+								null)
+							: null
+					}
+					activePhaseLabel={
+						isActivityBar && activityWorking
+							? workingActivityHeading(activityWorking.activity)
+							: undefined
+					}
+					intents={segment.facts.intents}
+					latestIntent={segment.facts.latestIntent}
+					activeTool={segment.facts.activeTool}
+					inFlightComposingCount={segment.facts.inFlightComposingCount}
+					proseSummary={segment.facts.proseSummary}
+					receiptSender={segment.facts.receiptSender}
+					group={
+						segment.facts.group === null
+							? null
+							: {
+									count: segment.facts.group.count,
+									spanS: quietGroupSpanS(segment.facts.group),
+								}
+					}
+					label={segment.label}
+					completed={segment.completed}
+					episode={
+						segment.internal == null
+							? null
+							: {
+									receipts: segment.internal.receipts,
+									active: segment.active && segment.internal.live,
+									phaseLine: null,
+								}
+					}
+					open={isOpen}
+					onOpenChange={onOpenChange}
+					spanExpansion={spanExpansion}
+					condensedMedia={
+						entry.images.length > 0 ? renderCondensedMedia : undefined
+					}
+					mediaCount={segment.condensedMediaCount ?? entry.images.length}
+				>
+					<DeferredTranscriptRows
+						render={() =>
+							entry.children.map((child, index) =>
+								renderGroupRef.current(
+									index === 0 ? atTraceTierGroup(child) : child,
+									true,
+									false,
+									false,
+									true,
+								),
+							)
+						}
+					/>
+				</TurnSummary>
+			</div>
+		</TranscriptCopyMenu>
+	);
+});
+
+/**
+ * Memoized single-entry slot wrapper for `group` entries so unchanged rows skip
+ * both `TranscriptEntrySlot` and `children` ReactElement recreation on every
+ * streaming token flush.
+ */
+const SingleGroupSlot = memo(function SingleGroupSlot({
+	entryKey,
+	signature,
+	sessionKey,
+	anchorHeader,
+	recordIds,
+	representation,
+	gap,
+	media,
+	live,
+	active,
+	fromHeight,
+	fromFirstHeight,
+	layout,
+	extents,
+	onSlotElement,
+	entry,
+	enter,
+	animateStream,
+	isSmallView,
+	mediaScope,
+	attachmentsCapable,
+	refusedAttachments,
+	conversationId,
+	sessionCwd,
+	approvalEpoch,
+	labelPending,
+	labelHoldLate,
+	labelMarked,
+	foot,
+	undelivered,
+	answerRail,
+	showResponseStamp,
+	stopping,
+	settledSound,
+	supplementCondensed,
+	marksHead,
+	agentMark,
+	agentName,
+	onInterruptTurn,
+	remote,
+	placementKnown,
+	bridgeRemote,
+}: {
+	entryKey: string;
+	signature: string;
+	sessionKey: string;
+	anchorHeader: boolean;
+	recordIds: readonly string[];
+	representation: string;
+	gap: number;
+	media: boolean;
+	live: boolean;
+	active: boolean;
+	fromHeight: number | null;
+	fromFirstHeight: number | null;
+	layout: ScrollLayoutCoordinator;
+	extents: Map<string, SlotExtent>;
+	onSlotElement: (key: string, element: HTMLElement | null) => void;
+	entry: GroupEntry;
+	enter: boolean;
+	animateStream: boolean;
+	isSmallView: boolean;
+	mediaScope: AttachmentScope | null;
+	attachmentsCapable: boolean;
+	refusedAttachments: AttachmentRefusals;
+	conversationId?: string;
+	sessionCwd?: string | null;
+	approvalEpoch: string | null;
+	labelPending: boolean;
+	labelHoldLate: boolean;
+	labelMarked: boolean;
+	foot: TurnFoot | null;
+	undelivered: UndeliveredTurn | null;
+	answerRail: boolean;
+	showResponseStamp: boolean;
+	stopping: boolean;
+	settledSound: boolean;
+	supplementCondensed: boolean;
+	marksHead: boolean;
+	agentMark: AvatarMark | null;
+	agentName: string | null;
+	onInterruptTurn?: () => void;
+	remote: boolean;
+	placementKnown: boolean;
+	bridgeRemote: boolean;
+}) {
+	const group = entry.afterBar ? atItemTierGroup(entry.group) : entry.group;
+	return (
+		<TranscriptEntrySlot
+			entryKey={entryKey}
+			signature={signature}
+			sessionKey={sessionKey}
+			expanded={false}
+			anchorHeader={anchorHeader}
+			recordIds={recordIds}
+			representation={representation}
+			gap={gap}
+			media={media}
+			live={live}
+			active={active}
+			arrival={false}
+			fromHeight={fromHeight}
+			fromFirstHeight={fromFirstHeight}
+			layout={layout}
+			extents={extents}
+			onSlotElement={onSlotElement}
+		>
+			{group.row.record.kind === "collapsed_segment" ? null : (
+				<TranscriptRow
+					sessionCwd={sessionCwd}
+					approvalEpoch={approvalEpoch}
+					key={mountKeyOf(group.row.record)}
+					row={group.row}
+					enter={enter}
+					animateStream={animateStream}
+					isSmallView={isSmallView}
+					scope={mediaScope}
+					capable={attachmentsCapable}
+					refusedAttachments={refusedAttachments}
+					conversationId={conversationId}
+					labelPending={labelPending}
+					labelHoldLate={labelHoldLate}
+					labelMarked={labelMarked}
+					foot={foot}
+					closingLineSuppressed={entry.suppressClosingLine}
+					undelivered={undelivered}
+					answerRail={answerRail}
+					showResponseStamp={showResponseStamp}
+					stopping={stopping}
+					settledSound={settledSound}
+					supplementCondensed={supplementCondensed}
+					opensTurn={marksHead}
+					agentMark={agentMark}
+					agentName={agentName}
+					onInterruptTurn={onInterruptTurn}
+					insideGroup={false}
+					remote={remote}
+					placementKnown={placementKnown}
+					bridgeRemote={bridgeRemote}
+				/>
+			)}
+		</TranscriptEntrySlot>
+	);
+});
+
+const SingleBarSlot = memo(function SingleBarSlot({
+	entryKey,
+	signature,
+	sessionKey,
+	expanded,
+	anchorHeader,
+	recordIds,
+	representation,
+	gap,
+	media,
+	live,
+	active,
+	arrival,
+	fromHeight,
+	fromFirstHeight,
+	layout,
+	extents,
+	onSlotElement,
+	entry,
+	isSmallView,
+	isActivityBar,
+	activityWorking,
+	marksHead,
+	agentMark,
+	agentName,
+	mediaScope,
+	onOpenChange,
+	hasSpans,
+	spanLoading,
+	spanRetrying,
+	spanLoadingMore,
+	spanError,
+	continuationAfterId,
+	remainingRows,
+	onRetry,
+	onLoadMore,
+	openRenderToken,
+	renderGroupRef,
+}: {
+	entryKey: string;
+	signature: string;
+	sessionKey: string;
+	expanded: boolean;
+	anchorHeader: boolean;
+	recordIds: readonly string[];
+	representation: string;
+	gap: number;
+	media: boolean;
+	live: boolean;
+	active: boolean;
+	arrival: boolean;
+	fromHeight: number | null;
+	fromFirstHeight: number | null;
+	layout: ScrollLayoutCoordinator;
+	extents: Map<string, SlotExtent>;
+	onSlotElement: (key: string, element: HTMLElement | null) => void;
+	entry: BarEntry;
+	isSmallView: boolean;
+	isActivityBar: boolean;
+	activityWorking: WorkingLineProps | null;
+	marksHead: boolean;
+	agentMark: AvatarMark | null;
+	agentName: string | null;
+	mediaScope: AttachmentScope | null;
+	onOpenChange: (next: boolean) => void;
+	hasSpans: boolean;
+	spanLoading: boolean;
+	spanRetrying: boolean;
+	spanLoadingMore: boolean;
+	spanError: boolean;
+	continuationAfterId?: string;
+	remainingRows?: number | null;
+	onRetry?: () => void;
+	onLoadMore?: () => void;
+	openRenderToken: number | null;
+	renderGroupRef: { readonly current: RenderGroupFn };
+}) {
+	return (
+		<TranscriptEntrySlot
+			entryKey={entryKey}
+			signature={signature}
+			sessionKey={sessionKey}
+			expanded={expanded}
+			anchorHeader={anchorHeader}
+			recordIds={recordIds}
+			representation={representation}
+			gap={gap}
+			media={media}
+			live={live}
+			active={active}
+			arrival={arrival}
+			fromHeight={fromHeight}
+			fromFirstHeight={fromFirstHeight}
+			layout={layout}
+			extents={extents}
+			onSlotElement={onSlotElement}
+		>
+			<CollapsedBarEntry
+				entry={entry}
+				isSmallView={isSmallView}
+				isActivityBar={isActivityBar}
+				activityWorking={activityWorking}
+				isOpen={expanded}
+				marksHead={marksHead}
+				agentMark={agentMark}
+				agentName={agentName}
+				mediaScope={mediaScope}
+				onOpenChange={onOpenChange}
+				hasSpans={hasSpans}
+				spanLoading={spanLoading}
+				spanRetrying={spanRetrying}
+				spanLoadingMore={spanLoadingMore}
+				spanError={spanError}
+				continuationAfterId={continuationAfterId}
+				remainingRows={remainingRows}
+				onRetry={onRetry}
+				onLoadMore={onLoadMore}
+				openRenderToken={openRenderToken}
+				renderGroupRef={renderGroupRef}
+			/>
+		</TranscriptEntrySlot>
+	);
+});
+
+const SingleAskSlot = memo(function SingleAskSlot({
+	entryKey,
+	signature,
+	sessionKey,
+	recordIds,
+	representation,
+	gap,
+	live,
+	fromHeight,
+	fromFirstHeight,
+	layout,
+	extents,
+	onSlotElement,
+	entry,
+	isSmallView,
+	marksHead,
+	agentMark,
+	agentName,
+	onAnswer,
+}: {
+	entryKey: string;
+	signature: string;
+	sessionKey: string;
+	recordIds: readonly string[];
+	representation: string;
+	gap: number;
+	live: boolean;
+	fromHeight: number | null;
+	fromFirstHeight: number | null;
+	layout: ScrollLayoutCoordinator;
+	extents: Map<string, SlotExtent>;
+	onSlotElement: (key: string, element: HTMLElement | null) => void;
+	entry: AskEntry;
+	isSmallView: boolean;
+	marksHead: boolean;
+	agentMark: AvatarMark | null;
+	agentName: string | null;
+	onAnswer?: NonNullable<CanonicalTranscriptProps["inlineAskFeed"]>["onAnswer"];
+}) {
+	const { card } = entry;
+	return (
+		<TranscriptEntrySlot
+			entryKey={entryKey}
+			signature={signature}
+			sessionKey={sessionKey}
+			expanded={false}
+			anchorHeader={false}
+			recordIds={recordIds}
+			representation={representation}
+			gap={gap}
+			media={false}
+			live={live}
+			active={false}
+			arrival={false}
+			fromHeight={fromHeight}
+			fromFirstHeight={fromFirstHeight}
+			layout={layout}
+			extents={extents}
+			onSlotElement={onSlotElement}
+		>
+			<div
+				key={card.key}
+				className={GAP.item[isSmallView ? 1 : 0]}
+				data-inline-ask-tail={entry.fallback ? "" : undefined}
+			>
+				{marksHead && agentMark ? (
+					<MessageAvatar mark={agentMark} name={agentName} />
+				) : null}
+				<AskCard
+					isSmallView={isSmallView}
+					ownRow
+					requestId={entry.requestId}
+					{...("record" in card
+						? { record: card.record }
+						: { ask: card.ask, onAnswer })}
+				/>
+			</div>
+		</TranscriptEntrySlot>
+	);
+});
+
+export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
+	function CanonicalTranscript(props: CanonicalTranscriptProps) {
+		/*
+		 * Settled detached jobs by id, for the music generating card: a fact about
+		 * the LIST (the settlement is a later row), so it is derived once here and
+		 * read by context rather than threaded through every row's memo props.
+		 */
+		const records = props.transcript.records;
+		const prevSettlementsRef = useRef<{
+			records: readonly TranscriptRecord[];
+			settlements: ReturnType<typeof musicJobSettlementsOf>;
+		} | null>(null);
+		const settlements = useMemo(() => {
+			const prev = prevSettlementsRef.current;
+			if (prev !== null && prev.records.length === records.length) {
+				let customChanged = false;
+				for (let i = 0; i < records.length; i += 1) {
+					const a = prev.records[i];
+					const b = records[i];
+					if (a === b) continue;
+					// Assistant/user text deltas never carry `jobId` settlements.
+					if (a.kind === "custom" || b.kind === "custom") {
+						customChanged = true;
+						break;
+					}
+				}
+				if (!customChanged) {
+					prevSettlementsRef.current = {
+						records,
+						settlements: prev.settlements,
+					};
+					return prev.settlements;
+				}
+			}
+			const next = musicJobSettlementsOf(records);
+			prevSettlementsRef.current = { records, settlements: next };
+			return next;
+		}, [records]);
+		return (
+			<MusicJobSettlementsContext.Provider value={settlements}>
+				<SpeechGateScope>
+					<CanonicalTranscriptPane {...props} />
+				</SpeechGateScope>
+			</MusicJobSettlementsContext.Provider>
+		);
+	},
+);
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	frontend,
@@ -4950,6 +5626,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		enabled: boolean;
 		entryIds: ReadonlyMap<string, readonly string[]>;
 		order: ReadonlyMap<string, number>;
+		slotElements?: ReadonlyMap<string, HTMLElement>;
 	} | null>(null);
 	const missingNotice = missingSessionNotice(missingTemporary);
 	const [domWindowRequested] = useState(transcriptDomWindowEnabled);
@@ -4982,9 +5659,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}, [containerRef]);
 	const previousSlotPlan = useRef<{
 		entries: EntryDescriptor[];
+		byKey: Map<string, EntryDescriptor>;
+		byRecordId: Map<string, EntryDescriptor>;
 		heights: Map<string, number>;
 		representations: Map<string, string>;
-	}>({ entries: [], heights: new Map(), representations: new Map() });
+	}>({
+		entries: [],
+		byKey: new Map(),
+		byRecordId: new Map(),
+		heights: new Map(),
+		representations: new Map(),
+	});
 	const rawRecords = useRef(transcript.records);
 	rawRecords.current = transcript.records;
 	const arrivalLedger = useRef<{
@@ -5016,6 +5701,28 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const mediaScope = useMemo<AttachmentScope | null>(
 		() => attachmentScope ?? (sessionId ? { sessionId, childId: null } : null),
 		[attachmentScope, sessionId],
+	);
+	// Hoist session-placement scans once per pane instead of per mounted UserRow
+	// and BridgeIncomingRow (each previously scanned `state.sessions` on every
+	// canonical-sessions store write).
+	const conversationRemote = useCanonicalSessionsStore((state) =>
+		conversationId
+			? remoteOwnedId(state.sessions, state.placementFacts, conversationId)
+			: false,
+	);
+	const conversationPlacementKnown = useCanonicalSessionsStore((state) => {
+		if (!conversationId) return false;
+		if (state.placementFacts[conversationId]?.locality) return true;
+		return state.sessions.some(
+			(row) => row.session_id === conversationId && row.locality !== undefined,
+		);
+	});
+	const bridgeSessionId =
+		mediaScope && !mediaScope.childId ? mediaScope.sessionId : null;
+	const bridgeRemote = useCanonicalSessionsStore((state) =>
+		bridgeSessionId
+			? remoteOwnedId(state.sessions, state.placementFacts, bridgeSessionId)
+			: false,
 	);
 	if (recovered.current.session !== sessionId) {
 		recovered.current = { session: sessionId, anchors: new Set() };
@@ -5105,10 +5812,27 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		shownRecords,
 		transcript.viewEpoch,
 	]);
-	const inlineBoundaryAfter = useMemo(
-		() => new Set(askLayout.after.keys()),
-		[askLayout.after],
-	);
+	const prevInlineBoundaryRef = useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
+	const inlineBoundaryAfter = useMemo<ReadonlySet<string>>(() => {
+		if (askLayout.after.size === 0) {
+			prevInlineBoundaryRef.current = EMPTY_STRING_SET;
+			return EMPTY_STRING_SET;
+		}
+		const prev = prevInlineBoundaryRef.current;
+		if (prev.size === askLayout.after.size) {
+			let same = true;
+			for (const key of askLayout.after.keys()) {
+				if (!prev.has(key)) {
+					same = false;
+					break;
+				}
+			}
+			if (same) return prev;
+		}
+		const next = new Set(askLayout.after.keys());
+		prevInlineBoundaryRef.current = next;
+		return next;
+	}, [askLayout.after]);
 	// `loadingOlder` is deliberately NOT part of this gate any more.
 	//
 	// The acknowledgement asks one question: can the reader actually see the
@@ -5137,10 +5861,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	const checkpoints = useCheckpoints(sessionId ?? "");
 	const previousRows = useRef<Row[]>([]);
-	const rows = useMemo(() => {
-		const next = buildRows(shownRecords, previousRows.current);
+	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
+		const prev = previousRows.current;
+		const next = buildRows(shownRecords, prev);
+		let pureDelta = prev.length > 0 && prev.length === next.length;
+		if (pureDelta) {
+			for (let i = 0; i < next.length; i += 1) {
+				if (prev[i] === next[i]) continue;
+				if (!isPureAssistantProseDelta(prev[i], next[i])) {
+					pureDelta = false;
+					break;
+				}
+			}
+		}
 		previousRows.current = next;
-		return next;
+		return { rows: next, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
 	/*
 	 * WHICH ROWS OPEN AN AGENT TURN, derived from the same list the render walk
@@ -5161,10 +5896,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * anything (see `message-avatar.tsx`).
 	 */
 	const hasMark = agentMark !== null;
-	const turnHeads = useMemo(
-		() => (hasMark ? agentTurnHeads(rows) : NO_TURN_HEADS),
-		[rows, hasMark],
-	);
+	const prevTurnHeadsRef = useRef<{
+		hasMark: boolean;
+		heads: ReadonlySet<string>;
+	} | null>(null);
+	const turnHeads = useMemo(() => {
+		if (!hasMark) {
+			prevTurnHeadsRef.current = { hasMark: false, heads: NO_TURN_HEADS };
+			return NO_TURN_HEADS;
+		}
+		const prev = prevTurnHeadsRef.current;
+		if (prev?.hasMark && rowsArePureAssistantDelta) return prev.heads;
+		const next = agentTurnHeads(rows);
+		prevTurnHeadsRef.current = { hasMark: true, heads: next };
+		return next;
+	}, [rows, hasMark, rowsArePureAssistantDelta]);
 	const avatarSize = parseAgentAvatarSize(
 		useUiPreferencesStore((state) => state.agentAvatarSize),
 	);
@@ -5185,23 +5931,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * derivation is a fact about the LIST, and buildRows' memo contract is about
 	 * one record's own frames.
 	 */
-	const settledSoundRowIds = useMemo(() => {
-		const settled = new Set<string>();
-		let awaiting: string[] = [];
+	const prevSettledSoundRef = useRef<ReadonlySet<string> | null>(null);
+	const settledSoundRowIds = useMemo<ReadonlySet<string>>(() => {
+		if (rowsArePureAssistantDelta && prevSettledSoundRef.current !== null) {
+			return prevSettledSoundRef.current;
+		}
+		let settled: Set<string> | null = null;
+		let awaiting: string[] | null = null;
 		for (const row of rows) {
 			const record = row.record;
-			if (record.kind === "tool" && isSoundGenTool(record.toolName))
+			if (record.kind === "tool" && isSoundGenTool(record.toolName)) {
+				awaiting ??= [];
 				awaiting.push(record.id);
-			else if (
+			} else if (
 				record.kind === "custom" &&
-				record.customType === "audio_settle_v1"
+				record.customType === "audio_settle_v1" &&
+				awaiting !== null &&
+				awaiting.length > 0
 			) {
+				settled ??= new Set();
 				for (const id of awaiting) settled.add(id);
-				awaiting = [];
+				awaiting = null;
 			}
 		}
-		return settled;
-	}, [rows]);
+		const next = settled ?? EMPTY_STRING_SET;
+		prevSettledSoundRef.current = next;
+		return next;
+	}, [rows, rowsArePureAssistantDelta]);
 	/*
 	 * The jump's read of the row model BETWEEN awaits. `ensureReachable`'s
 	 * callbacks run after frame waits and page loads, so they must see the
@@ -6885,16 +7641,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
 	);
-	const perfHudEnabled = (() => {
+	const [perfHudEnabled] = useState(() => {
 		if (!import.meta.env?.DEV) return false;
 		try {
 			return window.localStorage.getItem("lopPerfHud") === "on";
 		} catch {
 			return false;
 		}
-	})();
+	});
+	// Emit render marks only outside production builds (preserving dev tooling
+	// and node desktop tests where `import.meta.env` is `{}`), or when the perf
+	// HUD is explicitly enabled.
+	const emitRenderMarks = import.meta.env?.PROD !== true || perfHudEnabled;
 	useLayoutEffect(() => {
 		commits.current += 1;
+		if (!emitRenderMarks) return;
 		// Keep one per-commit mark for load-sequence diagnostics (`session-load-sequence`),
 		// capped at 200 entries with zero `getEntriesByName()` calls per commit so
 		// `PerformanceTimeline` never grows unboundedly in long sessions.
@@ -7893,57 +8654,74 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * a signature key here would freeze the transcript's text. Its count is
 	 * reported, not moved.
 	 */
-	const chatEntries = useMemo(() => {
+	const prevChatEntriesRef = useRef<{
+		visible: Row[];
+		rowGroups: SectionGroup[];
+		collapse: typeof collapse;
+		askLayout: typeof askLayout;
+		stale: boolean;
+		entries: ChatEntry[];
+		groupEntryById: Map<string, number>;
+	} | null>(null);
+	const chatEntries = useMemo<ChatEntry[]>(() => {
 		dbgChatEntriesRebuilds.count += 1;
+		const prev = prevChatEntriesRef.current;
+		// Fast path: when only top-level assistant prose changed (e.g. a streaming
+		// token flush), clone only the outer array and patch the mutated indices so
+		// every unchanged ChatEntry keeps its object identity for downstream memos.
+		if (
+			prev !== null &&
+			prev.collapse === collapse &&
+			prev.askLayout === askLayout &&
+			prev.stale === stale &&
+			prev.visible.length === visible.length &&
+			prev.rowGroups.length === rowGroups.length
+		) {
+			const changedGroupIndices: number[] = [];
+			let canPatch = true;
+			for (let i = 0; i < rowGroups.length; i += 1) {
+				if (prev.rowGroups[i] === rowGroups[i]) continue;
+				if (
+					!isPureAssistantProseDelta(prev.rowGroups[i].row, rowGroups[i].row)
+				) {
+					canPatch = false;
+					break;
+				}
+				const entryIdx = prev.groupEntryById.get(rowGroups[i].row.record.id);
+				if (
+					entryIdx === undefined ||
+					prev.entries[entryIdx]?.kind !== "group"
+				) {
+					canPatch = false;
+					break;
+				}
+				changedGroupIndices.push(i);
+			}
+			if (canPatch) {
+				if (changedGroupIndices.length === 0) {
+					prevChatEntriesRef.current = { ...prev, visible, rowGroups };
+					return prev.entries;
+				}
+				const patched = prev.entries.slice();
+				for (const i of changedGroupIndices) {
+					const nextGroup = rowGroups[i];
+					const entryIdx = prev.groupEntryById.get(nextGroup.row.record.id);
+					if (entryIdx === undefined) continue;
+					const existing = patched[entryIdx] as GroupEntry;
+					patched[entryIdx] = { ...existing, group: nextGroup };
+				}
+				prevChatEntriesRef.current = {
+					...prev,
+					visible,
+					rowGroups,
+					entries: patched,
+				};
+				return patched;
+			}
+		}
+
 		const indexOf = new Map<string, number>();
 		visible.forEach((row, index) => indexOf.set(row.record.id, index));
-
-		type ChatEntry =
-			| {
-					kind: "ask";
-					card: InlineAskCard;
-					fallback?: boolean;
-					requestId?: string;
-			  }
-			| {
-					kind: "group";
-					group: SectionGroup;
-					suppressClosingLine: boolean;
-					/**
-					 * Whether this group renders below a bar of its run. The row beneath
-					 * the bar's rule re-tiers at the render pass (`atItemTierGroup`); this
-					 * flag is the walk's half of that decision, set where the bar is
-					 * placed.
-					 */
-					afterBar?: boolean;
-					/**
-					 * The run whose collapse plan the supplement block's condensed state
-					 * reads, carried ONLY by a supplement group.
-					 *
-					 * An object rather than a boolean, deliberately: `segment.collapsed`
-					 * is reader-independent (an OPEN bar still renders), so the answer must
-					 * be read at RENDER time against the live `openRuns` - baking a boolean
-					 * into this memo would freeze the reader's expansion one commit behind.
-					 * And it is set only where it is consumed: every other group carries
-					 * nothing, so a bar opening re-renders one block, not the run.
-					 */
-					supplementRun?: RunCollapsePlan;
-			  }
-			| {
-					kind: "bar";
-					segment: SegmentPlan;
-					/** The whole run's ids: the bar's long-standing `data-run-ids`. */
-					runIds: readonly string[];
-					children: SectionGroup[];
-					/**
-					 * The segment's pictures, computed HERE because the bar's children
-					 * are unmounted while it is collapsed and these are what they would
-					 * have shown. The segment's own rows rather than the whole run: a bar
-					 * shows exactly what it hides, and a pinned row that stays on screen
-					 * keeps drawing its own media.
-					 */
-					images: TranscriptImage[];
-			  };
 
 		// A receipt remains at its journal position until its request is in the
 		// painted window. Paging back then gives it the request's slot, not a
@@ -8038,8 +8816,27 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				});
 			}
 		}
+		const rememberEntries = (result: ChatEntry[]): ChatEntry[] => {
+			const groupEntryById = new Map<string, number>();
+			for (let i = 0; i < result.length; i += 1) {
+				const entry = result[i];
+				if (entry.kind === "group") {
+					groupEntryById.set(entry.group.row.record.id, i);
+				}
+			}
+			prevChatEntriesRef.current = {
+				visible,
+				rowGroups,
+				collapse,
+				askLayout,
+				stale,
+				entries: result,
+				groupEntryById,
+			};
+			return result;
+		};
 		if (!askLayout.after.size && (stale || !askLayout.fallback.length))
-			return entries;
+			return rememberEntries(entries);
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
 			// The projected card terminates its anchor's span. Mount it once as a
@@ -8098,7 +8895,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			for (const card of askLayout.fallback)
 				inline.push({ kind: "ask", card, fallback: true });
 		}
-		return inline;
+		return rememberEntries(inline);
 	}, [visible, rowGroups, collapse, askLayout, stale]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
@@ -8139,206 +8936,376 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			: slotCarriesTurnHead(entrySlotRows(entry), heads);
 	const viewStateStore = viewState.current.store;
 	const viewStateVersion = viewStateStore.version;
+	type EntryFact = {
+		key: string;
+		firstId: string;
+		ids: readonly string[];
+		gap: "first" | "trace" | "item" | "turn";
+		type: string;
+		text: string;
+		firstRecord: object | null;
+		renderSignature: string;
+		marksHead: boolean;
+		markHeight: number;
+		open: boolean;
+		omitted: boolean;
+		userExpanded: boolean;
+		media: boolean;
+		active: boolean;
+		unsafe: boolean;
+		representation: "inline" | "turn";
+		candidate: boolean;
+		boundary: boolean;
+	};
+	const prevEntryFactsRef = useRef<{
+		chatEntries: readonly ChatEntry[];
+		openRuns: typeof openRuns;
+		hasMark: boolean;
+		turnHeads: ReadonlySet<string>;
+		markHeight: number;
+		responseStamps: ReadonlySet<string>;
+		viewStateStore: typeof viewStateStore;
+		viewStateVersion: number;
+		facts: EntryFact[];
+	} | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
-	const entryFacts = useMemo(
-		() =>
-			chatEntries.map((entry) => {
-				if (entry.kind === "ask") {
-					const { card } = entry;
-					const record = "record" in card ? card.record : null;
-					const content =
-						"ask" in card ? (card.ask.receipt ?? card.ask) : card.record;
-					return {
-						key: card.key,
-						firstId: card.key,
-						ids: [entry.requestId, record?.id].filter((id) => id !== undefined),
-						gap: "item" as const,
-						type: "ask_response",
-						text: inlineAskQuestions(
-							"ask" in card ? card.ask.receipt : card.record,
-							"ask" in card ? card.ask.questions : undefined,
-						)
-							.map(({ question }) => question)
-							.join("\n"),
-						renderSignature: String(entryRecordRevision(content)),
-						marksHead: hasMark && entryCarriesTurnHead(entry, turnHeads),
-						markHeight,
-						open: false,
-						omitted: false,
-						bucket: 0,
-						userExpanded: false,
-						media: false,
-						active: false,
-						unsafe: true,
-						representation: "inline" as const,
-						candidate: false,
-						boundary: false,
-					};
-				}
-				const group = entry.kind === "group" ? entry.group : null;
-				const entryRows = entrySlotRows(entry);
-				const first = entryRows[0];
-				const key =
-					entry.kind === "bar"
-						? `turn-summary:${entry.segment.key}`
-						: first.record.id;
-				const ids =
-					entry.kind === "bar"
-						? entry.segment.segmentIds
-						: entryRows.map((row) => row.record.id);
-				const gap =
-					entry.kind === "bar"
-						? entry.segment.gap
-						: entry.afterBar && first.gap === "trace"
-							? "item"
-							: first.gap;
-				const omitted =
-					group !== null &&
-					group.row.record.kind === "tool" &&
-					isQuietTurnCall(group.row.record);
-				const media =
-					entry.kind === "bar"
-						? entry.images.length > 0
-						: "images" in first.record && Boolean(first.record.images?.length);
-				const open =
-					entry.kind === "bar"
-						? openRuns.has(entry.segment.key) ||
-							entry.segment.focusHeld === true
-						: false;
-				const active =
-					entry.kind === "bar"
-						? entry.segment.active
+	const entryFacts = useMemo<EntryFact[]>(() => {
+		const buildFact = (entry: ChatEntry): EntryFact => {
+			if (entry.kind === "ask") {
+				const { card } = entry;
+				const record = "record" in card ? card.record : null;
+				const content =
+					"ask" in card ? (card.ask.receipt ?? card.ask) : card.record;
+				return {
+					key: card.key,
+					firstId: card.key,
+					ids: [entry.requestId, record?.id].filter(
+						(id): id is string => id !== undefined,
+					),
+					gap: "item",
+					type: "ask_response",
+					text: inlineAskQuestions(
+						"ask" in card ? card.ask.receipt : card.record,
+						"ask" in card ? card.ask.questions : undefined,
+					)
+						.map(({ question }) => question)
+						.join("\n"),
+					firstRecord: null,
+					renderSignature: String(entryRecordRevision(content)),
+					marksHead: hasMark && entryCarriesTurnHead(entry, turnHeads),
+					markHeight,
+					open: false,
+					omitted: false,
+					userExpanded: false,
+					media: false,
+					active: false,
+					unsafe: true,
+					representation: "inline",
+					candidate: false,
+					boundary: false,
+				};
+			}
+			const group = entry.kind === "group" ? entry.group : null;
+			const entryRows = entrySlotRows(entry);
+			const first = entryRows[0];
+			const key =
+				entry.kind === "bar"
+					? `turn-summary:${entry.segment.key}`
+					: first.record.id;
+			const ids =
+				entry.kind === "bar"
+					? entry.segment.segmentIds
+					: entryRows.map((row) => row.record.id);
+			const gap =
+				entry.kind === "bar"
+					? entry.segment.gap
+					: entry.afterBar && first.gap === "trace"
+						? "item"
+						: first.gap;
+			const omitted =
+				group !== null &&
+				group.row.record.kind === "tool" &&
+				isQuietTurnCall(group.row.record);
+			const media =
+				entry.kind === "bar"
+					? entry.images.length > 0
+					: "images" in first.record && Boolean(first.record.images?.length);
+			const open =
+				entry.kind === "bar"
+					? openRuns.has(entry.segment.key) || entry.segment.focusHeld === true
+					: false;
+			const active =
+				entry.kind === "bar"
+					? entry.segment.active
+					: entryRows.some(({ record }) =>
+							record.kind === "assistant"
+								? record.streaming
+								: record.kind === "tool" && record.phase !== "done",
+						);
+			const unsafe =
+				!omitted &&
+				(media ||
+					(entry.kind === "bar"
+						? open
 						: entryRows.some(({ record }) =>
-								record.kind === "assistant"
-									? record.streaming
-									: record.kind === "tool" && record.phase !== "done",
-							);
-				const unsafe =
-					!omitted &&
-					(media ||
-						(entry.kind === "bar"
-							? open
-							: entryRows.some(({ record }) => {
-									if (record.kind !== "user" && record.kind !== "assistant")
-										return true;
-									return recordHasStatefulMarkup(record);
-								})));
-				const type = entry.kind === "bar" ? "turn" : first.record.kind;
-				const text =
-					entry.kind === "bar"
-						? (entry.segment.facts.intents[0] ??
-							entry.segment.facts.title ??
-							"")
+								recordHasStatefulLocalState(record),
+							)));
+			const type = entry.kind === "bar" ? "turn" : first.record.kind;
+			const text =
+				entry.kind === "bar"
+					? (entry.segment.facts.intents[0] ?? entry.segment.facts.title ?? "")
+					: entryRows.length === 1
+						? "text" in first.record
+							? paintedTextOf(first.record)
+							: ""
 						: entryRows
 								.map(({ record }) =>
 									"text" in record ? paintedTextOf(record) : "",
 								)
 								.join("\n");
-				const bucket = domWindowRequested
-					? estimateBucket(first.record, text)
-					: 0;
-				const marksHead = hasMark && entryCarriesTurnHead(entry, turnHeads);
-				const userExpanded =
-					first.record.kind === "user" && viewStateStore.read(first.record.id);
-				return {
-					key,
-					marksHead,
-					markHeight,
-					// Paging older records can alter clock eligibility without a
-					// new record object. Never reuse its old measured height then.
-					renderSignature: entryRows
-						.map(
-							({ record }) =>
-								`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
-						)
-						.join(","),
-					firstId: mountKeyOf(first.record),
-					ids,
-					gap,
-					open,
-					omitted,
-					type,
-					text,
-					bucket,
-					userExpanded,
-					media,
-					active,
-					unsafe,
-					representation:
-						entry.kind === "bar" ? ("turn" as const) : ("inline" as const),
-					candidate:
-						group !== null &&
-						((first.record.kind === "tool" && !isQuietTurnCall(first.record)) ||
-							isInternalReceipt(first.record)),
-					boundary: gap === "turn" || gap === "first",
-				};
-			}),
-		[
+			const marksHead = hasMark && entryCarriesTurnHead(entry, turnHeads);
+			const userExpanded =
+				first.record.kind === "user" && viewStateStore.read(first.record.id);
+			return {
+				key,
+				marksHead,
+				markHeight,
+				// Paging older records can alter clock eligibility without a
+				// new record object. Never reuse its old measured height then.
+				renderSignature:
+					entryRows.length === 1
+						? `${entryRecordRevision(first.record)}:${responseStamps.has(first.record.id)}`
+						: entryRows
+								.map(
+									({ record }) =>
+										`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
+								)
+								.join(","),
+				firstId: mountKeyOf(first.record),
+				ids,
+				gap,
+				open,
+				omitted,
+				type,
+				text,
+				firstRecord: first.record,
+				userExpanded,
+				media,
+				active,
+				unsafe,
+				representation: entry.kind === "bar" ? "turn" : "inline",
+				candidate:
+					group !== null &&
+					((first.record.kind === "tool" && !isQuietTurnCall(first.record)) ||
+						isInternalReceipt(first.record)),
+				boundary: gap === "turn" || gap === "first",
+			};
+		};
+		const prev = prevEntryFactsRef.current;
+		let facts: EntryFact[];
+		if (
+			prev !== null &&
+			prev.openRuns === openRuns &&
+			prev.hasMark === hasMark &&
+			prev.turnHeads === turnHeads &&
+			prev.markHeight === markHeight &&
+			prev.responseStamps === responseStamps &&
+			prev.viewStateStore === viewStateStore &&
+			prev.viewStateVersion === viewStateVersion &&
+			prev.chatEntries.length === chatEntries.length
+		) {
+			let patched: EntryFact[] | null = null;
+			for (let i = 0; i < chatEntries.length; i += 1) {
+				if (prev.chatEntries[i] === chatEntries[i]) continue;
+				if (patched === null) patched = prev.facts.slice();
+				patched[i] = buildFact(chatEntries[i]);
+			}
+			facts = patched ?? prev.facts;
+		} else {
+			facts = chatEntries.map(buildFact);
+		}
+		prevEntryFactsRef.current = {
 			chatEntries,
 			openRuns,
-			domWindowRequested,
 			hasMark,
 			turnHeads,
 			markHeight,
 			responseStamps,
 			viewStateStore,
 			viewStateVersion,
-		],
-	);
-	const slots = useMemo(
-		() =>
-			candidateSlots(
-				entryFacts.map((fact) => ({
-					...fact,
-					representation:
-						fact.representation === "inline" ? "inline" : "aggregate",
-				})),
-			),
-		[entryFacts],
-	);
+			facts,
+		};
+		return facts;
+	}, [
+		chatEntries,
+		openRuns,
+		hasMark,
+		turnHeads,
+		markHeight,
+		responseStamps,
+		viewStateStore,
+		viewStateVersion,
+	]);
+	const prevSlotsRef = useRef<{
+		entryFacts: readonly EntryFact[];
+		slots: ReturnType<typeof candidateSlots>;
+	} | null>(null);
+	const slots = useMemo(() => {
+		const prev = prevSlotsRef.current;
+		if (prev !== null && prev.entryFacts.length === entryFacts.length) {
+			let topologyChanged = false;
+			for (let i = 0; i < entryFacts.length; i += 1) {
+				const a = prev.entryFacts[i];
+				const b = entryFacts[i];
+				if (a === b) continue;
+				if (
+					a.firstId !== b.firstId ||
+					a.candidate !== b.candidate ||
+					a.boundary !== b.boundary ||
+					a.representation !== b.representation
+				) {
+					topologyChanged = true;
+					break;
+				}
+			}
+			if (!topologyChanged) {
+				prevSlotsRef.current = { entryFacts, slots: prev.slots };
+				return prev.slots;
+			}
+		}
+		const next = candidateSlots(
+			entryFacts.map((fact) => ({
+				key: fact.key,
+				firstId: fact.firstId,
+				candidate: fact.candidate,
+				boundary: fact.boundary,
+				representation:
+					fact.representation === "inline" ? "inline" : "aggregate",
+			})),
+		);
+		prevSlotsRef.current = { entryFacts, slots: next };
+		return next;
+	}, [entryFacts]);
+	// Short transcripts with huge markdown bodies (e.g. 15 multi-KB code answers)
+	// still benefit from DOM windowing; exit early once past the char threshold.
+	let largeContentWindow = false;
+	if (
+		domWindowRequested &&
+		!domWindowForced &&
+		slots.length > TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS &&
+		slots.length <= TRANSCRIPT_DOM_WINDOW_MIN_SLOTS
+	) {
+		let totalChars = 0;
+		for (let i = 0; i < entryFacts.length; i += 1) {
+			totalChars += entryFacts[i].text.length;
+			if (totalChars > TRANSCRIPT_DOM_WINDOW_LARGE_CHARS) {
+				largeContentWindow = true;
+				break;
+			}
+		}
+	}
+	const domWindowActive =
+		domWindowRequested &&
+		(domWindowForced ||
+			slots.length > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS ||
+			largeContentWindow);
+	const prevDescriptorsRef = useRef<{
+		slots: typeof slots;
+		entryFacts: readonly EntryFact[];
+		isSmallView: boolean;
+		domWindowActive: boolean;
+		containerWidth: number;
+		descriptors: EntryDescriptor[];
+	} | null>(null);
 	const descriptors: EntryDescriptor[] = useMemo(() => {
 		const containerWidth = containerWidthRef.current;
-		return slots.map((slot) => {
-			const facts = slot.indices.map((index) => entryFacts[index]);
+		const buildDescriptor = (slot: (typeof slots)[number]): EntryDescriptor => {
+			const facts =
+				slot.indices.length === 1
+					? [entryFacts[slot.indices[0]]]
+					: slot.indices.map((index) => entryFacts[index]);
 			const first = facts[0];
+			// Gate `estimateBucket` and `estimateEntryHeight` on `domWindowActive` so
+			// short conversations (<= 40 slots) pay zero character scans.
+			const bucket =
+				domWindowActive && first.firstRecord !== null
+					? estimateBucket(first.firstRecord, first.text)
+					: 0;
 			// An Ask slot takes over the request's mark. Its cold estimate and
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
 			return {
 				key: slot.key,
-				recordIds: facts.flatMap((fact) => fact.ids),
+				recordIds:
+					facts.length === 1 ? first.ids : facts.flatMap((fact) => fact.ids),
 				signature: entrySlotSignature(facts, isSmallView),
 				// Estimates are fixed for each entry regime; actual mounted boxes replace
 				// them before paint. They are not an asserted native measurement.
-				estimate: facts.reduce(
-					(sum, fact) =>
-						sum +
-						(!domWindowRequested || fact.omitted
-							? 0
-							: estimateEntryHeight(
-									fact.type,
-									fact.text,
-									{ first: 0, trace: 2, item: 12, turn: 32 }[fact.gap],
-									containerWidth,
-								) + (fact.marksHead ? fact.markHeight : 0)),
-					0,
-				),
-				estimateKind: `${first.type}:${first.bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimate: !domWindowActive
+					? 0
+					: facts.reduce(
+							(sum, fact) =>
+								sum +
+								(fact.omitted
+									? 0
+									: estimateEntryHeight(
+											fact.type,
+											fact.text,
+											GAP_PX[fact.gap],
+											containerWidth,
+										) + (fact.marksHead ? fact.markHeight : 0)),
+							0,
+						),
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
 				estimateMarkHeight: askMark,
-				gapPx: { first: 0, trace: 2, item: 12, turn: 32 }[facts[0].gap],
-				estimateType: facts[0].type,
-				estimateText: facts[0].text,
+				gapPx: GAP_PX[first.gap],
+				estimateType: first.type,
+				estimateText: first.text,
 				omitted: facts.every((fact) => fact.omitted),
-				collapsed: facts[0].representation !== "inline" && !facts[0].open,
+				collapsed: first.representation !== "inline" && !first.open,
 				active: facts.some((fact) => fact.active),
 				unsafe: facts.some((fact) => fact.unsafe),
 			};
-		});
-	}, [slots, entryFacts, isSmallView, domWindowRequested]);
-	const domWindowActive =
-		domWindowRequested &&
-		(domWindowForced || slots.length > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS);
+		};
+		const prev = prevDescriptorsRef.current;
+		let next: EntryDescriptor[];
+		if (
+			prev !== null &&
+			prev.slots === slots &&
+			prev.isSmallView === isSmallView &&
+			prev.domWindowActive === domWindowActive &&
+			prev.containerWidth === containerWidth
+		) {
+			let patched: EntryDescriptor[] | null = null;
+			for (let i = 0; i < slots.length; i += 1) {
+				const indices = slots[i].indices;
+				let dirty = false;
+				for (let j = 0; j < indices.length; j += 1) {
+					const idx = indices[j];
+					if (prev.entryFacts[idx] !== entryFacts[idx]) {
+						dirty = true;
+						break;
+					}
+				}
+				if (!dirty) continue;
+				if (patched === null) patched = prev.descriptors.slice();
+				patched[i] = buildDescriptor(slots[i]);
+			}
+			next = patched ?? prev.descriptors;
+		} else {
+			next = slots.map(buildDescriptor);
+		}
+		prevDescriptorsRef.current = {
+			slots,
+			entryFacts,
+			isSmallView,
+			domWindowActive,
+			containerWidth,
+			descriptors: next,
+		};
+		return next;
+	}, [slots, entryFacts, isSmallView, domWindowActive]);
 	const domWindow = useTranscriptDomWindow({
 		entries: descriptors,
 		regionRef: containerRef,
@@ -8346,14 +9313,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 		sessionKey: `${foldKey}:${transcript.viewEpoch}`,
 		requested: domWindowActive,
+		minSlots: largeContentWindow
+			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
+			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 		contentPresent: !holdPlaceholder && !collapsed,
 		slotElementsRef,
 	});
 	mountAdapter.current = domWindow;
+	const virtualCueEntryIds = useMemo(() => {
+		const map = new Map<string, readonly string[]>();
+		for (let i = 0; i < descriptors.length; i += 1) {
+			const entry = descriptors[i];
+			map.set(entry.key, entry.recordIds);
+		}
+		return map;
+	}, [descriptors]);
 	virtualCue.current = {
 		order: transcript.index,
 		enabled: domWindow.enabled,
-		entryIds: new Map(descriptors.map((entry) => [entry.key, entry.recordIds])),
+		entryIds: virtualCueEntryIds,
+		slotElements: slotElementsRef.current,
 	};
 	// Track each row's stable mount identity (`mountKey` when promoted from
 	// `tool_call_compose`, otherwise `record.id`) in `arrivalLedger` — never
@@ -8375,6 +9354,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		slotExtents.current.clear();
 		previousSlotPlan.current = {
 			entries: [],
+			byKey: new Map(),
+			byRecordId: new Map(),
 			heights: new Map(),
 			representations: new Map(),
 		};
@@ -8457,27 +9438,37 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			painted: rows.length > 0,
 		};
 		for (const row of rows) known.add(mountKeyOf(row.record));
+		const byKey = new Map<string, EntryDescriptor>();
+		const byRecordId = new Map<string, EntryDescriptor>();
+		const heights = new Map<string, number>();
+		const representations = new Map<string, string>();
+		for (let index = 0; index < descriptors.length; index += 1) {
+			const entry = descriptors[index];
+			byKey.set(entry.key, entry);
+			for (let j = 0; j < entry.recordIds.length; j += 1) {
+				byRecordId.set(entry.recordIds[j], entry);
+			}
+			const extent = slotExtents.current.get(entry.key);
+			heights.set(
+				entry.key,
+				domWindow.enabled
+					? domWindow.prefix[index + 1] - domWindow.prefix[index]
+					: (extent?.height ?? entry.estimate) + (extent?.gap ?? 0),
+			);
+			representations.set(
+				slots[index].key,
+				entryFacts[slots[index].indices[0]].representation,
+			);
+		}
 		previousSlotPlan.current = {
 			entries: descriptors,
-			heights: new Map(
-				descriptors.map((entry, index) => [
-					entry.key,
-					domWindow.enabled
-						? domWindow.prefix[index + 1] - domWindow.prefix[index]
-						: (slotExtents.current.get(entry.key)?.height ?? entry.estimate) +
-							(slotExtents.current.get(entry.key)?.gap ?? 0),
-				]),
-			),
-			representations: new Map(
-				slots.map((slot) => [
-					slot.key,
-					entryFacts[slot.indices[0]].representation,
-				]),
-			),
+			byKey,
+			byRecordId,
+			heights,
+			representations,
 		};
-		const keys = new Set(slots.map((slot) => slot.key));
 		for (const key of slotExtents.current.keys())
-			if (!keys.has(key)) slotExtents.current.delete(key);
+			if (!byKey.has(key)) slotExtents.current.delete(key);
 	}, [
 		ledger,
 		known,
@@ -8633,8 +9624,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				agentName={agentName}
 				onInterruptTurn={onInterruptTurn}
 				insideGroup={insideGroup}
+				remote={conversationRemote}
+				placementKnown={conversationPlacementKnown}
+				bridgeRemote={bridgeRemote}
 			/>
 		);
+	const renderGroupRef = useRef<RenderGroupFn>(renderGroup);
+	renderGroupRef.current = renderGroup;
+	const openBarRenderSeqRef = useRef(0);
+	openBarRenderSeqRef.current += 1;
+	const openBarRenderSeq = openBarRenderSeqRef.current;
 
 	const renderEntry = (entry: ChatEntryOf) => {
 		// The Ask replacement and folded bar follow the same turn-head election.
@@ -9514,84 +10513,331 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												);
 											const slot = slots[piece.index];
 											const descriptor = descriptors[piece.index];
-											const facts = slot.indices.map(
-												(index) => entryFacts[index],
-											);
-											const gap = { first: 0, trace: 2, item: 12, turn: 32 }[
-												facts[0].gap
-											];
-											if (facts.every((fact) => fact.omitted)) return null;
+											if (descriptor.omitted) return null;
+											const firstFact = entryFacts[slot.indices[0]];
+											const gap = GAP_PX[firstFact.gap];
 											const oldPlan = previousSlotPlan.current;
 											const structural =
 												oldPlan.representations.get(slot.key) !==
-												facts[0].representation;
-											const oldPieces = structural
-												? oldPlan.entries.filter(
-														(entry) =>
-															entry.key === slot.key ||
-															(entry.recordIds.length > 0 &&
-																entry.recordIds.every((id) =>
-																	descriptor.recordIds.includes(id),
-																)),
-													)
-												: [];
-											// Read only the changing span's OLD mounted boxes when a
-											// structural representation swap actually happens
-											// (`oldPieces` is empty on non-structural updates such as
-											// streaming prose tokens). When `domWindow.enabled`, use
-											// the window's cached heights from `oldPlan`; when
-											// `!domWindow.enabled`, read the live outgoing slot via O(1)
-											// `slotElementsRef` so slots that grew after initial mount
-											// collapse smoothly without DOM scans (R1-3 / U3 / D9).
-											const oldHeights = oldPieces.map((entry) => {
-												if (domWindow.enabled) {
-													const planned = oldPlan.heights.get(entry.key);
-													if (planned !== undefined) return planned;
-												} else {
-													const el = slotElementsRef.current.get(entry.key);
-													if (el?.isConnected) {
-														return el.getBoundingClientRect().height;
+												firstFact.representation;
+											let fromHeight: number | null = null;
+											let fromFirstHeight: number | null = null;
+											if (structural) {
+												// Resolve outgoing entries in O(K) via the indexed plan
+												// instead of scanning all `oldPlan.entries` per slot.
+												const oldPieces: EntryDescriptor[] = [];
+												const seenOld = new Set<string>();
+												const direct = oldPlan.byKey.get(slot.key);
+												if (direct) {
+													seenOld.add(direct.key);
+													oldPieces.push(direct);
+												}
+												const currentIdSet =
+													descriptor.recordIds.length > 4
+														? new Set(descriptor.recordIds)
+														: null;
+												for (
+													let i = 0;
+													i < descriptor.recordIds.length;
+													i += 1
+												) {
+													const candidate = oldPlan.byRecordId.get(
+														descriptor.recordIds[i],
+													);
+													if (!candidate || seenOld.has(candidate.key))
+														continue;
+													if (
+														candidate.recordIds.length > 0 &&
+														candidate.recordIds.every((id) =>
+															currentIdSet !== null
+																? currentIdSet.has(id)
+																: descriptor.recordIds.includes(id),
+														)
+													) {
+														seenOld.add(candidate.key);
+														oldPieces.push(candidate);
 													}
 												}
-												const extent = slotExtents.current.get(entry.key);
-												if (extent !== undefined)
-													return extent.height + extent.gap;
-												return oldPlan.heights.get(entry.key);
-											});
-											const fromHeight =
-												oldHeights.length &&
-												oldHeights.every((height) => height !== undefined)
-													? oldHeights.reduce<number>(
-															(sum, height) => sum + (height ?? 0),
-															0,
-														) - gap
-													: null;
-											const firstOldGap =
-												slotExtents.current.get(slot.key)?.gap ?? gap;
-											const fromFirstHeight =
-												oldHeights[0] === undefined
-													? null
-													: oldHeights[0] - firstOldGap;
+												// Read only the changing span's outgoing height on a
+												// genuine structural representation swap (`structural`
+												// is false on streaming prose tokens). When windowed,
+												// use cached heights from `oldPlan`; when `!domWindow.enabled`,
+												// read the live outgoing slot via O(1) `slotElementsRef`
+												// so slots that grew after mount collapse smoothly (R1-3 / U3).
+												let heightSum = 0;
+												let allDefined = oldPieces.length > 0;
+												let firstHeight: number | undefined;
+												for (let i = 0; i < oldPieces.length; i += 1) {
+													const oldEntry = oldPieces[i];
+													let h: number | undefined;
+													if (domWindow.enabled) {
+														h = oldPlan.heights.get(oldEntry.key);
+													} else {
+														const el = slotElementsRef.current.get(
+															oldEntry.key,
+														);
+														if (el?.isConnected) {
+															h = el.getBoundingClientRect().height;
+														}
+													}
+													if (h === undefined) {
+														const extent = slotExtents.current.get(
+															oldEntry.key,
+														);
+														h =
+															extent !== undefined
+																? extent.height + extent.gap
+																: oldPlan.heights.get(oldEntry.key);
+													}
+													if (h === undefined) {
+														allDefined = false;
+														break;
+													}
+													if (i === 0) firstHeight = h;
+													heightSum += h;
+												}
+												if (allDefined) fromHeight = heightSum - gap;
+												const firstOldGap =
+													slotExtents.current.get(slot.key)?.gap ?? gap;
+												fromFirstHeight =
+													firstHeight === undefined
+														? null
+														: firstHeight - firstOldGap;
+											}
+											const slotSessionKey = `${foldKey}:${transcript.viewEpoch}`;
+											const anchorHeader =
+												firstFact.candidate ||
+												firstFact.representation !== "inline";
+											if (slot.indices.length === 1) {
+												const entry = chatEntries[slot.indices[0]];
+												if (entry.kind === "group") {
+													const rec = entry.group.row.record;
+													return (
+														<SingleGroupSlot
+															key={slot.key}
+															entryKey={slot.key}
+															signature={descriptor.signature}
+															sessionKey={slotSessionKey}
+															anchorHeader={anchorHeader}
+															recordIds={descriptor.recordIds}
+															representation={firstFact.representation}
+															gap={gap}
+															media={firstFact.media}
+															live={paneIsLive}
+															active={descriptor.active === true}
+															fromHeight={fromHeight}
+															fromFirstHeight={fromFirstHeight}
+															layout={scrollLayout}
+															extents={slotExtents.current}
+															onSlotElement={registerSlotElement}
+															entry={entry}
+															enter={arriving.has(rec.id)}
+															animateStream={
+																rec.kind === "assistant" &&
+																rec.streaming &&
+																motionFeedReady
+															}
+															isSmallView={isSmallView}
+															mediaScope={mediaScope}
+															attachmentsCapable={attachmentsCapable}
+															refusedAttachments={refusedAttachments}
+															conversationId={conversationId}
+															sessionCwd={frontend?.cwd}
+															approvalEpoch={frontend?.epoch ?? null}
+															labelPending={
+																rec.kind === "tool" &&
+																labelPending?.has(rec.toolCallId) === true
+															}
+															labelHoldLate={labelHoldLate === true}
+															labelMarked={
+																rec.kind === "tool" &&
+																labelMarked?.has(rec.toolCallId) === true
+															}
+															foot={
+																entry.suppressClosingLine
+																	? null
+																	: (feet.get(rec.id) ?? null)
+															}
+															undelivered={
+																undelivered?.recordId === rec.id
+																	? undelivered
+																	: null
+															}
+															answerRail={answerRail}
+															showResponseStamp={responseStamps.has(rec.id)}
+															stopping={stopping === true}
+															settledSound={settledSoundRowIds.has(rec.id)}
+															supplementCondensed={
+																entry.supplementRun !== undefined &&
+																rec.kind === "supplement" &&
+																runIsCondensed(entry.supplementRun, openRuns, {
+																	artifactOwner: rec.anchor,
+																})
+															}
+															marksHead={firstFact.marksHead}
+															agentMark={agentMark}
+															agentName={agentName}
+															onInterruptTurn={onInterruptTurn}
+															remote={conversationRemote}
+															placementKnown={conversationPlacementKnown}
+															bridgeRemote={bridgeRemote}
+														/>
+													);
+												}
+												if (entry.kind === "bar") {
+													const barSpans =
+														entry.segment.collapsedSpans ??
+														(entry.segment.collapsedSpan
+															? [entry.segment.collapsedSpan]
+															: []);
+													const hasSpans = barSpans.length > 0;
+													const continuationSpan = hasSpans
+														? barSpans.find(
+																(span) =>
+																	span.continuationAfterId !== undefined,
+															)
+														: undefined;
+													const isActivityBar = entry === activityBar;
+													const barArrival =
+														arriving.size > 0 &&
+														descriptor.recordIds.some((id) => arriving.has(id));
+													return (
+														<SingleBarSlot
+															key={slot.key}
+															entryKey={slot.key}
+															signature={descriptor.signature}
+															sessionKey={slotSessionKey}
+															expanded={firstFact.open}
+															anchorHeader={anchorHeader}
+															recordIds={descriptor.recordIds}
+															representation={firstFact.representation}
+															gap={gap}
+															media={firstFact.media}
+															live={paneIsLive}
+															active={descriptor.active === true}
+															arrival={barArrival}
+															fromHeight={fromHeight}
+															fromFirstHeight={fromFirstHeight}
+															layout={scrollLayout}
+															extents={slotExtents.current}
+															onSlotElement={registerSlotElement}
+															entry={entry}
+															isSmallView={isSmallView}
+															isActivityBar={isActivityBar}
+															activityWorking={isActivityBar ? working : null}
+															marksHead={firstFact.marksHead}
+															agentMark={agentMark}
+															agentName={agentName}
+															mediaScope={mediaScope}
+															onOpenChange={getBarOpenHandler(
+																entry.segment.key,
+																entry.segment.firstId,
+																barSpans,
+															)}
+															hasSpans={hasSpans}
+															spanLoading={
+																hasSpans &&
+																barSpans.some(
+																	(span) =>
+																		spanStatus[span.spanStartId] === "loading",
+																)
+															}
+															spanRetrying={
+																hasSpans &&
+																barSpans.some(
+																	(span) =>
+																		spanStatus[span.spanStartId] === "retrying",
+																)
+															}
+															spanLoadingMore={
+																hasSpans &&
+																barSpans.some(
+																	(span) =>
+																		spanStatus[span.spanStartId] ===
+																		"loading-more",
+																)
+															}
+															spanError={
+																hasSpans &&
+																barSpans.some(
+																	(span) =>
+																		spanStatus[span.spanStartId] === "error",
+																)
+															}
+															continuationAfterId={
+																continuationSpan?.continuationAfterId
+															}
+															remainingRows={continuationSpan?.remainingRows}
+															onRetry={
+																hasSpans
+																	? getBarRetryHandler(
+																			entry.segment.key,
+																			entry.segment.firstId,
+																		)
+																	: undefined
+															}
+															onLoadMore={
+																continuationSpan?.continuationAfterId
+																	? getBarLoadMoreHandler(
+																			entry.segment.key,
+																			entry.segment.firstId,
+																		)
+																	: undefined
+															}
+															openRenderToken={
+																firstFact.open ? openBarRenderSeq : null
+															}
+															renderGroupRef={renderGroupRef}
+														/>
+													);
+												}
+												return (
+													<SingleAskSlot
+														key={slot.key}
+														entryKey={slot.key}
+														signature={descriptor.signature}
+														sessionKey={slotSessionKey}
+														recordIds={descriptor.recordIds}
+														representation={firstFact.representation}
+														gap={gap}
+														live={paneIsLive}
+														fromHeight={fromHeight}
+														fromFirstHeight={fromFirstHeight}
+														layout={scrollLayout}
+														extents={slotExtents.current}
+														onSlotElement={registerSlotElement}
+														entry={entry}
+														isSmallView={isSmallView}
+														marksHead={firstFact.marksHead}
+														agentMark={agentMark}
+														agentName={agentName}
+														onAnswer={inlineAskFeed?.onAnswer}
+													/>
+												);
+											}
+											const hasMedia = slot.indices.some(
+												(index) => entryFacts[index].media,
+											);
 											return (
 												<TranscriptEntrySlot
 													key={slot.key}
 													entryKey={slot.key}
 													signature={descriptor.signature}
-													sessionKey={`${foldKey}:${transcript.viewEpoch}`}
-													expanded={facts[0].open}
-													anchorHeader={
-														facts[0].candidate ||
-														facts[0].representation !== "inline"
-													}
+													sessionKey={slotSessionKey}
+													expanded={firstFact.open}
+													anchorHeader={anchorHeader}
 													recordIds={descriptor.recordIds}
-													representation={facts[0].representation}
+													representation={firstFact.representation}
 													gap={gap}
-													media={facts.some((fact) => fact.media)}
+													media={hasMedia}
 													live={paneIsLive}
+													active={descriptor.active === true}
 													arrival={
+														arriving.size > 0 &&
 														descriptor.recordIds.some((id) =>
 															arriving.has(id),
-														) && facts[0].representation !== "inline"
+														) &&
+														firstFact.representation !== "inline"
 													}
 													fromHeight={fromHeight}
 													fromFirstHeight={fromFirstHeight}
@@ -9599,11 +10845,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 													extents={slotExtents.current}
 													onSlotElement={registerSlotElement}
 												>
-													{slot.indices.length === 1
-														? renderEntry(chatEntries[slot.indices[0]])
-														: slot.indices.flatMap((index) =>
-																renderEntry(chatEntries[index]),
-															)}
+													{slot.indices.flatMap((index) =>
+														renderEntry(chatEntries[index]),
+													)}
 												</TranscriptEntrySlot>
 											);
 										})}
