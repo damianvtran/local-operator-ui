@@ -1,0 +1,1495 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { build } from "esbuild";
+
+/*
+ * Regression suite for PR C (single-phase live open):
+ * 1. Preserve `paintBusy`, `attaching`, and non-empty `approval_mode` / header
+ *    metadata across `cold: true, attaching: true` snapshots, seed busy from
+ *    in-memory sidebar catalogue rows on first open, and clear cleanly on settle.
+ * 2. Fire one `reconcileTail` on `cold: true -> false` even when the cold
+ *    snapshot already set `hydrated: true`, without adding `/history` reads to
+ *    direct live (`cold: false`) opens.
+ * 3. Opt-in `delta_resume=1` zero-snapshot SSE resume with strict prewarm
+ *    parity, snapshot-timer retirement, and full backward compatibility with
+ *    older backends omitting `delta_resumed`.
+ */
+
+const ELECTRON_SPEC_RE = /^electron$/;
+const DESKTOP_API_RE = /local-operator\/desktop-api$/;
+const REACT_SPEC_RE = /^react$/;
+const ANY_RE = /.*/;
+const CLOCK_WITHHELD_RE =
+	/clockWithheld:\s*paintRunning\s*&&\s*\(stale\s*\|\|\s*!waiting\)/;
+
+const storageMap = new Map();
+globalThis.localStorage = {
+	getItem: (key) => storageMap.get(key) ?? null,
+	setItem: (key, value) => storageMap.set(key, value),
+	removeItem: (key) => storageMap.delete(key),
+};
+
+let rafQueue = [];
+let rafSeq = 0;
+let timerSeq = 0;
+const activeTimers = new Map();
+
+globalThis.requestAnimationFrame = (callback) => {
+	rafQueue.push(callback);
+	rafSeq += 1;
+	return rafSeq;
+};
+globalThis.cancelAnimationFrame = () => {};
+globalThis.window = {
+	setTimeout: (fn, delay) => {
+		timerSeq += 1;
+		const id = timerSeq;
+		activeTimers.set(id, { fn, delay });
+		return id;
+	},
+	clearTimeout: (id) => {
+		activeTimers.delete(id);
+	},
+	localStorage: globalThis.localStorage,
+};
+
+const subscriptions = [];
+const historyRequests = [];
+let historyResponder = async () => ({
+	entries: [],
+	has_more: false,
+	cursor_missing: false,
+});
+
+globalThis.__spSubscribe = (args, onEvent) => {
+	const entry = { args, onEvent, disposed: false };
+	subscriptions.push(entry);
+	return () => {
+		entry.disposed = true;
+	};
+};
+globalThis.__spRequest = async (request) => {
+	historyRequests.push(request);
+	if (request.op === "sessions.history") {
+		return historyResponder(request);
+	}
+	return {};
+};
+
+const reactStandIn = `const R = () => globalThis.__spReactRuntime;
+export const useState = (...a) => R().useState(...a);
+export const useEffect = (...a) => R().useEffect(...a);
+export const useLayoutEffect = (...a) => R().useLayoutEffect(...a);
+export const useInsertionEffect = () => {};
+export const useRef = (...a) => R().useRef(...a);
+export const useCallback = (...a) => R().useCallback(...a);
+export const useMemo = (...a) => R().useMemo(...a);
+export const useSyncExternalStore = (...a) => R().useSyncExternalStore(...a);
+export const useDebugValue = () => {};
+export const createElement = () => ({});
+export const Fragment = Symbol("fragment");
+export default { useState, useEffect, useLayoutEffect, useInsertionEffect, useRef, useCallback, useMemo, useSyncExternalStore, useDebugValue, createElement, Fragment };`;
+
+const hookBundle = await build({
+	stdin: {
+		contents: `
+			export {
+				catalogueRowIndicatesBusy,
+				subordinateColdMetadata,
+				useCanonicalSessionStream,
+			} from "./src/renderer/src/shared/hooks/use-canonical-session";
+			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export {
+				__resetPaintCache,
+				canDeltaResumePaint,
+				readPaint,
+				writePaint,
+			} from "./src/renderer/src/shared/store/paint-cache";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: {
+		"@shared": "./src/renderer/src/shared",
+		"@shared/i18n": "./src/i18n",
+		"@features": "./src/renderer/src/features",
+	},
+	define: {
+		"import.meta.env": "{}",
+		"import.meta.env.DEV": "false",
+	},
+	plugins: [
+		{
+			name: "single-phase-fixture",
+			setup(builder) {
+				builder.onResolve({ filter: DESKTOP_API_RE }, () => ({
+					path: "transport",
+					namespace: "sp-fixture",
+				}));
+				builder.onLoad({ filter: ANY_RE, namespace: "sp-fixture" }, () => ({
+					contents: `
+						export class DesktopControlError extends Error {}
+						export class UserFacingError extends Error {}
+						export const userFacingMessage = (error) => String(error?.message ?? error);
+						export const desktopResult = (request) => globalThis.__spRequest(request);
+						export const subscribeDesktopStream = (args, onEvent) => globalThis.__spSubscribe(args, onEvent);
+					`,
+					loader: "js",
+					resolveDir: process.cwd(),
+				}));
+				builder.onResolve({ filter: REACT_SPEC_RE }, () => ({
+					path: "react",
+					namespace: "sp-react",
+				}));
+				builder.onLoad({ filter: ANY_RE, namespace: "sp-react" }, () => ({
+					contents: reactStandIn,
+					loader: "js",
+				}));
+			},
+		},
+	],
+});
+
+const {
+	catalogueRowIndicatesBusy,
+	subordinateColdMetadata,
+	useCanonicalSessionStream,
+	useCanonicalSessionsStore,
+	__resetPaintCache,
+	canDeltaResumePaint,
+	readPaint,
+	writePaint,
+} = await import(
+	`data:text/javascript;base64,${Buffer.from(hookBundle.outputFiles[0].text).toString("base64")}`
+);
+
+const relayBundle = await build({
+	stdin: {
+		contents: `
+			export { DesktopStreamRelay } from "./src/main/desktop-stream";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+});
+
+const { DesktopStreamRelay } = await import(
+	`data:text/javascript;base64,${Buffer.from(relayBundle.outputFiles[0].text).toString("base64")}`
+);
+
+const SESSION = "aabbccddeeff";
+
+function makeRuntime() {
+	const cells = [];
+	let cursor = 0;
+	let effects = [];
+	const runtime = { render: () => null };
+	const rerender = () => {
+		cursor = 0;
+		effects = [];
+		const out = runtime.render();
+		const flushed = effects;
+		effects = [];
+		for (const fn of flushed) fn?.();
+		return out;
+	};
+	runtime.rerender = rerender;
+	runtime.unmount = () => {
+		for (const cell of cells) {
+			cell.cleanup?.();
+			cell.cleanup = undefined;
+		}
+	};
+	const slot = () => {
+		const index = cursor++;
+		if (!cells[index]) cells[index] = {};
+		return cells[index];
+	};
+	const unchanged = (was, next) =>
+		was !== undefined &&
+		next !== undefined &&
+		was.length === next.length &&
+		was.every((value, index) => Object.is(value, next[index]));
+	globalThis.__spReactRuntime = {
+		useState: (init) => {
+			const cell = slot();
+			if (!("state" in cell))
+				cell.state = typeof init === "function" ? init() : init;
+			return [
+				cell.state,
+				(value) => {
+					const next = typeof value === "function" ? value(cell.state) : value;
+					if (Object.is(next, cell.state)) return;
+					cell.state = next;
+					rerender();
+				},
+			];
+		},
+		useRef: (init) => {
+			const cell = slot();
+			if (!("ref" in cell)) cell.ref = { current: init };
+			return cell.ref;
+		},
+		useCallback: (fn, deps) => {
+			const cell = slot();
+			if (!cell.fn || !unchanged(cell.deps, deps)) {
+				cell.fn = fn;
+				cell.deps = deps;
+			}
+			return cell.fn;
+		},
+		useMemo: (fn, deps) => {
+			const cell = slot();
+			if (!("value" in cell) || !unchanged(cell.deps, deps)) {
+				cell.value = fn();
+				cell.deps = deps;
+			}
+			return cell.value;
+		},
+		useEffect: (fn, deps) => {
+			const cell = slot();
+			if (unchanged(cell.deps, deps)) return;
+			cell.cleanup?.();
+			cell.deps = deps;
+			effects.push(() => {
+				cell.cleanup = fn();
+			});
+		},
+		useLayoutEffect: (fn, deps) => {
+			const cell = slot();
+			if (unchanged(cell.deps, deps)) return;
+			cell.cleanup?.();
+			cell.deps = deps;
+			effects.push(() => {
+				cell.cleanup = fn();
+			});
+		},
+		useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+	};
+	return runtime;
+}
+
+function resetHarness() {
+	__resetPaintCache();
+	subscriptions.length = 0;
+	historyRequests.length = 0;
+	rafQueue = [];
+	activeTimers.clear();
+	historyResponder = async () => ({
+		entries: [],
+		has_more: false,
+		cursor_missing: false,
+	});
+	useCanonicalSessionsStore.setState({
+		activeSessionId: null,
+		drafts: {},
+		sessions: [],
+	});
+}
+
+async function pump() {
+	const batch = rafQueue.splice(0);
+	for (const fn of batch) fn();
+	await Promise.resolve();
+	await Promise.resolve();
+}
+
+function deliver(frame, sub = subscriptions.at(-1)) {
+	sub.onEvent({ kind: "data", data: JSON.stringify(frame) });
+}
+
+function makeFrontend(overrides = {}) {
+	return {
+		state_version: 1,
+		session_id: SESSION,
+		epoch: "owner-ep-1",
+		sequence: 10,
+		cwd: "/repo/work",
+		conversation_title: "Cached title",
+		conversation_title_user_set: false,
+		conversation_title_forked: false,
+		goal: "Ship single-phase open",
+		active_agent: "coder",
+		active_team: "lopdev",
+		selected_model: null,
+		effective_model: null,
+		streaming: false,
+		generation: 1,
+		pending_gate: null,
+		history_cursor: "e1",
+		live_events: [],
+		queued_steering: [],
+		jobs: [],
+		todos: [],
+		wakes: [],
+		monitors: [],
+		mcp_servers: [],
+		model_catalogue: [],
+		context_tokens: 4000,
+		context_is_estimate: false,
+		context_window: 200000,
+		context_breakdown: null,
+		cumulative_parent_cost: 0.1,
+		subagent_cost: null,
+		cost_knowledge: "exact",
+		approval_mode: "auto",
+		approval_provenance: "session",
+		approval_global_mode: "ask",
+		...overrides,
+	};
+}
+
+function makeDurableEntry(id, text, ts = 1_700_000_000_000) {
+	return {
+		id,
+		type: "message",
+		ts,
+		payload: {
+			id,
+			role: "user",
+			content: text,
+		},
+	};
+}
+
+function makePaintedTranscript(ids = ["e1"]) {
+	const records = ids.map((id, i) => ({
+		id,
+		kind: "user",
+		text: `msg-${id}`,
+		ts: 1_700_000_000_000 + i * 1000,
+		live: false,
+	}));
+	return {
+		records,
+		index: new Map(records.map((r, i) => [r.id, i])),
+		oldestId: records[0]?.id ?? null,
+		oldestTs: records[0]?.ts ?? 0,
+		hasMore: false,
+		argsByCall: new Map(),
+		compacting: false,
+		compactingSince: null,
+	};
+}
+
+function openFrame(
+	seq,
+	{ gap = false, deltaResumed, epoch = "bridge-1" } = {},
+) {
+	return {
+		session_id: SESSION,
+		epoch,
+		seq,
+		type: "open",
+		payload: {
+			subscription_id: `sub-${seq}`,
+			gap,
+			watch_ttl_seconds: 45,
+			...(deltaResumed !== undefined ? { delta_resumed: deltaResumed } : {}),
+		},
+	};
+}
+
+function snapshotFrame(
+	seq,
+	{
+		cold = false,
+		attaching = false,
+		coldReason = null,
+		entries = [],
+		frontendOverrides = {},
+		epoch = "bridge-1",
+	} = {},
+) {
+	const frontend = makeFrontend(frontendOverrides);
+	return {
+		session_id: SESSION,
+		epoch,
+		seq,
+		type: "snapshot",
+		payload: {
+			frontend: {
+				state_version: 1,
+				epoch: frontend.epoch,
+				sequence: frontend.sequence,
+				live_cursor: "",
+				snapshot: frontend,
+			},
+			history: {
+				entries,
+				has_more: false,
+				cursor_missing: false,
+			},
+			cold,
+			cold_reason: coldReason,
+			attaching,
+		},
+	};
+}
+
+function mountStream(sessionId = SESSION) {
+	const runtime = makeRuntime();
+	const views = [];
+	runtime.render = () => {
+		const view = useCanonicalSessionStream(sessionId, true, true, sessionId);
+		views.push(view);
+		return view;
+	};
+	runtime.rerender();
+	return { runtime, views, latest: () => views.at(-1) };
+}
+
+test("cold/attaching snapshot preserves paintBusy and non-empty approval_mode/metadata until live frame settles", async () => {
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		busy: true,
+		cachedFrontend: makeFrontend({
+			approval_mode: "auto",
+			approval_provenance: "session",
+			approval_global_mode: "ask",
+			cwd: "/repo/cached",
+			conversation_title: "Working chat",
+			active_agent: "coder",
+			active_team: "lopdev",
+			goal: "Keep working line alive",
+		}),
+	});
+
+	const { runtime, latest } = mountStream();
+	assert.equal(latest().paintBusy, true);
+	assert.equal(latest().attaching, false);
+	assert.equal(latest().cachedFrontend?.approval_mode, "auto");
+
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			entries: [makeDurableEntry("e1", "hello")],
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 1,
+				streaming: false,
+				approval_mode: "",
+				approval_provenance: "",
+				approval_global_mode: "",
+				cwd: "",
+				conversation_title: "",
+				active_agent: "",
+				active_team: "",
+				goal: "",
+			},
+		}),
+	);
+	await pump();
+
+	// Cold+attaching frame MUST NOT blank the thinking indicator or header metadata.
+	assert.equal(latest().cold, true);
+	assert.equal(latest().attaching, true);
+	assert.equal(latest().paintBusy, true);
+	assert.ok(latest().cachedFrontend !== null);
+	assert.equal(latest().frontend?.approval_mode, "auto");
+	assert.equal(latest().frontend?.approval_provenance, "session");
+	assert.equal(latest().frontend?.approval_global_mode, "ask");
+	assert.equal(latest().frontend?.cwd, "/repo/cached");
+	assert.equal(latest().frontend?.conversation_title, "Working chat");
+	assert.equal(latest().frontend?.active_agent, "coder");
+	assert.equal(latest().frontend?.active_team, "lopdev");
+	assert.equal(latest().frontend?.goal, "Keep working line alive");
+
+	// Live rollover settles idle: paintBusy clears, attaching clears, live metadata wins.
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			attaching: false,
+			changes: {
+				epoch: "live-ep",
+				streaming: false,
+				approval_mode: "ask",
+				approval_provenance: "global",
+				approval_global_mode: "",
+				cwd: "/repo/live",
+			},
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+
+	assert.equal(latest().cold, false);
+	assert.equal(latest().attaching, false);
+	assert.equal(latest().paintBusy, false);
+	assert.equal(latest().cachedFrontend, null);
+	assert.equal(latest().frontend?.approval_mode, "ask");
+	assert.equal(latest().frontend?.approval_provenance, "global");
+	assert.equal(latest().frontend?.cwd, "/repo/live");
+
+	runtime.unmount();
+});
+
+test("same-sequence attaching: false update and non-attaching cold snapshot clear paintBusy cleanly", async () => {
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		busy: true,
+		cachedFrontend: makeFrontend({ approval_mode: "auto" }),
+	});
+	const { runtime, latest } = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 5,
+				streaming: false,
+				approval_mode: "",
+			},
+		}),
+	);
+	await pump();
+	assert.equal(latest().paintBusy, true);
+	assert.equal(latest().attaching, true);
+
+	// Attach gives up cold at identical epoch & sequence (no field delta).
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "cold-ep",
+			sequence: 5,
+			cold: true,
+			attaching: false,
+			changes: {},
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(latest().attaching, false);
+	assert.equal(latest().paintBusy, false);
+	assert.equal(latest().cachedFrontend, null);
+	assert.equal(latest().cold, true);
+	runtime.unmount();
+
+	// Non-attaching cold snapshot clears paintBusy immediately (no stuck spinner).
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		busy: true,
+		cachedFrontend: makeFrontend({ approval_mode: "auto" }),
+	});
+	const second = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: false,
+			frontendOverrides: {
+				streaming: false,
+				approval_mode: "",
+			},
+		}),
+	);
+	await pump();
+	assert.equal(second.latest().attaching, false);
+	assert.equal(second.latest().paintBusy, false);
+	assert.equal(second.latest().cachedFrontend, null);
+	assert.equal(second.latest().frontend?.approval_mode, "");
+	second.runtime.unmount();
+
+	// Live attach streaming handoff: paintBusy yields to frontend.streaming=true.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		busy: true,
+		cachedFrontend: makeFrontend(),
+	});
+	const third = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			frontendOverrides: { epoch: "cold-ep", sequence: 1, streaming: false },
+		}),
+	);
+	await pump();
+	assert.equal(third.latest().paintBusy, true);
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			attaching: false,
+			changes: { epoch: "live-ep", streaming: true },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(third.latest().paintBusy, false);
+	assert.equal(third.latest().attaching, false);
+	assert.equal(third.latest().frontend?.streaming, true);
+	third.runtime.unmount();
+});
+
+test("first open without paint-cache of a sidebar-busy session stays busy during cold/attaching and clears when settled idle", async () => {
+	resetHarness();
+	assert.equal(catalogueRowIndicatesBusy(undefined), false);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "busy", label: "Working" },
+		}),
+		true,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "delegating", label: "Delegating" },
+		}),
+		true,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			live_state: "busy",
+		}),
+		true,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "busy", label: "Working" },
+			link_down: true,
+		}),
+		false,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "busy", label: "Working" },
+			reachable: false,
+		}),
+		false,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "approval", label: "Needs approval" },
+			active: true,
+		}),
+		false,
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "recent", label: "Idle" },
+			live_state: "idle",
+			active: true,
+		}),
+		false,
+	);
+
+	useCanonicalSessionsStore.setState({
+		activeSessionId: SESSION,
+		drafts: {},
+		sessions: [
+			{
+				session_id: SESSION,
+				status: { code: "busy", label: "Working" },
+				live_state: "busy",
+			},
+		],
+	});
+
+	const { runtime, latest } = mountStream();
+	assert.equal(readPaint(SESSION), null);
+	assert.equal(latest().paintBusy, true);
+
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			entries: [makeDurableEntry("e1", "first")],
+			frontendOverrides: { epoch: "cold-ep", sequence: 1, streaming: false },
+		}),
+	);
+	await pump();
+	assert.equal(latest().attaching, true);
+	assert.equal(latest().paintBusy, true);
+
+	// Settle via frontend.replace{cold: false, streaming: false}.
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.replace",
+		payload: {
+			cold: false,
+			attaching: false,
+			frontend: {
+				state_version: 1,
+				epoch: "live-ep",
+				sequence: 2,
+				live_cursor: "",
+				snapshot: makeFrontend({
+					epoch: "live-ep",
+					sequence: 2,
+					streaming: false,
+				}),
+			},
+		},
+	});
+	await pump();
+	assert.equal(latest().attaching, false);
+	assert.equal(latest().paintBusy, false);
+	runtime.unmount();
+
+	// Clock-withhold guard in canonical-transcript.tsx prevents invented 0s timer
+	// while paintRunning survives across a non-stale cold/attaching snapshot.
+	const transcriptSrc = readFileSync(
+		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
+		"utf8",
+	);
+	assert.match(transcriptSrc, CLOCK_WITHHELD_RE);
+});
+
+test("subordinateColdMetadata ignores incoming non-empty values and returns empty when not subordinate", () => {
+	const prior = makeFrontend({
+		approval_mode: "auto",
+		approval_provenance: "session",
+		cwd: "/old",
+	});
+	const incoming = makeFrontend({
+		approval_mode: "ask",
+		approval_provenance: "",
+		cwd: "",
+	});
+	assert.deepEqual(subordinateColdMetadata(prior, incoming, false), {});
+	assert.deepEqual(subordinateColdMetadata(prior, incoming, true), {
+		cwd: "/old",
+	});
+});
+
+test("cold: true -> false triggers reconcileTail once to recover mid-gap durable rows; direct live snapshot does not", async () => {
+	resetHarness();
+	const e1 = makeDurableEntry("e1", "before-cold", 1_700_000_000_000);
+	const e2 = makeDurableEntry("e2", "mid-gap-durable", 1_700_000_001_000);
+	historyResponder = async () => ({
+		entries: [e1, e2],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const { runtime, latest } = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			coldReason: "attaching",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 1,
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+
+	// Cold snapshot with entries already proved `hydrated: true`.
+	assert.equal(latest().hydrated, true);
+	assert.equal(latest().cold, true);
+	const readsAfterCold = historyRequests.length;
+
+	// First transition cold: true -> false triggers exactly ONE reconcileTail.
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			attaching: false,
+			changes: { epoch: "live-ep", streaming: false },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(historyRequests.length, readsAfterCold + 1);
+	const ids = latest().transcript.records.map((r) => r.id);
+	assert.deepEqual(ids, ["e1", "e2"]);
+
+	// Subsequent cold: false updates do NOT trigger another reconcileTail.
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 4,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 3,
+			cold: false,
+			changes: { goal: "Updated goal" },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(historyRequests.length, readsAfterCold + 1);
+	runtime.unmount();
+
+	// Direct live snapshot (cold: false, journal tail) must NOT trigger /history.
+	resetHarness();
+	const live = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: false,
+			attaching: false,
+			coldReason: "live",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "live-ep",
+				sequence: 1,
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+	assert.equal(historyRequests.length, 0);
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			changes: { goal: "Still live" },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(historyRequests.length, 0);
+	live.runtime.unmount();
+
+	// Coalesced single batch [snapshot{cold: true}, frontend.update{cold: false}] also reconciles once.
+	resetHarness();
+	historyResponder = async () => ({
+		entries: [e1, e2],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const coalesced = mountStream();
+	deliver(openFrame(1, { gap: false }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			coldReason: "attaching",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 1,
+				history_cursor: null,
+			},
+		}),
+	);
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			attaching: false,
+			changes: { epoch: "live-ep", streaming: false },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(historyRequests.length, 1);
+	assert.deepEqual(
+		coalesced.latest().transcript.records.map((r) => r.id),
+		["e1", "e2"],
+	);
+	coalesced.runtime.unmount();
+});
+
+test("DesktopStreamRelay appends delta_resume=1 only when deltaResume, epoch, and afterSeq are all present", async () => {
+	const originalFetch = globalThis.fetch;
+	const seenUrls = [];
+	globalThis.fetch = async (url) => {
+		seenUrls.push(String(url));
+		return new Response(new ReadableStream({ start: (c) => c.close() }), {
+			status: 200,
+		});
+	};
+	try {
+		const relay = new DesktopStreamRelay("http://127.0.0.1:9999/", "tok");
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				epoch: "ep-1",
+				afterSeq: 42,
+				deltaResume: true,
+			},
+			() => {},
+		);
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				epoch: "ep-1",
+				afterSeq: 0,
+				deltaResume: true,
+			},
+			() => {},
+		);
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				epoch: "ep-1",
+				deltaResume: true,
+			},
+			() => {},
+		);
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				afterSeq: 42,
+				deltaResume: true,
+			},
+			() => {},
+		);
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				epoch: "ep-1",
+				afterSeq: 42,
+			},
+			() => {},
+		);
+		await new Promise((r) => setTimeout(r, 20));
+		relay.dispose();
+
+		const params = seenUrls.map((u) => new URL(u).searchParams);
+		assert.equal(params[0].get("delta_resume"), "1");
+		assert.equal(params[0].get("epoch"), "ep-1");
+		assert.equal(params[0].get("after_seq"), "42");
+		assert.equal(params[1].get("delta_resume"), "1");
+		assert.equal(params[1].get("after_seq"), "0");
+		assert.equal(params[2].get("delta_resume"), null);
+		assert.equal(params[3].get("delta_resume"), null);
+		assert.equal(params[4].get("delta_resume"), null);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("desktop-ipc validates and forwards boolean deltaResume on desktop-stream-subscribe", async () => {
+	const handlers = new Map();
+	globalThis.__spIpcHandlers = handlers;
+	const ipcBundle = await build({
+		stdin: {
+			contents: `export { registerDesktopIPC } from "./src/main/desktop-ipc";`,
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		tsconfig: "tsconfig.node.json",
+		write: false,
+		plugins: [
+			{
+				name: "sp-electron-stub",
+				setup(b) {
+					b.onResolve({ filter: ELECTRON_SPEC_RE }, () => ({
+						path: "electron",
+						namespace: "stub",
+					}));
+					b.onLoad({ filter: ANY_RE, namespace: "stub" }, () => ({
+						contents: `
+							export const ipcMain = {
+								handle: (ch, fn) => globalThis.__spIpcHandlers.set(ch, fn),
+								on: () => {},
+							};
+							export const shell = { openExternal: async () => {} };
+						`,
+						loader: "js",
+					}));
+				},
+			},
+		],
+	});
+	const { registerDesktopIPC } = await import(
+		`data:text/javascript;base64,${Buffer.from(ipcBundle.outputFiles[0].text).toString("base64")}`
+	);
+	const forwarded = [];
+	const mainFrame = { url: "http://127.0.0.1:5173/index.html" };
+	const sender = {
+		id: 7,
+		mainFrame,
+		isDestroyed: () => false,
+		send: () => {},
+		on: () => {},
+		once: () => {},
+	};
+	const fakeWindow = { webContents: sender, isDestroyed: () => false };
+	registerDesktopIPC(
+		() => fakeWindow,
+		"http://127.0.0.1:5173/index.html",
+		async () => ({ ok: true, result: {} }),
+		() => ({
+			subscribe: (args) => {
+				forwarded.push(args);
+				return { streamId: "0123456789abcdef0123456789abcdef" };
+			},
+			unsubscribe: () => {},
+		}),
+	);
+	const subHandler = handlers.get("desktop-stream-subscribe");
+	assert.ok(subHandler);
+	subHandler(
+		{ sender, senderFrame: mainFrame },
+		{ sessionId: SESSION, epoch: "ep-1", afterSeq: 7, deltaResume: true },
+	);
+	assert.equal(forwarded[0].deltaResume, true);
+	assert.throws(() =>
+		subHandler(
+			{ sender, senderFrame: mainFrame },
+			{ sessionId: SESSION, epoch: "ep-1", afterSeq: 7, deltaResume: "yes" },
+		),
+	);
+	globalThis.__spIpcHandlers = undefined;
+});
+
+test("paint-cache deltaResumeEligible disqualifies entries with stripped live/actionable frontend state", () => {
+	resetHarness();
+	const transcript = makePaintedTranscript(["e1"]);
+
+	writePaint(SESSION, {
+		transcript,
+		cachedFrontend: makeFrontend(),
+		streamEpoch: "ep-1",
+		lastSeq: 10,
+	});
+	assert.equal(canDeltaResumePaint(readPaint(SESSION)), true);
+
+	for (const [label, overrides] of [
+		["streaming", { streaming: true }],
+		["pending_gate", { pending_gate: { id: "g1", kind: "approval" } }],
+		["jobs", { jobs: [{ job_id: "j1", status: "running" }] }],
+		["queued_steering", { queued_steering: [{ id: "q1" }] }],
+		["asks_open", { asks_open: 1 }],
+		["unseen_attention", { attention: { unseen: true, revision: [1, 1] } }],
+	]) {
+		writePaint(SESSION, {
+			transcript,
+			cachedFrontend: makeFrontend(overrides),
+			streamEpoch: "ep-1",
+			lastSeq: 10,
+		});
+		assert.equal(
+			canDeltaResumePaint(readPaint(SESSION)),
+			false,
+			`${label} must disqualify zero-snapshot delta_resume`,
+		);
+	}
+
+	writePaint(SESSION, {
+		transcript,
+		cachedFrontend: makeFrontend(),
+		busy: true,
+		streamEpoch: "ep-1",
+		lastSeq: 10,
+	});
+	assert.equal(canDeltaResumePaint(readPaint(SESSION)), false);
+});
+
+test("delta_resume=1 settles immediately over cachedFrontend + replayed deltas and stays compatible with older servers", async () => {
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({
+			epoch: "owner-1",
+			sequence: 10,
+			goal: "Before resume",
+			approval_mode: "auto",
+		}),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+
+	const { runtime, latest } = mountStream();
+	assert.equal(subscriptions.length, 1);
+	assert.equal(subscriptions[0].args.epoch, "bridge-1");
+	assert.equal(subscriptions[0].args.afterSeq, 20);
+	assert.equal(subscriptions[0].args.deltaResume, true);
+
+	// Snapshot deadline timer was armed at connect().
+	assert.ok(activeTimers.size >= 1);
+
+	// Server accepts delta resume with open{gap: false, delta_resumed: true} + replay deltas (NO snapshot!).
+	deliver(openFrame(23, { gap: false, deltaResumed: true, epoch: "bridge-1" }));
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 21,
+		type: "frontend.update",
+		payload: {
+			epoch: "owner-1",
+			sequence: 11,
+			changes: { goal: "After delta resume", streaming: true },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 22,
+		type: "event",
+		payload: {
+			type: "message_start",
+			message: { id: "a-live", role: "assistant", content: "Streaming delta" },
+		},
+	});
+	await pump();
+
+	assert.equal(latest().status, "live");
+	assert.equal(latest().stale, false);
+	assert.equal(latest().hydrated, true);
+	assert.equal(latest().cachedFrontend, null);
+	assert.equal(latest().frontend?.goal, "After delta resume");
+	assert.equal(latest().frontend?.approval_mode, "auto");
+	assert.equal(latest().frontend?.streaming, true);
+	assert.ok(
+		latest().transcript.records.some((r) => r.id === "a-live"),
+		"replayed event folds immediately on top of cached transcript",
+	);
+
+	// Firing any remaining timers must NOT trip the snapshot deadline into unavailable.
+	for (const { fn } of [...activeTimers.values()]) fn();
+	await pump();
+	assert.equal(latest().status, "live");
+	runtime.unmount();
+
+	// Backward compatibility: older server omits delta_resumed -> MUST wait for snapshot.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({ epoch: "owner-1", sequence: 10 }),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const legacy = mountStream();
+	assert.equal(subscriptions[0].args.deltaResume, true);
+	deliver(openFrame(21, { gap: false, epoch: "bridge-1" }));
+	await pump();
+	assert.equal(legacy.latest().frontend, null);
+	assert.equal(legacy.latest().status, "connecting");
+	assert.ok(legacy.latest().cachedFrontend !== null);
+	assert.ok(activeTimers.size >= 1, "snapshot deadline stays armed");
+
+	// Gap response even with delta_resumed: true MUST still wait for snapshot.
+	deliver(openFrame(22, { gap: true, deltaResumed: true, epoch: "bridge-2" }));
+	await pump();
+	assert.equal(legacy.latest().frontend, null);
+
+	// Snapshot finally settles legacy stream.
+	deliver(snapshotFrame(23, { cold: false, epoch: "bridge-2" }));
+	await pump();
+	assert.equal(legacy.latest().status, "live");
+	assert.ok(legacy.latest().frontend !== null);
+	legacy.runtime.unmount();
+
+	// Reconnect retry after a pre-snapshot frame advances receiptRef drops deltaResume
+	// so any skipped pre-snapshot frontend.update cannot be lost.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({ epoch: "owner-1", sequence: 10 }),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const retryStream = mountStream();
+	assert.equal(subscriptions[0].args.deltaResume, true);
+	deliver(openFrame(21, { gap: false, epoch: "bridge-1" }));
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 21,
+		type: "event",
+		payload: {
+			type: "message_start",
+			message: { id: "partial-1", role: "assistant", content: "hi" },
+		},
+	});
+	await pump();
+	subscriptions[0].onEvent({ kind: "error", detail: "stream ended" });
+	for (const { fn } of [...activeTimers.values()]) fn();
+	await pump();
+	assert.equal(subscriptions.length, 2);
+	assert.equal(subscriptions[1].args.epoch, "bridge-1");
+	assert.equal(subscriptions[1].args.afterSeq, 21);
+	assert.equal(subscriptions[1].args.deltaResume, undefined);
+	retryStream.runtime.unmount();
+
+	// Absent cachedFrontend: delta_resumed: true MUST still wait for snapshot.
+	resetHarness();
+	const noCache = mountStream();
+	assert.equal(subscriptions[0].args.deltaResume, undefined);
+	deliver(openFrame(1, { gap: false, deltaResumed: true }));
+	await pump();
+	assert.equal(noCache.latest().frontend, null);
+	assert.equal(noCache.latest().status, "connecting");
+	noCache.runtime.unmount();
+});
+
+test("prewarmSessionStream and takePrewarmedStream enforce deltaResume parity", async () => {
+	const nativeCalls = [];
+	const prevApi = globalThis.window.api;
+	globalThis.window.api = {
+		desktop: {
+			stream: {
+				subscribe: (args) => {
+					const call = { args, disposed: false };
+					nativeCalls.push(call);
+					return {
+						streamId: Promise.resolve("0123456789abcdef0123456789abcdef"),
+						dispose: () => {
+							call.disposed = true;
+						},
+					};
+				},
+			},
+		},
+	};
+	try {
+		const apiBundle = await build({
+			stdin: {
+				contents: `
+					export {
+						discardPrewarmedStream,
+						prewarmSessionStream,
+						subscribeDesktopStream,
+					} from "./src/renderer/src/shared/api/local-operator/desktop-api";
+				`,
+				resolveDir: process.cwd(),
+			},
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			write: false,
+			alias: {
+				"@shared": "./src/renderer/src/shared",
+				"@shared/i18n": "./src/i18n",
+				"@features": "./src/renderer/src/features",
+			},
+			define: {
+				"import.meta.env": "{}",
+				"import.meta.env.DEV": "false",
+			},
+		});
+		const {
+			discardPrewarmedStream,
+			prewarmSessionStream,
+			subscribeDesktopStream,
+		} = await import(
+			`data:text/javascript;base64,${Buffer.from(apiBundle.outputFiles[0].text).toString("base64")}`
+		);
+
+		// Matching deltaResume adopts prewarm without opening a second stream.
+		prewarmSessionStream(SESSION, {
+			epoch: "ep-1",
+			afterSeq: 12,
+			deltaResume: true,
+			slot: "click",
+		});
+		assert.equal(nativeCalls.length, 1);
+		assert.equal(nativeCalls[0].args.deltaResume, true);
+		let decision = null;
+		const disposeAdopted = subscribeDesktopStream(
+			{ sessionId: SESSION, epoch: "ep-1", afterSeq: 12, deltaResume: true },
+			() => {},
+			(d) => {
+				decision = d;
+			},
+		);
+		assert.equal(decision, "adopted");
+		assert.equal(nativeCalls.length, 1);
+		disposeAdopted();
+
+		// Mismatched deltaResume (prewarm asked deltaResume, subscriber did not) refuses & disposes prewarm.
+		prewarmSessionStream(SESSION, {
+			epoch: "ep-1",
+			afterSeq: 12,
+			deltaResume: true,
+			slot: "hover",
+		});
+		assert.equal(nativeCalls.length, 2);
+		decision = null;
+		const disposeFresh = subscribeDesktopStream(
+			{ sessionId: SESSION, epoch: "ep-1", afterSeq: 12 },
+			() => {},
+			(d) => {
+				decision = d;
+			},
+		);
+		assert.equal(decision, "requested");
+		assert.equal(nativeCalls[1].disposed, true);
+		assert.equal(nativeCalls.length, 3);
+		assert.equal(nativeCalls[2].args.deltaResume, undefined);
+		disposeFresh();
+		discardPrewarmedStream(SESSION);
+	} finally {
+		globalThis.window.api = prevApi;
+	}
+});
+
+test("openConversation prewarms with deltaResume=true when paint-cache entry is eligible and omits it otherwise", async () => {
+	const prewarmCalls = [];
+	globalThis.__spPrewarm = (sessionId, options) => {
+		prewarmCalls.push({ sessionId, options });
+	};
+	const ocBundle = await build({
+		stdin: {
+			contents: `
+				export { openConversation } from "./src/renderer/src/features/chat/open-conversation";
+				export { __resetPaintCache, writePaint } from "./src/renderer/src/shared/store/paint-cache";
+				export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			`,
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		write: false,
+		alias: {
+			"@shared": "./src/renderer/src/shared",
+			"@shared/i18n": "./src/i18n",
+			"@features": "./src/renderer/src/features",
+		},
+		define: {
+			"import.meta.env": "{}",
+			"import.meta.env.DEV": "false",
+		},
+		plugins: [
+			{
+				name: "sp-oc-fixture",
+				setup(b) {
+					b.onResolve({ filter: DESKTOP_API_RE }, () => ({
+						path: "desktop-api",
+						namespace: "sp-oc",
+					}));
+					b.onLoad({ filter: ANY_RE, namespace: "sp-oc" }, () => ({
+						contents: `
+							export class DesktopControlError extends Error {}
+							export class UserFacingError extends Error {}
+							export const userFacingMessage = (e) => String(e?.message ?? e);
+							export const desktopResult = async () => ({});
+							export const subscribeDesktopStream = () => () => {};
+							export const prewarmSessionStream = (id, opts) => globalThis.__spPrewarm(id, opts);
+							export const discardPrewarmedStream = () => {};
+							export const discardHoverPrewarmedStream = () => {};
+							export const prewarmedSessionStreamId = () => null;
+						`,
+						loader: "js",
+					}));
+					b.onResolve({ filter: REACT_SPEC_RE }, () => ({
+						path: "react",
+						namespace: "sp-react",
+					}));
+					b.onLoad({ filter: ANY_RE, namespace: "sp-react" }, () => ({
+						contents: reactStandIn,
+						loader: "js",
+					}));
+				},
+			},
+		],
+	});
+	const oc = await import(
+		`data:text/javascript;base64,${Buffer.from(ocBundle.outputFiles[0].text).toString("base64")}`
+	);
+	const origSetTimeout = globalThis.setTimeout;
+	const spawnedTimers = [];
+	globalThis.setTimeout = (...args) => {
+		const handle = origSetTimeout(...args);
+		spawnedTimers.push(handle);
+		handle?.unref?.();
+		return handle;
+	};
+	try {
+		oc.__resetPaintCache();
+		oc.useCanonicalSessionsStore.setState({
+			activeSessionId: "000000000000",
+			activeDraftKey: null,
+			sessions: [],
+			placementFacts: {},
+			openSession: async () => true,
+		});
+		oc.writePaint(SESSION, {
+			transcript: makePaintedTranscript(["e1"]),
+			cachedFrontend: makeFrontend(),
+			streamEpoch: "ep-7",
+			lastSeq: 33,
+		});
+		await oc.openConversation(() => {}, SESSION, "sidebar");
+		assert.equal(prewarmCalls.length, 1);
+		assert.equal(prewarmCalls[0].options.epoch, "ep-7");
+		assert.equal(prewarmCalls[0].options.afterSeq, 33);
+		assert.equal(prewarmCalls[0].options.deltaResume, true);
+
+		// With pending_gate stripped by sanitizeCachedFrontend, cursor is kept but deltaResume is omitted.
+		oc.useCanonicalSessionsStore.setState({ activeSessionId: "000000000000" });
+		oc.writePaint(SESSION, {
+			transcript: makePaintedTranscript(["e1"]),
+			cachedFrontend: makeFrontend({ pending_gate: { id: "g1" } }),
+			streamEpoch: "ep-7",
+			lastSeq: 34,
+		});
+		await oc.openConversation(() => {}, SESSION, "sidebar");
+		assert.equal(prewarmCalls.length, 2);
+		assert.equal(prewarmCalls[1].options.epoch, "ep-7");
+		assert.equal(prewarmCalls[1].options.afterSeq, 34);
+		assert.equal(prewarmCalls[1].options.deltaResume, undefined);
+	} finally {
+		globalThis.setTimeout = origSetTimeout;
+		for (const handle of spawnedTimers) clearTimeout(handle);
+		globalThis.__spPrewarm = undefined;
+	}
+});

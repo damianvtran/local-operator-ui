@@ -2300,6 +2300,13 @@ export type DesktopSessionFrame =
 				subscription_id: string;
 				gap: boolean;
 				watch_ttl_seconds: number;
+				/**
+				 * True when the subscriber opted into `delta_resume=1` with a valid
+				 * `(epoch, after_seq)` cursor and the server satisfied the resume
+				 * strictly from replay deltas without emitting a full `snapshot` frame.
+				 * Additive: older backends omit this field and always send `snapshot`.
+				 */
+				delta_resumed?: boolean;
 			}
 	  >
 	| Receipt<"snapshot", DesktopSnapshot>
@@ -2324,6 +2331,12 @@ export type DesktopSessionFrame =
 				 * flip re-reads through `/history` as it always did.
 				 */
 				cold?: boolean;
+				/**
+				 * Additive sibling of `cold` from `_frontend`: true while a cold facade
+				 * is still binding to its live owner runtime, false once attach settles
+				 * (whether live or giving up cold).
+				 */
+				attaching?: boolean;
 				/**
 				 * The bridge could not deliver this frame's real delta, and sent a passive
 				 * notice instead.
@@ -2406,6 +2419,8 @@ export type DesktopSessionFrame =
 			{
 				frontend: CanonicalFrontendSync;
 				cold: boolean;
+				/** Additive attach flag matching `DesktopSnapshot.attaching`. */
+				attaching?: boolean;
 			}
 	  >
 	/**

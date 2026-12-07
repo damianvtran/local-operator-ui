@@ -10314,6 +10314,7 @@ export type DesktopAPI = {
 				sessionId: string;
 				epoch?: string;
 				afterSeq?: number;
+				deltaResume?: boolean;
 				/**
 				 * The open-frame negotiation (`docs/DESKTOP_API.md`), on the subscription
 				 * that carries the snapshot page. Sent by the caller rather than fixed in

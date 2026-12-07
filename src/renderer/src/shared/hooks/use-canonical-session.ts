@@ -133,7 +133,12 @@ import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { dropPaint, readPaint, writePaint } from "@shared/store/paint-cache";
+import {
+	canDeltaResumePaint,
+	dropPaint,
+	readPaint,
+	writePaint,
+} from "@shared/store/paint-cache";
 import type { PaintedScroll } from "@shared/store/paint-cache";
 import { forgetTurnCollapseOpen } from "@shared/store/turn-collapse-open";
 import { forgetWatchedRun } from "@shared/store/turn-collapse-watched";
@@ -147,9 +152,11 @@ function perfHudActive(): boolean {
 	}
 }
 
-function readPaintCursor(
-	sessionId: string | undefined,
-): { epoch: string; afterSeq: number } | null {
+function readPaintCursor(sessionId: string | undefined): {
+	epoch: string;
+	afterSeq: number;
+	deltaResume?: boolean;
+} | null {
 	if (!sessionId) return null;
 	const cached = readPaint(sessionId);
 	if (
@@ -157,7 +164,11 @@ function readPaintCursor(
 		cached.streamEpoch.length > 0 &&
 		typeof cached?.lastSeq === "number"
 	) {
-		return { epoch: cached.streamEpoch, afterSeq: cached.lastSeq };
+		return {
+			epoch: cached.streamEpoch,
+			afterSeq: cached.lastSeq,
+			...(canDeltaResumePaint(cached) ? { deltaResume: true } : {}),
+		};
 	}
 	return null;
 }
@@ -278,6 +289,59 @@ function subordinateOccupancy(
 		// for exactly this "we have the count, not its receipt" case.
 		last_usage: painted.last_usage ?? null,
 	};
+}
+
+/**
+ * Header and composer metadata fields that a cold/attaching snapshot may emit
+ * as blank `""` while the live owner runtime is still binding.
+ */
+const COLD_ATTACHING_STRING_FIELDS = [
+	"cwd",
+	"conversation_title",
+	"active_agent",
+	"active_team",
+	"goal",
+] as const;
+
+function nonEmptyString(value: unknown): string | null {
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Retain non-empty `approval_mode` (with its companion provenance/global mode)
+ * and non-empty header metadata from a prior/cached frontend when a snapshot
+ * arrives with `cold === true && attaching === true` and emits blank `""`.
+ *
+ * Strictly scoped to `subordinate === true`: once the live owner binds
+ * (`cold: false` or `attaching: false`), its fields apply verbatim.
+ */
+export function subordinateColdMetadata(
+	prior: CanonicalFrontendState | null | undefined,
+	incoming: CanonicalFrontendState,
+	subordinate: boolean,
+): Partial<CanonicalFrontendState> {
+	if (!subordinate || !prior) return {};
+	const carried: Partial<CanonicalFrontendState> = {};
+	for (const key of COLD_ATTACHING_STRING_FIELDS) {
+		if (nonEmptyString(incoming[key]) !== null) continue;
+		const prev = nonEmptyString(prior[key]);
+		if (prev !== null) carried[key] = prev;
+	}
+	if (nonEmptyString(incoming.approval_mode) === null) {
+		const prevMode = nonEmptyString(prior.approval_mode);
+		if (prevMode !== null) {
+			carried.approval_mode = prevMode;
+			if (nonEmptyString(incoming.approval_provenance) === null) {
+				const prevProv = nonEmptyString(prior.approval_provenance);
+				if (prevProv !== null) carried.approval_provenance = prevProv;
+			}
+			if (nonEmptyString(incoming.approval_global_mode) === null) {
+				const prevGlobal = nonEmptyString(prior.approval_global_mode);
+				if (prevGlobal !== null) carried.approval_global_mode = prevGlobal;
+			}
+		}
+	}
+	return carried;
 }
 
 function applyAsideDeltas(frames: DesktopSessionFrame[]): void {
@@ -407,6 +471,13 @@ export type CanonicalSessionView = {
 	pendingModel: CanonicalModel | null;
 	history: DesktopHistoryPage | null;
 	cold: boolean;
+	/**
+	 * True while the last accepted snapshot/update reported a cold facade still
+	 * binding to its live owner runtime (`cold === true && attaching === true`).
+	 * Cleared once a `cold: false` or `attaching: false` frame (or terminal
+	 * stream state) settles the attach.
+	 */
+	attaching: boolean;
 	subscriptionId: string | null;
 	/**
 	 * Whether this session's durable history has been PROVEN loaded.
@@ -2484,6 +2555,54 @@ const RUNNING_CATALOGUE_STATUS_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Catalogue status codes that positively mean a turn is actively running
+ * (used to seed `paintBusy` on cold/attaching opens without a cached busy bit).
+ * Deliberately excludes gate-parked (`approval`, `answer`, `waiting`), broken
+ * (`wedged`, `error`), and unread/recent states.
+ */
+const ACTIVE_BUSY_CATALOGUE_STATUS_CODES: ReadonlySet<string> = new Set([
+	"busy",
+	"delegating",
+	"running",
+	"streaming",
+]);
+
+const ACTIVE_BUSY_LIVE_STATES: ReadonlySet<string> = new Set([
+	"busy",
+	"running",
+	"streaming",
+]);
+
+/**
+ * Whether an in-memory sidebar catalogue row says `sessionId` is actively
+ * running/streaming right now. Fails closed on absent, link-down, or
+ * unreachable rows so stale/offline entries never raise a working spinner.
+ */
+export function catalogueRowIndicatesBusy(
+	row: CanonicalSessionRow | undefined,
+): boolean {
+	if (!row || row.link_down === true || row.reachable === false) return false;
+	const code = row.status?.code;
+	if (code && ACTIVE_BUSY_CATALOGUE_STATUS_CODES.has(code)) return true;
+	if (
+		typeof row.live_state === "string" &&
+		ACTIVE_BUSY_LIVE_STATES.has(row.live_state)
+	) {
+		return true;
+	}
+	return false;
+}
+
+function catalogueRowFor(
+	sessionId: string | undefined,
+): CanonicalSessionRow | undefined {
+	if (!sessionId) return undefined;
+	return useCanonicalSessionsStore
+		.getState?.()
+		?.sessions?.find((row) => row.session_id === sessionId);
+}
+
+/**
  * Reconcile a cached `paintBusy` claim against the live catalogue row.
  *
  * When a cached paint recorded a running turn (`busy === true`), but the live
@@ -2553,18 +2672,17 @@ function paintSeed(sessionId: string): {
 			owedLabels: NO_LABELS_PENDING,
 			markLabels: NO_LABELS_MARKED,
 			scroll: null,
-			busy: false,
+			// First open with no cached paint: seed busy truth from the sidebar
+			// catalogue row when it is already known to be running/streaming in
+			// memory so a cold/attaching first frame does not paint idle chrome.
+			busy: catalogueRowIndicatesBusy(catalogueRowFor(sessionId)),
 			complete: null,
 			cachedFrontend: null,
 			openFrame: null,
 			hasMore: false,
 		};
 	}
-	const catalogueRow = cached.busy
-		? useCanonicalSessionsStore
-				.getState?.()
-				?.sessions?.find((row) => row.session_id === sessionId)
-		: undefined;
+	const catalogueRow = cached.busy ? catalogueRowFor(sessionId) : undefined;
 	return {
 		transcript: cached.transcript,
 		stale: true,
@@ -3033,6 +3151,7 @@ export function useCanonicalSessionStream(
 			pendingModel: null,
 			history: null,
 			cold: false,
+			attaching: false,
 			subscriptionId: null,
 			ownerEpoch: null,
 			receipt: null,
@@ -3353,17 +3472,34 @@ export function useCanonicalSessionStream(
 	 */
 	const receiptRef = useRef<{ epoch: string; seq: number } | null>(null);
 	const initialCursorRef = useRef<
-		{ epoch: string; afterSeq: number } | null | undefined
+		| { epoch: string; afterSeq: number; deltaResume?: boolean }
+		| null
+		| undefined
 	>(undefined);
 	if (initialCursorRef.current === undefined) {
 		initialCursorRef.current = readPaintCursor(sessionId);
 	}
-	const seedCursorRef = useRef<{ epoch: string; afterSeq: number } | null>(
-		initialCursorRef.current,
+	const seedCursorRef = useRef<{
+		epoch: string;
+		afterSeq: number;
+		deltaResume?: boolean;
+	} | null>(initialCursorRef.current);
+	const seedCachedColdRef = useRef<boolean>(
+		sessionId ? readPaint(sessionId)?.cachedCold === true : false,
 	);
-	const reconnectRef = useRef<{ epoch?: string; afterSeq?: number }>(
-		initialCursorRef.current ?? {},
-	);
+	/**
+	 * Tracks whether the pane's current hydration originated from a `cold: true`
+	 * snapshot (even when that snapshot's history page already set
+	 * `view.hydrated = true`). Cleared on the first `cold: true -> false`
+	 * transition (which schedules one `reconcileTail` to recover durable rows
+	 * appended during `[cold_snapshot, bind]`) or on a direct live `snapshot`.
+	 */
+	const hydratedFromColdRef = useRef(false);
+	const reconnectRef = useRef<{
+		epoch?: string;
+		afterSeq?: number;
+		deltaResume?: boolean;
+	}>(initialCursorRef.current ?? {});
 	const sessionAbortRef = useRef<AbortController>(new AbortController());
 	/**
 	 * The user-visible Retry, owned by the effect that holds the stream.
@@ -4238,6 +4374,8 @@ export function useCanonicalSessionStream(
 						failure: historyUnreadable(),
 						heldFrontend: null,
 						cachedFrontend: null,
+						attaching: false,
+						paintBusy: false,
 						// The read gave up, so the banner's press has no answer coming.
 						...(state.liveUpdatesReloading
 							? { liveUpdatesReloadFailed: true }
@@ -5180,6 +5318,8 @@ export function useCanonicalSessionStream(
 			}
 			performance.mark("lop:transcript:flush:start");
 
+			let nextHydratedFromCold = hydratedFromColdRef.current;
+			let warmedFromCold = false;
 			commitView((current) => {
 				let next = { ...current };
 				// Replay collects until the snapshot lands; applying an old delta
@@ -5193,6 +5333,8 @@ export function useCanonicalSessionStream(
 				let snapshotted = next.frontend !== null;
 				// Reset per run: the updater is pure in shape and may run twice.
 				fencedPage = false;
+				nextHydratedFromCold = hydratedFromColdRef.current;
+				warmedFromCold = false;
 				let replayTranscript: TranscriptState | null = null;
 				const now = Date.now();
 				for (const frame of frames) {
@@ -5227,10 +5369,13 @@ export function useCanonicalSessionStream(
 							frontend: null,
 							heldFrontend: next.frontend ?? next.heldFrontend,
 							history: null,
+							attaching: false,
 							terminal: null,
 							status: "reconnecting",
 							transcript: markLiveRecordsTruncated(next.transcript),
 						};
+						nextHydratedFromCold = false;
+						warmedFromCold = false;
 						snapshotted = false;
 						continue;
 					}
@@ -5319,6 +5464,7 @@ export function useCanonicalSessionStream(
 								frontend: null,
 								heldFrontend: held,
 								history: null,
+								attaching: false,
 								transcript: markLiveRecordsTruncated(next.transcript),
 							};
 							/*
@@ -5362,7 +5508,47 @@ export function useCanonicalSessionStream(
 							 */
 							if (held && next.status === "live")
 								next = { ...next, status: "reconnecting" };
+							nextHydratedFromCold = false;
+							warmedFromCold = false;
 							snapshotted = false;
+						} else if (
+							frame.payload.delta_resumed === true &&
+							next.frontend === null &&
+							next.cachedFrontend !== null
+						) {
+							/*
+							 * Zero-snapshot SSE delta resume (`delta_resume=1`): the server
+							 * verified cursor continuity (`gap === false`) and will deliver
+							 * only frames strictly after `after_seq` with no full `snapshot`.
+							 * Promote the eligible `cachedFrontend` into active state now so
+							 * replayed `event` and `frontend.update` frames immediately fold
+							 * on top of the exact cached transcript window.
+							 */
+							const promoted = next.cachedFrontend;
+							const resumedCold = seedCachedColdRef.current;
+							next = {
+								...next,
+								status: "live",
+								stale: false,
+								paintBusy: false,
+								paintScroll: null,
+								cachedFrontend: null,
+								frontend: promoted,
+								ownerEpoch: promoted.epoch,
+								cold: resumedCold,
+								attaching: false,
+								contextCarried: false,
+								failure: null,
+								hydrated: next.hydrated || next.transcript.records.length > 0,
+								liveUpdatesPaused: false,
+								liveUpdatesNotice: "none",
+								liveUpdatesReloadFailed: false,
+								liveUpdatesReloading: false,
+							};
+							nextHydratedFromCold = resumedCold;
+							warmedFromCold = false;
+							snapshotted = true;
+							replayTranscript = null;
 						}
 						continue;
 					}
@@ -5501,11 +5687,28 @@ export function useCanonicalSessionStream(
 							performance.clearMarks("lop:open:seed:start");
 							performance.clearMarks("lop:open:seed:end");
 							performance.clearMeasures("lop:open:seed");
+							const coldAttaching =
+								snapshot.cold === true && snapshot.attaching === true;
 							const carriedReading = subordinateOccupancy(
 								next.frontend ?? next.heldFrontend,
 								snapshot.frontend.snapshot,
 								snapshot.cold === true || snapshot.attaching === true,
 							);
+							const carriedMetadata = subordinateColdMetadata(
+								next.frontend ?? next.heldFrontend ?? next.cachedFrontend,
+								snapshot.frontend.snapshot,
+								coldAttaching,
+							);
+							// When a cold snapshot beats the live runtime attach
+							// (`cold === true && attaching === true`), keep the paint's busy
+							// claim (or seed it from an actively running sidebar catalogue row
+							// on a cache-less first open) until the attach settles so the
+							// thinking/working line does not flicker off mid-open.
+							const nextPaintBusy =
+								coldAttaching && snapshot.frontend.snapshot.streaming !== true
+									? next.paintBusy ||
+										catalogueRowIndicatesBusy(catalogueRowFor(sessionId))
+									: false;
 							next = {
 								...next,
 								contextCarried: Object.keys(carriedReading).length > 0,
@@ -5521,11 +5724,11 @@ export function useCanonicalSessionStream(
 								// The fresh owner has answered; its readings and liveness can
 								// paint immediately, even if history still owes a tail.
 								stale: false,
-								// And the paint's claim about a running turn goes with it: the
-								// snapshot's own `frontend.streaming` is the authority from this
-								// commit on, so a flag the owner's answer did not keep cannot
-								// outlive the answer.
-								paintBusy: false,
+								// Once attach settles (or when the snapshot is not cold+attaching),
+								// the snapshot's own `frontend.streaming` is the authority and
+								// clears the seeded claim; while `cold && attaching`, keep busy
+								// truth alive until attach completes.
+								paintBusy: nextPaintBusy,
 								paintScroll: null,
 								// Do not move the same cached suffix to the top just because
 								// its owner answered without a usable page. Retire its anchor
@@ -5535,15 +5738,16 @@ export function useCanonicalSessionStream(
 									? null
 									: next.cachedOpenFrame,
 								cachedHasMore: pageProvesHistory ? false : next.cachedHasMore,
-								cachedFrontend: null,
+								cachedFrontend: coldAttaching ? next.cachedFrontend : null,
 								frontend: {
 									...snapshot.frontend.snapshot,
 									/*
 									 * A cold/attaching snapshot is the DURABLE reading, not the
 									 * live one; it must not walk a painted measurement back. See
-									 * `subordinateOccupancy`.
+									 * `subordinateOccupancy` and `subordinateColdMetadata`.
 									 */
 									...carriedReading,
+									...carriedMetadata,
 									attention: mergeCompletionAttention(
 										next.frontend?.attention,
 										snapshot.frontend.snapshot.attention,
@@ -5563,6 +5767,7 @@ export function useCanonicalSessionStream(
 								 */
 								history: pageFenced ? next.history : snapshot.history,
 								cold: snapshot.cold,
+								attaching: coldAttaching,
 								ownerEpoch: snapshot.frontend.epoch,
 								failure: null,
 								// A page that was APPLIED is proof, and its absence is not: with
@@ -5601,6 +5806,12 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloading: false,
 								transcript,
 							};
+							// Track whether the latest snapshot was cold so the first
+							// subsequent `cold: true -> false` update/replace reconciles any
+							// durable rows written during `[cold_snapshot, bind]`. A direct
+							// live snapshot (`cold: false`) needs no extra `/history` read.
+							nextHydratedFromCold = snapshot.cold === true;
+							warmedFromCold = false;
 							snapshotted = true;
 							replayTranscript = null;
 						}
@@ -5686,6 +5897,51 @@ export function useCanonicalSessionStream(
 								(next.frontend.sequence < update.sequence ||
 									(next.frontend.sequence === update.sequence && fullState)))
 						) {
+							const nextCold =
+								typeof update.cold === "boolean" ? update.cold : next.cold;
+							const nextAttaching =
+								update.cold === false || update.attaching === false
+									? false
+									: typeof update.attaching === "boolean"
+										? update.attaching && nextCold
+										: rollover
+											? false
+											: next.attaching && nextCold;
+							const mergedFrontend: CanonicalFrontendState = {
+								...next.frontend,
+								...changes,
+								/*
+								 * THE LIVE ROSTER'S DELTA, folded over the roster this view already
+								 * paints. `changes.jobs` (the snapshot's full list) OUTRANKS it when
+								 * both are present - see the module's own note - so the delta is
+								 * applied only when the update did not carry the whole list. `== null`
+								 * covers a producer that states an absent roster as null; folding a
+								 * delta over `null` would throw inside the frame loop.
+								 */
+								...(changes.jobs == null && update.job_deltas
+									? {
+											jobs: applyJobDeltas(
+												next.frontend.jobs ?? [],
+												update.job_deltas,
+											),
+										}
+									: {}),
+								attention: mergeCompletionAttention(
+									next.frontend.attention,
+									changes.attention,
+									sessionId,
+								),
+								sequence: update.sequence,
+							};
+							const carriedMeta = subordinateColdMetadata(
+								next.frontend ?? next.cachedFrontend,
+								mergedFrontend,
+								nextAttaching,
+							);
+							const nextFrontend =
+								Object.keys(carriedMeta).length > 0
+									? { ...mergedFrontend, ...carriedMeta }
+									: mergedFrontend;
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
 							next = {
@@ -5694,32 +5950,13 @@ export function useCanonicalSessionStream(
 								// live reading, so a carried qualification ends here.
 								contextCarried: false,
 								ownerEpoch: rollover ? update.epoch : next.ownerEpoch,
-								frontend: {
-									...next.frontend,
-									...changes,
-									/*
-									 * THE LIVE ROSTER'S DELTA, folded over the roster this view already
-									 * paints. `changes.jobs` (the snapshot's full list) OUTRANKS it when
-									 * both are present - see the module's own note - so the delta is
-									 * applied only when the update did not carry the whole list. `== null`
-									 * covers a producer that states an absent roster as null; folding a
-									 * delta over `null` would throw inside the frame loop.
-									 */
-									...(changes.jobs == null && update.job_deltas
-										? {
-												jobs: applyJobDeltas(
-													next.frontend.jobs ?? [],
-													update.job_deltas,
-												),
-											}
-										: {}),
-									attention: mergeCompletionAttention(
-										next.frontend.attention,
-										changes.attention,
-										sessionId,
-									),
-									sequence: update.sequence,
-								},
+								frontend: nextFrontend,
+								attaching: nextAttaching,
+								paintBusy:
+									nextAttaching && nextFrontend.streaming !== true
+										? next.paintBusy
+										: false,
+								cachedFrontend: nextAttaching ? next.cachedFrontend : null,
 								/*
 								 * AND THE COLD PAIR RIDES THIS FRAME TOO (remote-load-hydration, QA round 1
 								 * Q1). The daemon merges the same fields the snapshot carries onto every
@@ -5735,6 +5972,15 @@ export function useCanonicalSessionStream(
 									? { cold: update.cold }
 									: {}),
 							};
+							if (update.cold === false) {
+								if (nextHydratedFromCold) {
+									warmedFromCold = true;
+									nextHydratedFromCold = false;
+								}
+							} else if (update.cold === true) {
+								nextHydratedFromCold = true;
+								warmedFromCold = false;
+							}
 							/*
 							 * THE CLEAR RULE IS ORIGIN-AWARE, because the two notices lose
 							 * different kinds of fact (code review round 2, MAJOR-1).
@@ -5762,6 +6008,29 @@ export function useCanonicalSessionStream(
 									liveUpdatesReloading: false,
 									liveUpdatesReloadFailed: false,
 								};
+						} else if (
+							next.attaching &&
+							update.epoch === next.ownerEpoch &&
+							update.sequence === next.frontend.sequence &&
+							(update.cold === false || update.attaching === false)
+						) {
+							// Attach settled at the same owner epoch and sequence without a
+							// field-delta advance (e.g. cold attach finished idle or gave up).
+							// Do not fold stale `changes`; only retire the envelope attach state
+							// so `paintBusy` can never stay stuck true.
+							next = {
+								...next,
+								...(typeof update.cold === "boolean"
+									? { cold: update.cold }
+									: {}),
+								attaching: false,
+								paintBusy: false,
+								cachedFrontend: null,
+							};
+							if (update.cold === false && nextHydratedFromCold) {
+								warmedFromCold = true;
+								nextHydratedFromCold = false;
+							}
 						}
 						continue;
 					}
@@ -5801,14 +6070,27 @@ export function useCanonicalSessionStream(
 							acceptFrontendReplace(priorCursor, sessionId, frame)
 						) {
 							const replaced = frame.payload.frontend;
+							const nextAttaching =
+								frame.payload.cold === true && frame.payload.attaching === true;
 							const carriedReplacement = subordinateOccupancy(
 								next.frontend,
 								replaced.snapshot,
 								frame.payload.cold === true,
 							);
+							const carriedMeta = subordinateColdMetadata(
+								next.frontend ?? next.cachedFrontend,
+								replaced.snapshot,
+								nextAttaching,
+							);
 							next = {
 								...next,
-								cachedFrontend: null,
+								cachedFrontend: nextAttaching ? next.cachedFrontend : null,
+								attaching: nextAttaching,
+								paintBusy:
+									nextAttaching && replaced.snapshot.streaming !== true
+										? next.paintBusy ||
+											catalogueRowIndicatesBusy(catalogueRowFor(sessionId))
+										: false,
 								contextCarried: Object.keys(carriedReplacement).length > 0,
 								frontend: {
 									...replaced.snapshot,
@@ -5819,6 +6101,7 @@ export function useCanonicalSessionStream(
 									 * must obey the same rule as a cold snapshot's.
 									 */
 									...carriedReplacement,
+									...carriedMeta,
 									attention: mergeCompletionAttention(
 										next.frontend.attention,
 										replaced.snapshot.attention,
@@ -5836,6 +6119,15 @@ export function useCanonicalSessionStream(
 										}
 									: {}),
 							};
+							if (frame.payload.cold === false) {
+								if (nextHydratedFromCold) {
+									warmedFromCold = true;
+									nextHydratedFromCold = false;
+								}
+							} else if (frame.payload.cold === true) {
+								nextHydratedFromCold = true;
+								warmedFromCold = false;
+							}
 						}
 						continue;
 					}
@@ -6056,6 +6348,13 @@ export function useCanonicalSessionStream(
 					next = { ...next, heldFrontend: next.frontend };
 				return next;
 			});
+			hydratedFromColdRef.current = nextHydratedFromCold;
+			if (warmedFromCold) {
+				// Seed connection proof from already-held durable rows so a warm
+				// transition batch carrying no snapshot stops walking as soon as the
+				// tail overlaps what the cold snapshot painted.
+				for (const key of heldIds) paintedEntryIds.add(key);
+			}
 			if (firstAttempts.length > 0) {
 				/*
 				 * Painted once is forever FOR THIS CONVERSATION: recorded here, in the
@@ -6083,8 +6382,14 @@ export function useCanonicalSessionStream(
 				!reconcileOwed &&
 				/* The warm's own read is not "happening anyway": it is not the
 				 * settle's debt, so a settle-only batch does not pay for it. */
-				!warmedUnproven;
-			if (reconcileOwed || missingLabels.length > 0 || warmedUnproven) {
+				!warmedUnproven &&
+				!warmedFromCold;
+			if (
+				reconcileOwed ||
+				missingLabels.length > 0 ||
+				warmedUnproven ||
+				warmedFromCold
+			) {
 				const targets = new Set(missingLabels);
 				const order = labelGapRef.current.order;
 				void reconcileTail(
@@ -6275,6 +6580,8 @@ export function useCanonicalSessionStream(
 					// says it is still being refreshed.
 					heldFrontend: null,
 					cachedFrontend: null,
+					attaching: false,
+					paintBusy: false,
 				}));
 				if (rechecked) return;
 				rechecked = true;
@@ -6355,11 +6662,25 @@ export function useCanonicalSessionStream(
 				) ||
 					Boolean(transcript.oldestId) ||
 					journalBodyOwedIds(transcript).length > 0);
+			const hasReconnectCursor =
+				typeof reconnect.epoch === "string" &&
+				reconnect.epoch.length > 0 &&
+				typeof reconnect.afterSeq === "number";
+			const cachedFrontendReady = sameStreamSession
+				? viewRef.current.cachedFrontend !== null &&
+					viewRef.current.frontend === null &&
+					receiptRef.current === null
+				: readPaint(sessionId)?.cachedFrontend != null;
+			const deltaResume =
+				hasReconnectCursor &&
+				reconnect.deltaResume === true &&
+				cachedFrontendReady;
 			dispose = subscribeDesktopStream(
 				{
 					sessionId,
 					epoch: reconnect.epoch,
 					afterSeq: reconnect.afterSeq,
+					...(deltaResume ? { deltaResume: true } : {}),
 					openFrame: openFrameRef.current,
 					inlineUi,
 					...condensedArgs,
@@ -6489,6 +6810,8 @@ export function useCanonicalSessionStream(
 								// applies to every other reading of the same session.
 								heldFrontend: null,
 								cachedFrontend: null,
+								attaching: false,
+								paintBusy: false,
 								cachedOpenFrame: null,
 								cachedHasMore: false,
 							}));
@@ -6552,6 +6875,8 @@ export function useCanonicalSessionStream(
 								// describe a stream. Cleared with the budget.
 								heldFrontend: null,
 								cachedFrontend: null,
+								attaching: false,
+								paintBusy: false,
 							}));
 							return;
 						}
@@ -6703,9 +7028,10 @@ export function useCanonicalSessionStream(
 								}
 							}
 						}
-						// Reaching a snapshot is the only proof the stream really works: an
-						// authenticated `open` can still be followed by an immediate close,
-						// and resetting the budget there would let that pair retry forever.
+						// Reaching a snapshot (or a verified zero-snapshot `delta_resumed`
+						// `open` over a waiting `cachedFrontend`) proves the stream really
+						// works: reset retry backoff and retire the snapshot deadline so a
+						// delta-resumed stream never times out waiting for an omitted snapshot.
 						if (frame.type === "snapshot") {
 							// The open trace's `snapshot` stage (received + parsed, not
 							// yet folded); first write wins, so later snapshots are free.
@@ -6722,6 +7048,17 @@ export function useCanonicalSessionStream(
 							attempt = 0;
 							clearSnapshotTimer();
 							// A later stall is a new one and earns its own re-check.
+							rechecked = false;
+						} else if (
+							frame.type === "open" &&
+							frame.payload.gap === false &&
+							frame.payload.delta_resumed === true &&
+							viewRef.current.frontend === null &&
+							viewRef.current.cachedFrontend !== null
+						) {
+							openTrace.note(sessionId, "snapshot", openTraceToken);
+							attempt = 0;
+							clearSnapshotTimer();
 							rechecked = false;
 						}
 						pending.current.push(frame);
@@ -7094,6 +7431,9 @@ export function useCanonicalSessionStream(
 		}
 		const nextSeedCursor = readPaintCursor(sessionId);
 		seedCursorRef.current = nextSeedCursor;
+		seedCachedColdRef.current = sessionId
+			? readPaint(sessionId)?.cachedCold === true
+			: false;
 		reconnectRef.current = nextSeedCursor ?? {};
 		receiptRef.current = null;
 		// The transcript is replaced below, so a previous session's anchors must
@@ -7166,7 +7506,10 @@ export function useCanonicalSessionStream(
 		 * instant under an id its own page never delivered. A fresh session starts
 		 * empty, which only ever costs the arm a walk.
 		 */
-		if (!sameSession) pageBornIds.current = new Set();
+		if (!sameSession) {
+			pageBornIds.current = new Set();
+			hydratedFromColdRef.current = false;
+		}
 		commitView((current) => ({
 			...current,
 			frontend: null,
@@ -7192,6 +7535,8 @@ export function useCanonicalSessionStream(
 			// conversation that is no longer on screen.
 			pendingModel: null,
 			history: null,
+			cold: sameSession ? current.cold : false,
+			attaching: sameSession ? current.attaching : false,
 			terminal: null,
 			/*
 			 * The completion counter shares the transcript's lifetime, so it is kept
@@ -7216,7 +7561,15 @@ export function useCanonicalSessionStream(
 			// place is spent by then - `null` keeps it from being restored twice),
 			// and a genuine change takes the new paint's.
 			paintScroll: sameSession ? null : (seed?.scroll ?? null),
-			paintBusy: sameSession ? current.paintBusy : seed?.busy === true,
+			paintBusy: sameSession
+				? current.paintBusy
+				: seed
+					? catalogueReconciledPaintBusy(
+							seed.busy,
+							seed.savedAt,
+							seed.busy ? catalogueRowFor(sessionId) : undefined,
+						)
+					: catalogueRowIndicatesBusy(catalogueRowFor(sessionId)),
 			paintComplete: sameSession
 				? current.paintComplete
 				: (seed?.complete ?? null),
@@ -7395,6 +7748,15 @@ export function useCanonicalSessionStream(
 					streamEpoch:
 						receiptRef.current?.epoch ?? seedCursorRef.current?.epoch,
 					lastSeq: receiptRef.current?.seq ?? seedCursorRef.current?.afterSeq,
+					deltaResumeEligible:
+						(viewRef.current.frontend ?? viewRef.current.heldFrontend) !== null
+							? !viewRef.current.attaching && !viewRef.current.liveUpdatesPaused
+							: seedCursorRef.current?.deltaResume === true &&
+								receiptRef.current === null,
+					cachedCold:
+						(viewRef.current.frontend ?? viewRef.current.heldFrontend) !== null
+							? viewRef.current.cold
+							: seedCachedColdRef.current,
 				});
 			/*
 			 * AND THIS PANE'S OUTSTANDING READS GO WITH IT (agent review round 3, M2's

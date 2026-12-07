@@ -252,7 +252,61 @@ export type PaintedConversation = {
 	streamEpoch?: string;
 	/** Last SSE sequence number paired with `streamEpoch`. */
 	lastSeq?: number;
+	/**
+	 * True when this paint cache entry has an exact durable+event cursor AND a
+	 * complete `cachedFrontend` (no trimmed rows, no dropped in-flight rows, no
+	 * live/actionable fields stripped by `sanitizeCachedFrontend`), so the caller
+	 * may opt into `delta_resume=1` and promote `cachedFrontend` directly on
+	 * `open{gap: false, delta_resumed: true}` without waiting for a full snapshot.
+	 */
+	deltaResumeEligible?: boolean;
+	/** Whether the facade was `cold` when `cachedFrontend` was captured. */
+	cachedCold?: boolean;
 };
+
+/**
+ * Whether `sanitizeCachedFrontend` removes live/actionable fields that a
+ * zero-snapshot `delta_resume=1` open cannot reconstruct when zero new frames
+ * were published while away.
+ */
+function frontendHasStrippedLiveState(
+	frontend: CanonicalFrontendState,
+): boolean {
+	return (
+		frontend.streaming === true ||
+		frontend.pending_gate != null ||
+		(frontend.live_events?.length ?? 0) > 0 ||
+		(frontend.queued_steering?.length ?? 0) > 0 ||
+		(frontend.jobs?.length ?? 0) > 0 ||
+		frontend.loop != null ||
+		frontend.goal_judge != null ||
+		frontend.model_access != null ||
+		(frontend.asks?.length ?? 0) > 0 ||
+		(typeof frontend.asks_open === "number" && frontend.asks_open > 0) ||
+		frontend.asks_truncated === true ||
+		frontend.attention?.unseen === true
+	);
+}
+
+/**
+ * Whether a paint-cache entry is safe to resume with `delta_resume=1` (both
+ * cursor parts present, sanitized `cachedFrontend` present, and no trimmed or
+ * dropped live/actionable state).
+ */
+export function canDeltaResumePaint(
+	cached: PaintedConversation | null | undefined,
+): boolean {
+	return (
+		cached != null &&
+		cached.deltaResumeEligible === true &&
+		cached.cachedFrontend != null &&
+		typeof cached.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached.lastSeq === "number" &&
+		Number.isInteger(cached.lastSeq) &&
+		cached.lastSeq >= 0
+	);
+}
 
 /**
  * Strip live/interactive/attention/actionable state from a frontend snapshot
@@ -513,6 +567,13 @@ export function writePaint(
 		streamEpoch?: string;
 		/** SSE sequence cursor paired with `streamEpoch`. */
 		lastSeq?: number;
+		/**
+		 * Optional caller override to disqualify zero-snapshot `delta_resume=1`
+		 * (e.g. leaving mid-attach or while the stream's live updates are paused).
+		 */
+		deltaResumeEligible?: boolean;
+		/** Whether the session facade was `cold` when this paint was captured. */
+		cachedCold?: boolean;
 	},
 ): void {
 	// In-flight rows are dropped HERE rather than asked of the caller. The
@@ -535,6 +596,12 @@ export function writePaint(
 	// `index` is rebuilt here rather than stored: it is a Map, so it cannot be
 	// measured or serialised, and a stale index beside trimmed rows would be an
 	// index into the old array — `removeRecord` would then delete the wrong row.
+	//
+	// Keep BOTH `!trimmed` and `!droppedLive` strictly required for cursor resume
+	// (and therefore for `delta_resume=1`): dropping in-flight rows discards
+	// mid-turn chunks whose SSE sequence numbers are at or below `lastSeq`, so
+	// resuming from `lastSeq` without a full snapshot would leave a missing
+	// in-flight delta prefix.
 	const canResumeCursor =
 		!trimmed &&
 		!droppedLive &&
@@ -543,6 +610,18 @@ export function writePaint(
 		typeof input.lastSeq === "number" &&
 		Number.isInteger(input.lastSeq) &&
 		input.lastSeq >= 0;
+	const sanitizedFrontend = sanitizeCachedFrontend(input.cachedFrontend);
+	const canDeltaResume =
+		canResumeCursor &&
+		sanitizedFrontend !== null &&
+		input.cachedFrontend != null &&
+		input.busy !== true &&
+		input.deltaResumeEligible !== false &&
+		typeof input.cachedFrontend.epoch === "string" &&
+		input.cachedFrontend.epoch.length > 0 &&
+		typeof input.cachedFrontend.sequence === "number" &&
+		Number.isFinite(input.cachedFrontend.sequence) &&
+		!frontendHasStrippedLiveState(input.cachedFrontend);
 	const transcript: TranscriptState = {
 		...input.transcript,
 		records,
@@ -627,12 +706,14 @@ export function writePaint(
 		 */
 		complete:
 			!trimmed && (input.complete ?? coversWholeConversation(input.transcript)),
-		cachedFrontend: sanitizeCachedFrontend(input.cachedFrontend),
+		cachedFrontend: sanitizedFrontend,
 		openFrame: input.openFrame ?? null,
 		hasMore: trimmed || Boolean(input.hasMore ?? input.transcript.hasMore),
 		...(canResumeCursor
 			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
 			: {}),
+		...(canDeltaResume ? { deltaResumeEligible: true } : {}),
+		...(input.cachedCold === true ? { cachedCold: true } : {}),
 	};
 	// The measurement belongs to THIS write; a later paint of this conversation
 	// measures its own.
