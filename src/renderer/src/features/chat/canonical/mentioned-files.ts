@@ -659,8 +659,12 @@ export function extractMentionedPaths(
 ): MentionedPath[] {
 	const found: MentionedPath[] = [];
 	const seen = new Set<string>();
+	const cache = cacheFor(cwd);
 	for (const record of records) {
-		const cache = cacheFor(cwd);
+		// Skip in-flight assistant prose: partial tokens cannot prove a finished
+		// path and re-scanning a growing body on every flush wastes main-thread
+		// time; once `streaming` flips false the settled record is scanned once.
+		if (record.kind === "assistant" && record.streaming) continue;
 		let perRecord = cache.get(record);
 		if (!perRecord) {
 			perRecord = extractFromRecord(record, cwd);

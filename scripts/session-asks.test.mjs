@@ -372,14 +372,19 @@ test("the page resolves the frame once and both surfaces receive it (R1-3)", asy
 	 * drift this pins.
 	 */
 	const liveAt = page.indexOf("const liveSessionStatus = useMemo(");
+	const canonicalAt = page.indexOf("const canonicalProp = useMemo(");
 	const contentAt = page.indexOf("<ChatContent");
-	assert.ok(liveAt !== -1 && contentAt > liveAt, "both anchors must exist");
 	assert.ok(
-		page.slice(liveAt, contentAt).includes("asks: sessionAskFrame,"),
+		liveAt !== -1 && canonicalAt > liveAt && contentAt > canonicalAt,
+		"all three anchors must exist",
+	);
+	assert.ok(
+		page.slice(liveAt, canonicalAt).includes("asks: sessionAskFrame,"),
 		"liveSessionStatus must carry the resolved frame as `asks`",
 	);
 	assert.ok(
-		page.slice(contentAt).includes("asks: sessionAskFrame,"),
+		page.slice(canonicalAt, contentAt).includes("asks: sessionAskFrame,") &&
+			page.slice(contentAt).includes("canonical={canonicalProp}"),
 		"the ChatContent canonical object must carry the resolved frame",
 	);
 	const content = readFileSync(

@@ -53,8 +53,9 @@ const read = (path) => readFileSync(path, "utf8");
  */
 const RE_ASK_DRAFTS_STATE =
 	/const \[askDrafts, setAskDrafts\] = useState<Record<string, AskDraft>>\(/;
+// Accepts memoized `stableOnAskDraftChange` callback assigned to `onAskDraftChange`.
 const RE_DRAFT_CHANGE_PROP =
-	/onAskDraftChange: \(askId: string, next: AskDraft\) =>/;
+	/const stableOnAskDraftChange = useCallback\(\s*\(askId: string, next: AskDraft\) =>[\s\S]*?onAskDraftChange: stableOnAskDraftChange,/;
 const RE_TOGGLE_PROP = /onAskToggle: toggleAskExpanded/;
 const RE_ESCAPE_CLAIM =
 	/useEffect\(\(\) => \{\s*if \(!askExpanded\) return;[\s\S]{0,600}askClaimsEscape\(event\)[\s\S]{0,200}toggleAskExpanded\(false\)/;
@@ -417,9 +418,16 @@ test("Put in secret field goes through the one fill function", () => {
 	);
 
 	const page = code(PAGE);
+	// `stableOnFillSecretAnswer` returns `askHandlersRef.current.answerAsk(...)`
+	// directly (not a boolean wrapper) while keeping callback identity stable.
 	assert.match(
 		page,
-		/onFillSecretAnswer: answerAsk,/,
+		/const stableOnFillSecretAnswer = useCallback\(\s*\(taskId: string, answers: Record<string, string\[\]>\) =>\s*askHandlersRef\.current\.answerAsk\(taskId, answers\)/,
+		"the stable wrapper returns the page's own answer door directly, not a boolean wrapper",
+	);
+	assert.match(
+		page,
+		/onFillSecretAnswer: (?:answerAsk|stableOnFillSecretAnswer),/,
 		"the page hands its own answer door over, not a boolean wrapper",
 	);
 	assert.match(

@@ -194,7 +194,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	const forkButtonRef = useRef<HTMLButtonElement | null>(null);
 	const arrivalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const { playSpeech } = useSpeechStore();
+	const playSpeech = useSpeechStore((state) => state.playSpeech);
 	/*
 	 * THE TARGET IS THE CONVERSATION'S ROLE AGENT, not the id this row is handed
 	 * (`@shared/lib/speech-target` carries the whole argument): `agentId` here is

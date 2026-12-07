@@ -108,6 +108,7 @@ export const useActiveCheckpoint = (
 		enabled: boolean;
 		entryIds: ReadonlyMap<string, readonly string[]>;
 		order?: ReadonlyMap<string, number>;
+		slotElements?: ReadonlyMap<string, HTMLElement>;
 	} | null>,
 ): { activeId: string | null; loadedIds: ReadonlySet<string> } => {
 	const [activeCheckpointId, setActiveCheckpointId] = useState<string | null>(
@@ -148,27 +149,63 @@ export const useActiveCheckpoint = (
 	const syncActiveCheckpoint = useCallback(() => {
 		const region = regionRef.current;
 		if (region === null) return;
+		if (loadedCheckpoints.length === 0) {
+			setActiveCheckpointId((previous) =>
+				previous === null ? previous : null,
+			);
+			return;
+		}
 		dbgActiveCueScans.count += 1;
-		const top = region.getBoundingClientRect().top;
-		let best: string | null = null;
-		let bestTop = Number.NEGATIVE_INFINITY;
-		let first: string | null = null;
-		let last: string | null = null;
-		if (!virtualModel?.current?.enabled) {
-			for (const checkpoint of loadedCheckpoints) {
-				const element = region.querySelector(
-					`[data-record-id="${CSS.escape(checkpoint.id)}"]`,
+		const span = region.scrollHeight - region.clientHeight;
+		const atBottom = Math.abs(region.scrollTop) <= ACTIVE_CUE_EDGE_EPSILON_PX;
+		const atTop =
+			Math.abs(region.scrollTop + span) <= ACTIVE_CUE_EDGE_EPSILON_PX;
+		const virtual = virtualModel?.current;
+		const slotElements = virtual?.slotElements;
+		const findCheckpointElement = (id: string): Element | null => {
+			const slotEl = slotElements?.get(id);
+			if (slotEl?.isConnected) {
+				if (slotEl.getAttribute("data-record-id") === id) return slotEl;
+				const inner = slotEl.querySelector(
+					`[data-record-id="${CSS.escape(id)}"]`,
 				);
-				if (element === null) continue;
-				if (first === null) first = checkpoint.id;
-				last = checkpoint.id;
-				const elementTop = element.getBoundingClientRect().top;
-				if (
-					elementTop <= top + TRANSCRIPT_TOP_FADE_PX + 1 &&
-					elementTop > bestTop
-				) {
-					bestTop = elementTop;
-					best = checkpoint.id;
+				if (inner !== null) return inner;
+			}
+			return region.querySelector(`[data-record-id="${CSS.escape(id)}"]`);
+		};
+		let best: string | null = null;
+		if (!virtual?.enabled) {
+			// Check scroll ends before scanning every checkpoint's bounding rect:
+			// at the bottom (the common live/idle state) or top we only need the
+			// extreme mounted checkpoint and zero `getBoundingClientRect` calls.
+			if (atBottom) {
+				for (let i = loadedCheckpoints.length - 1; i >= 0; i -= 1) {
+					const id = loadedCheckpoints[i].id;
+					if (findCheckpointElement(id) !== null) {
+						best = id;
+						break;
+					}
+				}
+			} else if (atTop) {
+				for (let i = 0; i < loadedCheckpoints.length; i += 1) {
+					const id = loadedCheckpoints[i].id;
+					if (findCheckpointElement(id) !== null) {
+						best = id;
+						break;
+					}
+				}
+			} else {
+				const top = region.getBoundingClientRect().top;
+				const readingLine = top + TRANSCRIPT_TOP_FADE_PX + 1;
+				let bestTop = Number.NEGATIVE_INFINITY;
+				for (const checkpoint of loadedCheckpoints) {
+					const element = findCheckpointElement(checkpoint.id);
+					if (element === null) continue;
+					const elementTop = element.getBoundingClientRect().top;
+					if (elementTop <= readingLine && elementTop > bestTop) {
+						bestTop = elementTop;
+						best = checkpoint.id;
+					}
 				}
 			}
 		} else {
@@ -176,67 +213,84 @@ export const useActiveCheckpoint = (
 			// the first intersecting record's predecessor in FULL model order;
 			// never infer 'unloaded' or pin every checkpoint from DOM absence.
 			const ordered =
-				virtualModel.current.order ??
+				virtual.order ??
 				new Map(modelRows.current.map((row, index) => [row.record.id, index]));
-			let readingIndex = -1;
-			for (const entry of region.querySelectorAll<HTMLElement>(
-				"[data-lo-entry-key]",
-			)) {
-				if (
-					entry.getBoundingClientRect().bottom <=
-					top + TRANSCRIPT_TOP_FADE_PX + 1
-				)
-					continue;
-				const intersecting = [
-					...entry.querySelectorAll<HTMLElement>("[data-record-id]"),
-				].find(
-					(element) =>
-						element.getBoundingClientRect().bottom >
-						top + TRANSCRIPT_TOP_FADE_PX + 1,
+			if (atBottom || atTop) {
+				let first: string | null = null;
+				let last: string | null = null;
+				let firstIndex = Number.POSITIVE_INFINITY;
+				let lastIndex = -1;
+				for (const checkpoint of loadedCheckpoints) {
+					const index = ordered.get(checkpoint.id);
+					if (index === undefined) continue;
+					if (index < firstIndex) {
+						first = checkpoint.id;
+						firstIndex = index;
+					}
+					if (index > lastIndex) {
+						last = checkpoint.id;
+						lastIndex = index;
+					}
+				}
+				best = atBottom ? last : first;
+			} else {
+				const top = region.getBoundingClientRect().top;
+				const readingLine = top + TRANSCRIPT_TOP_FADE_PX + 1;
+				const entryNodes = region.querySelectorAll<HTMLElement>(
+					"[data-lo-entry-key]",
 				);
-				const id =
-					intersecting?.dataset.recordId ??
-					virtualModel.current.entryIds.get(
-						entry.dataset.loEntryKey ?? "",
-					)?.[0];
-				readingIndex = id ? (ordered.get(id) ?? -1) : -1;
-				break;
-			}
-			best = null;
-			let predecessorIndex = -1;
-			let firstIndex = Number.POSITIVE_INFINITY;
-			let lastIndex = -1;
-			for (const checkpoint of loadedCheckpoints) {
-				const index = ordered.get(checkpoint.id);
-				if (index === undefined) continue;
-				if (index < firstIndex) {
-					first = checkpoint.id;
-					firstIndex = index;
+				let firstIntersecting: HTMLElement | null = null;
+				if (entryNodes.length > 8) {
+					// Mounted entry slots are vertically monotonic inside the normal-flow
+					// column; binary search avoids O(M) layout reads mid-scroll.
+					let lo = 0;
+					let hi = entryNodes.length;
+					while (lo < hi) {
+						const mid = (lo + hi) >>> 1;
+						if (entryNodes[mid].getBoundingClientRect().bottom <= readingLine) {
+							lo = mid + 1;
+						} else {
+							hi = mid;
+						}
+					}
+					if (lo < entryNodes.length) firstIntersecting = entryNodes[lo];
+				} else {
+					for (const entry of entryNodes) {
+						if (entry.getBoundingClientRect().bottom > readingLine) {
+							firstIntersecting = entry;
+							break;
+						}
+					}
 				}
-				if (index > lastIndex) {
-					last = checkpoint.id;
-					lastIndex = index;
+				let readingIndex = -1;
+				if (firstIntersecting !== null) {
+					let intersecting: HTMLElement | undefined;
+					for (const element of firstIntersecting.querySelectorAll<HTMLElement>(
+						"[data-record-id]",
+					)) {
+						if (element.getBoundingClientRect().bottom > readingLine) {
+							intersecting = element;
+							break;
+						}
+					}
+					const id =
+						intersecting?.dataset.recordId ??
+						virtual.entryIds.get(
+							firstIntersecting.dataset.loEntryKey ?? "",
+						)?.[0];
+					readingIndex = id ? (ordered.get(id) ?? -1) : -1;
 				}
-				if (index <= readingIndex && index > predecessorIndex) {
-					best = checkpoint.id;
-					predecessorIndex = index;
+				let predecessorIndex = -1;
+				for (const checkpoint of loadedCheckpoints) {
+					const index = ordered.get(checkpoint.id);
+					if (index === undefined) continue;
+					if (index <= readingIndex && index > predecessorIndex) {
+						best = checkpoint.id;
+						predecessorIndex = index;
+					}
 				}
 			}
 		}
-		/*
-		 * The ends, over the same mounted set the line rule walks: at an end the
-		 * line rule cannot light the extreme marks (module header's ends note),
-		 * and the arm is re-picked every read, so a view pinned at an end keeps
-		 * it across appends and prepends. `last` is the last COMPLETED
-		 * checkpoint by construction - `loadedCheckpoints` is the manifest's own
-		 * list, and a live or partial turn carries no manifest entry.
-		 */
-		const span = region.scrollHeight - region.clientHeight;
-		const atBottom = Math.abs(region.scrollTop) <= ACTIVE_CUE_EDGE_EPSILON_PX;
-		const atTop =
-			Math.abs(region.scrollTop + span) <= ACTIVE_CUE_EDGE_EPSILON_PX;
-		if (atBottom) best = last;
-		else if (atTop) best = first;
 		setActiveCheckpointId((previous) => (previous === best ? previous : best));
 	}, [regionRef, loadedCheckpoints, virtualModel]);
 	/*

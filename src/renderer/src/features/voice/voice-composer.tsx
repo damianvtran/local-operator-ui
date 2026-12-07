@@ -57,6 +57,7 @@ import {
 } from "lucide-react";
 import {
 	type FC,
+	memo,
 	useCallback,
 	useEffect,
 	useId,
@@ -1007,584 +1008,590 @@ export type VoiceComposerStripProps = {
 	isSmallView?: boolean;
 };
 
-export const VoiceComposerStrip: FC<VoiceComposerStripProps> = ({
-	sessionId,
-	onScrollToNewest,
-	isSmallView = false,
-}) => {
-	useI18nLocale();
-	const enabled = useVoiceCapability();
-	const active = useVoiceStore((s) => s.active);
-	const rig = useVoiceStore((s) => s.rig);
-	const exchange = useVoiceStore((s) => s.exchange);
-	const activity = useVoiceStore((s) => s.activity);
-	const cardPending = useVoiceStore((s) => s.cardPending);
-	const lastTake = useVoiceStore((s) => s.lastTake);
-	const lastSpoken = useVoiceStore((s) => s.lastSpoken);
-	const lastRefused = useVoiceStore((s) => s.lastRefused);
-	const readyAt = useVoiceStore((s) => s.readyAt);
-	const tick = useVoiceStore((s) => s.tick);
-	const story = useVoiceStore((s) => s.story);
-	const clearTick = useVoiceStore((s) => s.clearTick);
-	const pendingControl = useVoiceStore((s) => s.pending);
-	const muted = useVoiceStore((s) => s.rig?.muted === true);
-	const replay = useReplayOffer(sessionId);
-	/*
-	 * THE COMPOSER MOUNTS IN DOCUMENTS WITH NO PROVIDER (the mini view, the
-	 * agents composer): `useQueryClient` throws there, so the optional seam is
-	 * used and its absence falls back to the app client, which `controlVoice`
-	 * already defaults to. Without a provider the whole strip is hidden anyway -
-	 * no capability answer means no voice.
-	 */
-	const { client } = useOptionalQueryClient();
+export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
+	({ sessionId, onScrollToNewest, isSmallView = false }) => {
+		useI18nLocale();
+		const enabled = useVoiceCapability();
+		const active = useVoiceStore((s) => s.active);
+		const rig = useVoiceStore((s) => s.rig);
+		const exchange = useVoiceStore((s) => s.exchange);
+		const activity = useVoiceStore((s) => s.activity);
+		const cardPending = useVoiceStore((s) => s.cardPending);
+		const lastTake = useVoiceStore((s) => s.lastTake);
+		const lastSpoken = useVoiceStore((s) => s.lastSpoken);
+		const lastRefused = useVoiceStore((s) => s.lastRefused);
+		const readyAt = useVoiceStore((s) => s.readyAt);
+		const tick = useVoiceStore((s) => s.tick);
+		const story = useVoiceStore((s) => s.story);
+		const clearTick = useVoiceStore((s) => s.clearTick);
+		const pendingControl = useVoiceStore((s) => s.pending);
+		const muted = useVoiceStore((s) => s.rig?.muted === true);
+		const replay = useReplayOffer(sessionId);
+		/*
+		 * THE COMPOSER MOUNTS IN DOCUMENTS WITH NO PROVIDER (the mini view, the
+		 * agents composer): `useQueryClient` throws there, so the optional seam is
+		 * used and its absence falls back to the app client, which `controlVoice`
+		 * already defaults to. Without a provider the whole strip is hidden anyway -
+		 * no capability answer means no voice.
+		 */
+		const { client } = useOptionalQueryClient();
 
-	const [now, setNow] = useState(() => Date.now());
-	const [open, setOpen] = useState(historyOpen);
-	const historyButton = useRef<HTMLButtonElement | null>(null);
-	const pauseButton = useRef<HTMLButtonElement | null>(null);
-	const panel = useRef<HTMLDivElement | null>(null);
-	/** A Resume press is waiting to put focus back on its own control (U5). */
-	const resumeFocus = useRef(false);
-	const panelId = useId();
+		const [now, setNow] = useState(() => Date.now());
+		const [open, setOpen] = useState(historyOpen);
+		const historyButton = useRef<HTMLButtonElement | null>(null);
+		const pauseButton = useRef<HTMLButtonElement | null>(null);
+		const panel = useRef<HTMLDivElement | null>(null);
+		/** A Resume press is waiting to put focus back on its own control (U5). */
+		const resumeFocus = useRef(false);
+		const panelId = useId();
 
-	/*
-	 * THE TWO BEATS ARE TIMED IN ONE PLACE (design D2/D3). The store records when
-	 * a word went up; this schedule retires it. `setNow` re-renders the strip at
-	 * the boundary, so the view model's `now` and the timer agree.
-	 */
-	useEffect(() => {
-		if (!tick) return undefined;
-		const life = tick.kind === "ended" ? 1500 : 3000;
-		const remaining = life - (Date.now() - tick.at);
-		if (remaining <= 0) {
-			clearTick();
-			return undefined;
-		}
-		const timer = window.setTimeout(() => {
-			clearTick();
-			setNow(Date.now());
-		}, remaining);
-		return () => window.clearTimeout(timer);
-	}, [tick, clearTick]);
+		/*
+		 * THE TWO BEATS ARE TIMED IN ONE PLACE (design D2/D3). The store records when
+		 * a word went up; this schedule retires it. `setNow` re-renders the strip at
+		 * the boundary, so the view model's `now` and the timer agree.
+		 */
+		useEffect(() => {
+			if (!tick) return undefined;
+			const life = tick.kind === "ended" ? 1500 : 3000;
+			const remaining = life - (Date.now() - tick.at);
+			if (remaining <= 0) {
+				clearTick();
+				return undefined;
+			}
+			const timer = window.setTimeout(() => {
+				clearTick();
+				setNow(Date.now());
+			}, remaining);
+			return () => window.clearTimeout(timer);
+		}, [tick, clearTick]);
 
-	const view = composerVoiceView(
-		{
-			active,
-			rig,
-			exchange,
-			activity,
-			cardPending,
-			lastTake,
-			lastSpoken,
-			lastRefused,
-			muted,
-			readyAt,
-			tick,
-		},
-		sessionId,
-		now,
-	);
+		const view = composerVoiceView(
+			{
+				active,
+				rig,
+				exchange,
+				activity,
+				cardPending,
+				lastTake,
+				lastSpoken,
+				lastRefused,
+				muted,
+				readyAt,
+				tick,
+			},
+			sessionId,
+			now,
+		);
 
-	/* Newest at the bottom, and the panel opens there (spec §6). */
-	useEffect(() => {
-		if (!open || story.length === 0) return;
-		const node = panel.current;
-		if (node) node.scrollTop = node.scrollHeight;
-	}, [open, story]);
+		/* Newest at the bottom, and the panel opens there (spec §6). */
+		useEffect(() => {
+			if (!open || story.length === 0) return;
+			const node = panel.current;
+			if (node) node.scrollTop = node.scrollHeight;
+		}, [open, story]);
 
-	const collapse = useCallback(() => {
-		historyOpen = false;
-		setOpen(false);
-		historyButton.current?.focus();
-	}, []);
+		const collapse = useCallback(() => {
+			historyOpen = false;
+			setOpen(false);
+			historyButton.current?.focus();
+		}, []);
 
-	/*
-	 * ESCAPE DISMISSES HISTORY FROM ANYWHERE IN THE COMPOSER (spec §6; UX round 1,
-	 * U6): the band's own `onKeyDown` only saw keys pressed inside the band, so a
-	 * person typing in the textarea could not close the panel. The composer is
-	 * marked `data-chat-region="composer"` on its form; the listener acts only for
-	 * a target inside it - or inside the band itself, which is what the standalone
-	 * harness mounts - so the page's own interrupt ladder keeps every Escape aimed
-	 * elsewhere.
-	 */
-	useEffect(() => {
-		if (!open) return undefined;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			const target = event.target;
-			if (!(target instanceof window.Element)) return;
-			if (!target.closest('[data-voice-band], [data-chat-region="composer"]'))
+		/*
+		 * ESCAPE DISMISSES HISTORY FROM ANYWHERE IN THE COMPOSER (spec §6; UX round 1,
+		 * U6): the band's own `onKeyDown` only saw keys pressed inside the band, so a
+		 * person typing in the textarea could not close the panel. The composer is
+		 * marked `data-chat-region="composer"` on its form; the listener acts only for
+		 * a target inside it - or inside the band itself, which is what the standalone
+		 * harness mounts - so the page's own interrupt ladder keeps every Escape aimed
+		 * elsewhere.
+		 */
+		useEffect(() => {
+			if (!open) return undefined;
+			const onKeyDown = (event: KeyboardEvent) => {
+				if (event.key !== "Escape") return;
+				const target = event.target;
+				if (!(target instanceof window.Element)) return;
+				if (!target.closest('[data-voice-band], [data-chat-region="composer"]'))
+					return;
+				event.preventDefault();
+				event.stopPropagation();
+				collapse();
+			};
+			window.document.addEventListener("keydown", onKeyDown, true);
+			return () =>
+				window.document.removeEventListener("keydown", onKeyDown, true);
+		}, [open, collapse]);
+
+		/*
+		 * THE READY-WITH-NO-PAGE GRACE NEEDS ONE RE-RENDER AT ITS EDGE (design D2 / U8):
+		 * `now` only moves when a transient word retires, so without this the strip
+		 * would stay on "Connecting voice" until something else re-rendered it, even
+		 * when the page never arrived. Armed only while the window can still expire.
+		 */
+		useEffect(() => {
+			if (readyAt === null || rig?.rig !== "ready" || (rig.clients ?? 0) > 0)
+				return undefined;
+			const remaining = readyAt + PAGE_CONNECT_GRACE_MS - Date.now();
+			if (remaining <= 0) return undefined;
+			const timer = window.setTimeout(() => setNow(Date.now()), remaining);
+			return () => window.clearTimeout(timer);
+		}, [readyAt, rig]);
+
+		/*
+		 * RESUME PUTS FOCUS BACK ON THE CONTROL THAT ASKED (UX round 1, U5): resuming
+		 * recreates the page, and the strip can pass through "Starting voice" - a state
+		 * with no Pause/Resume control - so the button the press landed on unmounted and
+		 * focus fell to the body. Once the control is back on screen it takes focus
+		 * again; a resume that fails clears the debt instead of holding it.
+		 */
+		useEffect(() => {
+			if (!resumeFocus.current) return;
+			const chipNow = view.kind === "here" ? view.chip : null;
+			if (chipNow === "error") {
+				resumeFocus.current = false;
 				return;
-			event.preventDefault();
-			event.stopPropagation();
-			collapse();
-		};
-		window.document.addEventListener("keydown", onKeyDown, true);
-		return () =>
-			window.document.removeEventListener("keydown", onKeyDown, true);
-	}, [open, collapse]);
-
-	/*
-	 * THE READY-WITH-NO-PAGE GRACE NEEDS ONE RE-RENDER AT ITS EDGE (design D2 / U8):
-	 * `now` only moves when a transient word retires, so without this the strip
-	 * would stay on "Connecting voice" until something else re-rendered it, even
-	 * when the page never arrived. Armed only while the window can still expire.
-	 */
-	useEffect(() => {
-		if (readyAt === null || rig?.rig !== "ready" || (rig.clients ?? 0) > 0)
-			return undefined;
-		const remaining = readyAt + PAGE_CONNECT_GRACE_MS - Date.now();
-		if (remaining <= 0) return undefined;
-		const timer = window.setTimeout(() => setNow(Date.now()), remaining);
-		return () => window.clearTimeout(timer);
-	}, [readyAt, rig]);
-
-	/*
-	 * RESUME PUTS FOCUS BACK ON THE CONTROL THAT ASKED (UX round 1, U5): resuming
-	 * recreates the page, and the strip can pass through "Starting voice" - a state
-	 * with no Pause/Resume control - so the button the press landed on unmounted and
-	 * focus fell to the body. Once the control is back on screen it takes focus
-	 * again; a resume that fails clears the debt instead of holding it.
-	 */
-	useEffect(() => {
-		if (!resumeFocus.current) return;
-		const chipNow = view.kind === "here" ? view.chip : null;
-		if (chipNow === "error") {
+			}
+			const shown =
+				chipNow === "paused" ||
+				chipNow === "listening" ||
+				chipNow === "hearing" ||
+				chipNow === "speaking" ||
+				chipNow === "working" ||
+				chipNow === "ended" ||
+				chipNow === "interrupted";
+			if (!shown) return;
 			resumeFocus.current = false;
-			return;
+			pauseButton.current?.focus();
+		}, [view]);
+
+		if (!enabled || !sessionId || view.kind === "off") return null;
+
+		const box = "bg-sunken border-hairline";
+		/*
+		 * THE BAND IS A PANEL INSIDE THE EDITOR, NOT A BLEED TO ITS EDGES. It used a
+		 * negative margin sized for a 16px box padding, but `.composer-dock-editor`
+		 * pads 8px (4px inline in the compact dock) and sits under the working
+		 * directory shelf, so the band overhung the box by the difference and its top
+		 * edge covered the shelf's bottom (operator report, 2026-11-23). Hard-coding
+		 * the box's padding twice is what drifted; taking no padding back cannot.
+		 */
+		const inset = isSmallView ? "rounded-sm" : "rounded-md";
+		/*
+		 * THE BAND'S OWN CONTENT PADDING: the panel is inset, so its chip, history and
+		 * caption are measured from the panel's edge, not the box's.
+		 */
+		const pad = isSmallView ? "px-2" : "px-3";
+		/* A failure's one action, 28px high in text, beside the reason it answers. */
+		/*
+		 * EVERY CONTROL IN THIS FILE IS `type="button"`, and that is load-bearing
+		 * rather than tidy: the strip lives INSIDE the composer's `<form>`, and an
+		 * HTML button with no type submits it - a press on "Try again", History or the
+		 * wave would send whatever is in the box behind them.
+		 */
+		const failureAction =
+			view.kind === "here" && view.action && view.action !== "approve" ? (
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					data-voice-action={view.action}
+					className="shrink-0 text-meta text-ink"
+					onClick={() => {
+						if (view.action === "settings") void openMicrophoneSettings();
+						else if (view.action === "choose_provider") openSpeechSettings();
+						else if (view.action === "provider_setup")
+							openProviderSetup(rig?.provider);
+						else void startQwenRig();
+					}}
+				>
+					{view.action === "settings"
+						? t("ui.chat.voice.open_settings")
+						: view.action === "choose_provider"
+							? t("ui.chat.voice.choose_provider")
+							: view.action === "provider_setup"
+								? t("ui.chat.voice.set_up_provider")
+								: view.action === "start"
+									? t("ui.chat.voice.start_rig")
+									: view.action === "retry"
+										? t("ui.chat.voice.retry")
+										: t("ui.chat.voice.try_again")}
+				</Button>
+			) : null;
+
+		/*
+		 * THE NOTICE (spec §5): voice is on in another conversation. One band, no
+		 * Pause, no History - neither belongs to this session - and two text
+		 * actions: move the slot here, or go to where it is.
+		 */
+		if (view.kind === "elsewhere") {
+			const holder = view.holder;
+			return (
+				<div
+					data-voice-notice=""
+					className={cn(
+						"flex min-h-10 items-center gap-2 border",
+						inset,
+						box,
+						pad,
+					)}
+				>
+					<span className="min-w-0 flex-1 truncate text-meta text-ink-muted">
+						{view.holderTitle ? (
+							<>
+								{t("ui.chat.voice.notice_elsewhere_prefix")}{" "}
+								<b className="font-medium text-ink">{view.holderTitle}</b>
+							</>
+						) : (
+							t("ui.chat.voice.notice_elsewhere_untitled")
+						)}
+					</span>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						className="shrink-0 text-meta text-ink"
+						aria-disabled={pendingControl || undefined}
+						onClick={() => {
+							if (pendingControl) return;
+							void controlVoice("enable", sessionId, client).catch((error) => {
+								const reason = userFacingMessage(
+									error,
+									error instanceof DesktopControlError ? error.message : "",
+								);
+								showErrorToast(t("ui.chat.voice.enable_failed", { reason }));
+							});
+						}}
+					>
+						{t("ui.chat.voice.move_here")}
+					</Button>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						className="shrink-0 text-meta text-ink"
+						onClick={() => openVoiceSession(holder)}
+					>
+						{t("ui.chat.voice.go_there")}
+					</Button>
+				</div>
+			);
 		}
-		const shown =
-			chipNow === "paused" ||
-			chipNow === "listening" ||
-			chipNow === "hearing" ||
-			chipNow === "speaking" ||
-			chipNow === "working" ||
-			chipNow === "ended" ||
-			chipNow === "interrupted";
-		if (!shown) return;
-		resumeFocus.current = false;
-		pauseButton.current?.focus();
-	}, [view]);
 
-	if (!enabled || !sessionId || view.kind === "off") return null;
+		const chip = view.chip;
+		const tone = CHIP_TONE[chip];
+		const isButton = chip === "approval";
+		/*
+		 * THE TWO CONTROLS BESIDE THE CHIP (spec §4). Pause is offered by every state
+		 * in which the rig is actually working - the ones where the microphone is
+		 * live; it is not offered while the models load, over a failure, or where the
+		 * page is already gone. Resume is the same control in the paused state.
+		 */
+		const pauseable =
+			chip === "paused" ||
+			chip === "listening" ||
+			chip === "hearing" ||
+			chip === "speaking" ||
+			/* A muted reply is still playing: Pause and the unmute both apply (D7). */
+			chip === "silenced" ||
+			chip === "working" ||
+			chip === "ended" ||
+			chip === "interrupted";
 
-	const box = "bg-sunken border-hairline";
-	/*
-	 * THE BAND IS A PANEL INSIDE THE EDITOR, NOT A BLEED TO ITS EDGES. It used a
-	 * negative margin sized for a 16px box padding, but `.composer-dock-editor`
-	 * pads 8px (4px inline in the compact dock) and sits under the working
-	 * directory shelf, so the band overhung the box by the difference and its top
-	 * edge covered the shelf's bottom (operator report, 2026-11-23). Hard-coding
-	 * the box's padding twice is what drifted; taking no padding back cannot.
-	 */
-	const inset = isSmallView ? "rounded-sm" : "rounded-md";
-	/*
-	 * THE BAND'S OWN CONTENT PADDING: the panel is inset, so its chip, history and
-	 * caption are measured from the panel's edge, not the box's.
-	 */
-	const pad = isSmallView ? "px-2" : "px-3";
-	/* A failure's one action, 28px high in text, beside the reason it answers. */
-	/*
-	 * EVERY CONTROL IN THIS FILE IS `type="button"`, and that is load-bearing
-	 * rather than tidy: the strip lives INSIDE the composer's `<form>`, and an
-	 * HTML button with no type submits it - a press on "Try again", History or the
-	 * wave would send whatever is in the box behind them.
-	 */
-	const failureAction =
-		view.kind === "here" && view.action && view.action !== "approve" ? (
-			<Button
-				type="button"
-				variant="ghost"
-				size="sm"
-				data-voice-action={view.action}
-				className="shrink-0 text-meta text-ink"
-				onClick={() => {
-					if (view.action === "settings") void openMicrophoneSettings();
-					else if (view.action === "choose_provider") openSpeechSettings();
-					else if (view.action === "provider_setup")
-						openProviderSetup(rig?.provider);
-					else void startQwenRig();
-				}}
-			>
-				{view.action === "settings"
-					? t("ui.chat.voice.open_settings")
-					: view.action === "choose_provider"
-						? t("ui.chat.voice.choose_provider")
-						: view.action === "provider_setup"
-							? t("ui.chat.voice.set_up_provider")
-							: view.action === "start"
-								? t("ui.chat.voice.start_rig")
-								: view.action === "retry"
-									? t("ui.chat.voice.retry")
-									: t("ui.chat.voice.try_again")}
-			</Button>
-		) : null;
-
-	/*
-	 * THE NOTICE (spec §5): voice is on in another conversation. One band, no
-	 * Pause, no History - neither belongs to this session - and two text
-	 * actions: move the slot here, or go to where it is.
-	 */
-	if (view.kind === "elsewhere") {
-		const holder = view.holder;
 		return (
 			<div
-				data-voice-notice=""
+				data-voice-band=""
 				className={cn(
-					"flex min-h-10 items-center gap-2 border",
+					/*
+					 * INSIDE THE EDITOR'S OWN PADDING, in flow (see `inset`): History opening
+					 * pushes the field down instead of growing upward over the working
+					 * directory shelf, and `min-w-0` keeps a long caption from widening the
+					 * panel past the card.
+					 */
 					inset,
+					"min-w-0 overflow-hidden border",
 					box,
-					pad,
 				)}
 			>
-				<span className="min-w-0 flex-1 truncate text-meta text-ink-muted">
-					{view.holderTitle ? (
-						<>
-							{t("ui.chat.voice.notice_elsewhere_prefix")}{" "}
-							<b className="font-medium text-ink">{view.holderTitle}</b>
-						</>
+				{open && (
+					<section
+						ref={panel}
+						id={panelId}
+						data-voice-history=""
+						/*
+						 * A LABELLED REGION THAT SCROLLS, no `tabIndex`: the sticky header's
+						 * Clear button is a focusable child whenever there is a row to read, so
+						 * Chromium (Electron 35 is 134) does not add the scroller to the tab
+						 * order itself. Keyboard scrolling works from Clear - arrow keys and
+						 * Page Up/Down scroll its scrollable ancestor.
+						 */
+						aria-label={t("ui.chat.voice.history")}
+						className={cn(
+							"overflow-y-auto overscroll-contain border-b border-hairline",
+							isSmallView
+								? "max-h-[min(35vh,240px)]"
+								: "max-h-[min(40vh,320px)]",
+						)}
+					>
+						{/*
+						 * STICKY: the panel opens scrolled to the newest row, which used to carry
+						 * the title and Clear out of sight with the older rows.
+						 */}
+						<div
+							className={cn(
+								"sticky top-0 z-[1] flex items-center gap-2 border-b border-hairline bg-sunken pt-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-dim",
+								pad,
+							)}
+						>
+							<span>{t("ui.chat.voice.history")}</span>
+							<span className="font-normal normal-case tracking-normal">
+								{t("ui.chat.voice.history_last", {
+									count: String(story.length),
+								})}
+							</span>
+							{story.length > 0 && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									data-voice-history-clear=""
+									className="ml-auto h-6 px-1.5 text-meta font-normal normal-case tracking-normal text-ink-muted"
+									onClick={() => useVoiceStore.getState().clearStory()}
+								>
+									{t("ui.chat.voice.history_clear")}
+								</Button>
+							)}
+						</div>
+						{story.length === 0 ? (
+							<p className={cn("pb-2 text-meta text-ink-dim", pad)}>
+								{t("ui.chat.voice.empty_history")}
+							</p>
+						) : (
+							story.map((row) => (
+								<StoryRow key={`${row.kind}:${row.at}`} row={row} pad={pad} />
+							))
+						)}
+					</section>
+				)}
+				<div
+					data-voice-strip=""
+					className={cn("flex min-h-10 items-center gap-2", pad)}
+				>
+					{isButton ? (
+						<button
+							type="button"
+							data-voice-chip={chip}
+							onClick={() => onScrollToNewest?.()}
+							className={cn(
+								"flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-meta font-medium",
+								tone,
+							)}
+						>
+							<ChipMark chip={chip} />
+							{t(CHIP_WORD[chip])}
+						</button>
 					) : (
-						t("ui.chat.voice.notice_elsewhere_untitled")
+						<output
+							/*
+							 * ONE LIVE REGION (spec §4): the chip is `role=status` by element, this
+							 * file's established spelling (`<output>`), and the caption beside it is
+							 * NOT announced - it would say the same thing twice.
+							 */
+							data-voice-chip={chip}
+							className={cn(
+								"flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-meta font-medium",
+								tone,
+							)}
+						>
+							<ChipMark chip={chip} />
+							{t(CHIP_WORD[chip])}
+						</output>
 					)}
-				</span>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					className="shrink-0 text-meta text-ink"
-					aria-disabled={pendingControl || undefined}
-					onClick={() => {
-						if (pendingControl) return;
-						void controlVoice("enable", sessionId, client).catch((error) => {
-							const reason = userFacingMessage(
-								error,
-								error instanceof DesktopControlError ? error.message : "",
-							);
-							showErrorToast(t("ui.chat.voice.enable_failed", { reason }));
-						});
-					}}
-				>
-					{t("ui.chat.voice.move_here")}
-				</Button>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					className="shrink-0 text-meta text-ink"
-					onClick={() => openVoiceSession(holder)}
-				>
-					{t("ui.chat.voice.go_there")}
-				</Button>
+					{/*
+					 * THE CUT CHIP (design D1): a button rather than a word, because its
+					 * whole job is to take the reader to the message the tail came from.
+					 */}
+					{view.cut && (
+						<button
+							type="button"
+							data-voice-cut=""
+							onClick={() => onScrollToNewest?.()}
+							title={t("ui.chat.voice.cut_chip")}
+							/*
+							 * THE ONE CHIP THAT GIVES: at the narrow dock the status chip, the
+							 * cut chip, Pause, Silence and the History toggle together are wider
+							 * than the band, and `overflow-hidden` clipped the toggle away. The
+							 * caption is already at zero, so this truncates ("Cut short · re…")
+							 * and the title carries the whole sentence.
+							 */
+							className="flex h-6 min-w-0 shrink items-center rounded-sm bg-warning-wash px-2 text-meta font-medium text-warning"
+						>
+							<span className="truncate">{t("ui.chat.voice.cut_chip")}</span>
+						</button>
+					)}
+					{view.caption ? (
+						<span
+							data-voice-caption=""
+							className="flex min-w-0 flex-1 items-baseline gap-1 truncate whitespace-nowrap text-meta text-ink-dim"
+						>
+							<Caption caption={view.caption} />
+						</span>
+					) : (
+						<span className="min-w-0 flex-1" />
+					)}
+					{failureAction}
+					{/*
+					 * AT THE NARROW DOCK THE CUT CHIP OWNS THE ROOM (design D3, measured at
+					 * 393px with this button hidden = the #2065 row: chip 76px, with it 36px,
+					 * "Cut ..."). A cut is exactly when the reply/summary block or the footnote
+					 * under the message carries its own Replay, and the chip points at it.
+					 */}
+					{view.replay && replay && !(isSmallView && view.cut) && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							data-voice-action="replay"
+							aria-label={t(
+								replay.word === "play"
+									? "ui.chat.voice.play"
+									: "ui.chat.voice.replay",
+							)}
+							title={t(
+								replay.word === "play"
+									? "ui.chat.voice.play"
+									: "ui.chat.voice.replay",
+							)}
+							// Unavailable keeps its place and focus; a press does nothing.
+							aria-disabled={replay.disabled || undefined}
+							onClick={() => {
+								if (sessionId && view.replay && !replay.disabled)
+									void pressReplay(sessionId, view.replay);
+							}}
+							className="shrink-0 text-ink-muted aria-disabled:cursor-default aria-disabled:opacity-50"
+						>
+							{replay.word === "play" ? (
+								<Play aria-hidden="true" />
+							) : (
+								<RotateCcw aria-hidden="true" />
+							)}
+						</Button>
+					)}
+					{pauseable && (
+						<Button
+							type="button"
+							ref={pauseButton}
+							variant="ghost"
+							size="icon"
+							data-voice-action={chip === "paused" ? "resume" : "pause"}
+							aria-label={t(
+								chip === "paused"
+									? "ui.chat.voice.strip_resume"
+									: "ui.chat.voice.strip_pause",
+							)}
+							title={t(
+								chip === "paused"
+									? "ui.chat.voice.strip_resume"
+									: "ui.chat.voice.strip_pause",
+							)}
+							onClick={() => {
+								if (chip === "paused") {
+									resumeFocus.current = true;
+									void resumeQwenVoice();
+									return;
+								}
+								void pauseQwenVoice();
+							}}
+							className="shrink-0 text-ink-muted"
+						>
+							{chip === "paused" ? (
+								<Play aria-hidden="true" />
+							) : (
+								<Pause aria-hidden="true" />
+							)}
+						</Button>
+					)}
+					{pauseable && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							data-voice-mute={muted ? "on" : "off"}
+							aria-pressed={muted}
+							aria-label={t(
+								muted ? "ui.chat.voice.unmute" : "ui.chat.voice.mute",
+							)}
+							title={t(muted ? "ui.chat.voice.unmute" : "ui.chat.voice.mute")}
+							onClick={() => void setQwenMuted(!muted)}
+							/*
+							 * A MUTED TOGGLE IS NOT A LIVE ONE (design round 1, D7), AND THE
+							 * QUIET FACE HAS TO BE QUIET IN BOTH THEMES (design round 2, N4):
+							 * `bg-surface` is one step off the band in dark (a lift) but
+							 * near-white in light, where it pulled the eye to the silenced
+							 * control instead. An 8% ink mix with the band's own ground is
+							 * the same barely-there step in both - toward the text colour,
+							 * so light darkens and dark lightens - and the glyph (a speaker
+							 * with a slash) plus the inset hairline carry the state.
+							 */
+							className={cn(
+								"shrink-0 text-ink-muted",
+								"aria-pressed:bg-[color-mix(in_oklab,var(--color-sunken)_92%,var(--color-ink))]",
+								"aria-pressed:text-ink-muted",
+								"aria-pressed:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]",
+							)}
+						>
+							{muted ? (
+								<VolumeX aria-hidden="true" />
+							) : (
+								<Volume2 aria-hidden="true" />
+							)}
+						</Button>
+					)}
+					<Button
+						type="button"
+						ref={historyButton}
+						variant="ghost"
+						size="sm"
+						data-voice-history-toggle=""
+						aria-expanded={open}
+						aria-controls={open ? panelId : undefined}
+						/*
+						 * THE WORD GOES IN THE NARROW VIEW, the name stays: at 8px padding the
+						 * caption, pause, speaker and this toggle do not all fit with their
+						 * words, and the caption is the one that truncates.
+						 */
+						aria-label={
+							open
+								? t("ui.chat.voice.history_hide")
+								: t("ui.chat.voice.history")
+						}
+						title={
+							open
+								? t("ui.chat.voice.history_hide")
+								: t("ui.chat.voice.history")
+						}
+						className="shrink-0 gap-0.5 px-1.5 text-meta text-ink-muted"
+						onClick={() => {
+							historyOpen = !historyOpen;
+							setOpen(historyOpen);
+							setNow(Date.now());
+						}}
+					>
+						<span className={cn(isSmallView && "sr-only")}>
+							{open
+								? t("ui.chat.voice.history_hide")
+								: t("ui.chat.voice.history")}
+						</span>
+						{open ? (
+							<ChevronUp aria-hidden="true" className="size-3.5" />
+						) : (
+							<ChevronDown aria-hidden="true" className="size-3.5" />
+						)}
+					</Button>
+				</div>
 			</div>
 		);
-	}
-
-	const chip = view.chip;
-	const tone = CHIP_TONE[chip];
-	const isButton = chip === "approval";
-	/*
-	 * THE TWO CONTROLS BESIDE THE CHIP (spec §4). Pause is offered by every state
-	 * in which the rig is actually working - the ones where the microphone is
-	 * live; it is not offered while the models load, over a failure, or where the
-	 * page is already gone. Resume is the same control in the paused state.
-	 */
-	const pauseable =
-		chip === "paused" ||
-		chip === "listening" ||
-		chip === "hearing" ||
-		chip === "speaking" ||
-		/* A muted reply is still playing: Pause and the unmute both apply (D7). */
-		chip === "silenced" ||
-		chip === "working" ||
-		chip === "ended" ||
-		chip === "interrupted";
-
-	return (
-		<div
-			data-voice-band=""
-			className={cn(
-				/*
-				 * INSIDE THE EDITOR'S OWN PADDING, in flow (see `inset`): History opening
-				 * pushes the field down instead of growing upward over the working
-				 * directory shelf, and `min-w-0` keeps a long caption from widening the
-				 * panel past the card.
-				 */
-				inset,
-				"min-w-0 overflow-hidden border",
-				box,
-			)}
-		>
-			{open && (
-				<section
-					ref={panel}
-					id={panelId}
-					data-voice-history=""
-					/*
-					 * A LABELLED REGION THAT SCROLLS, no `tabIndex`: the sticky header's
-					 * Clear button is a focusable child whenever there is a row to read, so
-					 * Chromium (Electron 35 is 134) does not add the scroller to the tab
-					 * order itself. Keyboard scrolling works from Clear - arrow keys and
-					 * Page Up/Down scroll its scrollable ancestor.
-					 */
-					aria-label={t("ui.chat.voice.history")}
-					className={cn(
-						"overflow-y-auto overscroll-contain border-b border-hairline",
-						isSmallView ? "max-h-[min(35vh,240px)]" : "max-h-[min(40vh,320px)]",
-					)}
-				>
-					{/*
-					 * STICKY: the panel opens scrolled to the newest row, which used to carry
-					 * the title and Clear out of sight with the older rows.
-					 */}
-					<div
-						className={cn(
-							"sticky top-0 z-[1] flex items-center gap-2 border-b border-hairline bg-sunken pt-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-dim",
-							pad,
-						)}
-					>
-						<span>{t("ui.chat.voice.history")}</span>
-						<span className="font-normal normal-case tracking-normal">
-							{t("ui.chat.voice.history_last", { count: String(story.length) })}
-						</span>
-						{story.length > 0 && (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								data-voice-history-clear=""
-								className="ml-auto h-6 px-1.5 text-meta font-normal normal-case tracking-normal text-ink-muted"
-								onClick={() => useVoiceStore.getState().clearStory()}
-							>
-								{t("ui.chat.voice.history_clear")}
-							</Button>
-						)}
-					</div>
-					{story.length === 0 ? (
-						<p className={cn("pb-2 text-meta text-ink-dim", pad)}>
-							{t("ui.chat.voice.empty_history")}
-						</p>
-					) : (
-						story.map((row) => (
-							<StoryRow key={`${row.kind}:${row.at}`} row={row} pad={pad} />
-						))
-					)}
-				</section>
-			)}
-			<div
-				data-voice-strip=""
-				className={cn("flex min-h-10 items-center gap-2", pad)}
-			>
-				{isButton ? (
-					<button
-						type="button"
-						data-voice-chip={chip}
-						onClick={() => onScrollToNewest?.()}
-						className={cn(
-							"flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-meta font-medium",
-							tone,
-						)}
-					>
-						<ChipMark chip={chip} />
-						{t(CHIP_WORD[chip])}
-					</button>
-				) : (
-					<output
-						/*
-						 * ONE LIVE REGION (spec §4): the chip is `role=status` by element, this
-						 * file's established spelling (`<output>`), and the caption beside it is
-						 * NOT announced - it would say the same thing twice.
-						 */
-						data-voice-chip={chip}
-						className={cn(
-							"flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-meta font-medium",
-							tone,
-						)}
-					>
-						<ChipMark chip={chip} />
-						{t(CHIP_WORD[chip])}
-					</output>
-				)}
-				{/*
-				 * THE CUT CHIP (design D1): a button rather than a word, because its
-				 * whole job is to take the reader to the message the tail came from.
-				 */}
-				{view.cut && (
-					<button
-						type="button"
-						data-voice-cut=""
-						onClick={() => onScrollToNewest?.()}
-						title={t("ui.chat.voice.cut_chip")}
-						/*
-						 * THE ONE CHIP THAT GIVES: at the narrow dock the status chip, the
-						 * cut chip, Pause, Silence and the History toggle together are wider
-						 * than the band, and `overflow-hidden` clipped the toggle away. The
-						 * caption is already at zero, so this truncates ("Cut short · re…")
-						 * and the title carries the whole sentence.
-						 */
-						className="flex h-6 min-w-0 shrink items-center rounded-sm bg-warning-wash px-2 text-meta font-medium text-warning"
-					>
-						<span className="truncate">{t("ui.chat.voice.cut_chip")}</span>
-					</button>
-				)}
-				{view.caption ? (
-					<span
-						data-voice-caption=""
-						className="flex min-w-0 flex-1 items-baseline gap-1 truncate whitespace-nowrap text-meta text-ink-dim"
-					>
-						<Caption caption={view.caption} />
-					</span>
-				) : (
-					<span className="min-w-0 flex-1" />
-				)}
-				{failureAction}
-				{/*
-				 * AT THE NARROW DOCK THE CUT CHIP OWNS THE ROOM (design D3, measured at
-				 * 393px with this button hidden = the #2065 row: chip 76px, with it 36px,
-				 * "Cut ..."). A cut is exactly when the reply/summary block or the footnote
-				 * under the message carries its own Replay, and the chip points at it.
-				 */}
-				{view.replay && replay && !(isSmallView && view.cut) && (
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						data-voice-action="replay"
-						aria-label={t(
-							replay.word === "play"
-								? "ui.chat.voice.play"
-								: "ui.chat.voice.replay",
-						)}
-						title={t(
-							replay.word === "play"
-								? "ui.chat.voice.play"
-								: "ui.chat.voice.replay",
-						)}
-						// Unavailable keeps its place and focus; a press does nothing.
-						aria-disabled={replay.disabled || undefined}
-						onClick={() => {
-							if (sessionId && view.replay && !replay.disabled)
-								void pressReplay(sessionId, view.replay);
-						}}
-						className="shrink-0 text-ink-muted aria-disabled:cursor-default aria-disabled:opacity-50"
-					>
-						{replay.word === "play" ? (
-							<Play aria-hidden="true" />
-						) : (
-							<RotateCcw aria-hidden="true" />
-						)}
-					</Button>
-				)}
-				{pauseable && (
-					<Button
-						type="button"
-						ref={pauseButton}
-						variant="ghost"
-						size="icon"
-						data-voice-action={chip === "paused" ? "resume" : "pause"}
-						aria-label={t(
-							chip === "paused"
-								? "ui.chat.voice.strip_resume"
-								: "ui.chat.voice.strip_pause",
-						)}
-						title={t(
-							chip === "paused"
-								? "ui.chat.voice.strip_resume"
-								: "ui.chat.voice.strip_pause",
-						)}
-						onClick={() => {
-							if (chip === "paused") {
-								resumeFocus.current = true;
-								void resumeQwenVoice();
-								return;
-							}
-							void pauseQwenVoice();
-						}}
-						className="shrink-0 text-ink-muted"
-					>
-						{chip === "paused" ? (
-							<Play aria-hidden="true" />
-						) : (
-							<Pause aria-hidden="true" />
-						)}
-					</Button>
-				)}
-				{pauseable && (
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						data-voice-mute={muted ? "on" : "off"}
-						aria-pressed={muted}
-						aria-label={t(
-							muted ? "ui.chat.voice.unmute" : "ui.chat.voice.mute",
-						)}
-						title={t(muted ? "ui.chat.voice.unmute" : "ui.chat.voice.mute")}
-						onClick={() => void setQwenMuted(!muted)}
-						/*
-						 * A MUTED TOGGLE IS NOT A LIVE ONE (design round 1, D7), AND THE
-						 * QUIET FACE HAS TO BE QUIET IN BOTH THEMES (design round 2, N4):
-						 * `bg-surface` is one step off the band in dark (a lift) but
-						 * near-white in light, where it pulled the eye to the silenced
-						 * control instead. An 8% ink mix with the band's own ground is
-						 * the same barely-there step in both - toward the text colour,
-						 * so light darkens and dark lightens - and the glyph (a speaker
-						 * with a slash) plus the inset hairline carry the state.
-						 */
-						className={cn(
-							"shrink-0 text-ink-muted",
-							"aria-pressed:bg-[color-mix(in_oklab,var(--color-sunken)_92%,var(--color-ink))]",
-							"aria-pressed:text-ink-muted",
-							"aria-pressed:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]",
-						)}
-					>
-						{muted ? (
-							<VolumeX aria-hidden="true" />
-						) : (
-							<Volume2 aria-hidden="true" />
-						)}
-					</Button>
-				)}
-				<Button
-					type="button"
-					ref={historyButton}
-					variant="ghost"
-					size="sm"
-					data-voice-history-toggle=""
-					aria-expanded={open}
-					aria-controls={open ? panelId : undefined}
-					/*
-					 * THE WORD GOES IN THE NARROW VIEW, the name stays: at 8px padding the
-					 * caption, pause, speaker and this toggle do not all fit with their
-					 * words, and the caption is the one that truncates.
-					 */
-					aria-label={
-						open ? t("ui.chat.voice.history_hide") : t("ui.chat.voice.history")
-					}
-					title={
-						open ? t("ui.chat.voice.history_hide") : t("ui.chat.voice.history")
-					}
-					className="shrink-0 gap-0.5 px-1.5 text-meta text-ink-muted"
-					onClick={() => {
-						historyOpen = !historyOpen;
-						setOpen(historyOpen);
-						setNow(Date.now());
-					}}
-				>
-					<span className={cn(isSmallView && "sr-only")}>
-						{open
-							? t("ui.chat.voice.history_hide")
-							: t("ui.chat.voice.history")}
-					</span>
-					{open ? (
-						<ChevronUp aria-hidden="true" className="size-3.5" />
-					) : (
-						<ChevronDown aria-hidden="true" className="size-3.5" />
-					)}
-				</Button>
-			</div>
-		</div>
-	);
-};
+	},
+);
 
 /* -------------------------------------------------------------------------- */
 /* THE WAVE BUTTON                                                             */
@@ -1603,7 +1610,7 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = ({
 export const ComposerVoiceButton: FC<{
 	sessionId: string | undefined;
 	isSmallView?: boolean;
-}> = ({ sessionId, isSmallView }) => {
+}> = memo(({ sessionId, isSmallView }) => {
 	useI18nLocale();
 	/*
 	 * THE SLOT COMES FROM THE STORE, NOT `useVoiceStatus` (which mounts a query):
@@ -1737,4 +1744,4 @@ export const ComposerVoiceButton: FC<{
 			)}
 		</Button>
 	);
-};
+});

@@ -1013,7 +1013,10 @@ export function useSlashCompletion({
 	const openArchived = useCanonicalSessionsStore((state) =>
 		sessionId
 			? (state.archiveFacts[sessionId]?.archived ??
-				state.sessions.find((row) => row.session_id === sessionId)?.archived)
+				(state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.archived)
 			: undefined,
 	);
 	const listId = useId();
@@ -1059,16 +1062,37 @@ export function useSlashCompletion({
 	 * the caller contract; the long-lived seed effect beside it is what makes a
 	 * persistently mounted surface safe.
 	 */
-	const canonicalRow = useCanonicalSessionsStore((state) =>
+	// Subscribe only to tag slices via O(1) `sessionsById` so unrelated row
+	// updates (status, updated_at, preview) never re-render the composer.
+	const canonicalTags = useCanonicalSessionsStore((state) =>
 		sessionId
-			? state.sessions.find((row) => row.session_id === sessionId)
+			? (state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.tags
 			: undefined,
+	);
+	const canonicalPrimary = useCanonicalSessionsStore((state) =>
+		sessionId
+			? ((state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.primary ?? null)
+			: null,
+	);
+	const canonicalTagsRevision = useCanonicalSessionsStore((state) =>
+		sessionId
+			? ((state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.tags_revision ?? null)
+			: null,
 	);
 	const tagAssignment = useChatTagAssignment({
 		sessionId: sessionId ?? "",
-		tags: canonicalRow?.tags,
-		primary: canonicalRow?.primary ?? null,
-		revision: canonicalRow?.tags_revision ?? null,
+		tags: canonicalTags,
+		primary: canonicalPrimary,
+		revision: canonicalTagsRevision,
 	});
 	/*
 	 * `argumentWords` lives in completion state because the ARGUMENT spans need a

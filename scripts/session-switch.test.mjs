@@ -1046,9 +1046,10 @@ test("the loading indicator stays one small quiet mark", () => {
 		/<CanonicalTranscript\b[\s\S]*?\sremote=\{remoteFiles\}/,
 		"the chat pane tells the transcript when the conversation is a peer's",
 	);
+	// Accepts O(1) placementFacts + `sessionsById` lookup matching `remoteOwnedId`.
 	assert.match(
 		chatContent,
-		/const remoteFiles = useCanonicalSessionsStore\(\(state\) =>\s+sessionId\s+\? remoteOwnedId\(/,
+		/const remoteFiles = useCanonicalSessionsStore\(\(state\) =>\s+sessionId\s+\? (?:remoteOwnedId\(|state\.placementFacts\[sessionId\]\?\.locality === "remote" \|\|\s*\(state\.sessionsById)/,
 		"from the placement-aware ownership read",
 	);
 });

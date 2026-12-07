@@ -1,5 +1,6 @@
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { access, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { electronApp, is } from "@electron-toolkit/utils";
@@ -3907,6 +3908,9 @@ app
 				// the re-read must not depend on a window existing.
 				if (frame.type === "config")
 					notificationSound?.observeConfigChange(frame.payload.changed_keys);
+				// Drop feed heartbeats before IPC serialization; main's relay watchdog
+				// already consumed them and the renderer ignores `heartbeat` frames.
+				if (frame.type === "heartbeat") return;
 				const window = mainWindow;
 				if (!window || window.isDestroyed()) return;
 				window.webContents.send("desktop-feed-frame", frame);
@@ -4822,13 +4826,19 @@ app
 				event.returnValue = "";
 				return;
 			}
+			// Bound `sendSync` wait so a wedged OS pasteboard never freezes the renderer.
+			let settled = false;
+			const finish = (value: string) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timeout);
+				event.returnValue = value;
+			};
+			const timeout = setTimeout(() => finish(""), 1500);
+			timeout.unref?.();
 			clipboard.readText().then(
-				(text) => {
-					event.returnValue = text;
-				},
-				() => {
-					event.returnValue = "";
-				},
+				(text) => finish(text),
+				() => finish(""),
 			);
 		});
 		ipcMain.removeAllListeners("recording-shortcut:pending");
@@ -4927,7 +4937,7 @@ app
 				encoding: BufferEncoding = "utf-8",
 			): Promise<ReadFileResponse> => {
 				try {
-					const data = readFileSync(resolveUserPath(filePath), encoding);
+					const data = await readFile(resolveUserPath(filePath), encoding);
 					return { success: true, data };
 				} catch (error) {
 					logger.error("Error reading file:", LogFileType.BACKEND, error);
@@ -5110,39 +5120,49 @@ app
 					) {
 						return await readHeifPreview(resolved, preview, cap);
 					}
-					const stat = statSync(resolved, { throwIfNoEntry: false });
-					if (!stat) {
-						return {
-							success: false,
-							code: "not-found",
-							error: `No file at ${resolved}`,
-						};
+					let fileStat: Awaited<ReturnType<typeof stat>>;
+					try {
+						fileStat = await stat(resolved);
+					} catch (statError) {
+						const code = (statError as NodeJS.ErrnoException | null)?.code;
+						if (code === "ENOENT" || code === "ENOTDIR") {
+							return {
+								success: false,
+								code: "not-found",
+								error: `No file at ${resolved}`,
+							};
+						}
+						throw statError;
 					}
-					if (!stat.isFile()) {
+					if (!fileStat.isFile()) {
 						return {
 							success: false,
 							code: "not-a-file",
 							error: `${resolved} is not a regular file`,
 						};
 					}
-					if (stat.size > cap) {
+					if (fileStat.size > cap) {
 						return {
 							success: false,
 							code: "too-large",
-							error: `${resolved} is ${stat.size} bytes, over the ${cap}-byte preview cap`,
-							sizeBytes: stat.size,
+							error: `${resolved} is ${fileStat.size} bytes, over the ${cap}-byte preview cap`,
+							sizeBytes: fileStat.size,
 						};
 					}
-					// A copy, not a view over `readFileSync`'s buffer. For a file under
-					// half of `Buffer.poolSize` the returned Buffer is a slice of a shared
-					// pool, so a view would describe the offset and length correctly and
-					// still keep the whole pooled allocation alive on the renderer's side
-					// of structured clone. The cost is one memcpy of a file the cap has
-					// already held to 64 MiB.
-					const buffer = readFileSync(resolved);
+					// Avoid a redundant memcpy when `readFile` returned an unpooled,
+					// exclusively owned Buffer (the common case for files >= half of
+					// `Buffer.poolSize`). Pooled slices are still copied so structured
+					// clone never retains the shared pool buffer on the renderer side.
+					const buffer = await readFile(resolved);
+					const bytes =
+						buffer.byteOffset === 0 &&
+						buffer.byteLength === buffer.buffer.byteLength &&
+						buffer.buffer instanceof ArrayBuffer
+							? new Uint8Array(buffer.buffer)
+							: new Uint8Array(buffer);
 					return {
 						success: true,
-						data: new Uint8Array(buffer),
+						data: bytes,
 						sizeBytes: buffer.byteLength,
 					};
 				} catch (error) {
@@ -5224,8 +5244,21 @@ app
 				 * ordinary `undefined`, and only a genuine fault (permission, a
 				 * broken mount) reaches the catch.
 				 */
-				if (statSync(resolved, { throwIfNoEntry: false }) === undefined) {
-					return { ok: false, resolved, error: `No file at ${resolved}` };
+				try {
+					await stat(resolved);
+				} catch (statError) {
+					const code = (statError as NodeJS.ErrnoException | null)?.code;
+					if (code === "ENOENT" || code === "ENOTDIR") {
+						return { ok: false, resolved, error: `No file at ${resolved}` };
+					}
+					return {
+						ok: false,
+						resolved,
+						error:
+							statError instanceof Error
+								? statError.message
+								: String(statError),
+					};
 				}
 				try {
 					shell.showItemInFolder(resolved);
@@ -5250,7 +5283,7 @@ app
 				encoding: BufferEncoding = "utf-8",
 			) => {
 				try {
-					writeFileSync(resolveUserPath(filePath), content, encoding);
+					await writeFile(resolveUserPath(filePath), content, encoding);
 				} catch (error) {
 					logger.error("Error saving file:", LogFileType.BACKEND, error);
 					throw error; // Re-throw the error to be caught by the renderer
@@ -5259,7 +5292,12 @@ app
 		);
 
 		ipcMain.handle("file-exists", async (_, filePath: string) => {
-			return existsSync(resolveUserPath(filePath));
+			try {
+				await access(resolveUserPath(filePath));
+				return true;
+			} catch {
+				return false;
+			}
 		});
 
 		/*
@@ -5278,11 +5316,7 @@ app
 		 */
 		ipcMain.handle("directory-exists", async (_, dirPath: string) => {
 			try {
-				return (
-					statSync(resolveUserPath(dirPath), {
-						throwIfNoEntry: false,
-					})?.isDirectory() ?? false
-				);
+				return (await stat(resolveUserPath(dirPath))).isDirectory();
 			} catch {
 				return false;
 			}
@@ -5408,7 +5442,7 @@ app
 						extension.toLowerCase(),
 					);
 
-					const data = readFileSync(
+					const data = await readFile(
 						filePath,
 						isSpreadsheet ? "base64" : "utf8",
 					);

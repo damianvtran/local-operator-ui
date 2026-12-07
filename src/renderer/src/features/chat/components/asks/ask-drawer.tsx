@@ -103,6 +103,7 @@ import {
 import { PanelRightClose } from "lucide-react";
 import {
 	type ReactNode,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -405,7 +406,7 @@ export type AskDrawerProps = {
  * countdown on its collapsed face) reads the SAME one: two intervals would let the
  * chip and the drawer it opens disagree about one deadline for up to a tick.
  */
-export const AskDrawer = ({
+const AskDrawerBase = ({
 	frontend,
 	scope,
 	ground = "glass",
@@ -1546,3 +1547,6 @@ export const AskDrawer = ({
 		</section>
 	);
 };
+
+export const AskDrawer = memo(AskDrawerBase);
+AskDrawer.displayName = "AskDrawer";

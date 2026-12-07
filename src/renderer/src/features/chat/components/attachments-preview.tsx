@@ -609,40 +609,37 @@ const AttachmentRow: FC<{
  * control, with a path line - and a reader moving between the two should never
  * wonder which one they are looking at.
  */
-export const AttachmentsPreview: FC<AttachmentsPreviewProps> = ({
-	attachments,
-	onRemoveAttachment,
-	disabled = false,
-	byteSizes,
-}) => {
-	/*
-	 * THE STABLE REMOVE. The chips below are memoised, so their props must not
-	 * change when this component merely re-renders — and its parent, the composer,
-	 * re-renders on every keystroke. `onRemoveAttachment` and `disabled` are read
-	 * through a ref so the callback keeps one identity across those renders while
-	 * still invoking the newest pair (the previous `handleRemove(id)` minted a
-	 * closure per render, which defeats `memo` by construction).
-	 */
-	const latest = useRef({ onRemoveAttachment, disabled });
-	latest.current = { onRemoveAttachment, disabled };
-	const remove = useCallback((id: string) => {
-		const current = latest.current;
-		if (!current.disabled) {
-			current.onRemoveAttachment(id);
+export const AttachmentsPreview: FC<AttachmentsPreviewProps> = memo(
+	({ attachments, onRemoveAttachment, disabled = false, byteSizes }) => {
+		/*
+		 * THE STABLE REMOVE. The chips below are memoised, so their props must not
+		 * change when this component merely re-renders — and its parent, the composer,
+		 * re-renders on every keystroke. `onRemoveAttachment` and `disabled` are read
+		 * through a ref so the callback keeps one identity across those renders while
+		 * still invoking the newest pair (the previous `handleRemove(id)` minted a
+		 * closure per render, which defeats `memo` by construction).
+		 */
+		const latest = useRef({ onRemoveAttachment, disabled });
+		latest.current = { onRemoveAttachment, disabled };
+		const remove = useCallback((id: string) => {
+			const current = latest.current;
+			if (!current.disabled) {
+				current.onRemoveAttachment(id);
+			}
+		}, []);
+
+		// If no attachments, don't render anything
+		if (!attachments.length) {
+			return null;
 		}
-	}, []);
 
-	// If no attachments, don't render anything
-	if (!attachments.length) {
-		return null;
-	}
-
-	return (
-		<AttachmentRow
-			attachments={attachments}
-			disabled={disabled}
-			byteSizes={byteSizes}
-			onRemove={remove}
-		/>
-	);
-};
+		return (
+			<AttachmentRow
+				attachments={attachments}
+				disabled={disabled}
+				byteSizes={byteSizes}
+				onRemove={remove}
+			/>
+		);
+	},
+);

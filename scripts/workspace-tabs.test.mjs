@@ -757,7 +757,7 @@ function assertTitleLoadingWiring(strip, hook) {
 	// Every catalogue row a tab shows is remembered, not only the header.
 	assert.match(
 		strip,
-		/onTitleSeen\(\s*tab\.key,\s*sessions\.find\(\(row\) => row\.session_id === id\)\?\.title \?\? null,/,
+		/onTitleSeen\(\s*tab\.key,\s*sessionsById\[id\]\?\.title \?\? null,?\s*\)/,
 	);
 	assert.match(
 		strip,
@@ -780,13 +780,7 @@ test("restored tabs draw a fixed-width loading placeholder and persist their tit
 			strip,
 			hook.replace("}, [tabs, openTabRows, seenRevision]);", "}, [tabs]);"),
 		],
-		[
-			strip.replace(
-				"onTitleSeen(\n\t\t\t\ttab.key,",
-				"void (\n\t\t\t\ttab.key,",
-			),
-			hook,
-		],
+		[strip.replace("onTitleSeen(tab.key,", "void (tab.key,"), hook],
 	]) {
 		assert.ok(
 			mutated[0] !== strip || mutated[1] !== hook,

@@ -1154,11 +1154,17 @@ export async function setQwenMuted(muted: boolean): Promise<void> {
 /* THE COMPONENT                                                               */
 /* -------------------------------------------------------------------------- */
 
+const QWEN_VOICE_FEED_PICK = [
+	"voiceActive",
+	"authoringReconnectRevision",
+] as const;
+
 export const QwenVoiceController: FC = () => {
 	useVoiceSwitchSync();
 	const status = useVoiceStatus();
 	const activeSessionId = status.activeSessionId;
-	const feed = useDesktopFeed();
+	// Subscribe only to voiceActive and reconnect ticks read by this controller.
+	const feed = useDesktopFeed({ pick: QWEN_VOICE_FEED_PICK });
 	const navigate = useNavigate();
 	useEffect(() => {
 		openSession = (sessionId) =>

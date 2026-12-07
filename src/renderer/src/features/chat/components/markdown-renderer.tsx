@@ -242,22 +242,18 @@ const NEWLINE_REGEX = /\n$/;
  * markdown surface in the app and only one of them has a pane at all; with no
  * provider the context answers `null` and the click is the click of before.
  */
-const MarkdownAnchorBase: FC<{
+// Cheap pre-filter for canonical PR/MR root URLs accepted by
+// `parseCodeRequestUrl` (`code-request-url.ts`), so ordinary docs/file links
+// avoid subscribing to `CodeRequestsContext`.
+const CODE_REQUEST_URL_HINT =
+	/^https?:\/\/[^?#]+(?:\/pull\/|\/-\/merge_requests\/|\/pulls\/|\/pull-requests\/|\/pullrequest\/|\/c\/.+\/\+\/)[1-9]\d*\/*$/i;
+
+const MarkdownAnchorPlain: FC<{
 	href?: string;
 	children?: React.ReactNode;
-	pillsEnabled: boolean;
-}> = ({ href, children, pillsEnabled }) => {
-	const codeRequests = useCodeRequestsMap();
+}> = ({ href, children }) => {
 	const target = classifyHref(href);
 	const pane = useCanvasPane();
-	if (pillsEnabled && typeof href === "string") {
-		const pill = resolveCodeRequestPill(href, children, codeRequests);
-		if (pill) {
-			return (
-				<CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />
-			);
-		}
-	}
 	if (!target || target.kind === "other") {
 		return (
 			<a href={href} target="_blank" rel="noopener noreferrer">
@@ -292,6 +288,35 @@ const MarkdownAnchorBase: FC<{
 			{children}
 		</a>
 	);
+};
+
+const CodeRequestAwareAnchor: FC<{
+	href: string;
+	children?: React.ReactNode;
+}> = ({ href, children }) => {
+	const codeRequests = useCodeRequestsMap();
+	const pill = resolveCodeRequestPill(href, children, codeRequests);
+	if (pill) {
+		return <CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />;
+	}
+	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
+};
+
+const MarkdownAnchorBase: FC<{
+	href?: string;
+	children?: React.ReactNode;
+	pillsEnabled: boolean;
+}> = ({ href, children, pillsEnabled }) => {
+	if (
+		pillsEnabled &&
+		typeof href === "string" &&
+		CODE_REQUEST_URL_HINT.test(href.trim())
+	) {
+		return (
+			<CodeRequestAwareAnchor href={href}>{children}</CodeRequestAwareAnchor>
+		);
+	}
+	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
 };
 
 const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = (
@@ -728,10 +753,8 @@ const useMathPipeline = (
 
 	// Keyed by the three decisions in their own order - math, linkify, citations
 	// - so the answer is one of the eight hoisted arrays and never a fresh one.
-	const base =
-		REMARK_PIPELINES[
-			`${mathEnabled ? 1 : 0}${linkify ? 1 : 0}${citations ? 1 : 0}`
-		];
+	const baseKey = `${mathEnabled ? 1 : 0}${linkify ? 1 : 0}${citations ? 1 : 0}`;
+	const base = REMARK_PIPELINES[baseKey];
 	/*
 	 * The key is the names' CONTENT, not the array's identity: the caller derives
 	 * the list per record and a re-render must not rebuild the pipeline for the same
@@ -746,10 +769,59 @@ const useMathPipeline = (
 		[base, inkKey],
 	);
 	return {
+		pipelineKey: inkKey === "" ? baseKey : `${baseKey}:${inkKey}`,
 		remarkPlugins: remarkPlugins as typeof base,
 		rehypePlugins: mathEnabled ? KATEX_REHYPE : BASE_REHYPE,
 	};
 };
+
+// Bounded LRU cache of immutable ReactElement trees produced by synchronous
+// `ReactMarkdown` (`react-markdown@10.1.0` rebuilds a fresh unified processor
+// and runs `runSync` on every render). Eliminates repeated remark/rehype/KaTeX
+// parsing when virtualized rows scroll back into view or settle identically.
+const MARKDOWN_RENDER_LRU_MAX = 200;
+const MARKDOWN_RENDER_LRU_MAX_CHARS = 200_000;
+const markdownRenderLru = new Map<string, ReactNode>();
+
+function renderCachedMarkdown(
+	cacheKey: string,
+	source: string,
+	options: {
+		remarkPlugins: ComponentProps<typeof ReactMarkdown>["remarkPlugins"];
+		rehypePlugins: ComponentProps<typeof ReactMarkdown>["rehypePlugins"];
+		components: Components;
+	},
+): ReactNode {
+	if (source.length > MARKDOWN_RENDER_LRU_MAX_CHARS) {
+		return ReactMarkdown({
+			remarkPlugins: options.remarkPlugins,
+			rehypePlugins: options.rehypePlugins,
+			urlTransform: LINK_URL_TRANSFORM,
+			components: options.components,
+			children: source,
+		});
+	}
+	const hit = markdownRenderLru.get(cacheKey);
+	if (hit !== undefined) {
+		// Refresh LRU recency.
+		markdownRenderLru.delete(cacheKey);
+		markdownRenderLru.set(cacheKey, hit);
+		return hit;
+	}
+	const rendered = ReactMarkdown({
+		remarkPlugins: options.remarkPlugins,
+		rehypePlugins: options.rehypePlugins,
+		urlTransform: LINK_URL_TRANSFORM,
+		components: options.components,
+		children: source,
+	});
+	if (markdownRenderLru.size >= MARKDOWN_RENDER_LRU_MAX) {
+		const oldest = markdownRenderLru.keys().next().value;
+		if (oldest !== undefined) markdownRenderLru.delete(oldest);
+	}
+	markdownRenderLru.set(cacheKey, rendered);
+	return rendered;
+}
 
 /**
  * The evidence loop for one rendered document.
@@ -796,11 +868,11 @@ const useMathPipeline = (
  * accepted false negative of plain-until-known, recorded on the pull request
  * rather than discovered by a reader.
  */
-export const useLinkEvidence = (
+const useLinkEvidenceKey = (
 	content: string,
 	linkify: boolean,
 	documentId?: string,
-): void => {
+): string => {
 	const [, setTick] = useState(0); // the state is the re-render, not a value
 	/*
 	 * Snapshot suspect targets and the exact cached evidence `remarkLinkifyTargets`
@@ -815,7 +887,8 @@ export const useLinkEvidence = (
 		[content, linkify],
 	);
 	const renderedEvidenceRef = useRef<Array<ReturnType<typeof evidenceFor>>>([]);
-	renderedEvidenceRef.current = suspects.map(evidenceFor);
+	const currentEvidence = suspects.map(evidenceFor);
+	renderedEvidenceRef.current = currentEvidence;
 
 	useEffect(() => {
 		if (!linkify || suspects.length === 0) return; // a streaming row is parsed but not linkified
@@ -858,6 +931,22 @@ export const useLinkEvidence = (
 			stop();
 		};
 	}, [content, linkify, documentId, suspects]);
+
+	if (currentEvidence.length === 0) return "";
+	let key = "";
+	for (let i = 0; i < currentEvidence.length; i += 1) {
+		const value = currentEvidence[i] ?? "";
+		key = i === 0 ? value : `${key}|${value}`;
+	}
+	return key;
+};
+
+export const useLinkEvidence = (
+	content: string,
+	linkify: boolean,
+	documentId?: string,
+): void => {
+	useLinkEvidenceKey(content, linkify, documentId);
 };
 
 const MarkdownInsertContext = createContext<{
@@ -1023,7 +1112,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		streaming = false,
 	}) => {
 		const trimmed = useMemo(() => content.trim(), [content]);
-		const { remarkPlugins, rehypePlugins } = useMathPipeline(
+		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			trimmed,
 			linkify,
 			credentialCitations,
@@ -1034,7 +1123,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		 * The pre-scan runs on the SAME string the parse does, so the suspects and the
 		 * tokens the plugin will meet cannot drift on a leading newline.
 		 */
-		useLinkEvidence(trimmed, linkify, documentId);
+		const evidenceKey = useLinkEvidenceKey(trimmed, linkify, documentId);
 		const hasWidgets = Boolean(inserts?.length);
 		const baseComponents = linkify
 			? credentialCitations
@@ -1079,20 +1168,35 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 			[inserts, openStart],
 		);
 
+		const body =
+			!hasWidgets && !streaming ? (
+				renderCachedMarkdown(
+					`${pipelineKey}\u0000${linkify ? 1 : 0}${credentialCitations ? 1 : 0}\u0000${evidenceKey}\u0000${trimmed}`,
+					trimmed,
+					{
+						remarkPlugins,
+						rehypePlugins,
+						components: baseComponents,
+					},
+				)
+			) : (
+				<ReactMarkdown
+					remarkPlugins={remarkPlugins}
+					rehypePlugins={inline}
+					urlTransform={LINK_URL_TRANSFORM}
+					components={baseComponents}
+				>
+					{trimmed}
+				</ReactMarkdown>
+			);
+
 		return (
 			<div
 				className={cn("lo-markdown", USER_CONTENT_CLASS, className)}
 				style={style}
 			>
 				<MarkdownInsertContext.Provider value={context}>
-					<ReactMarkdown
-						remarkPlugins={remarkPlugins}
-						rehypePlugins={inline}
-						urlTransform={LINK_URL_TRANSFORM}
-						components={baseComponents}
-					>
-						{trimmed}
-					</ReactMarkdown>
+					{body}
 				</MarkdownInsertContext.Provider>
 			</div>
 		);
@@ -1257,13 +1361,13 @@ const StreamingBlockBody = memo(
 			() => (closed ? source : closeOpenMarkdown(source, open)),
 			[closed, source, open],
 		);
-		const { remarkPlugins, rehypePlugins } = useMathPipeline(
+		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			display,
 			closed,
 			false,
 		);
 		// The evidence callback must rerender this parse, not its memoized parent.
-		useLinkEvidence(source, closed);
+		const evidenceKey = useLinkEvidenceKey(source, closed);
 		const plugins = useMemo(
 			() =>
 				ink === undefined
@@ -1274,6 +1378,21 @@ const StreamingBlockBody = memo(
 						],
 			[rehypePlugins, source, ink],
 		);
+		if (closed && ink === undefined) {
+			return (
+				<>
+					{renderCachedMarkdown(
+						`${pipelineKey}\u000010\u0000${evidenceKey}\u0000${display}`,
+						display,
+						{
+							remarkPlugins,
+							rehypePlugins,
+							components: MARKDOWN_COMPONENTS,
+						},
+					)}
+				</>
+			);
+		}
 		return (
 			<ReactMarkdown
 				remarkPlugins={remarkPlugins}

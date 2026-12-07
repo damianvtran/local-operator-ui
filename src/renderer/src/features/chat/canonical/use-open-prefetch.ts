@@ -63,6 +63,7 @@ export function useOpenPrefetch(
 		if (!sessionId || warmed.current === sessionId) return;
 		warmed.current = sessionId;
 		const controller = new AbortController();
+		let settled = false;
 		/*
 		 * `warmCheckpointManifest`, not `loadCheckpointManifest`: this call IS the
 		 * open's read, and the marker it leaves is what lets the pane's own first
@@ -71,11 +72,21 @@ export function useOpenPrefetch(
 		 * this read reports its own failures once per conversation, and a prefetch
 		 * that logged would make the same failure say the same thing twice.
 		 */
-		void warmCheckpointManifest(sessionId, { signal: controller.signal }).catch(
-			() => {},
+		void warmCheckpointManifest(sessionId, { signal: controller.signal }).then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
 		);
 		return () => {
 			controller.abort();
+			// Reset the latch when aborted before settlement (e.g. StrictMode
+			// double-invoke or rapid switch back) so the next mount can still warm.
+			if (!settled && warmed.current === sessionId) {
+				warmed.current = null;
+			}
 		};
 	}, [sessionId]);
 	useEffect(() => {

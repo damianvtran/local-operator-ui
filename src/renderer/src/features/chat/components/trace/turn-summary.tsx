@@ -232,7 +232,8 @@ const turnSummaryPropsEqual = (
 		prev.proseSummary !== next.proseSummary ||
 		prev.receiptSender !== next.receiptSender ||
 		prev.onOpenChange !== next.onOpenChange ||
-		prev.condensedMedia !== next.condensedMedia ||
+		(!(prev.open && next.open) &&
+			prev.condensedMedia !== next.condensedMedia) ||
 		prev.mediaCount !== next.mediaCount ||
 		!intentsEqual(prev.intents, next.intents) ||
 		!activeToolEqual(prev.activeTool, next.activeTool) ||

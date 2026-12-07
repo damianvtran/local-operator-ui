@@ -256,6 +256,8 @@ export function useAidaOpener() {
  * draft or displayed conversation), an active turn in flight, an archive
  * confirmation dialog, or an open WebAuthn passkey prompt.
  */
+const NON_WHITESPACE = /\S/;
+
 export function useAidaAutoGreetBusy(input: {
 	displayedSessionId: string | null | undefined;
 	archiveEnabled: boolean;
@@ -267,22 +269,39 @@ export function useAidaAutoGreetBusy(input: {
 	const canonicalBusy = useCanonicalSessionsStore((state) => {
 		if (archiveEnabled && state.archiveCandidate !== null) return true;
 		if (!displayedSessionId) return false;
-		return state.sessions.some(
-			(row) =>
-				row.session_id === displayedSessionId && row.status?.code === "busy",
-		);
+		const row = state.sessionsById
+			? state.sessionsById[displayedSessionId]
+			: state.sessions?.find(
+					(candidate) => candidate.session_id === displayedSessionId,
+				);
+		return row?.status?.code === "busy";
 	});
+	// Avoid per-keystroke array allocation and `.trim()` string copies.
 	const composerBusy = useConversationInputStore((state) => {
-		const keys = [activeDraftKey, displayedSessionId].filter(
-			(key): key is string => typeof key === "string" && key.length > 0,
-		);
-		return keys.some((key) => {
-			const row = state.inputByConversation[key];
-			return (
-				(row?.currentInput ?? "").trim() !== "" ||
-				(row?.pendingText ?? "").trim() !== ""
-			);
-		});
+		if (activeDraftKey) {
+			const draftRow = state.inputByConversation[activeDraftKey];
+			if (
+				draftRow &&
+				((draftRow.currentInput &&
+					NON_WHITESPACE.test(draftRow.currentInput)) ||
+					(draftRow.pendingText && NON_WHITESPACE.test(draftRow.pendingText)))
+			) {
+				return true;
+			}
+		}
+		if (displayedSessionId && displayedSessionId !== activeDraftKey) {
+			const sessionRow = state.inputByConversation[displayedSessionId];
+			if (
+				sessionRow &&
+				((sessionRow.currentInput &&
+					NON_WHITESPACE.test(sessionRow.currentInput)) ||
+					(sessionRow.pendingText &&
+						NON_WHITESPACE.test(sessionRow.pendingText)))
+			) {
+				return true;
+			}
+		}
+		return false;
 	});
 	const webauthnRequests = useWebauthnRequests();
 	const webauthnEnding = useWebauthnEnding();

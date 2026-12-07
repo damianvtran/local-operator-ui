@@ -227,6 +227,8 @@ export function prefetchPickerCatalogue(queryClient: QueryClient) {
 	});
 }
 
+const SETTINGS_INTENTS_FEED_PICK = ["available", "connected"] as const;
+
 /**
  * Mounted ONCE (app root): hydrate the mirror at boot and on every feed
  * (re)connect, and warm the picker catalogue. Frames themselves are applied in
@@ -234,7 +236,9 @@ export function prefetchPickerCatalogue(queryClient: QueryClient) {
  */
 export function useSettingsIntentsSync(): void {
 	const enabled = useSettingsIntentsEnabled();
-	const feed = useDesktopFeed();
+	// Only subscribe to connection availability/edges so unrelated feed ticks
+	// never re-render the sync host.
+	const feed = useDesktopFeed({ pick: SETTINGS_INTENTS_FEED_PICK });
 	const queryClient = useQueryClient();
 	// `connected` flips true on the first connect and on every reconnect; the
 	// GET is the baseline for frames that were missed while it was down (frames

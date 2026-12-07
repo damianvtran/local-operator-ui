@@ -98,8 +98,9 @@ const SESSION = "0f9c1e2d3a4b";
  */
 const DISMISS_GATE =
 	/desktopFeatureEnabled\(\s*capabilities\.data,\s*"ask_dismiss",?\s*\)/;
+// Accepts hoisted `askDismissEnabled` gating memoized `stableOnDismissAsk`.
 const SESSION_DOOR =
-	/onDismissAsk: desktopFeatureEnabled\([\s\S]{0,120}?\? \(taskId: string, reason: AskDismissReason\) =>/;
+	/const askDismissEnabled = desktopFeatureEnabled\(\s*capabilities\.data,\s*"ask_dismiss",?\s*\);[\s\S]*?onDismissAsk: askDismissEnabled \? stableOnDismissAsk : undefined,/;
 const NOW = 1_700_000_000_000;
 
 function openAsk(overrides = {}) {

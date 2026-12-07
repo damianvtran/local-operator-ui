@@ -75,7 +75,11 @@ function useMeasuredBox(
 		if (!element) return;
 		const measure = () => {
 			const rect = element.getBoundingClientRect();
-			setBox({ width: rect.width, left: rect.left });
+			setBox((prev) =>
+				prev.width === rect.width && prev.left === rect.left
+					? prev
+					: { width: rect.width, left: rect.left },
+			);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
@@ -495,8 +499,12 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 	 * remains here is the drag surface and `data-slot-edge`, the geometry handle
 	 * the evidence rigs read the pane's leading edge from.
 	 */
-	const columnWidth =
-		layout.mode === "docked" ? layout.width : SIDEBAR_COLLAPSED_WIDTH;
+	const sidebarExpanded = layout.mode === "docked";
+	const sidebarFrameValue = useMemo(
+		() => ({ expanded: sidebarExpanded }),
+		[sidebarExpanded],
+	);
+	const columnWidth = sidebarExpanded ? layout.width : SIDEBAR_COLLAPSED_WIDTH;
 	/*
 	 * THE SLOT'S LEADING EDGE, EXPOSED ONCE (design round, D3). `slotRowWidth` is
 	 * the row the pane shares with the conversation — the content column's own
@@ -684,11 +692,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 							/>
 						</>
 					) : (
-						<SidebarFrameContext.Provider
-							value={{
-								expanded: layout.mode === "docked",
-							}}
-						>
+						<SidebarFrameContext.Provider value={sidebarFrameValue}>
 							{sidebar}
 						</SidebarFrameContext.Provider>
 					)}

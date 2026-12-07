@@ -491,6 +491,149 @@ function noteMiss(sessionId: string, reason: PaintMiss): void {
 
 const utf8Encoder = new TextEncoder();
 const recordByteCache = new WeakMap<TranscriptRecord, number>();
+const FALLBACK_TO_STRINGIFY = -1;
+const measureAncestors: object[] = [];
+
+// Matches only code units whose `JSON.stringify` UTF-8 output differs from 1
+// byte per UTF-16 code unit (control chars `< 0x20`, `"`, `\`, and non-ASCII).
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ECMA-262 QuoteJSONString control-escape range U+0000..U+001F is the point
+const JSON_SPECIAL_OR_NON_ASCII_RE = /[\u0000-\u001f"\\\u0080-\uffff]/g;
+
+// Beyond this many escaped/non-ASCII matches in a single string, per-match
+// `RegExpExecArray` allocation loses to V8's native `JSON.stringify` + UTF-8 encoder.
+const JSON_REGEX_MATCH_FALLBACK = 16;
+
+/**
+ * Exact UTF-8 byte length of a JS string formatted per ECMA-262
+ * `QuoteJSONString` (including opening/closing double quotes, control escapes,
+ * UTF-8 multibyte code points, astral surrogate pairs, and ES2019 `\udxxx`
+ * escaping for lone surrogates). Uses a native regex scan so plain ASCII and
+ * lightly-escaped strings skip per-char JS loops without allocating a serialized
+ * copy or `Uint8Array`, falling back to native `JSON.stringify` + `TextEncoder`
+ * only on densely escaped or heavily non-ASCII strings.
+ */
+export function jsonQuotedStringUtf8Bytes(value: string): number {
+	const len = value.length;
+	if (len === 0) return 2;
+	JSON_SPECIAL_OR_NON_ASCII_RE.lastIndex = 0;
+	let match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+	if (match === null) return len + 2;
+	// Baseline counts opening/closing quotes plus 1 byte per UTF-16 code unit;
+	// each matched code unit adds only its byte delta above that baseline.
+	let bytes = len + 2;
+	let matches = 0;
+	while (match !== null) {
+		matches += 1;
+		if (matches > JSON_REGEX_MATCH_FALLBACK) {
+			return utf8Encoder.encode(JSON.stringify(value)).length;
+		}
+		const idx = match.index;
+		const code = value.charCodeAt(idx);
+		if (code === 0x22 || code === 0x5c) {
+			bytes += 1;
+		} else if (code < 0x20) {
+			bytes +=
+				code === 0x08 ||
+				code === 0x09 ||
+				code === 0x0a ||
+				code === 0x0c ||
+				code === 0x0d
+					? 1
+					: 5;
+		} else if (code <= 0x7ff) {
+			bytes += 1;
+		} else if (code >= 0xd800 && code <= 0xdfff) {
+			if (code <= 0xdbff && idx + 1 < len) {
+				const next = value.charCodeAt(idx + 1);
+				if (next >= 0xdc00 && next <= 0xdfff) {
+					// Surrogate pair: 4 UTF-8 bytes minus 2 UTF-16 code units already counted.
+					bytes += 2;
+					JSON_SPECIAL_OR_NON_ASCII_RE.lastIndex = idx + 2;
+					match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+					continue;
+				}
+			}
+			// Lone surrogate: JSON.stringify emits `\udxxx` (6 ASCII bytes minus 1).
+			bytes += 5;
+		} else {
+			// Other BMP code point `0x800..0xffff`: 3 UTF-8 bytes minus 1.
+			bytes += 2;
+		}
+		match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+	}
+	return bytes;
+}
+
+/**
+ * Zero-allocation recursive JSON UTF-8 byte length.
+ * Returns `Infinity` on cyclic/BigInt values and `FALLBACK_TO_STRINGIFY` (`-1`)
+ * when an object defines custom `toJSON` or is a boxed primitive so the caller
+ * falls back to `JSON.stringify` for exact parity.
+ */
+function measureJsonValueBytes(value: unknown, inArray: boolean): number {
+	if (value === null) return 4;
+	const kind = typeof value;
+	if (kind === "string") return jsonQuotedStringUtf8Bytes(value as string);
+	if (kind === "number") {
+		return Number.isFinite(value as number) ? String(value).length : 4;
+	}
+	if (kind === "boolean") return value ? 4 : 5;
+	if (kind === "undefined" || kind === "function" || kind === "symbol") {
+		return inArray ? 4 : 0;
+	}
+	if (kind === "bigint") return Number.POSITIVE_INFINITY;
+
+	const obj = value as object;
+	if (
+		typeof (obj as { toJSON?: unknown }).toJSON === "function" ||
+		obj instanceof String ||
+		obj instanceof Number ||
+		obj instanceof Boolean
+	) {
+		return FALLBACK_TO_STRINGIFY;
+	}
+	if (measureAncestors.includes(obj)) {
+		return Number.POSITIVE_INFINITY;
+	}
+	measureAncestors.push(obj);
+	try {
+		if (Array.isArray(obj)) {
+			let bytes = 2; // []
+			for (let i = 0; i < obj.length; i += 1) {
+				if (i > 0) bytes += 1; // ,
+				const itemBytes = measureJsonValueBytes(obj[i], true);
+				if (itemBytes === FALLBACK_TO_STRINGIFY) return FALLBACK_TO_STRINGIFY;
+				if (!Number.isFinite(itemBytes)) return Number.POSITIVE_INFINITY;
+				bytes += itemBytes;
+			}
+			return bytes;
+		}
+		let bytes = 2; // {}
+		let first = true;
+		const record = obj as Record<string, unknown>;
+		for (const key in record) {
+			if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+			const prop = record[key];
+			const propKind = typeof prop;
+			if (
+				propKind === "undefined" ||
+				propKind === "function" ||
+				propKind === "symbol"
+			) {
+				continue;
+			}
+			const propBytes = measureJsonValueBytes(prop, false);
+			if (propBytes === FALLBACK_TO_STRINGIFY) return FALLBACK_TO_STRINGIFY;
+			if (!Number.isFinite(propBytes)) return Number.POSITIVE_INFINITY;
+			if (!first) bytes += 1; // ,
+			first = false;
+			bytes += jsonQuotedStringUtf8Bytes(key) + 1 + propBytes; // "key":value
+		}
+		return bytes;
+	} finally {
+		measureAncestors.pop();
+	}
+}
 
 /**
  * Exact UTF-8 bytes of ONE record as serialized inside a JSON array, cached per
@@ -506,11 +649,18 @@ function measureRecord(record: TranscriptRecord): number {
 	}
 	let size: number;
 	try {
-		const serialized = JSON.stringify(record);
-		size = serialized === undefined ? 4 : utf8Encoder.encode(serialized).length;
+		const fastSize = measureJsonValueBytes(record, true);
+		if (fastSize === FALLBACK_TO_STRINGIFY) {
+			const serialized = JSON.stringify(record);
+			size =
+				serialized === undefined ? 4 : utf8Encoder.encode(serialized).length;
+		} else {
+			size = fastSize;
+		}
 	} catch {
 		return Number.POSITIVE_INFINITY;
 	}
+	if (!Number.isFinite(size)) return Number.POSITIVE_INFINITY;
 	if (record !== null && typeof record === "object") {
 		recordByteCache.set(record, size);
 	}

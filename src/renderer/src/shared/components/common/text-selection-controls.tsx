@@ -82,7 +82,7 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 		rect: DOMRect | null;
 		range: Range | null;
 	}>({ text: "", html: "", rect: null, range: null });
-	const { speak } = useSpeechStore();
+	const speak = useSpeechStore((s) => s.speak);
 
 	// Two action selectors, never the bare store: a selector-less subscription
 	// re-rendered every mounted toolbar (one per message paper) on each composer

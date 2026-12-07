@@ -278,7 +278,7 @@ export function useAtPicker({
 		const api = bridge();
 		if (!available || !api || !token) {
 			setListing(null);
-			setChildren(new Map());
+			setChildren((prev) => (prev.size === 0 ? prev : new Map()));
 			return;
 		}
 		let cancelled = false;
@@ -345,7 +345,7 @@ export function useAtPicker({
 	useEffect(() => {
 		const api = bridge();
 		if (!available || !api || descendTargets.length === 0) {
-			setChildren(new Map());
+			setChildren((prev) => (prev.size === 0 ? prev : new Map()));
 			return;
 		}
 		let cancelled = false;

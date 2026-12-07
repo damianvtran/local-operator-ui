@@ -251,11 +251,16 @@ export function useCodeRequests(
  * mounts for one session at a time, so last-frame-wins is the whole state this
  * needs; a switch remounts the query and fetches fresh regardless.
  */
+const CODE_REQUESTS_FEED_PICK = ["codeRequestsRevision"] as const;
+
 function useCodeRequestsFeedInvalidation(
 	sessionId: string | null,
 	provided: boolean,
 ) {
-	const { codeRequestsRevision } = useDesktopFeed();
+	// Only re-render when code_requests frames arrive, not on every feed tick.
+	const { codeRequestsRevision } = useDesktopFeed({
+		pick: CODE_REQUESTS_FEED_PICK,
+	});
 	/*
 	 * The invalidation's own provider gate, same reason as `useCodeRequests`':
 	 * a document with no `QueryClientProvider` (the mini view) must not run an

@@ -1273,8 +1273,9 @@ test("the duration's visibility is measured from the row, not declared from a br
 	);
 	assert.match(
 		strip,
-		/useLayoutEffect\(\(\) => \{\s*\n\s*measureDurationFit\(\);\s*\n\s*\}\);/,
+		/useLayoutEffect\(\(\) => \{\s*\n\s*if \(!hasDuration \|\| isComposerDock\) return;\s*\n\s*measureDurationFit\(\);\s*\n\s*\}, \[/,
 	);
+	assert.match(strip, /onTextChange\?\.\(\);/);
 	/*
 	 * And the observer covers what no render in this component sees: the dragged
 	 * `--lo-chat-measure` (the ROW), a sibling reading's step (the STRIP), the

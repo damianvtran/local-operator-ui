@@ -1639,7 +1639,7 @@ export class BackendServiceManager {
 			this.backendUrl,
 			this.desktopToken,
 			signal,
-		).then(({ response, answered, serverUpdating }) => {
+		).then(({ response, answered, serverUpdating, admittedPath }) => {
 			if (serverUpdating) {
 				// The fence is a refusal, never an admitted answer: liveness only, and
 				// the server-update window opens (or extends). Past the window's cap
@@ -1649,11 +1649,13 @@ export class BackendServiceManager {
 					: { status: 503, body: serverUpdateStalledBody() };
 			}
 			if (answered)
-				this.noteTransportAnswer(desktopAnswerProvesPairing(input, response));
+				this.noteTransportAnswer(
+					desktopAnswerProvesPairing(input, response, admittedPath),
+				);
 			// A follow-on failure inside the window is the update's tail: same code,
 			// plus the display-only hint (see `markUpdating` for which, and why).
 			return this.daemonState.isServerUpdating()
-				? markUpdating(input, response)
+				? markUpdating(input, response, admittedPath)
 				: response;
 		});
 	}

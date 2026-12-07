@@ -35,7 +35,7 @@ import {
 	indicatorIntent,
 } from "@shared/store/settings-intents";
 import { formatDirectory } from "@shared/utils/path-utils";
-import type { FC } from "react";
+import { type FC, memo } from "react";
 
 export type SettingsIntentMarkState = "applying" | "failed" | null;
 
@@ -80,15 +80,13 @@ export const SettingsIntentDot: FC<{
 	);
 };
 
-export const ChatSettingsIntentMark: FC<{
-	sessionId: string;
+// Mounted only when `intent !== null` so idle sidebar rows do not subscribe
+// to `useHomeDirectory()`, while keeping `SettingsIntentDot` pure for stories/tests.
+const ActiveSettingsIntentDot: FC<{
+	intent: MirroredIntent;
 	corner?: boolean;
-}> = ({ sessionId, corner }) => {
-	const intent = useCanonicalSessionsStore((store) =>
-		indicatorIntent(store.settingsIntents[sessionId]),
-	);
+}> = memo(({ intent, corner }) => {
 	const home = useHomeDirectory();
-	if (!intent) return null;
 	return (
 		<SettingsIntentDot
 			state={intent.state === "failed" ? "failed" : "applying"}
@@ -96,7 +94,18 @@ export const ChatSettingsIntentMark: FC<{
 			corner={corner}
 		/>
 	);
-};
+});
+
+export const ChatSettingsIntentMark: FC<{
+	sessionId: string;
+	corner?: boolean;
+}> = memo(({ sessionId, corner }) => {
+	const intent = useCanonicalSessionsStore((store) =>
+		indicatorIntent(store.settingsIntents[sessionId]),
+	);
+	if (!intent) return null;
+	return <ActiveSettingsIntentDot intent={intent} corner={corner} />;
+});
 
 function describe(intent: MirroredIntent, home: string | null): string {
 	return settingsIntentChipText(intent, undefined, (dir) =>

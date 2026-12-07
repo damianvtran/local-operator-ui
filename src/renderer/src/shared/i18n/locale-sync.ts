@@ -34,6 +34,8 @@ import {
 } from "./language-writes";
 import { rememberBackendLanguage } from "./last-language";
 
+const LOCALE_FEED_PICK = ["configChange"] as const;
+
 /** Mirror the capabilities answer (or its absence) into the locale store. */
 export function useI18nLocaleSync(): void {
 	const { data } = useDesktopCapabilities();
@@ -81,7 +83,8 @@ export function useI18nLocaleSync(): void {
 	 * redelivered frame must not toast twice. Sonner's `id` is the second belt:
 	 * consecutive external transitions replace one toast rather than stacking.
 	 */
-	const feed = useDesktopFeed();
+	// Only re-render on configChange frames so unrelated feed ticks stay silent.
+	const feed = useDesktopFeed({ pick: LOCALE_FEED_PICK });
 	const handled = useRef<string | null>(null);
 	useEffect(() => {
 		const change = feed.configChange;

@@ -9,7 +9,10 @@ const LOW_CREDITS_THRESHOLD = 1;
 
 export const useLowCreditsDialog = () => {
 	const { isAuthenticated, user } = useRadientAuth();
-	const { hasBeenNotified, setHasBeenNotified } = useLowCreditsStore();
+	const hasBeenNotified = useLowCreditsStore((state) => state.hasBeenNotified);
+	const setHasBeenNotified = useLowCreditsStore(
+		(state) => state.setHasBeenNotified,
+	);
 	const [isDialogOpen, setIsDialogOpen] = useState(false);
 	const [currentCredits, setCurrentCredits] = useState<number | null>(null);
 

@@ -601,15 +601,20 @@ export type AtResolved = { outside: boolean };
  * one place this surface can close a gap the terminal cannot, since the harness
  * sends an unresolved token verbatim and silently.
  */
+// Shared empty map so drafts without candidate spans or probe facts avoid
+// per-keystroke Map allocations and downstream re-renders. Never mutate.
+const EMPTY_AT_CHIPS = new Map<string, AtResolved>();
+
 export function atChipSpans(
 	spans: readonly AtSpan[],
 	facts: ReadonlyMap<string, { exists: boolean; outside: boolean }>,
 ): Map<string, AtResolved> {
+	if (spans.length === 0 || facts.size === 0) return EMPTY_AT_CHIPS;
 	const chips = new Map<string, AtResolved>();
 	for (const span of spans) {
 		const fact = facts.get(span.path);
 		if (!fact?.exists) continue;
 		chips.set(atSpanKey(span), { outside: fact.outside });
 	}
-	return chips;
+	return chips.size === 0 ? EMPTY_AT_CHIPS : chips;
 }

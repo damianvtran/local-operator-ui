@@ -949,13 +949,17 @@ export const ModelPicker: FC<PickerContext> = ({
 	// Feedback belongs to one mounted intent and one bridge receipt generation.
 	// Owner/frontend epochs are a different clock; never use them for this guard.
 	const modelFeedbackIntent = useRef(0);
+	const readReceipt = () =>
+		typeof canonical.getReceipt === "function"
+			? canonical.getReceipt()
+			: canonical.receipt;
 	const modelFeedbackContext = useRef({
 		sessionId,
-		receipt: canonical.receipt,
+		readReceipt,
 	});
 	if (modelFeedbackContext.current.sessionId !== sessionId)
 		modelFeedbackIntent.current += 1;
-	modelFeedbackContext.current = { sessionId, receipt: canonical.receipt };
+	modelFeedbackContext.current = { sessionId, readReceipt };
 	useEffect(
 		() => () => {
 			modelFeedbackIntent.current += 1;
@@ -1751,7 +1755,9 @@ export const ModelPicker: FC<PickerContext> = ({
 				display_name: option.label,
 			};
 			const feedbackIntent = ++modelFeedbackIntent.current;
-			const feedbackReceipt = modelFeedbackContext.current.receipt;
+			// Read via `getReceipt()` so streaming cursor advances do not require
+			// view re-renders for the feedback guard to observe the latest seq.
+			const feedbackReceipt = modelFeedbackContext.current.readReceipt();
 			canonical.paintPendingModel(model);
 			switching.current = true;
 			let run: Awaited<ReturnType<typeof command.run>>;
@@ -1874,6 +1880,10 @@ export const ModelPicker: FC<PickerContext> = ({
 							// intended selection is independently confirmed. History's note
 							// remains; a newer command/save result must never be erased.
 							const current = modelFeedbackContext.current;
+							const currentReceipt =
+								typeof current.readReceipt === "function"
+									? current.readReceipt()
+									: (current as { receipt?: typeof feedbackReceipt }).receipt;
 							if (
 								modelFeedbackIntent.current === feedbackIntent &&
 								current.sessionId === sessionId &&
@@ -1881,12 +1891,12 @@ export const ModelPicker: FC<PickerContext> = ({
 								state.session_id === sessionId &&
 								selector === value &&
 								feedbackReceipt &&
-								current.receipt &&
+								currentReceipt &&
 								snapshot.epoch === feedbackReceipt.epoch &&
-								current.receipt.epoch === feedbackReceipt.epoch &&
+								currentReceipt.epoch === feedbackReceipt.epoch &&
 								typeof snapshot.seq === "number" &&
 								snapshot.seq >= feedbackReceipt.seq &&
-								snapshot.seq >= current.receipt.seq
+								snapshot.seq >= currentReceipt.seq
 							) {
 								command.setResult((current) =>
 									current === failure ? null : current,

@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 import {
 	forwardRef,
+	memo,
 	useCallback,
 	useEffect,
 	useId,
@@ -491,7 +492,7 @@ const DEFAULT_DIRECTORIES: DirectoryInfo[] = [
  *
  * Displays the current working directory of the agent and allows changing it
  */
-export const DirectoryIndicator = forwardRef<
+const DirectoryIndicatorBase = forwardRef<
 	DirectoryIndicatorHandle,
 	DirectoryIndicatorProps
 >(function DirectoryIndicator(
@@ -602,8 +603,15 @@ export const DirectoryIndicator = forwardRef<
 		[editable, isEditing],
 	);
 
-	const { recentDirectories, addRecentDirectory, removeRecentDirectory } =
-		useRecentDirectoriesStore();
+	const recentDirectories = useRecentDirectoriesStore(
+		(state) => state.recentDirectories,
+	);
+	const addRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.addRecentDirectory,
+	);
+	const removeRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.removeRecentDirectory,
+	);
 
 	/**
 	 * The one commit path. Every way of choosing a directory - the menu, the
@@ -1394,3 +1402,6 @@ export const DirectoryIndicator = forwardRef<
 		</div>
 	);
 });
+
+export const DirectoryIndicator = memo(DirectoryIndicatorBase);
+DirectoryIndicator.displayName = "DirectoryIndicator";

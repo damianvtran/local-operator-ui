@@ -97,11 +97,14 @@ export function useSessionProjects(
 	return useQuery({
 		queryKey: projectKeys.forSession(sessionId ?? ""),
 		enabled: enabled && Boolean(sessionId),
-		queryFn: () =>
-			desktopResult<{ session_id: string; projects: DesktopProject[] }>({
-				op: "projects.for_session",
-				sessionId: sessionId ?? "",
-			}).then((result) => result.projects),
+		queryFn: ({ signal }) =>
+			desktopResult<{ session_id: string; projects: DesktopProject[] }>(
+				{
+					op: "projects.for_session",
+					sessionId: sessionId ?? "",
+				},
+				{ signal },
+			).then((result) => result.projects),
 		retry: retryDesktopQuery,
 		staleTime: 10_000,
 	});
@@ -153,7 +156,17 @@ export function useInvalidateProjectReads() {
 export function useProjectReadsTurnRefresh(
 	turnTerminal: number | undefined,
 	enabled: boolean,
+	/**
+	 * When supplied, invalidate this session's `projectKeys.forSession(sessionId)`
+	 * read plus non-session project list/detail queries under `projectKeys.list`
+	 * with `refetchType: "active"`. Mounted `useProjectsList` and
+	 * `ProjectDetailScreen` views refresh immediately on run end while closed
+	 * queries are marked stale without background fetches, and other sessions'
+	 * cached `forSession` reads remain warm.
+	 */
+	sessionId?: string,
 ) {
+	const queryClient = useQueryClient();
 	const invalidateProjects = useInvalidateProjectReads();
 	const turnsSeen = useRef(turnTerminal);
 	useEffect(() => {
@@ -162,8 +175,22 @@ export function useProjectReadsTurnRefresh(
 		if (previous === undefined || turnTerminal === undefined) return;
 		if (turnTerminal <= previous) return;
 		if (!enabled) return;
+		if (sessionId) {
+			void queryClient.invalidateQueries({
+				queryKey: projectKeys.forSession(sessionId),
+			});
+			void queryClient.invalidateQueries({
+				queryKey: projectKeys.list,
+				refetchType: "active",
+				predicate: (query) => {
+					const key: readonly unknown[] = query.queryKey;
+					return !(key.length === 4 && key[2] === "session");
+				},
+			});
+			return;
+		}
 		invalidateProjects();
-	}, [turnTerminal, enabled, invalidateProjects]);
+	}, [turnTerminal, enabled, sessionId, queryClient, invalidateProjects]);
 }
 
 /**

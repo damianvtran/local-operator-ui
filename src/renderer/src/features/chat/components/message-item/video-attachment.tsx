@@ -32,7 +32,7 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 		useI18nLocale();
 		const [hasError, setHasError] = useState(false);
 		const setCanvasOpen = useUiPreferencesStore((s) => s.setCanvasOpen);
-		const { setViewMode } = useCanvasStore();
+		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleShowInCanvas = useCallback(async () => {
 			const title = getFileName(file);

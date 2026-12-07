@@ -28,6 +28,8 @@ import { useConversationInputStore } from "@shared/store/conversation-input-stor
  *   modal open until dismissed (round-2 R3 - there is no timed lifetime, so
  *   the queue length alone would miss an open modal).
  */
+const NON_WHITESPACE = /\S/;
+
 export function useAgentMessagesBusy(input: {
 	displayedSessionId: string | null | undefined;
 	archiveEnabled: boolean;
@@ -37,17 +39,20 @@ export function useAgentMessagesBusy(input: {
 		if (state.activeDraftKey !== null) return true;
 		if (archiveEnabled && state.archiveCandidate !== null) return true;
 		if (!displayedSessionId) return false;
-		return state.sessions.some(
-			(row) =>
-				row.session_id === displayedSessionId && row.status?.code === "busy",
-		);
+		const row = state.sessionsById
+			? state.sessionsById[displayedSessionId]
+			: state.sessions?.find(
+					(candidate) => candidate.session_id === displayedSessionId,
+				);
+		return row?.status?.code === "busy";
 	});
 	const composerBusy = useConversationInputStore((state) => {
 		if (!displayedSessionId) return false;
 		const row = state.inputByConversation[displayedSessionId];
+		if (!row) return false;
 		return (
-			(row?.currentInput ?? "").trim() !== "" ||
-			(row?.pendingText ?? "").trim() !== ""
+			(row.currentInput ? NON_WHITESPACE.test(row.currentInput) : false) ||
+			(row.pendingText ? NON_WHITESPACE.test(row.pendingText) : false)
 		);
 	});
 	const webauthnRequests = useWebauthnRequests();

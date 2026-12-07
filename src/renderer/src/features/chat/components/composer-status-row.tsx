@@ -145,6 +145,7 @@ import {
 } from "lucide-react";
 import {
 	type ReactNode,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -1324,7 +1325,7 @@ export type ComposerStatusRowProps = {
 	onNote?: (text: string) => void;
 };
 
-export const ComposerStatusRow = ({
+const ComposerStatusRowBase = ({
 	frontend,
 	askFrontend,
 	runDetails,
@@ -3292,3 +3293,6 @@ export const ComposerStatusRow = ({
 		</div>
 	);
 };
+
+export const ComposerStatusRow = memo(ComposerStatusRowBase);
+ComposerStatusRow.displayName = "ComposerStatusRow";

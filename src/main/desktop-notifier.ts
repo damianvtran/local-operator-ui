@@ -682,9 +682,11 @@ export class DesktopNotifier {
 	 *   present or fast extraction misses.
 	 */
 	observeRaw(sessionId: string, data: string): true | undefined {
-		const fastSnapshot = detectSnapshotFrameEnvelope(data);
+		const envelope = scanStreamFrameEnvelope(data);
 		if (!this.shouldObserve()) {
-			if (fastSnapshot !== null) return fastSnapshot ? true : undefined;
+			if (envelope !== null) {
+				return envelope.type === "snapshot" ? true : undefined;
+			}
 			try {
 				const frame = JSON.parse(data) as { type?: unknown };
 				return frame?.type === "snapshot" ? true : undefined;
@@ -692,11 +694,32 @@ export class DesktopNotifier {
 				return undefined;
 			}
 		}
-		if (data.length > FAST_SNAPSHOT_PARSE_BYTES && fastSnapshot === true) {
-			const fast = extractSnapshotFrontendFast(data);
-			if (fast !== null && fast.hasPendingGate === false) {
-				this.epochs.set(sessionId, fast.epoch);
-				return true;
+		if (envelope !== null) {
+			const frameType = envelope.type;
+			// Skip full JSON.parse for high-frequency frames `observe()` ignores.
+			if (
+				frameType === "heartbeat" ||
+				frameType === "open" ||
+				frameType === "gap" ||
+				frameType === "aside_delta" ||
+				frameType === "attention" ||
+				frameType.startsWith("admission.")
+			) {
+				return undefined;
+			}
+			if (
+				frameType === "event" &&
+				envelope.payloadType !== null &&
+				envelope.payloadType !== "agent_end"
+			) {
+				return undefined;
+			}
+			if (frameType === "snapshot" && data.length > FAST_SNAPSHOT_PARSE_BYTES) {
+				const fast = extractSnapshotFrontendFast(data);
+				if (fast !== null && fast.hasPendingGate === false) {
+					this.epochs.set(sessionId, fast.epoch);
+					return true;
+				}
 			}
 		}
 		let snapshot: true | undefined;
@@ -1694,6 +1717,82 @@ function scanDirectObjectKeys(
 	return false;
 }
 
+function readUnescapedJsonString(
+	data: string,
+	valueStart: number,
+): string | null {
+	if (data.charCodeAt(valueStart) !== 34 /* " */) return null;
+	const endQuote = scanJsonStringEnd(data, valueStart);
+	if (endQuote < 0) return null;
+	const rawVal = data.slice(valueStart + 1, endQuote);
+	return rawVal.includes("\\") ? null : rawVal;
+}
+
+/**
+ * Scan the direct top-level `"type"` string of a raw SSE JSON object (without
+ * parsing nested payloads). Returns `null` when syntax is unexpected or uses
+ * escapes so callers fall back safely.
+ */
+export function detectTopLevelFrameType(data: string): string | null {
+	const start = skipJsonWhitespace(data, 0);
+	if (start >= data.length || data.charCodeAt(start) !== 123 /* { */) {
+		return null;
+	}
+	let frameType: string | null = null;
+	const ok = scanDirectObjectKeys(data, start, (key, valueStart) => {
+		if (key !== "type") return "continue";
+		frameType = readUnescapedJsonString(data, valueStart);
+		return "stop";
+	});
+	return ok ? frameType : null;
+}
+
+/**
+ * Single-pass direct-key envelope scan for `observeRaw`: extracts top-level
+ * `"type"` and, ONLY when `"type" === "event"`, the direct `"type"` field of
+ * top-level `"payload"`. Stops immediately once `"type"` is found for any
+ * non-`"event"` frame so large snapshots are never walked unnecessarily.
+ */
+function scanStreamFrameEnvelope(
+	data: string,
+): { type: string; payloadType: string | null } | null {
+	const start = skipJsonWhitespace(data, 0);
+	if (start >= data.length || data.charCodeAt(start) !== 123 /* { */) {
+		return null;
+	}
+	let frameType: string | null = null;
+	let sawType = false;
+	let payloadBrace = -1;
+	const ok = scanDirectObjectKeys(data, start, (key, valueStart) => {
+		if (key === "type") {
+			sawType = true;
+			frameType = readUnescapedJsonString(data, valueStart);
+			if (frameType !== "event" || payloadBrace >= 0) return "stop";
+			return "continue";
+		}
+		if (key === "payload" && data.charCodeAt(valueStart) === 123 /* { */) {
+			payloadBrace = valueStart;
+			if (sawType) return "stop";
+		}
+		return "continue";
+	});
+	if (!ok || frameType === null) return null;
+	let payloadType: string | null = null;
+	if (frameType === "event" && payloadBrace >= 0) {
+		const payloadOk = scanDirectObjectKeys(
+			data,
+			payloadBrace,
+			(key, valueStart) => {
+				if (key !== "type") return "continue";
+				payloadType = readUnescapedJsonString(data, valueStart);
+				return "stop";
+			},
+		);
+		if (!payloadOk) payloadType = null;
+	}
+	return { type: frameType, payloadType };
+}
+
 /**
  * Detect whether a raw SSE JSON payload is a top-level `"type": "snapshot"`
  * frame without parsing `history.entries`. Walks ONLY direct top-level keys of
@@ -1702,22 +1801,8 @@ function scanDirectObjectKeys(
  * callers should fall back to `JSON.parse`.
  */
 export function detectSnapshotFrameEnvelope(data: string): boolean | null {
-	const start = skipJsonWhitespace(data, 0);
-	if (start >= data.length || data.charCodeAt(start) !== 123 /* { */) {
-		return null;
-	}
-	let result: boolean | null = null;
-	const ok = scanDirectObjectKeys(data, start, (key, valueStart) => {
-		if (key !== "type") return "continue";
-		if (data.charCodeAt(valueStart) !== 34 /* " */) return "stop";
-		const endQuote = scanJsonStringEnd(data, valueStart);
-		if (endQuote < 0) return "stop";
-		const rawVal = data.slice(valueStart + 1, endQuote);
-		if (rawVal.includes("\\")) return "stop";
-		result = rawVal === "snapshot";
-		return "stop";
-	});
-	return ok ? result : null;
+	const frameType = detectTopLevelFrameType(data);
+	return frameType === null ? null : frameType === "snapshot";
 }
 
 /**

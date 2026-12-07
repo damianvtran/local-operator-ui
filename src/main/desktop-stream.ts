@@ -107,8 +107,16 @@ function findBlankLine(
 }
 
 function extractDataLines(rawRecord: string): string[] {
+	if (rawRecord.length === 0) return [];
+	// Fast path single-line SSE records (including multi-MB single-line JSON
+	// snapshots) without allocating a regex split array.
+	if (rawRecord.indexOf("\n") < 0 && rawRecord.indexOf("\r") < 0) {
+		if (!rawRecord.startsWith("data:")) return [];
+		return [
+			rawRecord.charCodeAt(5) === 32 ? rawRecord.slice(6) : rawRecord.slice(5),
+		];
+	}
 	const data: string[] = [];
-	if (rawRecord.length === 0) return data;
 	for (const line of rawRecord.split(LINE_ENDING)) {
 		if (!line.startsWith("data:")) continue;
 		// Exactly ONE optional space after the colon is the field's own separator.

@@ -43,7 +43,21 @@ import {
 	retractLocalEcho,
 	useCanonicalSessionStream,
 } from "@shared/hooks/use-canonical-session";
-import { useServerHealth } from "@shared/hooks/use-connectivity-status";
+import {
+	type ServerHealthSignal,
+	useServerHealthSelector,
+	useServerOffline,
+} from "@shared/hooks/use-connectivity-status";
+
+const EMPTY_MESSAGES: never[] = [];
+
+const selectServerOnline = (signal: ServerHealthSignal | undefined): boolean =>
+	signal?.online === true;
+
+const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
+	signal?.snapshot && !signal.snapshot.pairing.available
+		? (signal.snapshot.pairing.cause ?? "unpaired")
+		: null;
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import { useHomeDirectory } from "@shared/hooks/use-home-directory";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
@@ -617,16 +631,17 @@ function SessionPanel({
 	// Read here rather than threaded from the page, for the same reason as
 	// `panelCapabilities` above: the query is cached (`useServerHealth`'s staleTime),
 	// so this is a store read and not a second request.
-	const { data: serverHealth } = useServerHealth();
+	// Passive narrow selectors so the 5 s health poll's fresh snapshot object
+	// never re-renders the entire 5,600-line SessionPanel.
+	const serverOffline = useServerOffline();
+	const serverOnline = useServerHealthSelector(selectServerOnline) === true;
 	/*
 	 * WHETHER THE STRIP OWNS THE CONNECTION VOICE, read for the composer's notice
 	 * below - the same predicate the sidebar's paragraphs and the pane's catalogue
 	 * error yield to (R11), so the four surfaces cannot drift about which of them
 	 * is speaking.
 	 */
-	const stripSpeaksConnection = useStripSpeaksConnection(
-		serverHealth?.online === false,
-	);
+	const stripSpeaksConnection = useStripSpeaksConnection(serverOffline);
 	/*
 	 * A RECOVERED SERVER RE-SUBSCRIBES THE OPEN CONVERSATION (UX round 2, U19;
 	 * QA round 2's Q3).
@@ -646,7 +661,7 @@ function SessionPanel({
 	 * press is the SAME door the notice's Reconnect uses (`canonical.view.retry`), so
 	 * the automatic and manual routes cannot drift.
 	 */
-	const serverOnline = serverHealth?.online === true;
+	// `serverOnline` is selected above via `useServerHealthSelector`.
 	const wasOnline = useRef(serverOnline);
 	useEffect(() => {
 		const recovered = serverOnline && !wasOnline.current;
@@ -1215,14 +1230,19 @@ function SessionPanel({
 		canonical.frontend ?? canonical.heldFrontend ?? canonical.cachedFrontend;
 	const runFrontend = displayFrontend;
 	const runDetailsLocale = useI18nLocale();
+	const hasRunFrontend = runFrontend !== null;
+	const runJobs = runFrontend?.jobs;
+	const runTodos = runFrontend?.todos;
+	const runWakes = runFrontend?.wakes;
+	const runMonitors = runFrontend?.monitors;
 	const runDetails = useMemo(() => {
 		// Cadence labels are derived copy. A retained frontend is unchanged when
 		// language moves, so locale must invalidate these rows without a new frame.
 		void runDetailsLocale;
-		return sessionId && runFrontend
+		return sessionId && hasRunFrontend
 			? deriveRunDetails({
-					jobs: runFrontend.jobs,
-					todos: runFrontend.todos,
+					jobs: runJobs ?? [],
+					todos: runTodos ?? [],
 					/*
 					 * The armed wake schedules ride the same derivation, which is what puts the
 					 * composer's wake chip, the pane's Wakes section and the section's tally on
@@ -1230,7 +1250,7 @@ function SessionPanel({
 					 * renders those same rows, so a second read of the wire here would be a
 					 * second source of truth for a count the user can see twice on one screen.
 					 */
-					wakes: runFrontend.wakes,
+					wakes: runWakes,
 					/*
 					 * The armed monitors ride the same derivation, which is what puts the
 					 * composer's monitor chip, the pane's Monitors section and the section's
@@ -1238,10 +1258,18 @@ function SessionPanel({
 					 * over: a second read of the wire here would be a second source of truth
 					 * for a count the user can see twice on one screen.
 					 */
-					monitors: runFrontend.monitors,
+					monitors: runMonitors,
 				})
 			: null;
-	}, [sessionId, runFrontend, runDetailsLocale]);
+	}, [
+		sessionId,
+		hasRunFrontend,
+		runJobs,
+		runTodos,
+		runWakes,
+		runMonitors,
+		runDetailsLocale,
+	]);
 	/*
 	 * The run panel's MCP half, read here for the reason the model is derived here:
 	 * this is the component that owns the session identity and the capabilities, and
@@ -1254,30 +1282,21 @@ function SessionPanel({
 	 * to someone already looking at that section — which is the failure the operator
 	 * reported, not the fix.
 	 */
+	const hasCanonicalFrontend = canonical.frontend !== null;
+	const rawMcpServers = canonical.frontend?.mcp_servers;
+	const mcpAccelerator = useMemo(
+		() => (hasCanonicalFrontend ? JSON.stringify(rawMcpServers ?? null) : null),
+		[hasCanonicalFrontend, rawMcpServers],
+	);
+	const mcpErrors = useMemo(
+		() => mcpErrorTexts(rawMcpServers),
+		[rawMcpServers],
+	);
 	const { servers: mcpServers, grantRunning: mcpGrantRunning } =
 		useRunPanelMcpServers({
 			sessionId,
-			/*
-			 * The accelerator (`§ 7.4`): a string that changes when the canonical
-			 * `mcp_servers` projection changes. It is a SIGNAL and never a rendering
-			 * source — the projection cannot build this section's row (no `tool_count`, no
-			 * `owned_scope`) and can be minutes stale on an idle session — so it only
-			 * invalidates the query when the backend PUBLISHES a transition, which is what
-			 * makes a startup settle or a reconnect land in about a frame rather than
-			 * within the next 15 s tick. `null` means "no canonical frontend", which
-			 * disables the read entirely: a legacy chat grows no trigger and therefore no
-			 * dot, so a poll there would be pure waste.
-			 */
-			accelerator: canonical.frontend
-				? JSON.stringify(canonical.frontend.mcp_servers ?? null)
-				: null,
-			/*
-			 * And the ONE field of that projection this pane renders: the runtime's own
-			 * failure text, which the rendered read does not carry at all (`§ 7.2`; round
-			 * 1, U1-8). `mcpErrorTexts` narrows it to the names that carry one, and the
-			 * derivation only ever uses it on a row the rendered read calls a problem.
-			 */
-			errors: mcpErrorTexts(canonical.frontend?.mcp_servers),
+			accelerator: mcpAccelerator,
+			errors: mcpErrors,
 		});
 	/*
 	 * The panel's MCP remedies, taken HERE for the same reason the list is: this is
@@ -1573,12 +1592,15 @@ function SessionPanel({
 	 */
 	const effortEntities = useQuery({
 		queryKey: ["desktop", "entities", sessionId, "effort", ""],
-		queryFn: () =>
-			desktopResult<{ entities: { value: string }[]; current: unknown }>({
-				op: "commands.entities",
-				sessionId: sessionId as string,
-				command: "effort",
-			}),
+		queryFn: ({ signal }) =>
+			desktopResult<{ entities: { value: string }[]; current: unknown }>(
+				{
+					op: "commands.entities",
+					sessionId: sessionId as string,
+					command: "effort",
+				},
+				{ signal },
+			),
 		enabled: Boolean(sessionId),
 		staleTime: 15_000,
 	});
@@ -4322,9 +4344,13 @@ function SessionPanel({
 			forgottenTitle ??
 			canonical.cachedFrontend?.conversation_title,
 	});
-	const view = !sessionId
-		? { ...canonical, status: "live" as const, error: null }
-		: canonical;
+	const view = useMemo(
+		() =>
+			!sessionId
+				? { ...canonical, status: "live" as const, error: null }
+				: canonical,
+		[sessionId, canonical],
+	);
 	/*
 	 * THIS MOUNT BEGAN AS A DRAFT WITH NO SESSION (design round 1, D1b and D2).
 	 * The pane's mount key holds through its own draft's admission and retirement
@@ -4391,32 +4417,61 @@ function SessionPanel({
 	 * today's plain description string - there is no half-built pair of dead
 	 * controls in any of those states.
 	 */
-	const identityControls =
-		sessionId &&
-		headerIdentityControlsShown({
-			hasSession: Boolean(sessionId),
-			pending: identityPending,
-			teamCatalogue: desktopFeatureEnabled(capabilities.data, "team_catalogue"),
-			identityKnown: Boolean(loaded),
-			streamLive: view.status === "live",
-		})
-			? ({
-					sessionId,
-					activeAgent: displayFrontend?.active_agent ?? null,
-					activeTeam: displayFrontend?.active_team ?? null,
-					boundAgent: boundRow?.binding?.agent ?? null,
-					boundTeam: boundRow?.binding?.team ?? null,
-					/*
-					 * The host's own statement of who is speaking, passed through
-					 * untouched: whether it counts as PUBLISHED (a non-empty object)
-					 * is the model's one predicate, not this site's, so an older
-					 * host's absent field and `{}` both reach it as they arrived.
-					 */
-					effectiveIdentity: displayFrontend?.effective_identity ?? null,
-					hostKey: headerHostKey(boundRow),
-					frameEpoch: canonical.frontend?.epoch ?? null,
-				} satisfies HeaderIdentityData)
-			: undefined;
+	const teamCatalogueEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"team_catalogue",
+	);
+	const identityKnown = Boolean(loaded);
+	const streamLive = view.status === "live";
+	const identityHostKey = headerHostKey(boundRow);
+	const activeAgent = displayFrontend?.active_agent ?? null;
+	const activeTeam = displayFrontend?.active_team ?? null;
+	const boundAgent = boundRow?.binding?.agent ?? null;
+	const boundTeam = boundRow?.binding?.team ?? null;
+	const effectiveIdentity = displayFrontend?.effective_identity ?? null;
+	const liveFrameEpoch = canonical.frontend?.epoch ?? null;
+	const identityControls = useMemo(
+		() =>
+			sessionId &&
+			headerIdentityControlsShown({
+				hasSession: Boolean(sessionId),
+				pending: identityPending,
+				teamCatalogue: teamCatalogueEnabled,
+				identityKnown,
+				streamLive,
+			})
+				? ({
+						sessionId,
+						activeAgent,
+						activeTeam,
+						boundAgent,
+						boundTeam,
+						/*
+						 * The host's own statement of who is speaking, passed through
+						 * untouched: whether it counts as PUBLISHED (a non-empty object)
+						 * is the model's one predicate, not this site's, so an older
+						 * host's absent field and `{}` both reach it as they arrived.
+						 */
+						effectiveIdentity,
+						hostKey: identityHostKey,
+						frameEpoch: liveFrameEpoch,
+					} satisfies HeaderIdentityData)
+				: undefined,
+		[
+			sessionId,
+			identityPending,
+			teamCatalogueEnabled,
+			identityKnown,
+			streamLive,
+			activeAgent,
+			activeTeam,
+			boundAgent,
+			boundTeam,
+			effectiveIdentity,
+			identityHostKey,
+			liveFrameEpoch,
+		],
+	);
 	/*
 	 * The failed send, assembled for the composer.
 	 *
@@ -5174,132 +5229,244 @@ function SessionPanel({
 			}
 		}
 	}, [intentSlots, canonical.addNote, canonical.frontend, describeIntentModel]);
+	const costChannelsEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"cost_channels",
+	);
+	const hasLiveFrontend = canonical.frontend !== null;
+	const hasHeldFrontend = canonical.heldFrontend !== null;
+	const hasCachedFrontend = canonical.cachedFrontend !== null;
+	const readingsDropped = readingsDroppedFor === sessionId;
+	const effectivePendingModel = intentModel ?? canonical.pendingModel;
+	const effortEntitiesList = effortEntities.data?.entities;
+	const stableSessionStatusCommand = useCallback(
+		(invocation: SlashCommandInvocation, anchor?: HTMLElement) =>
+			void stableDispatchFromControl(invocation, anchor),
+		[stableDispatchFromControl],
+	);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: narrowed boolean presence flags (`hasLiveFrontend`/`hasHeldFrontend`/`hasCachedFrontend`) avoid rebuilding on unrelated `canonical` reference updates while preserving the `cached:` guard expression.
 	const liveSessionStatus = useMemo(
 		() =>
 			sessionId
 				? {
-						/*
-						 * The live snapshot when there is one, and otherwise the readings
-						 * this pane was last told.
-						 *
-						 * A reconnect is answered with `open{gap}`, which drops the
-						 * authoritative frontend by design, so `canonical.frontend` was
-						 * null for the whole 1.5-4 s the replacement snapshot took to land
-						 * - and a null frontend is exactly what makes the strip render
-						 * nothing at all (its own first line). So all four readings
-						 * blanked and came back at the stream's cadence, which reads as
-						 * the conversation reloading from scratch.
-						 *
-						 * The fallback is honest rather than convenient: `heldFrontend`
-						 * is dropped by every terminal state and by a real session change,
-						 * so it can only be non-null here while a reconnect is genuinely
-						 * in flight - and the pane already says so in its own words,
-						 * because the same state publishes `status: "reconnecting"` and
-						 * the transcript paints its Reconnecting line.
-						 */
 						frontend: displayFrontend,
 						servingLocality,
 						/*
 						 * The ask reading this page resolved from the canonical frame and the
-						 * aggregate index (`session-asks.ts`). The strip reads the model, cost
-						 * and goal from the same snapshot as before; only the ask lane uses
-						 * this merged frame, so a claimless resumed snapshot cannot turn into
-						 * "this runtime doesn't support queued asks".
-						 *
-						 * AFTER `servingLocality` deliberately: `session-status.test.mjs` pins
-						 * the frontend/locality PAIR as one contiguous reading, and an unrelated
-						 * field between them broke that pin (CI round, Desktop Tests).
+						 * aggregate index (`session-asks.ts`).
+						 * AFTER `servingLocality` deliberately (`session-status.test.mjs`).
 						 */
 						asks: sessionAskFrame,
-						/*
-						 * Whether those readings are the HELD ones, which is a
-						 * different question from whether a frontend is present:
-						 * a pane that has never had a snapshot and a pane drawing
-						 * the one it was last told both arrive here with a null
-						 * `canonical.frontend`, and only the second is a state the
-						 * reader needs told about. So it is the fallback actually
-						 * being the source, not the null.
-						 */
 						held:
 							canonical.frontend === null && canonical.heldFrontend !== null,
-						/*
-						 * True only while Frame-1 revisit chrome is painting from the
-						 * in-memory paint cache before an authoritative snapshot lands
-						 * (round 4, D2b). Kept separate from `held` (reconnect hold) so
-						 * reconnect banners/copy never mislabel a cached revisit.
-						 */
 						cached:
 							canonical.frontend === null &&
 							canonical.heldFrontend === null &&
 							canonical.cachedFrontend !== null,
-						/*
-						 * The context number in a cold/attaching snapshot is the DURABLE
-						 * reading while the rest of the cluster is live again; the strip
-						 * must not call it "measured now" (design round 1, D1).
-						 */
 						contextHeld: canonical.contextCarried,
-						/*
-						 * Whether the readings were DROPPED at a spent budget rather
-						 * than never painted (task-17, U4): the strip leaves one
-						 * sentence where it was, so the values the reader was
-						 * watching do not vanish without one.
-						 */
-						readingsDropped: readingsDroppedFor === sessionId,
-						/*
-						 * The chosen-but-unconfirmed model, so the strip can paint the pick
-						 * the moment it is made instead of waiting out a cold runtime bind
-						 * (latency U1). Straight off the handle, which owns both the paint and
-						 * its reconciliation with the authoritative frames.
-						 */
-						pendingModel: intentModel ?? canonical.pendingModel,
+						readingsDropped,
+						pendingModel: effectivePendingModel,
 						settingsIntents: settingsIntentsBand,
-						/*
-						 * `dispatchFromControl`'s STABLE WRAPPER, not `dispatch`: a chip has no
-						 * fallback path to report a failure the way typed text does, so an
-						 * unconsumed outcome has to be surfaced here rather than dropped into a
-						 * `void` (round 1, U2).
-						 */
-						onCommand: (
-							invocation: SlashCommandInvocation,
-							anchor?: HTMLElement,
-						) => void stableDispatchFromControl(invocation, anchor),
-						/*
-						 * The SAME query `EffortPicker` renders from, by the
-						 * same key, so React Query serves both from one cache
-						 * entry and the chip cannot offer a rung the picker
-						 * would then refuse (round 1, U3).
-						 */
-						effortEntities: effortEntities.data?.entities,
-						/*
-						 * The published per-channel spend's gate (the cost-channels project):
-						 * `features.cost_channels` is what promises the snapshot's
-						 * `spend_channels` object, and the strip reads it under this flag
-						 * only. In the deps beside `effortEntities`, for its reason: the
-						 * capability answer can land after the first paint and the memo
-						 * must re-evaluate when it does.
-						 */
-						costChannels: desktopFeatureEnabled(
-							capabilities.data,
-							"cost_channels",
-						),
+						onCommand: stableSessionStatusCommand,
+						effortEntities: effortEntitiesList,
+						costChannels: costChannelsEnabled,
 					}
 				: undefined,
 		[
 			sessionId,
-			canonical.frontend,
-			canonical.heldFrontend,
-			canonical.cachedFrontend,
+			hasLiveFrontend,
+			hasHeldFrontend,
+			hasCachedFrontend,
 			displayFrontend,
 			canonical.contextCarried,
 			servingLocality,
-			readingsDroppedFor,
-			canonical.pendingModel,
-			intentModel,
+			readingsDropped,
+			effectivePendingModel,
 			settingsIntentsBand,
-			stableDispatchFromControl,
-			effortEntities.data,
-			capabilities.data,
+			stableSessionStatusCommand,
+			effortEntitiesList,
+			costChannelsEnabled,
 			sessionAskFrame,
+		],
+	);
+	const { data: draftPreviewData } = preview;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `draftPreviewData` carries the memo dependency so the preview accessor appears only at the strip payload guard pinned by `composer-readings.test.mjs`.
+	const draftSessionStatus = useMemo(
+		() =>
+			sessionId
+				? undefined
+				: preview.data
+					? {
+							frontend: preview.data.snapshot,
+							draft: true,
+							draftResolved: true,
+							onOpenDraftPicker: draftPickable ? openDraftPicker : undefined,
+							costChannels: costChannelsEnabled,
+						}
+					: draftResolution
+						? {
+								frontend: null,
+								draft: true,
+								draftResolved: false,
+								draftResolution,
+								costChannels: costChannelsEnabled,
+							}
+						: undefined,
+		[
+			sessionId,
+			draftPreviewData,
+			draftPickable,
+			openDraftPicker,
+			draftResolution,
+			costChannelsEnabled,
+		],
+	);
+	const sessionStatusProp = sessionId ? liveSessionStatus : draftSessionStatus;
+
+	// Ref-backed stable wrappers keep memoized panes/drawers from re-rendering
+	// solely because async handler closures re-allocate on stream flushes.
+	const askHandlersRef = useRef({
+		answerWithOption,
+		answerWithSecret,
+		answerAsk,
+		declineAsk,
+		reviseAsk,
+		confirmAsk,
+		dismissAsk,
+	});
+	askHandlersRef.current = {
+		answerWithOption,
+		answerWithSecret,
+		answerAsk,
+		declineAsk,
+		reviseAsk,
+		confirmAsk,
+		dismissAsk,
+	};
+	const stableOnAnswer = useCallback(
+		(label: string) => void askHandlersRef.current.answerWithOption(label),
+		[],
+	);
+	const stableOnAnswerSecret = useCallback(
+		(value: string) => void askHandlersRef.current.answerWithSecret(value),
+		[],
+	);
+	const stableOnAnswerAsk = useCallback(
+		(taskId: string, answers: Record<string, string[]>) =>
+			void askHandlersRef.current.answerAsk(taskId, answers),
+		[],
+	);
+	const stableOnFillSecretAnswer = useCallback(
+		(taskId: string, answers: Record<string, string[]>) =>
+			askHandlersRef.current.answerAsk(taskId, answers),
+		[],
+	);
+	const stableOnDeclineAsk = useCallback(
+		(taskId: string) => void askHandlersRef.current.declineAsk(taskId),
+		[],
+	);
+	const stableOnReviseAsk = useCallback(
+		(taskId: string, answers: Record<string, string[]>) =>
+			void askHandlersRef.current.reviseAsk(taskId, answers),
+		[],
+	);
+	const stableOnConfirmAsk = useCallback(
+		(taskId: string, answers: Record<string, string[]>, revise: boolean) =>
+			void askHandlersRef.current.confirmAsk(taskId, answers, revise),
+		[],
+	);
+	const stableOnDismissAsk = useCallback(
+		(taskId: string, reason: AskDismissReason) =>
+			void askHandlersRef.current.dismissAsk(taskId, reason),
+		[],
+	);
+	const stableOnAskDraftChange = useCallback(
+		(askId: string, next: AskDraft) =>
+			setAskDrafts((drafts) => ({ ...drafts, [askId]: next })),
+		[],
+	);
+	const stableOnOpenOptions = useCallback(
+		() => setOptions((value) => !value),
+		[],
+	);
+	const stableOnCloseOptions = useCallback(() => setOptions(false), []);
+	const askDismissEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"ask_dismiss",
+	);
+	const startingAfterId = admitted.current?.requestId ?? null;
+	const startingSince =
+		draft?.submittedAt ??
+		pendingNow?.submittedAt ??
+		admitted.current?.submittedAt ??
+		null;
+	const idleDisputed = stopNotice?.kind === "idle-disputed";
+	const stopNoticeText =
+		stopNotice?.text ??
+		interruptUnavailableNotice(turnAlive, interruptAvailable);
+	const canonicalProp = useMemo(
+		() => ({
+			view,
+			asks: sessionAskFrame,
+			turnAlive,
+			busyDefaultMode,
+			stopOutcome,
+			idleDisputed,
+			admitting,
+			starting,
+			startingAfterId,
+			startingSession,
+			startingSince,
+			onStop: stop,
+			onConfirmedStop: dispatchStop,
+			stopAvailable: interruptAvailable,
+			stopNotice: stopNoticeText,
+			onAnswer: stableOnAnswer,
+			onAnswerSecret: stableOnAnswerSecret,
+			answer: answerForThisGate,
+			onAnswerAsk: stableOnAnswerAsk,
+			onFillSecretAnswer: stableOnFillSecretAnswer,
+			onDeclineAsk: stableOnDeclineAsk,
+			onReviseAsk: stableOnReviseAsk,
+			onConfirmAsk: stableOnConfirmAsk,
+			onDismissAsk: askDismissEnabled ? stableOnDismissAsk : undefined,
+			askOutcomes,
+			askExpanded,
+			onAskToggle: toggleAskExpanded,
+			askDrafts,
+			onAskDraftChange: stableOnAskDraftChange,
+		}),
+		[
+			view,
+			sessionAskFrame,
+			turnAlive,
+			busyDefaultMode,
+			stopOutcome,
+			idleDisputed,
+			admitting,
+			starting,
+			startingAfterId,
+			startingSession,
+			startingSince,
+			stop,
+			dispatchStop,
+			interruptAvailable,
+			stopNoticeText,
+			stableOnAnswer,
+			stableOnAnswerSecret,
+			answerForThisGate,
+			stableOnAnswerAsk,
+			stableOnFillSecretAnswer,
+			stableOnDeclineAsk,
+			stableOnReviseAsk,
+			stableOnConfirmAsk,
+			askDismissEnabled,
+			stableOnDismissAsk,
+			askOutcomes,
+			askExpanded,
+			toggleAskExpanded,
+			askDrafts,
+			stableOnAskDraftChange,
 		],
 	);
 
@@ -5605,13 +5772,14 @@ function SessionPanel({
 					renameSlotReserved={
 						!sessionId && desktopFeatureEnabled(capabilities.data, "commands")
 					}
-					onOpenOptions={() => setOptions((value) => !value)}
+					onOpenOptions={stableOnOpenOptions}
 					isOptionsSidebarOpen={false}
-					onCloseOptions={() => setOptions(false)}
+					onCloseOptions={stableOnCloseOptions}
 					agentId={identity}
 					agentAvatar={agentAvatar}
 					agentSpeakerName={speakerAgent}
 					turnTerminal={canonical.turnsCompleted}
+					runsEnded={canonical.runsEnded}
 					/*
 					 * Draft: the store's staged cwd, which `admitChatDraft` passes to
 					 * `sessions.create`. Live: the directory the session actually runs in,
@@ -5660,7 +5828,7 @@ function SessionPanel({
 					 * round 2, U3). `live.accepted` is written only by `pendingAfterReceipt`.
 					 */
 					cwdPendingAccepted={canMove && live.accepted}
-					messages={[]}
+					messages={EMPTY_MESSAGES}
 					isLoading={false}
 					isLoadingMessages={false}
 					isFarFromBottom={isFarFromBottom}
@@ -5725,75 +5893,7 @@ function SessionPanel({
 					 * of the two reasons applies rather than inferring it from the
 					 * absence.
 					 */
-					sessionStatus={
-						sessionId
-							? liveSessionStatus
-							: preview.data
-								? {
-										/*
-										 * `snapshot`, because the strip reads the canonical STATE
-										 * and the preview answers in the wire shape the stream
-										 * publishes (`CanonicalFrontendSync`). No `onCommand`,
-										 * and `draft` so the strip knows WHY: a command needs a
-										 * session to address, and a missing dispatcher alone
-										 * already means a backend with commands off (R22).
-										 *
-										 * The DRAFT opener is passed only where a pick can be
-										 * honoured (`draftPickable`), which is what leaves the two
-										 * readings inert with today's copy on a backend that cannot
-										 * birth a conversation on a choice.
-										 */
-										frontend: preview.data.snapshot,
-										draft: true,
-										/*
-										 * A MODEL IS RESOLVED FOR THIS DRAFT, and that is the fact the
-										 * composer's send is gated on (UX round 1, U1): this branch is taken
-										 * exactly when the preview's answer has arrived, and the branch below
-										 * is the one that runs while it has not. One value, read by the strip
-										 * as its readings and by the composer as its send gate, rather than
-										 * two derivations of "has this draft a model" that can disagree.
-										 * (The payload is deliberately not spelled out in a comment here:
-										 * the composer suite proves it reaches the strip and nowhere else
-										 * by reading every occurrence of its accessor, and a comment naming
-										 * it would fail a guard that is doing its job.)
-										 */
-										draftResolved: true,
-										onOpenDraftPicker: draftPickable
-											? openDraftPicker
-											: undefined,
-										/*
-										 * Inert for a draft today — no session, so no channel
-										 * ledger — but passed under the SAME gate as the live
-										 * branch, so a preview that some day carries the object
-										 * is read by one rule rather than a draft-only copy.
-										 */
-										costChannels: desktopFeatureEnabled(
-											capabilities.data,
-											"cost_channels",
-										),
-									}
-								: draftResolution
-									? {
-											/*
-											 * No snapshot, and a state worth saying: the pane renders the pending
-											 * treatment, or the failure with its retry, instead of the absent
-											 * cluster it used to render for both (UX U3). `frontend` is null
-											 * rather than a blank snapshot: the strip asks for the readings
-											 * it can still answer and claims none of the others.
-											 */
-											frontend: null,
-											draft: true,
-											/* No snapshot and no reading: the draft's model is NOT resolved. */
-											draftResolved: false,
-											draftResolution,
-											/* Inert here too; see the branch above. */
-											costChannels: desktopFeatureEnabled(
-												capabilities.data,
-												"cost_channels",
-											),
-										}
-									: undefined
-					}
+					sessionStatus={sessionStatusProp}
 					currentJobId={null}
 					onCancelJob={stop}
 					messageInputRef={input}
@@ -5818,125 +5918,7 @@ function SessionPanel({
 					mentionsUnsupported={mentionsUnsupported}
 					pulses={canonical.subagentPulses}
 					paneLayoutRef={paneLayoutRef}
-					canonical={{
-						view,
-						/*
-						 * THE SAME RESOLVED FRAME the composer's status row reads (below, as
-						 * `sessionStatus.asks`): the drawer, the header/rail count and the
-						 * open policy all paint from this one value, so the two surfaces can
-						 * never disagree about whether the queue is readable.
-						 */
-						asks: sessionAskFrame,
-						/*
-						 * The claim surfaces AND the controls that act on the turn read THROUGH
-						 * THE HOLD (round 1's D2: one predicate, so the line, the hint, the
-						 * Stop control, its Escape accelerator and the send mode cannot
-						 * disagree), and the stop window is the page-owned state machine the
-						 * press/receipt pair writes - one source for the rung, the hint and
-						 * the band's gate.
-						 */
-						turnAlive,
-						busyDefaultMode,
-						stopOutcome,
-						/*
-						 * The clock-withhold half of the disputed idle (U9): true while
-						 * the attributed sentence is on screen, so the rung drops its
-						 * ticking number for exactly as long as the pane is admitting
-						 * it cannot vouch for one. One derived fact, passed beside the
-						 * sentence it belongs to.
-						 */
-						idleDisputed: stopNotice?.kind === "idle-disputed",
-						admitting,
-						starting,
-						startingAfterId: admitted.current?.requestId ?? null,
-						startingSession,
-						/*
-						 * THE ROW'S ANCHOR, THEN THE ENTRY'S, THEN THE LATCH'S (agent review
-						 * round 2, R2-5): the draft row is deleted at the receipt while the
-						 * latch may still hold (round 1's MINOR), and a switch-away inside
-						 * that gap remounts with NEITHER the old latch nor the row - so the
-						 * retained entry carries the press's own number and the seconds
-						 * survive that remount too.
-						 */
-						startingSince:
-							draft?.submittedAt ??
-							pendingNow?.submittedAt ??
-							admitted.current?.submittedAt ??
-							null,
-						onStop: stop,
-						onConfirmedStop: dispatchStop,
-						stopAvailable: interruptAvailable,
-						/*
-						 * The band carries ONE sentence, and which one is a fact about
-						 * this build's pairing: a press that happened
-						 * (`interruptNotice(receipt)`), or a turn that cannot be pressed
-						 * at all because the paired backend predates the control
-						 * (`interruptUnavailableNotice(turnAlive, interruptAvailable)` - UX
-						 * round 1's U4). They cannot both apply: no press is possible
-						 * without the capability, so there is never a receipt to report
-						 * beside a skew line.
-						 */
-						stopNotice:
-							stopNotice?.text ??
-							interruptUnavailableNotice(turnAlive, interruptAvailable),
-						onAnswer: (label: string) => void answerWithOption(label),
-						/*
-						 * The secret field's own door, wired the same way and to the
-						 * matching machinery (`answerWithSecret` -> `answerGateSecret`):
-						 * the same lock, the same report, the same one-answer-in-flight
-						 * property as the options above. Separate props because the two
-						 * answer paths refuse different things; see `QuestionDockProps`
-						 * for why the split is at the component boundary and not inside
-						 * the dock.
-						 */
-						onAnswerSecret: (value: string) => void answerWithSecret(value),
-						answer: answerForThisGate,
-						/*
-						 * The queued-ask doors. Forwarded by id, because that is the identity the
-						 * panel addresses and the only one an ask keeps across a runtime restart
-						 * (see `askOutcomes` above for why this is a record of its own).
-						 */
-						onAnswerAsk: (taskId: string, answers: Record<string, string[]>) =>
-							void answerAsk(taskId, answers),
-						/*
-						 * The composer's "Put in secret field" door: the same call as the
-						 * panel's, handed over as the outcome itself rather than as a boolean,
-						 * because a refusal and a lock say different things to the user
-						 * (agent review round 1, M1). `fillSecretField` owns the mapping from
-						 * this answer to what the confirm does.
-						 */
-						onFillSecretAnswer: answerAsk,
-						onDeclineAsk: (taskId: string) => void declineAsk(taskId),
-						onReviseAsk: (taskId: string, answers: Record<string, string[]>) =>
-							void reviseAsk(taskId, answers),
-						onConfirmAsk: (
-							taskId: string,
-							answers: Record<string, string[]>,
-							revise: boolean,
-						) => void confirmAsk(taskId, answers, revise),
-						/*
-						 * THE DISMISS DOOR IS GATED ON THE CAPABILITY, not on the reason a call
-						 * might fail: an older daemon's `Answer` is `extra="forbid"`, so a body
-						 * carrying `dismiss` is a 422 there, and a control that can only be
-						 * refused is the dead affordance the ask panel refuses. Absent means the
-						 * panel draws no button.
-						 */
-						onDismissAsk: desktopFeatureEnabled(
-							capabilities.data,
-							"ask_dismiss",
-						)
-							? (taskId: string, reason: AskDismissReason) =>
-									void dismissAsk(taskId, reason)
-							: undefined,
-						askOutcomes,
-						/* The asks drawer's lane: the flag, its door and the panel's draft. The
-						 * composer is deliberately NOT part of it (no sentence, no mode). */
-						askExpanded,
-						onAskToggle: toggleAskExpanded,
-						askDrafts,
-						onAskDraftChange: (askId: string, next: AskDraft) =>
-							setAskDrafts((drafts) => ({ ...drafts, [askId]: next })),
-					}}
+					canonical={canonicalProp}
 				/>
 			</div>
 			<PickerOutlet context={picker} />
@@ -5967,26 +5949,13 @@ export function ChatPage() {
 		2,
 	);
 	const enabled = catalogueState === "enabled";
-	const { data: serverHealth } = useServerHealth();
+	const serverOffline = useServerOffline();
 	/*
 	 * WHETHER THE STRIP OWNS THE CONNECTION VOICE, read here for the CATALOGUE
 	 * error only (agent review round 2, R11).
-	 *
-	 * The pane states a lost server as the store's catalogue failure - the
-	 * transport's own sentence, which is what the walker's before-run photographed
-	 * as the bare alert at the top of the pane - and the strip, one element down in
-	 * this very tree, states the same fact with the right copy and the one Retry.
-	 * The shared predicate carries the strip's presence beside the copy condition
-	 * (`chat-status-presence.ts`), so this stands down exactly where the strip has
-	 * taken the voice.
 	 */
-	const stripSpeaksConnection = useStripSpeaksConnection(
-		serverHealth?.online === false,
-	);
-	const pairingCause =
-		serverHealth?.snapshot && !serverHealth.snapshot.pairing.available
-			? (serverHealth.snapshot.pairing.cause ?? "unpaired")
-			: null;
+	const stripSpeaksConnection = useStripSpeaksConnection(serverOffline);
+	const pairingCause = useServerHealthSelector(selectPagePairingCause) ?? null;
 	const pairingSentence = backendPaneSentence(catalogueState, pairingCause);
 	/*
 	 * AND WHETHER THE COMPATIBILITY BANNER OWNS THE SAME FACT (QA round 1, Q-1).

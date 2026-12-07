@@ -2650,10 +2650,12 @@ test("tag mode: pins lead their tag in manual order, then the lift, then the clo
 	// The sidebar hands the mode exactly that list, and the agent grouping now
 	// reads the same manual order (design §2.4 note).
 	const source = readFileSync(SIDEBAR, "utf8");
+	// `tagModeRows` memoizes `[...orderedPinned, ...pagedRows]` and passes pre-bucketed groups.
 	assert.match(
 		source,
-		/taggedRows\(\[\.\.\.orderedPinned, \.\.\.pagedRows\], "tag", true\)/,
+		/const tagModeRows = useMemo\(\s*\(\) => \(groupBy === "tag" \? \[\.\.\.orderedPinned, \.\.\.pagedRows\] : \[\]\)/,
 	);
+	assert.match(source, /taggedRows\(tagModeRows, "tag", true, tagModeGroups\)/);
 	assert.match(
 		source,
 		/groupRows\(\[\.\.\.orderedPinned, \.\.\.pagedRows\], groupBy\)/,

@@ -44,7 +44,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { showInfoToast } from "@shared/utils/toast-manager";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { AbsoluteAnswerTime } from "../components/message-item/turn-timestamp";
 import { copyTarget } from "../utils/link-open";
 
@@ -92,7 +92,9 @@ const write = async (value: string, announcement: string) => {
 	if (await copyTarget(value)) showInfoToast(announcement);
 };
 
-export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
+export const TranscriptCopyMenu = memo(function TranscriptCopyMenu(
+	props: TranscriptCopyMenuProps,
+) {
 	const { children, className, disabled, getPayload, answerTimestamp } = props;
 	useI18nLocale();
 	/*
@@ -190,4 +192,4 @@ export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
 			</ContextMenuContent>
 		</ContextMenu>
 	);
-};
+});

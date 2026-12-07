@@ -357,25 +357,41 @@ export const AtMentionOverlay = ({
 		setFills((current) => (sameFills(current, measured) ? current : measured));
 	}, [fieldRef, spans, resolved]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the sync must re-run after EVERY render that changes the text or the rung, because the field's own height (and therefore its clientWidth once its scrollbar appears) is a function of the text; the body reads only refs, which is why the list has to be carried by hand.
+	const hasSpans = spans.length > 0;
+	const syncRef = useRef(sync);
+	syncRef.current = sync;
+
+	// Mount scroll + ResizeObserver stably only while the draft carries `@` spans;
+	// plain prose registers zero observers and keystrokes do not churn them.
 	useLayoutEffect(() => {
+		if (!hasSpans) {
+			setFills((current) => (current.length === 0 ? current : []));
+			return;
+		}
 		const field = fieldRef.current;
 		if (!field) return;
-		sync();
-		field.addEventListener("scroll", sync);
+		const onUpdate = () => syncRef.current();
+		field.addEventListener("scroll", onUpdate, { passive: true });
 		/*
 		 * A ResizeObserver on the field rather than a window `resize` listener: the
 		 * field's width changes when the sidebar, the canvas or the run panel opens,
 		 * at a window size nobody changes, and every one of those re-wraps the mirror
 		 * — a stale fill is a rectangle beside the run it was measured from.
 		 */
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver(onUpdate);
 		observer.observe(field);
 		return () => {
-			field.removeEventListener("scroll", sync);
+			field.removeEventListener("scroll", onUpdate);
 			observer.disconnect();
 		};
-	}, [fieldRef, text, isSmallView, sync]);
+	}, [fieldRef, hasSpans]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the sync must re-run after EVERY render that changes the text or the rung while spans are active, because the field's own height (and therefore its clientWidth once its scrollbar appears) is a function of the text; the body reads only refs, which is why the list has to be carried by hand.
+	useLayoutEffect(() => {
+		if (!hasSpans) return;
+		if (!fieldRef.current) return;
+		sync();
+	}, [fieldRef, hasSpans, text, isSmallView, sync]);
 
 	/*
 	 * MOUNTED ONLY WHILE THE DRAFT HOLDS A TOKEN. The ordinary composer — no `@`

@@ -1,6 +1,12 @@
 import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
-import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+	type PointerEvent,
+	memo,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { suggestionStackCapFor } from "./suggestion-stack";
 
 type Props = {
@@ -54,7 +60,7 @@ type Props = {
  * can replace those nodes without changing the suggestion sample. Each mount or
  * ancestor replacement must install a fresh observer and retire the old one.
  */
-export const MeasuredSuggestionStack = ({
+const MeasuredSuggestionStackBase = ({
 	band,
 	splash,
 	foot = null,
@@ -210,3 +216,6 @@ export const MeasuredSuggestionStack = ({
 		</div>
 	);
 };
+
+export const MeasuredSuggestionStack = memo(MeasuredSuggestionStackBase);
+MeasuredSuggestionStack.displayName = "MeasuredSuggestionStack";

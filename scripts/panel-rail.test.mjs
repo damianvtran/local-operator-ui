@@ -2717,29 +2717,23 @@ test("on a draft the ... menu carries all six panel rows, in rail order (D1)", a
 	const content = read(
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 	);
-	assert.ok(/onToggleAsks=\{\(\) => \{/.test(content), "onToggleAsks is gated");
-	/*
-	 * THE DRAFT ARM EXISTS, AND ITS SHAPE IS "close if open, else open AND
-	 * request". The pin used to look for `setConsolePaneOpen(!isConsolePaneOpen)`
-	 * - the round-0 draft arm that only flipped the flag, back when a draft's
-	 * console was a notice with nothing to open. Round 1 replaced that with the
-	 * real terminal under the pending owner, and the gate has been failing on the
-	 * branch's own text since: it fails against `git show
-	 * 83db40aaed4:src/.../chat-content.tsx` exactly as it did against the head
-	 * that R2a was raised on, so it is repaired here rather than widened - what
-	 * the gate must hold is that the draft arm files the pending console's
-	 * request, which is also the request R2a keeps pointed at the right owner.
-	 */
+	// Handlers are memoized with `useCallback` and wired unconditionally (no capability/session gate).
 	assert.ok(
-		/onOpenConsole=\{\s*sessionId\s*\?[\s\S]{0,1400}?:\s*(?:\/\*[\s\S]*?\*\/\s*)?\(\) => \{[\s\S]{0,700}?requestConsoleOpen\(consoleOwner\);/.test(
+		/onToggleAsks=\{(?:handleToggleAsks|\(\) => \{)/.test(content),
+		"onToggleAsks is gated",
+	);
+	assert.ok(
+		/const handleOpenConsole = useCallback\(\(\) => \{[\s\S]{0,400}?if \(!sessionId && useUiPreferencesStore\.getState\(\)\.isConsolePaneOpen\)[\s\S]{0,200}?requestConsoleOpen\(consoleOwner\);/.test(
 			content,
-		),
+		) && /onOpenConsole=\{handleOpenConsole\}/.test(content),
 		"onOpenConsole has a draft arm: the toggle files the pending console's request",
 	);
 	assert.ok(
-		/onOpenCodeReview=\{[\s\S]{0,900}?\(\) =>\s*setCodeReviewPaneOpen\(/.test(
+		/const handleOpenCodeReview = useCallback\(\s*\(\) =>\s*setCodeReviewPaneOpen\(/.test(
 			content,
-		) && !/onOpenCodeReview=\{\s*codeReviewEnabled/.test(content),
+		) &&
+			/onOpenCodeReview=\{handleOpenCodeReview\}/.test(content) &&
+			!/onOpenCodeReview=\{\s*codeReviewEnabled/.test(content),
 		"onOpenCodeReview is gated",
 	);
 });

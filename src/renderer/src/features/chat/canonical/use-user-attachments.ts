@@ -67,12 +67,23 @@ export function __resetUserAttachmentsCache(): void {
 	userAttachmentsCache.clear();
 }
 
+const EMPTY_LOCAL_ATTACHMENTS: ReturnType<typeof attachmentsFromRecords> = [];
+const EMPTY_ECHO_DURABLE = { echoIds: "", durableIds: "" };
+const EMPTY_RECORDS: readonly TranscriptRecord[] = [];
+
 export function useUserAttachments(
 	sessionId: string | undefined,
 	records: readonly TranscriptRecord[] | null | undefined,
 	revisionHint = 0,
 	/** `false` for a canvas whose chat already owns the inventory (no second read). */
 	enabled = true,
+	/**
+	 * Optional gate extension: when `enableWhenAttached` is `true`, the hook
+	 * scans `records` once internally and enables the backend inventory read when
+	 * `enabled` (e.g. `isCanvasOpen`) OR `local.length > 0`, so callers do not
+	 * run a duplicate `attachmentsFromRecords` scan before invoking this hook.
+	 */
+	options?: { enableWhenAttached?: boolean },
 ): UserAttachmentsState {
 	const capabilities = useDesktopCapabilities();
 	const known = capabilities.data !== undefined;
@@ -80,15 +91,26 @@ export function useUserAttachments(
 		capabilities.data,
 		"session_attachments",
 	);
+	const enableWhenAttached = options?.enableWhenAttached === true;
+	const shouldScan = enabled || enableWhenAttached;
 	/*
 	 * Records change on every streaming delta; the attachment part of them almost
 	 * never does. A signature of just that part keeps the merge (and every
 	 * consumer's memo) from recomputing per token.
 	 */
-	const local = useMemo(() => attachmentsFromRecords(records), [records]);
-	const signature = local
-		.map((item) => `${item.key}:${item.digest ?? ""}`)
-		.join("|");
+	const local = useMemo(
+		() =>
+			shouldScan ? attachmentsFromRecords(records) : EMPTY_LOCAL_ATTACHMENTS,
+		[shouldScan, records],
+	);
+	const effectiveEnabled = enabled || (enableWhenAttached && local.length > 0);
+	const signature = useMemo(
+		() =>
+			local.length === 0
+				? ""
+				: local.map((item) => `${item.key}:${item.digest ?? ""}`).join("|"),
+		[local],
+	);
 	const sourceKey = `${sessionId ?? "draft"}:${capable}`;
 	const [listing, setListing] = useState<{
 		key: string;
@@ -109,6 +131,7 @@ export function useUserAttachments(
 	 * `\n`-joined ids of the messages that carry an attachment, per state.
 	 */
 	const { echoIds, durableIds } = useMemo(() => {
+		if (!shouldScan || local.length === 0) return EMPTY_ECHO_DURABLE;
 		const attached = new Set(local.map((item) => item.messageId));
 		const echo: string[] = [];
 		const durable: string[] = [];
@@ -117,7 +140,7 @@ export function useUserAttachments(
 			(record.local || record.provisional ? echo : durable).push(record.id);
 		}
 		return { echoIds: echo.join("\n"), durableIds: durable.join("\n") };
-	}, [records, local]);
+	}, [shouldScan, records, local]);
 	const [durableTick, setDurableTick] = useState(0);
 	const seenEchoes = useRef<ReadonlySet<string>>(new Set());
 	/*
@@ -149,7 +172,7 @@ export function useUserAttachments(
 		void revisionHint;
 		void retryCount;
 		void durableTick;
-		if (!known || !enabled) return;
+		if (!known || !effectiveEnabled) return;
 		if (!sessionId || !capable) {
 			setListing({ key: sourceKey, value: null, state: "ready" });
 			return;
@@ -200,7 +223,7 @@ export function useUserAttachments(
 		};
 	}, [
 		known,
-		enabled,
+		effectiveEnabled,
 		sessionId,
 		capable,
 		sourceKey,
@@ -220,7 +243,14 @@ export function useUserAttachments(
 		if (!was.size) return;
 		const settled = durableIds.split("\n").filter((id) => id && was.has(id));
 		// Nothing to re-read where no listing is read at all.
-		if (!settled.length || !known || !enabled || !sessionId || !capable) return;
+		if (
+			!settled.length ||
+			!known ||
+			!effectiveEnabled ||
+			!sessionId ||
+			!capable
+		)
+			return;
 		const reading = inFlight.current;
 		if (reading) {
 			if (!settled.every((id) => reading.durable.has(id)))
@@ -228,7 +258,7 @@ export function useUserAttachments(
 			return;
 		}
 		setDurableTick((tick) => tick + 1);
-	}, [echoIds, durableIds, known, enabled, sessionId, capable]);
+	}, [echoIds, durableIds, known, effectiveEnabled, sessionId, capable]);
 	// A previous session's listing never paints under the new one.
 	const cachedListing = userAttachmentsCache.get(sourceKey);
 	const owned =
@@ -242,7 +272,7 @@ export function useUserAttachments(
 		() =>
 			mergeUserAttachments(
 				owned?.value ?? null,
-				records,
+				shouldScan ? records : EMPTY_RECORDS,
 				/*
 				 * A capable backend judges every row, so until its listing has,
 				 * nothing is allowed (QA R6 Q3). While the capability answer is
@@ -254,7 +284,7 @@ export function useUserAttachments(
 				 */
 				capable || capabilities.isLoading,
 			),
-		[owned?.value, signature, capable, capabilities.isLoading],
+		[owned?.value, shouldScan, signature, capable, capabilities.isLoading],
 	);
 	return {
 		...view,

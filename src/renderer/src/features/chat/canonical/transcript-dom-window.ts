@@ -234,12 +234,20 @@ export function estimateEntryHeight(
 	width: number,
 ): number {
 	const columns = Math.max(24, Math.floor((width || 810) / 7.2));
-	const lines = text
-		.split("\n")
-		.reduce(
-			(sum, line) => sum + Math.max(1, Math.ceil(line.length / columns)),
-			0,
-		);
+	// Scan newlines via native `indexOf` (SIMD-accelerated) without allocating
+	// intermediate line arrays (`text.split`). Empty text still counts as 1 line,
+	// matching `"".split("\n") === [""]`.
+	let lines = 0;
+	let lineStart = 0;
+	let nl = text.indexOf("\n", lineStart);
+	while (nl !== -1) {
+		const lineLength = nl - lineStart;
+		lines += lineLength <= columns ? 1 : Math.ceil(lineLength / columns);
+		lineStart = nl + 1;
+		nl = text.indexOf("\n", lineStart);
+	}
+	const tailLength = text.length - lineStart;
+	lines += tailLength <= columns ? 1 : Math.ceil(tailLength / columns);
 	if (kind === "fold" || kind === "turn") return gap + Math.max(20, lines * 20);
 	if (kind === "tool" || kind === "custom")
 		return gap + Math.max(20, lines * 20);

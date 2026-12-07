@@ -567,9 +567,10 @@ export function useScrollPaging({
 		const el = containerRef.current;
 		if (!el) return null;
 		const top = el.getBoundingClientRect().top;
-		for (const row of el.querySelectorAll<HTMLElement>(
+		const rows = el.querySelectorAll<HTMLElement>(
 			"[data-record-id], [data-lo-layout-anchor]",
-		)) {
+		);
+		const measureRow = (row: HTMLElement) => {
 			// A header marker owns only its trigger, not its entire expanded body.
 			// Otherwise a late diff/image ABOVE the visible child would hold the
 			// offscreen parent instead of the reader's actual record.
@@ -577,7 +578,24 @@ export function useScrollPaging({
 				row.dataset.loLayoutAnchor || row.hasAttribute("data-run-ids")
 					? (row.querySelector<HTMLElement>("button[aria-expanded]") ?? row)
 					: row;
-			const rect = point.getBoundingClientRect();
+			return point.getBoundingClientRect();
+		};
+		let start = 0;
+		if (rows.length > 8) {
+			// Rows inside the normal-flow transcript column are vertically monotonic;
+			// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
+			let lo = 0;
+			let hi = rows.length;
+			while (lo < hi) {
+				const mid = (lo + hi) >>> 1;
+				if (measureRow(rows[mid]).bottom <= top) lo = mid + 1;
+				else hi = mid;
+			}
+			start = lo;
+		}
+		for (let i = start; i < rows.length; i += 1) {
+			const row = rows[i];
+			const rect = measureRow(row);
 			// The first row whose BOTTOM is still below the viewport top: the row
 			// the reader is actually looking at, including one scrolled halfway off.
 			if (rect.bottom > top) {
