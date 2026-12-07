@@ -721,7 +721,13 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	// Tags subdivide the ranked input, never replace it with catalogue order.
 	// The flat path and every occupied bucket still use the same row renderer;
 	// the tag grouping lane separately pins stable order within each bucket.
-	assert.ok(source.includes(`{taggedRows(orderedPinned, "pinned")}`));
+	// Accepts pre-memoized `pinnedTagGroups` argument alongside `orderedPinned`.
+	assert.ok(
+		source.includes(`{taggedRows(orderedPinned, "pinned")}`) ||
+			source.includes(
+				`{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
+			),
+	);
 	const grouping = source.slice(
 		source.indexOf("const taggedRows = ("),
 		source.indexOf("const sessionRow = ("),

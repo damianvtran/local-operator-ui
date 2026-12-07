@@ -408,7 +408,11 @@ test("neither placement decides ownership for itself", async () => {
 	assert.match(content, /agentAvatarOwned = useCanonicalSessionsStore/);
 	// Ownership comes out of the shared reader, which calls the one predicate.
 	assert.match(content, /avatarTarget\(state\)\?\.owned/);
-	assert.match(content, /sessionAgentTarget\(\s*state\.sessions\.find/);
+	// Accepts O(1) `sessionsById[sessionId]` lookup with `.sessions?.find` fallback.
+	assert.match(
+		content,
+		/sessionAgentTarget\(\s*(?:state\.sessionsById\s*\?\s*state\.sessionsById\[sessionId\]\s*:\s*)?state\.sessions\?\.find/,
+	);
 	const meta = await readFile(
 		"src/renderer/src/shared/agent-avatar/agent-avatar-meta.ts",
 		"utf8",

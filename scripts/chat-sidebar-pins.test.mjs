@@ -199,14 +199,15 @@ test("a pinned row stays in its agent's group, because groups are the other axis
 		!childrenBody.includes("rest.filter"),
 		"...and not the section half, which would lift a pinned chat out of its group",
 	);
+	// Accepts `useMemo(() => pinnedRows(...))` and `useMemo(() => unpinnedRows(...))`.
 	assert.match(
 		source,
-		/const pinned = pinnedRows\(matching, pinsEnabled\);/,
+		/const pinned = useMemo\(\s*\(\) => pinnedRows\(matching, pinsEnabled\),\s*\[matching, pinsEnabled\],?\s*\);/,
 		"the Pinned section draws `matching ∩ pinned`",
 	);
 	assert.match(
 		source,
-		/const rest = unpinnedRows\(matching, pinsEnabled\);/,
+		/const rest = useMemo\(\s*\(\) => unpinnedRows\(matching, pinsEnabled\),\s*\[matching, pinsEnabled\],?\s*\);/,
 		"and every section below it draws the complement",
 	);
 });
@@ -250,12 +251,12 @@ test("the partition is a filter: the catalogue's own order, untouched", () => {
 	const source = read(SIDEBAR);
 	assert.match(
 		source,
-		/const pinned = pinnedRows\(matching, pinsEnabled\);/,
+		/const pinned = useMemo\(\s*\(\) => pinnedRows\(matching, pinsEnabled\),\s*\[matching, pinsEnabled\],?\s*\);/,
 		"the section's partition is still the catalogue's own order passed through",
 	);
 	assert.match(
 		source,
-		/const orderedPinned = orderPinnedRows\(pinned, view\.pins\);/,
+		/const orderedPinned = useMemo\(\s*\(\) => orderPinnedRows\(pinned, view\.pins\),\s*\[pinned, view\.pins\],?\s*\);/,
 		"and the reader's arrangement is a second call over its output",
 	);
 });

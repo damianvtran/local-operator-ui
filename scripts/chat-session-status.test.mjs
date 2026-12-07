@@ -974,9 +974,10 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 		source,
 		/const matching = useMemo\( \(\) => withQueuedAskStatuses\(searchedRows, asksBySession\), \[searchedRows, asksBySession\], \);?/,
 	);
+	// Accepts `useMemo` wrapping `pinnedRows` and `unpinnedRows` over `matching`.
 	assert.match(
 		source,
-		/const pinned = pinnedRows\(matching, pinsEnabled\); const rest = unpinnedRows\(matching, pinsEnabled\);/,
+		/const pinned = useMemo\( \(\) => pinnedRows\(matching, pinsEnabled\), \[matching, pinsEnabled\],? \); const rest = useMemo\( \(\) => unpinnedRows\(matching, pinsEnabled\), \[matching, pinsEnabled\],? \);/,
 	);
 	assert.match(
 		source,

@@ -1786,9 +1786,10 @@ test("the head set is skipped without a mark, and the estimate follows the size 
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
+	// `turnHeads` exits early with `NO_TURN_HEADS` whenever `!hasMark`, before calling `agentTurnHeads(rows)`.
 	assert.match(
 		transcript,
-		/\(hasMark \? agentTurnHeads\(rows\) : NO_TURN_HEADS\)/,
+		/if \(!hasMark\) \{[\s\S]{0,120}?return NO_TURN_HEADS;[\s\S]{0,200}?agentTurnHeads\(rows\)/,
 		"a pane with no mark never walks the turn partition",
 	);
 	assert.match(
@@ -1878,7 +1879,7 @@ test("a pictureless agent's transcript is D11's exactly: no mark, no placeholder
 	/* With no mark the head set is empty, so no row is asked to draw one. */
 	assert.match(
 		transcript,
-		/const hasMark = agentMark !== null;\s*const turnHeads = useMemo\(\s*\(\) => \(hasMark \? agentTurnHeads\(rows\) : NO_TURN_HEADS\),/,
+		/const hasMark = agentMark !== null;[\s\S]{0,180}?const turnHeads = useMemo\(\(\) => \{\s*if \(!hasMark\) \{[\s\S]{0,120}?return NO_TURN_HEADS;/,
 	);
 	const page = readFileSync(
 		"src/renderer/src/features/chat/components/chat-page.tsx",
@@ -7115,14 +7116,21 @@ test("the mark is named by the speaking agent, through every hand-off", () => {
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
+	// Memoized `CollapsedBarEntry` and `UnifiedTranscriptSlot` ask arms add draw
+	// sites alongside `TranscriptRow` and `renderEntry`; assert every site passes `name`.
+	const allAvatarSites = transcript.match(/<MessageAvatar\b[^>]*>/g) ?? [];
+	const namedAvatarSites =
+		transcript.match(
+			/<MessageAvatar mark=\{(?:props\.)?agentMark\} name=\{(?:props\.)?agentName\} \/>/g,
+		) ?? [];
+	assert.ok(
+		namedAvatarSites.length >= 2,
+		"expected at least the open row and bar draw sites",
+	);
 	assert.equal(
-		(
-			transcript.match(
-				/<MessageAvatar mark=\{agentMark\} name=\{agentName\} \/>/g,
-			) ?? []
-		).length,
-		2,
-		"both draw sites (the open row and the unified bar) hand the name to the mark",
+		namedAvatarSites.length,
+		allAvatarSites.length,
+		"every draw site hands the speaking agent name to MessageAvatar",
 	);
 
 	const content = readFileSync(

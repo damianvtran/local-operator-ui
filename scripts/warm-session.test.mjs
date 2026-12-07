@@ -359,7 +359,9 @@ test("the warm is wired to the composer inside the subscribed panel, not above i
 	// is merely typing. The frame is read through the hold and cached revisit
 	// fallback (`displayFrontend = frontend ?? heldFrontend ?? cachedFrontend`).
 	assert.ok(
-		panel.includes("sessionId && runFrontend") &&
+		(panel.includes("sessionId && runFrontend") ||
+			(panel.includes("const hasRunFrontend = runFrontend !== null;") &&
+				panel.includes("sessionId && hasRunFrontend"))) &&
 			panel.includes("const runFrontend = displayFrontend;") &&
 			panel.includes(
 				"const displayFrontend =\n\t\tcanonical.frontend ?? canonical.heldFrontend ?? canonical.cachedFrontend;",

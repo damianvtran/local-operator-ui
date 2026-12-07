@@ -701,8 +701,9 @@ const PIN_11 = /navigationShortcutLabel\(\s*"back"/;
 const PIN_12 = /teamBridgeLeaveTarget\(window\.history\.state\)/;
 const PIN_13 = /<AttentionBadge\s+count=\{attention\}/;
 const PIN_14 = /<SidebarFoot \/>/;
+// Routes are memoized on `const bridgeEnabled = bridgeState === "enabled"`.
 const PIN_15 =
-	/\{bridgeState === "enabled" && \(\s*<Route\s+path="\/team-bridge"\s+handle="bridge"\s+element=\{<TeamBridgePage \/>\}\s*\/>\s*\)\}/;
+	/const bridgeEnabled = bridgeState === "enabled";[\s\S]*?\{(?:bridgeState === "enabled"|bridgeEnabled) && \(\s*<Route\s+path="\/team-bridge"\s+handle="bridge"\s+element=\{<TeamBridgePage \/>\}\s*\/>\s*\)\}/;
 const PIN_MATCHED_SIDEBAR =
 	/const placement = matchRoutes\(routes, pathname\)\?\.at\(-1\)\?\.route\.handle;[\s\S]*?const routeOwnsSidebar = placement === "bridge";/;
 /* The keeper, and the host's region name from the route's EXISTING title. */

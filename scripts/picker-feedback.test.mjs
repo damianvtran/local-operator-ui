@@ -2169,7 +2169,11 @@ test("the handle reconciles the paint against the owner's own frames", () => {
 	// Under `features.settings_intents` a durable intent's target outranks the
 	// handle's paint (PR #1823: the pickers no longer arm the paint there); the
 	// handle's paint is still what the strip draws everywhere else.
-	assert.match(page, /pendingModel: intentModel \?\? canonical\.pendingModel/);
+	// Hoisted into `effectivePendingModel` so `liveSessionStatus` memoizes on the resolved value.
+	assert.match(
+		page,
+		/const effectivePendingModel = intentModel \?\? canonical\.pendingModel;[\s\S]*?pendingModel: effectivePendingModel,/,
+	);
 	const strip = source("features/chat/session-status/session-status-strip.tsx");
 	/*
 	 * Reviewer round 1, major 1: the paint outranks the IDENTITY reading only.

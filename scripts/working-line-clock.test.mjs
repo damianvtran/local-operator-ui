@@ -1211,10 +1211,16 @@ test("R2-5: the wait clock's anchor survives a remount, through the retained ent
 	)
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+	// Hoisted to `const startingSince = ...` right above memoized `canonicalProp`.
 	assert.match(
 		chatPage,
-		/startingSince:\s*\n\s*draft\?\.submittedAt \?\?\s*\n\s*pendingNow\?\.submittedAt \?\?\s*\n\s*admitted\.current\?\.submittedAt \?\?\s*\n\s*null,/,
+		/(?:startingSince:|const startingSince =)\s*\n\s*draft\?\.submittedAt \?\?\s*\n\s*pendingNow\?\.submittedAt \?\?\s*\n\s*admitted\.current\?\.submittedAt \?\?\s*\n\s*null[,;]/,
 		"the pane reads the entry before the per-mount latch",
+	);
+	assert.match(
+		chatPage,
+		/\bstartingSince,/,
+		"the memoized canonical prop forwards startingSince",
 	);
 	assert.match(
 		chatPage,

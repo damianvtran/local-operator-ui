@@ -332,7 +332,9 @@ test("both ask surfaces wire the confirm door", () => {
 		),
 		"utf8",
 	);
-	assert.match(page, /onConfirmAsk: \(/);
+	// Accepts memoized `stableOnConfirmAsk` forwarding to `confirmAsk`.
+	assert.match(page, /onConfirmAsk: (?:stableOnConfirmAsk|\()/);
+	assert.match(page, /askHandlersRef\.current\.confirmAsk\(/);
 	const content = readFileSync(
 		join(
 			process.cwd(),

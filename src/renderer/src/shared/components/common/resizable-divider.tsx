@@ -325,17 +325,22 @@ export const ResizableDivider = ({
 			onSidebarWidthChange(nextWidth);
 		};
 
-		// Coalesce high-frequency mousemove events onto one rAF per frame so
-		// dragging never drives multiple React/layout passes inside a single frame.
+		// Leading-edge + trailing rAF coalescing: the first move in a frame paints
+		// immediately (zero drag-start lag and synchronous single-move updates),
+		// while high-frequency follow-up moves inside the same frame coalesce into
+		// a single trailing rAF flush.
 		const onMouseMove = (moveEvent: MouseEvent) => {
 			if (!draggingRef.current) return;
 			/* The pointer's travel ALONG THE SEPARATOR'S AXIS. */
 			const delta = horizontal
 				? moveEvent.clientY - startY
 				: inlineDragDelta(moveEvent.clientX - startX, rtl ? "rtl" : "ltr");
-			pendingWidth = dragTarget(startWidth, delta, side, minWidth, maxWidth);
+			const nextWidth = dragTarget(startWidth, delta, side, minWidth, maxWidth);
 			if (rafId === null) {
+				onSidebarWidthChange(nextWidth);
 				rafId = window.requestAnimationFrame(flushWidth);
+			} else {
+				pendingWidth = nextWidth;
 			}
 		};
 

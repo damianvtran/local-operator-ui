@@ -492,929 +492,916 @@ const DEFAULT_DIRECTORIES: DirectoryInfo[] = [
  *
  * Displays the current working directory of the agent and allows changing it
  */
-export const DirectoryIndicator = memo(
-	forwardRef<DirectoryIndicatorHandle, DirectoryIndicatorProps>(
-		function DirectoryIndicator(
-			{
-				currentWorkingDirectory,
-				abbreviateHome = true,
-				writePath,
-				tooltipClassName,
-				readOnlyReason,
-				pending = false,
-				pendingAccepted = false,
+const DirectoryIndicatorBase = forwardRef<
+	DirectoryIndicatorHandle,
+	DirectoryIndicatorProps
+>(function DirectoryIndicator(
+	{
+		currentWorkingDirectory,
+		abbreviateHome = true,
+		writePath,
+		tooltipClassName,
+		readOnlyReason,
+		pending = false,
+		pendingAccepted = false,
+	},
+	ref,
+) {
+	/*
+	 * The chip's own copy is resolved at render: a path that moves the chip's
+	 * word from "Working directory" to "Moving session" is a change of STATE, and
+	 * the sentence has to follow a change of LANGUAGE too. `t()` reads the store
+	 * at call time; this subscription is what makes a switch repaint the chip.
+	 */
+	useI18nLocale();
+	const [isEditing, setIsEditing] = useState(false);
+	const [directory, setDirectory] = useState(currentWorkingDirectory || "");
+	const [isMenuOpen, setIsMenuOpen] = useState(false);
+	/*
+	 * The home directory, shared rather than fetched here. The chat header's
+	 * identity row prints the same fact through the same `~` rule, so the value
+	 * comes from the process-wide `useHomeDirectory` instead of this component
+	 * making its own `getHomeDirectory` round trip for it.
+	 */
+	const homeDirectory = useHomeDirectory();
+	/**
+	 * The last committed path that does not name a directory on disk, or null.
+	 *
+	 * Kept as state rather than derived because the check is an async IPC round
+	 * trip: the value is set when the answer arrives, and cleared the moment a
+	 * new commit starts, so the danger marking never describes a stale path.
+	 *
+	 * Only the `stage` write path can set it. A live move's path is checked by the
+	 * BACKEND, against the backend's own filesystem (`no such directory: ~/x`,
+	 * `cannot enter ~/x: permission denied`), and a client-side second opinion
+	 * beside that sentence is the same fact in two vocabularies (UX U10) - and one
+	 * that can be wrong, since `directoryExists` only says whether a path can be
+	 * READ, while entering a directory is a different permission.
+	 */
+	const [invalidPath, setInvalidPath] = useState<string | null>(null);
+	const [announcement, setAnnouncement] = useState("");
+	const inputRef = useRef<HTMLInputElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	/**
+	 * The path span, measured rather than counted.
+	 *
+	 * Whether the tooltip owes the full path is a question about PIXELS: the span
+	 * ellipsises when its content overflows, and a character threshold got that
+	 * wrong in both directions (`~/src/project`, thirteen characters, ellipsised at
+	 * 1000px while the tooltip still said "Click to change the working
+	 * directory"; a 27-character path truncated with a tooltip that revealed
+	 * nothing, UX U8). The span is therefore read back from the layout it actually
+	 * got, and re-read on resize because the column query changes what it gets.
+	 */
+	const pathRef = useRef<HTMLSpanElement>(null);
+	const [pathOverflows, setPathOverflows] = useState(false);
+	/** Ties the read-only chip to the sentence explaining why it is read-only. */
+	const reasonId = useId();
+	const editable = Boolean(writePath);
+
+	useEffect(() => {
+		setDirectory(currentWorkingDirectory || "");
+	}, [currentWorkingDirectory]);
+
+	/*
+	 * The pending chip's two sentences, chosen by what the backend has said.
+	 *
+	 * Derived rather than stored: the selector's docblock above says why the second
+	 * sentence is the receipt's arrival and not a timer. Nothing to reset, because a
+	 * new move starts with no acceptance and therefore with the first sentence.
+	 */
+	const pendingRestarting = Boolean(pending) && pendingAccepted === true;
+
+	const handleCloseMenu = useCallback(() => {
+		setIsMenuOpen(false);
+	}, []);
+
+	/*
+	 * The imperative handle, which exists for exactly one caller.
+	 *
+	 * A bare `/move` used to open a modal picker that HOSTED this chip, which put a
+	 * Radix dropdown inside a Radix dialog: measured at the sweep's own 900x620, the
+	 * menu opened 620px tall at y=-192 with `overflow-y: hidden`, so two of the
+	 * three ways to choose were unreachable by pointer and the focused row was
+	 * invisible (UX U2). One control, one write path, no popper inside a dialog - so
+	 * the command focuses the chip the user already has and opens its menu where it
+	 * lives (design §5.2's alternative, settled by that measurement).
+	 */
+	useImperativeHandle(
+		ref,
+		() => ({
+			openMenu: () => {
+				if (!editable) return;
+				if (isEditing) {
+					inputRef.current?.focus();
+					return;
+				}
+				triggerRef.current?.focus();
+				setIsMenuOpen(true);
 			},
-			ref,
-		) {
-			/*
-			 * The chip's own copy is resolved at render: a path that moves the chip's
-			 * word from "Working directory" to "Moving session" is a change of STATE, and
-			 * the sentence has to follow a change of LANGUAGE too. `t()` reads the store
-			 * at call time; this subscription is what makes a switch repaint the chip.
-			 */
-			useI18nLocale();
-			const [isEditing, setIsEditing] = useState(false);
-			const [directory, setDirectory] = useState(currentWorkingDirectory || "");
-			const [isMenuOpen, setIsMenuOpen] = useState(false);
-			/*
-			 * The home directory, shared rather than fetched here. The chat header's
-			 * identity row prints the same fact through the same `~` rule, so the value
-			 * comes from the process-wide `useHomeDirectory` instead of this component
-			 * making its own `getHomeDirectory` round trip for it.
-			 */
-			const homeDirectory = useHomeDirectory();
-			/**
-			 * The last committed path that does not name a directory on disk, or null.
-			 *
-			 * Kept as state rather than derived because the check is an async IPC round
-			 * trip: the value is set when the answer arrives, and cleared the moment a
-			 * new commit starts, so the danger marking never describes a stale path.
-			 *
-			 * Only the `stage` write path can set it. A live move's path is checked by the
-			 * BACKEND, against the backend's own filesystem (`no such directory: ~/x`,
-			 * `cannot enter ~/x: permission denied`), and a client-side second opinion
-			 * beside that sentence is the same fact in two vocabularies (UX U10) - and one
-			 * that can be wrong, since `directoryExists` only says whether a path can be
-			 * READ, while entering a directory is a different permission.
-			 */
-			const [invalidPath, setInvalidPath] = useState<string | null>(null);
-			const [announcement, setAnnouncement] = useState("");
-			const inputRef = useRef<HTMLInputElement>(null);
-			const triggerRef = useRef<HTMLButtonElement>(null);
-			/**
-			 * The path span, measured rather than counted.
-			 *
-			 * Whether the tooltip owes the full path is a question about PIXELS: the span
-			 * ellipsises when its content overflows, and a character threshold got that
-			 * wrong in both directions (`~/src/project`, thirteen characters, ellipsised at
-			 * 1000px while the tooltip still said "Click to change the working
-			 * directory"; a 27-character path truncated with a tooltip that revealed
-			 * nothing, UX U8). The span is therefore read back from the layout it actually
-			 * got, and re-read on resize because the column query changes what it gets.
-			 */
-			const pathRef = useRef<HTMLSpanElement>(null);
-			const [pathOverflows, setPathOverflows] = useState(false);
-			/** Ties the read-only chip to the sentence explaining why it is read-only. */
-			const reasonId = useId();
-			const editable = Boolean(writePath);
+		}),
+		[editable, isEditing],
+	);
 
-			useEffect(() => {
-				setDirectory(currentWorkingDirectory || "");
-			}, [currentWorkingDirectory]);
+	const recentDirectories = useRecentDirectoriesStore(
+		(state) => state.recentDirectories,
+	);
+	const addRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.addRecentDirectory,
+	);
+	const removeRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.removeRecentDirectory,
+	);
 
-			/*
-			 * The pending chip's two sentences, chosen by what the backend has said.
-			 *
-			 * Derived rather than stored: the selector's docblock above says why the second
-			 * sentence is the receipt's arrival and not a timer. Nothing to reset, because a
-			 * new move starts with no acceptance and therefore with the first sentence.
-			 */
-			const pendingRestarting = Boolean(pending) && pendingAccepted === true;
+	/**
+	 * The one commit path. Every way of choosing a directory - the menu, the
+	 * native browser, and the typed field - lands here, so the rules below are
+	 * stated once instead of three times with drift between them.
+	 *
+	 * The two write paths answer differently, and the difference is what the
+	 * backend owns:
+	 *
+	 *  - `stage` (a draft) validates the pick here, because nothing else can:
+	 *    the directory is not in force until `sessions.create`, so the client's own
+	 *    check is the only evidence there is.
+	 *  - `move` (a live session) reports through the chip only what the BACKEND
+	 *    answered. The receipt's sentence is what the live region announces (design
+	 *    review D3 / UX U1: the chip used to announce "Working directory set to
+	 *    ~/x" from its pre-flight check while the backend was refusing the move),
+	 *    and only a settled move is remembered as a recent directory (UX U7: a
+	 *    permission-denied path stayed a one-click target forever).
+	 *
+	 * Rules that apply to both, both of which were defects before:
+	 *
+	 *  1. An empty or whitespace path is never committed. `""` is a legal value
+	 *     of the store's staged cwd, and the composer used to render-gate the
+	 *     chip on that value's TRUTHINESS - so committing `""` unmounted the
+	 *     only control that could set it again, and `cwd` is persisted, so the
+	 *     app came back from a restart still with no chip. The render gate is
+	 *     fixed at the call site; this is the other half, because "clear the
+	 *     field to retype" should not be a destructive gesture in the first
+	 *     place.
+	 *  2. Recents record what a user CHOSE, not what they typed. Adding before
+	 *     validating filled the suggestion list with `/etc/hosts` and typos
+	 *     that no affordance could remove, degrading every later use of the
+	 *     menu. On the staged path a path that does not name a directory is still
+	 *     committed - the user may be about to create it, and refusing the commit
+	 *     would be a second trap - but it is marked, announced, and kept out of
+	 *     recents; on the live path the backend's own answer decides.
+	 */
+	const commitDirectory = useCallback(
+		async (path: string) => {
+			const trimmed = path.trim();
+			if (!trimmed) return false;
 
-			const handleCloseMenu = useCallback(() => {
-				setIsMenuOpen(false);
-			}, []);
+			setInvalidPath(null);
+			setDirectory(trimmed);
 
-			/*
-			 * The imperative handle, which exists for exactly one caller.
-			 *
-			 * A bare `/move` used to open a modal picker that HOSTED this chip, which put a
-			 * Radix dropdown inside a Radix dialog: measured at the sweep's own 900x620, the
-			 * menu opened 620px tall at y=-192 with `overflow-y: hidden`, so two of the
-			 * three ways to choose were unreachable by pointer and the focused row was
-			 * invisible (UX U2). One control, one write path, no popper inside a dialog - so
-			 * the command focuses the chip the user already has and opens its menu where it
-			 * lives (design §5.2's alternative, settled by that measurement).
-			 */
-			useImperativeHandle(
-				ref,
-				() => ({
-					openMenu: () => {
-						if (!editable) return;
-						if (isEditing) {
-							inputRef.current?.focus();
-							return;
-						}
-						triggerRef.current?.focus();
-						setIsMenuOpen(true);
-					},
-				}),
-				[editable, isEditing],
-			);
-
-			const recentDirectories = useRecentDirectoriesStore(
-				(state) => state.recentDirectories,
-			);
-			const addRecentDirectory = useRecentDirectoriesStore(
-				(state) => state.addRecentDirectory,
-			);
-			const removeRecentDirectory = useRecentDirectoriesStore(
-				(state) => state.removeRecentDirectory,
-			);
-
-			/**
-			 * The one commit path. Every way of choosing a directory - the menu, the
-			 * native browser, and the typed field - lands here, so the rules below are
-			 * stated once instead of three times with drift between them.
-			 *
-			 * The two write paths answer differently, and the difference is what the
-			 * backend owns:
-			 *
-			 *  - `stage` (a draft) validates the pick here, because nothing else can:
-			 *    the directory is not in force until `sessions.create`, so the client's own
-			 *    check is the only evidence there is.
-			 *  - `move` (a live session) reports through the chip only what the BACKEND
-			 *    answered. The receipt's sentence is what the live region announces (design
-			 *    review D3 / UX U1: the chip used to announce "Working directory set to
-			 *    ~/x" from its pre-flight check while the backend was refusing the move),
-			 *    and only a settled move is remembered as a recent directory (UX U7: a
-			 *    permission-denied path stayed a one-click target forever).
-			 *
-			 * Rules that apply to both, both of which were defects before:
-			 *
-			 *  1. An empty or whitespace path is never committed. `""` is a legal value
-			 *     of the store's staged cwd, and the composer used to render-gate the
-			 *     chip on that value's TRUTHINESS - so committing `""` unmounted the
-			 *     only control that could set it again, and `cwd` is persisted, so the
-			 *     app came back from a restart still with no chip. The render gate is
-			 *     fixed at the call site; this is the other half, because "clear the
-			 *     field to retype" should not be a destructive gesture in the first
-			 *     place.
-			 *  2. Recents record what a user CHOSE, not what they typed. Adding before
-			 *     validating filled the suggestion list with `/etc/hosts` and typos
-			 *     that no affordance could remove, degrading every later use of the
-			 *     menu. On the staged path a path that does not name a directory is still
-			 *     committed - the user may be about to create it, and refusing the commit
-			 *     would be a second trap - but it is marked, announced, and kept out of
-			 *     recents; on the live path the backend's own answer decides.
-			 */
-			const commitDirectory = useCallback(
-				async (path: string) => {
-					const trimmed = path.trim();
-					if (!trimmed) return false;
-
-					setInvalidPath(null);
-					setDirectory(trimmed);
-
-					if (writePath?.kind === "move") {
-						const outcome = await writePath.commit(trimmed);
-						if (outcome.kind === "settled") {
-							/*
-							 * The RECEIPT's path, not the typed string (agent review round 2, R-2).
-							 *
-							 * The receipt carries the backend's own absolute `cwd`, and this file's
-							 * doctrine is that only the process that owns the session knows how to spell
-							 * the directory. Since the client-side existence check no longer runs on the
-							 * live path, the typed text is the first route by which a RELATIVE spelling
-							 * ("../logs", "sub/dir") could become a one-click row - and a relative row
-							 * resolves against whatever the session's directory happens to be when it is
-							 * used again.
-							 */
-							addRecentDirectory(outcome.receipt.cwd);
-							setAnnouncement(outcome.sentence);
-						} else if (outcome.kind === "refused") {
-							setAnnouncement(outcome.sentence);
-						}
-						// `in-flight`: the chip is already saying a move is running and this
-						// commit was dropped rather than posted, so a second sentence here would
-						// describe a request that does not exist. `unavailable`: the write path is
-						// mounted only where the capability is, so it is unreachable by design.
-						return true;
-					}
-
-					writePath?.commit(trimmed);
-
-					let exists = false;
-					try {
-						exists = await window.api.directoryExists(trimmed);
-					} catch (error) {
-						// A failed check is not a failed path: report it as unverified
-						// rather than marking a directory the user may well be able to use.
-						console.error("Failed to check working directory:", error);
-						return true;
-					}
-
-					if (exists) {
-						addRecentDirectory(trimmed);
-						setAnnouncement(
-							t("ui.chat.directory.announce.set", { path: trimmed }),
-						);
-					} else {
-						setInvalidPath(trimmed);
-						setAnnouncement(
-							t("ui.chat.directory.announce.invalid", { path: trimmed }),
-						);
-					}
-					return true;
-				},
-				[writePath, addRecentDirectory],
-			);
-
-			/**
-			 * Filter out recent directories that are already in DEFAULT_DIRECTORIES
-			 */
-			const filteredRecentDirectories = useMemo(() => {
-				const defaultPaths = DEFAULT_DIRECTORIES.map((dir) => dir.path);
-				return recentDirectories.filter((path) => !defaultPaths.includes(path));
-			}, [recentDirectories]);
-
-			const handleSelectDirectory = useCallback(
-				(path: string) => {
-					handleCloseMenu();
-					void commitDirectory(path);
-				},
-				[commitDirectory, handleCloseMenu],
-			);
-
-			const handleStartEdit = useCallback((event?: React.MouseEvent) => {
-				if (event) {
-					event.stopPropagation();
+			if (writePath?.kind === "move") {
+				const outcome = await writePath.commit(trimmed);
+				if (outcome.kind === "settled") {
+					/*
+					 * The RECEIPT's path, not the typed string (agent review round 2, R-2).
+					 *
+					 * The receipt carries the backend's own absolute `cwd`, and this file's
+					 * doctrine is that only the process that owns the session knows how to spell
+					 * the directory. Since the client-side existence check no longer runs on the
+					 * live path, the typed text is the first route by which a RELATIVE spelling
+					 * ("../logs", "sub/dir") could become a one-click row - and a relative row
+					 * resolves against whatever the session's directory happens to be when it is
+					 * used again.
+					 */
+					addRecentDirectory(outcome.receipt.cwd);
+					setAnnouncement(outcome.sentence);
+				} else if (outcome.kind === "refused") {
+					setAnnouncement(outcome.sentence);
 				}
-
-				setIsMenuOpen(false);
-
-				setIsEditing(true);
-				// Deferred a task so the menu's own focus restoration, which runs while
-				// the trigger is unmounting, cannot steal the caret back.
-				setTimeout(() => {
-					if (inputRef.current) {
-						inputRef.current.focus();
-					}
-				}, 0);
-			}, []);
-
-			/**
-			 * Abandon the edit, keeping the directory that was already in force.
-			 *
-			 * This is what BLUR does, not what it used to do. Blur used to commit, so
-			 * the most ordinary gesture in the flow - type a partial path, then click
-			 * into the composer to start writing the message - silently saved a path
-			 * the user had not finished typing, with no signal that anything had been
-			 * stored. Enter is now the only commit, which leaves the three exits
-			 * saying three distinguishable things: Enter commits, Escape and blur keep
-			 * what was there, and nothing is written by walking away.
-			 */
-			const handleCancelEdit = useCallback(() => {
-				setDirectory(currentWorkingDirectory || "");
-				setIsEditing(false);
-			}, [currentWorkingDirectory]);
-
-			const handleCommitEdit = useCallback(() => {
-				setIsEditing(false);
-				// A whitespace-only field is a cancel, not a commit: `commitDirectory`
-				// refuses it, so restore the field to what is actually in force rather
-				// than leaving it showing a value nothing holds.
-				if (!directory.trim()) {
-					setDirectory(currentWorkingDirectory || "");
-					return;
-				}
-				/*
-				 * A typed path identical to the value in force is still a COMMIT on a live
-				 * session, and it has to be: the backend is the one that decides whether it
-				 * is a no-op, and it answers `unchanged` with `already in ~/x` - the design's
-				 * own row, which the typed field could not reach because this comparison ran
-				 * a layer above and returned in silence (UX U4, QA Q2). Silence is worse than
-				 * a sentence here for a second reason: with the backend answering `unchanged`
-				 * more often since its own fix, a quiet early return would make "nothing
-				 * happened" mean both "already there" and "the click did nothing".
-				 *
-				 * The staged path keeps the old rule: nothing is in force yet, so posting is
-				 * not a thing that can happen, and re-staging the value already staged has
-				 * nothing to say.
-				 */
-				if (
-					writePath?.kind === "stage" &&
-					directory.trim() === (currentWorkingDirectory || "").trim()
-				)
-					return;
-				void commitDirectory(directory);
-			}, [directory, currentWorkingDirectory, writePath, commitDirectory]);
-
-			const handleKeyPress = useCallback(
-				(e: React.KeyboardEvent) => {
-					if (e.key === "Enter") {
-						handleCommitEdit();
-					} else if (e.key === "Escape") {
-						handleCancelEdit();
-					}
-				},
-				[handleCommitEdit, handleCancelEdit],
-			);
-
-			const handleBrowseForDirectory = useCallback(
-				async (e: React.MouseEvent) => {
-					e.stopPropagation();
-					handleCloseMenu(); // Close menu when browse starts
-
-					try {
-						const selectedPath = await window.api.selectDirectory();
-						if (selectedPath) {
-							handleSelectDirectory(selectedPath);
-						}
-					} catch (error) {
-						console.error("Error selecting directory:", error);
-						// Optionally show a user-facing error message here
-					}
-				},
-				[handleSelectDirectory, handleCloseMenu],
-			);
-
-			/*
-			 * The `~` rule lives in `path-utils.ts` and is shared with the chat header's
-			 * identity row, which prints the same path a few pixels above this chip: a
-			 * second implementation here is exactly the drift hoisting it exists to
-			 * prevent. This closure only binds the home directory this component holds.
-			 */
-			const formatDirectory = useCallback(
-				(dir: string) => formatDirectoryWithHome(dir, homeDirectory),
-				[homeDirectory],
-			);
-
-			const shown = formatDirectoryWithHome(
-				currentWorkingDirectory || "",
-				abbreviateHome ? homeDirectory : null,
-			);
-			const isInvalid =
-				invalidPath !== null && invalidPath === currentWorkingDirectory;
-			/*
-			 * A path is only worth a tooltip of its own when the chip cannot show all
-			 * of it. The menu's recent rows already work this way; the trigger did not,
-			 * so a long path truncated to about half and hovering gave the generic hint
-			 * instead of the value - the leaf, which is the part that says where you
-			 * are, was the part that could not be read anywhere.
-			 *
-			 * Read off the rendered span rather than counted from `shown.length`, because
-			 * the two disagree in both directions and the pixel is the one the user sees:
-			 * the width is a container query's answer, so a character threshold can only
-			 * describe today's layout (design review D6, UX U8).
-			 *
-			 * `[shown]`, and the observer is not enough on its own (agent review round 2,
-			 * R-1).
-			 *
-			 * A `ResizeObserver` reports BOX size. The span is CAPPED rather than fixed now
-			 * (`CHIP_PATH_COLUMN`), so most path changes do resize the box and the observer
-			 * fires - but not the case R-1 was found in: an at-cap path growing PAST the cap
-			 * leaves `clientWidth` pinned at the 16ch ceiling while `scrollWidth` moves past
-			 * it, so the box never resizes and the observer never fires. Measured once per
-			 * mount, that made this chip hide the tail of the new directory while the
-			 * tooltip still offered the generic hint: the exact defect D6/U8 were fixed for,
-			 * reachable through a live move, which is the feature's own primary action. The
-			 * observer still earns its place for the container-query reflow (a sidebar
-			 * opening changes the column with no path change at all); the dependency covers
-			 * the other direction.
-			 *
-			 * The suppression is the linter's blind spot and not a silence: `shown` is the
-			 * TRIGGER for this effect rather than a value its body reads (the body reads the
-			 * rendered box, deliberately - see above), so the exhaustive-deps rule, which
-			 * only looks for identifiers in the body, cannot see why it is here.
-			 */
-			// biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is the trigger, not a body read; the pixels decide (agent review round 2, R-1).
-			useEffect(() => {
-				const node = pathRef.current;
-				if (!node) return;
-				const measure = () =>
-					setPathOverflows(node.scrollWidth > node.clientWidth);
-				measure();
-				// ResizeObserver rather than a window listener: the column the span is given
-				// is decided by a CONTAINER query, so a sidebar opening or a column resize
-				// changes it with no window event at all.
-				const observer = new ResizeObserver(measure);
-				observer.observe(node);
-				return () => observer.disconnect();
-			}, [shown]);
-
-			/*
-			 * What the chip says while a move it has asked for has not been confirmed.
-			 *
-			 * `null` the rest of the time, so every consumer below reads one value instead
-			 * of re-deriving the two sentences. The tooltip and the live region both use
-			 * it: the transcript receipt is the primary feedback, but the chip is showing a
-			 * directory nothing has confirmed yet, and a silent pending value is how a user
-			 * comes to believe a move landed when it did not.
-			 */
-			const pendingText = pending
-				? pendingRestarting
-					? t("ui.chat.directory.pending_restarting")
-					: t("ui.chat.directory.tooltip.pending_move", { path: shown })
-				: null;
-
-			/*
-			 * THE PHRASE BOTH CHANNELS SAY (WCAG 2.5.3, label in name): the visible slot
-			 * and the accessible name are built from this one value, so a state change
-			 * cannot rename the control for a screen reader while the eye reads another
-			 * word. A move in flight says `Moving session`; at rest it says `Working
-			 * directory`. Both are catalogue keys, resolved where the chip draws.
-			 */
-			const chipPhrase = pending
-				? t("ui.chat.directory.label.moving_session")
-				: t("ui.chat.directory.label.working_directory");
-
-			/*
-			 * Read-only: show the directory and say why it cannot be changed HERE.
-			 *
-			 * The reason is no longer always "a cwd cannot be moved". A live session CAN be
-			 * moved when the backend advertises `session_move` (`sessions.move`, the route
-			 * `/move` uses on both surfaces); what this branch renders is the case where
-			 * that capability is absent, or where the caller has no write path of its own
-			 * to offer. Both are real: the create-file dialog holds a session id rather
-			 * than an agent UUID, so it mounts this chip read-only rather than owning a
-			 * second write path that 404s, and a renderer talking to a backend without the
-			 * route must keep the read-only chip it has always rendered - which is exactly
-			 * what the capability negotiation is for.
-			 *
-			 * Stating the reason in a tooltip is the honest version of that, and
-			 * the button stays focusable so a keyboard user can read it too.
-			 *
-			 * It is rendered as a `span`, not a `Button`. As a ghost `Button` this was
-			 * BYTE-IDENTICAL to the editable chip at rest and on hover - measured at
-			 * 478 of 3360 pixels differing at 0.14 mean distance, which is antialiasing
-			 * - because `variant="ghost"` carries `hover:bg-accent-wash hover:text-ink`
-			 * and `cursor-default` suppresses the cursor but not the colour step. So a
-			 * dead control lit up under the pointer exactly like a live one, and the
-			 * only thing distinguishing them in the entire rendered state was a tooltip
-			 * string nobody has a reason to go looking for. `ink-dim` against the
-			 * editable chip's `ink-muted` is the colour step branding.md asks for
-			 * (disabled changes colour, never opacity), and with no hover classes the
-			 * chip now stays put under the cursor, which is the honest signal.
-			 *
-			 * `tabIndex={0}` keeps it reachable so a keyboard user can read the reason,
-			 * and `aria-disabled` tells assistive tech what the colour tells everyone
-			 * else. The accessible name carries the PATH with the reason as its
-			 * description: naming it after the rule told a screen-reader user why they
-			 * could not change the value without ever telling them the value.
-			 */
-			if (!editable) {
-				return (
-					<div
-						className={cn(CHIP_WRAPPER)}
-						data-lo-cwd-chip="readonly"
-						data-lo-cwd-path={currentWorkingDirectory || ""}
-					>
-						<Tooltip content={readOnlyReason ?? shown} side="top">
-							{/*
-							 * A real `button` with `aria-disabled`, and deliberately NOT the
-							 * `Button` primitive.
-							 *
-							 * The primitive's `ghost` variant carries `hover:bg-accent-wash
-							 * hover:text-ink` and matching `active:` steps, which is what made
-							 * this chip byte-identical to the editable one at rest AND light up
-							 * under the pointer exactly like a live control - a dead control
-							 * advertising an interaction it does not have. Plain classes here
-							 * give the same box with no hover promise.
-							 *
-							 * `aria-disabled` rather than `disabled`: this is a control that
-							 * exists and cannot be used, and unlike the real attribute it keeps
-							 * the element focusable, so a keyboard user can still reach the
-							 * tooltip that explains why.
-							 */}
-							<button
-								type="button"
-								aria-disabled="true"
-								// The NAME is the catalogue's full phrase, so the locale's own
-								// punctuation (fr's narrow no-break space, zh's full-width colon)
-								// reaches a screen reader. The visible slot keeps the label/path
-								// split because the path is what truncates.
-								aria-label={t(
-									"ui.chat.directory.label.working_directory_value",
-									{
-										path: shown,
-									},
-								)}
-								// The reason is a DESCRIPTION, not the name: naming the chip
-								// after the rule told a screen-reader user why they could not
-								// change the directory without ever telling them what it is.
-								// `aria-describedby` against a real node rather than
-								// `aria-description`, which is ARIA 1.3 and not yet valid here.
-								aria-describedby={readOnlyReason ? reasonId : undefined}
-								className={cn(CHIP_BOX, "cursor-default text-ink-dim")}
-							>
-								<FolderOpen
-									aria-hidden="true"
-									className={cn("size-4 shrink-0")}
-								/>
-								<span className={cn(CHIP_LABEL)}>
-									{/*
-									 * The label is a Latin fallback phrase inside a row whose direction
-									 * can be RTL. Isolation with `dir="auto"` gives the run its own
-									 * base direction, so the trailing colon stays attached to the
-									 * phrase instead of moving to the visual left (design review
-									 * round 1, D1).
-									 */}
-									<bdi dir="auto">
-										{t("ui.chat.directory.label.working_directory")}:
-									</bdi>
-								</span>
-								<span
-									className={cn(
-										"min-w-0 truncate",
-										PATH_TYPE,
-										CHIP_TEXT_AT_FLOOR,
-									)}
-								>
-									{shown}
-								</span>
-							</button>
-						</Tooltip>
-						{readOnlyReason && (
-							<span id={reasonId} className={cn("sr-only")}>
-								{readOnlyReason}
-							</span>
-						)}
-					</div>
-				);
+				// `in-flight`: the chip is already saying a move is running and this
+				// commit was dropped rather than posted, so a second sentence here would
+				// describe a request that does not exist. `unavailable`: the write path is
+				// mounted only where the capability is, so it is unreachable by design.
+				return true;
 			}
 
-			/*
-			 * Not set. Reachable again: the composer used to gate this whole component
-			 * on a truthy cwd, so this branch was dead code behind exactly the kind of
-			 * unsatisfiable condition the chip was restored to remove. It is now the
-			 * affordance a user lands on if the staged directory is ever empty, which
-			 * is what makes an empty cwd recoverable from inside the app.
-			 */
-			if (!currentWorkingDirectory && !isEditing) {
-				return (
-					<div className={cn(CHIP_WRAPPER)} data-lo-cwd-chip="unset">
-						<Tooltip
-							content={t("ui.chat.directory.tooltip.set")}
-							side="top"
-							className={tooltipClassName}
+			writePath?.commit(trimmed);
+
+			let exists = false;
+			try {
+				exists = await window.api.directoryExists(trimmed);
+			} catch (error) {
+				// A failed check is not a failed path: report it as unverified
+				// rather than marking a directory the user may well be able to use.
+				console.error("Failed to check working directory:", error);
+				return true;
+			}
+
+			if (exists) {
+				addRecentDirectory(trimmed);
+				setAnnouncement(t("ui.chat.directory.announce.set", { path: trimmed }));
+			} else {
+				setInvalidPath(trimmed);
+				setAnnouncement(
+					t("ui.chat.directory.announce.invalid", { path: trimmed }),
+				);
+			}
+			return true;
+		},
+		[writePath, addRecentDirectory],
+	);
+
+	/**
+	 * Filter out recent directories that are already in DEFAULT_DIRECTORIES
+	 */
+	const filteredRecentDirectories = useMemo(() => {
+		const defaultPaths = DEFAULT_DIRECTORIES.map((dir) => dir.path);
+		return recentDirectories.filter((path) => !defaultPaths.includes(path));
+	}, [recentDirectories]);
+
+	const handleSelectDirectory = useCallback(
+		(path: string) => {
+			handleCloseMenu();
+			void commitDirectory(path);
+		},
+		[commitDirectory, handleCloseMenu],
+	);
+
+	const handleStartEdit = useCallback((event?: React.MouseEvent) => {
+		if (event) {
+			event.stopPropagation();
+		}
+
+		setIsMenuOpen(false);
+
+		setIsEditing(true);
+		// Deferred a task so the menu's own focus restoration, which runs while
+		// the trigger is unmounting, cannot steal the caret back.
+		setTimeout(() => {
+			if (inputRef.current) {
+				inputRef.current.focus();
+			}
+		}, 0);
+	}, []);
+
+	/**
+	 * Abandon the edit, keeping the directory that was already in force.
+	 *
+	 * This is what BLUR does, not what it used to do. Blur used to commit, so
+	 * the most ordinary gesture in the flow - type a partial path, then click
+	 * into the composer to start writing the message - silently saved a path
+	 * the user had not finished typing, with no signal that anything had been
+	 * stored. Enter is now the only commit, which leaves the three exits
+	 * saying three distinguishable things: Enter commits, Escape and blur keep
+	 * what was there, and nothing is written by walking away.
+	 */
+	const handleCancelEdit = useCallback(() => {
+		setDirectory(currentWorkingDirectory || "");
+		setIsEditing(false);
+	}, [currentWorkingDirectory]);
+
+	const handleCommitEdit = useCallback(() => {
+		setIsEditing(false);
+		// A whitespace-only field is a cancel, not a commit: `commitDirectory`
+		// refuses it, so restore the field to what is actually in force rather
+		// than leaving it showing a value nothing holds.
+		if (!directory.trim()) {
+			setDirectory(currentWorkingDirectory || "");
+			return;
+		}
+		/*
+		 * A typed path identical to the value in force is still a COMMIT on a live
+		 * session, and it has to be: the backend is the one that decides whether it
+		 * is a no-op, and it answers `unchanged` with `already in ~/x` - the design's
+		 * own row, which the typed field could not reach because this comparison ran
+		 * a layer above and returned in silence (UX U4, QA Q2). Silence is worse than
+		 * a sentence here for a second reason: with the backend answering `unchanged`
+		 * more often since its own fix, a quiet early return would make "nothing
+		 * happened" mean both "already there" and "the click did nothing".
+		 *
+		 * The staged path keeps the old rule: nothing is in force yet, so posting is
+		 * not a thing that can happen, and re-staging the value already staged has
+		 * nothing to say.
+		 */
+		if (
+			writePath?.kind === "stage" &&
+			directory.trim() === (currentWorkingDirectory || "").trim()
+		)
+			return;
+		void commitDirectory(directory);
+	}, [directory, currentWorkingDirectory, writePath, commitDirectory]);
+
+	const handleKeyPress = useCallback(
+		(e: React.KeyboardEvent) => {
+			if (e.key === "Enter") {
+				handleCommitEdit();
+			} else if (e.key === "Escape") {
+				handleCancelEdit();
+			}
+		},
+		[handleCommitEdit, handleCancelEdit],
+	);
+
+	const handleBrowseForDirectory = useCallback(
+		async (e: React.MouseEvent) => {
+			e.stopPropagation();
+			handleCloseMenu(); // Close menu when browse starts
+
+			try {
+				const selectedPath = await window.api.selectDirectory();
+				if (selectedPath) {
+					handleSelectDirectory(selectedPath);
+				}
+			} catch (error) {
+				console.error("Error selecting directory:", error);
+				// Optionally show a user-facing error message here
+			}
+		},
+		[handleSelectDirectory, handleCloseMenu],
+	);
+
+	/*
+	 * The `~` rule lives in `path-utils.ts` and is shared with the chat header's
+	 * identity row, which prints the same path a few pixels above this chip: a
+	 * second implementation here is exactly the drift hoisting it exists to
+	 * prevent. This closure only binds the home directory this component holds.
+	 */
+	const formatDirectory = useCallback(
+		(dir: string) => formatDirectoryWithHome(dir, homeDirectory),
+		[homeDirectory],
+	);
+
+	const shown = formatDirectoryWithHome(
+		currentWorkingDirectory || "",
+		abbreviateHome ? homeDirectory : null,
+	);
+	const isInvalid =
+		invalidPath !== null && invalidPath === currentWorkingDirectory;
+	/*
+	 * A path is only worth a tooltip of its own when the chip cannot show all
+	 * of it. The menu's recent rows already work this way; the trigger did not,
+	 * so a long path truncated to about half and hovering gave the generic hint
+	 * instead of the value - the leaf, which is the part that says where you
+	 * are, was the part that could not be read anywhere.
+	 *
+	 * Read off the rendered span rather than counted from `shown.length`, because
+	 * the two disagree in both directions and the pixel is the one the user sees:
+	 * the width is a container query's answer, so a character threshold can only
+	 * describe today's layout (design review D6, UX U8).
+	 *
+	 * `[shown]`, and the observer is not enough on its own (agent review round 2,
+	 * R-1).
+	 *
+	 * A `ResizeObserver` reports BOX size. The span is CAPPED rather than fixed now
+	 * (`CHIP_PATH_COLUMN`), so most path changes do resize the box and the observer
+	 * fires - but not the case R-1 was found in: an at-cap path growing PAST the cap
+	 * leaves `clientWidth` pinned at the 16ch ceiling while `scrollWidth` moves past
+	 * it, so the box never resizes and the observer never fires. Measured once per
+	 * mount, that made this chip hide the tail of the new directory while the
+	 * tooltip still offered the generic hint: the exact defect D6/U8 were fixed for,
+	 * reachable through a live move, which is the feature's own primary action. The
+	 * observer still earns its place for the container-query reflow (a sidebar
+	 * opening changes the column with no path change at all); the dependency covers
+	 * the other direction.
+	 *
+	 * The suppression is the linter's blind spot and not a silence: `shown` is the
+	 * TRIGGER for this effect rather than a value its body reads (the body reads the
+	 * rendered box, deliberately - see above), so the exhaustive-deps rule, which
+	 * only looks for identifiers in the body, cannot see why it is here.
+	 */
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is the trigger, not a body read; the pixels decide (agent review round 2, R-1).
+	useEffect(() => {
+		const node = pathRef.current;
+		if (!node) return;
+		const measure = () => setPathOverflows(node.scrollWidth > node.clientWidth);
+		measure();
+		// ResizeObserver rather than a window listener: the column the span is given
+		// is decided by a CONTAINER query, so a sidebar opening or a column resize
+		// changes it with no window event at all.
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [shown]);
+
+	/*
+	 * What the chip says while a move it has asked for has not been confirmed.
+	 *
+	 * `null` the rest of the time, so every consumer below reads one value instead
+	 * of re-deriving the two sentences. The tooltip and the live region both use
+	 * it: the transcript receipt is the primary feedback, but the chip is showing a
+	 * directory nothing has confirmed yet, and a silent pending value is how a user
+	 * comes to believe a move landed when it did not.
+	 */
+	const pendingText = pending
+		? pendingRestarting
+			? t("ui.chat.directory.pending_restarting")
+			: t("ui.chat.directory.tooltip.pending_move", { path: shown })
+		: null;
+
+	/*
+	 * THE PHRASE BOTH CHANNELS SAY (WCAG 2.5.3, label in name): the visible slot
+	 * and the accessible name are built from this one value, so a state change
+	 * cannot rename the control for a screen reader while the eye reads another
+	 * word. A move in flight says `Moving session`; at rest it says `Working
+	 * directory`. Both are catalogue keys, resolved where the chip draws.
+	 */
+	const chipPhrase = pending
+		? t("ui.chat.directory.label.moving_session")
+		: t("ui.chat.directory.label.working_directory");
+
+	/*
+	 * Read-only: show the directory and say why it cannot be changed HERE.
+	 *
+	 * The reason is no longer always "a cwd cannot be moved". A live session CAN be
+	 * moved when the backend advertises `session_move` (`sessions.move`, the route
+	 * `/move` uses on both surfaces); what this branch renders is the case where
+	 * that capability is absent, or where the caller has no write path of its own
+	 * to offer. Both are real: the create-file dialog holds a session id rather
+	 * than an agent UUID, so it mounts this chip read-only rather than owning a
+	 * second write path that 404s, and a renderer talking to a backend without the
+	 * route must keep the read-only chip it has always rendered - which is exactly
+	 * what the capability negotiation is for.
+	 *
+	 * Stating the reason in a tooltip is the honest version of that, and
+	 * the button stays focusable so a keyboard user can read it too.
+	 *
+	 * It is rendered as a `span`, not a `Button`. As a ghost `Button` this was
+	 * BYTE-IDENTICAL to the editable chip at rest and on hover - measured at
+	 * 478 of 3360 pixels differing at 0.14 mean distance, which is antialiasing
+	 * - because `variant="ghost"` carries `hover:bg-accent-wash hover:text-ink`
+	 * and `cursor-default` suppresses the cursor but not the colour step. So a
+	 * dead control lit up under the pointer exactly like a live one, and the
+	 * only thing distinguishing them in the entire rendered state was a tooltip
+	 * string nobody has a reason to go looking for. `ink-dim` against the
+	 * editable chip's `ink-muted` is the colour step branding.md asks for
+	 * (disabled changes colour, never opacity), and with no hover classes the
+	 * chip now stays put under the cursor, which is the honest signal.
+	 *
+	 * `tabIndex={0}` keeps it reachable so a keyboard user can read the reason,
+	 * and `aria-disabled` tells assistive tech what the colour tells everyone
+	 * else. The accessible name carries the PATH with the reason as its
+	 * description: naming it after the rule told a screen-reader user why they
+	 * could not change the value without ever telling them the value.
+	 */
+	if (!editable) {
+		return (
+			<div
+				className={cn(CHIP_WRAPPER)}
+				data-lo-cwd-chip="readonly"
+				data-lo-cwd-path={currentWorkingDirectory || ""}
+			>
+				<Tooltip content={readOnlyReason ?? shown} side="top">
+					{/*
+					 * A real `button` with `aria-disabled`, and deliberately NOT the
+					 * `Button` primitive.
+					 *
+					 * The primitive's `ghost` variant carries `hover:bg-accent-wash
+					 * hover:text-ink` and matching `active:` steps, which is what made
+					 * this chip byte-identical to the editable one at rest AND light up
+					 * under the pointer exactly like a live control - a dead control
+					 * advertising an interaction it does not have. Plain classes here
+					 * give the same box with no hover promise.
+					 *
+					 * `aria-disabled` rather than `disabled`: this is a control that
+					 * exists and cannot be used, and unlike the real attribute it keeps
+					 * the element focusable, so a keyboard user can still reach the
+					 * tooltip that explains why.
+					 */}
+					<button
+						type="button"
+						aria-disabled="true"
+						// The NAME is the catalogue's full phrase, so the locale's own
+						// punctuation (fr's narrow no-break space, zh's full-width colon)
+						// reaches a screen reader. The visible slot keeps the label/path
+						// split because the path is what truncates.
+						aria-label={t("ui.chat.directory.label.working_directory_value", {
+							path: shown,
+						})}
+						// The reason is a DESCRIPTION, not the name: naming the chip
+						// after the rule told a screen-reader user why they could not
+						// change the directory without ever telling them what it is.
+						// `aria-describedby` against a real node rather than
+						// `aria-description`, which is ARIA 1.3 and not yet valid here.
+						aria-describedby={readOnlyReason ? reasonId : undefined}
+						className={cn(CHIP_BOX, "cursor-default text-ink-dim")}
+					>
+						<FolderOpen aria-hidden="true" className={cn("size-4 shrink-0")} />
+						<span className={cn(CHIP_LABEL)}>
+							{/*
+							 * The label is a Latin fallback phrase inside a row whose direction
+							 * can be RTL. Isolation with `dir="auto"` gives the run its own
+							 * base direction, so the trailing colon stays attached to the
+							 * phrase instead of moving to the visual left (design review
+							 * round 1, D1).
+							 */}
+							<bdi dir="auto">
+								{t("ui.chat.directory.label.working_directory")}:
+							</bdi>
+						</span>
+						<span
+							className={cn("min-w-0 truncate", PATH_TYPE, CHIP_TEXT_AT_FLOOR)}
 						>
+							{shown}
+						</span>
+					</button>
+				</Tooltip>
+				{readOnlyReason && (
+					<span id={reasonId} className={cn("sr-only")}>
+						{readOnlyReason}
+					</span>
+				)}
+			</div>
+		);
+	}
+
+	/*
+	 * Not set. Reachable again: the composer used to gate this whole component
+	 * on a truthy cwd, so this branch was dead code behind exactly the kind of
+	 * unsatisfiable condition the chip was restored to remove. It is now the
+	 * affordance a user lands on if the staged directory is ever empty, which
+	 * is what makes an empty cwd recoverable from inside the app.
+	 */
+	if (!currentWorkingDirectory && !isEditing) {
+		return (
+			<div className={cn(CHIP_WRAPPER)} data-lo-cwd-chip="unset">
+				<Tooltip
+					content={t("ui.chat.directory.tooltip.set")}
+					side="top"
+					className={tooltipClassName}
+				>
+					<Button
+						ref={triggerRef}
+						variant="ghost"
+						size="md"
+						className={cn(CHIP_BOX_INTERACTIVE)}
+						onClick={handleStartEdit}
+						aria-label={t("ui.chat.directory.tooltip.set")}
+					>
+						<Folder aria-hidden="true" />
+						<span className={cn("min-w-0 truncate", CHIP_TEXT_AT_FLOOR)}>
+							{t("ui.chat.directory.not_set")}
+						</span>
+						{/*
+						 * The same at-rest affordance the editable chip carries (design review
+						 * D8, second half). This state is the WEAKEST of the three: no path means
+						 * no value to read and, without a cue, a sentence that reads as status
+						 * text - while the composer records elsewhere that this chip is the only
+						 * way to recover an empty cwd. A recovery affordance that looks like a
+						 * label is how a state becomes a dead end.
+						 */}
+						<ChevronDown
+							aria-hidden="true"
+							className={cn("size-3.5 shrink-0 text-ink-dim")}
+						/>
+					</Button>
+				</Tooltip>
+			</div>
+		);
+	}
+
+	return (
+		<div
+			className={cn(CHIP_WRAPPER)}
+			data-lo-cwd-chip="editable"
+			data-lo-cwd-path={currentWorkingDirectory || ""}
+			data-lo-cwd-invalid={isInvalid || undefined}
+		>
+			{/*
+			 * The commit is announced rather than toasted. A toast for a setting
+			 * the user just watched change is noise for a sighted user, but the
+			 * change was reaching NOBODY on the assistive path - the chip's text
+			 * updating is not an announcement. Polite, so it waits for a gap
+			 * rather than interrupting.
+			 */}
+			{/* `<output>` rather than a span with role="status": it carries the same
+			 * implicit live-region semantics as a native element, which is the form
+			 * this codebase already uses for the composer's loading region. */}
+			<output className={cn("sr-only")} aria-live="polite">
+				{pendingText ?? announcement}
+			</output>
+			{isEditing ? (
+				<Input
+					ref={inputRef}
+					value={directory}
+					onChange={(e) => setDirectory(e.target.value)}
+					onKeyDown={handleKeyPress}
+					onBlur={handleCancelEdit}
+					placeholder={t("ui.chat.directory.enter_path_placeholder")}
+					aria-label={t("ui.chat.directory.enter_path_label")}
+					className={cn("w-64", PATH_TYPE)}
+				/>
+			) : (
+				<DropdownMenu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
+					<Tooltip
+						content={
+							// A move in flight speaks first: it is the thing the user just did,
+							// and "Click to change the working directory" would invite a second
+							// move while the first is still being applied.
+							pendingText ??
+							(isInvalid
+								? t("ui.chat.directory.tooltip.invalid", { path: shown })
+								: pathOverflows
+									? // ONE tooltip carries BOTH facts when the path is truncated (UX review
+										// round 2, U2). The chain used to answer the overflow case first, so on a
+										// long path the hover revealed the path and never the cost - and the
+										// truncated case is exactly the one where the pixels have hidden the
+										// path, i.e. the case that needs the tooltip. The cost sentence is the
+										// only pre-commit statement of what a live move does, so dropping it
+										// here hid the price precisely when the control was hardest to read.
+										writePath?.kind === "move"
+										? t("ui.chat.directory.tooltip.truncated_move_cost", {
+												path: shown,
+											})
+										: shown
+									: writePath?.kind === "move"
+										? // The LIVE chip names the cost at the point of decision (UX review
+											// U9): the two entry points into one write path are this chip and
+											// the bare `/move` command, and the command's own note explains that
+											// the runtime restarts while the tooltip the user actually hovers
+											// said nothing about it.
+											t(MOVE_COST_SENTENCE)
+										: t("ui.chat.directory.tooltip.change"))
+						}
+						side="top"
+						className={tooltipClassName}
+					>
+						<DropdownMenuTrigger asChild>
 							<Button
 								ref={triggerRef}
 								variant="ghost"
 								size="md"
-								className={cn(CHIP_BOX_INTERACTIVE)}
-								onClick={handleStartEdit}
-								aria-label={t("ui.chat.directory.tooltip.set")}
+								className={cn(
+									CHIP_BOX_INTERACTIVE,
+									// Danger ink, not a danger border: the chip has no edge of
+									// its own, so colour is the only channel available, and
+									// § 6 puts state changes in colour rather than opacity.
+									isInvalid && "text-danger hover:text-danger",
+								)}
+								/*
+								 * The accessible name carries the SAME phrase the label slot paints
+								 * (agent review round 3, R3-1). While a move is in flight the slot reads
+								 * "Moving session:", so a name fixed at "Working directory:" would leave
+								 * the visible text outside the name - WCAG 2.5.3, label in name - exactly
+								 * when the control is most likely to be re-read. The phrase is taken from
+								 * the same condition that paints the slot, not from a second spelling.
+								 */
+								aria-label={`${chipPhrase}: ${shown}`}
+								aria-invalid={isInvalid || undefined}
 							>
-								<Folder aria-hidden="true" />
-								<span className={cn("min-w-0 truncate", CHIP_TEXT_AT_FLOOR)}>
-									{t("ui.chat.directory.not_set")}
+								{/*
+								 * The glyph becomes the app's spinner while a move is in flight - the
+								 * same `Spinner` the model reading and the picker footers use, in the
+								 * glyph's own 16px box so the row's geometry does not move, and with
+								 * no label because the chip's live region already carries the sentence.
+								 *
+								 * Design review D2: the pending chip used to be indistinguishable from
+								 * the settled one unless a pointer happened to rest on it, and the
+								 * pointer that chose the directory is no longer there. A cue that only
+								 * exists behind a hover is not a cue on the surface the user is looking
+								 * at, which is why this is a pixel and not another tooltip.
+								 */}
+								{pending ? (
+									<Spinner size="sm" />
+								) : (
+									<FolderOpen aria-hidden="true" />
+								)}
+								<span className={cn(CHIP_LABEL)}>
+									{/*
+									 * The in-flight words, in the label slot (design review round 2, D11).
+									 *
+									 * The spinner alone is not enough, and the reason is a contract of this app
+									 * rather than a taste: `styles/index.css` caps `animation-duration` to
+									 * 0.01ms under `prefers-reduced-motion: reduce`, so the ring lands on its
+									 * end keyframe - FROZEN - and the state then carries no motion anywhere on
+									 * the surface. A sighted user with reduced motion was left with a still
+									 * glyph whose only explanation lived in a tooltip they had no reason to
+									 * hover and in a live region they cannot see.
+									 *
+									 * "Moving session:" rather than the full sentence, and the difference is
+									 * measured rather than preferred. The first capture of this fix put
+									 * `Restarting this session's runtime…` here and the frame showed the defect
+									 * the sentence was about with the DIRECTORY IT WAS MOVING TO invisible:
+									 * at a >=900px column this chip sits at its own ceiling (~303px of a 304px
+									 * `max-w-[19rem]`, measured for D6/D7), so a longer label does not make the
+									 * chip wider - it squeezes the path span, which is `min-w-0 truncate`, to
+									 * nothing. The label is also the chip's visible identity, and its own width
+									 * is what keeps the composer row from reflowing at the moment of the move.
+									 *
+									 * One phrase covers both phases on purpose: the label must not change width
+									 * when the receipt lands (that would reflow mid-flight), and "Restarting"
+									 * before the backend has accepted anything is the claim U3(r2) removed from
+									 * the tooltip. The escalation is still there, on the surface that has room
+									 * for it: the tooltip and the live region (`pendingText`).
+									 */}
+									{/* Isolated for the same reason as the read-only label above (D1). */}
+									<bdi dir="auto">{chipPhrase}:</bdi>
+								</span>
+								<span
+									ref={pathRef}
+									className={cn(
+										"min-w-0 truncate",
+										PATH_TYPE,
+										CHIP_TEXT_AT_FLOOR,
+										CHIP_PATH_COLUMN,
+									)}
+								>
+									{shown}
 								</span>
 								{/*
-								 * The same at-rest affordance the editable chip carries (design review
-								 * D8, second half). This state is the WEAKEST of the three: no path means
-								 * no value to read and, without a cue, a sentence that reads as status
-								 * text - while the composer records elsewhere that this chip is the only
-								 * way to recover an empty cwd. A recovery affordance that looks like a
-								 * label is how a state becomes a dead end.
+								 * The at-rest affordance (design review D8).
+								 *
+								 * At rest this chip was `background transparent, border 0px`, no
+								 * chevron - the same anatomy as the read-only branch it used to be, so
+								 * the only thing saying "this opens something" was a hover fill that
+								 * the user had to discover first. A chevron says it without a hover,
+								 * and it is the third of the three cues that now separate the chip's
+								 * branches at rest: chevron and full ink here, chevron and the unset
+								 * sentence on the empty state, and neither on the read-only one.
+								 *
+								 * Not a `border-control` edge, which was the other half of D8's
+								 * choice: this chip sits in a composer row beside controls that do
+								 * carry one, and a second bounded box there competes with the
+								 * composer's own edge - the field it belongs to is already framed.
+								 *
+								 * This chevron is THIS control's own idiom, and it is recorded as such
+								 * because it has no precedent to point at (design review round 2, D15):
+								 * no other chat picker trigger renders one, and the sidebar's two
+								 * chevrons are the SWAPPING disclosure idiom
+								 * (`open ? ChevronDown : ChevronRight`, branding § 9) - a menu trigger
+								 * is not a disclosure, and copying that behaviour here would say
+								 * "collapsed" about a popover that has no collapsed state.
 								 */}
 								<ChevronDown
 									aria-hidden="true"
 									className={cn("size-3.5 shrink-0 text-ink-dim")}
 								/>
 							</Button>
-						</Tooltip>
-					</div>
-				);
-			}
+						</DropdownMenuTrigger>
+					</Tooltip>
 
-			return (
-				<div
-					className={cn(CHIP_WRAPPER)}
-					data-lo-cwd-chip="editable"
-					data-lo-cwd-path={currentWorkingDirectory || ""}
-					data-lo-cwd-invalid={isInvalid || undefined}
-				>
 					{/*
-					 * The commit is announced rather than toasted. A toast for a setting
-					 * the user just watched change is noise for a sighted user, but the
-					 * change was reaching NOBODY on the assistive path - the chip's text
-					 * updating is not an announcement. Polite, so it waits for a gap
-					 * rather than interrupting.
+					 * Bounded by the space Radix actually found, and scrollable inside it.
+					 *
+					 * The shared content ships no `max-height` and nothing consumes
+					 * `--radix-dropdown-menu-content-available-height`, so a menu with more rows
+					 * than room renders at full height with `overflow-y: hidden`: measured in a
+					 * 900x620 viewport inside the old `/move` dialog, 620px tall at `y=-192`,
+					 * with two of the three choosing affordances above the window and no
+					 * scrollbar to say so (UX U2). The dialog is gone, so that particular
+					 * geometry cannot recur - but the composer's chip can still be asked for the
+					 * menu in a short window, and this is the one control the feature's bare
+					 * `/move` form now opens. Consuming the variable makes "the menu fits or it
+					 * scrolls" true here rather than true by luck.
 					 */}
-					{/* `<output>` rather than a span with role="status": it carries the same
-					 * implicit live-region semantics as a native element, which is the form
-					 * this codebase already uses for the composer's loading region. */}
-					<output className={cn("sr-only")} aria-live="polite">
-						{pendingText ?? announcement}
-					</output>
-					{isEditing ? (
-						<Input
-							ref={inputRef}
-							value={directory}
-							onChange={(e) => setDirectory(e.target.value)}
-							onKeyDown={handleKeyPress}
-							onBlur={handleCancelEdit}
-							placeholder={t("ui.chat.directory.enter_path_placeholder")}
-							aria-label={t("ui.chat.directory.enter_path_label")}
-							className={cn("w-64", PATH_TYPE)}
-						/>
-					) : (
-						<DropdownMenu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
-							<Tooltip
-								content={
-									// A move in flight speaks first: it is the thing the user just did,
-									// and "Click to change the working directory" would invite a second
-									// move while the first is still being applied.
-									pendingText ??
-									(isInvalid
-										? t("ui.chat.directory.tooltip.invalid", { path: shown })
-										: pathOverflows
-											? // ONE tooltip carries BOTH facts when the path is truncated (UX review
-												// round 2, U2). The chain used to answer the overflow case first, so on a
-												// long path the hover revealed the path and never the cost - and the
-												// truncated case is exactly the one where the pixels have hidden the
-												// path, i.e. the case that needs the tooltip. The cost sentence is the
-												// only pre-commit statement of what a live move does, so dropping it
-												// here hid the price precisely when the control was hardest to read.
-												writePath?.kind === "move"
-												? t("ui.chat.directory.tooltip.truncated_move_cost", {
-														path: shown,
-													})
-												: shown
-											: writePath?.kind === "move"
-												? // The LIVE chip names the cost at the point of decision (UX review
-													// U9): the two entry points into one write path are this chip and
-													// the bare `/move` command, and the command's own note explains that
-													// the runtime restarts while the tooltip the user actually hovers
-													// said nothing about it.
-													t(MOVE_COST_SENTENCE)
-												: t("ui.chat.directory.tooltip.change"))
-								}
-								side="top"
-								className={tooltipClassName}
-							>
-								<DropdownMenuTrigger asChild>
-									<Button
-										ref={triggerRef}
-										variant="ghost"
-										size="md"
-										className={cn(
-											CHIP_BOX_INTERACTIVE,
-											// Danger ink, not a danger border: the chip has no edge of
-											// its own, so colour is the only channel available, and
-											// § 6 puts state changes in colour rather than opacity.
-											isInvalid && "text-danger hover:text-danger",
-										)}
-										/*
-										 * The accessible name carries the SAME phrase the label slot paints
-										 * (agent review round 3, R3-1). While a move is in flight the slot reads
-										 * "Moving session:", so a name fixed at "Working directory:" would leave
-										 * the visible text outside the name - WCAG 2.5.3, label in name - exactly
-										 * when the control is most likely to be re-read. The phrase is taken from
-										 * the same condition that paints the slot, not from a second spelling.
-										 */
-										aria-label={`${chipPhrase}: ${shown}`}
-										aria-invalid={isInvalid || undefined}
+					<DropdownMenuContent
+						align="start"
+						className={cn(
+							"w-80",
+							"max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto",
+						)}
+					>
+						{/*
+						 * Radix disables the ROWS, not the trigger, while a move is in flight (UX
+						 * review round 2, U1).
+						 *
+						 * Choosing a row during the restart used to close the menu and change
+						 * nothing: `moveTo` refuses the second commit as `in-flight` and the chip's
+						 * live branch deliberately says nothing for that kind, so the user's gesture
+						 * produced no visible answer at all - while the TYPED form answers the same
+						 * condition with a sentence. One write path, one question, one answer: the
+						 * rows go inert and the chip's own pending sentence (label, tooltip and live
+						 * region) is what explains why. The trigger stays live because the menu is
+						 * also where the user re-reads the path, which is not an action.
+						 */}
+						<DropdownMenuLabel>
+							{t("ui.chat.directory.menu.custom")}
+						</DropdownMenuLabel>
+
+						<DropdownMenuItem
+							disabled={pending}
+							onClick={(e) => {
+								e.stopPropagation();
+								handleStartEdit();
+							}}
+						>
+							<Pencil aria-hidden="true" />
+							{t("ui.chat.directory.menu.enter_custom")}
+						</DropdownMenuItem>
+
+						<DropdownMenuItem
+							disabled={pending}
+							onClick={handleBrowseForDirectory}
+						>
+							<FolderTree aria-hidden="true" />
+							{t("ui.chat.directory.menu.browse")}
+						</DropdownMenuItem>
+
+						{/* Recent directories section - always show the section */}
+						<DropdownMenuSeparator />
+
+						<DropdownMenuLabel>
+							{t("ui.chat.directory.menu.recent")}
+						</DropdownMenuLabel>
+
+						{filteredRecentDirectories.length > 0 ? (
+							filteredRecentDirectories.map((path) => {
+								const formatted = formatDirectory(path);
+								return (
+									<DropdownMenuItem
+										key={`recent-${path}`}
+										className={cn("group")}
+										disabled={pending}
+										onClick={() => handleSelectDirectory(path)}
+										aria-current={
+											path === currentWorkingDirectory ? "true" : undefined
+										}
 									>
-										{/*
-										 * The glyph becomes the app's spinner while a move is in flight - the
-										 * same `Spinner` the model reading and the picker footers use, in the
-										 * glyph's own 16px box so the row's geometry does not move, and with
-										 * no label because the chip's live region already carries the sentence.
-										 *
-										 * Design review D2: the pending chip used to be indistinguishable from
-										 * the settled one unless a pointer happened to rest on it, and the
-										 * pointer that chose the directory is no longer there. A cue that only
-										 * exists behind a hover is not a cue on the surface the user is looking
-										 * at, which is why this is a pixel and not another tooltip.
-										 */}
-										{pending ? (
-											<Spinner size="sm" />
-										) : (
-											<FolderOpen aria-hidden="true" />
-										)}
-										<span className={cn(CHIP_LABEL)}>
-											{/*
-											 * The in-flight words, in the label slot (design review round 2, D11).
-											 *
-											 * The spinner alone is not enough, and the reason is a contract of this app
-											 * rather than a taste: `styles/index.css` caps `animation-duration` to
-											 * 0.01ms under `prefers-reduced-motion: reduce`, so the ring lands on its
-											 * end keyframe - FROZEN - and the state then carries no motion anywhere on
-											 * the surface. A sighted user with reduced motion was left with a still
-											 * glyph whose only explanation lived in a tooltip they had no reason to
-											 * hover and in a live region they cannot see.
-											 *
-											 * "Moving session:" rather than the full sentence, and the difference is
-											 * measured rather than preferred. The first capture of this fix put
-											 * `Restarting this session's runtime…` here and the frame showed the defect
-											 * the sentence was about with the DIRECTORY IT WAS MOVING TO invisible:
-											 * at a >=900px column this chip sits at its own ceiling (~303px of a 304px
-											 * `max-w-[19rem]`, measured for D6/D7), so a longer label does not make the
-											 * chip wider - it squeezes the path span, which is `min-w-0 truncate`, to
-											 * nothing. The label is also the chip's visible identity, and its own width
-											 * is what keeps the composer row from reflowing at the moment of the move.
-											 *
-											 * One phrase covers both phases on purpose: the label must not change width
-											 * when the receipt lands (that would reflow mid-flight), and "Restarting"
-											 * before the backend has accepted anything is the claim U3(r2) removed from
-											 * the tooltip. The escalation is still there, on the surface that has room
-											 * for it: the tooltip and the live region (`pendingText`).
-											 */}
-											{/* Isolated for the same reason as the read-only label above (D1). */}
-											<bdi dir="auto">{chipPhrase}:</bdi>
-										</span>
-										<span
-											ref={pathRef}
-											className={cn(
-												"min-w-0 truncate",
-												PATH_TYPE,
-												CHIP_TEXT_AT_FLOOR,
-												CHIP_PATH_COLUMN,
-											)}
+										<Clock aria-hidden="true" />
+										<Tooltip
+											content={formatted}
+											side="right"
+											disabled={formatted.length <= RECENT_PATH_TRUNCATES_AT}
 										>
-											{shown}
-										</span>
-										{/*
-										 * The at-rest affordance (design review D8).
-										 *
-										 * At rest this chip was `background transparent, border 0px`, no
-										 * chevron - the same anatomy as the read-only branch it used to be, so
-										 * the only thing saying "this opens something" was a hover fill that
-										 * the user had to discover first. A chevron says it without a hover,
-										 * and it is the third of the three cues that now separate the chip's
-										 * branches at rest: chevron and full ink here, chevron and the unset
-										 * sentence on the empty state, and neither on the read-only one.
-										 *
-										 * Not a `border-control` edge, which was the other half of D8's
-										 * choice: this chip sits in a composer row beside controls that do
-										 * carry one, and a second bounded box there competes with the
-										 * composer's own edge - the field it belongs to is already framed.
-										 *
-										 * This chevron is THIS control's own idiom, and it is recorded as such
-										 * because it has no precedent to point at (design review round 2, D15):
-										 * no other chat picker trigger renders one, and the sidebar's two
-										 * chevrons are the SWAPPING disclosure idiom
-										 * (`open ? ChevronDown : ChevronRight`, branding § 9) - a menu trigger
-										 * is not a disclosure, and copying that behaviour here would say
-										 * "collapsed" about a popover that has no collapsed state.
-										 */}
-										<ChevronDown
-											aria-hidden="true"
-											className={cn("size-3.5 shrink-0 text-ink-dim")}
-										/>
-									</Button>
-								</DropdownMenuTrigger>
-							</Tooltip>
-
-							{/*
-							 * Bounded by the space Radix actually found, and scrollable inside it.
-							 *
-							 * The shared content ships no `max-height` and nothing consumes
-							 * `--radix-dropdown-menu-content-available-height`, so a menu with more rows
-							 * than room renders at full height with `overflow-y: hidden`: measured in a
-							 * 900x620 viewport inside the old `/move` dialog, 620px tall at `y=-192`,
-							 * with two of the three choosing affordances above the window and no
-							 * scrollbar to say so (UX U2). The dialog is gone, so that particular
-							 * geometry cannot recur - but the composer's chip can still be asked for the
-							 * menu in a short window, and this is the one control the feature's bare
-							 * `/move` form now opens. Consuming the variable makes "the menu fits or it
-							 * scrolls" true here rather than true by luck.
-							 */}
-							<DropdownMenuContent
-								align="start"
-								className={cn(
-									"w-80",
-									"max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto",
-								)}
-							>
-								{/*
-								 * Radix disables the ROWS, not the trigger, while a move is in flight (UX
-								 * review round 2, U1).
-								 *
-								 * Choosing a row during the restart used to close the menu and change
-								 * nothing: `moveTo` refuses the second commit as `in-flight` and the chip's
-								 * live branch deliberately says nothing for that kind, so the user's gesture
-								 * produced no visible answer at all - while the TYPED form answers the same
-								 * condition with a sentence. One write path, one question, one answer: the
-								 * rows go inert and the chip's own pending sentence (label, tooltip and live
-								 * region) is what explains why. The trigger stays live because the menu is
-								 * also where the user re-reads the path, which is not an action.
-								 */}
-								<DropdownMenuLabel>
-									{t("ui.chat.directory.menu.custom")}
-								</DropdownMenuLabel>
-
-								<DropdownMenuItem
-									disabled={pending}
-									onClick={(e) => {
-										e.stopPropagation();
-										handleStartEdit();
-									}}
-								>
-									<Pencil aria-hidden="true" />
-									{t("ui.chat.directory.menu.enter_custom")}
-								</DropdownMenuItem>
-
-								<DropdownMenuItem
-									disabled={pending}
-									onClick={handleBrowseForDirectory}
-								>
-									<FolderTree aria-hidden="true" />
-									{t("ui.chat.directory.menu.browse")}
-								</DropdownMenuItem>
-
-								{/* Recent directories section - always show the section */}
-								<DropdownMenuSeparator />
-
-								<DropdownMenuLabel>
-									{t("ui.chat.directory.menu.recent")}
-								</DropdownMenuLabel>
-
-								{filteredRecentDirectories.length > 0 ? (
-									filteredRecentDirectories.map((path) => {
-										const formatted = formatDirectory(path);
-										return (
-											<DropdownMenuItem
-												key={`recent-${path}`}
-												className={cn("group")}
-												disabled={pending}
-												onClick={() => handleSelectDirectory(path)}
-												aria-current={
-													path === currentWorkingDirectory ? "true" : undefined
-												}
-											>
-												<Clock aria-hidden="true" />
-												<Tooltip
-													content={formatted}
-													side="right"
-													disabled={
-														formatted.length <= RECENT_PATH_TRUNCATES_AT
-													}
-												>
-													<span
-														className={cn(
-															"min-w-0 truncate",
-															PATH_TYPE,
-															"text-ink-muted",
-														)}
-													>
-														{formatted}
-													</span>
-												</Tooltip>
-												{/*
-												 * The prune affordance. A recents list is a suggestion
-												 * surface, so an entry that is no longer wanted costs
-												 * attention on every later open; with no way to remove
-												 * one, a single stale path was permanent. Revealed on
-												 * hover and on keyboard focus - `group-focus-within`, not
-												 * `group-hover` alone, or the control would exist only
-												 * for pointer users.
-												 */}
-												<button
-													type="button"
-													aria-label={t("ui.chat.directory.remove_recent", {
-														path: formatted,
-													})}
-													className={cn(
-														"ms-auto shrink-0 rounded-xs p-0.5 text-ink-dim opacity-0 transition-colors duration-fast",
-														"group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-														"hover:text-ink",
-													)}
-													onClick={(e) => {
-														// The row itself commits a directory; removing one
-														// must not also select it.
-														e.stopPropagation();
-														removeRecentDirectory(path);
-													}}
-												>
-													<X aria-hidden="true" className={cn("size-3.5")} />
-												</button>
-											</DropdownMenuItem>
-										);
-									})
-								) : (
-									<DropdownMenuItem disabled>
-										{t("ui.chat.directory.menu.no_recent")}
-									</DropdownMenuItem>
-								)}
-
-								{/* Default directories section */}
-								<DropdownMenuSeparator />
-
-								<DropdownMenuLabel>
-									{t("ui.chat.directory.menu.default")}
-								</DropdownMenuLabel>
-
-								{DEFAULT_DIRECTORIES.map((dir) => {
-									const DirIcon = dir.icon;
-									return (
-										<DropdownMenuItem
-											key={dir.path}
-											disabled={pending}
-											onClick={() => handleSelectDirectory(dir.path)}
-										>
-											<DirIcon aria-hidden="true" />
-											{t(dir.nameKey)}
 											<span
 												className={cn(
-													"ms-auto min-w-0 truncate",
+													"min-w-0 truncate",
 													PATH_TYPE,
-													"text-ink-dim",
+													"text-ink-muted",
 												)}
 											>
-												{formatDirectory(dir.path)}
+												{formatted}
 											</span>
-										</DropdownMenuItem>
-									);
-								})}
-							</DropdownMenuContent>
-						</DropdownMenu>
-					)}
-				</div>
-			);
-		},
-	),
-);
+										</Tooltip>
+										{/*
+										 * The prune affordance. A recents list is a suggestion
+										 * surface, so an entry that is no longer wanted costs
+										 * attention on every later open; with no way to remove
+										 * one, a single stale path was permanent. Revealed on
+										 * hover and on keyboard focus - `group-focus-within`, not
+										 * `group-hover` alone, or the control would exist only
+										 * for pointer users.
+										 */}
+										<button
+											type="button"
+											aria-label={t("ui.chat.directory.remove_recent", {
+												path: formatted,
+											})}
+											className={cn(
+												"ms-auto shrink-0 rounded-xs p-0.5 text-ink-dim opacity-0 transition-colors duration-fast",
+												"group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
+												"hover:text-ink",
+											)}
+											onClick={(e) => {
+												// The row itself commits a directory; removing one
+												// must not also select it.
+												e.stopPropagation();
+												removeRecentDirectory(path);
+											}}
+										>
+											<X aria-hidden="true" className={cn("size-3.5")} />
+										</button>
+									</DropdownMenuItem>
+								);
+							})
+						) : (
+							<DropdownMenuItem disabled>
+								{t("ui.chat.directory.menu.no_recent")}
+							</DropdownMenuItem>
+						)}
+
+						{/* Default directories section */}
+						<DropdownMenuSeparator />
+
+						<DropdownMenuLabel>
+							{t("ui.chat.directory.menu.default")}
+						</DropdownMenuLabel>
+
+						{DEFAULT_DIRECTORIES.map((dir) => {
+							const DirIcon = dir.icon;
+							return (
+								<DropdownMenuItem
+									key={dir.path}
+									disabled={pending}
+									onClick={() => handleSelectDirectory(dir.path)}
+								>
+									<DirIcon aria-hidden="true" />
+									{t(dir.nameKey)}
+									<span
+										className={cn(
+											"ms-auto min-w-0 truncate",
+											PATH_TYPE,
+											"text-ink-dim",
+										)}
+									>
+										{formatDirectory(dir.path)}
+									</span>
+								</DropdownMenuItem>
+							);
+						})}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			)}
+		</div>
+	);
+});
+
+export const DirectoryIndicator = memo(DirectoryIndicatorBase);
+DirectoryIndicator.displayName = "DirectoryIndicator";

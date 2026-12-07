@@ -107,7 +107,9 @@ const inventory = [
 	{ page: "MeshPage", paths: ["/mesh"], gate: "meshState" },
 ];
 
-const declarationsAt = app.indexOf("const routes = createRoutesFromElements(");
+const declarationsAt = app.indexOf(
+	'const notificationsEnabled = notificationsState === "enabled";',
+);
 const useRoutesAt = app.indexOf(
 	"const routeContent = useRoutes(routes, backgroundLocation);",
 	declarationsAt,
@@ -115,6 +117,7 @@ const useRoutesAt = app.indexOf(
 assert.ok(declarationsAt >= 0 && useRoutesAt > declarationsAt);
 const { resolve } = compile(`
 	export function resolve(bindings, pathname) {
+		const useMemo = (fn) => fn();
 		const { Navigate, Route, createRoutesFromElements, matchRoutes,
 			${inventory.map(({ page }) => page).join(", ")},
 			${inventory.flatMap(({ gate }) => gate ?? []).join(", ")}

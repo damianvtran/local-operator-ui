@@ -1820,14 +1820,17 @@ test("the wake chip, the pane and the page are ONE derivation", () => {
 
 	const page = code(CHAT_PAGE);
 	/* The derivation reads the frame through the hold (`runFrontend`, the
-	   always-visible rail's change 9) - still the one read of the field. */
-	assert.match(page, /wakes: runFrontend\.wakes,/);
+	   always-visible rail's change 9), hoisted to `runWakes` for memo deps - still the one read. */
+	assert.match(
+		page,
+		/const runWakes = runFrontend\?\.wakes;[\s\S]*?wakes: runWakes,/,
+	);
 	/*
 	 * The page is the ONLY reader of the wire's field: a second `.wakes` read
 	 * anywhere in the renderer is the second source of truth this pins against.
 	 */
 	assert.equal(
-		(page.match(/(?:canonical\.frontend|runFrontend)\.wakes/g) ?? []).length,
+		(page.match(/(?:canonical\.frontend|runFrontend)\??\.wakes/g) ?? []).length,
 		1,
 		"one read of the wire, threaded into the one derivation",
 	);
@@ -6136,10 +6139,14 @@ test("the monitor chip, the pane and the page are ONE derivation", () => {
 
 	const page = code(CHAT_PAGE);
 	/* The derivation reads the frame through the hold (`runFrontend`, the
-	   always-visible rail's change 9) - still the one read of the field. */
-	assert.match(page, /monitors: runFrontend\.monitors,/);
+	   always-visible rail's change 9), hoisted to `runMonitors` for memo deps - still the one read. */
+	assert.match(
+		page,
+		/const runMonitors = runFrontend\?\.monitors;[\s\S]*?monitors: runMonitors,/,
+	);
 	assert.equal(
-		(page.match(/(?:canonical\.frontend|runFrontend)\.monitors/g) ?? []).length,
+		(page.match(/(?:canonical\.frontend|runFrontend)\??\.monitors/g) ?? [])
+			.length,
 		1,
 		"one read of the wire, threaded into the one derivation",
 	);

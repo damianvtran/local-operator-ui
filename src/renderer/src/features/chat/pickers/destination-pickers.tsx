@@ -1880,7 +1880,10 @@ export const ModelPicker: FC<PickerContext> = ({
 							// intended selection is independently confirmed. History's note
 							// remains; a newer command/save result must never be erased.
 							const current = modelFeedbackContext.current;
-							const currentReceipt = current.readReceipt();
+							const currentReceipt =
+								typeof current.readReceipt === "function"
+									? current.readReceipt()
+									: (current as { receipt?: typeof feedbackReceipt }).receipt;
 							if (
 								modelFeedbackIntent.current === feedbackIntent &&
 								current.sessionId === sessionId &&

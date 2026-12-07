@@ -103,15 +103,33 @@ async function fixture(run) {
 			value,
 		});
 	}
-	window.matchMedia = (query) => ({
-		media: query,
-		matches: query.includes("prefers-reduced-motion")
-			? mediaState.reduce
-			: false,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => false,
-	});
+	const mediaLists = new Set();
+	window.matchMedia = (query) => {
+		const listeners = new Set();
+		const mql = {
+			media: query,
+			matches: query.includes("prefers-reduced-motion")
+				? mediaState.reduce
+				: false,
+			addEventListener: (type, fn) => {
+				if (type === "change") listeners.add(fn);
+			},
+			removeEventListener: (type, fn) => {
+				if (type === "change") listeners.delete(fn);
+			},
+			dispatchEvent: () => false,
+			notify: () => {
+				const next = query.includes("prefers-reduced-motion")
+					? mediaState.reduce
+					: false;
+				if (next === mql.matches) return;
+				mql.matches = next;
+				for (const fn of [...listeners]) fn({ matches: next, media: query });
+			},
+		};
+		mediaLists.add(mql);
+		return mql;
+	};
 	window.setInterval = (fn, delay) => {
 		const id = nextTimer++;
 		intervals.set(id, { fn, delay });
@@ -130,9 +148,10 @@ async function fixture(run) {
 		tick: () => {
 			for (const entry of [...intervals.values()]) entry.fn();
 		},
-		/** Set `prefers-reduced-motion` for the NEXT mount (the hook reads it at mount). */
+		/** Set `prefers-reduced-motion` and emit `"change"` to live subscribers. */
 		media: (reduce) => {
 			mediaState.reduce = reduce;
+			for (const mql of mediaLists) mql.notify();
 		},
 		row: () => window.document.querySelector("[data-lo-composer-tip]"),
 		tip: () =>
@@ -240,7 +259,9 @@ test("prefers-reduced-motion holds one entry, and does not disable the row", asy
 		);
 		assert.equal(api.tip(), held);
 		/* The positive control: the same row with the preference off does turn. */
-		api.media(false);
+		await act(async () => {
+			api.media(false);
+		});
 		await api.render();
 		assert.equal(api.timers().length, 1);
 		await act(() => api.tick());
