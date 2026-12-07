@@ -99,6 +99,7 @@ type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
 type Position = {
 	id: string;
 	index: number;
+	clipped?: boolean;
 	replaceablePrompt?: string;
 	/** Clean queued requests without prompt args (`ask(relay=...)`, condensed `ask`
 	 * without tool_calls args, or `ask_relay` settlement notes) can be replaced by
@@ -224,6 +225,7 @@ export function projectInlineAsks(
 				const request: Request = {
 					id: row.id,
 					index,
+					clipped: !!row.clipped,
 					askId: row.queuedAskId,
 					// An interrupted request can still anchor a card, but its trace also
 					// conveys the interruption. Only a clean request can be replaced;
@@ -247,6 +249,7 @@ export function projectInlineAsks(
 				const relayRequest: Request = {
 					id: row.id,
 					index,
+					clipped: !!row.clipped,
 					askId: row.relayedAskId,
 					// Relayed `ask(relay=...)` args carry only the target reference,
 					// never question text; the relayed card carries the questions.
@@ -272,6 +275,7 @@ export function projectInlineAsks(
 				const notePos: Position = {
 					id: row.id,
 					index,
+					clipped: !!row.clipped,
 					replaceableWithoutPrompt: true,
 				};
 				relayNotes.set(relayAskId, relayNotes.has(relayAskId) ? null : notePos);
@@ -322,17 +326,21 @@ export function projectInlineAsks(
 					? inlineAskQuestions(card.record)
 					: inlineAskQuestions(card.ask.receipt, card.ask.questions);
 			const prompt = position.replaceablePrompt;
-			const replaces = prompt
-				? questions.some(
-						({ question }) => summaryFromArgs("ask", { question }) === prompt,
-					)
-				: Boolean(
-						position.replaceableWithoutPrompt &&
-							questions.some(
-								({ question }) =>
-									summaryFromArgs("ask", { question }).length > 0,
-							),
-					);
+			// An Ask card can replace duplicate prompt ink, not the only door to
+			// the full journal row. The card still anchors at the clipped trace.
+			const replaces =
+				!position.clipped &&
+				(prompt
+					? questions.some(
+							({ question }) => summaryFromArgs("ask", { question }) === prompt,
+						)
+					: Boolean(
+							position.replaceableWithoutPrompt &&
+								questions.some(
+									({ question }) =>
+										summaryFromArgs("ask", { question }).length > 0,
+								),
+						));
 			cards.push(replaces ? { ...card, replacesRequestId: position.id } : card);
 			after.set(position.id, cards);
 		}
@@ -348,7 +356,7 @@ export function projectInlineAsks(
 			let suppressedNoteId: string | undefined;
 			if (relayRequest) {
 				position = relayRequest;
-				if (relayNote && relayNote.id !== relayRequest.id)
+				if (relayNote && !relayNote.clipped && relayNote.id !== relayRequest.id)
 					suppressedNoteId = relayNote.id;
 			} else if (ask.receipt && relayNote) {
 				position = relayNote;
