@@ -310,6 +310,9 @@ export class ViewerRecordPublisher {
 				await rename(temporary, target);
 				if (this.stopped) {
 					unpublishViewerRecord(this.record.pid, this.dir);
+				} else if (this.writeSeq !== seq) {
+					// Restore any synchronous `publish()` overwritten while `rename` was in flight.
+					this.publish();
 				}
 			} catch {
 				await unlink(temporary).catch(() => {});

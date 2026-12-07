@@ -161,25 +161,6 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 	onDismiss,
 }) => {
 	useI18nLocale();
-	// Publish a direct attribute on `[data-lo-transcript-content]` before paint
-	// so `styles/index.css` hides fallback/row toolbars without ancestor `:has()`
-	// subtree invalidation on every streaming token mutation.
-	useLayoutEffect(() => {
-		const content = turnRef.current?.closest("[data-lo-transcript-content]");
-		if (!content) return;
-		const next = (linkLiveCounts.get(content) ?? 0) + 1;
-		linkLiveCounts.set(content, next);
-		if (next === 1) content.setAttribute("data-lo-link-toolbar-live", "");
-		return () => {
-			const remaining = (linkLiveCounts.get(content) ?? 1) - 1;
-			if (remaining <= 0) {
-				linkLiveCounts.delete(content);
-				content.removeAttribute("data-lo-link-toolbar-live");
-			} else {
-				linkLiveCounts.set(content, remaining);
-			}
-		};
-	}, [turnRef]);
 	const target = subject.getAttribute(LINK_TARGET_PATH_ATTR) ?? "";
 	const kind = (subject.getAttribute("data-lo-kind") ?? "file") as LinkKind;
 	/*
@@ -338,6 +319,27 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 		quotable: quoteAvailable,
 		canOpenInCanvas,
 	});
+	const rendersToolbar = Boolean(model && target);
+	// Publish a direct attribute on `[data-lo-transcript-content]` before paint
+	// only when a toolbar will actually render, so `styles/index.css` hides
+	// fallback/row toolbars without ancestor `:has()` subtree invalidation.
+	useLayoutEffect(() => {
+		if (!rendersToolbar) return;
+		const content = turnRef.current?.closest("[data-lo-transcript-content]");
+		if (!content) return;
+		const next = (linkLiveCounts.get(content) ?? 0) + 1;
+		linkLiveCounts.set(content, next);
+		if (next === 1) content.setAttribute("data-lo-link-toolbar-live", "");
+		return () => {
+			const remaining = (linkLiveCounts.get(content) ?? 1) - 1;
+			if (remaining <= 0) {
+				linkLiveCounts.delete(content);
+				content.removeAttribute("data-lo-link-toolbar-live");
+			} else {
+				linkLiveCounts.set(content, remaining);
+			}
+		};
+	}, [turnRef, rendersToolbar]);
 	/*
 	 * Nothing to offer means nothing on screen. `linkToolbarModel` answers `null`
 	 * for a target this app does not open, and the row's own subject rule means

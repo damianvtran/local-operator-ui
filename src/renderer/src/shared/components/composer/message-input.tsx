@@ -7136,15 +7136,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const hasMeasuredNonEmpty = useRef(false);
 		const prevAutosizeRef = useRef<{
 			conversationId: string | undefined;
-			len: number;
-			newlines: number;
+			text: string;
+			clientWidth: number;
 			recording: boolean;
 			transcribing: boolean;
 			preparing: boolean;
 		}>({
 			conversationId,
-			len: 0,
-			newlines: 0,
+			text: "",
+			clientWidth: 0,
 			recording: false,
 			transcribing: false,
 			preparing: false,
@@ -7160,33 +7160,40 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			const emptyIdle =
 				newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
 			const prev = prevAutosizeRef.current;
-			let newlines = 0;
-			for (let i = 0; i < newMessage.length; i += 1) {
-				if (newMessage.charCodeAt(i) === 10) newlines += 1;
+			if (emptyIdle && !hasMeasuredNonEmpty.current) {
+				prevAutosizeRef.current = {
+					conversationId,
+					text: newMessage,
+					clientWidth: 0,
+					recording: isRecording,
+					transcribing: isTranscribing,
+					preparing: isPreparing,
+				};
+				return;
 			}
 			const next = {
 				conversationId,
-				len: newMessage.length,
-				newlines,
+				text: newMessage,
+				clientWidth: el.clientWidth,
 				recording: isRecording,
 				transcribing: isTranscribing,
 				preparing: isPreparing,
 			};
 			prevAutosizeRef.current = next;
-			if (emptyIdle && !hasMeasuredNonEmpty.current) return;
 			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
-			// When text grows (or keeps length) inside the same conversation without
-			// losing line breaks or toggling voice state and does not overflow its
-			// current height, skip the synchronous `height = "auto"` collapse reflow.
-			// Deletes, clears, conversation switches, and pastes that shrink lines
-			// still fall through to `height = "auto"`.
+			// Only skip the synchronous `height = "auto"` collapse reflow for pure
+			// appends at the same textarea width (and same conversation/voice state)
+			// that fit within the current box. Width changes, replacements (e.g.
+			// wide -> narrow glyphs of identical length), deletes, and clears always
+			// reset and shrink to exact content height.
 			if (
 				prev.conversationId === next.conversationId &&
 				prev.recording === next.recording &&
 				prev.transcribing === next.transcribing &&
 				prev.preparing === next.preparing &&
-				next.len >= prev.len &&
-				next.newlines >= prev.newlines &&
+				next.clientWidth === prev.clientWidth &&
+				next.text.length >= prev.text.length &&
+				next.text.startsWith(prev.text) &&
 				el.clientHeight > 0 &&
 				el.scrollHeight <= el.clientHeight
 			) {

@@ -5081,196 +5081,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	);
 });
 
-/**
- * Memoized single-entry slot wrapper for `group` entries so unchanged rows skip
- * both `TranscriptEntrySlot` and `children` ReactElement recreation on every
- * streaming token flush.
- */
-const SingleGroupSlot = memo(function SingleGroupSlot({
-	entryKey,
-	signature,
-	sessionKey,
-	anchorHeader,
-	recordIds,
-	representation,
-	gap,
-	media,
-	live,
-	active,
-	fromHeight,
-	fromFirstHeight,
-	layout,
-	extents,
-	onSlotElement,
-	entry,
-	enter,
-	animateStream,
-	isSmallView,
-	mediaScope,
-	attachmentsCapable,
-	refusedAttachments,
-	conversationId,
-	sessionCwd,
-	approvalEpoch,
-	labelPending,
-	labelHoldLate,
-	labelMarked,
-	foot,
-	undelivered,
-	answerRail,
-	showResponseStamp,
-	stopping,
-	settledSound,
-	supplementCondensed,
-	marksHead,
-	agentMark,
-	agentName,
-	onInterruptTurn,
-	remote,
-	placementKnown,
-	bridgeRemote,
-}: {
-	entryKey: string;
-	signature: string;
-	sessionKey: string;
-	anchorHeader: boolean;
-	recordIds: readonly string[];
-	representation: string;
-	gap: number;
-	media: boolean;
-	live: boolean;
-	active: boolean;
-	fromHeight: number | null;
-	fromFirstHeight: number | null;
-	layout: ScrollLayoutCoordinator;
-	extents: Map<string, SlotExtent>;
-	onSlotElement: (key: string, element: HTMLElement | null) => void;
-	entry: GroupEntry;
-	enter: boolean;
-	animateStream: boolean;
-	isSmallView: boolean;
-	mediaScope: AttachmentScope | null;
-	attachmentsCapable: boolean;
-	refusedAttachments: AttachmentRefusals;
-	conversationId?: string;
-	sessionCwd?: string | null;
-	approvalEpoch: string | null;
-	labelPending: boolean;
-	labelHoldLate: boolean;
-	labelMarked: boolean;
-	foot: TurnFoot | null;
-	undelivered: UndeliveredTurn | null;
-	answerRail: boolean;
-	showResponseStamp: boolean;
-	stopping: boolean;
-	settledSound: boolean;
-	supplementCondensed: boolean;
-	marksHead: boolean;
-	agentMark: AvatarMark | null;
-	agentName: string | null;
-	onInterruptTurn?: () => void;
-	remote: boolean;
-	placementKnown: boolean;
-	bridgeRemote: boolean;
-}) {
-	const group = entry.afterBar ? atItemTierGroup(entry.group) : entry.group;
-	return (
-		<TranscriptEntrySlot
-			entryKey={entryKey}
-			signature={signature}
-			sessionKey={sessionKey}
-			expanded={false}
-			anchorHeader={anchorHeader}
-			recordIds={recordIds}
-			representation={representation}
-			gap={gap}
-			media={media}
-			live={live}
-			active={active}
-			arrival={false}
-			fromHeight={fromHeight}
-			fromFirstHeight={fromFirstHeight}
-			layout={layout}
-			extents={extents}
-			onSlotElement={onSlotElement}
-		>
-			{group.row.record.kind === "collapsed_segment" ? null : (
-				<TranscriptRow
-					sessionCwd={sessionCwd}
-					approvalEpoch={approvalEpoch}
-					key={mountKeyOf(group.row.record)}
-					row={group.row}
-					enter={enter}
-					animateStream={animateStream}
-					isSmallView={isSmallView}
-					scope={mediaScope}
-					capable={attachmentsCapable}
-					refusedAttachments={refusedAttachments}
-					conversationId={conversationId}
-					labelPending={labelPending}
-					labelHoldLate={labelHoldLate}
-					labelMarked={labelMarked}
-					foot={foot}
-					closingLineSuppressed={entry.suppressClosingLine}
-					undelivered={undelivered}
-					answerRail={answerRail}
-					showResponseStamp={showResponseStamp}
-					stopping={stopping}
-					settledSound={settledSound}
-					supplementCondensed={supplementCondensed}
-					opensTurn={marksHead}
-					agentMark={agentMark}
-					agentName={agentName}
-					onInterruptTurn={onInterruptTurn}
-					insideGroup={false}
-					remote={remote}
-					placementKnown={placementKnown}
-					bridgeRemote={bridgeRemote}
-				/>
-			)}
-		</TranscriptEntrySlot>
-	);
-});
-
-const SingleBarSlot = memo(function SingleBarSlot({
-	entryKey,
-	signature,
-	sessionKey,
-	expanded,
-	anchorHeader,
-	recordIds,
-	representation,
-	gap,
-	media,
-	live,
-	active,
-	arrival,
-	fromHeight,
-	fromFirstHeight,
-	layout,
-	extents,
-	onSlotElement,
-	entry,
-	isSmallView,
-	isActivityBar,
-	activityWorking,
-	marksHead,
-	agentMark,
-	agentName,
-	mediaScope,
-	onOpenChange,
-	hasSpans,
-	spanLoading,
-	spanRetrying,
-	spanLoadingMore,
-	spanError,
-	continuationAfterId,
-	remainingRows,
-	onRetry,
-	onLoadMore,
-	openRenderToken,
-	renderGroupRef,
-}: {
+type UnifiedTranscriptSlotBaseProps = {
 	entryKey: string;
 	signature: string;
 	sessionKey: string;
@@ -5288,151 +5099,210 @@ const SingleBarSlot = memo(function SingleBarSlot({
 	layout: ScrollLayoutCoordinator;
 	extents: Map<string, SlotExtent>;
 	onSlotElement: (key: string, element: HTMLElement | null) => void;
-	entry: BarEntry;
-	isSmallView: boolean;
-	isActivityBar: boolean;
-	activityWorking: WorkingLineProps | null;
-	marksHead: boolean;
-	agentMark: AvatarMark | null;
-	agentName: string | null;
-	mediaScope: AttachmentScope | null;
-	onOpenChange: (next: boolean) => void;
-	hasSpans: boolean;
-	spanLoading: boolean;
-	spanRetrying: boolean;
-	spanLoadingMore: boolean;
-	spanError: boolean;
-	continuationAfterId?: string;
-	remainingRows?: number | null;
-	onRetry?: () => void;
-	onLoadMore?: () => void;
-	openRenderToken: number | null;
-	renderGroupRef: { readonly current: RenderGroupFn };
-}) {
-	return (
-		<TranscriptEntrySlot
-			entryKey={entryKey}
-			signature={signature}
-			sessionKey={sessionKey}
-			expanded={expanded}
-			anchorHeader={anchorHeader}
-			recordIds={recordIds}
-			representation={representation}
-			gap={gap}
-			media={media}
-			live={live}
-			active={active}
-			arrival={arrival}
-			fromHeight={fromHeight}
-			fromFirstHeight={fromFirstHeight}
-			layout={layout}
-			extents={extents}
-			onSlotElement={onSlotElement}
-		>
-			<CollapsedBarEntry
-				entry={entry}
-				isSmallView={isSmallView}
-				isActivityBar={isActivityBar}
-				activityWorking={activityWorking}
-				isOpen={expanded}
-				marksHead={marksHead}
-				agentMark={agentMark}
-				agentName={agentName}
-				mediaScope={mediaScope}
-				onOpenChange={onOpenChange}
-				hasSpans={hasSpans}
-				spanLoading={spanLoading}
-				spanRetrying={spanRetrying}
-				spanLoadingMore={spanLoadingMore}
-				spanError={spanError}
-				continuationAfterId={continuationAfterId}
-				remainingRows={remainingRows}
-				onRetry={onRetry}
-				onLoadMore={onLoadMore}
-				openRenderToken={openRenderToken}
-				renderGroupRef={renderGroupRef}
-			/>
-		</TranscriptEntrySlot>
-	);
-});
+};
 
-const SingleAskSlot = memo(function SingleAskSlot({
-	entryKey,
-	signature,
-	sessionKey,
-	recordIds,
-	representation,
-	gap,
-	live,
-	fromHeight,
-	fromFirstHeight,
-	layout,
-	extents,
-	onSlotElement,
-	entry,
-	isSmallView,
-	marksHead,
-	agentMark,
-	agentName,
-	onAnswer,
-}: {
-	entryKey: string;
-	signature: string;
-	sessionKey: string;
-	recordIds: readonly string[];
-	representation: string;
-	gap: number;
-	live: boolean;
-	fromHeight: number | null;
-	fromFirstHeight: number | null;
-	layout: ScrollLayoutCoordinator;
-	extents: Map<string, SlotExtent>;
-	onSlotElement: (key: string, element: HTMLElement | null) => void;
-	entry: AskEntry;
-	isSmallView: boolean;
-	marksHead: boolean;
-	agentMark: AvatarMark | null;
-	agentName: string | null;
-	onAnswer?: NonNullable<CanonicalTranscriptProps["inlineAskFeed"]>["onAnswer"];
-}) {
-	const { card } = entry;
-	return (
-		<TranscriptEntrySlot
-			entryKey={entryKey}
-			signature={signature}
-			sessionKey={sessionKey}
-			expanded={false}
-			anchorHeader={false}
-			recordIds={recordIds}
-			representation={representation}
-			gap={gap}
-			media={false}
-			live={live}
-			active={false}
-			arrival={false}
-			fromHeight={fromHeight}
-			fromFirstHeight={fromFirstHeight}
-			layout={layout}
-			extents={extents}
-			onSlotElement={onSlotElement}
-		>
+type UnifiedTranscriptSlotProps =
+	| (UnifiedTranscriptSlotBaseProps & {
+			slotKind: "group";
+			entry: GroupEntry;
+			enter: boolean;
+			animateStream: boolean;
+			isSmallView: boolean;
+			mediaScope: AttachmentScope | null;
+			attachmentsCapable: boolean;
+			refusedAttachments: AttachmentRefusals;
+			conversationId?: string;
+			sessionCwd?: string | null;
+			approvalEpoch: string | null;
+			labelPending: boolean;
+			labelHoldLate: boolean;
+			labelMarked: boolean;
+			foot: TurnFoot | null;
+			undelivered: UndeliveredTurn | null;
+			answerRail: boolean;
+			showResponseStamp: boolean;
+			stopping: boolean;
+			settledSound: boolean;
+			supplementCondensed: boolean;
+			marksHead: boolean;
+			agentMark: AvatarMark | null;
+			agentName: string | null;
+			onInterruptTurn?: () => void;
+			remote: boolean;
+			placementKnown: boolean;
+			bridgeRemote: boolean;
+	  })
+	| (UnifiedTranscriptSlotBaseProps & {
+			slotKind: "bar";
+			entry: BarEntry;
+			isSmallView: boolean;
+			isActivityBar: boolean;
+			activityWorking: WorkingLineProps | null;
+			marksHead: boolean;
+			agentMark: AvatarMark | null;
+			agentName: string | null;
+			mediaScope: AttachmentScope | null;
+			onOpenChange: (next: boolean) => void;
+			hasSpans: boolean;
+			spanLoading: boolean;
+			spanRetrying: boolean;
+			spanLoadingMore: boolean;
+			spanError: boolean;
+			continuationAfterId?: string;
+			remainingRows?: number | null;
+			onRetry?: () => void;
+			onLoadMore?: () => void;
+			openRenderToken: number | null;
+			renderGroupRef: { readonly current: RenderGroupFn };
+	  })
+	| (UnifiedTranscriptSlotBaseProps & {
+			slotKind: "ask";
+			entry: AskEntry;
+			isSmallView: boolean;
+			marksHead: boolean;
+			agentMark: AvatarMark | null;
+			agentName: string | null;
+			onAnswer?: NonNullable<
+				CanonicalTranscriptProps["inlineAskFeed"]
+			>["onAnswer"];
+	  })
+	| (UnifiedTranscriptSlotBaseProps & {
+			slotKind: "multi";
+			children: ReactNode;
+	  });
+
+/**
+ * Single stable memoized component type mounted at every `key={slot.key}` whose
+ * root is ALWAYS `<TranscriptEntrySlot>`. Keeping one component type across
+ * `group`, `bar`, `ask`, and `multi` ensures live representation swaps
+ * (`group -> bar`, `multi -> bar`, `bar -> inline`) and `1 -> 2` candidate
+ * growth never unmount/remount `TranscriptEntrySlot` (preserving `previous`
+ * representation ref, height-swap interpolation, `layout.commit()`, and
+ * `[data-lo-entry-key]` DOM node identity), while flat primitive/stable props
+ * let `React.memo` bail out before recreating `children` on unchanged rows
+ * during streaming prose deltas.
+ */
+const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
+	props: UnifiedTranscriptSlotProps,
+) {
+	let body: ReactNode;
+	if (props.slotKind === "group") {
+		const group = props.entry.afterBar
+			? atItemTierGroup(props.entry.group)
+			: props.entry.group;
+		// Wrap the single row in a 1-element array matching `"multi"`'s `flatMap`
+		// child shape so `1 -> 2` candidate growth also reconciles the first
+		// `<TranscriptRow>` fiber and focus in place. Only allocates on actual
+		// renders (never when `React.memo` bails out on unchanged rows).
+		body =
+			group.row.record.kind === "collapsed_segment"
+				? [null]
+				: [
+						<TranscriptRow
+							sessionCwd={props.sessionCwd}
+							approvalEpoch={props.approvalEpoch}
+							key={mountKeyOf(group.row.record)}
+							row={group.row}
+							enter={props.enter}
+							animateStream={props.animateStream}
+							isSmallView={props.isSmallView}
+							scope={props.mediaScope}
+							capable={props.attachmentsCapable}
+							refusedAttachments={props.refusedAttachments}
+							conversationId={props.conversationId}
+							labelPending={props.labelPending}
+							labelHoldLate={props.labelHoldLate}
+							labelMarked={props.labelMarked}
+							foot={props.foot}
+							closingLineSuppressed={props.entry.suppressClosingLine}
+							undelivered={props.undelivered}
+							answerRail={props.answerRail}
+							showResponseStamp={props.showResponseStamp}
+							stopping={props.stopping}
+							settledSound={props.settledSound}
+							supplementCondensed={props.supplementCondensed}
+							opensTurn={props.marksHead}
+							agentMark={props.agentMark}
+							agentName={props.agentName}
+							onInterruptTurn={props.onInterruptTurn}
+							insideGroup={false}
+							remote={props.remote}
+							placementKnown={props.placementKnown}
+							bridgeRemote={props.bridgeRemote}
+						/>,
+					];
+	} else if (props.slotKind === "bar") {
+		body = (
+			<CollapsedBarEntry
+				entry={props.entry}
+				isSmallView={props.isSmallView}
+				isActivityBar={props.isActivityBar}
+				activityWorking={props.activityWorking}
+				isOpen={props.expanded}
+				marksHead={props.marksHead}
+				agentMark={props.agentMark}
+				agentName={props.agentName}
+				mediaScope={props.mediaScope}
+				onOpenChange={props.onOpenChange}
+				hasSpans={props.hasSpans}
+				spanLoading={props.spanLoading}
+				spanRetrying={props.spanRetrying}
+				spanLoadingMore={props.spanLoadingMore}
+				spanError={props.spanError}
+				continuationAfterId={props.continuationAfterId}
+				remainingRows={props.remainingRows}
+				onRetry={props.onRetry}
+				onLoadMore={props.onLoadMore}
+				openRenderToken={props.openRenderToken}
+				renderGroupRef={props.renderGroupRef}
+			/>
+		);
+	} else if (props.slotKind === "ask") {
+		const { card } = props.entry;
+		body = (
 			<div
 				key={card.key}
-				className={GAP.item[isSmallView ? 1 : 0]}
-				data-inline-ask-tail={entry.fallback ? "" : undefined}
+				className={GAP.item[props.isSmallView ? 1 : 0]}
+				data-inline-ask-tail={props.entry.fallback ? "" : undefined}
 			>
-				{marksHead && agentMark ? (
-					<MessageAvatar mark={agentMark} name={agentName} />
+				{props.marksHead && props.agentMark ? (
+					<MessageAvatar mark={props.agentMark} name={props.agentName} />
 				) : null}
 				<AskCard
-					isSmallView={isSmallView}
+					isSmallView={props.isSmallView}
 					ownRow
-					requestId={entry.requestId}
+					requestId={props.entry.requestId}
 					{...("record" in card
 						? { record: card.record }
-						: { ask: card.ask, onAnswer })}
+						: { ask: card.ask, onAnswer: props.onAnswer })}
 				/>
 			</div>
+		);
+	} else {
+		body = props.children;
+	}
+
+	return (
+		<TranscriptEntrySlot
+			entryKey={props.entryKey}
+			signature={props.signature}
+			sessionKey={props.sessionKey}
+			expanded={props.expanded}
+			anchorHeader={props.anchorHeader}
+			recordIds={props.recordIds}
+			representation={props.representation}
+			gap={props.gap}
+			media={props.media}
+			live={props.live}
+			active={props.active}
+			arrival={props.arrival}
+			fromHeight={props.fromHeight}
+			fromFirstHeight={props.fromFirstHeight}
+			layout={props.layout}
+			extents={props.extents}
+			onSlotElement={props.onSlotElement}
+		>
+			{body}
 		</TranscriptEntrySlot>
 	);
 });
@@ -10616,11 +10486,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												if (entry.kind === "group") {
 													const rec = entry.group.row.record;
 													return (
-														<SingleGroupSlot
+														<UnifiedTranscriptSlot
 															key={slot.key}
+															slotKind="group"
 															entryKey={slot.key}
 															signature={descriptor.signature}
 															sessionKey={slotSessionKey}
+															expanded={false}
 															anchorHeader={anchorHeader}
 															recordIds={descriptor.recordIds}
 															representation={firstFact.representation}
@@ -10628,6 +10500,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															media={firstFact.media}
 															live={paneIsLive}
 															active={descriptor.active === true}
+															arrival={false}
 															fromHeight={fromHeight}
 															fromFirstHeight={fromFirstHeight}
 															layout={scrollLayout}
@@ -10705,8 +10578,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 														arriving.size > 0 &&
 														descriptor.recordIds.some((id) => arriving.has(id));
 													return (
-														<SingleBarSlot
+														<UnifiedTranscriptSlot
 															key={slot.key}
+															slotKind="bar"
 															entryKey={slot.key}
 															signature={descriptor.signature}
 															sessionKey={slotSessionKey}
@@ -10795,15 +10669,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 													);
 												}
 												return (
-													<SingleAskSlot
+													<UnifiedTranscriptSlot
 														key={slot.key}
+														slotKind="ask"
 														entryKey={slot.key}
 														signature={descriptor.signature}
 														sessionKey={slotSessionKey}
+														expanded={false}
+														anchorHeader={false}
 														recordIds={descriptor.recordIds}
 														representation={firstFact.representation}
 														gap={gap}
+														media={false}
 														live={paneIsLive}
+														active={false}
+														arrival={false}
 														fromHeight={fromHeight}
 														fromFirstHeight={fromFirstHeight}
 														layout={scrollLayout}
@@ -10822,8 +10702,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												(index) => entryFacts[index].media,
 											);
 											return (
-												<TranscriptEntrySlot
+												<UnifiedTranscriptSlot
 													key={slot.key}
+													slotKind="multi"
 													entryKey={slot.key}
 													signature={descriptor.signature}
 													sessionKey={slotSessionKey}
@@ -10851,7 +10732,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 													{slot.indices.flatMap((index) =>
 														renderEntry(chatEntries[index]),
 													)}
-												</TranscriptEntrySlot>
+												</UnifiedTranscriptSlot>
 											);
 										})}
 									</div>

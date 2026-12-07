@@ -539,24 +539,28 @@ const LiveDurationText: FC<{
 	held: boolean;
 	onTextChange?: () => void;
 }> = memo(({ banked, startedAt, isJobDuration, held, onTextChange }) => {
-	useI18nLocale();
-	const [durationText, setDurationText] = useState(() =>
+	const locale = useI18nLocale();
+	const [liveDurationText, setLiveDurationText] = useState(() =>
 		readFormattedDuration(banked, startedAt),
 	);
 	useEffect(() => {
+		// Re-format active clocks immediately when the active locale changes.
+		void locale;
 		if (startedAt === null) {
-			const next = readFormattedDuration(banked, null);
-			setDurationText((prev) => (prev === next ? prev : next));
 			return;
 		}
 		const tick = () => {
 			const next = readFormattedDuration(banked, startedAt);
-			setDurationText((prev) => (prev === next ? prev : next));
+			setLiveDurationText((prev) => (prev === next ? prev : next));
 		};
 		tick();
 		const timer = window.setInterval(tick, CLOCK_MS);
 		return () => window.clearInterval(timer);
-	}, [banked, startedAt]);
+	}, [banked, startedAt, locale]);
+	// Idle sessions format directly in render so locale switches repaint with
+	// zero frame lag instead of waiting on an effect pass.
+	const durationText =
+		startedAt === null ? formatDuration(banked) : liveDurationText;
 
 	// Re-check duration fit before paint when the formatted label changes width.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `durationText` is the trigger so width changes re-measure before paint.
@@ -1317,7 +1321,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	jobDuration,
 	className,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
 
 	/*
 	 * The dispatcher a reading may use, or `undefined` when nothing here opens.
@@ -1580,6 +1584,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		hasDuration,
 		isComposerDock,
 		measureDurationFit,
+		locale,
 		frontend,
 		duration?.banked,
 		duration?.startedAt,

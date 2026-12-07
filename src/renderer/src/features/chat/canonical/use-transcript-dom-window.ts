@@ -53,10 +53,16 @@ const TYPOGRAPHY_REGIME_VARS = [
 	"--text-mono-sm--line-height",
 	"--text-heading",
 	"--text-heading--line-height",
+	"--text-heading--font-weight",
+	"--text-heading--letter-spacing",
 	"--text-title",
 	"--text-title--line-height",
+	"--text-title--font-weight",
+	"--text-title--letter-spacing",
 	"--text-display",
 	"--text-display--line-height",
+	"--text-display--font-weight",
+	"--text-display--letter-spacing",
 	"--lo-display-scale",
 	"--lo-display-font",
 ] as const;
@@ -167,6 +173,8 @@ export function useTranscriptDomWindow({
 	const estimates = useRef(new Map<string, EntryMeasurement>());
 	const navigation = useRef(new Map<symbol, string>());
 	const editorPins = useRef(new Set<string>());
+	const disclosurePins = useRef(new Set<string>());
+	const pendingDisclosureSync = useRef(new Set<string>());
 	const [revision, setRevision] = useState(0);
 	const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
 	const viewportRef = useRef(viewport);
@@ -204,6 +212,8 @@ export function useTranscriptDomWindow({
 		estimates.current.clear();
 		navigation.current.clear();
 		editorPins.current.clear();
+		disclosurePins.current.clear();
+		pendingDisclosureSync.current.clear();
 		layout.cancel();
 		faultRef.current = null;
 		setFault(null);
@@ -293,7 +303,10 @@ export function useTranscriptDomWindow({
 	}
 	const missingLease = held !== null && !recordToEntry.has(held);
 	const statePins = entries.flatMap((entry, index) =>
-		entry.unsafe || entry.active || editorPins.current.has(entry.key)
+		entry.unsafe ||
+		entry.active ||
+		editorPins.current.has(entry.key) ||
+		disclosurePins.current.has(entry.key)
 			? [index]
 			: [],
 	);
@@ -453,7 +466,44 @@ export function useTranscriptDomWindow({
 			if (!descriptorIndex.has(key)) cache.current.delete(key);
 		for (const key of estimates.current.keys())
 			if (!descriptorIndex.has(key)) estimates.current.delete(key);
+		for (const key of disclosurePins.current)
+			if (!descriptorIndex.has(key)) disclosurePins.current.delete(key);
+		for (const key of pendingDisclosureSync.current)
+			if (!descriptorIndex.has(key)) pendingDisclosureSync.current.delete(key);
 		let changed = false;
+		// Reconcile any slot whose uncontrolled Disclosure trigger was clicked,
+		// now that React has committed the updated `data-lo-uncontrolled-disclosure`
+		// attribute (handles open, close-back-to-default, and selection guards with
+		// zero DOM queries during ordinary streaming flushes).
+		if (pendingDisclosureSync.current.size > 0) {
+			for (const key of pendingDisclosureSync.current) {
+				let slotEl = slotElementsRef?.current?.get(key) ?? null;
+				if (!slotEl) {
+					for (const candidate of area.querySelectorAll<HTMLElement>(
+						"[data-lo-entry-key]",
+					)) {
+						if (candidate.dataset.loEntryKey === key) {
+							slotEl = candidate;
+							break;
+						}
+					}
+				}
+				if (!slotEl?.isConnected) continue;
+				const hasToggled =
+					slotEl.querySelector(
+						'button[data-lo-uncontrolled-disclosure="toggled"]',
+					) !== null;
+				const pinned = disclosurePins.current.has(key);
+				if (hasToggled && !pinned) {
+					disclosurePins.current.add(key);
+					changed = true;
+				} else if (!hasToggled && pinned) {
+					disclosurePins.current.delete(key);
+					changed = true;
+				}
+			}
+			pendingDisclosureSync.current.clear();
+		}
 		const slotElements =
 			slotElementsRef?.current && slotElementsRef.current.size > 0
 				? slotElementsRef.current.values()
@@ -708,11 +758,32 @@ export function useTranscriptDomWindow({
 				setRevision((value) => value + 1);
 			}
 		};
+		const onDisclosureClick = (event: Event) => {
+			const target = event.target as Element | null;
+			const trigger = target?.closest?.(
+				"button[data-lo-uncontrolled-disclosure]",
+			);
+			if (!trigger) return;
+			const slotEl = trigger.closest<HTMLElement>("[data-lo-entry-key]");
+			const key = slotEl?.dataset.loEntryKey;
+			if (!key || !slotEl) return;
+			// Lease eagerly when toggling a default-state disclosure and reconcile in
+			// the committed `useLayoutEffect` once React finishes applying the toggle.
+			if (
+				!disclosurePins.current.has(key) &&
+				trigger.getAttribute("data-lo-uncontrolled-disclosure") === ""
+			) {
+				disclosurePins.current.add(key);
+			}
+			pendingDisclosureSync.current.add(key);
+			setRevision((value) => value + 1);
+		};
 		region.addEventListener("scroll", scroll, { passive: true });
 		region.addEventListener("focusin", focus);
 		region.addEventListener("focusout", focus);
 		document.addEventListener("selectionchange", select);
 		region.addEventListener("input", edit);
+		region.addEventListener("click", onDisclosureClick);
 		return () => {
 			if (resizeRaf !== 0) cancelAnimationFrame(resizeRaf);
 			if (scrollRaf !== 0) cancelAnimationFrame(scrollRaf);
@@ -725,6 +796,7 @@ export function useTranscriptDomWindow({
 			region.removeEventListener("focusout", focus);
 			document.removeEventListener("selectionchange", select);
 			region.removeEventListener("input", edit);
+			region.removeEventListener("click", onDisclosureClick);
 		};
 	}, [
 		requested,

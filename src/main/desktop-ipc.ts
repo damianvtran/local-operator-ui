@@ -1080,11 +1080,13 @@ export function registerDesktopIPC(
 					}
 					if (isImmediateStreamFrame(frame)) {
 						flushPending();
+						if (closed) return;
 						stampSnapshotSend(
 							frame.kind === "data" ? frame.receipt : undefined,
 						);
 						sender.send("desktop-stream-event", frame);
 						if (frame.kind === "end" || frame.kind === "error") {
+							closed = true;
 							clearFlushTimer();
 							activeStreams.delete(subscribedStreamId || frame.streamId);
 						}

@@ -599,8 +599,26 @@ export function useDesktopFeed(
 		subscriberRef.current.pick = pickSetRef.current;
 	}
 
+	const renderedStateRef = useRef<FeedSnapshotState>(initial);
+	renderedStateRef.current = {
+		connected,
+		reported,
+		catalogueRevision,
+		activityRevision,
+		authoringRevision,
+		authoringReconnectRevision,
+		codeRequestsRevision,
+		voiceActive,
+		configChange,
+	};
+	const wasDisabledRef = useRef(false);
 	useEffect(() => {
-		if (!enabled) return;
+		if (!enabled) {
+			wasDisabledRef.current = true;
+			return;
+		}
+		const wasDisabled = wasDisabledRef.current;
+		wasDisabledRef.current = false;
 		if (!available || !native) {
 			// The gate closing must also clear the state it published: a backend
 			// that loses the capability (a downgrade under a running app) must not
@@ -633,35 +651,50 @@ export function useDesktopFeed(
 		feedSubscribers.add(sub);
 		const alreadyAttached = Boolean(offNativeFrames && offNativeState);
 		ensureNativeFeedAttached(native);
-		// Sync late-mounting subscribers with values published before commit.
-		if (alreadyAttached) {
-			if (wantsKey(sub, "connected") && singletonState.connected) {
+		// Sync late-mounting or re-enabled subscribers whenever current singleton
+		// level state differs (`!Object.is`) from this hook's last rendered values,
+		// so transitions back to `false` / `null` / baseline never leave stale UI
+		// while unchanged mounts skip spurious `set*` calls (including minimal hook
+		// stubs in `session-status-feed.test.mjs`). `configChange` stays excluded so
+		// already-delivered edge frames do not replay.
+		if (alreadyAttached || wasDisabled) {
+			const rendered = renderedStateRef.current;
+			if (
+				wantsKey(sub, "connected") &&
+				!Object.is(rendered.connected, singletonState.connected)
+			) {
 				setConnected(singletonState.connected);
 			}
-			if (wantsKey(sub, "reported") && singletonState.reported) {
+			if (
+				wantsKey(sub, "reported") &&
+				!Object.is(rendered.reported, singletonState.reported)
+			) {
 				setReported(singletonState.reported);
 			}
 			if (
 				wantsKey(sub, "catalogueRevision") &&
-				singletonState.catalogueRevision !== null
+				!Object.is(rendered.catalogueRevision, singletonState.catalogueRevision)
 			) {
 				setCatalogueRevision(singletonState.catalogueRevision);
 			}
 			if (
 				wantsKey(sub, "activityRevision") &&
-				singletonState.activityRevision !== 0
+				!Object.is(rendered.activityRevision, singletonState.activityRevision)
 			) {
 				setActivityRevision(singletonState.activityRevision);
 			}
 			if (
 				wantsKey(sub, "authoringRevision") &&
-				singletonState.authoringRevision !== null
+				!Object.is(rendered.authoringRevision, singletonState.authoringRevision)
 			) {
 				setAuthoringRevision(singletonState.authoringRevision);
 			}
 			if (
 				wantsKey(sub, "authoringReconnectRevision") &&
-				singletonState.authoringReconnectRevision !== 0
+				!Object.is(
+					rendered.authoringReconnectRevision,
+					singletonState.authoringReconnectRevision,
+				)
 			) {
 				setAuthoringReconnectRevision(
 					singletonState.authoringReconnectRevision,
@@ -669,13 +702,16 @@ export function useDesktopFeed(
 			}
 			if (
 				wantsKey(sub, "codeRequestsRevision") &&
-				singletonState.codeRequestsRevision !== null
+				!Object.is(
+					rendered.codeRequestsRevision,
+					singletonState.codeRequestsRevision,
+				)
 			) {
 				setCodeRequestsRevision(singletonState.codeRequestsRevision);
 			}
 			if (
 				wantsKey(sub, "voiceActive") &&
-				singletonState.voiceActive !== undefined
+				!Object.is(rendered.voiceActive, singletonState.voiceActive)
 			) {
 				setVoiceActive(singletonState.voiceActive);
 			}

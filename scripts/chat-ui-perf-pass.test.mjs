@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require("jsdom");
 
 const ROOT = process.cwd();
-const REACT_PKG_RE = /^react$/;
+const CSS_FILE_RE = /\.css(\?.*)?$/;
 const ELECTRON_RE = /^electron$/;
 const ANY_RE = /.*/;
 const DESKTOP_API_RE = /@shared\/api\/local-operator\/desktop-api/;
@@ -58,10 +61,64 @@ const spyStorage = {
 installGlobal("window", jsdomWindow);
 installGlobal("document", jsdomWindow.document);
 installGlobal("HTMLElement", jsdomWindow.HTMLElement);
+installGlobal("SVGElement", jsdomWindow.SVGElement);
+installGlobal("HTMLInputElement", jsdomWindow.HTMLInputElement);
 installGlobal("Node", jsdomWindow.Node);
+installGlobal("NodeFilter", jsdomWindow.NodeFilter);
 installGlobal("Element", jsdomWindow.Element);
 installGlobal("Event", jsdomWindow.Event);
+installGlobal("CustomEvent", jsdomWindow.CustomEvent);
+installGlobal("MouseEvent", jsdomWindow.MouseEvent);
+installGlobal("KeyboardEvent", jsdomWindow.KeyboardEvent);
+installGlobal("FocusEvent", jsdomWindow.FocusEvent);
+installGlobal("MutationObserver", jsdomWindow.MutationObserver);
 installGlobal("navigator", jsdomWindow.navigator);
+installGlobal(
+	"getComputedStyle",
+	jsdomWindow.getComputedStyle.bind(jsdomWindow),
+);
+installGlobal(
+	"CSS",
+	globalThis.CSS?.escape ? globalThis.CSS : { escape: (v) => String(v) },
+);
+installGlobal("requestAnimationFrame", (cb) => jsdomWindow.setTimeout(cb, 0));
+installGlobal("cancelAnimationFrame", (id) => jsdomWindow.clearTimeout(id));
+installGlobal(
+	"ResizeObserver",
+	class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	},
+);
+installGlobal(
+	"IntersectionObserver",
+	class {
+		observe() {}
+		unobserve() {}
+		disconnect() {
+			return undefined;
+		}
+		takeRecords() {
+			return [];
+		}
+	},
+);
+const defaultMatchMedia = (query) => ({
+	matches: false,
+	media: query,
+	onchange: null,
+	addEventListener() {},
+	removeEventListener() {},
+	addListener() {},
+	removeListener() {},
+	dispatchEvent: () => false,
+});
+installGlobal("matchMedia", defaultMatchMedia);
+jsdomWindow.requestAnimationFrame = globalThis.requestAnimationFrame;
+jsdomWindow.cancelAnimationFrame = globalThis.cancelAnimationFrame;
+jsdomWindow.matchMedia = defaultMatchMedia;
+jsdomWindow.Element.prototype.scrollIntoView = () => {};
 installGlobal("localStorage", spyStorage);
 installGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 Object.defineProperty(jsdomWindow, "localStorage", {
@@ -72,18 +129,41 @@ Object.defineProperty(jsdomWindow, "localStorage", {
 const React = await import("react");
 const { act, createElement: h } = React;
 const { createRoot } = await import("react-dom/client");
-globalThis.__perfPassReact = React;
+const BUNDLE_DIR = join(
+	ROOT,
+	"node_modules",
+	".cache",
+	`chat-ui-perf-pass-${process.pid}`,
+);
+let nextBundleSeq = 0;
 
 after(() => {
-	globalThis.__perfPassReact = undefined;
 	dom.window.close();
+	rmSync(BUNDLE_DIR, { recursive: true, force: true });
 	for (const [key, desc] of savedGlobals) {
 		if (desc) Object.defineProperty(globalThis, key, desc);
 		else delete globalThis[key];
 	}
 });
 
-async function bundleModule(contents, { plugins = [], tsconfig } = {}) {
+const emptyCssPlugin = {
+	name: "empty-css",
+	setup(api) {
+		api.onResolve({ filter: CSS_FILE_RE }, (args) => ({
+			path: args.path,
+			namespace: "empty-css",
+		}));
+		api.onLoad({ filter: ANY_RE, namespace: "empty-css" }, () => ({
+			contents: "export default {};",
+			loader: "js",
+		}));
+	},
+};
+
+async function bundleModule(
+	contents,
+	{ plugins = [], tsconfig, external = [] } = {},
+) {
 	const result = await build({
 		stdin: { contents, resolveDir: ROOT },
 		alias: {
@@ -94,54 +174,34 @@ async function bundleModule(contents, { plugins = [], tsconfig } = {}) {
 		format: "esm",
 		platform: "node",
 		tsconfig,
+		external,
+		banner:
+			external.length > 0
+				? {
+						js: 'import { createRequire as __perfCreateRequire } from "node:module"; const require = __perfCreateRequire(import.meta.url);',
+					}
+				: undefined,
 		write: false,
-		plugins,
+		plugins: [emptyCssPlugin, ...plugins],
 		define: {
 			"import.meta.env": "{}",
 			"import.meta.env.DEV": "false",
 		},
 	});
-	const encoded = Buffer.from(result.outputFiles[0].text).toString("base64");
-	return import(`data:text/javascript;base64,${encoded}`);
+	mkdirSync(BUNDLE_DIR, { recursive: true });
+	const outPath = join(BUNDLE_DIR, `mod-${++nextBundleSeq}.mjs`);
+	writeFileSync(outPath, result.outputFiles[0].text);
+	return import(pathToFileURL(outPath).href);
 }
 
-const sharedReactPlugin = {
-	name: "shared-react",
-	setup(api) {
-		api.onResolve({ filter: REACT_PKG_RE }, () => ({
-			path: "react",
-			namespace: "shared-react",
-		}));
-		api.onLoad({ filter: ANY_RE, namespace: "shared-react" }, () => ({
-			contents: `
-const R = globalThis.__perfPassReact;
-export default R;
-export const {
-	Children,
-	Component,
-	Fragment,
-	createContext,
-	createElement,
-	forwardRef,
-	memo,
-	startTransition,
-	useCallback,
-	useContext,
-	useDebugValue,
-	useEffect,
-	useId,
-	useLayoutEffect,
-	useMemo,
-	useReducer,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} = R;
-`,
-			loader: "js",
-		}));
-	},
-};
+const REACT_EXTERNALS = [
+	"react",
+	"react-dom",
+	"react-dom/client",
+	"react/jsx-runtime",
+	"react/jsx-dev-runtime",
+	"@tanstack/react-query",
+];
 
 const lightweightI18nPlugin = {
 	name: "stub-i18n-messages",
@@ -151,7 +211,8 @@ const lightweightI18nPlugin = {
 			namespace: "stub-i18n",
 		}));
 		api.onLoad({ filter: ANY_RE, namespace: "stub-i18n" }, () => ({
-			contents: "export const t = (key) => String(key);",
+			contents: `export const t = (key) => String(key);
+export const translateRaw = (key) => String(key);`,
 			loader: "js",
 		}));
 	},
@@ -631,6 +692,32 @@ export { ipcMain } from "electron";
 	assert.ok(unsubscribed.includes(s3), "destroyed unsubscribes active stream");
 	await sleep(25);
 	assert.equal(host2.sent.length, 0, "no stale batch flushed after destroy");
+
+	// 6. m4: synchronous `end` inside `relay.subscribe` sets `closed = true` so
+	// the stream is never retained in `activeStreams` or double-unsubscribed.
+	const host3 = makeFakeSender(expectedUrl);
+	currentWin = host3.win;
+	const origSubscribe = fakeRelay.subscribe;
+	let syncEndedId = "";
+	fakeRelay.subscribe = (_opts, onEvent) => {
+		const streamId = `st-${nextStreamId++}`;
+		syncEndedId = streamId;
+		onEvent({ kind: "end", streamId });
+		return { streamId };
+	};
+	try {
+		await subscribeHandler(host3.event, { sessionId: "abcdef012345" });
+	} finally {
+		fakeRelay.subscribe = origSubscribe;
+	}
+	assert.equal(host3.sent.length, 1);
+	assert.equal(host3.sent[0].payload.kind, "end");
+	host3.sender.emit("destroyed");
+	assert.equal(
+		unsubscribed.includes(syncEndedId),
+		false,
+		"synchronously ended stream must not remain in activeStreams",
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -641,8 +728,8 @@ test("useDesktopFeed shares one native subscription, skips unpicked re-renders, 
 		'export { useDesktopFeed } from "./src/renderer/src/shared/hooks/use-desktop-feed";',
 		{
 			tsconfig: "tsconfig.app.json",
+			external: REACT_EXTERNALS,
 			plugins: [
-				sharedReactPlugin,
 				lightweightI18nPlugin,
 				{
 					name: "stub-desktop-feed-deps",
@@ -807,6 +894,93 @@ export const settlePendingSend = () => undefined;
 		});
 		assert.equal(subscribeCalls, 2);
 		assert.equal(latestCfg, null, "configChange reset after last unmount");
+
+		// M4 (a): `enabled: true -> false -> true` across a disconnect syncs `connected` back to `false`
+		// (both with a keeper subscriber holding the singleton attached and as sole subscriber).
+		let toggleConnected = null;
+		function ToggleConn({ enabled }) {
+			toggleConnected = useDesktopFeed({
+				pick: PICK_CONNECTED,
+				enabled,
+			}).connected;
+			return null;
+		}
+		await act(async () => {
+			root.render(
+				h("div", null, h(ConnConsumer), h(ToggleConn, { enabled: true })),
+			);
+		});
+		await act(async () => {
+			stateListener({ connected: true });
+		});
+		assert.equal(toggleConnected, true);
+		await act(async () => {
+			root.render(
+				h("div", null, h(ConnConsumer), h(ToggleConn, { enabled: false })),
+			);
+		});
+		await act(async () => {
+			stateListener({ connected: false });
+		});
+		await act(async () => {
+			root.render(
+				h("div", null, h(ConnConsumer), h(ToggleConn, { enabled: true })),
+			);
+		});
+		assert.equal(
+			toggleConnected,
+			false,
+			"re-enabled subscriber must sync false after disconnect while keeper attached",
+		);
+
+		// Sole subscriber `enabled: true -> false -> true` where `watchState` does not fire synchronously.
+		await act(async () => {
+			root.render(h(ToggleConn, { enabled: true }));
+		});
+		await act(async () => {
+			stateListener({ connected: true });
+		});
+		assert.equal(toggleConnected, true);
+		await act(async () => {
+			root.render(h(ToggleConn, { enabled: false }));
+		});
+		await act(async () => {
+			root.render(h(ToggleConn, { enabled: true }));
+		});
+		assert.equal(
+			toggleConnected,
+			false,
+			"sole re-enabled subscriber must sync baseline false before watchState emits",
+		);
+
+		// M4 (b): render-to-commit disconnect between initial render and useEffect syncs `connected` to `false`.
+		await act(async () => {
+			root.render(h(ConnConsumer));
+		});
+		await act(async () => {
+			stateListener({ connected: true });
+		});
+		let lateConnected = null;
+		let droppedMidRender = false;
+		function LateConn() {
+			const conn = useDesktopFeed({ pick: PICK_CONNECTED });
+			lateConnected = conn.connected;
+			React.useLayoutEffect(() => {
+				if (!droppedMidRender) {
+					droppedMidRender = true;
+					stateListener({ connected: false });
+				}
+			}, []);
+			return null;
+		}
+		await act(async () => {
+			root.render(h("div", null, h(ConnConsumer), h(LateConn)));
+		});
+		assert.equal(
+			lateConnected,
+			false,
+			"late subscriber must sync false when disconnect happens between render and commit",
+		);
 	} finally {
 		await act(async () => {
 			root.unmount();
@@ -825,7 +999,7 @@ test("atTokenSpans keeps stable array reference on plain text and useMediaQuery 
 export { atTokenSpans } from "./src/renderer/src/features/chat/components/at-token";
 export { useMediaQuery } from "./src/renderer/src/shared/hooks/use-media-query";
 `,
-		{ tsconfig: "tsconfig.app.json", plugins: [sharedReactPlugin] },
+		{ tsconfig: "tsconfig.app.json", external: REACT_EXTERNALS },
 	);
 
 	const emptyA = atTokenSpans("hello world");
@@ -1061,6 +1235,11 @@ export const settlePendingSend = () => undefined;
 		useCanonicalSessionsStore.getState().sessionsById[sid]?.status?.code,
 		"running",
 	);
+	assert.equal(
+		Object.getPrototypeOf(useCanonicalSessionsStore.getState().sessionsById),
+		null,
+		"m5: applySessionStatus preserves null-prototype sessionsById",
+	);
 	// Also confirm a duplicate frame with the same status/revision stays silent.
 	useCanonicalSessionsStore
 		.getState()
@@ -1070,4 +1249,680 @@ export const settlePendingSend = () => undefined;
 		0,
 		`expected 0 localStorage.setItem calls for applySessionStatus, got ${setItemCalls.length}`,
 	);
+});
+
+// ---------------------------------------------------------------------------
+// (h) D-B1: settled TranscriptEntrySlot omits `contain: layout` stacking context
+// ---------------------------------------------------------------------------
+test("TranscriptEntrySlot uses contain: style (not layout) on settled slots and none on active slots", async () => {
+	const { TranscriptEntrySlot } = await bundleModule(
+		'export { TranscriptEntrySlot } from "./src/renderer/src/features/chat/canonical/transcript-entry-slot";',
+		{ tsconfig: "tsconfig.app.json", external: REACT_EXTERNALS },
+	);
+
+	const noopLayout = {
+		begin() {},
+		commit() {
+			return true;
+		},
+		heldId() {
+			return null;
+		},
+		retarget() {},
+		cancel() {},
+		noteSwap() {},
+		transition() {
+			return () => {};
+		},
+	};
+	const extents = new Map();
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					"div",
+					null,
+					h(
+						TranscriptEntrySlot,
+						{
+							entryKey: "settled-1",
+							signature: "sig-1",
+							sessionKey: "s1:0",
+							expanded: false,
+							anchorHeader: false,
+							recordIds: ["r1"],
+							representation: "inline",
+							gap: 12,
+							media: false,
+							live: false,
+							active: false,
+							arrival: false,
+							fromHeight: null,
+							fromFirstHeight: null,
+							layout: noopLayout,
+							extents,
+						},
+						h("div", null, "settled"),
+					),
+					h(
+						TranscriptEntrySlot,
+						{
+							entryKey: "active-1",
+							signature: "sig-2",
+							sessionKey: "s1:0",
+							expanded: false,
+							anchorHeader: false,
+							recordIds: ["r2"],
+							representation: "inline",
+							gap: 12,
+							media: false,
+							live: true,
+							active: true,
+							arrival: false,
+							fromHeight: null,
+							fromFirstHeight: null,
+							layout: noopLayout,
+							extents,
+						},
+						h("div", null, "active"),
+					),
+				),
+			);
+		});
+		const settledEl = container.querySelector(
+			'[data-lo-entry-key="settled-1"]',
+		);
+		const activeEl = container.querySelector('[data-lo-entry-key="active-1"]');
+		assert.equal(settledEl?.style.contain, "style");
+		assert.equal(settledEl?.style.contain.includes("layout"), false);
+		assert.equal(activeEl?.style.contain, "");
+	} finally {
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// (i) M1: UnifiedTranscriptSlot preserves [data-lo-entry-key] across swaps
+// ---------------------------------------------------------------------------
+test("CanonicalTranscript keeps the same [data-lo-entry-key] DOM node across 1->2 candidate growth and group->bar collapse", async () => {
+	const { CanonicalTranscript, QueryClient, QueryClientProvider } =
+		await bundleModule(
+			`
+export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
+export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+`,
+			{
+				tsconfig: "tsconfig.app.json",
+				external: REACT_EXTERNALS,
+				plugins: [lightweightI18nPlugin],
+			},
+		);
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+
+	const user = {
+		id: "u1",
+		kind: "user",
+		text: "run checks",
+		images: [],
+		ts: 1_700_000_000,
+		seq: 1,
+	};
+	const tool = (id, seq, name) => ({
+		id,
+		kind: "tool",
+		toolCallId: `tc-${id}`,
+		toolName: name,
+		args: { command: `echo ${id}` },
+		result: "ok",
+		images: [],
+		phase: "done",
+		isError: false,
+		ts: 1_700_000_000 + seq,
+		seq,
+	});
+	const answer = {
+		id: "a1",
+		kind: "assistant",
+		text: "All done.",
+		images: [],
+		streaming: false,
+		ts: 1_700_000_010,
+		seq: 10,
+	};
+	const renderTranscript = (records, displayMode) =>
+		act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(CanonicalTranscript, {
+						frontend: null,
+						transcript: {
+							records,
+							index: new Map(records.map((r, i) => [r.id, i])),
+							hasMore: false,
+							oldestId: records[0]?.id ?? null,
+							viewEpoch: 1,
+						},
+						gate: null,
+						waiting: false,
+						loadingOlder: false,
+						onLoadOlder: async () => true,
+						containerRef: { current: container },
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+						displayMode,
+					}),
+				),
+			);
+		});
+
+	try {
+		// 1-row inline group candidate -> 2-row inline candidate span (`group` -> `multi`).
+		const t1 = tool("t1", 2, "bash");
+		const t2 = tool("t2", 3, "bash");
+		await renderTranscript([user, t1], "by-response");
+		const slotSingle = container.querySelector('[data-lo-entry-key="t1"]');
+		assert.ok(slotSingle, "initial single tool slot mounted");
+		const rowBefore = slotSingle.querySelector('[data-record-id="t1"]');
+
+		await renderTranscript([user, t1, t2], "by-response");
+		const slotMulti = container.querySelector('[data-lo-entry-key="t1"]');
+		assert.equal(
+			slotMulti,
+			slotSingle,
+			"1 -> 2 candidate growth must keep the exact same TranscriptEntrySlot DOM node",
+		);
+		if (rowBefore) {
+			assert.equal(
+				slotMulti.querySelector('[data-record-id="t1"]'),
+				rowBefore,
+				"1 -> 2 candidate growth must keep the first TranscriptRow DOM node",
+			);
+		}
+
+		// Multi-row inline span -> collapsed TurnSummary bar (`multi` -> `bar`).
+		await renderTranscript([user, t1, t2, answer], "by-turn");
+		const slotBar = container.querySelector('[data-lo-entry-key="t1"]');
+		assert.equal(
+			slotBar,
+			slotSingle,
+			"multi -> bar representation swap must keep the exact same TranscriptEntrySlot DOM node",
+		);
+		assert.ok(
+			slotBar.querySelector("button[aria-expanded]"),
+			"collapsed bar trigger rendered inside retained slot",
+		);
+
+		// Direct 1-row `group` -> `bar` swap.
+		const t3 = tool("t3", 20, "bash");
+		const u2 = { ...user, id: "u2", seq: 19, ts: 1_700_000_019 };
+		const a2 = { ...answer, id: "a2", seq: 21, ts: 1_700_000_021 };
+		await renderTranscript([u2, t3], "by-response");
+		const directGroup = container.querySelector('[data-lo-entry-key="t3"]');
+		assert.ok(directGroup, "direct group slot mounted");
+		await renderTranscript([u2, t3, a2], "by-turn");
+		const directBar = container.querySelector('[data-lo-entry-key="t3"]');
+		assert.equal(
+			directBar,
+			directGroup,
+			"group -> bar representation swap must keep the exact same TranscriptEntrySlot DOM node",
+		);
+	} finally {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// (j) M2 / D-m1: LiveDurationText updates idle duration immediately on locale switch
+// ---------------------------------------------------------------------------
+test("SessionStatusStrip idle duration updates immediately on locale change when startedAt is null", async () => {
+	const { SessionStatusStrip, setLocale, formatCompactDuration } =
+		await bundleModule(
+			`
+export { SessionStatusStrip } from "./src/renderer/src/features/chat/session-status/session-status-strip";
+export { setLocale } from "./src/i18n/locale";
+export { formatCompactDuration } from "./src/i18n/format";
+`,
+			{
+				tsconfig: "tsconfig.app.json",
+				external: REACT_EXTERNALS,
+				plugins: [lightweightI18nPlugin],
+			},
+		);
+
+	const expectedEn = formatCompactDuration(95, "en");
+	const expectedZh = formatCompactDuration(95, "zh-CN");
+	assert.notEqual(
+		expectedEn,
+		expectedZh,
+		"en and zh-CN format 95s differently",
+	);
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		setLocale("en");
+		await act(async () => {
+			root.render(
+				h(SessionStatusStrip, {
+					frontend: {
+						epoch: "ep-1",
+						sequence: 1,
+						jobs: [],
+						todos: [],
+						selected_model: {
+							hosting: "openai",
+							model_id: "gpt-4o",
+							display_name: "GPT-4o",
+						},
+						active_duration_s: 95,
+					},
+					jobDuration: { banked: 95, startedAt: null },
+				}),
+			);
+		});
+		const durationNode = container.querySelector("[data-lo-duration]");
+		assert.ok(durationNode, "duration reading rendered");
+		assert.ok(
+			durationNode.textContent?.includes(expectedEn),
+			`expected en duration "${expectedEn}", got "${durationNode.textContent}"`,
+		);
+
+		await act(async () => {
+			setLocale("zh-CN");
+		});
+		assert.ok(
+			durationNode.textContent?.includes(expectedZh),
+			`expected zh-CN duration "${expectedZh}", got "${durationNode.textContent}"`,
+		);
+	} finally {
+		await act(async () => {
+			root.unmount();
+		});
+		setLocale("en");
+		container.remove();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// (k) M3: useProjectReadsTurnRefresh refreshes active list/detail, skips inactive
+// ---------------------------------------------------------------------------
+test("useProjectReadsTurnRefresh refetches active session/list/detail queries and leaves inactive/other-session caches unfetched", async () => {
+	const fetchCounts = new Map();
+	const bump = (key) => fetchCounts.set(key, (fetchCounts.get(key) ?? 0) + 1);
+	globalThis.__perfPassProjectFetch = async (request) => {
+		if (request.op === "projects.for_session") {
+			bump(`session:${request.sessionId}`);
+			return { session_id: request.sessionId, projects: [] };
+		}
+		if (request.op === "projects.list") {
+			bump("list");
+			return { projects: [] };
+		}
+		return {};
+	};
+
+	const mod = await bundleModule(
+		`
+export { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+export {
+	projectKeys,
+	useProjectReadsTurnRefresh,
+	useProjectsList,
+	useSessionProjects,
+} from "./src/renderer/src/features/projects/hooks/use-projects-queries";
+`,
+		{
+			tsconfig: "tsconfig.app.json",
+			external: REACT_EXTERNALS,
+			plugins: [
+				lightweightI18nPlugin,
+				{
+					name: "stub-project-api",
+					setup(api) {
+						api.onResolve({ filter: DESKTOP_API_RE }, () => ({
+							path: "desktop-api",
+							namespace: "stub-proj-da",
+						}));
+						api.onLoad({ filter: ANY_RE, namespace: "stub-proj-da" }, () => ({
+							contents: `
+export class DesktopControlError extends Error {}
+export class UserFacingError extends Error {}
+export const desktopResult = (req) => globalThis.__perfPassProjectFetch(req);
+export const userFacingMessage = (err) => String(err);
+`,
+							loader: "js",
+						}));
+					},
+				},
+			],
+		},
+	);
+
+	const { QueryClient, QueryClientProvider, useQuery } = mod;
+	// Use non-zero gcTime so seeded inactive entries survive until assertion;
+	// `client.clear()` in `finally` tears down all GC timers deterministically.
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 60_000, staleTime: 60_000 },
+		},
+	});
+	// Seed inactive detail query and inactive unrelated session query.
+	client.setQueryData(mod.projectKeys.detail("proj-closed"), {
+		key: "proj-closed",
+	});
+	client.setQueryData(mod.projectKeys.forSession("sess-other"), []);
+
+	function Harness({ turnTerminal }) {
+		mod.useSessionProjects("sess-a", true);
+		mod.useProjectsList(true);
+		useQuery({
+			queryKey: mod.projectKeys.detail("proj-open"),
+			queryFn: async () => {
+				bump("detail:proj-open");
+				return { key: "proj-open" };
+			},
+			staleTime: 60_000,
+		});
+		mod.useProjectReadsTurnRefresh(turnTerminal, true, "sess-a");
+		return null;
+	}
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				h(QueryClientProvider, { client }, h(Harness, { turnTerminal: 0 })),
+			);
+		});
+		assert.equal(fetchCounts.get("session:sess-a"), 1);
+		assert.equal(fetchCounts.get("list"), 1);
+		assert.equal(fetchCounts.get("detail:proj-open"), 1);
+
+		// Rise in turnTerminal triggers active refetches only.
+		await act(async () => {
+			root.render(
+				h(QueryClientProvider, { client }, h(Harness, { turnTerminal: 1 })),
+			);
+		});
+		assert.equal(fetchCounts.get("session:sess-a"), 2);
+		assert.equal(fetchCounts.get("list"), 2);
+		assert.equal(fetchCounts.get("detail:proj-open"), 2);
+		assert.equal(fetchCounts.get("session:sess-other") ?? 0, 0);
+		assert.equal(
+			client.getQueryState(mod.projectKeys.detail("proj-closed"))
+				?.isInvalidated,
+			true,
+			"closed project detail is marked stale without background refetch",
+		);
+		assert.equal(
+			client.getQueryState(mod.projectKeys.forSession("sess-other"))
+				?.isInvalidated,
+			false,
+			"other session linked-project cache stays warm",
+		);
+	} finally {
+		globalThis.__perfPassProjectFetch = undefined;
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// (l) D-M1 / m1: uncontrolled Disclosure toggled by user is dynamically leased
+// ---------------------------------------------------------------------------
+test("useTranscriptDomWindow leases toggled uncontrolled Disclosure across overscan scroll while untouched rows unmount", async () => {
+	const { useTranscriptDomWindow, Disclosure, createScrollLayoutCoordinator } =
+		await bundleModule(
+			`
+export { useTranscriptDomWindow } from "./src/renderer/src/features/chat/canonical/use-transcript-dom-window";
+export { Disclosure } from "./src/renderer/src/shared/components/ui/disclosure";
+export { createScrollLayoutCoordinator } from "./src/renderer/src/features/chat/canonical/transcript-scroll-layout";
+`,
+			{
+				tsconfig: "tsconfig.app.json",
+				external: REACT_EXTERNALS,
+				plugins: [lightweightI18nPlugin],
+			},
+		);
+
+	const ROW_H = 100;
+	const VIEW_H = 400;
+	const COUNT = 50;
+	const entries = Array.from({ length: COUNT }, (_, i) => ({
+		key: `tool-${i}`,
+		signature: `sig-${i}`,
+		recordIds: [`tool-${i}`],
+		gapPx: 0,
+		estimate: ROW_H,
+		estimateKind: "tool",
+		estimateType: "tool",
+		estimateText: `tool ${i}\nline2\nline3\nline4\nline5`,
+		omitted: false,
+		unsafe: false,
+		active: false,
+		collapsed: false,
+	}));
+
+	let scrollTop = 0;
+	const origRect = jsdomWindow.HTMLElement.prototype.getBoundingClientRect;
+	jsdomWindow.HTMLElement.prototype.getBoundingClientRect = function () {
+		if (this.dataset.testRegion === "1") {
+			return {
+				top: 0,
+				bottom: VIEW_H,
+				left: 0,
+				right: 800,
+				width: 800,
+				height: VIEW_H,
+				x: 0,
+				y: 0,
+				toJSON() {},
+			};
+		}
+		if (this.dataset.testArea === "1") {
+			return {
+				top: -scrollTop,
+				bottom: COUNT * ROW_H - scrollTop,
+				left: 0,
+				right: 800,
+				width: 800,
+				height: COUNT * ROW_H,
+				x: 0,
+				y: -scrollTop,
+				toJSON() {},
+			};
+		}
+		if (this.dataset.loEntryKey) {
+			return {
+				top: 0,
+				bottom: ROW_H,
+				left: 0,
+				right: 800,
+				width: 800,
+				height: ROW_H,
+				x: 0,
+				y: 0,
+				toJSON() {},
+			};
+		}
+		return origRect.call(this);
+	};
+
+	let latestState = null;
+	let regionNode = null;
+	function WindowHarness() {
+		const regionRef = React.useRef(null);
+		const entriesRef = React.useRef(null);
+		const layoutRef = React.useRef(null);
+		if (!layoutRef.current) {
+			layoutRef.current = createScrollLayoutCoordinator({
+				held: () => null,
+				sample: () => null,
+				measure: () => null,
+				inputRevision: () => 0,
+				following: () => false,
+				write: () => {},
+			});
+		}
+		const state = useTranscriptDomWindow({
+			entries,
+			regionRef,
+			entriesRef,
+			layout: layoutRef.current,
+			sessionKey: "s-disc",
+			requested: true,
+		});
+		latestState = state;
+		return h(
+			"div",
+			{
+				ref: (node) => {
+					regionRef.current = node;
+					regionNode = node;
+					if (node) {
+						Object.defineProperty(node, "clientHeight", {
+							configurable: true,
+							value: VIEW_H,
+						});
+						Object.defineProperty(node, "clientTop", {
+							configurable: true,
+							value: 0,
+						});
+					}
+				},
+				"data-test-region": "1",
+			},
+			h(
+				"div",
+				{ ref: entriesRef, "data-test-area": "1" },
+				state.pieces.map((piece) => {
+					if (piece.kind === "spacer") {
+						return h("div", {
+							key: `spacer-${piece.start}`,
+							style: { height: piece.height },
+						});
+					}
+					const item = entries[piece.index];
+					return h(
+						"div",
+						{
+							key: item.key,
+							"data-lo-entry-key": item.key,
+							"data-lo-entry-signature": item.signature,
+						},
+						h(
+							Disclosure,
+							{ summary: `Tool ${piece.index}` },
+							h("div", { "data-body": item.key }, `Body ${piece.index}`),
+						),
+					);
+				}),
+			),
+		);
+	}
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(h(WindowHarness));
+		});
+		assert.equal(
+			latestState.enabled,
+			true,
+			`50-slot transcript is windowed (reason=${latestState.reason}, total=${latestState.prefix.at(-1)})`,
+		);
+		assert.equal(latestState.reason, "windowed");
+		assert.ok(container.querySelector('[data-lo-entry-key="tool-0"]'));
+		assert.ok(container.querySelector('[data-lo-entry-key="tool-1"]'));
+		assert.equal(
+			container.querySelector('[data-lo-entry-key="tool-48"]'),
+			null,
+			"far-off untouched row is unmounted",
+		);
+
+		// Open uncontrolled Disclosure in tool-0.
+		const trigger0 = container.querySelector(
+			'[data-lo-entry-key="tool-0"] button[data-lo-uncontrolled-disclosure]',
+		);
+		assert.ok(trigger0, "uncontrolled disclosure trigger carries marker attr");
+		assert.equal(trigger0.getAttribute("data-lo-uncontrolled-disclosure"), "");
+		await act(async () => {
+			trigger0.click();
+		});
+		assert.equal(trigger0.getAttribute("aria-expanded"), "true");
+		assert.equal(
+			trigger0.getAttribute("data-lo-uncontrolled-disclosure"),
+			"toggled",
+		);
+
+		// Scroll far past overscan (top = 4000..4400).
+		scrollTop = 4000;
+		await act(async () => {
+			regionNode.dispatchEvent(new Event("scroll"));
+			await sleep(20);
+		});
+		assert.equal(
+			latestState.reason,
+			"windowed",
+			"leasing one toggled disclosure stays windowed (no densePins)",
+		);
+		const kept0 = container.querySelector('[data-lo-entry-key="tool-0"]');
+		assert.ok(kept0, "toggled uncontrolled disclosure stays leased/mounted");
+		assert.equal(
+			kept0
+				.querySelector("button[data-lo-uncontrolled-disclosure]")
+				?.getAttribute("aria-expanded"),
+			"true",
+		);
+		assert.equal(
+			container.querySelector('[data-lo-entry-key="tool-1"]'),
+			null,
+			"untouched closed disclosure unmounts past overscan",
+		);
+
+		// Closing tool-0 back to default releases its lease so it unmounts.
+		await act(async () => {
+			kept0.querySelector("button[data-lo-uncontrolled-disclosure]")?.click();
+		});
+		assert.equal(
+			container.querySelector('[data-lo-entry-key="tool-0"]'),
+			null,
+			"closing disclosure back to default state releases its lease",
+		);
+	} finally {
+		jsdomWindow.HTMLElement.prototype.getBoundingClientRect = origRect;
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	}
 });

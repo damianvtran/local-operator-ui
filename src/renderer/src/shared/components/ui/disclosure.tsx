@@ -643,6 +643,15 @@ export const Disclosure = ({
 			<button
 				type="button"
 				{...triggerData}
+				// Marks uncontrolled disclosures so transcript virtualization can lease
+				// only rows the user actually toggled off their default open state.
+				data-lo-uncontrolled-disclosure={
+					isControlled
+						? undefined
+						: uncontrolledOpen !== defaultOpen
+							? "toggled"
+							: ""
+				}
 				aria-expanded={isOpen}
 				// Non-animated bodies unmount closed; never reference an absent
 				// target. Animated bodies likewise expose the relationship only open.

@@ -9029,8 +9029,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					const updatedRow = sessions.find(
 						(row) => row.session_id === sessionId,
 					);
-					const sessionsById = updatedRow
-						? { ...state.sessionsById, [sessionId]: updatedRow }
+					const sessionsById: Record<string, CanonicalSessionRow> = updatedRow
+						? Object.assign(Object.create(null), state.sessionsById, {
+								[sessionId]: updatedRow,
+							})
 						: buildSessionsById(sessions);
 					return { ...state, sessions, sessionsById };
 				});
@@ -9196,10 +9198,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						return {
 							...state,
 							sessions,
-							sessionsById: {
-								...state.sessionsById,
-								[sessionId]: updatedRow,
-							},
+							sessionsById: Object.assign(
+								Object.create(null),
+								state.sessionsById,
+								{ [sessionId]: updatedRow },
+							) as Record<string, CanonicalSessionRow>,
 						};
 					}
 					const sessions = state.sessions.map((row) => {

@@ -310,7 +310,7 @@ const MarkdownAnchorBase: FC<{
 	if (
 		pillsEnabled &&
 		typeof href === "string" &&
-		CODE_REQUEST_URL_HINT.test(href)
+		CODE_REQUEST_URL_HINT.test(href.trim())
 	) {
 		return (
 			<CodeRequestAwareAnchor href={href}>{children}</CodeRequestAwareAnchor>

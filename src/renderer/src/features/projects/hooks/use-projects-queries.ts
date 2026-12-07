@@ -157,9 +157,12 @@ export function useProjectReadsTurnRefresh(
 	turnTerminal: number | undefined,
 	enabled: boolean,
 	/**
-	 * When supplied, scope the invalidation to `projectKeys.forSession(sessionId)`
-	 * instead of the broad `projectKeys.list` prefix so unrelated cached project
-	 * listings/details are not invalidated on every turn completion.
+	 * When supplied, invalidate this session's `projectKeys.forSession(sessionId)`
+	 * read plus non-session project list/detail queries under `projectKeys.list`
+	 * with `refetchType: "active"`. Mounted `useProjectsList` and
+	 * `ProjectDetailScreen` views refresh immediately on run end while closed
+	 * queries are marked stale without background fetches, and other sessions'
+	 * cached `forSession` reads remain warm.
 	 */
 	sessionId?: string,
 ) {
@@ -175,6 +178,14 @@ export function useProjectReadsTurnRefresh(
 		if (sessionId) {
 			void queryClient.invalidateQueries({
 				queryKey: projectKeys.forSession(sessionId),
+			});
+			void queryClient.invalidateQueries({
+				queryKey: projectKeys.list,
+				refetchType: "active",
+				predicate: (query) => {
+					const key: readonly unknown[] = query.queryKey;
+					return !(key.length === 4 && key[2] === "session");
+				},
 			});
 			return;
 		}

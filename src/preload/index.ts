@@ -535,46 +535,51 @@ const api = {
 				attachStreamMultiplexer();
 				const settled = ipcRenderer
 					.invoke("desktop-stream-subscribe", args)
-					.then((handle: { streamId: string }) => {
-						const streamId = handle.streamId;
-						pendingStreamSubs.delete(sub);
-						const buffered = sub.pending;
-						sub.pending = null;
-						if (sub.disposed) {
-							void ipcRenderer.invoke("desktop-stream-unsubscribe", streamId);
-							return streamId;
-						}
-						sub.streamId = streamId;
-						resolvedStreamSubs.set(streamId, sub);
-						if (buffered) {
-							for (let i = 0; i < buffered.length; i += 1) {
-								if (sub.disposed) break;
-								const entry = buffered[i];
-								if (entry.frame.streamId === streamId) {
-									deliverStreamFrame(
-										sub,
-										entry.frame,
-										entry.receivedAt,
-										entry.receivedEpochMs,
-									);
+					.then(
+						(handle: { streamId: string }) => {
+							const streamId = handle.streamId;
+							pendingStreamSubs.delete(sub);
+							const buffered = sub.pending;
+							sub.pending = null;
+							if (sub.disposed) {
+								void ipcRenderer.invoke("desktop-stream-unsubscribe", streamId);
+								return streamId;
+							}
+							sub.streamId = streamId;
+							resolvedStreamSubs.set(streamId, sub);
+							if (buffered) {
+								for (let i = 0; i < buffered.length; i += 1) {
+									if (sub.disposed) break;
+									const entry = buffered[i];
+									if (entry.frame.streamId === streamId) {
+										deliverStreamFrame(
+											sub,
+											entry.frame,
+											entry.receivedAt,
+											entry.receivedEpochMs,
+										);
+									}
 								}
 							}
-						}
-						return streamId;
-					})
-					.catch(() => {
-						pendingStreamSubs.delete(sub);
-						sub.pending = null;
-						detachStreamMultiplexer(sub);
-						if (!sub.disposed) {
-							onEvent({
-								streamId: "",
-								kind: "error",
-								detail: DESKTOP_STREAM_DETAIL.openFailed,
-							});
-						}
-						return null;
-					});
+							return streamId;
+						},
+						() => {
+							// Two-arg `.then(onFulfilled, onRejected)` isolates IPC subscribe
+							// rejections from synchronous throws inside `onEvent` during
+							// buffered frame replay so the multiplexer refcount stays intact.
+							pendingStreamSubs.delete(sub);
+							sub.pending = null;
+							detachStreamMultiplexer(sub);
+							if (!sub.disposed) {
+								onEvent({
+									streamId: "",
+									kind: "error",
+									detail: DESKTOP_STREAM_DETAIL.openFailed,
+								});
+							}
+							return null;
+						},
+					);
 				return {
 					streamId: settled.then((streamId) => streamId ?? ""),
 					dispose: () => {

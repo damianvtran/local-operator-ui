@@ -410,10 +410,13 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 			style={
 				active
 					? { paddingTop: gap }
-					: // Isolate layout & style recalc of settled slots from streaming tail
-						// growth without `paint` containment (which would clip focus rings
-						// or floating quote/link toolbars).
-						{ paddingTop: gap, contain: "layout style" }
+					: // Isolate style recalc of settled slots from streaming tail growth.
+						// `layout` containment is intentionally omitted because CSS
+						// Containment L1 §4.2 gives `contain: layout` an independent
+						// stacking context, which paints unportaled `absolute z-20`
+						// quote/link/chart toolbars overflowing `slot[N].bottom` behind
+						// `slot[N+1]` and breaks hit-testing (`paint` would clip them).
+						{ paddingTop: gap, contain: "style" }
 			}
 		>
 			<div

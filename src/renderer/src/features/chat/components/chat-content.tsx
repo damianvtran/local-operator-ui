@@ -1282,8 +1282,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const runEndSignal = runsEnded ?? turnTerminal;
 		/* The run-end refresh lives beside the read it keeps current (R1-3).
-		 * Scoped to `sessionId` and triggered on `runsEnded` (`agent_end`) so
-		 * intermediate tool rounds and unrelated project queries stay cached. */
+		 * Triggered on `runsEnded` (`agent_end`) so intermediate tool rounds stay
+		 * quiet; invalidates this session's link list plus active project
+		 * list/detail views while keeping other sessions' caches warm. */
 		useProjectReadsTurnRefresh(
 			runEndSignal,
 			projectsBySession && Boolean(sessionId),
