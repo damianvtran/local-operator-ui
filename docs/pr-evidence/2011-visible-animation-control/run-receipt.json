@@ -1,0 +1,36 @@
+{
+  "build": "60ff4ead3abe7e285160192db066008e800c1dd6",
+  "model": "openai/gpt-6.2-sol",
+  "lightFirst": true,
+  "leaseMiB": 3000,
+  "ownedGroupsReaped": true,
+  "xvfbSocketRemoved": true,
+  "peakAggregateRssMiB": 2313.2,
+  "diskFreeGiB": 31.3,
+  "decisions": [
+    {
+      "case": "arm1-light-clipped",
+      "classification": "NO_OVERLAP_ACTION_HIT",
+      "gap": 16,
+      "hit": "same",
+      "frame": {
+        "file": "a-inline-ask-arm1-light-clipped.png",
+        "width": 1380,
+        "height": 900,
+        "driverError": null
+      }
+    },
+    {
+      "case": "arm1-dark-clipped",
+      "classification": "NO_OVERLAP_ACTION_HIT",
+      "gap": 16,
+      "hit": "same",
+      "frame": {
+        "file": "a-inline-ask-arm1-dark-clipped.png",
+        "width": 1380,
+        "height": 900,
+        "driverError": null
+      }
+    }
+  ]
+}

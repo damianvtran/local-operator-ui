@@ -1,0 +1,30 @@
+{
+  "groups": [
+    {
+      "label": "arm1-light-clipped",
+      "pgid": 498924,
+      "remaining": []
+    },
+    {
+      "label": "arm1-dark-clipped",
+      "pgid": 499565,
+      "remaining": []
+    },
+    {
+      "label": "xvfb",
+      "pgid": 498922,
+      "remaining": []
+    },
+    {
+      "label": "core",
+      "pgid": 498854,
+      "remaining": []
+    }
+  ],
+  "unreaped": [],
+  "peakMiB": 2313.2,
+  "xPathsAfter": {
+    "/tmp/.X201-lock": false,
+    "/tmp/.X11-unix/X201": false
+  }
+}
