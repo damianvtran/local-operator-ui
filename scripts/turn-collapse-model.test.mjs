@@ -91,6 +91,8 @@ const {
 	ledgerName,
 	isTraceFoldable,
 	isQuietTurnCall,
+	trimSegmentReplacedRow,
+	trimSegmentRows,
 } = await import(moduleUrl);
 
 /* ------------------------------- fixtures ------------------------------- */
@@ -6546,4 +6548,222 @@ test("A2: snapWindowToRunBoundary preserves 720-row allowance for settled top ru
 		60,
 		"in-flight tail run itself remains bounded by maxExtra (300)",
 	);
+});
+
+test("trimSegmentReplacedRow recomputes duration, summary, phantom-bar suppression, partially hydrated placeholders, and quiet-group rowIds", () => {
+	// 1. [read(0.1s), ask(relay, 2.5s)] -> trimming ask drops the 2.5s duration and
+	// "1 question" count so the remaining read summarizes as "Explored 1 file".
+	const readAskRows = [
+		user("u-trim-1"),
+		tool(
+			"tool:read-fast",
+			{
+				toolName: "read",
+				args: { path: "foo.ts" },
+				intent: "Reading foo",
+				durationS: 0.1,
+			},
+			"turn",
+		),
+		tool(
+			"tool:ask-slow",
+			{
+				toolName: "ask",
+				args: { relay: "origin/a-1" },
+				intent: "Relaying approval",
+				durationS: 2.5,
+			},
+			"trace",
+		),
+		answer("a-trim-1"),
+	];
+	const readAskPlan = collapsePlan(readAskRows, {
+		live: false,
+		inlineBoundaryAfter: new Set(["tool:ask-slow"]),
+	});
+	const readAskSeg = readAskPlan.runs[0].segments[0];
+	assert.equal(readAskSeg.facts.durationS, 2.6);
+	assert.equal(readAskSeg.facts.title, "1 file · 1 question");
+	const trimmedRead = trimSegmentReplacedRow(readAskSeg, "tool:ask-slow");
+	assert.ok(trimmedRead, "read row remains collapsible");
+	assert.equal(trimmedRead.facts.actions, 1);
+	assert.equal(
+		trimmedRead.facts.durationS,
+		null,
+		"0.1s read below 1s threshold must not retain ask's 2.5s duration",
+	);
+	assert.equal(trimmedRead.facts.title, "Explored 1 file");
+	assert.deepEqual(
+		trimmedRead.facts.countUnits.map((u) => `${u.key}:${u.count}`),
+		["class:files:1"],
+	);
+	assert.equal(trimmedRead.facts.proseSummary, "Explored 1 file");
+	assert.deepEqual(trimmedRead.facts.intents, ["Reading foo"]);
+	assert.deepEqual(trimmedRead.segmentIds, ["tool:read-fast"]);
+
+	// 2. [custom_note, ask(relay, 2.0s)] -> trimming ask leaves 0 actions and null
+	// duration so trimSegmentReplacedRow returns null (no phantom "Worked for 2s" bar).
+	const noteAskRows = [
+		user("u-trim-2"),
+		row(
+			"note-1",
+			"custom",
+			{ customType: "system_notice", level: "info", text: "Background notice" },
+			"turn",
+		),
+		tool(
+			"tool:ask-note",
+			{
+				toolName: "ask",
+				args: { relay: "origin/a-2" },
+				intent: "Relaying note ask",
+				durationS: 2.0,
+			},
+			"trace",
+		),
+		answer("a-trim-2"),
+	];
+	const noteAskPlan = collapsePlan(noteAskRows, {
+		live: false,
+		inlineBoundaryAfter: new Set(["tool:ask-note"]),
+	});
+	const noteAskSeg = noteAskPlan.runs[0].segments[0];
+	assert.deepEqual(noteAskSeg.segmentIds, ["note-1", "tool:ask-note"]);
+	assert.equal(noteAskSeg.facts.durationS, 2.0);
+	assert.equal(
+		trimSegmentReplacedRow(noteAskSeg, "tool:ask-note"),
+		null,
+		"non-receipt custom row alone after trimming ask must not paint a phantom 0-action bar",
+	);
+
+	// 3. Partially hydrated [collapsed_segment(hydratedIds: ["tool:h1"]), tool:h1, ask] ->
+	// trimming ask strips placeholder-owned hydratedIds and hits the sole-placeholder path
+	// without double-counting tool:h1 or leaking the ask's intent/duration.
+	const phRecord = {
+		kind: "collapsed_segment",
+		id: "seg-ph-1",
+		ts: TS + 10,
+		runKey: "a-trim-3",
+		segmentKey: "seg:ph-1",
+		firstId: "tool:h1",
+		spanStartId: "entry-h1",
+		spanEndId: "entry-h2",
+		firstSeq: 1,
+		lastSeq: 2,
+		firstTs: TS + 10,
+		lastTs: TS + 12,
+		rowCount: 2,
+		paintableCount: 2,
+		afterAnswer: false,
+		labelKind: null,
+		internal: null,
+		group: null,
+		completed: true,
+		sawWork: true,
+		closesQuietly: false,
+		stampTs: null,
+		actionCount: 2,
+		crossSessionActionCount: 0,
+		actionBuckets: [{ name: "read", count: 2 }],
+		failedCount: 0,
+		workedSeconds: 0.4,
+		crossSessionWorkedSeconds: 0,
+		partial: false,
+		complete: true,
+		intents: ["Inspecting schema"],
+		receiptSender: null,
+		media: [],
+		mediaCount: 0,
+		hydratedIds: ["tool:h1"],
+		continuationAfterId: "entry-h1",
+		remainingRows: 1,
+	};
+	const phRows = [
+		user("u-trim-3"),
+		{ record: phRecord, gap: "turn", closesTurn: false },
+		tool(
+			"tool:h1",
+			{
+				toolName: "read",
+				args: { path: "schema.ts" },
+				intent: "Hydrated read intent",
+				durationS: 0.2,
+			},
+			"trace",
+		),
+		tool(
+			"tool:ask-ph",
+			{
+				toolName: "ask",
+				args: { relay: "origin/a-3" },
+				intent: "Relaying schema ask",
+				durationS: 3.0,
+			},
+			"trace",
+		),
+		answer("a-trim-3"),
+	];
+	const phPlan = collapsePlan(phRows, {
+		live: false,
+		inlineBoundaryAfter: new Set(["tool:ask-ph"]),
+	});
+	const phSeg = phPlan.runs[0].segments[0];
+	const trimmedPh = trimSegmentReplacedRow(phSeg, "tool:ask-ph");
+	assert.ok(trimmedPh, "partially hydrated placeholder bar survives trim");
+	assert.equal(
+		trimmedPh.facts.actions,
+		2,
+		"does not double-count hydrated row",
+	);
+	assert.equal(trimmedPh.facts.durationS, null, "drops ask 3s duration");
+	assert.deepEqual(trimmedPh.facts.intents, ["Inspecting schema"]);
+	assert.equal(trimmedPh.facts.proseSummary, "Explored 2 files");
+
+	// 4. Quiet group [peer1, read(1.5s), peer2] -> trimming a row drops it from
+	// facts.group.rowIds, recomputes group.actions down to 0, and clears durationS.
+	const qgRows = [
+		user("u-qg"),
+		peerRow("peer-1", { ts: TS + 100 }),
+		tool(
+			"tool:qg-read",
+			{
+				ts: TS + 102,
+				phase: "done",
+				toolName: "read",
+				args: { path: "notes.md" },
+				durationS: 1.5,
+			},
+			"trace",
+		),
+		peerRow("peer-2", { ts: TS + 105 }),
+		answer("a-qg", { ts: TS + 110 }),
+	];
+	const qgPlan = collapsePlan(qgRows, { live: false });
+	const qgSeg = qgPlan.runs[0].segments[0];
+	assert.ok(qgSeg.facts.group, "segment forms a quiet group");
+	assert.deepEqual(qgSeg.facts.group.rowIds, [
+		"peer-1",
+		"tool:qg-read",
+		"peer-2",
+	]);
+	assert.equal(qgSeg.facts.group.actions, 1);
+	assert.equal(qgSeg.facts.durationS, 1.5);
+	const trimmedQg = trimSegmentReplacedRow(qgSeg, "tool:qg-read");
+	assert.ok(trimmedQg?.facts.group);
+	assert.deepEqual(trimmedQg.facts.group.rowIds, ["peer-1", "peer-2"]);
+	assert.equal(trimmedQg.facts.group.count, 2);
+	assert.equal(trimmedQg.facts.group.actions, 0);
+	assert.equal(trimmedQg.facts.actions, 0);
+	assert.equal(trimmedQg.facts.durationS, null);
+
+	// 5. trimSegmentRows advances firstId when removing the segment's leading row.
+	const leadTrim = trimSegmentRows(
+		readAskSeg,
+		new Set(["tool:read-fast"]),
+		false,
+		"tool:ask-slow",
+	);
+	assert.ok(leadTrim);
+	assert.equal(leadTrim.firstId, "tool:ask-slow");
+	assert.deepEqual(leadTrim.segmentIds, ["tool:ask-slow"]);
 });

@@ -392,6 +392,8 @@ import {
 	paintedRows,
 	runIsCondensed,
 	snapWindowToRunBoundary,
+	trimSegmentReplacedRow,
+	trimSegmentRows,
 	widenTarget,
 	windowTopRun,
 } from "./turn-collapse-model";
@@ -8533,6 +8535,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		collapse: typeof collapse;
 		askLayout: typeof askLayout;
 		stale: boolean;
+		hide: boolean;
 		entries: ChatEntry[];
 		groupEntryById: Map<string, number>;
 	} | null>(null);
@@ -8547,6 +8550,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			prev.collapse === collapse &&
 			prev.askLayout === askLayout &&
 			prev.stale === stale &&
+			prev.hide === hide &&
 			prev.visible.length === visible.length &&
 			prev.rowGroups.length === rowGroups.length
 		) {
@@ -8610,9 +8614,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
-			if (!indexOf.has(anchorId)) continue;
+			const anchorVisible = indexOf.has(anchorId);
 			for (const card of cards) {
-				if ("record" in card) hiddenReceipts.add(card.record.id);
+				// Durable local `ask_response` rows stay painted at their journal slot
+				// when their request is scrolled above the DOM window; bare `ask_relay`
+				// settlement notes are internal telemetry superseded by the mounted or
+				// off-window relay card anchored at `anchorId` in `shownRecords`.
+				if (anchorVisible && "record" in card)
+					hiddenReceipts.add(card.record.id);
+				if (card.suppressedNoteId && card.suppressedNoteId !== anchorId)
+					hiddenReceipts.add(card.suppressedNoteId);
 			}
 		}
 		const entries: ChatEntry[] = [];
@@ -8654,25 +8665,54 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				(segment) => segment.collapsed && segment.stampTs !== null,
 			);
 			const children = new Map<number, SectionGroup[]>();
+			const droppedSegments = new Set<number>();
 			let afterBar = false;
 			for (const group of groups) {
 				const index = segmentOf.get(group.row.record.id);
 				const segment = index === undefined ? null : plan.segments[index];
-				if (segment !== null && index !== undefined && segment.collapsed) {
+				if (
+					segment !== null &&
+					index !== undefined &&
+					segment.collapsed &&
+					!droppedSegments.has(index)
+				) {
 					let held = children.get(index);
 					if (held === undefined) {
+						const needsClean =
+							hiddenReceipts.size > 0 &&
+							(hiddenReceipts.has(segment.firstId) ||
+								segment.segmentIds.some((id) => hiddenReceipts.has(id)) ||
+								segment.rows.some((row) => hiddenReceipts.has(row.record.id)));
+						const firstPaintedId =
+							group.row.record.kind === "collapsed_segment"
+								? group.row.record.firstId
+								: group.row.record.id;
+						const cleanSegment = needsClean
+							? trimSegmentRows(segment, hiddenReceipts, hide, firstPaintedId)
+							: segment;
+						if (cleanSegment === null) {
+							droppedSegments.add(index);
+							entries.push({
+								kind: "group",
+								group,
+								suppressClosingLine: false,
+								afterBar,
+							});
+							continue;
+						}
 						held = [];
 						children.set(index, held);
 						/* The bar sits where the segment's first hidden row did. */
 						entries.push({
 							kind: "bar",
-							segment,
+							segment: cleanSegment,
 							runIds: plan.recordIds,
 							children: held,
 							images:
-								segment.condensedMedia && segment.condensedMedia.length > 0
-									? [...segment.condensedMedia]
-									: foldImages(segment.rows),
+								cleanSegment.condensedMedia &&
+								cleanSegment.condensedMedia.length > 0
+									? [...cleanSegment.condensedMedia]
+									: foldImages(cleanSegment.rows),
 						});
 						afterBar = true;
 					}
@@ -8703,6 +8743,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				collapse,
 				askLayout,
 				stale,
+				hide,
 				entries: result,
 				groupEntryById,
 			};
@@ -8723,31 +8764,44 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const anchorId = anchor?.row.record.id;
 			const cards =
 				anchorId === undefined ? undefined : askLayout.after.get(anchorId);
-			// Only the adjacent card can take the trace's slot. Keep partial bars
-			// intact: their controls still disclose work that has not been loaded.
+			// Only the adjacent card can take the trace's slot. Keep a singleton
+			// partial bar intact (its controls still disclose unloaded earlier work),
+			// while a multi-child bar keeps its remaining children and partial state.
 			const firstCard = cards?.[0];
 			const replacement =
 				firstCard?.replacesRequestId !== undefined &&
 				firstCard.replacesRequestId === anchorId &&
 				(entry.kind === "group" ||
-					(entry.kind === "bar" && !entry.segment.facts.partial))
+					(entry.kind === "bar" &&
+						(entry.children.length > 1 || !entry.segment.facts.partial)))
 					? firstCard
 					: undefined;
 			if (!replacement) inline.push(entry);
-			else if (entry.kind === "bar" && entry.children.length > 1) {
-				// The Ask card now owns the trailing request's id and action. Keep
-				// the disclosure key and whole-run totals; only its painted children
-				// and the disclosure's own ids/count change.
-				const { segment } = entry;
-				inline.push({
-					...entry,
-					children: entry.children.slice(0, -1),
-					segment: {
-						...segment,
-						segmentIds: segment.segmentIds.filter((id) => id !== anchorId),
-						facts: { ...segment.facts, actions: segment.facts.actions - 1 },
-					},
-				});
+			else if (
+				entry.kind === "bar" &&
+				entry.children.length > 1 &&
+				anchorId !== undefined
+			) {
+				// The Ask card now owns the trailing request/note's id and action. Keep
+				// the disclosure key and whole-run totals; trim the replaced row from
+				// children, segmentIds, intents, and action counts.
+				const remainingChildren = entry.children.slice(0, -1);
+				const trimmed = trimSegmentReplacedRow(entry.segment, anchorId, hide);
+				if (trimmed) {
+					inline.push({
+						...entry,
+						children: remainingChildren,
+						segment: trimmed,
+					});
+				} else {
+					for (const child of remainingChildren) {
+						inline.push({
+							kind: "group",
+							group: child,
+							suppressClosingLine: false,
+						});
+					}
+				}
 			}
 			for (const card of cards ?? []) {
 				inline.push({
@@ -8760,16 +8814,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!stale) {
 			for (const [anchorId, cards] of askLayout.after) {
 				if (indexOf.has(anchorId)) continue;
-				// The open Ask still needs a door when its request is above the view.
+				// Only an open Ask still needs a door when its request is above the
+				// view. Already-settled receipts scrolled above the window must stay
+				// above instead of piling up at the bottom.
 				for (const card of cards) {
-					if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+					if ("ask" in card && !card.ask.receipt)
+						inline.push({ kind: "ask", card, fallback: true });
 				}
 			}
 			for (const card of askLayout.fallback)
 				inline.push({ kind: "ask", card, fallback: true });
 		}
 		return rememberEntries(inline);
-	}, [visible, rowGroups, collapse, askLayout, stale]);
+	}, [visible, rowGroups, collapse, askLayout, stale, hide]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.
@@ -8852,8 +8909,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				return {
 					key: card.key,
 					firstId: card.key,
-					ids: [entry.requestId, record?.id].filter(
-						(id): id is string => id !== undefined,
+					ids: Array.from(
+						new Set(
+							[entry.requestId, record?.id, card.suppressedNoteId].filter(
+								(id): id is string => id !== undefined,
+							),
+						),
 					),
 					gap: "item",
 					type: "ask_response",
