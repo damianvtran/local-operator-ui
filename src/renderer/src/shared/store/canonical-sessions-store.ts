@@ -28,8 +28,8 @@ import {
 	type ConversationInputState,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { type StateCreator, create } from "zustand";
+import { type PersistStorage, persist } from "zustand/middleware";
 import { t } from "../../../../i18n/messages";
 import {
 	type UnreadCompletionKind,
@@ -3226,6 +3226,20 @@ export function hasActiveAdmissionTracking(): boolean {
 }
 
 /**
+ * O(1) check for whether `requestId` is currently tracked as an in-flight or
+ * early-admitted send. Prevents snapshot hydration loops from passing every
+ * historical user row into `confirmDurableAdmission` and evicting real entries
+ * from `confirmedAdmissions`.
+ */
+export function isTrackedAdmissionId(requestId: string): boolean {
+	return (
+		admissionWaiters.has(requestId) ||
+		earlyAdmittedDrafts.has(requestId) ||
+		backgroundAdmissions.has(requestId)
+	);
+}
+
+/**
  * Retire an early-admission rollback snapshot and parked `earlyAdmitted` draft
  * once HTTP succeeds or the owner's durable user row lands. Never deletes a
  * newer concurrent follow-up draft sharing `send:<sessionId>`.
@@ -5010,6 +5024,11 @@ export function scopeAnswerRows(args: {
 
 type CanonicalSessionsState = {
 	sessions: CanonicalSessionRow[];
+	/**
+	 * O(1) id -> row lookup kept in lockstep with `sessions` on every state write.
+	 * Derived and never persisted (excluded by `partialize`).
+	 */
+	sessionsById: Readonly<Record<string, CanonicalSessionRow>>;
 	/**
 	 * The server's durable settings intents, mirrored (`features.settings_intents`).
 	 *
@@ -7116,10 +7135,247 @@ export function mergePersistedSession(
 	return next;
 }
 
+const EMPTY_SESSIONS_BY_ID: Readonly<Record<string, CanonicalSessionRow>> =
+	Object.freeze(Object.create(null) as Record<string, CanonicalSessionRow>);
+
+function buildSessionsById(
+	sessions: readonly CanonicalSessionRow[],
+): Readonly<Record<string, CanonicalSessionRow>> {
+	if (sessions.length === 0) return EMPTY_SESSIONS_BY_ID;
+	const map: Record<string, CanonicalSessionRow> = Object.create(null);
+	for (let i = 0; i < sessions.length; i += 1) {
+		const row = sessions[i];
+		map[row.session_id] = row;
+	}
+	return map;
+}
+
+function withSyncedSessionsById(
+	state: CanonicalSessionsState,
+	patch: unknown,
+): unknown {
+	if (patch === state || patch === null || typeof patch !== "object") {
+		return patch;
+	}
+	const record = patch as Partial<CanonicalSessionsState>;
+	if (
+		"sessions" in record &&
+		Array.isArray(record.sessions) &&
+		record.sessions !== state.sessions &&
+		!(
+			"sessionsById" in record &&
+			record.sessionsById !== undefined &&
+			record.sessionsById !== state.sessionsById
+		)
+	) {
+		return { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	return patch;
+}
+
+type PersistedCanonicalSessions = Partial<CanonicalSessionsState>;
+
+let lastForgottenSource: CanonicalSessionsState["forgotten"] | null = null;
+let lastForgottenPersisted: CanonicalSessionsState["forgotten"] = {};
+let lastDraftsSource: CanonicalSessionsState["drafts"] | null = null;
+let lastDraftsPersisted: CanonicalSessionsState["drafts"] = {};
+let lastCanonicalPartialTuple: {
+	activeSessionId: string | null;
+	activeDraftKey: string | null;
+	cwd: string;
+	forgotten: CanonicalSessionsState["forgotten"];
+	drafts: CanonicalSessionsState["drafts"];
+	result: PersistedCanonicalSessions;
+} | null = null;
+let lastCanonicalWrittenStorage: Storage | null = null;
+let lastCanonicalWrittenState: PersistedCanonicalSessions | null = null;
+let lastCanonicalWrittenVersion: number | undefined;
+
+function resetCanonicalPersistCache(): void {
+	lastCanonicalPartialTuple = null;
+	lastCanonicalWrittenStorage = null;
+	lastCanonicalWrittenState = null;
+	lastCanonicalWrittenVersion = undefined;
+}
+
+function partializeCanonicalSessions(
+	state: CanonicalSessionsState,
+): PersistedCanonicalSessions {
+	if (
+		lastCanonicalPartialTuple !== null &&
+		state.activeSessionId === lastCanonicalPartialTuple.activeSessionId &&
+		state.activeDraftKey === lastCanonicalPartialTuple.activeDraftKey &&
+		state.cwd === lastCanonicalPartialTuple.cwd &&
+		state.forgotten === lastCanonicalPartialTuple.forgotten &&
+		state.drafts === lastCanonicalPartialTuple.drafts
+	) {
+		return lastCanonicalPartialTuple.result;
+	}
+	if (state.forgotten !== lastForgottenSource) {
+		lastForgottenSource = state.forgotten;
+		lastForgottenPersisted = Object.fromEntries(
+			Object.entries(state.forgotten).map(([id, fact]) => [
+				id,
+				{ at: 0, title: fact.title },
+			]),
+		);
+	}
+	if (state.drafts !== lastDraftsSource) {
+		lastDraftsSource = state.drafts;
+		lastDraftsPersisted = Object.fromEntries(
+			Object.entries(state.drafts).map(([key, draft]) => [
+				key,
+				{
+					...draft,
+					pending: false,
+					earlyAdmitted: undefined,
+					warmId: undefined,
+					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
+					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
+					// preserving lightweight `digest` image refs and disk file paths.
+					...(draft.submittedImages
+						? {
+								submittedImages: draft.submittedImages.filter(isChatImageRef),
+							}
+						: {}),
+					...(draft.submittedAttachments
+						? {
+								submittedAttachments: draft.submittedAttachments.filter(
+									(item) =>
+										!(
+											typeof item === "string" &&
+											(item.startsWith("data:") || item.startsWith("blob:"))
+										),
+								),
+							}
+						: {}),
+					...(draft.undelivered
+						? {
+								undelivered: {
+									...draft.undelivered,
+									attachments: draft.undelivered.attachments.filter(
+										(item) =>
+											!(
+												typeof item === "string" &&
+												(item.startsWith("data:") || item.startsWith("blob:"))
+											),
+									),
+								},
+							}
+						: {}),
+				},
+			]),
+		);
+	}
+	const result: PersistedCanonicalSessions = {
+		activeSessionId: state.activeSessionId,
+		activeDraftKey: state.activeDraftKey,
+		cwd: state.cwd,
+		forgotten: lastForgottenPersisted,
+		drafts: lastDraftsPersisted,
+	};
+	lastCanonicalPartialTuple = {
+		activeSessionId: state.activeSessionId,
+		activeDraftKey: state.activeDraftKey,
+		cwd: state.cwd,
+		forgotten: state.forgotten,
+		drafts: state.drafts,
+		result,
+	};
+	return result;
+}
+
+const canonicalSessionsRawStorage =
+	quotaSafePersistStorage<PersistedCanonicalSessions>({
+		storeName: "canonical-sessions-storage",
+		lastResort: shrinkPersistedSessions,
+	});
+
+// Skip `JSON.stringify` + `localStorage.setItem` completely when Zustand's
+// persist wrapper fires for non-persisted fields (`sessions`, `loading`,
+// `error`, `answerSeq`, `settingsIntents`). `partializeCanonicalSessions`
+// returns the exact cached object ref whenever the 5 persisted field refs match.
+const canonicalSessionsPersistStorage: PersistStorage<PersistedCanonicalSessions> =
+	{
+		getItem: (name) => {
+			resetCanonicalPersistCache();
+			return canonicalSessionsRawStorage.getItem(name);
+		},
+		setItem: (name, value) => {
+			let currentStorage: Storage | null = null;
+			try {
+				currentStorage = globalThis.localStorage ?? null;
+			} catch {
+				currentStorage = null;
+			}
+			if (
+				currentStorage !== null &&
+				currentStorage === lastCanonicalWrittenStorage &&
+				value.state === lastCanonicalWrittenState &&
+				value.version === lastCanonicalWrittenVersion
+			) {
+				return;
+			}
+			canonicalSessionsRawStorage.setItem(name, value);
+			lastCanonicalWrittenStorage = currentStorage;
+			lastCanonicalWrittenState = value.state;
+			lastCanonicalWrittenVersion = value.version;
+		},
+		removeItem: (name) => {
+			resetCanonicalPersistCache();
+			canonicalSessionsRawStorage.removeItem(name);
+		},
+	};
+
+type CanonicalSessionsCreator = StateCreator<
+	CanonicalSessionsState,
+	[["zustand/persist", unknown]],
+	[]
+>;
+
+function createWithSessionsById(
+	creator: (
+		set: Parameters<CanonicalSessionsCreator>[0],
+		get: Parameters<CanonicalSessionsCreator>[1],
+	) => CanonicalSessionsState,
+): CanonicalSessionsCreator {
+	return (rawSet, get, api) => {
+		const wrapPartial = (partial: unknown): unknown =>
+			typeof partial === "function"
+				? (state: CanonicalSessionsState) =>
+						withSyncedSessionsById(
+							state,
+							(partial as (s: CanonicalSessionsState) => unknown)(state),
+						)
+				: withSyncedSessionsById(get(), partial);
+		const set: Parameters<CanonicalSessionsCreator>[0] = (
+			partial: unknown,
+			replace?: boolean,
+		) => {
+			if (replace === true) {
+				rawSet(wrapPartial(partial) as never, true);
+				return;
+			}
+			rawSet(wrapPartial(partial) as never, replace);
+		};
+		const origApiSetState = api.setState;
+		// Keep `sessionsById` synchronized for direct external `setState` calls too.
+		api.setState = (partial: unknown, replace?: boolean) => {
+			if (replace === true) {
+				origApiSetState(wrapPartial(partial) as never, true);
+				return;
+			}
+			origApiSetState(wrapPartial(partial) as never, replace);
+		};
+		return creator(set, get);
+	};
+}
+
 export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 	persist(
-		(set, get) => ({
+		createWithSessionsById((set, get) => ({
 			sessions: [],
+			sessionsById: EMPTY_SESSIONS_BY_ID,
 			settingsIntents: EMPTY_SETTINGS_INTENTS,
 			/*
 			 * Each writer commits only when the transition returned a NEW mirror: the
@@ -7141,16 +7397,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				});
 			},
 			applySettingsIntentFrame: (sessionId, kind, intent) => {
+				const current = get().settingsIntents;
+				const next = applyIntentFrame(current, sessionId, kind, intent);
+				if (next === current) return;
 				set((state) => {
-					const next = applyIntentFrame(
-						state.settingsIntents,
-						sessionId,
-						kind,
-						intent,
-					);
-					return next === state.settingsIntents
+					const updated =
+						state.settingsIntents === current
+							? next
+							: applyIntentFrame(
+									state.settingsIntents,
+									sessionId,
+									kind,
+									intent,
+								);
+					return updated === state.settingsIntents
 						? state
-						: { settingsIntents: next };
+						: { settingsIntents: updated };
 				});
 			},
 			applySettingsIntentSlots: (sessionId, slots) => {
@@ -7321,9 +7583,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * across a press cannot supersede that press - the pin's (`PinFact`) or
 				 * the archive's (`archiveFacts`).
 				 */
-				const answerAt = get().answerSeq + 1;
-				set({ answerSeq: answerAt });
-				set({ loading: true, error: null });
+				const currentState = get();
+				const answerAt = currentState.answerSeq + 1;
+				// Fold answerSeq and loading/error into a single transition (skipping
+				// redundant loading/error writes when already loading with no error).
+				set(
+					currentState.loading && currentState.error === null
+						? { answerSeq: answerAt }
+						: { answerSeq: answerAt, loading: true, error: null },
+				);
 				try {
 					const result = await coalesceSessionCatalogueRequest(
 						limit,
@@ -8743,20 +9011,34 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 			},
 			applyAttention: (sessionId, attention) => {
+				const current = get();
+				const merged = mergeAttentionInto(
+					current.sessions,
+					sessionId,
+					attention,
+				);
+				// Pre-`set` identity guard avoids invoking Zustand's persist wrapper on
+				// unchanged frames.
+				if (merged === current.sessions) return;
 				set((state) => {
-					const sessions = mergeAttentionInto(
-						state.sessions,
-						sessionId,
-						attention,
+					const sessions =
+						state.sessions === current.sessions
+							? merged
+							: mergeAttentionInto(state.sessions, sessionId, attention);
+					if (sessions === state.sessions) return state;
+					const updatedRow = sessions.find(
+						(row) => row.session_id === sessionId,
 					);
-					// Identity, not equality: an unchanged merge must not re-render every
-					// row of a 500-row sidebar for a beat that carried nothing new.
-					return sessions === state.sessions ? state : { ...state, sessions };
+					const sessionsById = updatedRow
+						? { ...state.sessionsById, [sessionId]: updatedRow }
+						: buildSessionsById(sessions);
+					return { ...state, sessions, sessionsById };
 				});
 			},
 			applyAttentionMany: (states) => {
-				set((state) => {
-					let sessions = state.sessions;
+				if (states.length === 0) return;
+				const applyBatch = (base: CanonicalSessionRow[]) => {
+					let sessions = base;
 					for (const attention of states) {
 						/*
 						 * The identity is DERIVED from the state's own namespaced
@@ -8783,6 +9065,16 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							attention,
 						);
 					}
+					return sessions;
+				};
+				const current = get();
+				const merged = applyBatch(current.sessions);
+				if (merged === current.sessions) return;
+				set((state) => {
+					const sessions =
+						state.sessions === current.sessions
+							? merged
+							: applyBatch(state.sessions);
 					return sessions === state.sessions ? state : { ...state, sessions };
 				});
 			},
@@ -8839,10 +9131,51 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				};
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
+				// Scan before calling `set()` or cloning `state.sessions` so no-op
+				// status frames allocate nothing and skip Zustand's persist wrapper.
+				const inspect = (list: readonly CanonicalSessionRow[]) => {
+					let index = -1;
+					let hasForeignEpoch = false;
+					for (let i = 0; i < list.length; i += 1) {
+						const row = list[i];
+						if (row.session_id === sessionId) index = i;
+						if (
+							!hasForeignEpoch &&
+							(row.status_epoch !== undefined ||
+								row.status_revision !== undefined) &&
+							row.status_epoch !== epoch
+						) {
+							hasForeignEpoch = true;
+						}
+					}
+					let targetUnchanged = true;
+					if (index >= 0) {
+						const row = list[index];
+						const countsMoved =
+							counts !== undefined &&
+							(Object.keys(counts) as (keyof SessionStatusFrameCounts)[]).some(
+								(key) => row[key] !== counts[key],
+							);
+						targetUnchanged =
+							!countsMoved &&
+							row.status?.code === status.code &&
+							row.status?.label === status.label &&
+							row.status_revision === revision &&
+							row.status_epoch === epoch;
+					}
+					return { index, hasForeignEpoch, targetUnchanged };
+				};
+				const pre = inspect(get().sessions);
+				if (!pre.hasForeignEpoch && (pre.index < 0 || pre.targetUnchanged)) {
+					return;
+				}
 				set((state) => {
-					const index = state.sessions.findIndex(
-						(row) => row.session_id === sessionId,
+					const { index, hasForeignEpoch, targetUnchanged } = inspect(
+						state.sessions,
 					);
+					if (!hasForeignEpoch && (index < 0 || targetUnchanged)) {
+						return state;
+					}
 					/*
 					 * EVERY STAMP FROM ANOTHER EPOCH IS RETIRED, not every stamp when the
 					 * epoch merely moved: a row stamped with THIS epoch (a list response
@@ -8850,7 +9183,25 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * first frame of its epoch) holds a live counter, and dropping it would
 					 * hand a later, staler list the win it is being denied.
 					 */
-					let retired = false;
+					if (!hasForeignEpoch) {
+						const sessions = state.sessions.slice();
+						const updatedRow: CanonicalSessionRow = {
+							...sessions[index],
+							...counts,
+							status,
+							status_revision: revision,
+							status_epoch: epoch,
+						};
+						sessions[index] = updatedRow;
+						return {
+							...state,
+							sessions,
+							sessionsById: {
+								...state.sessionsById,
+								[sessionId]: updatedRow,
+							},
+						};
+					}
 					const sessions = state.sessions.map((row) => {
 						if (
 							(row.status_epoch === undefined &&
@@ -8858,7 +9209,6 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							row.status_epoch === epoch
 						)
 							return row;
-						retired = true;
 						// Omitted rather than set to `undefined`: "no stamp" is an absent key,
 						// which is what the list merge and the wire both read.
 						const {
@@ -8868,30 +9218,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						} = row;
 						return rest;
 					});
-					if (index < 0) return retired ? { ...state, sessions } : state;
-					const row = sessions[index];
-					// Identity, not equality: an unchanged frame must not re-render every
-					// row of a 500-row sidebar for a level that carried nothing new.
-					const countsMoved =
-						counts !== undefined &&
-						(Object.keys(counts) as (keyof SessionStatusFrameCounts)[]).some(
-							(key) => row[key] !== counts[key],
-						);
-					const unchanged =
-						!countsMoved &&
-						row.status?.code === status.code &&
-						row.status?.label === status.label &&
-						row.status_revision === revision &&
-						row.status_epoch === epoch;
-					if (unchanged && !retired) return state;
-					if (!unchanged)
+					if (index >= 0 && !targetUnchanged) {
 						sessions[index] = {
-							...row,
+							...sessions[index],
 							...counts,
 							status,
 							status_revision: revision,
 							status_epoch: epoch,
 						};
+					}
 					return { ...state, sessions };
 				});
 			},
@@ -10501,7 +10836,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						Object.keys(deviceFacts).length === 0 &&
 						peerSnapshotAt === undefined
 					)
-						return {};
+						return state;
 					return {
 						sessions,
 						placementFacts: facts,
@@ -10513,7 +10848,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					};
 				});
 			},
-		}),
+		})),
 		{
 			name: "canonical-sessions-storage",
 			/*
@@ -10523,90 +10858,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * text, and trims `forgotten` to its newest entries - it only ever runs
 			 * once the platform has refused the full and the image-free copies.
 			 */
-			storage: quotaSafePersistStorage<Partial<CanonicalSessionsState>>({
-				storeName: "canonical-sessions-storage",
-				lastResort: shrinkPersistedSessions,
-			}),
+			storage: canonicalSessionsPersistStorage,
 			merge: mergePersistedSession,
-			partialize: (state) => ({
-				activeSessionId: state.activeSessionId,
-				activeDraftKey: state.activeDraftKey,
-				cwd: state.cwd,
-				/*
-				 * THE TOMBSTONES GO WITH IT, SO THE UI'S OWN GONE-STATE SURVIVES A
-				 * RELOAD (QA round 2's Q1, second half).
-				 *
-				 * A daemon that keeps answering 200 for a conversation it has just been
-				 * told to delete - which is what QA measured, and what the round sent to
-				 * the backend - leaves the client nothing to read the deletion from after
-				 * a reload: the stream opens, the transcript hydrates, and the pane
-				 * offers a writable composer over a conversation the user removed. What
-				 * THIS window did, it knows, and that is a durable fact about its own act
-				 * rather than a claim about the store: persisting it is what lets the pane
-				 * land on the missing-session notice on the first paint after a reload.
-				 *
-				 * `at` IS DELIBERATELY NOT PERSISTED, and 0 is the correct value for a
-				 * restored one: the stamp orders a tombstone against reads that were in
-				 * flight INSIDE one process, and a reload has none. Written as 0, any page
-				 * the fresh process asks for outranks the record, so the resurrection rule
-				 * still revives a conversation the store really does carry again - a
-				 * restored tombstone self-heals on the first page that lists the id, while
-				 * a page that omits it leaves the id hidden, which is the same rule the
-				 * live process applies one second earlier.
-				 */
-				forgotten: Object.fromEntries(
-					Object.entries(state.forgotten).map(([id, fact]) => [
-						id,
-						{ at: 0, title: fact.title },
-					]),
-				),
-				drafts: Object.fromEntries(
-					Object.entries(state.drafts).map(([key, draft]) => [
-						key,
-						{
-							...draft,
-							pending: false,
-							earlyAdmitted: undefined,
-							warmId: undefined,
-							// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
-							// before `quotaSafePersistStorage` calls `JSON.stringify`, while
-							// preserving lightweight `digest` image refs and disk file paths.
-							...(draft.submittedImages
-								? {
-										submittedImages:
-											draft.submittedImages.filter(isChatImageRef),
-									}
-								: {}),
-							...(draft.submittedAttachments
-								? {
-										submittedAttachments: draft.submittedAttachments.filter(
-											(item) =>
-												!(
-													typeof item === "string" &&
-													(item.startsWith("data:") || item.startsWith("blob:"))
-												),
-										),
-									}
-								: {}),
-							...(draft.undelivered
-								? {
-										undelivered: {
-											...draft.undelivered,
-											attachments: draft.undelivered.attachments.filter(
-												(item) =>
-													!(
-														typeof item === "string" &&
-														(item.startsWith("data:") ||
-															item.startsWith("blob:"))
-													),
-											),
-										},
-									}
-								: {}),
-						},
-					]),
-				),
-			}),
+			partialize: partializeCanonicalSessions,
 		},
 	),
 );

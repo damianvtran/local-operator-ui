@@ -229,7 +229,12 @@ async function sendDesktopRequest(
 			const ipcPromise = abortId
 				? desktop.request(request, abortId)
 				: desktop.request(request);
-			const bounded = withDeadline(ipcPromise, request, signal);
+			const bounded = withDeadline(
+				ipcPromise,
+				request,
+				signal,
+				abortId ? () => desktop.abortRequest?.(abortId) : undefined,
+			);
 			let raced: Promise<DesktopResponse>;
 			if (signal) {
 				bounded.catch(() => {});
@@ -332,6 +337,7 @@ function withDeadline(
 	pending: Promise<DesktopResponse>,
 	request: DesktopRequest,
 	signal?: AbortSignal,
+	onTimeout?: () => void,
 ): Promise<DesktopResponse> {
 	const timeoutMs = desktopRequestTimeoutMs(request);
 	let timer: ReturnType<typeof setTimeout>;
@@ -341,6 +347,7 @@ function withDeadline(
 		pending,
 		new Promise<never>((_, reject) => {
 			timer = setTimeout(() => {
+				onTimeout?.();
 				const detail = desktopRequestDeadlineDetail(request.op, timeoutMs);
 				reject(
 					new DesktopControlError(null, detail.message, undefined, detail.code),

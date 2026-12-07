@@ -284,269 +284,410 @@ export const sessionStatusTransitions = {
 	},
 };
 
-export function useDesktopFeed(): DesktopFeedConnection {
+type NativeDesktopFeed = NonNullable<
+	NonNullable<
+		NonNullable<NonNullable<typeof globalThis.window>["api"]>["desktop"]
+	>["feed"]
+>;
+
+type DesktopFeedKey = keyof DesktopFeedConnection;
+
+export type UseDesktopFeedOptions = {
+	/**
+	 * Optional subset of fields this consumer observes. When supplied, updates
+	 * to unpicked fields do not call `setState` on this hook instance.
+	 */
+	pick?: readonly DesktopFeedKey[];
+	/**
+	 * When `false`, this caller does not participate in the shared feed
+	 * subscription (no refcount bump, no store reset, no re-renders).
+	 */
+	enabled?: boolean;
+};
+
+type FeedSnapshotState = Omit<DesktopFeedConnection, "available">;
+
+type FeedSubscriber = {
+	pick: ReadonlySet<DesktopFeedKey> | null;
+	setConnected: (v: boolean) => void;
+	setReported: (v: boolean) => void;
+	setCatalogueRevision: (v: number | null) => void;
+	setActivityRevision: (v: number) => void;
+	setAuthoringRevision: (v: number | null) => void;
+	setAuthoringReconnectRevision: (v: number) => void;
+	setCodeRequestsRevision: (
+		v: { sessionId: string; revision: number } | null,
+	) => void;
+	setVoiceActive: (
+		v: { session_id: string; enabled_at: number } | null | undefined,
+	) => void;
+	setConfigChange: (v: DesktopFeedConnection["configChange"]) => void;
+};
+
+const EMPTY_FEED_STATE: FeedSnapshotState = {
+	connected: false,
+	reported: false,
+	catalogueRevision: null,
+	activityRevision: 0,
+	authoringRevision: null,
+	authoringReconnectRevision: 0,
+	codeRequestsRevision: null,
+	voiceActive: undefined,
+	configChange: null,
+};
+
+// Module-level ref-counted singleton binding: one `native.subscribe` and one
+// `native.watchState` per window across all mounted `useDesktopFeed` callers,
+// automatically reset when `window.api.desktop.feed` changes between tests.
+let boundNative: NativeDesktopFeed | null = null;
+let offNativeState: (() => void) | null = null;
+let offNativeFrames: (() => void) | null = null;
+let singletonWasConnected = false;
+let singletonHasConnected = false;
+let singletonState: FeedSnapshotState = { ...EMPTY_FEED_STATE };
+const feedSubscribers = new Set<FeedSubscriber>();
+
+function wantsKey(sub: FeedSubscriber, key: DesktopFeedKey): boolean {
+	return sub.pick === null || sub.pick.has(key);
+}
+
+function detachNativeFeed(resetAll: boolean): void {
+	offNativeFrames?.();
+	offNativeFrames = null;
+	offNativeState?.();
+	offNativeState = null;
+	singletonWasConnected = false;
+	singletonHasConnected = false;
+	// Clear the entire snapshot when the last subscriber unmounts (not only when
+	// `native` swaps) so a later remount on the same feed starts clean instead of
+	// replaying stale edge frames like `configChange` before local-write guards run.
+	singletonState = { ...EMPTY_FEED_STATE };
+	if (resetAll) {
+		feedSubscribers.clear();
+		boundNative = null;
+	}
+}
+
+function ensureNativeFeedAttached(native: NativeDesktopFeed): void {
+	if (boundNative !== native) {
+		detachNativeFeed(true);
+		boundNative = native;
+	}
+	if (offNativeFrames && offNativeState) return;
+	const applyAttention = useCanonicalSessionsStore.getState().applyAttention;
+	const applySessionStatus =
+		useCanonicalSessionsStore.getState().applySessionStatus;
+	offNativeState = native.watchState(({ connected: nextConnected }) => {
+		let reconnected = false;
+		if (nextConnected) {
+			if (singletonHasConnected && !singletonWasConnected) {
+				// A reconnect starts from a backend baseline rather than replaying
+				// changes during the outage. Invalidate once even when its revision
+				// did not advance because there were no feed subscribers.
+				singletonState.authoringReconnectRevision += 1;
+				reconnected = true;
+			}
+			singletonHasConnected = true;
+		}
+		/*
+		 * A DROPPED CONNECTION WIPES WHAT WAS LEARNED ABOUT THE HOST: the daemon
+		 * may be replaced before it returns, and the renderer is not reloaded
+		 * when that happens. Wiped on the drop rather than on the return so an
+		 * outage never leaves a lock the record cannot vouch for.
+		 */
+		if (!nextConnected) hostPublishRecord.reset();
+		/*
+		 * The prompt notice is live-only: a frame lost in the outage could be the
+		 * one that closes it, so a dropped feed clears every standing notice
+		 * rather than leave one up for a prompt that has already ended.
+		 */
+		if (!nextConnected) clearAuthorizeNotices();
+		singletonWasConnected = nextConnected;
+		singletonState.reported = true;
+		singletonState.connected = nextConnected;
+		for (const sub of feedSubscribers) {
+			if (reconnected && wantsKey(sub, "authoringReconnectRevision")) {
+				sub.setAuthoringReconnectRevision(
+					singletonState.authoringReconnectRevision,
+				);
+			}
+			if (wantsKey(sub, "reported")) sub.setReported(true);
+			if (wantsKey(sub, "connected")) sub.setConnected(nextConnected);
+		}
+	});
+	offNativeFrames = native.subscribe((frame: DesktopFeedFrame) => {
+		/* Every feed frame names the process that produced it (applied ONCE per frame). */
+		hostPublishRecord.observeProcess(frame.epoch);
+		if (frame.type === "attention") {
+			applyAttention(frame.session_id, frame.payload);
+			/*
+			 * A STANDING or NEW completion mark is one of the two edges that always
+			 * accompanies a finished turn, so it re-reads the catalogue (see
+			 * `activityRevision`). `unseen === false` - a receipt being CLEARED - is
+			 * deliberately not one: an acknowledgement writes no transcript byte, so
+			 * no row's time moved and there is nothing to re-read.
+			 */
+			if (frame.payload.unseen === true) {
+				singletonState.activityRevision += 1;
+				const next = singletonState.activityRevision;
+				for (const sub of feedSubscribers) {
+					if (wantsKey(sub, "activityRevision")) sub.setActivityRevision(next);
+				}
+			}
+			return;
+		}
+		/*
+		 * The row's status, pushed instead of re-read. Projected onto its two
+		 * fields (`code`, `label`) so wire `revision` is never stamped onto
+		 * `row.status`. Dispatched once per frame across all mounted hooks.
+		 */
+		if (frame.type === "session_status") {
+			applySessionStatus(
+				frame.session_id,
+				{ code: frame.payload.code, label: frame.payload.label },
+				frame.payload.revision,
+				frame.epoch,
+				statusFrameCounts(frame.payload),
+			);
+			publishSessionStatusTransition(frame);
+			singletonState.activityRevision += 1;
+			const next = singletonState.activityRevision;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "activityRevision")) sub.setActivityRevision(next);
+			}
+			return;
+		}
+		if (frame.type === "catalogue") {
+			const next = frame.payload.revision;
+			singletonState.catalogueRevision = next;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "catalogueRevision")) sub.setCatalogueRevision(next);
+			}
+			return;
+		}
+		if (frame.type === "settings_intent") {
+			useCanonicalSessionsStore
+				.getState()
+				.applySettingsIntentFrame(
+					frame.session_id,
+					frame.payload.kind,
+					frame.payload.intent,
+				);
+			return;
+		}
+		if (frame.type === "authoring") {
+			const next = frame.payload.revision;
+			singletonState.authoringRevision = next;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "authoringRevision")) sub.setAuthoringRevision(next);
+			}
+		}
+		if (frame.type === "code_requests") {
+			const next = {
+				sessionId: frame.session_id,
+				revision: frame.payload.revision,
+			};
+			singletonState.codeRequestsRevision = next;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "codeRequestsRevision"))
+					sub.setCodeRequestsRevision(next);
+			}
+			return;
+		}
+		if (frame.type === "notifications") {
+			publishNotificationsFrame(frame);
+			return;
+		}
+		if (frame.type === "agent.avatar.changed") {
+			const key = `${frame.epoch}:${frame.seq}`;
+			if (lastAvatarFrameKey !== key) {
+				lastAvatarFrameKey = key;
+				applyAgentAvatarFrame(frame.payload);
+			}
+			return;
+		}
+		if (frame.type === "team_bridge_authorize") {
+			applyAuthorizeFrame(frame.payload, `${frame.epoch}:${frame.seq}`);
+			return;
+		}
+		if (frame.type === "voice") {
+			const next = frame.payload.active ?? null;
+			singletonState.voiceActive = next;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "voiceActive")) sub.setVoiceActive(next);
+			}
+			return;
+		}
+		if (frame.type === "config") {
+			const next = {
+				changedKeys: frame.payload.changed_keys,
+				language: frame.payload.language,
+				epoch: frame.epoch,
+				seq: frame.seq,
+			};
+			singletonState.configChange = next;
+			for (const sub of feedSubscribers) {
+				if (wantsKey(sub, "configChange")) sub.setConfigChange(next);
+			}
+		}
+	});
+}
+
+function readInitialFeedState(
+	native: NativeDesktopFeed | undefined,
+): FeedSnapshotState {
+	// Shallow-copy level state for late mounts without replaying already-delivered
+	// edge frames (`configChange`) emitted before this hook subscribed.
+	return native && native === boundNative
+		? { ...singletonState, configChange: null }
+		: EMPTY_FEED_STATE;
+}
+
+export function useDesktopFeed(
+	options?: UseDesktopFeedOptions,
+): DesktopFeedConnection {
+	const enabled = options?.enabled !== false;
 	const capabilities = useDesktopCapabilities();
 	/*
 	 * `globalThis.window` rather than `window`: this hook is rendered by suites
 	 * that paint the page with `react-dom/server`, where no `window` exists and a
 	 * bare reference throws `ReferenceError: window is not defined` before the
-	 * markup is produced. The file's own note above already states the contract
-	 * (the transcript is server-rendered by its paint tests), so this is the
-	 * guard that contract implies rather than a new exception: `globalThis.window`
-	 * is `undefined` on the server, the optional chain short-circuits, and in the
-	 * renderer it is the same object the bare reference resolved to.
+	 * markup is produced.
 	 */
 	const native = globalThis.window?.api?.desktop?.feed;
 	const available =
 		desktopFeatureEnabled(capabilities.data, "desktop_feed") && Boolean(native);
-	const [connected, setConnected] = useState(false);
-	const [reported, setReported] = useState(false);
+	const initial = readInitialFeedState(native);
+	const [connected, setConnected] = useState(() => initial.connected);
+	const [reported, setReported] = useState(() => initial.reported);
 	const [catalogueRevision, setCatalogueRevision] = useState<number | null>(
-		null,
+		() => initial.catalogueRevision,
 	);
-	const [activityRevision, setActivityRevision] = useState(0);
+	const [activityRevision, setActivityRevision] = useState(
+		() => initial.activityRevision,
+	);
 	const [authoringRevision, setAuthoringRevision] = useState<number | null>(
-		null,
+		() => initial.authoringRevision,
 	);
-	const [authoringReconnectRevision, setAuthoringReconnectRevision] =
-		useState(0);
+	const [authoringReconnectRevision, setAuthoringReconnectRevision] = useState(
+		() => initial.authoringReconnectRevision,
+	);
 	const [codeRequestsRevision, setCodeRequestsRevision] = useState<{
 		sessionId: string;
 		revision: number;
-	} | null>(null);
+	} | null>(() => initial.codeRequestsRevision);
 	const [voiceActive, setVoiceActive] = useState<
 		{ session_id: string; enabled_at: number } | null | undefined
-	>(undefined);
-	const [configChange, setConfigChange] = useState<{
-		changedKeys: string[];
-		language: string;
-		epoch: string;
-		seq: number;
-	} | null>(null);
-	// The feed's `open` snapshot is intentionally not enough to detect a missed
-	// authoring change: a no-subscriber baseline can retain the same revision.
-	// Track transport history instead, and only publish recovery after we have
-	// observed a successful connection followed by a later successful connection.
-	const wasConnected = useRef(false);
-	const hasConnected = useRef(false);
+	>(() => initial.voiceActive);
+	const [configChange, setConfigChange] = useState<
+		DesktopFeedConnection["configChange"]
+	>(() => initial.configChange);
+
+	// Track `pick` via ref so inline arrays at call sites do not tear down and
+	// re-register the subscriber on every render. Also uses only `useState`,
+	// `useRef`, and `useEffect` to stay compatible with minimal React hook stubs
+	// in `scripts/session-status-feed.test.mjs`.
+	const pickListRef = useRef<readonly DesktopFeedKey[] | undefined>(undefined);
+	const pickSetRef = useRef<ReadonlySet<DesktopFeedKey> | null>(null);
+	const nextPick = options?.pick;
+	if (nextPick !== pickListRef.current) {
+		pickListRef.current = nextPick;
+		pickSetRef.current = nextPick ? new Set(nextPick) : null;
+	}
+	const subscriberRef = useRef<FeedSubscriber | null>(null);
+	if (subscriberRef.current) {
+		subscriberRef.current.pick = pickSetRef.current;
+	}
 
 	useEffect(() => {
+		if (!enabled) return;
 		if (!available || !native) {
 			// The gate closing must also clear the state it published: a backend
 			// that loses the capability (a downgrade under a running app) must not
 			// leave the sidebar rendering a connection it no longer has.
-			wasConnected.current = false;
 			setConnected(false);
 			setReported(false);
 			/* The runtime may have changed under us (see `host-publish-record.ts`). */
 			hostPublishRecord.reset();
 			return;
 		}
-		const applyAttention = useCanonicalSessionsStore.getState().applyAttention;
-		const applySessionStatus =
-			useCanonicalSessionsStore.getState().applySessionStatus;
-		const offState = native.watchState(({ connected: nextConnected }) => {
-			if (nextConnected) {
-				if (hasConnected.current && !wasConnected.current) {
-					// A reconnect starts from a backend baseline rather than replaying
-					// changes during the outage. Invalidate once even when its revision
-					// did not advance because there were no feed subscribers.
-					setAuthoringReconnectRevision((revision) => revision + 1);
-				}
-				hasConnected.current = true;
-			}
-			/*
-			 * A DROPPED CONNECTION WIPES WHAT WAS LEARNED ABOUT THE HOST: the daemon
-			 * may be replaced before it returns, and the renderer is not reloaded
-			 * when that happens. Wiped on the drop rather than on the return so an
-			 * outage never leaves a lock the record cannot vouch for.
-			 */
-			if (!nextConnected) hostPublishRecord.reset();
-			/*
-			 * The prompt notice is live-only: a frame lost in the outage could be the
-			 * one that closes it, so a dropped feed clears every standing notice
-			 * rather than leave one up for a prompt that has already ended.
-			 */
-			if (!nextConnected) clearAuthorizeNotices();
-			wasConnected.current = nextConnected;
-			setReported(true);
-			setConnected(nextConnected);
-		});
-		const offFrames = native.subscribe((frame: DesktopFeedFrame) => {
-			/* Every feed frame names the process that produced it. */
-			hostPublishRecord.observeProcess(frame.epoch);
-			if (frame.type === "attention") {
-				applyAttention(frame.session_id, frame.payload);
-				/*
-				 * A STANDING or NEW completion mark is one of the two edges that always
-				 * accompanies a finished turn, so it re-reads the catalogue (see
-				 * `activityRevision`). `unseen === false` - a receipt being CLEARED - is
-				 * deliberately not one: an acknowledgement writes no transcript byte, so
-				 * no row's time moved and there is nothing to re-read.
-				 */
-				if (frame.payload.unseen === true) {
-					setActivityRevision((revision) => revision + 1);
-				}
-				return;
-			}
-			/*
-			 * The row's status, pushed instead of re-read. `payload` is the backend's
-			 * DERIVED pair plus the revision it was published under, and `epoch` is the
-			 * feed process's - passed through untouched because it is the half of the
-			 * stamp that makes a restart's counters distinguishable from a live one's.
-			 *
-			 * The pair is PROJECTED onto its two fields rather than passed through as
-			 * the payload: the store writes its `status` argument onto the row verbatim,
-			 * so handing it the payload stamps a `revision` key onto a row whose status
-			 * type has no such field. That is invisible in TypeScript - the wire payload
-			 * is structurally assignable to `SessionCatalogueStatus` - which is why the
-			 * projection is written out here instead of being left to the types.
-			 *
-			 * Captured from `getState()` once per subscription rather than called
-			 * through the hook, exactly as `applyAttention` above is: the handler is
-			 * not a render, and a zustand action is stable for the store's lifetime.
-			 */
-			if (frame.type === "session_status") {
-				applySessionStatus(
-					frame.session_id,
-					{ code: frame.payload.code, label: frame.payload.label },
-					frame.payload.revision,
-					frame.epoch,
-					statusFrameCounts(frame.payload),
-				);
-				/*
-				 * THE DOCK'S CLAIM IS DERIVED FROM A 10 s POLL THAT IS PAUSED WHILE THE
-				 * WINDOW IS HIDDEN, so the frame is also published to the record that
-				 * lets the claim's owner re-read the index on the edge
-				 * (`use-queued-ask-attention.ts`). Published AFTER the store write so a
-				 * listener reading the store sees it applied.
-				 */
-				publishSessionStatusTransition(frame);
-				/*
-				 * THE OTHER ALWAYS-PUBLISHED EDGE of a turn that started or finished:
-				 * the derived pair moved, and the row's bin/label read a clock this
-				 * frame does not carry, so the list is re-read. The backend dedupes
-				 * clock-only republishes (`status_dedupe_key`), so every frame that
-				 * arrives here is a real transition rather than a ticking age.
-				 */
-				setActivityRevision((revision) => revision + 1);
-				return;
-			}
-			if (frame.type === "catalogue") {
-				setCatalogueRevision(frame.payload.revision);
-				return;
-			}
-			/*
-			 * A settings-intent slot moved (`features.settings_intents`). Applied
-			 * straight to the store's mirror, like `attention`: every mounted feed
-			 * hook receives the frame, and the mirror's generation guard makes the
-			 * second and later deliveries no-ops. A backend without the capability
-			 * never publishes the type.
-			 */
-			if (frame.type === "settings_intent") {
-				useCanonicalSessionsStore
-					.getState()
-					.applySettingsIntentFrame(
-						frame.session_id,
-						frame.payload.kind,
-						frame.payload.intent,
-					);
-				return;
-			}
-			/*
-			 * The authoring revision is EXPOSED, not acted on, for the same reason the
-			 * catalogue revision is: this hook is the transport, and what a revision
-			 * invalidates belongs to whoever owns the query keys. Here that is the
-			 * profile hooks themselves rather than the sidebar, because the sidebar is
-			 * route-scoped and `/agents` is the page these lists live on.
-			 *
-			 * Handed the revision verbatim, in the same branch shape as `catalogue`
-			 * above: a frame this build does not know falls through both.
-			 */
-			if (frame.type === "authoring") {
-				setAuthoringRevision(frame.payload.revision);
-			}
-			/*
-			 * ONE SESSION's code request ledger moved. A `code_requests` frame is
-			 * applied by EXPOSING its pair, the same shape `authoring` above takes and
-			 * for the same reason: the invalidation belongs to the session's own query
-			 * owner (`features/code-review/hooks/use-code-requests.ts`), which is also
-			 * the module that owns the key. The session id travels with the revision
-			 * because the ledger is per conversation; a frame for a session this
-			 * window is not showing is dropped by the consumer rather than by a filter
-			 * here, so the transport stays free of query knowledge.
-			 */
-			if (frame.type === "code_requests") {
-				setCodeRequestsRevision({
-					sessionId: frame.session_id,
-					revision: frame.payload.revision,
-				});
-				return;
-			}
-			/*
-			 * The notifications reel moved. Published to the module-scope record
-			 * below rather than to this call's state: see `notificationsFrameRecord`.
-			 * The invalidation belongs to the module that owns the reel's query keys,
-			 * and this hook stays free of query knowledge.
-			 */
-			if (frame.type === "notifications") {
-				publishNotificationsFrame(frame);
-				return;
-			}
-			/*
-			 * A local agent's picture changed. Applied by the module that owns the
-			 * picture's query keys (`shared/agent-avatar/agent-avatar.ts`), once per
-			 * frame: this hook is mounted by more than one component, and each mount
-			 * receives every frame, so the key collapses N deliveries into one
-			 * refresh the way `publishNotificationsFrame` does.
-			 */
-			if (frame.type === "agent.avatar.changed") {
-				const key = `${frame.epoch}:${frame.seq}`;
-				if (lastAvatarFrameKey !== key) {
-					lastAvatarFrameKey = key;
-					applyAgentAvatarFrame(frame.payload);
-				}
-				return;
-			}
-			/*
-			 * A Team Bridge Touch ID prompt moved (local-operator #4099, S-6).
-			 * Applied to the approvals module's notice store, keyed by `epoch:seq`
-			 * so the one delivery per mounted feed hook lands once.
-			 */
-			if (frame.type === "team_bridge_authorize") {
-				applyAuthorizeFrame(frame.payload, `${frame.epoch}:${frame.seq}`);
-				return;
-			}
-			/*
-			 * A `config.yml` change, exposed the same way the revisions above are:
-			 * the transport says WHAT moved; the language's own writer (locale-sync)
-			 * decides what to invalidate and whether the change is worth announcing
-			 * (slice B1).
-			 */
-			if (frame.type === "voice") {
-				setVoiceActive(frame.payload.active ?? null);
-				return;
-			}
-			if (frame.type === "config") {
-				setConfigChange({
-					changedKeys: frame.payload.changed_keys,
-					language: frame.payload.language,
-					epoch: frame.epoch,
-					seq: frame.seq,
-				});
-			}
-			// `open`, `heartbeat` and `gap` carry no renderable authoring data. The
-			// first `open` deliberately causes no invalidation because query mounts
-			// already fetch; recovery after a previously connected transport drops is
-			// published through `watchState` above, where a baseline with an unchanged
-			// revision cannot hide the outage. Unknown frame types remain a no-op for
-			// older renderers.
-		});
-		return () => {
-			offFrames();
-			offState();
+		if (boundNative !== native) {
+			detachNativeFeed(true);
+			// Assign before registering `sub` so `ensureNativeFeedAttached` does not
+			// treat `boundNative === null` as a second backend swap and wipe `sub`.
+			boundNative = native;
+		}
+		const sub: FeedSubscriber = {
+			pick: pickSetRef.current,
+			setConnected,
+			setReported,
+			setCatalogueRevision,
+			setActivityRevision,
+			setAuthoringRevision,
+			setAuthoringReconnectRevision,
+			setCodeRequestsRevision,
+			setVoiceActive,
+			setConfigChange,
 		};
-	}, [available, native]);
+		subscriberRef.current = sub;
+		feedSubscribers.add(sub);
+		const alreadyAttached = Boolean(offNativeFrames && offNativeState);
+		ensureNativeFeedAttached(native);
+		// Sync late-mounting subscribers with values published before commit.
+		if (alreadyAttached) {
+			if (wantsKey(sub, "connected") && singletonState.connected) {
+				setConnected(singletonState.connected);
+			}
+			if (wantsKey(sub, "reported") && singletonState.reported) {
+				setReported(singletonState.reported);
+			}
+			if (
+				wantsKey(sub, "catalogueRevision") &&
+				singletonState.catalogueRevision !== null
+			) {
+				setCatalogueRevision(singletonState.catalogueRevision);
+			}
+			if (
+				wantsKey(sub, "activityRevision") &&
+				singletonState.activityRevision !== 0
+			) {
+				setActivityRevision(singletonState.activityRevision);
+			}
+			if (
+				wantsKey(sub, "authoringRevision") &&
+				singletonState.authoringRevision !== null
+			) {
+				setAuthoringRevision(singletonState.authoringRevision);
+			}
+			if (
+				wantsKey(sub, "authoringReconnectRevision") &&
+				singletonState.authoringReconnectRevision !== 0
+			) {
+				setAuthoringReconnectRevision(
+					singletonState.authoringReconnectRevision,
+				);
+			}
+			if (
+				wantsKey(sub, "codeRequestsRevision") &&
+				singletonState.codeRequestsRevision !== null
+			) {
+				setCodeRequestsRevision(singletonState.codeRequestsRevision);
+			}
+			if (
+				wantsKey(sub, "voiceActive") &&
+				singletonState.voiceActive !== undefined
+			) {
+				setVoiceActive(singletonState.voiceActive);
+			}
+		}
+		return () => {
+			if (subscriberRef.current === sub) subscriberRef.current = null;
+			feedSubscribers.delete(sub);
+			if (feedSubscribers.size === 0 && boundNative === native) {
+				detachNativeFeed(false);
+			}
+		};
+	}, [enabled, available, native]);
 
 	return {
 		available,

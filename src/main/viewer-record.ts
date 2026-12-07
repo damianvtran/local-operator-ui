@@ -41,6 +41,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -145,6 +146,9 @@ export class ViewerRecordPublisher {
 	private readonly record: ViewerRecordShape;
 	private timer: NodeJS.Timeout | null = null;
 	private stopped = false;
+	private writeSeq = 0;
+	private heartbeatChain: Promise<void> = Promise.resolve();
+	private heartbeatQueued = false;
 	/**
 	 * Whether anything has been written yet.
 	 *
@@ -253,7 +257,7 @@ export class ViewerRecordPublisher {
 		this.started = true;
 		this.publish();
 		this.timer = setInterval(
-			() => this.publish(),
+			() => this.publishHeartbeatAsync(),
 			VIEWER_HEARTBEAT_INTERVAL_MS,
 		);
 		// `unref` so a heartbeat cannot be the reason a quitting app stays alive.
@@ -263,6 +267,8 @@ export class ViewerRecordPublisher {
 	/** Stop beating and remove the record. Safe to call twice. */
 	stop(): void {
 		this.stopped = true;
+		this.writeSeq += 1;
+		this.heartbeatQueued = false;
 		if (this.timer) {
 			clearInterval(this.timer);
 			this.timer = null;
@@ -270,8 +276,52 @@ export class ViewerRecordPublisher {
 		unpublishViewerRecord(this.record.pid, this.dir);
 	}
 
+	/**
+	 * Serialized async staged write used by the periodic 15 s heartbeat so the
+	 * main event loop avoids recurring sync disk writes. Explicit edge setters
+	 * (`start`, `noteSession`, `releaseSession`, `noteFocused`) stay synchronous
+	 * because `scripts/viewer-record.test.mjs` asserts immediate `readFileSync`
+	 * visibility right after each call.
+	 */
+	private publishHeartbeatAsync(): void {
+		if (this.stopped || !this.started) return;
+		if (this.heartbeatQueued) return;
+		this.heartbeatQueued = true;
+		this.heartbeatChain = this.heartbeatChain.then(async () => {
+			this.heartbeatQueued = false;
+			if (this.stopped || !this.started) return;
+			const seq = ++this.writeSeq;
+			this.record.heartbeat_at = Date.now() / 1000;
+			const serialized = JSON.stringify(this.record);
+			const target = join(this.dir, `${this.record.pid}.json`);
+			const temporary = join(
+				this.dir,
+				`.${this.record.pid}.${randomBytes(6).toString("hex")}.tmp`,
+			);
+			try {
+				await mkdir(this.dir, { recursive: true, mode: 0o700 });
+				await chmod(this.dir, 0o700);
+				if (this.stopped || this.writeSeq !== seq) return;
+				await writeFile(temporary, serialized, { mode: 0o600 });
+				if (this.stopped || this.writeSeq !== seq) {
+					await unlink(temporary).catch(() => {});
+					return;
+				}
+				await rename(temporary, target);
+				if (this.stopped) {
+					unpublishViewerRecord(this.record.pid, this.dir);
+				}
+			} catch {
+				await unlink(temporary).catch(() => {});
+				// A full or read-only disk must not take the app down over a
+				// discovery record. The next beat retries.
+			}
+		});
+	}
+
 	private publish(): void {
 		if (this.stopped || !this.started) return;
+		this.writeSeq += 1;
 		this.record.heartbeat_at = Date.now() / 1000;
 		try {
 			publishViewerRecord(this.record, this.dir);

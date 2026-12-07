@@ -52,7 +52,7 @@ import type {
 import { DEFAULT_THEME, isThemeName } from "@shared/themes";
 import type { ThemeName } from "@shared/themes";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { type PersistStorage, persist } from "zustand/middleware";
 import type { AccentRef } from "../../../../shared/theme-engine/accent.mjs";
 import { normalizeHex } from "../../../../shared/theme-engine/accent.mjs";
 import type {
@@ -78,6 +78,7 @@ import {
 	sanitizeSavedWorkspaceTabs,
 } from "../../features/chat/workspace-tabs-model";
 import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
+import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
 	MEMORY_PANES,
 	type MemoryPane,
@@ -2296,6 +2297,162 @@ export function sanitizePaletteSort(value: unknown): PaletteSort {
 	return value === "recent" ? "recent" : "best";
 }
 
+const UI_PREFERENCES_PERSIST_DEBOUNCE_MS = 250;
+const uiPreferencesRawStorage = quotaSafePersistStorage<
+	Record<string, unknown>
+>({
+	storeName: "ui-preferences-storage",
+});
+let uiPersistDebounceDepth = 0;
+let pendingUiPersist: {
+	name: string;
+	value: { state: Record<string, unknown>; version?: number };
+} | null = null;
+let pendingUiPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let lastUiPersistedStorage: Storage | null = null;
+let lastUiPersistedState: Record<string, unknown> | null = null;
+let lastUiPersistedVersion: number | undefined;
+let uiUnloadListenersInstalled = false;
+let lastRightSlotMemoryInput: RightSlotMemory | undefined;
+let lastRightSlotMemoryOutput: RightSlotMemory = [];
+
+function shallowEqualRecord(
+	a: Record<string, unknown>,
+	b: Record<string, unknown>,
+): boolean {
+	if (a === b) return true;
+	let countA = 0;
+	for (const key in a) {
+		if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+		const valA = a[key];
+		// Zustand's `partialize` leaves action functions on `state` (`JSON.stringify`
+		// omits functions); ignore them so only persisted data refs gate writes.
+		if (typeof valA === "function") continue;
+		countA += 1;
+		if (!Object.is(valA, b[key])) return false;
+	}
+	let countB = 0;
+	for (const key in b) {
+		if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
+		if (typeof b[key] === "function") continue;
+		countB += 1;
+	}
+	return countA === countB;
+}
+
+function writeUiPreferencesNow(
+	name: string,
+	value: { state: Record<string, unknown>; version?: number },
+): void {
+	let currentStorage: Storage | null = null;
+	try {
+		currentStorage = globalThis.localStorage ?? null;
+	} catch {
+		currentStorage = null;
+	}
+	if (
+		currentStorage !== null &&
+		currentStorage === lastUiPersistedStorage &&
+		lastUiPersistedState !== null &&
+		lastUiPersistedVersion === value.version &&
+		shallowEqualRecord(lastUiPersistedState, value.state)
+	) {
+		return;
+	}
+	uiPreferencesRawStorage.setItem(name, value);
+	lastUiPersistedStorage = currentStorage;
+	lastUiPersistedState = value.state;
+	lastUiPersistedVersion = value.version;
+}
+
+/** Flush any debounced UI preference resize write to `localStorage` immediately. */
+export function flushUiPreferencesPersist(): void {
+	if (pendingUiPersistTimer !== null) {
+		clearTimeout(pendingUiPersistTimer);
+		pendingUiPersistTimer = null;
+	}
+	const pending = pendingUiPersist;
+	if (!pending) return;
+	pendingUiPersist = null;
+	writeUiPreferencesNow(pending.name, pending.value);
+}
+
+function ensureUiUnloadFlushListeners(): void {
+	if (uiUnloadListenersInstalled) return;
+	const win = globalThis.window;
+	if (!win || typeof win.addEventListener !== "function") return;
+	uiUnloadListenersInstalled = true;
+	win.addEventListener("pagehide", flushUiPreferencesPersist);
+	win.addEventListener("beforeunload", flushUiPreferencesPersist);
+}
+
+function withDebouncedUiPersist(run: () => void): void {
+	uiPersistDebounceDepth += 1;
+	try {
+		run();
+	} finally {
+		uiPersistDebounceDepth -= 1;
+	}
+}
+
+// Wrap persistence to: (1) skip JSON.stringify + localStorage.setItem when only
+// transient/unpersisted fields moved, and (2) debounce continuous divider drag
+// writes (`setRightSlotWidth`, `setChatSidebarWidth`, `setChatSidebarListHeight`)
+// to collapse ~120 Hz drag bursts while keeping discrete preference updates and
+// `rehydrate()` migrations synchronous for callers and tests.
+const uiPreferencesPersistStorage: PersistStorage<unknown> = {
+	getItem: (name) => {
+		// Invalidate ref cache on read/rehydrate so external localStorage edits
+		// (tests or migrations) always re-persist cleanly.
+		lastUiPersistedStorage = null;
+		lastUiPersistedState = null;
+		lastUiPersistedVersion = undefined;
+		return uiPreferencesRawStorage.getItem(name);
+	},
+	setItem: (name, value) => {
+		const envelope = value as {
+			state: Record<string, unknown>;
+			version?: number;
+		};
+		if (uiPersistDebounceDepth > 0) {
+			if (pendingUiPersistTimer === null) {
+				// Leading-edge write keeps isolated calls (and synchronous round-trip
+				// tests) immediately durable; subsequent calls inside the 250 ms window
+				// defer to a single trailing flush, collapsing 120 Hz drags to <= 2 writes.
+				writeUiPreferencesNow(name, envelope);
+				pendingUiPersist = null;
+			} else {
+				pendingUiPersist = { name, value: envelope };
+				clearTimeout(pendingUiPersistTimer);
+			}
+			ensureUiUnloadFlushListeners();
+			pendingUiPersistTimer = setTimeout(() => {
+				pendingUiPersistTimer = null;
+				flushUiPreferencesPersist();
+			}, UI_PREFERENCES_PERSIST_DEBOUNCE_MS);
+			(pendingUiPersistTimer as { unref?: () => void }).unref?.();
+			return;
+		}
+		if (pendingUiPersistTimer !== null) {
+			clearTimeout(pendingUiPersistTimer);
+			pendingUiPersistTimer = null;
+		}
+		pendingUiPersist = null;
+		writeUiPreferencesNow(name, envelope);
+	},
+	removeItem: (name) => {
+		if (pendingUiPersistTimer !== null) {
+			clearTimeout(pendingUiPersistTimer);
+			pendingUiPersistTimer = null;
+		}
+		pendingUiPersist = null;
+		lastUiPersistedStorage = null;
+		lastUiPersistedState = null;
+		lastUiPersistedVersion = undefined;
+		uiPreferencesRawStorage.removeItem(name);
+	},
+};
+
 export const useUiPreferencesStore = create<UiPreferencesState>()(
 	persist(
 		(set, get) => ({
@@ -2381,7 +2538,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			renameCustomAccent: (hex, name) =>
 				set((state) => {
 					const target = normalizeHex(hex);
-					if (!target || !state.customAccents.includes(target)) return {};
+					if (!target || !state.customAccents.includes(target)) return state;
 					return {
 						customAccentNames: sanitizeCustomAccentNames(
 							{ ...state.customAccentNames, [target]: name },
@@ -2393,9 +2550,9 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set((state) => {
 					const source = normalizeHex(from);
 					const target = normalizeHex(to);
-					if (!source || !target || source === target) return {};
+					if (!source || !target || source === target) return state;
 					const index = state.customAccents.indexOf(source);
-					if (index < 0) return {};
+					if (index < 0) return state;
 					/* The new colour takes the old one's slot; if it was already in
 					   the list elsewhere, that duplicate goes (sanitise de-dupes). */
 					const list = state.customAccents.filter((h) => h !== target);
@@ -2605,11 +2762,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearCodeReviewReveal: (nonce: number) => {
-				set((state) =>
-					state.codeReviewReveal?.nonce === nonce
-						? { codeReviewReveal: null }
-						: {},
-				);
+				if (get().codeReviewReveal?.nonce !== nonce) return;
+				set({ codeReviewReveal: null });
 			},
 
 			revealCodeReviewPane: () => {
@@ -2733,13 +2887,11 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearAskOpenIntent: (scope: AskScope) => {
-				// Guarded like the console's, and for the same two reasons: an answer
-				// belongs to the request it answers (a drawer serving one scope cannot
-				// clear the other queue's request), and a no-op clear writes no new
-				// state object - the unmount cleanup calls this on every close.
-				set((state) =>
-					state.askOpenIntent?.scope === scope ? { askOpenIntent: null } : {},
-				);
+				// Pre-`set` guard avoids triggering Zustand 5's persist wrapper on
+				// no-op unmount cleanups (returning `{}` still allocated a fresh state
+				// and ran synchronous `localStorage.setItem`).
+				if (get().askOpenIntent?.scope !== scope) return;
+				set({ askOpenIntent: null });
 			},
 
 			setConsoleActiveSurface: (surface: string | null) => {
@@ -2771,89 +2923,64 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearConsoleCommandIntent: (nonce: string) => {
-				set((state) =>
-					state.consoleCommandIntent?.nonce === nonce
-						? { consoleCommandIntent: null }
-						: {},
-				);
+				if (get().consoleCommandIntent?.nonce !== nonce) return;
+				set({ consoleCommandIntent: null });
 			},
 
 			clearConsoleOpenIntent: (sessionId: string) => {
-				// Guarded so a pane with nothing to answer does not write a new state object
-				// on every pass of its effect — and so a pane answering ITS conversation
-				// cannot clear a request raised for another one in the meantime.
-				set((state) =>
-					state.consoleOpenIntent === sessionId
-						? { consoleOpenIntent: null }
-						: {},
-				);
+				// Guarded before `set` so a pane with nothing to answer skips both state
+				// allocation and persist work.
+				if (get().consoleOpenIntent !== sessionId) return;
+				set({ consoleOpenIntent: null });
 			},
 
 			setConsoleLiveSurface: (sessionId: string | null, count: number) => {
-				set((state) => {
-					if (sessionId === null || count <= 0) {
-						return state.consoleLiveSurface === null
-							? {}
-							: { consoleLiveSurface: null };
-					}
-					const current = state.consoleLiveSurface;
-					// The identity is kept when nothing moved, so a listing refetch that
-					// changed only a surface's output does not re-render the rail.
-					return current?.sessionId === sessionId && current.count === count
-						? {}
-						: { consoleLiveSurface: { sessionId, count } };
-				});
+				const current = get().consoleLiveSurface;
+				if (sessionId === null || count <= 0) {
+					if (current === null) return;
+					set({ consoleLiveSurface: null });
+					return;
+				}
+				if (current?.sessionId === sessionId && current.count === count) return;
+				set({ consoleLiveSurface: { sessionId, count } });
 			},
 
 			markConsoleUnseen: (sessionId: string, surface: string) => {
-				set((state) =>
-					state.consoleUnseen.some((mark) => mark.surface === surface)
-						? {}
-						: {
-								consoleUnseen: [
-									...state.consoleUnseen,
-									{ sessionId, surface, at: Date.now() },
-								],
-							},
-				);
+				const current = get().consoleUnseen;
+				if (current.some((mark) => mark.surface === surface)) return;
+				set({
+					consoleUnseen: [...current, { sessionId, surface, at: Date.now() }],
+				});
 			},
 
 			clearConsoleUnseen: (surface: string | string[]) => {
 				const clear = Array.isArray(surface) ? surface : [surface];
-				set((state) => {
-					const next = state.consoleUnseen.filter(
-						(mark) => !clear.includes(mark.surface),
-					);
-					// The identity is kept when nothing was marked, so a pane that clears
-					// on every focus change does not re-render the header for nothing.
-					return next.length === state.consoleUnseen.length
-						? {}
-						: { consoleUnseen: next };
-				});
+				const current = get().consoleUnseen;
+				const next = current.filter((mark) => !clear.includes(mark.surface));
+				if (next.length === current.length) return;
+				set({ consoleUnseen: next });
 			},
 
 			setRightSlotWidth: (width: number) => {
-				set({
-					rightSlotWidth: width,
+				if (get().rightSlotWidth === width) return;
+				withDebouncedUiPersist(() => {
+					set({ rightSlotWidth: width });
 				});
 			},
 
 			restoreDefaultRightSlotWidth: () => {
-				set({
-					rightSlotWidth: 0,
-				});
+				if (get().rightSlotWidth === 0) return;
+				set({ rightSlotWidth: 0 });
 			},
 
 			setRightSlotSplit: (on: boolean) => {
-				set((state) =>
-					state.rightSlotSplit === on ? {} : { rightSlotSplit: on },
-				);
+				if (get().rightSlotSplit === on) return;
+				set({ rightSlotSplit: on });
 			},
 
 			setRunReaderOpen: (open: boolean) => {
-				set((state) =>
-					state.runReaderOpen === open ? {} : { runReaderOpen: open },
-				);
+				if (get().runReaderOpen === open) return;
+				set({ runReaderOpen: open });
 			},
 
 			bindRightSlotKey: (key, options) => {
@@ -3001,29 +3128,37 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearRunPanelReveal: (nonce: number) => {
-				set((state) =>
-					state.runPanelReveal?.nonce === nonce ? { runPanelReveal: null } : {},
-				);
+				if (get().runPanelReveal?.nonce !== nonce) return;
+				set({ runPanelReveal: null });
 			},
 
 			setChatSidebarWidth: (width: number) => {
-				set({
-					chatSidebarWidth: Math.min(
-						SIDEBAR_MAX_WIDTH,
-						Math.max(SIDEBAR_MIN_WIDTH, width),
-					),
+				const clamped = Math.min(
+					SIDEBAR_MAX_WIDTH,
+					Math.max(SIDEBAR_MIN_WIDTH, width),
+				);
+				if (get().chatSidebarWidth === clamped) return;
+				withDebouncedUiPersist(() => {
+					set({ chatSidebarWidth: clamped });
 				});
 			},
 
 			setChatSidebarRegions: (regions: SidebarRegions) => {
+				if (get().chatSidebarRegions === regions) {
+					flushUiPreferencesPersist();
+					return;
+				}
 				set({
 					chatSidebarRegions: regions,
 				});
 			},
 
 			setChatSidebarListHeight: (height: number) => {
-				set({
-					chatSidebarListHeight: height,
+				if (get().chatSidebarListHeight === height) return;
+				withDebouncedUiPersist(() => {
+					set({
+						chatSidebarListHeight: height,
+					});
 				});
 			},
 
@@ -3099,6 +3234,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 		}),
 		{
 			name: "ui-preferences-storage",
+			storage: uiPreferencesPersistStorage,
 			/*
 			 * THREE STEPS, each its own guard, and each one written to be IDEMPOTENT so
 			 * the chain survives a rebase onto a sibling lane's step (the reason this is
@@ -3418,9 +3554,15 @@ export function persistedUiPreferences<
 function persistableRightSlotMemory(
 	memory: RightSlotMemory | undefined,
 ): RightSlotMemory {
-	return (memory ?? EMPTY_RIGHT_SLOT_MEMORY).filter(
-		([key]) => !isDraftMemoryKey(key),
-	);
+	if (memory === undefined) return EMPTY_RIGHT_SLOT_MEMORY;
+	if (memory === lastRightSlotMemoryInput) return lastRightSlotMemoryOutput;
+	const filtered = memory.filter(([key]) => !isDraftMemoryKey(key));
+	// Preserve array identity when no draft entry was dropped so shallow ref
+	// comparison in `uiPreferencesPersistStorage` hits in O(1).
+	const result = filtered.length === memory.length ? memory : filtered;
+	lastRightSlotMemoryInput = memory;
+	lastRightSlotMemoryOutput = result;
+	return result;
 }
 
 /**

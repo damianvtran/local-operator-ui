@@ -28,7 +28,7 @@ import {
 } from "./ask-attest";
 import type { DesktopMediaResponse } from "./desktop-media";
 import type { DesktopNotifier } from "./desktop-notifier";
-import type { DesktopStreamRelay } from "./desktop-stream";
+import type { DesktopStreamRelay, RelayEvent } from "./desktop-stream";
 import { trustedDesktopFrame } from "./desktop-transport";
 import type { LinkPreviewService } from "./link-preview/service";
 import {
@@ -259,6 +259,133 @@ export function isAdmittedSender(
 	);
 }
 
+function skipJsonWs(data: string, start: number): number {
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+		i += 1;
+	}
+	return i;
+}
+
+function scanJsonStringEnd(data: string, openQuote: number): number {
+	let i = openQuote + 1;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (c === 92 /* \\ */) {
+			i += 2;
+			continue;
+		}
+		if (c === 34 /* " */) return i;
+		i += 1;
+	}
+	return -1;
+}
+
+function skipJsonValue(data: string, start: number): number {
+	if (start >= data.length) return -1;
+	const ch = data.charCodeAt(start);
+	if (ch === 34 /* " */) {
+		const end = scanJsonStringEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	if (ch === 123 /* { */ || ch === 91 /* [ */) {
+		const stack: number[] = [ch === 123 ? 125 : 93];
+		let i = start + 1;
+		while (i < data.length) {
+			const c = data.charCodeAt(i);
+			if (c === 34 /* " */) {
+				const end = scanJsonStringEnd(data, i);
+				if (end < 0) return -1;
+				i = end + 1;
+				continue;
+			}
+			if (c === 123 /* { */) {
+				stack.push(125);
+			} else if (c === 91 /* [ */) {
+				stack.push(93);
+			} else if (c === 125 /* } */ || c === 93 /* ] */) {
+				if (stack.pop() !== c) return -1;
+				if (stack.length === 0) return i + 1;
+			}
+			i += 1;
+		}
+		return -1;
+	}
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (
+			c === 44 /* , */ ||
+			c === 125 /* } */ ||
+			c === 93 /* ] */ ||
+			c === 32 ||
+			c === 9 ||
+			c === 10 ||
+			c === 13
+		) {
+			break;
+		}
+		i += 1;
+	}
+	return i > start ? i : -1;
+}
+
+// Local direct-key scanner kept free of `desktop-notifier` runtime imports so
+// IPC-only test bundles with minimal `electron` stubs (no `Notification`) build.
+function detectTopLevelFrameType(data: string): string | null {
+	let pos = skipJsonWs(data, 0);
+	if (pos >= data.length || data.charCodeAt(pos) !== 123 /* { */) return null;
+	pos = skipJsonWs(data, pos + 1);
+	if (pos >= data.length || data.charCodeAt(pos) === 125 /* } */) return null;
+	while (pos < data.length) {
+		if (data.charCodeAt(pos) !== 34 /* " */) return null;
+		const keyEnd = scanJsonStringEnd(data, pos);
+		if (keyEnd < 0) return null;
+		const rawKey = data.slice(pos + 1, keyEnd);
+		if (rawKey.includes("\\")) return null;
+		pos = skipJsonWs(data, keyEnd + 1);
+		if (data.charCodeAt(pos) !== 58 /* : */) return null;
+		const valueStart = skipJsonWs(data, pos + 1);
+		if (valueStart >= data.length) return null;
+		if (rawKey === "type") {
+			if (data.charCodeAt(valueStart) !== 34 /* " */) return null;
+			const valEnd = scanJsonStringEnd(data, valueStart);
+			if (valEnd < 0) return null;
+			const rawVal = data.slice(valueStart + 1, valEnd);
+			return rawVal.includes("\\") ? null : rawVal;
+		}
+		const valueEnd = skipJsonValue(data, valueStart);
+		if (valueEnd < 0) return null;
+		pos = skipJsonWs(data, valueEnd);
+		const sep = data.charCodeAt(pos);
+		if (sep === 44 /* , */) {
+			pos = skipJsonWs(data, pos + 1);
+			continue;
+		}
+		return null;
+	}
+	return null;
+}
+
+const STREAM_COALESCE_MS = 4;
+const STREAM_COALESCE_MAX_FRAMES = 64;
+const STREAM_COALESCE_MAX_BYTES = 256 * 1024;
+
+function isImmediateStreamFrame(frame: RelayEvent): boolean {
+	if (frame.kind !== "data") return true;
+	if (frame.receipt !== undefined) return true;
+	const frameType = detectTopLevelFrameType(frame.data);
+	if (frameType === null) return true;
+	return (
+		frameType === "open" ||
+		frameType === "snapshot" ||
+		frameType === "gap" ||
+		frameType.startsWith("admission.")
+	);
+}
+
 const ABORT_ID_SHAPE = /^[a-zA-Z0-9_.:-]{1,128}$/;
 
 function extractAbortId(
@@ -412,6 +539,10 @@ export function registerDesktopIPC(
 		string,
 		{ controller: AbortController; sender: unknown }
 	>();
+	const activeStreams = new Map<
+		string,
+		{ sender: unknown; close: () => void }
+	>();
 	const watchedSenders = new WeakSet<object>();
 	const senderScope = (sender: unknown): string => {
 		const id = (sender as { id?: unknown } | null)?.id;
@@ -422,6 +553,11 @@ export function registerDesktopIPC(
 			if (entry.sender !== sender) continue;
 			inFlight.delete(key);
 			entry.controller.abort();
+		}
+		for (const [streamId, entry] of activeStreams) {
+			if (entry.sender !== sender) continue;
+			activeStreams.delete(streamId);
+			entry.close();
 		}
 	};
 	const watchSenderLifecycle = (sender: IpcMainInvokeEvent["sender"]): void => {
@@ -871,7 +1007,49 @@ export function registerDesktopIPC(
 				throw new Error("Invalid stream subscription.");
 			}
 			const sender = event.sender;
+			watchSenderLifecycle(sender);
 			const relay = streams();
+			let pending: RelayEvent[] = [];
+			let pendingBytes = 0;
+			let flushTimer: ReturnType<typeof setTimeout> | null = null;
+			let closed = false;
+			let subscribedStreamId = "";
+			const clearFlushTimer = () => {
+				if (flushTimer !== null) {
+					clearTimeout(flushTimer);
+					flushTimer = null;
+				}
+			};
+			const closeStream = () => {
+				if (closed) return;
+				closed = true;
+				clearFlushTimer();
+				pending = [];
+				pendingBytes = 0;
+				if (subscribedStreamId) {
+					activeStreams.delete(subscribedStreamId);
+					relay.unsubscribe(subscribedStreamId);
+				}
+			};
+			// Drain coalesced streaming delta frames in strict FIFO order. Single
+			// frames stay on `desktop-stream-event` for test compatibility; batches
+			// of >=2 use `desktop-stream-batch` to cut IPC serialization wakeups.
+			const flushPending = () => {
+				clearFlushTimer();
+				if (pending.length === 0) return;
+				if (closed || sender.isDestroyed()) {
+					closeStream();
+					return;
+				}
+				const batch = pending;
+				pending = [];
+				pendingBytes = 0;
+				if (batch.length === 1) {
+					sender.send("desktop-stream-event", batch[0]);
+				} else {
+					sender.send("desktop-stream-batch", batch);
+				}
+			};
 			const handle = relay.subscribe(
 				{
 					sessionId: input.sessionId,
@@ -890,19 +1068,54 @@ export function registerDesktopIPC(
 					hideCrossSession: input.hideCrossSession as boolean | undefined,
 				},
 				(frame) => {
+					if (closed) return;
 					if (sender.isDestroyed()) {
-						relay.unsubscribe(handle.streamId);
+						subscribedStreamId ||= frame.streamId;
+						closeStream();
 						return;
 					}
-					stampSnapshotSend(frame.kind === "data" ? frame.receipt : undefined);
-					sender.send("desktop-stream-event", frame);
+					if (isImmediateStreamFrame(frame)) {
+						flushPending();
+						stampSnapshotSend(
+							frame.kind === "data" ? frame.receipt : undefined,
+						);
+						sender.send("desktop-stream-event", frame);
+						if (frame.kind === "end" || frame.kind === "error") {
+							clearFlushTimer();
+							activeStreams.delete(subscribedStreamId || frame.streamId);
+						}
+						return;
+					}
+					pending.push(frame);
+					if (frame.kind === "data") pendingBytes += frame.data.length;
+					if (
+						pending.length >= STREAM_COALESCE_MAX_FRAMES ||
+						pendingBytes >= STREAM_COALESCE_MAX_BYTES
+					) {
+						flushPending();
+						return;
+					}
+					if (flushTimer === null) {
+						flushTimer = setTimeout(flushPending, STREAM_COALESCE_MS);
+						flushTimer.unref?.();
+					}
 				},
 			);
+			subscribedStreamId = handle.streamId;
+			if (!closed) {
+				activeStreams.set(handle.streamId, { sender, close: closeStream });
+			}
 			return handle;
 		});
 		ipcMain.handle("desktop-stream-unsubscribe", (event, streamId: unknown) => {
 			authorize(event);
-			if (typeof streamId === "string") streams().unsubscribe(streamId);
+			if (typeof streamId !== "string") return;
+			const tracked = activeStreams.get(streamId);
+			if (tracked) {
+				tracked.close();
+				return;
+			}
+			streams().unsubscribe(streamId);
 		});
 	}
 }

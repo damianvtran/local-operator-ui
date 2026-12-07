@@ -92,6 +92,24 @@ export type QuotaWriteOutcome =
 	| "shrunk"
 	| "skipped";
 
+// Cache the last serialized string successfully written to (storage, key) so
+// redundant Zustand persist passes with byte-identical output skip synchronous
+// `storage.setItem`. WeakMap avoids retaining per-test storage mocks.
+const lastSerializedByStorage = new WeakMap<object, Map<string, string>>();
+
+function getLastSerializedMap(storage: object): Map<string, string> {
+	let map = lastSerializedByStorage.get(storage);
+	if (!map) {
+		map = new Map();
+		lastSerializedByStorage.set(storage, map);
+	}
+	return map;
+}
+
+function clearLastSerialized(storage: object, key: string): void {
+	lastSerializedByStorage.get(storage)?.delete(key);
+}
+
 /**
  * Write `value` under `key`, degrading per the rule above on a quota refusal.
  *
@@ -106,9 +124,13 @@ export function writeWithQuotaFallback<T>(
 	value: T,
 	lastResort?: (value: T) => T,
 ): QuotaWriteOutcome {
+	const cache = getLastSerializedMap(storage);
 	const attempt = (candidate: T): boolean => {
+		const serialized = JSON.stringify(candidate);
+		if (cache.get(key) === serialized) return true;
 		try {
-			storage.setItem(key, JSON.stringify(candidate));
+			storage.setItem(key, serialized);
+			cache.set(key, serialized);
 			return true;
 		} catch (error) {
 			if (!isQuotaExceeded(error)) throw error;
@@ -146,7 +168,12 @@ export function quotaSafePersistStorage<S>(options: {
 	};
 	return {
 		getItem: (name: string) => {
-			const raw = local()?.getItem(name) ?? null;
+			const storage = local();
+			const raw = storage?.getItem(name) ?? null;
+			if (storage) {
+				if (raw === null) clearLastSerialized(storage, name);
+				else getLastSerializedMap(storage).set(name, raw);
+			}
 			if (raw === null) return null;
 			try {
 				return JSON.parse(raw) as { state: S; version?: number };
@@ -175,7 +202,10 @@ export function quotaSafePersistStorage<S>(options: {
 			}
 		},
 		removeItem: (name: string) => {
-			local()?.removeItem(name);
+			const storage = local();
+			if (!storage) return;
+			clearLastSerialized(storage, name);
+			storage.removeItem(name);
 		},
 	};
 }

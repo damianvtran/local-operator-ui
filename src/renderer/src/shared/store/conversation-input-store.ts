@@ -879,6 +879,172 @@ type PersistedDraftRows = {
 
 const DRAFT_PERSIST_KEY = "conversation-input-store";
 
+type CachedSanitizedRow = {
+	inFlight: SentPayload | undefined;
+	inFlightVolatile: boolean | undefined;
+	inFlightAttachments: string[] | undefined;
+	returned: ReturnedPayload | undefined;
+	returnedVolatile: boolean | undefined;
+	volatilePendingText: boolean | undefined;
+	attachments: Attachment[] | undefined;
+	result: ConversationInputState;
+};
+
+// Incremental per-row cache for `partialize`: typing one keystroke in one
+// conversation replaces only that row's identity, so the other N-1 rows hit
+// this WeakMap in O(1) without rescanning attachment arrays or cloning objects.
+// Sub-field guards protect against hypothetical in-place mutation in tests.
+const sanitizedRowCache = new WeakMap<
+	ConversationInputState,
+	CachedSanitizedRow
+>();
+let lastPartializedSource: Record<string, ConversationInputState> | null = null;
+let lastPartializedOutput: PersistedDraftRows | null = null;
+
+function sanitizeInputRow(row: ConversationInputState): ConversationInputState {
+	const cached = sanitizedRowCache.get(row);
+	if (
+		cached &&
+		cached.inFlight === row.inFlight &&
+		cached.inFlightVolatile === row.inFlight?.volatileText &&
+		cached.inFlightAttachments === row.inFlight?.attachments &&
+		cached.returned === row.returned &&
+		cached.returnedVolatile === row.returned?.volatileText &&
+		cached.volatilePendingText === row.volatilePendingText &&
+		cached.attachments === row.attachments
+	) {
+		return cached.result;
+	}
+	let next = row;
+	/*
+	 * A CREDENTIAL IS NEVER WRITTEN, on any of the three paths a payload's
+	 * text can be on: in flight, handed back, or waiting to be adopted.
+	 * The capture's own text can BE the secret the user was mid-way
+	 * through entering, so all three are blanked rather than left to the
+	 * one gate the keystroke path has (review round 1, m1).
+	 */
+	if (next.inFlight?.volatileText)
+		next = { ...next, inFlight: { ...next.inFlight, text: "" } };
+	if (next.returned?.volatileText)
+		next = { ...next, returned: { ...next.returned, text: "" } };
+	if (next.volatilePendingText)
+		next = {
+			...next,
+			pendingText: undefined,
+			lateDeliveredText: undefined,
+		};
+	/*
+	 * Strip inline `data:` URLs, `data_b64` blobs, and ephemeral `blob:`
+	 * object URLs BEFORE `quotaSafePersistStorage` calls `JSON.stringify`,
+	 * keeping disk file paths and uploaded `digest` references intact
+	 * (rewriting a resolved `digest` chip's ephemeral `blob:`/`data:` path
+	 * to `artifact:<digest>` so it survives reload in ~120 B with zero
+	 * base64). Legacy failed-send returned payloads (`next.returned`) with
+	 * no resolved `digest` retain their single inline copy under quota so
+	 * an unsent image returned after send failure survives reload (B5/Q-6).
+	 * In-memory state stays untouched.
+	 */
+	const preserveReturnedInline = next.returned !== undefined;
+	if (
+		next.attachments?.some((chip) => {
+			const rec = chip as unknown as {
+				path?: unknown;
+				digest?: unknown;
+				data_b64?: unknown;
+			};
+			const hasDigest = typeof rec.digest === "string" && rec.digest.length > 0;
+			if (hasDigest) {
+				return (
+					typeof rec.data_b64 === "string" ||
+					(typeof rec.path === "string" &&
+						(rec.path.startsWith("data:") || rec.path.startsWith("blob:")))
+				);
+			}
+			if (typeof rec.path !== "string") return false;
+			if (rec.path.startsWith("blob:")) return true;
+			return rec.path.startsWith("data:") && !preserveReturnedInline;
+		})
+	) {
+		const stripped: Attachment[] = [];
+		for (const chip of next.attachments) {
+			const rec = chip as unknown as {
+				path?: unknown;
+				digest?: unknown;
+				data_b64?: unknown;
+			};
+			if (typeof rec.digest === "string" && rec.digest.length > 0) {
+				const { data_b64: _drop, ...kept } = rec;
+				const rawPath = typeof rec.path === "string" ? rec.path : "";
+				const persistedPath =
+					rawPath.startsWith("data:") || rawPath.startsWith("blob:")
+						? `${STAGED_IMAGE_REF_PREFIX}${rec.digest}`
+						: rawPath;
+				stripped.push({
+					...kept,
+					path: persistedPath,
+				} as unknown as Attachment);
+				continue;
+			}
+			if (typeof rec.path === "string") {
+				if (rec.path.startsWith("blob:")) continue;
+				if (rec.path.startsWith("data:") && !preserveReturnedInline) continue;
+			}
+			stripped.push(chip);
+		}
+		next = { ...next, attachments: stripped };
+	}
+	if (
+		next.inFlight?.attachments?.some(
+			(item) =>
+				typeof item === "string" &&
+				(item.startsWith("data:") || item.startsWith("blob:")),
+		)
+	) {
+		next = {
+			...next,
+			inFlight: {
+				...next.inFlight,
+				attachments: next.inFlight.attachments.filter(
+					(item) =>
+						!(
+							typeof item === "string" &&
+							(item.startsWith("data:") || item.startsWith("blob:"))
+						),
+				),
+			},
+		};
+	}
+	sanitizedRowCache.set(row, {
+		inFlight: row.inFlight,
+		inFlightVolatile: row.inFlight?.volatileText,
+		inFlightAttachments: row.inFlight?.attachments,
+		returned: row.returned,
+		returnedVolatile: row.returned?.volatileText,
+		volatilePendingText: row.volatilePendingText,
+		attachments: row.attachments,
+		result: next,
+	});
+	return next;
+}
+
+function partializeConversationInputs(
+	state: ConversationInputStoreState,
+): PersistedDraftRows {
+	const source = state.inputByConversation;
+	if (source === lastPartializedSource && lastPartializedOutput !== null) {
+		return lastPartializedOutput;
+	}
+	const out: Record<string, ConversationInputState> = {};
+	for (const id in source) {
+		if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
+		out[id] = sanitizeInputRow(source[id]);
+	}
+	const result: PersistedDraftRows = { inputByConversation: out };
+	lastPartializedSource = source;
+	lastPartializedOutput = result;
+	return result;
+}
+
 /**
  * Step 3 of the quota fallback for drafts: keep only rows that still hold
  * typed text. An empty row persists nothing a reload needs.
@@ -1849,113 +2015,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			 * follows (`draftHeld`). `pendingText` is derived from a payload that
 			 * already passed this gate, so it needs no second one.
 			 */
-			partialize: (state) => ({
-				inputByConversation: Object.fromEntries(
-					Object.entries(state.inputByConversation).map(([id, row]) => {
-						let next = row;
-						/*
-						 * A CREDENTIAL IS NEVER WRITTEN, on any of the three paths a payload's
-						 * text can be on: in flight, handed back, or waiting to be adopted.
-						 * The capture's own text can BE the secret the user was mid-way
-						 * through entering, so all three are blanked rather than left to the
-						 * one gate the keystroke path has (review round 1, m1).
-						 */
-						if (next.inFlight?.volatileText)
-							next = { ...next, inFlight: { ...next.inFlight, text: "" } };
-						if (next.returned?.volatileText)
-							next = { ...next, returned: { ...next.returned, text: "" } };
-						if (next.volatilePendingText)
-							next = { ...next, pendingText: undefined };
-						if (next.volatilePendingText)
-							next = { ...next, lateDeliveredText: undefined };
-						/*
-						 * Strip inline `data:` URLs, `data_b64` blobs, and ephemeral `blob:`
-						 * object URLs BEFORE `quotaSafePersistStorage` calls `JSON.stringify`,
-						 * keeping disk file paths and uploaded `digest` references intact
-						 * (rewriting a resolved `digest` chip's ephemeral `blob:`/`data:` path
-						 * to `artifact:<digest>` so it survives reload in ~120 B with zero
-						 * base64). Legacy failed-send returned payloads (`next.returned`) with
-						 * no resolved `digest` retain their single inline copy under quota so
-						 * an unsent image returned after send failure survives reload (B5/Q-6).
-						 * In-memory state stays untouched.
-						 */
-						const preserveReturnedInline = next.returned !== undefined;
-						if (
-							next.attachments?.some((chip) => {
-								const rec = chip as unknown as {
-									path?: unknown;
-									digest?: unknown;
-									data_b64?: unknown;
-								};
-								const hasDigest =
-									typeof rec.digest === "string" && rec.digest.length > 0;
-								if (hasDigest) {
-									return (
-										typeof rec.data_b64 === "string" ||
-										(typeof rec.path === "string" &&
-											(rec.path.startsWith("data:") ||
-												rec.path.startsWith("blob:")))
-									);
-								}
-								if (typeof rec.path !== "string") return false;
-								if (rec.path.startsWith("blob:")) return true;
-								return rec.path.startsWith("data:") && !preserveReturnedInline;
-							})
-						) {
-							const stripped: Attachment[] = [];
-							for (const chip of next.attachments) {
-								const rec = chip as unknown as {
-									path?: unknown;
-									digest?: unknown;
-									data_b64?: unknown;
-								};
-								if (typeof rec.digest === "string" && rec.digest.length > 0) {
-									const { data_b64: _drop, ...kept } = rec;
-									const rawPath = typeof rec.path === "string" ? rec.path : "";
-									const persistedPath =
-										rawPath.startsWith("data:") || rawPath.startsWith("blob:")
-											? `${STAGED_IMAGE_REF_PREFIX}${rec.digest}`
-											: rawPath;
-									stripped.push({
-										...kept,
-										path: persistedPath,
-									} as unknown as Attachment);
-									continue;
-								}
-								if (typeof rec.path === "string") {
-									if (rec.path.startsWith("blob:")) continue;
-									if (rec.path.startsWith("data:") && !preserveReturnedInline)
-										continue;
-								}
-								stripped.push(chip);
-							}
-							next = { ...next, attachments: stripped };
-						}
-						if (
-							next.inFlight?.attachments?.some(
-								(item) =>
-									typeof item === "string" &&
-									(item.startsWith("data:") || item.startsWith("blob:")),
-							)
-						) {
-							next = {
-								...next,
-								inFlight: {
-									...next.inFlight,
-									attachments: next.inFlight.attachments.filter(
-										(item) =>
-											!(
-												typeof item === "string" &&
-												(item.startsWith("data:") || item.startsWith("blob:"))
-											),
-									),
-								},
-							};
-						}
-						return [id, next];
-					}),
-				),
-			}),
+			partialize: partializeConversationInputs,
 			// Every hydrate is a fresh process: see `rehydrateInputRows`.
 			merge: (persisted, current) => ({
 				...current,

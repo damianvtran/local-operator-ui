@@ -969,14 +969,18 @@ test("heavy public writePaint needs zero whole-array suffix serializations", () 
 	assert.ok(cache.__paintCacheStats().bytes <= cache.PAINT_CACHE_SESSION_BYTES);
 });
 
-test("small public writes keep the one-measure fast path, cache rewrites, and measure nothing on empty writes", () => {
+test("small public writes keep the zero-stringify fast path, cache rewrites, and measure nothing on empty writes", () => {
 	cache.__resetPaintCache();
 	const row = user("one");
+	// Pin moved from `{ arrays: 0, records: 1 }` to `{ arrays: 0, records: 0 }`:
+	// `paint-cache.ts` now computes exact UTF-8 JSON byte length with a recursive
+	// zero-allocation walker (falling back to `JSON.stringify` only for custom
+	// `toJSON` / boxed primitives); exact byte parity is verified by the oracle test below.
 	assert.deepEqual(
 		countSerializations(() =>
 			cache.writePaint("small", { transcript: transcriptOf([row]) }),
 		),
-		{ arrays: 0, records: 1 },
+		{ arrays: 0, records: 0 },
 	);
 	assert.deepEqual(
 		countSerializations(() =>

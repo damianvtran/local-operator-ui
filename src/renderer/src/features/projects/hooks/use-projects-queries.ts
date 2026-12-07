@@ -97,11 +97,14 @@ export function useSessionProjects(
 	return useQuery({
 		queryKey: projectKeys.forSession(sessionId ?? ""),
 		enabled: enabled && Boolean(sessionId),
-		queryFn: () =>
-			desktopResult<{ session_id: string; projects: DesktopProject[] }>({
-				op: "projects.for_session",
-				sessionId: sessionId ?? "",
-			}).then((result) => result.projects),
+		queryFn: ({ signal }) =>
+			desktopResult<{ session_id: string; projects: DesktopProject[] }>(
+				{
+					op: "projects.for_session",
+					sessionId: sessionId ?? "",
+				},
+				{ signal },
+			).then((result) => result.projects),
 		retry: retryDesktopQuery,
 		staleTime: 10_000,
 	});
@@ -153,7 +156,14 @@ export function useInvalidateProjectReads() {
 export function useProjectReadsTurnRefresh(
 	turnTerminal: number | undefined,
 	enabled: boolean,
+	/**
+	 * When supplied, scope the invalidation to `projectKeys.forSession(sessionId)`
+	 * instead of the broad `projectKeys.list` prefix so unrelated cached project
+	 * listings/details are not invalidated on every turn completion.
+	 */
+	sessionId?: string,
 ) {
+	const queryClient = useQueryClient();
 	const invalidateProjects = useInvalidateProjectReads();
 	const turnsSeen = useRef(turnTerminal);
 	useEffect(() => {
@@ -162,8 +172,14 @@ export function useProjectReadsTurnRefresh(
 		if (previous === undefined || turnTerminal === undefined) return;
 		if (turnTerminal <= previous) return;
 		if (!enabled) return;
+		if (sessionId) {
+			void queryClient.invalidateQueries({
+				queryKey: projectKeys.forSession(sessionId),
+			});
+			return;
+		}
 		invalidateProjects();
-	}, [turnTerminal, enabled, invalidateProjects]);
+	}, [turnTerminal, enabled, sessionId, queryClient, invalidateProjects]);
 }
 
 /**
