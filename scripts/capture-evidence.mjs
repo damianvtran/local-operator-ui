@@ -1189,9 +1189,10 @@ export const STORIES = [
 	 * mark and no caption/stamp/foot, and the row itself never paints - and a
 	 * run of delivery receipts folds as ONE group line. `quiet-close` is the R1
 	 * pin's literal shape (`[peer][tool][no_reply]`, head-cut); `collapsed` and
-	 * `open-tail` are the no-jitter PAIR (the group at twelve receipts, then the
-	 * thirteenth landing while its call runs - the count grows, the bar does
-	 * not); `expanded` is the press (the bar's own control, like `failed`'s
+	 * `open-tail` are the invocation-separation PAIR (the settled group at
+	 * twelve receipts stays put under its stable key while the thirteenth live
+	 * receipt renders its own active bar below it, folding back in once settled
+	 * quietly); `expanded` is the press (the bar's own control, like `failed`'s
 	 * second row); `head-cut` states the minimum count and no span; `mixed`
 	 * states `Messages` over peer + wake receipts.
 	 */
