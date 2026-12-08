@@ -1,0 +1,608 @@
+/**
+ * Team Bridge human message edit, client half (ships dark behind the hub's
+ * `message_edit` block and the daemon's `team_bridge_message_edit`).
+ *
+ *     node --test scripts/team-bridge-message-edit.test.mjs
+ *
+ * Pins, against the SHIPPED modules bundled from source:
+ * - the hub capability is read strictly (exact int 1, literal true, positive
+ *   integer window); anything else is off;
+ * - the row gate: Edit only on your own human, confirmed row inside the window,
+ *   and never without an edit context (both gates);
+ * - the editor's keys (Enter saves, Shift+Enter does not, Esc cancels), Save
+ *   disarmed while unchanged, and a 409 `edit_conflict` keeping the draft;
+ * - the wire: the contract op's PATCH route and strict body, the optional
+ *   history fields, the holds list's `edit_of`/`revision`, and the
+ *   `hold_superseded` refusal copy.
+ *
+ * Component state, not geometry: jsdom runs real React effects and handlers;
+ * i18n and prose are inert seams (`t` returns the key). Pixels are the
+ * Storybook frames' job.
+ */
+import assert from "node:assert/strict";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import { createElement as h } from "react";
+
+const I18N_SEAM = /^@shared\/i18n(?:\/use-locale)?$|\/i18n\/messages$/;
+const API_SEAM = /^@shared\/api\/local-operator\/team-bridge-api$/;
+const PROSE_SEAM = /^\.\/team-bridge-markdown$/;
+const ANY_SEAM = /.*/;
+const NO_NOTIFY_HINT = /ui\.teamBridge\.messageEdit\.no_notify_hint/;
+const ORIGINAL_BODY = /helo world/;
+const dom = new JSDOM("<!doctype html>", {
+	url: "http://localhost/",
+	pretendToBeVisual: true,
+});
+for (const key of [
+	"window",
+	"document",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"SVGElement",
+	"Event",
+	"MouseEvent",
+	"KeyboardEvent",
+	"CustomEvent",
+	"MutationObserver",
+	"NodeFilter",
+	"HTMLInputElement",
+	"HTMLTextAreaElement",
+	"localStorage",
+	"navigator",
+]) {
+	Object.defineProperty(globalThis, key, {
+		configurable: true,
+		value: dom.window[key],
+	});
+}
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+globalThis.cancelAnimationFrame = clearTimeout;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { createRoot } = await import("react-dom/client");
+const { act } = await import("react");
+
+const bundle = await build({
+	stdin: {
+		contents: [
+			'export {TeamBridgeMessageList} from "./src/renderer/src/features/team-bridge/team-bridge-message-list";',
+			'export * from "./src/renderer/src/features/team-bridge/team-bridge-message-edit-model";',
+			'export {holdRefusalLabel} from "./src/renderer/src/features/team-bridge/team-bridge-holds-model";',
+			'export {parseHoldsPage} from "./src/renderer/src/shared/api/local-operator/team-bridge-holds-api";',
+			'export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract";',
+			'export {teamBridgeMessageSchema} from "./src/shared/team-bridge-contract";',
+		].join("\n"),
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	mainFields: ["module", "main"],
+	conditions: ["import"],
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
+	write: false,
+	jsx: "automatic",
+	alias: { "@shared": "./src/renderer/src/shared" },
+	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	plugins: [
+		{
+			name: "external-boundaries",
+			setup(b) {
+				for (const filter of [I18N_SEAM, API_SEAM, PROSE_SEAM])
+					b.onResolve({ filter }, (args) => ({
+						path: args.path,
+						namespace: "seam",
+					}));
+				b.onLoad({ filter: ANY_SEAM, namespace: "seam" }, (args) => ({
+					contents: args.path.includes("api/")
+						? "export const TeamBridgeApi={}; export const requireBridgeWriteAccount=(a)=>a; export class TeamBridgeAttachmentError extends Error {};"
+						: args.path.includes("markdown")
+							? "export const TeamBridgeMarkdown=({children})=>children;"
+							: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const translateRaw=(key)=>key;',
+					loader: "js",
+				}));
+			},
+		},
+	],
+});
+const file = new URL(`./_message-edit-${process.pid}.mjs`, import.meta.url);
+await writeFile(file, bundle.outputFiles[0].text);
+const shipped = await import(file.href);
+await unlink(file);
+after(() => dom.window.close());
+const {
+	TeamBridgeMessageList,
+	messageEditCapability,
+	canEditTeamBridgeMessage,
+	teamBridgeEditExpectedRevision,
+	teamBridgeMessageEdited,
+	messageEditFailure,
+	holdRefusalLabel,
+	parseHoldsPage,
+	desktopRequestSchema,
+	desktopEndpoint,
+	teamBridgeMessageSchema,
+} = shipped;
+
+const NOW = Date.parse("2026-12-08T12:00:00Z");
+const WINDOW = 86400;
+const own = {
+	id: "bcmsg_own00001",
+	conversation_id: "bcv_example1",
+	seq: 1,
+	sender: { account_id: "a", kind: "human", display_label: "Ada" },
+	body: "helo world",
+	origin: "human",
+	created_at: "2026-12-08T11:00:00Z",
+};
+const agentRow = {
+	...own,
+	id: "bcmsg_agent0001",
+	seq: 2,
+	sender: { account_id: "a", kind: "agent", display_label: "Chief" },
+	origin: "agent",
+};
+const othersRow = {
+	...own,
+	id: "bcmsg_other0001",
+	seq: 3,
+	sender: { account_id: "b", kind: "human", display_label: "Bea" },
+};
+const oldRow = {
+	...own,
+	id: "bcmsg_old00001",
+	seq: 4,
+	created_at: "2026-12-06T11:00:00Z",
+};
+
+// -- capability ----------------------------------------------------------------
+
+test("message_edit capability: only the exact block reads as on", () => {
+	const on = { version: 1, enabled: true, window_seconds: WINDOW };
+	assert.deepEqual(messageEditCapability({ status: { message_edit: on } }), on);
+	assert.deepEqual(
+		messageEditCapability({
+			status: {
+				message_edit: { ...on, revisions_read: true, extra: "kept off" },
+			},
+		}),
+		on,
+		"unknown keys are dropped, not a reason to turn off",
+	);
+	const off = [
+		undefined,
+		null,
+		{},
+		{ status: null },
+		{ status: {} },
+		{ status: { message_edit: null } },
+		{ status: { message_edit: [] } },
+		{ status: { message_edit: { ...on, version: true } } },
+		{ status: { message_edit: { ...on, version: 2 } } },
+		{ status: { message_edit: { ...on, version: "1" } } },
+		{ status: { message_edit: { ...on, enabled: "true" } } },
+		{ status: { message_edit: { ...on, enabled: 1 } } },
+		{ status: { message_edit: { ...on, enabled: false } } },
+		{ status: { message_edit: { ...on, window_seconds: 0 } } },
+		{ status: { message_edit: { ...on, window_seconds: -1 } } },
+		{ status: { message_edit: { ...on, window_seconds: 1.5 } } },
+		{ status: { message_edit: { ...on, window_seconds: true } } },
+		{ status: { message_edit: { ...on, window_seconds: "86400" } } },
+		{ status: { message_edit: { version: 1, enabled: true } } },
+	];
+	for (const status of off)
+		assert.equal(messageEditCapability(status), null, JSON.stringify(status));
+});
+
+// -- row gate ------------------------------------------------------------------
+
+test("row gate: own human confirmed row inside the window, nothing else", () => {
+	const gate = {
+		accountId: "a",
+		windowSeconds: WINDOW,
+		nowMs: NOW,
+		local: false,
+	};
+	assert.equal(canEditTeamBridgeMessage(own, gate), true);
+	assert.equal(canEditTeamBridgeMessage(agentRow, gate), false, "agent");
+	assert.equal(canEditTeamBridgeMessage(othersRow, gate), false, "others'");
+	assert.equal(canEditTeamBridgeMessage(oldRow, gate), false, "window");
+	assert.equal(
+		canEditTeamBridgeMessage(own, { ...gate, local: true }),
+		false,
+		"optimistic",
+	);
+	assert.equal(
+		canEditTeamBridgeMessage(own, { ...gate, accountId: undefined }),
+		false,
+		"no account",
+	);
+	assert.equal(
+		canEditTeamBridgeMessage({ ...own, origin: "agent" }, gate),
+		false,
+		"agent post under a human account",
+	);
+	assert.equal(
+		canEditTeamBridgeMessage({ ...own, body: null }, gate),
+		false,
+		"withheld body",
+	);
+	assert.equal(
+		canEditTeamBridgeMessage(
+			{ ...own, sender: { ...own.sender, kind: "integration" } },
+			gate,
+		),
+		false,
+		"app",
+	);
+	// The window edge belongs to the hub: one millisecond past it is closed.
+	const edge = {
+		...own,
+		created_at: new Date(NOW - WINDOW * 1000).toISOString(),
+	};
+	assert.equal(canEditTeamBridgeMessage(edge, gate), false, "edge");
+	assert.equal(
+		canEditTeamBridgeMessage(edge, { ...gate, nowMs: NOW - 1 }),
+		true,
+		"just inside",
+	);
+});
+
+test("expected revision, edited marker and refusal mapping", () => {
+	assert.equal(teamBridgeEditExpectedRevision(own), 1);
+	assert.equal(teamBridgeEditExpectedRevision({ ...own, revision: 3 }), 3);
+	assert.equal(
+		teamBridgeEditExpectedRevision({ ...own, latest_revision: 2 }),
+		2,
+	);
+	assert.equal(teamBridgeMessageEdited(own), false);
+	assert.equal(teamBridgeMessageEdited({ ...own, edited: true }), true);
+	assert.equal(teamBridgeMessageEdited({ ...own, revision: 2 }), true);
+	assert.equal(
+		messageEditFailure({ code: "edit_window_closed" }),
+		"window_closed",
+	);
+	assert.equal(messageEditFailure({ code: "edit_conflict" }), "conflict");
+	assert.equal(
+		messageEditFailure({ code: "edit_not_permitted" }),
+		"not_permitted",
+	);
+	assert.equal(messageEditFailure({ code: "rate_limited" }), "failed");
+	assert.equal(messageEditFailure(new Error("x")), "failed");
+	assert.equal(messageEditFailure(null), "failed");
+});
+
+// -- wire ----------------------------------------------------------------------
+
+test("contract: team_bridge.messages.edit is a strict PATCH with the receipt in the body", () => {
+	const request = {
+		op: "team_bridge.messages.edit",
+		expected_account_id: "acc_a",
+		tenant_id: "tnt_2",
+		conversation_id: "bcv_abc12345",
+		message_id: "bcmsg_abc12345",
+		body: "fixed",
+		expected_revision: 1,
+		client_ref: "0d6f4b8e-2f7a-4c1d-9a51-0a3c2b1d4e5f",
+	};
+	const route = desktopEndpoint(desktopRequestSchema.parse(request));
+	assert.equal(route.method, "PATCH");
+	assert.equal(
+		route.path,
+		"/v1/desktop/team-bridge/conversations/bcv_abc12345/messages/bcmsg_abc12345",
+	);
+	assert.deepEqual(route.body, {
+		tenant_id: "tnt_2",
+		expected_account_id: "acc_a",
+		body: "fixed",
+		expected_revision: 1,
+		client_ref: request.client_ref,
+	});
+	const refused = (patch) =>
+		desktopRequestSchema.safeParse({ ...request, ...patch }).success === false;
+	assert.ok(refused({ extra: "x" }), "strict");
+	assert.ok(refused({ expected_revision: 0 }), "revision >= 1");
+	assert.ok(refused({ expected_revision: 1.5 }), "integer revision");
+	assert.ok(refused({ expected_account_id: undefined }), "owner required");
+	assert.ok(refused({ tenant_id: undefined }), "tenant required");
+	assert.ok(refused({ client_ref: undefined }), "client_ref required");
+});
+
+test("history rows: edit fields are optional and fail soft", () => {
+	const plain = teamBridgeMessageSchema.parse(own);
+	assert.equal(plain.edited, undefined);
+	const edited = teamBridgeMessageSchema.parse({
+		...own,
+		edited: true,
+		edited_at: "2026-12-08T11:30:00Z",
+		revision: 2,
+		latest_revision: 2,
+	});
+	assert.equal(edited.edited, true);
+	assert.equal(edited.revision, 2);
+	const malformed = teamBridgeMessageSchema.parse({
+		...own,
+		edited: "yes",
+		edited_at: 5,
+		revision: 0,
+		latest_revision: "2",
+	});
+	assert.equal(malformed.body, own.body, "the message survives");
+	assert.equal(malformed.edited, undefined);
+	assert.equal(malformed.edited_at, undefined);
+	assert.equal(malformed.revision, undefined);
+	assert.equal(malformed.latest_revision, undefined);
+});
+
+test("holds: edit_of/revision parse fail-soft and hold_superseded has its own copy", () => {
+	const base = {
+		message_id: "bcmsg_rev00002",
+		conversation_id: "bcv_example1",
+		seq: 9,
+		held_at: null,
+		kind: "review",
+		hold_code: "review_required",
+		releasable: true,
+		can_deliver: true,
+		can_discard: true,
+		deliver_until: null,
+		decision: null,
+	};
+	const page = parseHoldsPage({
+		enabled: true,
+		items: [
+			{ ...base, edit_of: "bcmsg_orig0001", revision: 2 },
+			{ ...base, message_id: "bcmsg_plain001" },
+			{ ...base, message_id: "bcmsg_bad00001", edit_of: 7, revision: -1 },
+		],
+	});
+	assert.equal(page.items[0].edit_of, "bcmsg_orig0001");
+	assert.equal(page.items[0].revision, 2);
+	assert.equal(page.items[1].edit_of, null);
+	assert.equal(page.items[2].edit_of, null);
+	assert.equal(page.items[2].revision, null);
+	assert.equal(
+		holdRefusalLabel("hold_superseded"),
+		"ui.teamBridge.messageEdit.holds.superseded",
+	);
+});
+
+// -- the row and the editor ------------------------------------------------------
+
+const mount = () => {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	return {
+		host,
+		root,
+		close: async () => {
+			await act(() => root.unmount());
+			host.remove();
+		},
+	};
+};
+const editButtons = (host) => [
+	...host.querySelectorAll("[data-message-edit-action]"),
+];
+const rowOf = (host, id) => host.querySelector(`[data-message-id="${id}"]`);
+/* Async act with one macrotask: a save settles over microtasks and the
+   editor's focus return runs on the next animation frame (a 0 ms timer here),
+   so both land inside act rather than after it. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const press = async (node, key, init = {}) => {
+	await act(async () => {
+		node.dispatchEvent(
+			new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
+		);
+		await settle();
+	});
+};
+const click = async (node) => {
+	await act(async () => {
+		node.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		await settle();
+	});
+};
+const type = async (field, value) => {
+	const set = Object.getOwnPropertyDescriptor(
+		window.HTMLTextAreaElement.prototype,
+		"value",
+	).set;
+	await act(() => {
+		set.call(field, value);
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+};
+const render = (m, props) =>
+	act(() =>
+		m.root.render(
+			h(TeamBridgeMessageList, {
+				messages: [own, agentRow, othersRow, oldRow],
+				labelFor: (sender) => sender.display_label,
+				accountId: "a",
+				forceToolbar: true,
+				...props,
+			}),
+		),
+	);
+
+test("Edit shows only on your own human row inside the window, and only with both gates", async () => {
+	const m = mount();
+	const saves = [];
+	const editContext = {
+		windowSeconds: WINDOW,
+		now: () => NOW,
+		save: async (...args) => saves.push(args),
+	};
+	await render(m, { editContext });
+	const shown = editButtons(m.host).map(
+		(button) => button.closest("[data-message-id]").dataset.messageId,
+	);
+	assert.deepEqual(shown, [own.id], "own row only");
+	assert.equal(
+		editButtons(m.host)[0].getAttribute("aria-label"),
+		"ui.teamBridge.messageEdit.action",
+	);
+	// Capability absent: no edit context, no button anywhere.
+	await render(m, {});
+	assert.equal(editButtons(m.host).length, 0, "no context, no Edit");
+	// An optimistic row (pending delivery) is never editable.
+	await render(m, {
+		editContext,
+		presentationOf: (message) => ({
+			key: message.id,
+			local: message.id === own.id,
+			delivery: message.id === own.id ? { status: "pending" } : undefined,
+		}),
+	});
+	assert.equal(editButtons(m.host).length, 0, "optimistic row");
+	assert.equal(saves.length, 0);
+	await m.close();
+});
+
+test("editor: Enter saves the draft, Shift+Enter does not, Save disarmed while unchanged", async () => {
+	const m = mount();
+	const saves = [];
+	await render(m, {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (message, body) => {
+				saves.push([message.id, body]);
+			},
+		},
+	});
+	await click(editButtons(m.host)[0]);
+	const row = rowOf(m.host, own.id);
+	const field = row.querySelector("[data-message-editor] textarea");
+	assert.ok(field, "the editor replaced the body");
+	assert.equal(field.value, own.body);
+	assert.equal(document.activeElement, field, "focus moves into the field");
+	const save = row.querySelector("[data-message-edit-save]");
+	assert.equal(save.disabled, true, "unchanged text cannot be saved");
+	assert.match(row.textContent, NO_NOTIFY_HINT);
+	await press(field, "Enter");
+	assert.equal(saves.length, 0, "Enter on unchanged text is not a save");
+	await type(field, "hello world");
+	assert.equal(save.disabled, false);
+	await press(field, "Enter", { shiftKey: true });
+	assert.equal(saves.length, 0, "Shift+Enter is a newline, not a save");
+	await press(field, "Enter");
+	assert.deepEqual(saves, [[own.id, "hello world"]]);
+	assert.equal(
+		rowOf(m.host, own.id).querySelector("[data-message-editor]"),
+		null,
+		"a landed save closes the editor",
+	);
+	await m.close();
+});
+
+test("editor: Esc cancels without saving and Cancel does the same", async () => {
+	const m = mount();
+	const saves = [];
+	await render(m, {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (...args) => saves.push(args),
+		},
+	});
+	await click(editButtons(m.host)[0]);
+	let field = rowOf(m.host, own.id).querySelector("textarea");
+	await type(field, "draft that goes away");
+	await press(field, "Escape");
+	assert.equal(rowOf(m.host, own.id).querySelector("textarea"), null);
+	assert.match(rowOf(m.host, own.id).textContent, ORIGINAL_BODY);
+	await click(editButtons(m.host)[0]);
+	field = rowOf(m.host, own.id).querySelector("textarea");
+	assert.equal(field.value, own.body, "a reopened editor starts from the body");
+	await click(
+		rowOf(m.host, own.id).querySelector("[data-message-edit-cancel]"),
+	);
+	assert.equal(rowOf(m.host, own.id).querySelector("textarea"), null);
+	assert.equal(saves.length, 0);
+	await m.close();
+});
+
+test("editor: a 409 conflict keeps the draft and says why; other refusals are worded", async () => {
+	const m = mount();
+	let refusal = { status: 409, code: "edit_conflict" };
+	const saves = [];
+	const props = {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (message, body) => {
+				saves.push([message.revision ?? 1, body]);
+				if (refusal) throw Object.assign(new Error("refused"), refusal);
+			},
+		},
+	};
+	await render(m, props);
+	await click(editButtons(m.host)[0]);
+	const field = () => rowOf(m.host, own.id).querySelector("textarea");
+	await type(field(), "my careful fix");
+	await press(field(), "Enter");
+	assert.equal(field().value, "my careful fix", "the draft is kept");
+	assert.equal(
+		rowOf(m.host, own.id).querySelector('[role="alert"]').textContent,
+		"ui.teamBridge.messageEdit.error.conflict",
+	);
+	// The owner's re-read lands a newer revision under the open editor: the
+	// draft stays, and the next save names the revision now on screen.
+	await render(m, {
+		...props,
+		messages: [{ ...own, body: "helo world!", revision: 2, edited: true }],
+	});
+	assert.equal(field().value, "my careful fix", "draft survives the refresh");
+	for (const [code, copy] of [
+		["edit_window_closed", "window_closed"],
+		["edit_not_permitted", "not_permitted"],
+		["conversation_archived", "failed"],
+	]) {
+		refusal = { status: 409, code };
+		await press(field(), "Enter");
+		assert.equal(
+			rowOf(m.host, own.id).querySelector('[role="alert"]').textContent,
+			`ui.teamBridge.messageEdit.error.${copy}`,
+		);
+		assert.equal(field().value, "my careful fix");
+	}
+	refusal = null;
+	await press(field(), "Enter");
+	assert.equal(field(), null, "closes once the hub takes it");
+	assert.deepEqual(saves[0], [1, "my careful fix"]);
+	assert.deepEqual(saves.at(-1), [2, "my careful fix"]);
+	await m.close();
+});
+
+test("the edited label follows the clock with an edited_at tooltip", async () => {
+	const m = mount();
+	await render(m, {
+		messages: [
+			{ ...own, edited: true, edited_at: "2026-12-08T11:30:00Z", revision: 2 },
+		],
+	});
+	const label = m.host.querySelector("[data-message-edited]");
+	assert.ok(label);
+	assert.equal(label.textContent, "ui.teamBridge.messageEdit.edited");
+	assert.equal(
+		label.getAttribute("title"),
+		'ui.teamBridge.messageEdit.edited_tooltip {"time":"Monday"}',
+	);
+	assert.equal(
+		label.previousElementSibling?.tagName,
+		"TIME",
+		"after the timestamp",
+	);
+	await render(m, { messages: [own] });
+	assert.equal(m.host.querySelector("[data-message-edited]"), null);
+	await m.close();
+});

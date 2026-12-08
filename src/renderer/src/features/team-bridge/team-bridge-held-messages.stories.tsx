@@ -501,6 +501,19 @@ export const Unscreened: Story = {
 	},
 };
 
+/* Human message edit: a held REVISION wears the "Edited" chip, and a Deliver
+   on the superseded original is refused with its own sentence. */
+export const EditedRevision: Story = {
+	args: {
+		items: items
+			.filter((item) => item.message_id === "bcmsg_failed")
+			.map((item) => ({ ...item, edit_of: "bcmsg_original", revision: 2 })),
+		refusals: {
+			bcmsg_failed: holdRefusalLabel("hold_superseded"),
+		},
+	},
+};
+
 export const Empty: Story = { args: { items: [] } };
 
 export const LoadError: Story = { args: { listState: "error", items: [] } };
