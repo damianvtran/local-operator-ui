@@ -89,6 +89,7 @@ import enUiChat from "./catalogues/en/ui.chat.json";
 import enUiChatLiveUpdates from "./catalogues/en/ui.chat.live_updates.json";
 import enUiChatMessageBudget from "./catalogues/en/ui.chat.message_budget.json";
 import enUiChatMoveCwd from "./catalogues/en/ui.chat.move_cwd.json";
+import enUiChatOverview from "./catalogues/en/ui.chat.overview.json";
 import enUiChatPageChrome from "./catalogues/en/ui.chat.page_chrome.json";
 import enUiChatPickers from "./catalogues/en/ui.chat.pickers.json";
 import enUiChatQuotaResend from "./catalogues/en/ui.chat.quota_resend.json";
@@ -1660,6 +1661,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatLiveUpdates,
 	...enUiChatMessageBudget,
 	...enUiChatMoveCwd,
+	...enUiChatOverview,
 	...enUiChatPageChrome,
 	...enUiChatPickers,
 	...enUiChatQuotaResend,
@@ -6812,6 +6814,60 @@ export type MessageParams = {
 	"ui.chat.move_cwd.moved_restarting_lost": { label: string };
 	"ui.chat.move_cwd.not_ready": undefined;
 	"ui.chat.move_cwd.unavailable": undefined;
+	"ui.chat.overview.active_count": { count: number };
+	"ui.chat.overview.all_conversations": undefined;
+	"ui.chat.overview.all_files": { count: number };
+	"ui.chat.overview.asks_delivering": undefined;
+	"ui.chat.overview.browser_waiting": { count: number };
+	"ui.chat.overview.console_live": undefined;
+	"ui.chat.overview.console_unseen": undefined;
+	"ui.chat.overview.customize": undefined;
+	"ui.chat.overview.customize_heading": undefined;
+	"ui.chat.overview.expand": undefined;
+	"ui.chat.overview.goal_clear": undefined;
+	"ui.chat.overview.goal_dismiss": undefined;
+	"ui.chat.overview.goal_done": undefined;
+	"ui.chat.overview.goal_open_history": undefined;
+	"ui.chat.overview.group.activity": undefined;
+	"ui.chat.overview.group.system": undefined;
+	"ui.chat.overview.group.workspace": undefined;
+	"ui.chat.overview.loop_dismiss": undefined;
+	"ui.chat.overview.loop_stop": undefined;
+	"ui.chat.overview.mcp_cold": { count: number };
+	"ui.chat.overview.mcp_connected": { count: number };
+	"ui.chat.overview.mcp_issues": { count: number };
+	"ui.chat.overview.minimize": undefined;
+	"ui.chat.overview.open_file": { name: string };
+	"ui.chat.overview.open_pr": { title: string };
+	"ui.chat.overview.pill_asks": { count: number };
+	"ui.chat.overview.pill_attention": { count: number };
+	"ui.chat.overview.pill_running": { count: number };
+	"ui.chat.overview.quick.browser": undefined;
+	"ui.chat.overview.quick.console": undefined;
+	"ui.chat.overview.quick.files": undefined;
+	"ui.chat.overview.quick.projects": undefined;
+	"ui.chat.overview.quick.review": undefined;
+	"ui.chat.overview.region_label": undefined;
+	"ui.chat.overview.reset_defaults": undefined;
+	"ui.chat.overview.section.asks": undefined;
+	"ui.chat.overview.section.files": undefined;
+	"ui.chat.overview.section.goals": undefined;
+	"ui.chat.overview.section.jobs": undefined;
+	"ui.chat.overview.section.loop": undefined;
+	"ui.chat.overview.section.mcp": undefined;
+	"ui.chat.overview.section.monitors": undefined;
+	"ui.chat.overview.section.projects": undefined;
+	"ui.chat.overview.section.prs": undefined;
+	"ui.chat.overview.section.quick_links": undefined;
+	"ui.chat.overview.section.subagents": undefined;
+	"ui.chat.overview.section.todos": undefined;
+	"ui.chat.overview.section.wakes": undefined;
+	"ui.chat.overview.see_all": undefined;
+	"ui.chat.overview.show_completed": { count: number };
+	"ui.chat.overview.show_finished": { count: number };
+	"ui.chat.overview.show_less": undefined;
+	"ui.chat.overview.title": undefined;
+	"ui.chat.overview.unread_updates": { count: number };
 	"ui.chat.page_chrome.aside_text_only": undefined;
 	"ui.chat.page_chrome.backend.connecting": undefined;
 	"ui.chat.page_chrome.backend.no_answer": undefined;

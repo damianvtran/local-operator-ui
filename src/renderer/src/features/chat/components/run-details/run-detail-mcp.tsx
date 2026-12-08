@@ -641,6 +641,7 @@ export const RunDetailMcp = ({
 	grantRunning,
 	paneWidth,
 	remedy,
+	hideHeader = false,
 }: {
 	servers: readonly McpServerRow[];
 	grantRunning: boolean;
@@ -654,6 +655,8 @@ export const RunDetailMcp = ({
 	 * the app.
 	 */
 	remedy: McpRemedyControls;
+	/** Suppress the internal section heading when hosted under an external header. */
+	hideHeader?: boolean;
 }) => {
 	useI18nLocale();
 	const [authTarget, setAuthTarget] = useState<McpServerRow | null>(null);
@@ -677,7 +680,7 @@ export const RunDetailMcp = ({
 	};
 	return (
 		<section className={cn("flex flex-col pb-1.5")}>
-			{cold ? (
+			{hideHeader ? null : cold ? (
 				/*
 				 * The cold header is the ONE section header in the pane that does not
 				 * sit on one line, and the reason is that its right-hand slot holds a

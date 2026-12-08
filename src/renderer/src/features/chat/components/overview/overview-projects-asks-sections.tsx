@@ -1,0 +1,314 @@
+/**
+ * Projects and Asks sections inside `<OverviewCard>` (`redesign-spec.md` §3.4).
+ *
+ * - `OverviewProjectsSection`: renders linked project summary (single project
+ *   with status badge, milestone meta, age, staleness) or compact clickable
+ *   list (multiple projects); clicking opens that project in the right pane.
+ * - `OverviewAsksSection`: shows open asks count/preview, delivering/revise
+ *   state, session unread updates row, and `"All conversations"` Fleet Asks
+ *   footer link; preserves `[data-lo-ask-item-toggle]`!
+ */
+
+import { ProjectStatusBadge } from "@features/projects/components/project-status-badge";
+import { useSessionProjects } from "@features/projects/hooks/use-projects-queries";
+import {
+	boardProgressText,
+	listRowMeta,
+	progressAge,
+	projectDisplayName,
+} from "@features/projects/project-model";
+import { t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
+import {
+	Bell,
+	ChevronRight,
+	CircleHelp,
+	FolderKanban,
+	Inbox,
+} from "lucide-react";
+import { type FC, memo, useState } from "react";
+import type { DesktopProject } from "../../../../../../shared/desktop-control-contract";
+import {
+	type AskQueueView,
+	askChipCountClause,
+	askChipDeadlineShort,
+	askChipLabel,
+} from "../../ask-queue";
+import { useAskClock } from "../../use-ask-clock";
+import { OVERVIEW_SECTION_ROW_CAP } from "./overview-card-layout";
+import {
+	OVERVIEW_ROW_CLASS,
+	OverviewCountBadge,
+	OverviewDisclosureButton,
+	OverviewSectionHeader,
+	OverviewSectionShell,
+} from "./overview-section-shell";
+
+export type OverviewProjectsSectionProps = {
+	sessionId?: string;
+	projectsCapable: boolean;
+	enabled: boolean;
+	onOpenProject: (projectId: string) => void;
+};
+
+export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
+	({ sessionId, projectsCapable, enabled, onOpenProject }) => {
+		useI18nLocale();
+		const [showAll, setShowAll] = useState(false);
+		const query = useSessionProjects(
+			sessionId,
+			Boolean(sessionId) && projectsCapable && enabled,
+		);
+		const rows: readonly DesktopProject[] = query.data ?? [];
+		if (!enabled || rows.length === 0) return null;
+
+		const nowMs = Date.now();
+		if (rows.length === 1) {
+			const project = rows[0];
+			const name = projectDisplayName(project);
+			const meta = listRowMeta(project).filter((entry) => entry.key !== "live");
+			const age = progressAge(project.progress_updated_at, nowMs);
+			return (
+				<OverviewSectionShell sectionId="projects">
+					<OverviewSectionHeader
+						title={t("ui.chat.overview.section.projects")}
+					/>
+					<button
+						type="button"
+						data-overview-project-row={project.id}
+						aria-label={t("ui.canvas.projects.open_project", { name })}
+						onClick={() => onOpenProject(project.id)}
+						className={cn(
+							"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+							"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+						)}
+					>
+						<FolderKanban
+							aria-hidden="true"
+							className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
+						/>
+						<span className="flex min-w-0 flex-1 flex-col gap-1">
+							<span className="flex items-center gap-1.5">
+								<span className="min-w-0 flex-1 truncate font-medium text-body-sm text-ink">
+									{name}
+								</span>
+								<ProjectStatusBadge status={project.status} />
+							</span>
+							{meta.length > 0 && (
+								<span className="truncate text-ink-muted text-meta">
+									{meta.map((entry) => entry.text).join(" · ")}
+								</span>
+							)}
+							<span className="flex items-center gap-1.5">
+								<span className="min-w-0 truncate text-ink-dim text-meta">
+									{boardProgressText(age)}
+								</span>
+								{project.progress_stale && (
+									<span
+										aria-label={t("ui.projects.project_model.stale")}
+										title={t("ui.projects.project_model.stale")}
+										className="size-1.5 shrink-0 rounded-full bg-warning"
+									/>
+								)}
+							</span>
+						</span>
+						<ChevronRight
+							aria-hidden="true"
+							className="mt-0.5 size-3.5 shrink-0 text-ink-dim rtl:-scale-x-100"
+						/>
+					</button>
+				</OverviewSectionShell>
+			);
+		}
+
+		const visible = showAll ? rows : rows.slice(0, OVERVIEW_SECTION_ROW_CAP);
+		return (
+			<OverviewSectionShell sectionId="projects">
+				<OverviewSectionHeader
+					title={t("ui.chat.overview.section.projects")}
+					count={rows.length}
+				/>
+				<ul className="flex flex-col gap-0.5">
+					{visible.map((project) => {
+						const name = projectDisplayName(project);
+						return (
+							<li key={project.id}>
+								<button
+									type="button"
+									data-overview-project-row={project.id}
+									aria-label={t("ui.canvas.projects.open_project", { name })}
+									onClick={() => onOpenProject(project.id)}
+									className={OVERVIEW_ROW_CLASS}
+								>
+									<FolderKanban
+										aria-hidden="true"
+										className="size-3.5 shrink-0 text-ink-dim"
+									/>
+									<span className="min-w-0 flex-1 truncate text-ink">
+										{name}
+									</span>
+									<ProjectStatusBadge status={project.status} />
+								</button>
+							</li>
+						);
+					})}
+				</ul>
+				{rows.length > OVERVIEW_SECTION_ROW_CAP && (
+					<OverviewDisclosureButton
+						label={
+							showAll
+								? t("ui.chat.overview.show_less")
+								: t("ui.chat.overview.see_all")
+						}
+						ariaExpanded={showAll}
+						onClick={() => setShowAll((prev) => !prev)}
+					/>
+				)}
+			</OverviewSectionShell>
+		);
+	},
+);
+OverviewProjectsSection.displayName = "OverviewProjectsSection";
+
+export type OverviewAsksSectionProps = {
+	askView: AskQueueView;
+	askExpanded: boolean;
+	sessionUnreadUpdates: number;
+	fleetAsksOutstanding: number;
+	onToggleAsks: () => void;
+	onOpenUpdates?: () => void;
+	onOpenFleetAsks: () => void;
+};
+
+export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
+	({
+		askView,
+		askExpanded,
+		sessionUnreadUpdates,
+		fleetAsksOutstanding,
+		onToggleAsks,
+		onOpenUpdates,
+		onOpenFleetAsks,
+	}) => {
+		useI18nLocale();
+		const askNow = useAskClock(askView.waiting > 0);
+		const hasSessionAsks =
+			askView.rows.length > 0 || askView.open > 0 || askView.delivering > 0;
+		const hasUpdates = sessionUnreadUpdates > 0 && Boolean(onOpenUpdates);
+		if (!hasSessionAsks && !hasUpdates) return null;
+
+		const headWaiting = askView.rows.find((row) => row.canAnswer);
+		const headPrompt = headWaiting?.ask.questions[0]?.question?.trim() ?? "";
+		const deadlineShort = askChipDeadlineShort(askView, askNow);
+		const askLabel = askChipLabel(askView, askExpanded, askNow);
+		const countClause = askChipCountClause(askView);
+		const waitingCount = askView.waiting;
+		const showFleetLink = fleetAsksOutstanding > askView.open;
+
+		return (
+			<OverviewSectionShell sectionId="asks">
+				<OverviewSectionHeader
+					title={t("ui.chat.overview.section.asks")}
+					count={waitingCount > 0 ? waitingCount : undefined}
+					countTone={waitingCount > 0 ? "accent" : "neutral"}
+				/>
+				<div className="flex flex-col gap-0.5">
+					{hasSessionAsks && (
+						<button
+							type="button"
+							data-lo-ask-item-toggle=""
+							aria-expanded={askExpanded}
+							aria-label={askLabel}
+							title={askLabel}
+							onClick={onToggleAsks}
+							className={cn(
+								"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+								"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+								askExpanded && "bg-row-selected",
+							)}
+						>
+							<CircleHelp
+								aria-hidden="true"
+								className={cn(
+									"mt-0.5 size-3.5 shrink-0",
+									waitingCount > 0 ? "text-accent" : "text-ink-dim",
+								)}
+							/>
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className="flex items-center justify-between gap-1.5">
+									<span
+										className={cn(
+											"min-w-0 truncate text-body-sm",
+											waitingCount > 0
+												? "font-medium text-ink"
+												: "text-ink-muted",
+										)}
+									>
+										{askView.delivering > 0 && waitingCount === 0
+											? t("ui.chat.overview.asks_delivering")
+											: countClause}
+									</span>
+									{deadlineShort && (
+										<span className="shrink-0 text-ink-dim text-meta tabular-nums">
+											{deadlineShort}
+										</span>
+									)}
+								</span>
+								{headPrompt && (
+									<span
+										title={headPrompt}
+										className="line-clamp-2 text-ink-muted text-meta"
+									>
+										{headPrompt}
+									</span>
+								)}
+							</span>
+						</button>
+					)}
+
+					{hasUpdates && onOpenUpdates && (
+						<button
+							type="button"
+							data-overview-unread-updates=""
+							onClick={onOpenUpdates}
+							className={OVERVIEW_ROW_CLASS}
+						>
+							<Bell
+								aria-hidden="true"
+								className="size-3.5 shrink-0 text-accent"
+							/>
+							<span className="min-w-0 flex-1 truncate text-ink">
+								{t("ui.chat.overview.unread_updates", {
+									count: sessionUnreadUpdates,
+								})}
+							</span>
+							<OverviewCountBadge tone="accent">
+								{sessionUnreadUpdates}
+							</OverviewCountBadge>
+						</button>
+					)}
+
+					{showFleetLink && (
+						<button
+							type="button"
+							data-overview-fleet-asks=""
+							onClick={onOpenFleetAsks}
+							className={OVERVIEW_ROW_CLASS}
+						>
+							<Inbox
+								aria-hidden="true"
+								className="size-3.5 shrink-0 text-ink-dim"
+							/>
+							<span className="min-w-0 flex-1 truncate">
+								{t("ui.chat.overview.all_conversations")}
+							</span>
+							<OverviewCountBadge>{fleetAsksOutstanding}</OverviewCountBadge>
+						</button>
+					)}
+				</div>
+			</OverviewSectionShell>
+		);
+	},
+);
+OverviewAsksSection.displayName = "OverviewAsksSection";

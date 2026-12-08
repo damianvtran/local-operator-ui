@@ -102,15 +102,13 @@ import { useAskClock } from "../use-ask-clock";
 import { AsksScopeIcon } from "./asks/asks-scope-icon";
 import type { HeaderIdentityData } from "./chat-header-identity";
 import {
-	type McpServerRow,
-	type RunDetails,
 	acknowledgeMcpWhileShown,
 	acknowledgeWhileOpen,
-	hasUnseenFailure,
-	hasUnseenMcpProblem,
+	deriveOverviewAttention,
 	onScreenFailures,
-	unseenMcpProblems,
-} from "./run-details/run-detail-model";
+} from "./overview/overview-attention";
+import { isOverviewSectionEnabled } from "./overview/overview-card-layout";
+import type { McpServerRow, RunDetails } from "./run-details/run-detail-model";
 
 const EMPTY_MCP_SERVERS: readonly McpServerRow[] = [];
 
@@ -172,6 +170,8 @@ export type ChatHeaderProps = {
 	runDetails?: RunDetails | null;
 	/** MCP servers for Overview toggle unseen-problem ledger. */
 	mcpServers?: readonly McpServerRow[];
+	/** Subagent id currently open in a reader pane so its failure acknowledges immediately. */
+	readerChildId?: string | null;
 	/** Set false only in isolated tests/stories that omit top-right Overview/Canvas toggles. */
 	showWorkspaceControls?: boolean;
 	archived?: boolean;
@@ -318,106 +318,135 @@ const TemporaryPill: FC<{
  * problem, `bg-info` for running subagents or open asks).
  */
 const OverviewHeaderTrigger: FC<{
+	sessionId?: string;
 	details: RunDetails | null;
 	mcpServers: readonly McpServerRow[];
 	openAsksCount: number;
-}> = memo(({ details, mcpServers, openAsksCount }) => {
-	useI18nLocale();
-	const overviewCardOpen = useUiPreferencesStore((s) => s.overviewCardOpen);
-	const overviewCardMinimized = useUiPreferencesStore(
-		(s) => s.overviewCardMinimized,
-	);
-	const toggleOverviewCard = useUiPreferencesStore((s) => s.toggleOverviewCard);
-	const bindings = useUiPreferencesStore((s) => s.shortcutBindings);
-	const platform = useMemo(rendererPlatform, []);
-	const shortcut = displayChord("panel.run", bindings, platform);
-	const overviewVisible = overviewCardOpen && !overviewCardMinimized;
-
-	const [seen, setSeen] = useState<ReadonlySet<string>>(
-		() => new Set<string>(),
-	);
-	const [seenMcp, setSeenMcp] = useState<ReadonlySet<string>>(
-		() => new Set<string>(),
-	);
-
-	// Acknowledge visible failures and MCP problems synchronously during render
-	// while Overview is expanded so a newly arrived failure never flashes a dot.
-	if (details && overviewVisible) {
-		const next = acknowledgeWhileOpen(onScreenFailures(details), seen);
-		if (next !== seen) setSeen(next);
-	}
-	if (overviewVisible) {
-		const nextMcp = acknowledgeMcpWhileShown(mcpServers, seenMcp);
-		if (nextMcp !== seenMcp) setSeenMcp(nextMcp);
-	}
-
-	const unseenMcpCount = unseenMcpProblems(mcpServers, seenMcp).length;
-	const attention =
-		!overviewVisible &&
-		((details ? hasUnseenFailure(details, seen) : false) ||
-			hasUnseenMcpProblem(mcpServers, seenMcp));
-	const activity =
-		!overviewVisible &&
-		((details !== null && details.openChildren > 0) || openAsksCount > 0);
-
-	const detailParts: string[] = [];
-	if (details && details.openChildren > 0) {
-		detailParts.push(
-			t("ui.chat.run_details.tally.running", {
-				kind: "subagent",
-				count: details.openChildren,
-			}),
+	readerChildId?: string | null;
+}> = memo(
+	({ sessionId, details, mcpServers, openAsksCount, readerChildId }) => {
+		useI18nLocale();
+		const overviewCardOpen = useUiPreferencesStore((s) => s.overviewCardOpen);
+		const overviewCardMinimized = useUiPreferencesStore(
+			(s) => s.overviewCardMinimized,
 		);
-	}
-	if (openAsksCount > 0) {
-		detailParts.push(
-			t("ui.chat.header.overview_open_asks", { count: openAsksCount }),
+		const overviewCardSections = useUiPreferencesStore(
+			(s) => s.overviewCardSections,
 		);
-	}
-	if (unseenMcpCount > 0) {
-		detailParts.push(
-			t("ui.chat.run_details.chip.mcp_attention", { count: unseenMcpCount }),
+		const toggleOverviewCard = useUiPreferencesStore(
+			(s) => s.toggleOverviewCard,
 		);
-	}
-	const detail = detailParts.join(", ");
-	const ariaLabel = detail
-		? t("ui.chat.header.overview_with_detail", { detail })
-		: t("ui.chat.header.overview");
-	const actionVerb = overviewVisible
-		? t("ui.chat.header.overview_hide")
-		: t("ui.chat.header.overview_show");
-	const tooltipBase = detail ? `${actionVerb} — ${detail}` : actionVerb;
-	const tooltip = shortcut ? `${tooltipBase} (${shortcut})` : tooltipBase;
+		const bindings = useUiPreferencesStore((s) => s.shortcutBindings);
+		const platform = useMemo(rendererPlatform, []);
+		const shortcut = displayChord("panel.run", bindings, platform);
+		const overviewVisible = overviewCardOpen && !overviewCardMinimized;
+		const subagentsOnScreen =
+			overviewVisible &&
+			isOverviewSectionEnabled(overviewCardSections, "subagents");
+		const mcpOnScreen =
+			overviewVisible && isOverviewSectionEnabled(overviewCardSections, "mcp");
 
-	return (
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			data-overview-toggle=""
-			aria-pressed={overviewVisible}
-			aria-label={ariaLabel}
-			title={tooltip}
-			onClick={toggleOverviewCard}
-			className={cn(
-				"relative [&_svg]:size-4",
-				overviewVisible &&
-					"bg-row-selected text-ink hover:bg-row-selected hover:text-ink",
-			)}
-		>
-			<LayoutList aria-hidden="true" />
-			{(attention || activity) && (
-				<span
-					aria-hidden="true"
-					data-overview-attention-dot={attention ? "danger" : "info"}
-					className={cn(
-						"pointer-events-none absolute -top-0.5 -end-0.5 size-2 rounded-full",
-						attention ? "bg-danger" : "bg-info",
-					)}
-				/>
-			)}
-		</Button>
-	);
-});
+		const [seen, setSeen] = useState<ReadonlySet<string>>(
+			() => new Set<string>(),
+		);
+		const [seenMcp, setSeenMcp] = useState<ReadonlySet<string>>(
+			() => new Set<string>(),
+		);
+
+		// Reset per-session acknowledgement ledgers when switching conversations.
+		const prevSessionRef = useRef(sessionId);
+		if (prevSessionRef.current !== sessionId) {
+			prevSessionRef.current = sessionId;
+			if (seen.size > 0) setSeen(new Set<string>());
+			if (seenMcp.size > 0) setSeenMcp(new Set<string>());
+		}
+
+		// Acknowledge visible failures and MCP problems synchronously during render
+		// while their Overview sections (or a child reader) are on screen so newly
+		// arrived issues never flash a dot while already visible.
+		if (details && subagentsOnScreen) {
+			const next = acknowledgeWhileOpen(onScreenFailures(details), seen);
+			if (next !== seen) setSeen(next);
+		}
+		if (readerChildId) {
+			const next = acknowledgeWhileOpen([readerChildId], seen);
+			if (next !== seen) setSeen(next);
+		}
+		if (mcpOnScreen) {
+			const nextMcp = acknowledgeMcpWhileShown(mcpServers, seenMcp);
+			if (nextMcp !== seenMcp) setSeenMcp(nextMcp);
+		}
+
+		const summary = deriveOverviewAttention({
+			details,
+			mcpServers,
+			openAsksCount,
+			seen,
+			seenMcp,
+			overviewVisible,
+		});
+		const { attention, activity, unseenMcpCount } = summary;
+
+		const detailParts: string[] = [];
+		if (details && details.openChildren > 0) {
+			detailParts.push(
+				t("ui.chat.run_details.tally.running", {
+					kind: "subagent",
+					count: details.openChildren,
+				}),
+			);
+		}
+		if (openAsksCount > 0) {
+			detailParts.push(
+				t("ui.chat.header.overview_open_asks", { count: openAsksCount }),
+			);
+		}
+		if (unseenMcpCount > 0) {
+			detailParts.push(
+				t("ui.chat.run_details.chip.mcp_attention", { count: unseenMcpCount }),
+			);
+		}
+		const detail = detailParts.join(", ");
+		const ariaLabel = detail
+			? t("ui.chat.header.overview_with_detail", { detail })
+			: t("ui.chat.header.overview");
+		const actionVerb = overviewVisible
+			? t("ui.chat.header.overview_hide")
+			: t("ui.chat.header.overview_show");
+		const tooltipBase = detail ? `${actionVerb} — ${detail}` : actionVerb;
+		const tooltip = shortcut ? `${tooltipBase} (${shortcut})` : tooltipBase;
+
+		return (
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				data-overview-toggle=""
+				data-run-panel-trigger=""
+				aria-pressed={overviewVisible}
+				aria-label={ariaLabel}
+				title={tooltip}
+				onClick={toggleOverviewCard}
+				className={cn(
+					"relative [&_svg]:size-4",
+					overviewVisible &&
+						"bg-row-selected text-ink hover:bg-row-selected hover:text-ink",
+				)}
+			>
+				<LayoutList aria-hidden="true" />
+				{(attention || activity) && (
+					<span
+						aria-hidden="true"
+						data-overview-attention-dot={attention ? "danger" : "info"}
+						className={cn(
+							"pointer-events-none absolute -top-0.5 -end-0.5 size-2 rounded-full",
+							attention ? "bg-danger" : "bg-info",
+						)}
+					/>
+				)}
+			</Button>
+		);
+	},
+);
 OverviewHeaderTrigger.displayName = "OverviewHeaderTrigger";
 
 /**
@@ -671,6 +700,7 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 		openAsksCount = 0,
 		runDetails = null,
 		mcpServers = EMPTY_MCP_SERVERS,
+		readerChildId = null,
 		showWorkspaceControls = true,
 	}) => {
 		useI18nLocale();
@@ -1195,9 +1225,11 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 					{showWorkspaceControls && (
 						<>
 							<OverviewHeaderTrigger
+								sessionId={sessionId}
 								details={runDetails}
 								mcpServers={mcpServers}
 								openAsksCount={openAsksCount}
+								readerChildId={readerChildId}
 							/>
 							<WorkspaceCanvasTrigger
 								canvasConversationId={canvasConversationId}

@@ -133,10 +133,6 @@ test("shell tooltips and directional icons follow the inline axis", () => {
 		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
 	);
 	assert.match(sidebar, /side=\{rtl \? "left" : "right"\}/);
-	const rail = source(
-		"src/renderer/src/shared/components/navigation/panel-rail-item.tsx",
-	);
-	assert.match(rail, /side=\{direction === "rtl" \? "right" : "left"\}/);
 	const menu = source(
 		"src/renderer/src/shared/components/ui/dropdown-menu.tsx",
 	);
@@ -155,10 +151,12 @@ test("table and composer utilities stay logical", () => {
 	);
 	assert.match(wysiwyg, /\[&_:is\(th,td\)\]:pe-4/);
 	assert.match(wysiwyg, /\[&_:is\(th,td\):last-child\]:pe-0/);
-	const composer = source(
-		"src/renderer/src/features/chat/components/composer-status-row.tsx",
+	const overview = source(
+		"src/renderer/src/features/chat/components/overview/overview-card.tsx",
 	);
-	assert.match(composer, /const FIRST_CHIP = "-ms-1\.5";/);
+	assert.match(overview, /\btop-2 end-2\b/);
+	assert.match(overview, /\bpe-2\b/);
+	assert.doesNotMatch(overview, /\b(?:right-2|pr-2)\b/);
 });
 
 test("technical islands are explicitly LTR without a document-wide override", () => {

@@ -71,7 +71,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { showErrorToast, showWarningToast } from "@shared/utils/toast-manager";
-import { ChevronDown, Lock, TriangleAlert } from "lucide-react";
+import { Bot, ChevronDown, Lock, TriangleAlert, Users } from "lucide-react";
 import {
 	type FC,
 	type MutableRefObject,
@@ -191,6 +191,16 @@ const TRIGGER_BOX = cn(
 	"data-[state=open]:bg-elevated data-[state=open]:text-ink",
 );
 
+/** Hosting surface for `ChatHeaderIdentity`. */
+export type ChatHeaderIdentityVariant = "header" | "overview-row";
+
+const OVERVIEW_ROW_TRIGGER = cn(
+	"flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start",
+	"text-body-sm transition-colors duration-fast ease-out-quart",
+	"text-ink-muted hover:bg-row-hover hover:text-ink",
+	"data-[state=open]:bg-row-selected data-[state=open]:text-ink",
+);
+
 /** The fixed 14px slot the chevron and the busy spinner share, so a switch never moves the box. */
 const GLYPH_SLOT = cn(
 	"inline-flex size-3.5 shrink-0 items-center justify-center",
@@ -253,6 +263,7 @@ type IdentityControlProps = {
 	 */
 	swapRef: MutableRefObject<boolean>;
 	markSwap: () => void;
+	variant: ChatHeaderIdentityVariant;
 };
 
 /**
@@ -278,6 +289,7 @@ const IdentityControl: FC<IdentityControlProps> = ({
 	recents,
 	swapRef,
 	markSwap,
+	variant,
 }) => {
 	/*
 	 * Read as a VALUE: the blocked rows' reason resolves through `t()` inside the
@@ -523,7 +535,10 @@ const IdentityControl: FC<IdentityControlProps> = ({
 					/* The capture rig's claim anchor for a CLOSED seat (the runtime's
 					 * strict rule), beside the cue's own hook. */
 					data-header-identity-closed={closedReason !== null ? "" : undefined}
-					className={cn(TRIGGER_BOX, !assigned && "text-ink-dim")}
+					className={cn(
+						variant === "overview-row" ? OVERVIEW_ROW_TRIGGER : TRIGGER_BOX,
+						!assigned && "text-ink-dim",
+					)}
 					aria-busy={busy || undefined}
 					/*
 					 * `listbox`, not the `dialog` a Radix popover trigger announces by
@@ -594,6 +609,18 @@ const IdentityControl: FC<IdentityControlProps> = ({
 										: t("ui.chat.header_identity.assign_agent")
 					}
 				>
+					{variant === "overview-row" && kind === "agent" && (
+						<Bot
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-ink-dim"
+						/>
+					)}
+					{variant === "overview-row" && kind === "team" && !assigned && (
+						<Users
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-ink-dim"
+						/>
+					)}
 					{kind === "team" && assigned && (
 						/*
 						 * THE BUBBLE LEADS THE LABEL (operator ask, 2026-10-01): the chat
@@ -646,17 +673,9 @@ const IdentityControl: FC<IdentityControlProps> = ({
 					)}
 					<span
 						className={cn(
-							/*
-							 * `max-w` so the chip is BOUNDED (design round 1, D1): the box is
-							 * `shrink-0` and a label can be up to 80 characters, which beside
-							 * an agent chip and inside a one-line block pushed the identity
-							 * past the block's clip — a control present but not painted. A
-							 * label longer than the cap truncates here and reads whole in the
-							 * title above.
-							 */
-							"min-w-0 max-w-[24ch] truncate",
-							/* The human face for a label (D3); a slug keeps the machine face. */
-							labelWon && "font-sans",
+							variant === "overview-row"
+								? "min-w-0 flex-1 truncate"
+								: cn("min-w-0 max-w-[24ch] truncate", labelWon && "font-sans"),
 						)}
 					>
 						{label}
@@ -771,7 +790,9 @@ const IdentityControl: FC<IdentityControlProps> = ({
  * first), so the common case repaints into the same reading order the header
  * already had.
  */
-export const ChatHeaderIdentity: FC<HeaderIdentityData> = ({
+export const ChatHeaderIdentity: FC<
+	HeaderIdentityData & { variant?: ChatHeaderIdentityVariant }
+> = ({
 	sessionId,
 	activeAgent,
 	activeTeam,
@@ -780,6 +801,7 @@ export const ChatHeaderIdentity: FC<HeaderIdentityData> = ({
 	effectiveIdentity,
 	hostKey = null,
 	frameEpoch,
+	variant = "header",
 }) => {
 	/* Read as a VALUE for the `constraint` memo below: its caption resolves
 	 * through `t()` and nothing else in its inputs changes with the language. */
@@ -996,13 +1018,11 @@ export const ChatHeaderIdentity: FC<HeaderIdentityData> = ({
 	return (
 		<span
 			data-header-identity-controls=""
-			/*
-			 * `shrink-0`, like the string it replaces: the identity is dropped by
-			 * WRAPPING (the block clips the second line) and never squished into
-			 * an ellipsis of its own - a half-said team name is worse than the
-			 * chip's absent state, which the block's own overflow already covers.
-			 */
-			className={cn("flex shrink-0 items-center gap-1")}
+			className={cn(
+				variant === "overview-row"
+					? "flex w-full min-w-0 flex-col gap-0.5"
+					: "flex shrink-0 items-center gap-1",
+			)}
 		>
 			<IdentityControl
 				kind="agent"
@@ -1013,6 +1033,7 @@ export const ChatHeaderIdentity: FC<HeaderIdentityData> = ({
 				flagged={flagged}
 				swapRef={swapRef}
 				markSwap={markSwap}
+				variant={variant}
 				open={open === "agent"}
 				onOpenChange={(next) => setOpen(next ? "agent" : null)}
 				onPick={(name) => void runSwitch("agent", name, agentCommand)}
@@ -1034,6 +1055,7 @@ export const ChatHeaderIdentity: FC<HeaderIdentityData> = ({
 				flagged={false}
 				swapRef={swapRef}
 				markSwap={markSwap}
+				variant={variant}
 				open={open === "team"}
 				onOpenChange={(next) => setOpen(next ? "team" : null)}
 				onPick={(name) => void runSwitch("team", name, teamCommand)}

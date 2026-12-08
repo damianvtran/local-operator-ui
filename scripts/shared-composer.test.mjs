@@ -607,7 +607,7 @@ test("a revisited composer paints the destination's directory label on its first
 	assert.equal(reads, 1, "a remount never asks the native bridge again");
 });
 
-test("established chat metadata slots survive rapid empty and populated destination commits", async () => {
+test("established chat metadata shelf survives rapid empty and populated destination commits without composer activity slot", async () => {
 	const ready = (conversationId, name) => ({
 		conversationId,
 		cwd: `/synthetic/${name}`,
@@ -622,13 +622,19 @@ test("established chat metadata slots survive rapid empty and populated destinat
 	});
 	const { container, rerender } = frame;
 	const shelf = () => container.querySelector("[data-lo-composer-shelf]");
-	const activity = () =>
-		container.querySelector("[data-lo-composer-activity-slot]");
 	const sourceShelf = shelf();
-	const sourceActivity = activity();
 	try {
 		assert.ok(sourceShelf.querySelector("[data-lo-cwd-chip]"));
-		assert.ok(sourceActivity.querySelector("[data-composer-status-row]"));
+		assert.equal(
+			container.querySelector("[data-lo-composer-activity-slot]"),
+			null,
+			"retired composer activity slot must stay absent",
+		);
+		assert.equal(
+			container.querySelector("[data-composer-status-row]"),
+			null,
+			"retired ComposerStatusRow must stay absent",
+		);
 		for (const conversationId of ["d0c000000011", destination.conversationId]) {
 			await rerender({
 				conversationId,
@@ -637,65 +643,22 @@ test("established chat metadata slots survive rapid empty and populated destinat
 				sessionStatus: { frontend: null },
 			});
 			assert.equal(shelf(), sourceShelf);
-			assert.equal(activity(), sourceActivity);
 			assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
-			assert.ok(activity().classList.contains("min-h-8"));
 			assert.equal(
 				shelf().childElementCount,
 				0,
 				"no stale directory or readings",
 			);
-			assert.equal(
-				activity().childElementCount,
-				0,
-				"no placeholder controls or actions",
-			);
 		}
 		await rerender(destination);
-		assert.equal(activity(), sourceActivity);
 		assert.equal(
 			shelf()
 				.querySelector("[data-lo-cwd-chip]")
 				?.getAttribute("data-lo-cwd-path"),
 			destination.cwd,
 		);
-		assert.ok(activity().textContent.includes("winner-only"));
-		assert.ok(!activity().textContent.includes("source-only"));
 
-		// Malformed metadata must not replace a slot with the app's full error
-		// panel. Capture the expected error and reject any unrelated one.
-		const malformed = new Error("synthetic activity failure");
-		const originalError = console.error;
-		const errors = [];
-		console.error = (...args) => errors.push(args.map(String).join(" "));
-		try {
-			await rerender({
-				conversationId: "d0c000000013",
-				cwd: undefined,
-				sessionStatus: {
-					frontend: {
-						get goal() {
-							throw malformed;
-						},
-					},
-				},
-			});
-		} finally {
-			console.error = originalError;
-		}
-		assert.ok(errors.some((line) => line.includes(malformed.message)));
-		assert.equal(activity().childElementCount, 0);
-		assert.ok(
-			container.querySelector("textarea"),
-			"metadata cannot take down the editor",
-		);
-		await rerender(destination);
-		assert.ok(
-			activity().textContent.includes("winner-only"),
-			"the owner's next slot is live",
-		);
-
-		// A regular send failure must not remove the empty destination slots.
+		// A regular send failure must not remove the reserved destination shelf.
 		await rerender({
 			...destination,
 			cwd: undefined,
@@ -704,10 +667,9 @@ test("established chat metadata slots survive rapid empty and populated destinat
 			isSmallView: true,
 		});
 		assert.ok(container.querySelector("[data-composer-notice]"));
-		assert.ok(activity().classList.contains("min-h-7"));
 		assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
 
-		// Drafts and secondary/standalone composers still own no empty slot.
+		// Drafts and secondary/standalone composers still own no reserved shelf.
 		for (const [sessionStatus, reserveConversationChrome] of [
 			[undefined, false],
 			[{ frontend: null, draft: true }, false],
@@ -718,7 +680,6 @@ test("established chat metadata slots survive rapid empty and populated destinat
 				reserveConversationChrome,
 				sessionStatus,
 			});
-			assert.equal(activity(), null);
 			assert.equal(
 				shelf().hasAttribute("data-lo-composer-shelf-reserved"),
 				false,
@@ -744,26 +705,15 @@ test("cached revisits render immediately with cached-metadata cue while cold swi
 	});
 	const shelf = () =>
 		cachedFrame.container.querySelector("[data-lo-composer-shelf]");
-	const activity = () =>
-		cachedFrame.container.querySelector("[data-lo-composer-activity-slot]");
 	try {
 		assert.equal(
 			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
 			false,
 			"cached revisit shelf must paint at opacity 1 on Frame 1 with no arrival blink",
 		);
-		assert.equal(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
-			false,
-			"cached revisit activity slot must paint at opacity 1 on Frame 1 with no arrival blink",
-		);
 		assert.ok(
 			shelf().hasAttribute("data-lo-cached-metadata"),
 			"cached revisit shelf carries contrast-safe cached-metadata marker",
-		);
-		assert.ok(
-			activity().hasAttribute("data-lo-cached-metadata"),
-			"cached revisit activity slot carries contrast-safe cached-metadata marker",
 		);
 
 		// Authoritative snapshot arrives for the same cached revisit: cached marker clears,
@@ -779,13 +729,8 @@ test("cached revisits render immediately with cached-metadata cue while cold swi
 			},
 		});
 		assert.equal(shelf().hasAttribute("data-lo-cached-metadata"), false);
-		assert.equal(activity().hasAttribute("data-lo-cached-metadata"), false);
 		assert.equal(
 			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
-			false,
-		);
-		assert.equal(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
 			false,
 		);
 
@@ -801,10 +746,6 @@ test("cached revisits render immediately with cached-metadata cue while cold swi
 			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
 			false,
 		);
-		assert.equal(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
-			false,
-		);
 		await cachedFrame.rerender({
 			conversationId: "d0c000000021",
 			cwd: "/synthetic/cold",
@@ -818,35 +759,6 @@ test("cached revisits render immediately with cached-metadata cue while cold swi
 		assert.ok(
 			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
 			"cold shelf gains arrival fade-in when readings land",
-		);
-		assert.ok(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
-			"cold activity slot gains arrival fade-in when readings land",
-		);
-
-		// Cold unvisited switch whose snapshot carries zero activity chips keeps activity slot unmarked.
-		await cachedFrame.rerender({
-			conversationId: "d0c000000022",
-			cwd: undefined,
-			reserveConversationChrome: true,
-			autoFocus: false,
-			sessionStatus: { frontend: null, cached: false },
-		});
-		await cachedFrame.rerender({
-			conversationId: "d0c000000022",
-			cwd: "/synthetic/empty",
-			reserveConversationChrome: true,
-			autoFocus: false,
-			sessionStatus: {
-				frontend: { session_id: "d0c000000022", goal: "" },
-				cached: false,
-			},
-		});
-		assert.ok(shelf().hasAttribute("data-lo-composer-chrome-arrived"));
-		assert.equal(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
-			false,
-			"cold empty conversation with no activity chips must not toggle activity arrival",
 		);
 
 		// Switching back to a cached conversation that is already populated on Frame 1
@@ -865,12 +777,7 @@ test("cached revisits render immediately with cached-metadata cue while cold swi
 			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
 			false,
 		);
-		assert.equal(
-			activity().hasAttribute("data-lo-composer-chrome-arrived"),
-			false,
-		);
 		assert.ok(shelf().hasAttribute("data-lo-cached-metadata"));
-		assert.ok(activity().hasAttribute("data-lo-cached-metadata"));
 	} finally {
 		await act(async () => root.unmount());
 	}

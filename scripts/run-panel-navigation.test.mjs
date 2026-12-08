@@ -132,14 +132,13 @@ const bundle = await build({
 			export { InteractivePane } from "./${SOURCE}/run-details.stories";
 			export { RunPanel } from "./${SOURCE}/run-panel";
 			/*
-			 * The production panel rail, because the focus rule's FALLBACK lands on the
-			 * run trigger (section 5.5 of docs/run-sidebar.md) and a harness without one
-			 * could only assert the happy path. The trigger moved from the chat header to
-			 * the rail (#872) and keeps its \`data-run-panel-trigger\` hook; this is the
-			 * same composition the stories use, so the element the assertion names is
-			 * the element a user presses.
+			 * The production chat header, because the focus rule's FALLBACK lands on
+			 * the Overview / Run header trigger (section 5.5 of docs/run-sidebar.md)
+			 * which carries \`data-run-panel-trigger\`; this is the same composition
+			 * the stories use, so the element the assertion names is the element a
+			 * user presses.
 			 */
-			export { PanelRailFrame } from "./src/renderer/src/shared/components/navigation/panel-rail-frame";
+			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { deriveRunDetails } from "./${SOURCE}/run-detail-model";
 			export * as fixtures from "./${SOURCE}/run-details.fixtures";
 		`,
@@ -220,13 +219,8 @@ const bundle = await build({
 mkdirSync(CACHE, { recursive: true });
 const bundlePath = join(CACHE, "pane.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
-const {
-	InteractivePane,
-	RunPanel,
-	PanelRailFrame,
-	deriveRunDetails,
-	fixtures,
-} = await import(pathToFileURL(bundlePath).href);
+const { InteractivePane, RunPanel, ChatHeader, deriveRunDetails, fixtures } =
+	await import(pathToFileURL(bundlePath).href);
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
@@ -577,13 +571,18 @@ const crowdedHarness = () => {
 		 * target is the header's trigger (`§ 5.5`), and a harness without one could
 		 * only ever assert the case where a row is waiting to be focused.
 		 */
-		React.createElement("div", { className: "flex min-w-0 flex-1 flex-col" }),
-		React.createElement(PanelRailFrame, {
-			runDetails: details,
-			mcpServers: [],
-			listOnScreen: readerChildId === null,
-			readerChildId,
-		}),
+		React.createElement(
+			"div",
+			{ className: "flex min-w-0 flex-1 flex-col" },
+			React.createElement(ChatHeader, {
+				agentName: "Core",
+				description: "Invoices workspace · on this machine",
+				runDetails: details,
+				mcpServers: [],
+				readerChildId,
+				onOpenOptions: () => undefined,
+			}),
+		),
 		React.createElement(RunPanel, {
 			details,
 			mcpServers: [],

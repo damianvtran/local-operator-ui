@@ -512,9 +512,10 @@ export const ChatDeviceSlot: FC<{
 
 	if (!peersEnabled && !remoteEnabled) return null;
 	if (
-		surface === "splash" &&
+		(surface === "splash" || surface === "overview-row") &&
 		peerList.length === 0 &&
 		destination === null &&
+		host === null &&
 		!remoteEnabled
 	) {
 		return null;

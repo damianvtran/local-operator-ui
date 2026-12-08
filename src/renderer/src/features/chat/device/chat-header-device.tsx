@@ -143,7 +143,11 @@ const dotTone = (placement: DevicePlacement): keyof typeof STATE_DOT | null => {
  * The spread below is therefore AFTER this component's own attributes, so Radix's
  * state wins where the two overlap.
  */
-export type ChatDeviceSurface = "header" | "splash" | "menu-host";
+export type ChatDeviceSurface =
+	| "header"
+	| "splash"
+	| "menu-host"
+	| "overview-row";
 
 const ChipButton = forwardRef<
 	HTMLButtonElement,
@@ -171,6 +175,7 @@ const ChipButton = forwardRef<
 		);
 	}
 	const splash = surface === "splash";
+	const overviewRow = surface === "overview-row";
 	return (
 		<button
 			ref={ref}
@@ -185,14 +190,16 @@ const ChipButton = forwardRef<
 			aria-label={label}
 			title={label}
 			className={cn(
-				splash
-					? "inline-flex h-8 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-surface px-3 select-none whitespace-nowrap text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink"
-					: "inline-flex h-5 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-xs pe-1 select-none whitespace-nowrap text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink",
+				overviewRow
+					? "flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start select-none text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-row-selected data-[state=open]:text-ink"
+					: splash
+						? "inline-flex h-8 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-surface px-3 select-none whitespace-nowrap text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink"
+						: "inline-flex h-5 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-xs pe-1 select-none whitespace-nowrap text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink",
 				className,
 			)}
 			{...props}
 		>
-			{!splash ? (
+			{!splash && !overviewRow ? (
 				<span aria-hidden="true" className="font-mono text-mono-sm">
 					{"\u200b"}
 				</span>
@@ -202,7 +209,7 @@ const ChipButton = forwardRef<
 					aria-hidden="true"
 					className={cn(
 						"shrink-0 text-ink-dim",
-						splash ? "size-3.5" : "size-3",
+						splash || overviewRow ? "size-3.5" : "size-3",
 					)}
 				/>
 			) : (
@@ -212,15 +219,20 @@ const ChipButton = forwardRef<
 						aria-hidden="true"
 						className={cn(
 							"shrink-0 text-ink-dim",
-							splash ? "size-3.5" : "size-3",
+							splash || overviewRow ? "size-3.5" : "size-3",
 						)}
 					/>
 				</>
 			)}
-			<span className="truncate">{placementLabel(placement)}</span>
+			<span className={cn("min-w-0 truncate", overviewRow && "flex-1")}>
+				{placementLabel(placement)}
+			</span>
 			<ChevronDown
 				aria-hidden="true"
-				className={cn("shrink-0 text-ink-dim", splash ? "size-3.5" : "size-3")}
+				className={cn(
+					"shrink-0 text-ink-dim",
+					splash || overviewRow ? "size-3.5" : "size-3",
+				)}
 			/>
 			{children}
 		</button>
@@ -620,7 +632,15 @@ export const ChatHeaderDevice = ({
 	);
 	const dismissMove = useChatDeviceStore((s) => s.dismissMove);
 	const reopenedRef = useRef<unknown>(null);
+	/*
+	 * When rendered inside the Overview card (`surface === "overview-row"`), an
+	 * always-mounted `surface="menu-host"` sibling in `ChatContent` owns external
+	 * `...` menu picker requests and refusal reopens so closing or minimizing
+	 * Overview never drops a refusal dialog and both mounts never double-open.
+	 */
+	const ownsExternalRequests = surface !== "overview-row";
 	useEffect(() => {
+		if (!ownsExternalRequests) return;
 		if (!sessionId || move?.kind !== "refused" || !move.plan) return;
 		if (reopenedRef.current === move.refusal) return;
 		const seed = workingSetReopen(move.refusal);
@@ -632,7 +652,7 @@ export const ChatHeaderDevice = ({
 			seed,
 		});
 		dismissMove(sessionId);
-	}, [move, sessionId, source, dismissMove]);
+	}, [ownsExternalRequests, move, sessionId, source, dismissMove]);
 	/*
 	 * THE HEADER MENU'S DOOR. The picker's open state is owned here, above the
 	 * `DevicePicker` Radix root, because the chip and the overflow item both open it:
@@ -661,6 +681,7 @@ export const ChatHeaderDevice = ({
 	 */
 	const handOffTo = useRef<(() => void) | null>(null);
 	useEffect(() => {
+		if (!ownsExternalRequests) return;
 		if (
 			pickerRequest !== undefined &&
 			pickerRequest !== servedRequestRef.current
@@ -668,7 +689,7 @@ export const ChatHeaderDevice = ({
 			servedRequestRef.current = pickerRequest;
 			setOpen(true);
 		}
-	}, [pickerRequest]);
+	}, [ownsExternalRequests, pickerRequest]);
 
 	const choose = (row: DeviceRow) => {
 		const recall = row.deviceId === model.self.deviceId;

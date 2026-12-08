@@ -3406,18 +3406,16 @@ test("the notice is one sentence above the box, at most Retry and Clear, and not
 		"the notice scrolls or is capped again, so a long sentence can carry the remedy out of the window (D12)",
 	);
 	/*
-	 * And the cap that mattered is still applied where content CAN be long: the
-	 * composer's status row (the working line, the queue) keeps its bound, so this
-	 * change removed a cap from a one-sentence notice rather than from everything.
+	 * And the shared height-cap helper still exists for bounded blocks elsewhere.
 	 */
-	const status = readFileSync(
-		"src/renderer/src/features/chat/components/composer-status-row.tsx",
+	const measure = readFileSync(
+		"src/renderer/src/features/chat/chat-measure.ts",
 		"utf8",
 	);
 	assert.match(
-		status,
-		/CAPPED_BLOCK/,
-		"the status row lost its bound, so this change removed the cap from every surface instead of from the notice",
+		measure,
+		/export const CAPPED_BLOCK/,
+		"CAPPED_BLOCK remains exported from chat-measure.ts",
 	);
 	/*
 	 * The actions themselves are bounded by the table, which is the reason the cap
@@ -5903,7 +5901,7 @@ test("a conversation this pane created reads 'Start of conversation' from its fi
 	const page = strip("src/renderer/src/features/chat/components/chat-page.tsx");
 	assert.match(
 		content,
-		/hydrationProven=\{canonical\.view\.hydrated \|\| createdHere\}/,
+		/hydrationProven=\{\s*canonical\.view\.hydrated \|\| createdHere\s*\}/,
 	);
 	assert.match(content, /createdHere = false,/);
 	assert.match(page, /createdHere=\{bornFromDraft\.current\}/);

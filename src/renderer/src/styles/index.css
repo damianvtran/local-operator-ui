@@ -3454,8 +3454,7 @@ html[data-glass~="sidebar"]
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	[data-lo-composer-shelf-reserved][data-lo-composer-chrome-arrived] > *,
-	[data-lo-composer-activity-slot][data-lo-composer-chrome-arrived] > * {
+	[data-lo-composer-shelf-reserved][data-lo-composer-chrome-arrived] > * {
 		animation: lo-composer-chrome-fade-in 140ms var(--ease-out-quart, ease-out);
 	}
 }

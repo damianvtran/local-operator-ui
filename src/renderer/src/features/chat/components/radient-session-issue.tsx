@@ -79,7 +79,7 @@ import {
 import { ArrowUpRight } from "lucide-react";
 import { type FC, useEffect, useRef } from "react";
 import { CHAT_MEASURE } from "../chat-measure";
-import { shouldRestoreComposerFocus } from "./composer-status-row";
+import { shouldRestoreComposerFocus } from "./composer-focus";
 
 export type RadientSessionIssueCalloutProps = {
 	/** What to say, or `hidden`. */

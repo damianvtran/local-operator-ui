@@ -274,9 +274,6 @@ function Placement({
 						}),
 					}}
 					sessionStatus={{ frontend, onCommand: () => undefined }}
-					runDetails={runDetails}
-					askExpanded={askOpen}
-					onAskToggle={(next, options) => setAskOpen(next, "session", options)}
 					recordingProbe={{
 						canUseRadientSpeech: true,
 						speechBlock: "checking",
@@ -322,13 +319,11 @@ export const GoalAndLoop: Story = { render: () => <Placement goalAndLoop /> };
 export const Compact: Story = {
 	render: () => <Placement width={393} goalAndLoop />,
 	play: async ({ canvasElement }) => {
-		const row = canvasElement.querySelector<HTMLElement>(
-			"[data-composer-status-row]",
-		);
-		await expect(row).toBeVisible();
-		if (!row) return;
-		const bounds = row.getBoundingClientRect();
-		for (const button of within(row).getAllByRole("button")) {
+		const dock = canvasElement.querySelector<HTMLElement>(".composer-dock");
+		await expect(dock).toBeVisible();
+		if (!dock) return;
+		const bounds = dock.getBoundingClientRect();
+		for (const button of within(dock).getAllByRole("button")) {
 			const target = button.getBoundingClientRect();
 			await expect(target.left).toBeGreaterThanOrEqual(bounds.left);
 			await expect(target.right).toBeLessThanOrEqual(bounds.right);

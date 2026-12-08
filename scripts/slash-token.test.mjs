@@ -328,10 +328,7 @@ const ANY_CHARACTER_IDIOM = /\[\\s\\S\]|\[\\S\\s\]/g;
  * flattens a run of whitespace for the reader, on the renderer's own text, and
  * nothing compares its output to another host's answer.
  */
-const NOT_A_CLASS = {
-	"composer-status-row.tsx":
-		"the cleared-goal preview flattens a run for DISPLAY, on the renderer's own string",
-};
+const NOT_A_CLASS = {};
 
 test("no composer-path module declares its own separator class (F4-1)", () => {
 	const files = readdirSync(COMPOSER_PATH).filter(

@@ -69,12 +69,10 @@ const bundle = await build({
 				useRunPanelMcpServers,
 			} from "./src/renderer/src/features/chat/components/run-details/use-mcp-servers";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { useWorkspaceTabs } from "./src/renderer/src/features/chat/components/use-workspace-tabs";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { withQueuedAskStatus } from "./src/renderer/src/features/chat/components/chat-session-status";
 			export { MemoizedSessionRow } from "./src/renderer/src/features/chat/components/chat-sidebar";
 			export { resolveChatTitle } from "./src/renderer/src/features/chat/chat-title";
-			export { workspaceHeaderTitle } from "./src/renderer/src/features/chat/workspace-tabs-model";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -509,13 +507,6 @@ test("chat title precedence ranks live > catalogue > cached > untitled (M2b)", (
 		}),
 		"Renamed title",
 	);
-	assert.equal(
-		mod.workspaceHeaderTitle({
-			liveTitle: undefined,
-			catalogueTitle: "Renamed title" ?? "Old cached title",
-		}),
-		"Renamed title",
-	);
 	// Off-page-1 revisit (catalogue absent): cached title stands in cleanly.
 	assert.equal(
 		mod.resolveChatTitle({
@@ -573,68 +564,7 @@ test("openSession folds rearmReadAck into one store transition and one persist w
 	}
 });
 
-test("useWorkspaceTabs ignores unrelated session mutations in the catalogue store", async (t) => {
-	mod.useUiPreferencesStore.setState({
-		workspaceTabs: [{ id: "s-open", pinned: false, title: "Open Tab" }],
-		workspaceAutoClose: false,
-	});
-	mod.useCanonicalSessionsStore.setState({
-		activeSessionId: "s-open",
-		activeDraftKey: null,
-		drafts: {},
-		forgotten: {},
-		statusUnavailable: [],
-		head: { at: 1 },
-		error: null,
-		sessions: [
-			{ session_id: "s-open", title: "Open Tab", updated_at: 100 },
-			{ session_id: "s-other", title: "Other", updated_at: 100 },
-		],
-	});
-
-	const noopNavigate = () => {};
-	const noopStartDraft = () => {};
-	let renders = 0;
-	function TabsProbe() {
-		renders += 1;
-		mod.useWorkspaceTabs(noopNavigate, noopStartDraft, false);
-		return createElement("div", null, renders);
-	}
-
-	await mountInDom(t, createElement(TabsProbe));
-	const settledRenders = renders;
-
-	// Mutate an unrelated session (and status/timestamp on the open tab without changing its title).
-	await act(async () => {
-		mod.useCanonicalSessionsStore.setState((state) => ({
-			sessions: [
-				{ ...state.sessions[0], updated_at: 200 },
-				{ session_id: "s-other", title: "Other Renamed", updated_at: 200 },
-			],
-		}));
-	});
-	assert.equal(
-		renders,
-		settledRenders,
-		"unrelated catalogue mutations must not re-render useWorkspaceTabs",
-	);
-
-	// Renaming the actually open tab MUST re-render and persist the new title.
-	await act(async () => {
-		mod.useCanonicalSessionsStore.setState((state) => ({
-			sessions: [
-				{ ...state.sessions[0], title: "Open Tab Renamed" },
-				state.sessions[1],
-			],
-		}));
-	});
-	assert.ok(
-		renders > settledRenders,
-		"renaming an open tab must still trigger title sync",
-	);
-});
-
-test("ChatSidebar, WorkspaceTabs, ChatPage, MessageInput, and CSS performance/stability guards stay wired", () => {
+test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stability guards stay wired", () => {
 	const sidebar = readFileSync(
 		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
 		"utf8",
@@ -643,12 +573,12 @@ test("ChatSidebar, WorkspaceTabs, ChatPage, MessageInput, and CSS performance/st
 		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
 		"utf8",
 	);
-	const tabs = readFileSync(
-		"src/renderer/src/features/chat/components/workspace-tabs.tsx",
-		"utf8",
-	);
 	const page = readFileSync(
 		"src/renderer/src/features/chat/components/chat-page.tsx",
+		"utf8",
+	);
+	const content = readFileSync(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
 		"utf8",
 	);
 	const input = readFileSync(
@@ -677,10 +607,6 @@ test("ChatSidebar, WorkspaceTabs, ChatPage, MessageInput, and CSS performance/st
 	assert.match(nav, /const handleSelectConversation = useCallback\(/);
 	assert.match(nav, /const handleStageDraft = useCallback\(/);
 
-	// WorkspaceTabs defers tabMenuEntries into LazyTabMenuItems inside Radix Content.
-	assert.match(tabs, /function LazyTabMenuItems/);
-	assert.equal((tabs.match(/<LazyTabMenuItems/g) ?? []).length, 2);
-
 	// ChatPage removed bogus no-arg store selectors, carries paneLayoutRef across switches,
 	// keeps title precedence live > catalogue > cached (M2b), and exposes `cached` after `held` (D2b).
 	assert.doesNotMatch(
@@ -688,26 +614,28 @@ test("ChatSidebar, WorkspaceTabs, ChatPage, MessageInput, and CSS performance/st
 		/useCanonicalSessionsStore\(\(\) =>\s*unresolvedRequestId/,
 	);
 	assert.match(page, /const paneLayoutRef = useRef<ChatPaneLayout>\(/);
-	assert.equal(
-		(
-			page.match(
-				/liveTitle:\s*\(canonical\.frontend \?\? canonical\.heldFrontend\)\s*\?\.conversation_title/g,
-			) ?? []
-		).length,
-		2,
-		"both resolveChatTitle and workspaceHeaderTitle must rank live > catalogue > cached",
+	assert.match(
+		page,
+		/liveTitle:\s*\(canonical\.frontend \?\? canonical\.heldFrontend\)\s*\?\.conversation_title/,
 	);
-	assert.equal(
-		(
-			page.match(
-				/catalogueTitle:\s*boundRow\?\.title \?\?\s*forgottenTitle \?\?\s*canonical\.cachedFrontend\?\.conversation_title/g,
-			) ?? []
-		).length,
-		2,
+	assert.match(
+		page,
+		/catalogueTitle:\s*boundRow\?\.title \?\?\s*forgottenTitle \?\?\s*canonical\.cachedFrontend\?\.conversation_title/,
 	);
 	assert.match(
 		page,
 		/cached:\s*canonical\.frontend === null &&\s*canonical\.heldFrontend === null &&\s*canonical\.cachedFrontend !== null/,
+	);
+
+	// ChatContent gates useSessionFiles on Canvas or expanded Overview Files section,
+	// and never starts a 60s code-requests poll from ChatContent.
+	assert.match(
+		content,
+		/useSessionFiles\(\s*sessionId,\s*isCanvasOpen \|\| \(overviewVisible && overviewFilesEnabled\),\s*turnTerminal,\s*\)/,
+	);
+	assert.match(
+		content,
+		/useCodeRequests\(sessionId \?\? null, \{\s*visible: false,\s*sessionLive: false,\s*summaryOnly: !isCodeReviewPaneOpen,\s*\}\)/,
 	);
 
 	// MessageInput guards empty initial mount textarea height measurement,
@@ -731,7 +659,12 @@ test("ChatSidebar, WorkspaceTabs, ChatPage, MessageInput, and CSS performance/st
 	assert.match(css, /prefers-reduced-motion: no-preference/);
 	assert.match(
 		css,
-		/\[data-lo-composer-shelf-reserved\]\[data-lo-composer-chrome-arrived\] > \*,\s*\[data-lo-composer-activity-slot\]\[data-lo-composer-chrome-arrived\] > \*/,
+		/\[data-lo-composer-shelf-reserved\]\[data-lo-composer-chrome-arrived\] > \*/,
+	);
+	assert.doesNotMatch(
+		css,
+		/\[data-lo-composer-activity-slot\]/,
+		"retired composer activity slot CSS rule must stay removed",
 	);
 	assert.doesNotMatch(
 		css,
