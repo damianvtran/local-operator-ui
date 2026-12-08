@@ -6,7 +6,7 @@
 	"ui.teamBridge.messageEdit.edited_tooltip": "Modifié le {time}",
 	"ui.teamBridge.messageEdit.no_notify_hint": "Les modifications n’envoient pas de nouvelles notifications.",
 	"ui.teamBridge.messageEdit.error.window_closed": "Ce message ne peut plus être modifié. Le délai de modification est écoulé.",
-	"ui.teamBridge.messageEdit.error.conflict": "Ce message a été modifié ailleurs. La dernière version est maintenant affichée et votre texte est conservé : vérifiez-le, puis enregistrez de nouveau.",
+	"ui.teamBridge.messageEdit.error.conflict": "Ce message a été modifié ailleurs. La dernière version est maintenant affichée et votre texte est conservé : vérifiez-le, puis enregistrez de nouveau.",
 	"ui.teamBridge.messageEdit.error.not_permitted": "Vous ne pouvez pas modifier ce message.",
 	"ui.teamBridge.messageEdit.error.failed": "Impossible d’enregistrer votre modification. Réessayez.",
 	"ui.teamBridge.messageEdit.holds.edited_chip": "Modifié",
