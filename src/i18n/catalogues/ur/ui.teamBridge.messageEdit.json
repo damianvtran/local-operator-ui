@@ -1,0 +1,14 @@
+{
+	"ui.teamBridge.messageEdit.action": "پیغام میں ترمیم کریں",
+	"ui.teamBridge.messageEdit.save": "محفوظ کریں",
+	"ui.teamBridge.messageEdit.cancel": "منسوخ کریں",
+	"ui.teamBridge.messageEdit.edited": "(ترمیم شدہ)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "ترمیم کی گئی: {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "ترامیم سے کوئی نئی اطلاع نہیں بھیجی جاتی۔",
+	"ui.teamBridge.messageEdit.error.window_closed": "اس پیغام میں اب ترمیم نہیں کی جا سکتی۔ ترمیم کا وقت گزر چکا ہے۔",
+	"ui.teamBridge.messageEdit.error.conflict": "یہ پیغام کسی اور جگہ بدل دیا گیا۔ اب تازہ ترین ورژن دکھایا جا رہا ہے اور آپ کا متن محفوظ ہے: اسے دیکھیں، پھر دوبارہ محفوظ کریں۔",
+	"ui.teamBridge.messageEdit.error.not_permitted": "آپ اس پیغام میں ترمیم نہیں کر سکتے۔",
+	"ui.teamBridge.messageEdit.error.failed": "آپ کی ترمیم محفوظ نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "ترمیم شدہ",
+	"ui.teamBridge.messageEdit.holds.superseded": "بھیجنے والے نے روکے جانے کے بعد اس پیغام میں ترمیم کی۔ اس کے بجائے ترمیم شدہ ورژن دیکھیں۔"
+}

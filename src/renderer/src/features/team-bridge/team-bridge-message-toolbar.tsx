@@ -2,11 +2,12 @@ import { Button } from "@shared/components/ui/button";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { MessageSquare, SmilePlus } from "lucide-react";
+import { MessageSquare, Pencil, SmilePlus } from "lucide-react";
 import {
 	type ComponentProps,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
+	type Ref,
 	forwardRef,
 	useEffect,
 	useRef,
@@ -61,9 +62,13 @@ import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-
  * (`canReply`): replies inside the thread pane get react and more, because a
  * reply to a reply would need nested threads, which the hub does not have.
  *
+ * EDIT (human message edit). The author's own button, last in the row: it
+ * exists only on a person's own message inside the hub's edit window, so most
+ * rows never carry it, and it never shifts react or reply for other readers.
+ *
  * NO "MORE" MENU (agent review round 3 M4/F1, design round 3 D12). Team Bridge
- * has no per-message action beyond react and reply, so a More menu could only
- * repeat the two buttons beside it: a control and a tab stop with no
+ * has no per-message action beyond react, reply and the author's edit, so a
+ * More menu could only repeat the buttons beside it: a control and a tab stop with no
  * capability, 28px off every first line. It was also where a real defect
  * lived (choosing "Reply in thread" from the menu left focus on the More
  * button, because Radix returns focus to the trigger AFTER the thread pane
@@ -83,12 +88,18 @@ import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-
 export function TeamBridgeMessageToolbar({
 	reactions,
 	onReply,
+	onEdit,
+	editRef,
 	forceVisible = false,
 }: {
 	/** The row's reaction state, when this reader may react here. */
 	reactions?: TeamBridgeReactionState;
 	/** Open this message's thread; omitted on replies (one-level threads). */
 	onReply?: () => void;
+	/** Edit this message inline; passed only when the row's edit gate is open. */
+	onEdit?: () => void;
+	/** Where the row returns focus when its editor closes. */
+	editRef?: Ref<HTMLButtonElement>;
 	/** Story/capture seed only: show the toolbar without hover or focus. */
 	forceVisible?: boolean;
 }) {
@@ -148,7 +159,7 @@ export function TeamBridgeMessageToolbar({
 	   so it is dropped here rather than trusting every caller to omit it: the
 	   button must not render, not render inert. */
 	const reply = TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD ? onReply : undefined;
-	const count = (canReact ? 1 : 0) + (reply ? 1 : 0);
+	const count = (canReact ? 1 : 0) + (reply ? 1 : 0) + (onEdit ? 1 : 0);
 	/* The tab stop is CLAMPED to the buttons that exist now: `roving` is the
 	   index focus last rested on, and the list shrinks when the reader loses
 	   an ability (react drops out when the conversation closes). An index past
@@ -185,7 +196,7 @@ export function TeamBridgeMessageToolbar({
 		list[next]?.focus();
 	};
 
-	if (!canReact && !reply) return null;
+	if (!canReact && !reply && !onEdit) return null;
 	let index = 0;
 	const item = () => {
 		const mine = index++;
@@ -257,6 +268,17 @@ export function TeamBridgeMessageToolbar({
 						onClick={reply}
 					>
 						<MessageSquare aria-hidden="true" />
+					</ToolbarButton>
+				)}
+				{onEdit && (
+					<ToolbarButton
+						{...item()}
+						ref={editRef}
+						label={t("ui.teamBridge.messageEdit.action")}
+						onClick={onEdit}
+						data-message-edit-action=""
+					>
+						<Pencil aria-hidden="true" />
 					</ToolbarButton>
 				)}
 			</div>

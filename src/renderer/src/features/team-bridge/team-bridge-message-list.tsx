@@ -49,6 +49,11 @@ import {
 	TEAM_BRIDGE_EVENTS_LEADING,
 	teamBridgeEventAnchors,
 } from "./team-bridge-member-events-model";
+import {
+	canEditTeamBridgeMessage,
+	teamBridgeMessageEdited,
+} from "./team-bridge-message-edit-model";
+import { TeamBridgeMessageEditor } from "./team-bridge-message-editor";
 import { TeamBridgeMessageToolbar } from "./team-bridge-message-toolbar";
 import {
 	type ThreadItem,
@@ -255,6 +260,24 @@ export type TeamBridgeRowPresentation = {
 	};
 };
 
+/**
+ * What a row needs to offer its author an inline edit. WITHHELD - not passed
+ * disabled - unless BOTH gates are on (the daemon's `team_bridge_message_edit`
+ * and the hub's `message_edit` block): an Edit that every save refuses is the
+ * dead end the fail-closed rule forbids. Per-row eligibility (own, human,
+ * server row, in the window) is `canEditTeamBridgeMessage`.
+ */
+export type TeamBridgeMessageEditContext = {
+	/** The hub's advertised window; never a client constant. */
+	windowSeconds: number;
+	/** Save one edit; resolves once the hub took it and history was re-read. */
+	save: (message: TeamBridgeMessage, body: string) => Promise<unknown>;
+	/** Injected clock for stories and tests; defaults to `Date.now`. */
+	now?: () => number;
+	/** Story/capture seed only: open this message's editor on mount. */
+	initialEditingId?: string;
+};
+
 export const TeamBridgeMessageList: FC<{
 	messages: readonly TeamBridgeMessage[];
 	/** Only the thread's reply list may opt into recovery presentation. */
@@ -267,6 +290,8 @@ export const TeamBridgeMessageList: FC<{
 	canMessagePerson?: (sender: TeamBridgeMessage["sender"]) => boolean;
 	reactionContext?: ReactionContext;
 	onReply?: (message: TeamBridgeMessage) => void;
+	/** The author's inline edit; see `TeamBridgeMessageEditContext`. */
+	editContext?: TeamBridgeMessageEditContext;
 	/** Story/capture seed only: show every row's toolbar without hover. */
 	forceToolbar?: boolean;
 	/*
@@ -349,6 +374,7 @@ export const TeamBridgeMessageList: FC<{
 	canMessagePerson,
 	reactionContext,
 	onReply,
+	editContext,
 	forceToolbar,
 	tenantId,
 	density,
@@ -539,6 +565,7 @@ export const TeamBridgeMessageList: FC<{
 					locale={locale}
 					reactionContext={reactionContext}
 					onReply={onReply}
+					editContext={editContext}
 					forceToolbar={forceToolbar}
 					tenantId={tenantId}
 					accountId={accountId}
@@ -1009,6 +1036,7 @@ const MessageRow: FC<{
 	locale: string;
 	reactionContext?: ReactionContext;
 	onReply?: (message: TeamBridgeMessage) => void;
+	editContext?: TeamBridgeMessageEditContext;
 	forceToolbar?: boolean;
 	tenantId?: string;
 	accountId?: string;
@@ -1043,6 +1071,7 @@ const MessageRow: FC<{
 			}
 			{...props}
 			rowKey={rowKey}
+			local={local}
 			onReply={local ? undefined : props.onReply}
 		/>
 	);
@@ -1083,6 +1112,9 @@ type MessageRowProps = {
 	locale: string;
 	reactions?: ReturnType<typeof useTeamBridgeReactionState>;
 	onReply?: (message: TeamBridgeMessage) => void;
+	editContext?: TeamBridgeMessageEditContext;
+	/** This client drew the row (an unconfirmed send): no hub id to edit yet. */
+	local?: boolean;
 	forceToolbar?: boolean;
 	tenantId?: string;
 	accountId?: string;
@@ -1110,6 +1142,8 @@ const MessageRowView: FC<MessageRowProps> = ({
 	locale,
 	reactions,
 	onReply,
+	editContext,
+	local = false,
 	forceToolbar,
 	tenantId,
 	accountId,
@@ -1123,6 +1157,52 @@ const MessageRowView: FC<MessageRowProps> = ({
 	windowItem,
 }) => {
 	const summary = threadSummary(message);
+	/*
+	 * THE AUTHOR'S INLINE EDIT. Offered only on a confirmed server row (no
+	 * `delivery`, not `local`) the gate model allows; the editor stays open
+	 * once opened even if the window lapses meanwhile, because the hub's
+	 * `edit_window_closed` then says why in words instead of the field vanishing
+	 * under the cursor. Closing returns focus to the toolbar's Edit button.
+	 */
+	const [editing, setEditing] = useState(
+		editContext?.initialEditingId === message.id,
+	);
+	const editButton = useRef<HTMLButtonElement>(null);
+	const canEdit =
+		editContext !== undefined &&
+		delivery === undefined &&
+		canEditTeamBridgeMessage(message, {
+			accountId,
+			windowSeconds: editContext.windowSeconds,
+			nowMs: (editContext.now ?? Date.now)(),
+			local,
+		});
+	const showEditor = editing && editContext !== undefined && !local;
+	const closeEditor = () => {
+		setEditing(false);
+		requestAnimationFrame(() => editButton.current?.focus());
+	};
+	const edited = teamBridgeMessageEdited(message);
+	const editedAt = message.edited_at ? new Date(message.edited_at) : null;
+	const editedLabel = edited ? (
+		<span
+			data-message-edited=""
+			title={
+				editedAt && !Number.isNaN(editedAt.getTime())
+					? t("ui.teamBridge.messageEdit.edited_tooltip", {
+							time: formatDate(
+								editedAt,
+								{ dateStyle: "full", timeStyle: "short" },
+								locale,
+							),
+						})
+					: undefined
+			}
+			className="shrink-0 cursor-default text-meta text-ink-dim"
+		>
+			{t("ui.teamBridge.messageEdit.edited")}
+		</span>
+	) : null;
 	// @-mentions in the body: `message.mentions` when the hub sends it, else
 	// `@Name` matching (mentions/message-mentions.ts says why both).
 	const mentionRuns = useMessageMentions(message);
@@ -1427,6 +1507,8 @@ const MessageRowView: FC<MessageRowProps> = ({
 				<TeamBridgeMessageToolbar
 					reactions={reactions}
 					onReply={canReply ? () => onReply(message) : undefined}
+					onEdit={canEdit && !showEditor ? () => setEditing(true) : undefined}
+					editRef={editButton}
 					forceVisible={forceToolbar}
 				/>
 				{!continuation && (
@@ -1500,6 +1582,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 								{clock}
 							</time>
 						)}
+						{editedLabel}
 						{decoration?.badge}
 					</div>
 				)}
@@ -1516,7 +1599,13 @@ const MessageRowView: FC<MessageRowProps> = ({
 				    rather than rendering an empty row. A caller with its own absence
 				    copy (the audit) gets the same placeholder for a BLANK body with
 				    nothing attached; see `withheldCopy`. */}
-				{alertCard ? (
+				{showEditor && editContext ? (
+					<TeamBridgeMessageEditor
+						message={message}
+						onSave={(body) => editContext.save(message, body)}
+						onClose={closeEditor}
+					/>
+				) : alertCard ? (
 					<TeamBridgeAlertCardContainer
 						card={alertCard}
 						locale={locale}
@@ -1524,6 +1613,11 @@ const MessageRowView: FC<MessageRowProps> = ({
 					/>
 				) : (
 					bodyNode
+				)}
+				{/* A run's continuation has no header for the label to follow the
+				    clock in, so it closes the body instead (Slack's placement). */}
+				{continuation && !showEditor && editedLabel && (
+					<div className="flex leading-4">{editedLabel}</div>
 				)}
 				{/* THE STATE IN WORDS, for a reader who cannot see the ink: the row is
 				    otherwise only quieter, and a screen reader announces status changes when

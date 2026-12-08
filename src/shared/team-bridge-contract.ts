@@ -868,6 +868,18 @@ export const teamBridgeMessageSchema = z
 			.max(16)
 			.optional()
 			.catch(undefined),
+		/*
+		 * Human message edit (hub contract §7). A person reading the page gets
+		 * the LATEST revision's body plus these markers. All optional and each
+		 * `.catch(undefined)`: a hub without edits sends none of them, and a
+		 * malformed value costs the "(edited)" label or the Edit action, never
+		 * the message. `revision` is the revision the body is from, which is what
+		 * an edit's `expected_revision` must name.
+		 */
+		edited: z.boolean().optional().catch(undefined),
+		edited_at: z.string().min(1).optional().catch(undefined),
+		revision: z.number().int().positive().optional().catch(undefined),
+		latest_revision: z.number().int().positive().optional().catch(undefined),
 		/* Image attachments, send order. Absent on text-only messages and old hubs. */
 		attachments: z.array(teamBridgeAttachmentSchema).max(16).optional(),
 		/* Generic files (S3b), send order; absent on file-less messages and pre-S3b

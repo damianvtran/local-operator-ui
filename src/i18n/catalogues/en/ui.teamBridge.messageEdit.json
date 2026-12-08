@@ -1,0 +1,14 @@
+{
+	"ui.teamBridge.messageEdit.action": "Edit message",
+	"ui.teamBridge.messageEdit.save": "Save",
+	"ui.teamBridge.messageEdit.cancel": "Cancel",
+	"ui.teamBridge.messageEdit.edited": "(edited)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "Edited {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "Edits don’t send new notifications.",
+	"ui.teamBridge.messageEdit.error.window_closed": "This message can’t be edited anymore. The time to edit it has passed.",
+	"ui.teamBridge.messageEdit.error.conflict": "This message was changed somewhere else. The latest version is shown now and your text is kept: check it, then save again.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "You can’t edit this message.",
+	"ui.teamBridge.messageEdit.error.failed": "Couldn’t save your edit. Try again.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "Edited",
+	"ui.teamBridge.messageEdit.holds.superseded": "The sender edited this message after it was held. Review the edited version instead."
+}

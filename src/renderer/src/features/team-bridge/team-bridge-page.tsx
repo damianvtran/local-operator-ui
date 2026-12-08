@@ -172,6 +172,12 @@ import {
 } from "./team-bridge-members-model";
 import { TeamBridgeMembersPanel } from "./team-bridge-members-panel";
 import {
+	type TeamBridgeMessageEditCapability,
+	messageEditCapability,
+	teamBridgeEditExpectedRevision,
+} from "./team-bridge-message-edit-model";
+import {
+	type TeamBridgeMessageEditContext,
 	TeamBridgeMessageList,
 	TeamBridgeMessageSkeleton,
 } from "./team-bridge-message-list";
@@ -367,6 +373,7 @@ import {
 	useArchivedTeamBridgeConversations,
 	useCreateTeamBridgeConversation,
 	useDeleteTeamBridgeConversation,
+	useEditTeamBridgeMessage,
 	useJoinTeamBridgeConversation,
 	useLeaveTeamBridgeConversation,
 	useLoadMoreArchivedTeamBridgeConversations,
@@ -1001,6 +1008,18 @@ export type TeamBridgePageViewProps = {
 	 */
 	renameCapabilityState?: DesktopFeatureState;
 	updateCapabilityState?: DesktopFeatureState;
+	/**
+	 * Human message edit: BOTH gates. `messageEditCapabilityState` is the
+	 * daemon's `team_bridge_message_edit` route; `messageEditCapability` is the
+	 * hub's strictly-read `status.message_edit` block. Either absent hides every
+	 * Edit action (fail closed, like their siblings).
+	 */
+	messageEditCapabilityState?: DesktopFeatureState;
+	messageEditCapability?: TeamBridgeMessageEditCapability | null;
+	onEditMessage?: (
+		message: TeamBridgeMessage,
+		body: string,
+	) => Promise<unknown>;
 	onUpdate?: (
 		conversation: TeamBridgeConversation,
 		patch: { name?: string; topic?: string },
@@ -1258,6 +1277,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onRename,
 	renameCapabilityState = "unknown",
 	updateCapabilityState = "unknown",
+	messageEditCapabilityState = "unknown",
+	messageEditCapability: editCapability = null,
+	onEditMessage,
 	onUpdate,
 	metadataDrafts,
 	unarchiveFailed = false,
@@ -2037,6 +2059,22 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					accountId: selfAccountId,
 					tenantId: selected.tenant_id,
 					disabled: !canCompose || selected.status !== "open",
+				}
+			: undefined;
+	/* One edit context for the timeline AND the thread pane, under the same
+	   rule as reactions: withheld unless both gates are on and the reader can
+	   write here (an archived room or a read-only view refuses edits too). */
+	const editContext: TeamBridgeMessageEditContext | undefined =
+		messageEditCapabilityState === "enabled" &&
+		editCapability !== null &&
+		onEditMessage &&
+		selfAccountId &&
+		selected &&
+		canCompose &&
+		selected.status === "open"
+			? {
+					windowSeconds: editCapability.window_seconds,
+					save: onEditMessage,
 				}
 			: undefined;
 
@@ -4764,6 +4802,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 												labelFor(sender, shown?.tenant_id ?? "")
 											}
 											reactionContext={reactionContext}
+											editContext={editContext}
 											/* HIDDEN, not inert, while the thread surface is held: the toolbar's
 											   reply button and the "N replies" summary are both rendered from this
 											   prop, and a visible Reply that opens nothing is the dead end the
@@ -5089,6 +5128,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								}
 								readOnly={readOnly}
 								reactionContext={reactionContext}
+								editContext={editContext}
 								accountId={selfAccountId}
 								attachmentCapability={imageCapability}
 								filesCapability={fileCapability}
@@ -7179,6 +7219,7 @@ const TeamBridgeOwnedPage: FC<{
 	const archive = useArchiveTeamBridgeConversation();
 	const rename = useRenameTeamBridgeConversation();
 	const update = useUpdateTeamBridgeConversation();
+	const editMessage = useEditTeamBridgeMessage();
 	// TeamBridgeOwnedPage is keyed by account.token (account + authority epoch).
 	// Never persist metadata drafts to storage or carry them into another owner.
 	const metadataDrafts = useRef(new TeamBridgeEditDraftJournal());
@@ -8016,6 +8057,32 @@ const TeamBridgeOwnedPage: FC<{
 					join.mutate({
 						conversationId: selected.id,
 						tenantId: selected.tenant_id,
+					});
+				}}
+				messageEditCapabilityState={desktopFeatureState(
+					capabilities.data,
+					"team_bridge_message_edit",
+				)}
+				messageEditCapability={messageEditCapability(status.data)}
+				onEditMessage={(message, body) => {
+					/* The tenant rides with the selection, so a row from any other
+					   conversation (a stale pane) is refused rather than edited
+					   under the wrong organization. */
+					if (
+						!isCurrentOwner() ||
+						!selected ||
+						message.conversation_id !== selected.id
+					)
+						return Promise.reject(
+							new Error("Team Bridge write authority changed"),
+						);
+					return editMessage.mutateAsync({
+						conversationId: message.conversation_id,
+						tenantId: selected.tenant_id,
+						messageId: message.id,
+						threadRootId: message.thread_root_id,
+						body,
+						expectedRevision: teamBridgeEditExpectedRevision(message),
 					});
 				}}
 				onUpdate={(conversation, patch) => {

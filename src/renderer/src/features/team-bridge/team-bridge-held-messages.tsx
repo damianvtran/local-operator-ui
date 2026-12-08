@@ -733,6 +733,13 @@ function HeldRow({
 							{t("ui.teamBridge.holds.unscreened")}
 						</Badge>
 					)}
+					{/* A revision of an edited message: the owner releases the
+					    edited words, screened anew, never the original's. */}
+					{item.edit_of && (
+						<Badge variant="neutral" data-hold-edited="">
+							{t("ui.teamBridge.messageEdit.holds.edited_chip")}
+						</Badge>
+					)}
 				</div>
 				{typeof message?.body === "string" && message.body.trim() !== "" && (
 					<div dir="auto" className="min-w-0">

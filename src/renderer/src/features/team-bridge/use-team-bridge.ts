@@ -2161,6 +2161,80 @@ export function updateMutationOptions(
 	};
 }
 
+export type TeamBridgeMessageEditVariables = {
+	conversationId: string;
+	tenantId: string;
+	messageId: string;
+	/* The thread root of an edited REPLY, so its thread page is re-read too. */
+	threadRootId?: string;
+	body: string;
+	expectedRevision: number;
+};
+
+/**
+ * Edit one of the signed-in person's own messages.
+ *
+ * NOT OPTIMISTIC. The served history is the only source of the body shown:
+ * a hub refusal (window closed, conflict, not permitted) must never leave
+ * words on screen that nobody else sees, so the row keeps showing the editor
+ * until the save settles and the re-read below has landed. The re-read runs
+ * on a refusal too: `edit_conflict` means a newer revision exists, and the
+ * next save must name it. The owner is captured at the press (as on update)
+ * and every step checks it is still current.
+ */
+export function messageEditMutationOptions(
+	client: QueryClient,
+	isCurrent?: () => boolean,
+): UseMutationOptions<unknown, Error, TeamBridgeMessageEditVariables> {
+	const { accountId, epoch } = observedRadientAuthority(client);
+	const current = () =>
+		observedRadientAuthority(client).epoch === epoch &&
+		bridgeOwnerCurrent(client, accountId) &&
+		(isCurrent?.() ?? true);
+	return {
+		mutationKey: [...teamBridgeKeys.all, "message-edit", accountId, epoch],
+		mutationFn: (input) => {
+			if (!current() || !accountId)
+				throw new Error("Team Bridge write authority changed");
+			return TeamBridgeApi.editMessage({
+				conversationId: input.conversationId,
+				messageId: input.messageId,
+				body: input.body,
+				expectedRevision: input.expectedRevision,
+				// One idempotency key per press: a retried request with its answer
+				// lost is deduplicated by the hub, as a send's is.
+				clientRef: crypto.randomUUID(),
+				tenantId: input.tenantId,
+				expectedAccountId: accountId,
+			});
+		},
+		onSettled: async (
+			_data,
+			_error,
+			{ conversationId, tenantId, threadRootId },
+		) => {
+			if (!current()) return;
+			await client.invalidateQueries({
+				queryKey: teamBridgeKeys.messages(conversationId, tenantId),
+			});
+			if (!threadRootId || !current()) return;
+			await client.invalidateQueries({
+				queryKey: teamBridgeKeys.replies(
+					tenantId,
+					conversationId,
+					threadRootId,
+				),
+			});
+		},
+	};
+}
+
+export function useEditTeamBridgeMessage() {
+	const client = useQueryClient();
+	const owner = useBridgeOwner();
+	return useMutation(messageEditMutationOptions(client, owner.isCurrent));
+}
+
 export function useUpdateTeamBridgeConversation() {
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
