@@ -5868,3 +5868,159 @@ test("R1-3 / U3: structural swap with !domWindow.enabled reads live grown slot h
 		"TurnSummary slot mounted with transition shell",
 	);
 });
+
+test("wake invocation lifecycle: settled wake keeps DOM node and open state while new live wake gets its own bar, fresh clock, and clean intents, then collapses back on quiet close", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const NOW = Date.now();
+	const FOUR_HOURS_AGO = NOW - 4 * 3600 * 1000;
+	const frontendBase = { session_id: "sess-wake-lifecycle" };
+
+	// Step 1: settled prior wake 4 hours ago behind a yesterday answer.
+	const settledWake1 = [
+		userRecord("u-wl", { ts: FOUR_HOURS_AGO - 60_000 }),
+		answerRecord("a-wl", { ts: FOUR_HOURS_AGO - 50_000, stopReason: "stop" }),
+		wakeRecord("w1-wl", { ts: FOUR_HOURS_AGO, text: "Scheduled wake 1" }),
+		toolRecord("t1-wl", {
+			ts: FOUR_HOURS_AGO + 4_000,
+			durationS: 4,
+			intent: "Old check",
+		}),
+		quietRecord("q1-wl", { ts: FOUR_HOURS_AGO + 5_000 }),
+	];
+	const mounted = await mount(t, settledWake1, {
+		frontend: { ...frontendBase, activity_started_at: null },
+		waiting: false,
+	});
+	const beforeBar = bar(mounted);
+	assert.ok(beforeBar, "settled wake 1 renders as a bar");
+	assert.equal(beforeBar.getAttribute("data-segment-ids"), "w1-wl t1-wl q1-wl");
+
+	// Expand the settled wake bar to verify open state + DOM identity survive.
+	await click(barTrigger(mounted));
+	await flushFrames();
+	assert.equal(
+		barTrigger(mounted)?.getAttribute("aria-expanded"),
+		"true",
+		"settled wake bar expanded",
+	);
+	assert.ok(rowBox(mounted, "w1-wl"), "wake 1 row mounted inside open bar");
+
+	// Step 2: new wake fires 4 hours later and composes 2 tool calls live (~18s ago,
+	// past ACTIVE_ELAPSED_REVEAL_S=10s so the rendered active clock is visible).
+	const liveWake2 = [
+		...settledWake1,
+		wakeRecord("w2-wl", { ts: NOW - 20_000, text: "Scheduled wake 2" }),
+		toolRecord("t2a-wl", {
+			ts: NOW - 18_000,
+			phase: "composing",
+			startedAt: null,
+			endedAt: null,
+			durationS: null,
+			intent: null,
+		}),
+		toolRecord("t2b-wl", {
+			ts: NOW - 17_000,
+			phase: "composing",
+			startedAt: null,
+			endedAt: null,
+			durationS: null,
+			intent: null,
+		}),
+	];
+	await mounted.render(liveWake2, {
+		frontend: { ...frontendBase, activity_started_at: (NOW - 20_000) / 1000 },
+		waiting: true,
+	});
+	await flushFrames();
+
+	const barsDuringLive = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(
+		barsDuringLive.length,
+		2,
+		"settled wake 1 and active wake 2 render as two separate bars",
+	);
+	const [prefixBar, activeBar] = barsDuringLive;
+	assert.ok(
+		prefixBar === beforeBar,
+		"prefix wake bar keeps exact DOM element (zero remount)",
+	);
+	assert.equal(
+		prefixBar
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"prefix wake bar stays open while wake 2 runs",
+	);
+	assert.equal(prefixBar.getAttribute("data-segment-active"), null);
+	assert.equal(prefixBar.getAttribute("data-segment-ids"), "w1-wl t1-wl q1-wl");
+
+	assert.equal(activeBar.getAttribute("data-segment-active"), "true");
+	assert.equal(
+		activeBar.getAttribute("data-segment-ids"),
+		"w2-wl t2a-wl t2b-wl",
+	);
+	const activeHeaderText =
+		activeBar.querySelector("button[aria-expanded]")?.textContent ?? "";
+	assert.match(
+		activeHeaderText,
+		/Composing 2 calls/,
+		"active bar reports wake 2's live composing calls",
+	);
+	assert.equal(
+		activeHeaderText.includes("Old check"),
+		false,
+		"active bar never leaks wake 1's old intent",
+	);
+	assert.equal(
+		/\b4h\b/.test(activeHeaderText),
+		false,
+		`active bar clock must not show 4h from wake 1 (got: ${activeHeaderText})`,
+	);
+	assert.match(
+		activeHeaderText,
+		/\b(?:1[6-9]|2[0-5])s\b/,
+		`active bar clock tracks wake 2's ~18s age (got: ${activeHeaderText})`,
+	);
+
+	// Step 3: wake 2 finishes and closes quietly -> merges cleanly back into
+	// the original bar element (`qg:w1-wl`) while preserving expansion state.
+	const bothSettled = [
+		...settledWake1,
+		wakeRecord("w2-wl", { ts: NOW - 20_000, text: "Scheduled wake 2" }),
+		toolRecord("t2a-wl", { ts: NOW - 5_000, durationS: 2, phase: "done" }),
+		toolRecord("t2b-wl", { ts: NOW - 3_000, durationS: 1, phase: "done" }),
+		quietRecord("q2-wl", { ts: NOW - 2_000 }),
+	];
+	await mounted.render(bothSettled, {
+		frontend: { ...frontendBase, activity_started_at: null },
+		waiting: false,
+	});
+	await flushFrames();
+
+	const barsAfterSettle = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(
+		barsAfterSettle.length,
+		1,
+		"two settled quiet wakes merge back into one Wakes quiet group bar",
+	);
+	assert.ok(
+		barsAfterSettle[0] === beforeBar,
+		"merged quiet group reuses the original DOM element (key qg:w1-wl)",
+	);
+	assert.equal(
+		barsAfterSettle[0]
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"expansion survives merge back into quiet group",
+	);
+	assert.equal(
+		barsAfterSettle[0].getAttribute("data-segment-ids"),
+		"w1-wl t1-wl q1-wl w2-wl t2a-wl t2b-wl q2-wl",
+	);
+});

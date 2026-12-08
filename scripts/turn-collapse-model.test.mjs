@@ -3141,7 +3141,7 @@ test("a quiet close settles the tail; the earlier answer is neither swallowed no
 	);
 });
 
-test("a receipt appended after a quiet close keeps the settled span a bar (the group override), and the count is the only thing that grows", () => {
+test("a live receipt appended after a quiet close keeps the settled span a bar under its stable key, opens a fresh live bar, and folds back into a quiet group once settled", () => {
 	const settled = [
 		user("u1"),
 		peerRow("p1"),
@@ -3150,36 +3150,73 @@ test("a receipt appended after a quiet close keeps the settled span a bar (the g
 	];
 	const before = planOf(settled, true).runs[0];
 	assert.equal(before.segments[0].collapsed, true, "settled: the bar draws");
-	const after = planOf([...settled, peerRow("p2")], true).runs[0];
+	assert.equal(before.segments[0].key, "qg:p1");
 	/*
-	 * A second receipt makes the span a GROUP (two triggers, nothing visible
-	 * between them), and a group keeps its bar while it grows. Without the
-	 * exemption the extended span would cross `liveFrom` and un-condense every
-	 * receipt the reader had already seen settle - the jitter the group exists
-	 * to remove, measured on the operator's own report.
+	 * While `p2` is LIVE, separating it from the already-settled `[p1, t1, q1]`
+	 * invocation keeps `p1`'s settled bar intact under its stable key `qg:p1`
+	 * (no remount, no loss of open state, no reopening to active) while giving
+	 * the new invocation its own fresh active bar `qg:p2` so its elapsed clock
+	 * and intents never mix with `p1`.
 	 */
-	assert.equal(after.segments.length, 1);
-	assert.equal(after.segments[0].collapsed, true, "the group bar stays");
+	const afterLive = planOf([...settled, peerRow("p2")], true).runs[0];
+	assert.equal(afterLive.segments.length, 2);
 	assert.equal(
-		after.segments[0].key,
-		"qg:p1",
-		"the group speaks with its own stable key",
+		afterLive.segments[0].collapsed,
+		true,
+		"settled prefix stays a bar",
 	);
-	assert.equal(after.segments[0].facts.group?.count, 2);
-	assert.equal(after.segments[0].label, "Peer messages");
-	const grown = planOf(
+	assert.equal(
+		afterLive.segments[0].active,
+		false,
+		"settled prefix stays inactive",
+	);
+	assert.equal(
+		afterLive.segments[0].key,
+		"qg:p1",
+		"settled prefix keeps stable key",
+	);
+	assert.equal(
+		afterLive.segments[1].collapsed,
+		true,
+		"live tail is its own bar",
+	);
+	assert.equal(afterLive.segments[1].active, true, "live tail is active");
+	assert.equal(afterLive.segments[1].key, "qg:p2");
+	/*
+	 * Once `p2` closes quietly and settles, both quiet invocations merge back
+	 * into ONE `QuietGroup` bar under the same stable key `qg:p1`.
+	 */
+	const settledGroup = planOf([...settled, peerRow("p2"), quiet("q2")], false)
+		.runs[0];
+	assert.equal(
+		settledGroup.segments.length,
+		1,
+		"settled quiet invocations merge into one group",
+	);
+	assert.equal(settledGroup.segments[0].key, "qg:p1", "the key never moves");
+	assert.equal(settledGroup.segments[0].facts.group?.count, 2);
+	assert.equal(settledGroup.segments[0].label, "Peer messages");
+	/*
+	 * When a third receipt `p3` arrives live, the settled 2-receipt prefix keeps
+	 * its `QuietGroup` (`Peer messages`, count 2, key `qg:p1`) while live `p3`
+	 * renders its own active bar (`qg:p3`).
+	 */
+	const grownLive = planOf(
 		[...settled, peerRow("p2"), quiet("q2"), peerRow("p3")],
 		true,
 	).runs[0];
-	assert.equal(grown.segments.length, 1, "still one bar");
-	assert.equal(grown.segments[0].key, "qg:p1", "the key never moves");
-	assert.equal(grown.segments[0].collapsed, true, "and it stays a bar");
+	assert.equal(grownLive.segments.length, 2);
 	assert.equal(
-		grown.segments[0].facts.group?.count,
-		3,
-		"the count is the only thing that grew",
+		grownLive.segments[0].key,
+		"qg:p1",
+		"prefix group keeps stable key",
 	);
-	assert.equal(grown.segments[0].label, "Peer messages");
+	assert.equal(grownLive.segments[0].active, false);
+	assert.equal(grownLive.segments[0].facts.group?.count, 2);
+	assert.equal(grownLive.segments[0].label, "Peer messages");
+	assert.equal(grownLive.segments[1].key, "qg:p3");
+	assert.equal(grownLive.segments[1].active, true);
+	assert.equal(grownLive.segments[1].label, "Peer message");
 });
 
 test("a receipt-origin live group compacts before settlement without changing shared group facts", () => {
@@ -4590,7 +4627,7 @@ test("unanswered human work condenses immediately as an active bar when tools ru
 	}
 });
 
-test("completed quiet work never reopens for thinking; single to mixed receipts grow the same key", () => {
+test("completed quiet work stays completed while a new live invocation opens its own bar, then merges into one mixed group once settled quietly", () => {
 	const rows = [
 		...internalOpening(),
 		peerRow("grow-p"),
@@ -4605,28 +4642,62 @@ test("completed quiet work never reopens for thinking; single to mixed receipts 
 		false,
 		"no new tail row means completed work stays completed",
 	);
-	const grown = internalSpanOf(
+	const runningPlan = planOf(
+		[
+			...rows,
+			jobReceipt("grow-j"),
+			tool("grow-eval", { toolName: "eval", phase: "running" }, "trace"),
+		],
+		true,
+	);
+	const priorBar = internalSpanOf(runningPlan, "grow-p");
+	const liveBar = internalSpanOf(runningPlan, "grow-j");
+	assert.equal(priorBar.key, completed.key, "prior settled bar keeps its key");
+	assert.equal(priorBar.collapsed, true);
+	assert.equal(
+		priorBar.completed,
+		true,
+		"completed quiet work stays completed",
+	);
+	assert.equal(priorBar.active, false);
+	assert.equal(priorBar.internal.live, false);
+	assert.equal(priorBar.facts.actions, 1);
+	assert.deepEqual(priorBar.segmentIds, ["grow-p", "grow-t", "grow-q"]);
+	assert.equal(liveBar.key, "qg:grow-j");
+	assert.equal(liveBar.collapsed, true);
+	assert.equal(liveBar.completed, false);
+	assert.equal(liveBar.active, true);
+	assert.equal(liveBar.internal.live, true);
+	assert.equal(liveBar.internal.receipts, 1);
+	assert.equal(liveBar.facts.actions, 1);
+	assert.deepEqual(liveBar.segmentIds, ["grow-j", "grow-eval"]);
+
+	// Once the second invocation also finishes quietly, both quiet receipts
+	// collapse into one mixed settled group under the original key.
+	const settledMixed = internalSpanOf(
 		planOf(
 			[
 				...rows,
 				jobReceipt("grow-j"),
-				tool("grow-eval", { toolName: "eval", phase: "running" }, "trace"),
+				tool("grow-eval", { toolName: "eval", phase: "done" }, "trace"),
+				quiet("grow-q2"),
 			],
-			true,
+			false,
 		),
 		"grow-p",
 	);
-	assert.equal(grown.key, completed.key);
-	assert.equal(grown.collapsed, true);
-	assert.equal(grown.completed, false);
-	assert.equal(grown.internal.receipts, 2);
-	assert.equal(grown.facts.actions, 2);
-	assert.deepEqual(grown.segmentIds, [
+	assert.equal(settledMixed.key, completed.key);
+	assert.equal(settledMixed.collapsed, true);
+	assert.equal(settledMixed.completed, true);
+	assert.equal(settledMixed.internal.receipts, 2);
+	assert.equal(settledMixed.facts.actions, 2);
+	assert.deepEqual(settledMixed.segmentIds, [
 		"grow-p",
 		"grow-t",
 		"grow-q",
 		"grow-j",
 		"grow-eval",
+		"grow-q2",
 	]);
 });
 
@@ -6766,4 +6837,709 @@ test("trimSegmentReplacedRow recomputes duration, summary, phantom-bar suppressi
 	assert.ok(leadTrim);
 	assert.equal(leadTrim.firstId, "tool:ask-slow");
 	assert.deepEqual(leadTrim.segmentIds, ["tool:ask-slow"]);
+});
+
+/* ---------------- wake / invocation separation & timing ------------------ */
+
+test("FM-1 (screenshot repro): live wake after settled quiet wake keeps separate bar, fresh clock, and zero stale intents", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const FOUR_HOURS_AGO = TS;
+	const rows = [
+		user("u-fm1", { ts: FOUR_HOURS_AGO - 60_000 }),
+		answer("a-fm1", {
+			ts: FOUR_HOURS_AGO - 50_000,
+			stopReason: "stop",
+			text: "Yesterday answer",
+		}),
+		peerRow("p-aida", {
+			ts: FOUR_HOURS_AGO - 30_000,
+			sender: { conversationName: "Aida" },
+		}),
+		row("inc-mcp", "custom", {
+			ts: FOUR_HOURS_AGO - 20_000,
+			customType: "session_mcp_unavailable",
+			level: "error",
+			text: "session mcp unavailable",
+		}),
+		row(
+			"w1",
+			"wake",
+			{ ts: FOUR_HOURS_AGO, text: "Scheduled wake 1" },
+			"trace",
+		),
+		tool(
+			"t1",
+			{
+				ts: FOUR_HOURS_AGO + 4_000,
+				durationS: 4,
+				phase: "done",
+				intent: "Old check",
+			},
+			"trace",
+		),
+		quiet("q1", { ts: FOUR_HOURS_AGO + 5_000 }),
+		row("w2", "wake", { ts: NOW - 1_000, text: "Scheduled wake 2" }, "trace"),
+		tool(
+			"t2a",
+			{
+				ts: NOW - 500,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				intent: null,
+			},
+			"trace",
+		),
+		tool(
+			"t2b",
+			{
+				ts: NOW,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				intent: null,
+			},
+			"trace",
+		),
+	];
+	const [run] = collapsePlan(rows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 1_000,
+	}).runs;
+	assert.equal(
+		run.segments.length,
+		3,
+		"Aida peer + settled wake1 + active wake2",
+	);
+
+	const [aidaSeg, oldWakeSeg, liveWakeSeg] = run.segments;
+	assert.equal(aidaSeg.facts.receiptSender, "Aida");
+	assert.equal(aidaSeg.active, false);
+
+	assert.deepEqual(oldWakeSeg.segmentIds, ["w1", "t1", "q1"]);
+	assert.equal(oldWakeSeg.key, "qg:w1");
+	assert.equal(oldWakeSeg.active, false);
+	assert.equal(oldWakeSeg.turnActive, false);
+	assert.equal(oldWakeSeg.completed, true);
+	assert.equal(oldWakeSeg.facts.durationS, 4);
+	assert.deepEqual(oldWakeSeg.facts.intents, ["Old check"]);
+
+	assert.deepEqual(liveWakeSeg.segmentIds, ["w2", "t2a", "t2b"]);
+	assert.equal(liveWakeSeg.key, "qg:w2");
+	assert.equal(liveWakeSeg.active, true);
+	assert.equal(liveWakeSeg.turnActive, true);
+	assert.equal(liveWakeSeg.completed, false);
+	assert.equal(liveWakeSeg.facts.inFlightComposingCount, 2);
+	assert.equal(
+		liveWakeSeg.facts.activeStartedAtMs,
+		NOW - 500,
+		"active timer starts from wake2/composing1, NEVER 4 hours ago",
+	);
+	assert.deepEqual(liveWakeSeg.facts.intents, []);
+	assert.equal(liveWakeSeg.facts.latestIntent, null);
+});
+
+test("FM-2: collapsed_segment with closesQuietly=true stays single-placeholder settled ahead of a live wake", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const collapsedWake = {
+		kind: "collapsed_segment",
+		id: "seg-span:w1",
+		ts: TS,
+		segmentKey: "qg:w1",
+		firstId: "w1",
+		spanStartId: "w1",
+		spanEndId: "q1",
+		rowCount: 3,
+		paintableCount: 3,
+		sawWork: true,
+		isStep: true,
+		closesQuietly: true,
+		quietCloseId: "q1",
+		afterAnswer: true,
+		completed: true,
+		hasNarrationRows: false,
+		allCrossSession: false,
+		labelKind: { kind: "wake" },
+		actionCount: 1,
+		failedCount: 0,
+		workedSeconds: 4,
+		partial: false,
+		complete: true,
+		crossSessionActionCount: 0,
+		crossSessionWorkedSeconds: 0,
+		actionBuckets: [{ name: "bash", count: 1 }],
+		intents: ["Old"],
+		receiptSender: null,
+		group: null,
+		internal: { receipts: 1, firstTs: TS, live: false, unsettled: false },
+		hasInternalOrigin: true,
+		exitsReceiptContext: true,
+		media: [],
+		mediaCount: 0,
+		stampTs: null,
+		carriesTurnHead: false,
+	};
+	const rows = [
+		user("u-fm2", { ts: TS - 60_000 }),
+		answer("a-fm2", { ts: TS - 50_000, stopReason: "stop" }),
+		{ record: collapsedWake, gap: "item", closesTurn: false },
+		row("w2", "wake", { ts: NOW - 1_000, text: "Wake 2" }, "trace"),
+		tool(
+			"t2",
+			{
+				ts: NOW - 200,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				intent: "Fresh work",
+			},
+			"trace",
+		),
+	];
+	const [run] = collapsePlan(rows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 1_000,
+	}).runs;
+	assert.equal(run.segments.length, 2);
+	const [settledPh, liveTail] = run.segments;
+	assert.equal(settledPh.key, "qg:w1");
+	assert.equal(settledPh.active, false);
+	assert.equal(settledPh.turnActive, false);
+	assert.equal(settledPh.completed, true);
+	assert.deepEqual(settledPh.facts.intents, ["Old"]);
+	assert.equal(settledPh.collapsedSpan?.spanStartId, "w1");
+
+	assert.equal(liveTail.key, "qg:w2");
+	assert.equal(liveTail.active, true);
+	assert.equal(liveTail.turnActive, true);
+	assert.equal(liveTail.facts.activeStartedAtMs, NOW - 200);
+	assert.deepEqual(liveTail.facts.intents, ["Fresh work"]);
+	assert.equal(liveTail.facts.latestIntent, "Fresh work");
+});
+
+test("FM-3: hidden wake (no wake row) after quiet close separates cleanly into settled prefix and live bar", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const rows = [
+		user("u-fm3", { ts: TS - 60_000 }),
+		answer("a-fm3", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w1", "wake", { ts: TS, text: "Wake 1" }, "trace"),
+		tool("t1", { ts: TS + 3_000, durationS: 3, intent: "Old check" }, "trace"),
+		quiet("q1", { ts: TS + 4_000 }),
+		tool(
+			"t2",
+			{
+				ts: NOW,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				intent: null,
+			},
+			"trace",
+		),
+	];
+	const [run] = collapsePlan(rows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 500,
+	}).runs;
+	assert.equal(run.segments.length, 2);
+	assert.deepEqual(run.segments[0].segmentIds, ["w1", "t1", "q1"]);
+	assert.equal(run.segments[0].active, false);
+	assert.equal(run.segments[0].key, "qg:w1");
+	assert.deepEqual(run.segments[1].segmentIds, ["t2"]);
+	assert.equal(run.segments[1].active, true);
+	assert.equal(run.segments[1].key, "qg:t2");
+	assert.equal(run.segments[1].facts.activeStartedAtMs, NOW);
+	assert.deepEqual(run.segments[1].facts.intents, []);
+});
+
+test("FM-4 & FM-5: non-no_reply silent-end wake separates via wire invocation_start, live agent_start, and legacy activeTurnStartedAtMs fallback + clamp", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+
+	// A. Wire `entry.invocation_start: true` via applyHistoryPage (sparse on records).
+	const wireState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "u-w",
+				ts: (TS - 60_000) / 1000,
+				type: "message",
+				payload: { role: "user", content: [{ type: "text", text: "Monitor" }] },
+			},
+			{
+				id: "a-w",
+				ts: (TS - 50_000) / 1000,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [{ type: "text", text: "Armed." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "w1-w",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: { text: "Wake 1" },
+				},
+			},
+			{
+				id: "t1-w",
+				ts: (TS + 4_000) / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					is_error: false,
+					provider_payload: { duration_s: 4, intent: "Old poll" },
+				},
+			},
+			{
+				id: "w2-w",
+				ts: (NOW - 1_000) / 1000,
+				type: "message",
+				invocation_start: true,
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: { text: "Wake 2" },
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const w1Rec = wireState.records.find((r) => r.id === "w1-w");
+	const w2Rec = wireState.records.find((r) => r.id === "w2-w");
+	assert.equal(
+		"invocationStart" in w1Rec,
+		false,
+		"invocationStart omitted when absent",
+	);
+	assert.equal(
+		w2Rec?.invocationStart,
+		true,
+		"wire invocation_start stamps record",
+	);
+	const wireLive = applyEvent(
+		wireState,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "c2",
+			tool_name: "bash",
+			argument_bytes: 16,
+		},
+		NOW,
+	);
+	const wirePlan = collapsePlan(buildRows(wireLive.records, []), {
+		live: true,
+		activeTurn: true,
+	}).runs[0];
+	assert.equal(
+		wirePlan.segments.length,
+		2,
+		"wire invocationStart splits non-no_reply wakes",
+	);
+	assert.deepEqual(wirePlan.segments[0].segmentIds, ["w1-w", "tool:c1"]);
+	assert.equal(wirePlan.segments[0].active, false);
+	assert.equal(wirePlan.segments[0].turnActive, false);
+	assert.deepEqual(wirePlan.segments[1].segmentIds, ["w2-w", "tool:c2"]);
+	assert.equal(wirePlan.segments[1].active, true);
+	assert.equal(wirePlan.segments[1].facts.activeStartedAtMs, NOW);
+
+	// B. Live `agent_start` stamps first paintable work record (skipping empty
+	// assistant shell), survives tool updates/rekey/older-core refresh, and clears
+	// on agent_end / authoritative replace / applyLiveSeed.
+	let liveState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "u-l",
+				ts: (TS - 60_000) / 1000,
+				type: "message",
+				payload: { role: "user", content: [{ type: "text", text: "Watch" }] },
+			},
+			{
+				id: "a-l",
+				ts: (TS - 50_000) / 1000,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [{ type: "text", text: "Watching." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "w1-l",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: { text: "Old wake" },
+				},
+			},
+			{
+				id: "t1-l",
+				ts: (TS + 4_000) / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "old-c1",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					is_error: false,
+					provider_payload: { duration_s: 4 },
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	liveState = applyEvent(
+		liveState,
+		{ type: "agent_start", generation: 2 },
+		NOW - 800,
+	);
+	assert.equal(liveState.pendingInvocationStart, true);
+	// Empty assistant shell must NOT consume pendingInvocationStart.
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "message_start",
+			message: { id: "a-empty", role: "assistant", content: [] },
+		},
+		NOW - 700,
+	);
+	assert.equal(liveState.pendingInvocationStart, true);
+	// First composing placeholder consumes pendingInvocationStart and survives rekey + start.
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 12,
+		},
+		NOW - 600,
+	);
+	assert.equal(liveState.pendingInvocationStart, undefined);
+	assert.equal(
+		liveState.records.find((r) => r.id === "tool:compose:0")?.invocationStart,
+		true,
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "new-c2",
+			supersedes_tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 24,
+			dictation_complete: true,
+		},
+		NOW - 500,
+	);
+	assert.equal(
+		liveState.records.find((r) => r.id === "tool:new-c2")?.invocationStart,
+		true,
+		"supersedesRekey preserves invocationStart",
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "new-c2",
+			tool_name: "bash",
+			args: { command: "ls" },
+			started_at_epoch: (NOW - 400) / 1000,
+		},
+		NOW - 400,
+	);
+	assert.equal(
+		liveState.records.find((r) => r.id === "tool:new-c2")?.invocationStart,
+		true,
+		"tool_execution_start preserves invocationStart",
+	);
+	const liveAgentStartPlan = collapsePlan(buildRows(liveState.records, []), {
+		live: true,
+		activeTurn: true,
+	}).runs[0];
+	assert.equal(liveAgentStartPlan.segments.length, 2);
+	assert.deepEqual(liveAgentStartPlan.segments[0].segmentIds, [
+		"w1-l",
+		"tool:old-c1",
+	]);
+	assert.equal(liveAgentStartPlan.segments[0].active, false);
+	assert.equal(liveAgentStartPlan.segments[0].turnActive, false);
+	assert.deepEqual(liveAgentStartPlan.segments[1].segmentIds, ["tool:new-c2"]);
+	assert.equal(liveAgentStartPlan.segments[1].active, true);
+	assert.equal(
+		liveAgentStartPlan.segments[1].facts.activeStartedAtMs,
+		NOW - 400,
+	);
+
+	// agent_start followed by non-reset history_delta stamps the newly arriving
+	// live wake_prompt receipt directly, and clears pendingInvocationStart.
+	let deltaState = applyEvent(
+		liveState,
+		{ type: "agent_start", generation: 3 },
+		NOW,
+	);
+	assert.equal(deltaState.pendingInvocationStart, true);
+	deltaState = applyEvent(
+		deltaState,
+		{
+			type: "history_delta",
+			reset: false,
+			messages: [
+				{
+					id: "w3-delta",
+					custom_type: "wake_prompt",
+					details: { text: "Live delta wake" },
+				},
+			],
+		},
+		NOW + 50,
+	);
+	assert.equal(deltaState.pendingInvocationStart, undefined);
+	assert.equal(
+		deltaState.records.find((r) => r.id === "w3-delta")?.invocationStart,
+		true,
+		"non-reset history_delta consumes pendingInvocationStart onto new wake",
+	);
+
+	// agent_start followed by agent_end clears pending flag.
+	const pendingThenEnded = applyEvent(
+		applyEvent(deltaState, { type: "agent_start", generation: 4 }, NOW + 60),
+		{ type: "agent_end", generation: 4 },
+		NOW + 100,
+	);
+	assert.equal(pendingThenEnded.pendingInvocationStart, undefined);
+
+	// C. Legacy/old-core fallback: NO no_reply, NO invocationStart -> splits via activeTurnStartedAtMs.
+	const legacyRows = [
+		user("u-leg", { ts: TS - 60_000 }),
+		answer("a-leg", { ts: TS - 50_000, stopReason: "stop" }),
+		tool(
+			"t-old",
+			{ ts: TS, endedAt: TS + 4_000, durationS: 4, intent: "Old" },
+			"trace",
+		),
+		tool(
+			"t-new",
+			{
+				ts: NOW,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				intent: "New",
+			},
+			"trace",
+		),
+	];
+	const [legacyRun] = collapsePlan(legacyRows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 5_000,
+	}).runs;
+	assert.equal(legacyRun.segments.length, 2);
+	assert.deepEqual(legacyRun.segments[0].segmentIds, ["t-old"]);
+	assert.equal(legacyRun.segments[0].active, false);
+	assert.equal(legacyRun.segments[0].turnActive, false);
+	assert.deepEqual(legacyRun.segments[1].segmentIds, ["t-new"]);
+	assert.equal(legacyRun.segments[1].active, true);
+	assert.equal(legacyRun.segments[1].facts.activeStartedAtMs, NOW);
+	assert.deepEqual(legacyRun.segments[1].facts.intents, ["New"]);
+
+	// Defense-in-depth clamp in factsOf: even an unsplit single-row active bar
+	// with a stale 4h-old timestamp clamps activeStartedAtMs to activeTurnStartedAtMs.
+	const clampedRows = [
+		user("u-clamp", { ts: TS - 60_000 }),
+		tool("t-stale", {
+			ts: TS,
+			phase: "composing",
+			startedAt: null,
+			endedAt: null,
+			durationS: null,
+		}),
+	];
+	const [clampedRun] = collapsePlan(clampedRows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 3_000,
+	}).runs;
+	assert.equal(clampedRun.segments.length, 1);
+	assert.equal(clampedRun.segments[0].active, true);
+	assert.equal(clampedRun.segments[0].facts.activeStartedAtMs, NOW - 3_000);
+});
+
+test("FM-7 (negative control): mid-turn busy=true wake stays in ONE bar anchored to the turn's first tool", () => {
+	const NOW = TS + 60_000;
+	const rows = [
+		user("u-fm7", { ts: NOW - 30_000 }),
+		tool(
+			"t1",
+			{
+				ts: NOW - 28_000,
+				startedAt: NOW - 28_000,
+				endedAt: NOW - 26_000,
+				durationS: 2,
+				phase: "done",
+				intent: "First step",
+			},
+			"turn",
+		),
+		row("w-busy", "wake", { ts: NOW - 15_000, text: "Mid-turn wake" }, "trace"),
+		tool(
+			"t2",
+			{
+				ts: NOW - 12_000,
+				startedAt: NOW - 12_000,
+				endedAt: null,
+				durationS: null,
+				phase: "running",
+				intent: "Second step",
+			},
+			"trace",
+		),
+	];
+	const [run] = collapsePlan(rows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 30_000,
+	}).runs;
+	assert.equal(
+		run.segments.length,
+		1,
+		"mid-turn wake must NOT split the active turn",
+	);
+	assert.deepEqual(run.segments[0].segmentIds, ["t1", "w-busy", "t2"]);
+	assert.equal(run.segments[0].active, true);
+	assert.equal(
+		run.segments[0].facts.activeStartedAtMs,
+		NOW - 28_000,
+		"clock stays anchored to T1",
+	);
+	assert.deepEqual(run.segments[0].facts.intents, [
+		"First step",
+		"Second step",
+	]);
+});
+
+test("FM-8: settled answering wake after quiet wake renders two distinct bars with separate intents and durations", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const rows = [
+		user("u-fm8", { ts: TS - 60_000 }),
+		row("w1", "wake", { ts: TS, text: "Wake 1" }, "turn"),
+		tool("t1", { ts: TS + 20_000, durationS: 20, intent: "Old" }, "trace"),
+		quiet("q1", { ts: TS + 21_000 }),
+		row("w2", "wake", { ts: NOW, text: "Wake 2" }, "trace"),
+		tool("t2", { ts: NOW + 10_000, durationS: 10, intent: "New" }, "trace"),
+		answer("a-fm8", { ts: NOW + 11_000, stopReason: "stop", text: "Done." }),
+	];
+	const [run] = collapsePlan(rows, { live: false }).runs;
+	assert.equal(run.segments.length, 2);
+	const [quietBar, answerBar] = run.segments;
+	assert.notEqual(quietBar.key, answerBar.key, "distinct keys");
+	assert.deepEqual(quietBar.segmentIds, ["w1", "t1", "q1"]);
+	assert.equal(quietBar.completed, true);
+	assert.equal(quietBar.facts.durationS, 20);
+	assert.deepEqual(quietBar.facts.intents, ["Old"]);
+
+	assert.deepEqual(answerBar.segmentIds, ["w2", "t2"]);
+	assert.equal(answerBar.facts.durationS, 10);
+	assert.deepEqual(answerBar.facts.intents, ["New"]);
+	assert.equal(answerBar.facts.latestIntent, "New");
+	assert.equal(answerBar.key, "seg:a-fm8");
+
+	// Non-newest run with a 1-row tail and no visible row after it must never collide on key.
+	const twoRunRows = [
+		user("u-old", { ts: TS - 60_000 }),
+		row("w-old1", "wake", { ts: TS, text: "Old 1" }, "turn"),
+		tool("t-old1", { ts: TS + 2_000, durationS: 2 }, "trace"),
+		quiet("q-old1", { ts: TS + 3_000 }),
+		tool("t-old2", { ts: TS + 10_000, durationS: 5 }, "trace"),
+		user("u-new", { ts: NOW }),
+		answer("a-new", { ts: NOW + 1_000, stopReason: "stop" }),
+	];
+	const oldRun = collapsePlan(twoRunRows, { live: false }).runs[0];
+	assert.equal(oldRun.segments.length, 2);
+	assert.notEqual(
+		oldRun.segments[0].key,
+		oldRun.segments[1].key,
+		"split prefix and 1-row tail in a non-newest run keep unique keys",
+	);
+});
+
+test("clock skew safety: live wake arriving slightly before agent_start / activeTurnStartedAtMs stays attached to its tools", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	// Case 1: wake ts is 500ms before activeTurnStartedAtMs (within 2s skew floor), no prior wake.
+	const skewRows = [
+		user("u-skew", { ts: TS - 60_000 }),
+		answer("a-skew", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w-skew", "wake", { ts: NOW - 500, text: "Wake" }, "item"),
+		tool(
+			"t-skew",
+			{
+				ts: NOW + 200,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+			},
+			"trace",
+		),
+	];
+	const [skewRun] = collapsePlan(skewRows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW,
+	}).runs;
+	assert.equal(skewRun.segments.length, 1, "500ms skew does not orphan wake");
+	assert.deepEqual(skewRun.segments[0].segmentIds, ["w-skew", "t-skew"]);
+
+	// Case 2: wake arrived 4s before agent_start (within 10s adjacency window) AND
+	// tool carries live `invocationStart: true` -> step-back keeps wake attached.
+	const queueDelayRows = [
+		user("u-qdelay", { ts: TS - 60_000 }),
+		answer("a-qdelay", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w-prior", "wake", { ts: TS, text: "Prior wake" }, "item"),
+		tool("t-prior", { ts: TS + 2_000, durationS: 2 }, "trace"),
+		row("w-cur", "wake", { ts: NOW - 4_000, text: "Current wake" }, "trace"),
+		tool(
+			"t-cur",
+			{
+				ts: NOW + 200,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				invocationStart: true,
+			},
+			"trace",
+		),
+	];
+	const [queueRun] = collapsePlan(queueDelayRows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW,
+	}).runs;
+	assert.equal(queueRun.segments.length, 2);
+	assert.deepEqual(queueRun.segments[0].segmentIds, ["w-prior", "t-prior"]);
+	assert.deepEqual(
+		queueRun.segments[1].segmentIds,
+		["w-cur", "t-cur"],
+		"adjacent current wake stays attached to its own tool",
+	);
 });
