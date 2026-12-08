@@ -43,19 +43,10 @@ import type {
 	TranscriptRecord,
 	TranscriptState,
 } from "@features/chat/canonical/transcript-reducer";
+import { RightCanvasSubagentBody } from "@features/chat/components/canvas/right-canvas-subagent-body";
 import { ChatHeader } from "@features/chat/components/chat-header";
-import {
-	deriveMcpServers,
-	deriveRunDetails,
-	mcpGrantInFlight,
-} from "@features/chat/components/run-details/run-detail-model";
+import { deriveRunDetails } from "@features/chat/components/run-details/run-detail-model";
 import * as runFixtures from "@features/chat/components/run-details/run-details.fixtures";
-import { RunPanel } from "@features/chat/components/run-details/run-panel";
-import type { JobControls } from "@features/chat/components/run-details/use-job-controls";
-import type { McpRemedyControls } from "@features/chat/components/run-details/use-mcp-remedy";
-import type { MonitorControls } from "@features/chat/components/run-details/use-monitor-controls";
-import type { WakeControls } from "@features/chat/components/run-details/use-wake-controls";
-import type { AidaWakeIdentity } from "@features/chat/components/run-details/wake-controls-model";
 import type { Message } from "@features/chat/types/message";
 import {
 	FIXTURE_NOW_MS as CODE_REVIEW_NOW_MS,
@@ -1100,44 +1091,6 @@ const NONEMPTY: Message[] = [
 
 /* ---------------------------------------------------------------- the frames */
 
-/** No-op MCP remedy controls: no MCP section is staged in this world. */
-const INERT_REMEDY: McpRemedyControls = {
-	press: () => undefined,
-	pressKey: async () => true,
-	cancel: () => undefined,
-	reload: async () => true,
-	pendingName: null,
-	refusalFor: () => null,
-	failureFor: () => null,
-	clearFailure: () => undefined,
-};
-
-/** No-op monitor controls: no monitors are staged in this world. */
-const INERT_MONITOR_CONTROLS: MonitorControls = {
-	cancel: async () => ({ ok: true }),
-};
-
-/** No-op job controls, for the same reason as the monitor pair above. */
-const INERT_JOB_CONTROLS: JobControls = {
-	cancel: async () => ({ ok: true }),
-};
-
-/**
- * No-op wake controls and an identity that knows nothing, for the same reason as
- * the monitor pair above: the Wakes section is not these frames' subject, and the
- * fixtures carry no wakes on the ordinary sessions - so the shapes the panel
- * requires are inert rather than a behaviour a story claims.
- */
-const INERT_WAKE_CONTROLS: WakeControls = {
-	cancel: async () => ({ ok: true }),
-};
-const INERT_WAKE_AIDA: AidaWakeIdentity = {
-	capability: false,
-	statusResolved: false,
-	sessionId: null,
-	name: "Aida",
-};
-
 /** The chrome state Storybook has no main process for; see `docs-hero`. */
 const useMacChrome = () => {
 	useLayoutEffect(() => {
@@ -1271,8 +1224,7 @@ const AppShell: FC<{
 	}, []);
 	useLayoutEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: rightPane === "run",
-			isCodeReviewPaneOpen: rightPane === "review",
+			isRightCanvasOpen: rightPane === "run" || rightPane === "review",
 			isAskDrawerOpen: rightPane === "asks",
 			askDrawerScope: rightPane === "asks" ? "fleet" : "session",
 			rightSlotWidth: runPanelWidth,
@@ -1280,8 +1232,7 @@ const AppShell: FC<{
 		});
 		return () => {
 			useUiPreferencesStore.setState({
-				isRunPanelOpen: false,
-				isCodeReviewPaneOpen: false,
+				isRightCanvasOpen: false,
 				isAskDrawerOpen: false,
 				askDrawerScope: "session",
 				rightSlotRoute: EMPTY_ROUTE,
@@ -1320,25 +1271,19 @@ const AppShell: FC<{
 									minWidth={420}
 									tourTag="run-panel-dock"
 								>
-									<RunPanel
+									<RightCanvasSubagentBody
+										childId={details.subagents[0]?.id ?? "subagent-1"}
+										conversationId="docs-story-conversation"
 										details={details}
-										mcpServers={deriveMcpServers([], {}, [])}
-										mcpGrantRunning={mcpGrantInFlight([])}
-										mcpRemedy={INERT_REMEDY}
-										monitorControls={INERT_MONITOR_CONTROLS}
-										wakeControls={INERT_WAKE_CONTROLS}
-										jobControls={INERT_JOB_CONTROLS}
-										wakeAida={INERT_WAKE_AIDA}
 										sessionId="3f9c1a2b4d5e"
 										pulses={{}}
 										childrenOpenable
-										/* No session stream behind this board: the transport-up case. */
+										messagingEnabled={false}
+										busyDefault="steer"
 										olderTransportDown={false}
 										paneWidth={slotWidth}
-										readerChildId={null}
-										previewPage={null}
-										onReaderChildChange={() => undefined}
-										onClose={() => undefined}
+										onOpenChild={() => undefined}
+										onCloseTab={() => undefined}
 									/>
 								</PaneSlot>
 							)}
@@ -1674,13 +1619,13 @@ const SubagentsScene = () => {
 	useMacChrome();
 	useLayoutEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: true,
+			isRightCanvasOpen: true,
 			rightSlotWidth: 480,
 			rightSlotRoute: DRAWABLE_ROUTE,
 		});
 		return () => {
 			useUiPreferencesStore.setState({
-				isRunPanelOpen: false,
+				isRightCanvasOpen: false,
 				rightSlotWidth: 0,
 				rightSlotRoute: EMPTY_ROUTE,
 			});

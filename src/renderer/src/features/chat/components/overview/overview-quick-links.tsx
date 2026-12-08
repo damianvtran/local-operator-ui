@@ -12,7 +12,10 @@ import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attenti
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import {
+	resolveActiveRightCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import {
 	type ConsoleUnseenMark,
 	resolveDrawnRightSlotPane,
@@ -74,8 +77,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 	}) => {
 		useI18nLocale();
 		const drawnPane = useUiPreferencesStore(resolveDrawnRightSlotPane);
-		const canvasViewMode = useCanvasStore(
-			(s) => s.conversations[conversationId]?.viewMode ?? "documents",
+		const activeCanvasTabKind = useCanvasStore(
+			(s) =>
+				resolveActiveRightCanvasTab(s.conversations[conversationId])?.kind ??
+				null,
 		);
 		const browserAttentionCount = useConversationApprovals(sessionId ?? null);
 
@@ -106,12 +111,12 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		const hasConsoleUnseen = consoleUnseenMarks.length > 0;
 
-		const browserActive = drawnPane === "browser";
-		const consoleActive = drawnPane === "console";
-		const filesActive = drawnPane === "canvas" && canvasViewMode === "files";
-		const reviewActive = drawnPane === "code";
-		const projectsActive =
-			drawnPane === "canvas" && canvasViewMode === "projects";
+		const canvasDrawn = drawnPane === "canvas";
+		const browserActive = canvasDrawn && activeCanvasTabKind === "browser";
+		const consoleActive = canvasDrawn && activeCanvasTabKind === "console";
+		const filesActive = canvasDrawn && activeCanvasTabKind === "files";
+		const reviewActive = canvasDrawn && activeCanvasTabKind === "code-review";
+		const projectsActive = canvasDrawn && activeCanvasTabKind === "project";
 
 		return (
 			<OverviewSectionShell sectionId="quickLinks">

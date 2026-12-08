@@ -29,8 +29,8 @@ import {
 } from "@shared/browser-user-attention";
 import { t } from "@shared/i18n";
 import { isolateLtr } from "@shared/i18n/isolate-ltr";
+import { openConversationBrowserTab } from "@shared/keymap/workspace-panel-actions";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { AppWindow, KeyRound, ShieldQuestion } from "lucide-react";
 import { type FC, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -173,9 +173,6 @@ export const BrowserAttentionRows: FC = () => {
 	const setActiveSession = useCanonicalSessionsStore(
 		(state) => state.setActiveSession,
 	);
-	const setBrowserPaneOpen = useUiPreferencesStore(
-		(state) => state.setBrowserPaneOpen,
-	);
 	const navigate = useNavigate();
 	if (rows.length === 0) return null;
 
@@ -188,7 +185,12 @@ export const BrowserAttentionRows: FC = () => {
 				(await window.api?.browser?.openUserAttention?.(tabId)) === true,
 			noteConsent: noteConsentAttention,
 			setActiveSession,
-			setBrowserPaneOpen,
+			setBrowserPaneOpen: (isOpen) => {
+				if (!isOpen) return;
+				const target = consentClickTarget(row.sessionId, sessions);
+				if (target.kind !== "conversation") return;
+				openConversationBrowserTab(target.sessionId, row.tabId);
+			},
 			navigate,
 		});
 

@@ -114,7 +114,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
-			'export { RunDetailsPanel } from "./src/renderer/src/features/chat/components/run-details/run-details-panel";',
+			'export { OverviewMonitorsSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -139,7 +139,9 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { RunDetailsPanel, deriveRunDetails } = await import(bundlePath.href);
+const { OverviewMonitorsSection, deriveRunDetails } = await import(
+	bundlePath.href
+);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -186,33 +188,10 @@ const monitorsOf = (monitors) =>
 const mount = async (initial) => {
 	let props = initial;
 	const element = () =>
-		React.createElement(RunDetailsPanel, {
+		React.createElement(OverviewMonitorsSection, {
+			enabled: true,
 			details: monitorsOf(props.monitors),
-			mcpServers: [],
-			mcpGrantRunning: false,
-			// Only the MCP section reads it, and no case renders that section.
-			mcpRemedy: {},
-			childrenOpenable: false,
-			onOpenChild: () => undefined,
-			rosterExpanded: false,
-			onToggleRosterExpanded: () => undefined,
-			paneWidth: 420,
 			monitorControls: { cancel: props.cancel },
-			/*
-			 * The wakes cancel interaction (the wakes control slice) is inert here:
-			 * this file's subject is the MONITORS' dialog, and the panel requires the
-			 * pair the same way it requires the monitor controls. The wakes side is
-			 * driven by script/wake-cancel-panel.test.mjs.
-			 */
-			wakeControls: { cancel: async () => ({ ok: true }) },
-			/* The jobs cancel interaction is inert here for the wakes' own reason. */
-			jobControls: { cancel: async () => ({ ok: true }) },
-			wakeAida: {
-				capability: false,
-				statusResolved: false,
-				sessionId: null,
-				name: "Aida",
-			},
 			sessionId: props.sessionId,
 		});
 	const container = document.createElement("div");

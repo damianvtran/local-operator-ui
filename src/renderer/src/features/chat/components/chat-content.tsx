@@ -1,11 +1,8 @@
-import { BrowserPane } from "@features/browser/components/browser-pane";
 import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
-import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
 import {
 	summarizeCodeRequests,
 	useCodeRequests,
 } from "@features/code-review/hooks/use-code-requests";
-import { ConsolePane } from "@features/console/components/console-pane";
 import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
 import {
 	DrawerAllConversations,
@@ -30,7 +27,6 @@ import type { AgentDetails } from "@shared/api/local-operator/types";
 import { BackendCompatibilityBanner } from "@shared/components/common/backend-compatibility-banner";
 import { PaneSlot } from "@shared/components/common/pane-slot";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
-import { SlotPaneNotice } from "@shared/components/common/slot-pane-notice";
 import {
 	type ComposerSendError,
 	MessageInput,
@@ -50,20 +46,29 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  * than a duplicated literal prefix, because the two modes share seven of their
  * eight classes and a copy is what drifts when one of them changes.
  */
-import { openWorkspaceCanvasView } from "@shared/keymap/workspace-panel-actions";
+import {
+	openConversationBrowserTab,
+	openWorkspaceCanvasView,
+	runWorkspacePanelAction,
+} from "@shared/keymap/workspace-panel-actions";
 import { cn } from "@shared/lib/utils";
 import { useAsideStore } from "@shared/store/aside-store";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import {
+	CODE_REVIEW_CANVAS_TAB,
+	CONSOLE_CANVAS_TAB,
+	createProjectCanvasTab,
+	createSubagentCanvasTab,
+	resolveActiveRightCanvasTab,
+	rightCanvasTabFloor,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import {
 	type AskDrawerCloseOptions,
-	BROWSER_PANEL_MIN_PX,
-	CONSOLE_PANEL_MIN_PX,
 	type ConsoleCommandIntent,
 	EMPTY_RIGHT_SLOT_ROUTE,
-	RUN_PANEL_MIN_PX,
+	resolveRightCanvasWidth,
 	resolveRightSlotWidth,
-	rightSlotPaneWidth,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
 import { isDevelopmentMode } from "@shared/utils/env-utils";
@@ -87,6 +92,7 @@ import {
 import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
 import {
 	type CanonicalFrontendState,
+	type CanonicalGoalHistoryEntry,
 	type CanonicalModel,
 	goalCapability,
 	goalPresent,
@@ -96,6 +102,7 @@ import {
 	useProjectReadsTurnRefresh,
 	useSessionProjects,
 } from "../../projects/hooks/use-projects-queries";
+import { projectDisplayName } from "../../projects/project-model";
 import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-cleanup-notice";
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
@@ -154,7 +161,6 @@ import {
 } from "../chat-measure";
 import {
 	CANVAS_PANE_MIN_PX,
-	CHAT_PANE_MIN_PX,
 	CHAT_SEAM_INSET_PX,
 	RIGHT_SLOT_MAX_PX,
 	askPanePresentation,
@@ -170,7 +176,7 @@ import type {
 } from "../draft-selection";
 import { useFleetAsks } from "../fleet-asks";
 import { useIsSmallChatView } from "../hooks/use-is-small-chat-view";
-import { codeReviewPaneNotice, runPaneNotice } from "../right-slot-notices";
+import { codeReviewPaneNotice } from "../right-slot-notices";
 import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
 import type { Message } from "../types/message";
@@ -178,9 +184,9 @@ import { useAskOpenPolicy } from "../use-ask-open-policy";
 import { openPathInCanvas } from "../utils/open-in-canvas";
 import { AskDrawer } from "./asks/ask-drawer";
 import type { AskCommandRequest } from "./asks/ask-panel";
-import { Canvas } from "./canvas";
 import { combinedFileCount } from "./canvas/attachment-items";
 import { documentsForCanvas } from "./canvas/document-buffers";
+import { BrowserConversationTabSync, RightCanvas } from "./canvas/right-canvas";
 import { tabFollowingClose } from "./canvas/tab-selection";
 import { ChatHeader } from "./chat-header";
 import type { HeaderIdentityData } from "./chat-header-identity";
@@ -206,7 +212,7 @@ import {
 	useWireGoalUndoGuard,
 } from "./overview";
 import { RawInfoView } from "./raw-info-view";
-import { type McpServerRow, type RunDetails, RunPanel } from "./run-details";
+import type { McpServerRow, RunDetails } from "./run-details";
 import { JobCancelPopover } from "./run-details/job-cancel-popover";
 import { useJobCancel } from "./run-details/use-job-cancel";
 import type { JobControls } from "./run-details/use-job-controls";
@@ -1076,7 +1082,7 @@ const defaultCanvasState = {
  * has done the arithmetic with 480 since the spec was written; this is the commit
  * that makes the class agree with it.
  */
-const CHAT_COLUMN_MIN_PX = CHAT_PANE_MIN_PX;
+const EMPTY_GOAL_HISTORY: CanonicalGoalHistoryEntry[] = [];
 
 export const ChatContent: FC<ChatContentProps> = React.memo(
 	({
@@ -1761,13 +1767,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * argument be resolved against the session rather than guessed at.
 		 */
 		const canvasState = useCanvasStore((s) => s.conversations[conversationId]);
-		const isCanvasOpen = useUiPreferencesStore((s) => s.isCanvasOpen);
-		// The Files view is the only thing that drives the completeness scan: paging
-		// the reader's own transcript is a visible side effect, and it happens
-		// because the user asked to see every file rather than because a
-		// conversation is mounted.
+		const isRightCanvasOpen = useUiPreferencesStore((s) => s.isRightCanvasOpen);
+		const activeCanvasTab = useMemo(
+			() => resolveActiveRightCanvasTab(canvasState),
+			[canvasState],
+		);
+		// Gate the Files transcript completeness scan strictly on the Files tab
+		// being open and active (`redesign-spec.md` §6.1).
 		const filesViewOpen =
-			isCanvasOpen && (canvasState?.viewMode ?? "documents") === "files";
+			isRightCanvasOpen && activeCanvasTab?.kind === "files";
 
 		/*
 		 * The scan request, memoised on purpose. The hook's effect compares its
@@ -1841,63 +1849,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const setOpenTabs = useCanvasStore((s) => s.setOpenTabs);
 		const setSelectedTab = useCanvasStore((s) => s.setSelectedTab);
 		const setFiles = useCanvasStore((s) => s.setFiles);
+		const closeCanvasTab = useCanvasStore((s) => s.closeCanvasTab);
 
-		/*
-		 * `isCanvasOpen` is read once, above, by the Files view's own predicate; the run
-		 * pane reads the same store field, so the rebase's duplicate of that line is
-		 * dropped here rather than shadowing it (both sides had added the declaration
-		 * for their own reason, which is what a union of the two sides has to settle).
-		 */
-		const isRunPanelOpen = useUiPreferencesStore((s) => s.isRunPanelOpen);
-		const setRunPanelOpen = useUiPreferencesStore((s) => s.setRunPanelOpen);
-		/*
-		 * The pane's VIEW state — which of its two views is showing — and the reason it
-		 * lives HERE rather than inside `RunPanel` (`§ 3.4`).
-		 *
-		 * The trigger's attention dot has to know whether the list is on screen, because
-		 * a reader replaces the panel's body wholesale: acknowledging on "the panel is
-		 * open" alone would mark a failure or a dropped MCP server as seen the moment it
-		 * landed behind a reader the user was reading. This component renders BOTH the
-		 * header (and therefore the trigger) and the pane, so it is the lowest point
-		 * that can answer the question once for both.
-		 */
-		const [readerChildId, setReaderChildId] = useState<string | null>(null);
-		/*
-		 * THE READER'S PRESENCE, PUBLISHED TO THE LAYOUT STORE
-		 * (`docs/SUBAGENT_COMPOSER.md` § 5): the "Split evenly" preset is a term in
-		 * `resolveRightSlotWidth`, which cannot read this component's state, and
-		 * the lane above the row resolves the same width from the store alone. One
-		 * writer (here, where `readerChildId` lives), cleared on unmount so a
-		 * conversation switch cannot leave the slot split over a roster.
-		 */
-		const setRunReaderOpen = useUiPreferencesStore(
-			(state) => state.setRunReaderOpen,
-		);
-		const readerOpen = isRunPanelOpen && readerChildId !== null;
-		useEffect(() => {
-			setRunReaderOpen(readerOpen);
-			return () => setRunReaderOpen(false);
-		}, [readerOpen, setRunReaderOpen]);
-		const rightSlotSplit = useUiPreferencesStore(
-			(state) => state.rightSlotSplit,
-		);
-		const setRightSlotSplit = useUiPreferencesStore(
-			(state) => state.setRightSlotSplit,
-		);
-		const readerSplit = useMemo(
-			() => ({
-				on: rightSlotSplit,
-				onToggle: () => setRightSlotSplit(!rightSlotSplit),
-			}),
-			[rightSlotSplit, setRightSlotSplit],
-		);
-		/*
-		 * Closing the pane drops the reader: the child belongs to one session's lineage,
-		 * and a reader left set would acknowledge its row while nothing is on screen.
-		 */
-		useEffect(() => {
-			if (!isRunPanelOpen) setReaderChildId(null);
-		}, [isRunPanelOpen]);
 		const openTabs = (canvasState ?? defaultCanvasState).openTabs;
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
@@ -1916,25 +1869,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			overviewCardSections,
 			"files",
 		);
-		// Gate backend file-index pagination on Canvas OR an expanded Overview
+		// Gate backend file-index pagination on Right Canvas OR an expanded Overview
 		// with its Files section enabled so cold opens skip eager `/files` scans
 		// when neither surface shows files (`redesign-spec.md` §6.1).
 		const indexedFiles = useSessionFiles(
 			sessionId,
-			isCanvasOpen || (overviewVisible && overviewFilesEnabled),
+			isRightCanvasOpen || (overviewVisible && overviewFilesEnabled),
 			turnTerminal,
 		);
-		/*
-		 * The person's attachments, read ONCE here beside the file index.
-		 * `enableWhenAttached` scans `canonicalRecords` once inside the hook
-		 * instead of duplicating `attachmentsFromRecords` here, and `runEndSignal`
-		 * refreshes per finished run rather than per intermediate tool step.
-		 */
 		const userAttachments = useUserAttachments(
 			sessionId,
 			canonicalRecords,
 			runEndSignal,
-			isCanvasOpen,
+			isRightCanvasOpen,
 			{ enableWhenAttached: true },
 		);
 		/*
@@ -1988,69 +1935,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				? null
 				: mentionedFileCount;
 
-		// The slot's ONE default while nothing has been dragged
-		// (`DEFAULT_RIGHT_SLOT_WIDTH`, #872 follow-up): the run panel opens at the
-		// same width as every other pane, so switching panes does not re-size the
-		// slot. Once any pane has been dragged, the shared width is what every
-		// pane renders — that is #677 — and `rightSlotPaneWidth` holds it to this
-		// pane's floor (a width dragged from a smaller pane can never draw this one
-		// under its own contract range, review round 1, D2) and to the slot's one
-		// ceiling, so the drawn width and the separator's maximum are the same
-		// band. `resolveRightSlotWidth` reads the same family for the canvas and
-		// for the lane above the row.
-		const effectiveRunPanelWidth = rightSlotPaneWidth(
-			RUN_PANEL_MIN_PX,
-			rightSlotWidth,
-		);
-
-		/*
-		 * The browser pane: the third occupant of the same slot
-		 * (`docs/design/browser-approval-ux.md` 7.3).
-		 *
-		 * Read here, beside `isRunPanelOpen`, because this component is what renders the
-		 * slot and the header's Globe trigger has to answer "is the pane up" from the
-		 * same field the slot renders from — a second source would let the trigger and
-		 * the pane disagree about what is on screen.
-		 */
-		const isBrowserPaneOpen = useUiPreferencesStore((s) => s.isBrowserPaneOpen);
-		const setBrowserPaneOpen = useUiPreferencesStore(
-			(s) => s.setBrowserPaneOpen,
-		);
-		// Same shape as the run panel's above, and the same one default — held to
-		// this pane's 480 floor: a shared width dragged down from the run pane's
-		// 320 must never draw a page as a mobile column again (review round 1, D2),
-		// and the separator below announces the same 480.
-		const effectiveBrowserPanelWidth = rightSlotPaneWidth(
-			BROWSER_PANEL_MIN_PX,
-			rightSlotWidth,
-		);
-
-		/*
-		 * The console pane: the FOURTH occupant of the same slot (design 6.1), read
-		 * here for the reason the browser pane's block above states — the header's
-		 * trigger and the pane must answer "is it up" from ONE field, or the trigger
-		 * and what is on screen can disagree.
-		 *
-		 * The default is that same shape and the same number: the slot's one 640
-		 * (`DEFAULT_RIGHT_SLOT_WIDTH`), which at the shipped face is exactly 80
-		 * columns of the console's grid. The design's 100-column default (796) is
-		 * gone: it drew only at windows past ~1580px, where a row had the room, and
-		 * a dragged width, once there is one, is the shared one every pane renders
-		 * (#677) - so the user can still reach 100 columns by dragging.
-		 */
-		const isConsolePaneOpen = useUiPreferencesStore((s) => s.isConsolePaneOpen);
-		const isCodeReviewPaneOpen = useUiPreferencesStore(
-			(s) => s.isCodeReviewPaneOpen,
-		);
-		/*
-		 * THE ASKS DRAWER, the right slot's FIFTH occupant, read here for the reason the
-		 * browser pane's block above states: the store owns the flag (the composer chip
-		 * opens it, the composer's own routing reads it - see `chat-page.tsx`), and this
-		 * component is what renders the slot it opens into. Reading it from the store
-		 * rather than from the page's props is also what makes the slot's exclusion a
-		 * construction: `setAskDrawerOpen` closes the canvas, this term closes the
-		 * drawer when the canvas opens.
-		 */
 		const isAskDrawerOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
 		/*
 		 * WHICH QUEUE THIS ROUTE'S DRAWER SHOWS. The route renders the SESSION scope
@@ -2170,13 +2054,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
 		overviewTierRef.current = overviewTier;
-		const anyRightPaneOpen =
-			isCanvasOpen ||
-			isRunPanelOpen ||
-			isBrowserPaneOpen ||
-			isConsolePaneOpen ||
-			isCodeReviewPaneOpen ||
-			sessionAsksOpen;
+		const anyRightPaneOpen = isRightCanvasOpen || sessionAsksOpen;
 		const prevRightPaneOpenRef = useRef(anyRightPaneOpen);
 		const pendingOverlayAutoMinimizeRef = useRef(false);
 		useLayoutEffect(() => {
@@ -2507,49 +2385,18 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => () => setRightSlotRoute(EMPTY_RIGHT_SLOT_ROUTE),
 			[setRightSlotRoute],
 		);
-		const setConsolePaneOpen = useUiPreferencesStore(
-			(s) => s.setConsolePaneOpen,
-		);
 		const requestConsoleOpen = useUiPreferencesStore(
 			(s) => s.requestConsoleOpen,
 		);
-		const effectiveConsolePanelWidth = rightSlotPaneWidth(
-			CONSOLE_PANEL_MIN_PX,
-			rightSlotWidth,
-		);
-		const setCodeReviewPaneOpen = useUiPreferencesStore(
-			(s) => s.setCodeReviewPaneOpen,
-		);
-		/*
-		 * THE CODE REVIEW PANE WEARS THE RUN PANEL'S FLOOR, deliberately (design §9
-		 * gave the two one ladder): the pane draws the same kind of prose-and-figures
-		 * rows the run panel does, so one floor is one number to keep true rather
-		 * than two that can drift. `RUN_PANEL_MIN_PX` is the width the resolver's own
-		 * `case "code"` uses, and the ceiling is the slot's one
-		 * (`RIGHT_SLOT_MAX_PX`), so the divider's range and the drawn width agree by
-		 * construction.
-		 */
-		const effectiveCodePanelWidth = rightSlotPaneWidth(
-			RUN_PANEL_MIN_PX,
-			rightSlotWidth,
-		);
 
-		/*
-		 * How much THIS conversation's console has finished unseen, for the header's
-		 * blip (design 12.2). Filtered by session because the trigger is in one
-		 * conversation's header: a completion in another conversation's console must not
-		 * light this one up.
-		 *
-		 * Read here rather than inside `ChatHeader` for the reason `browserAttentionCount`
-		 * is: the marks are window state scoped to a conversation, and this component is
-		 * where the conversation's identity lives.
-		 */
 		const consoleOwner = consoleOwnerProp ?? sessionId ?? DRAFT_CONSOLE_OWNER;
+		const codeReviewTabOpen =
+			isRightCanvasOpen && activeCanvasTab?.kind === "code-review";
 
 		const codeRequestsQuery = useCodeRequests(sessionId ?? null, {
 			visible: false,
 			sessionLive: false,
-			summaryOnly: !isCodeReviewPaneOpen,
+			summaryOnly: !codeReviewTabOpen,
 		});
 		const codeRequestsData = codeRequestsQuery.data;
 		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
@@ -2565,123 +2412,20 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			projectsBySession && Boolean(sessionId),
 			linkedProjectsQuery.data,
 		);
-		/*
-		 * The run pane's RENDERED width, which is not always its preference.
-		 *
-		 * The wrapper below takes the preference as its `width` and NO floor, so flex
-		 * shrinks it into the space the row actually has — the same rule the canvas
-		 * dock follows one slot up, where a floor pinned at the dock's preferred width
-		 * is what made the grid's fourth column unreachable. The pane's width-DERIVED
-		 * layout (`tallyBudget`, and the section grammar the record measures from 320
-		 * upward) has to be budgeted against the box it is drawn in: handed the
-		 * preference, a shrunk pane sheds for a width it does not have and truncates at
-		 * the width it does, which is the class of failure `tallyBudget`'s own docblock
-		 * exists to prevent.
-		 *
-		 * Measured rather than derived: the pane's available width is what the ROW
-		 * leaves it, and that depends on the rail, the chat list and the column's own
-		 * 480px floor — three inputs this component does not compute. A `ResizeObserver`
-		 * on the wrapper reports the box as it really is, including a drag of the
-		 * divider, and a sub-pixel change is ignored so the pane cannot re-render in a
-		 * loop against its own measurement.
-		 */
-		const runPanelRef = useRef<HTMLDivElement | null>(null);
-		const [renderedRunPanelWidth, setRenderedRunPanelWidth] = useState(
-			effectiveRunPanelWidth,
-		);
-		/*
-		 * How wide the pane COULD be drawn, as opposed to how wide it is.
-		 *
-		 * `renderedRunPanelWidth` says what the pane got; this says what the ROW can
-		 * still give it, which is the row's width minus the chat column's own floor.
-		 * The divider needs both, and the reason is round 2's U6: with the wrapper's
-		 * floor gone, the pane's width is `min(preference, this)`, so a preference
-		 * above this renders as this — the separator was announcing and accepting a
-		 * number the pane was not drawn at, and a drag in a row that could not host it
-		 * stored a width that only appeared later, out of context, when the rail or
-		 * the window changed.
-		 *
-		 * The column's floor is READ from the element rather than assumed: it is a
-		 * Tailwind class on the column beside the pane, and the one number this
-		 * component must agree with is the one the browser actually applies.
-		 */
-		const [runPanelCapacity, setRunPanelCapacity] = useState(
-			effectiveRunPanelWidth,
-		);
-		/*
-		 * `useLayoutEffect`, not `useEffect`: the measured width FEEDS the pane's own
-		 * budgets, so a passive effect would let the pane's first commit hand
-		 * `tallyBudget` the 420px preference while the box on screen is 303px or 79px
-		 * — the failure that budget exists to prevent, for one render. A non-discrete
-		 * open (a reveal request consumed in an effect, a pane restored open on a
-		 * session switch) does not get React's pre-paint passive flush, so this is the
-		 * phase the measurement belongs in. `use-scroll-paging.ts` makes the same
-		 * argument for the same reason.
-		 */
-		useLayoutEffect(() => {
-			if (!isRunPanelOpen) return;
-			const element = runPanelRef.current;
-			if (!element) return;
-			const measure = () => {
-				const width = element.getBoundingClientRect().width;
-				if (width <= 0) return;
-				setRenderedRunPanelWidth((current) =>
-					Math.abs(current - width) < 1 ? current : width,
-				);
-				const row = runPanelRowRef.current;
-				const column = chatColumnRef.current;
-				if (!row || !column) return;
-				const columnFloor =
-					Number.parseFloat(getComputedStyle(column).minWidth) ||
-					CHAT_COLUMN_MIN_PX;
-				const capacity = row.getBoundingClientRect().width - columnFloor;
-				setRunPanelCapacity((current) =>
-					Math.abs(current - capacity) < 1 ? current : capacity,
-				);
-			};
-			measure();
-			const observer = new ResizeObserver(measure);
-			observer.observe(element);
-			if (runPanelRowRef.current) observer.observe(runPanelRowRef.current);
-			if (chatColumnRef.current) observer.observe(chatColumnRef.current);
-			return () => observer.disconnect();
-		}, [isRunPanelOpen]);
-		/*
-		 * §I's canvas rule, from the one measured number: the pane DOCKED takes the
-		 * row's leftover - `min(RIGHT_SLOT_MAX_PX, available - 480)`, the same
-		 * subtraction every pane's capacity is - and where that leaves less than the
-		 * pane's own 400px floor it stops docking and draws at the leftover
-		 * (`canvasPaneMode` states what the `overlay` literal draws today).
-		 * `canvasDocked`
-		 * is the mode (the divider and `data-canvas-mode` read it); the WIDTH is the
-		 * slot resolver's own answer (`resolveRightSlotWidth`, `ui-preferences-store`),
-		 * which is also what the chrome lane above the row calls — one number for the
-		 * pane's leading edge rather than two that can disagree. The resolver's note
-		 * carries the arithmetic, the stopped-dock case and the unmeasured frame, all
-		 * three of which used to be restated here.
-		 */
+
+		const activeTabFloor = rightCanvasTabFloor(activeCanvasTab);
 		const canvasDocked =
 			canvasPaneMode(paneRowWidth || Number.MAX_SAFE_INTEGER) === "docked";
-		/*
-		 * THE ASK DRAWER'S PRESENTATION (2026-11-03), from the same measured row and the
-		 * slot's own preference: docked at the family's width where the row can host it,
-		 * otherwise a right-anchored sheet over the row with a scrim and an opaque ground
-		 * (`askPanePresentation` carries the arithmetic). The WIDTH is drawn, not
-		 * resolved: the store's answer below the breakpoint is the row's leftover
-		 * (`row - 480`), which is the zero-width dock this change replaces.
-		 *
-		 * `askPreferredWidth` IS THE PREFERENCE, read through the ONE resolver with a row
-		 * that constrains nothing: there `canvasDockWidth` is capped at
-		 * `RIGHT_SLOT_MAX_PX`, so `resolveRightSlotWidth` returns `rightSlotPaneWidth`'s
-		 * answer unchanged. It is deliberately not a fifth `rightSlotPaneWidth` call in
-		 * this file: `chat-pane-floors.test.mjs` pins that there are exactly four (the
-		 * drawn panes) and that no pane re-derives the shared width itself.
-		 *
-		 * Nothing about the uniform-side-panels width rules changes here: the docked arm
-		 * is `min(preferred, canvasDockWidth(row))`, the resolver's own expression for
-		 * the ask pane, and `right-slot-width.test.mjs` and `chat-pane-floors.test.mjs`
-		 * stay green unedited.
-		 */
+		const canvasWidth = resolveRightCanvasWidth({
+			rowWidth: paneRowWidth,
+			rightSlotWidth,
+			tabFloor: activeTabFloor,
+		});
+		const rightCanvasOverlay = askPanePresentation(
+			paneRowWidth || Number.MAX_SAFE_INTEGER,
+			canvasWidth,
+		);
+
 		const askPreferredWidth = useUiPreferencesStore((state) =>
 			resolveRightSlotWidth(Number.MAX_SAFE_INTEGER, state),
 		);
@@ -2689,193 +2433,42 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			paneRowWidth || Number.MAX_SAFE_INTEGER,
 			askPreferredWidth,
 		);
-		/*
-		 * THE COVERED CONTENT IS INERT UNDER THE SHEET (design 2026-11-03, D4). The sheet
-		 * is modal over the ROW rather than the window: the sidebar and the panel rail
-		 * stay reachable (the rail's asks item is how the sheet is closed or reopened),
-		 * and the conversation behind the scrim must not be tabbable or reachable by a
-		 * screen reader. `inert` is the native attribute, set from a LAYOUT effect so it
-		 * lands before the browser paints; it cannot be a React prop (this React's types
-		 * have no `inert`), and it must not be folded into the column's class string -
-		 * `chat-pane-floors.test.mjs` and `lane-leading.test.mjs` read that string.
-		 *
-		 * ORDERING, stated because it looks inverted: this component is the drawer's
-		 * PARENT, and React flushes a child's layout effects before its parent's. So
-		 * `AskDrawer`'s entry read (`ask-drawer.tsx`) runs while the chip still holds
-		 * focus - it sees the door - and only then does this effect inert the column,
-		 * which is what blurs that chip to `<body>`. The door read must come first or
-		 * the press would be invisible to the drawer; the drawer latches the door for
-		 * the unread-frame wait rather than re-reading focus afterwards (see the latch
-		 * there), and the close clears `inert` in a layout effect before the microtask
-		 * that returns focus.
-		 *
-		 * And no `role="dialog"` anywhere on the sheet, deliberately: `pressLandsOnOverlay`
-		 * (`keyboard-scopes.ts`) treats a dialog as a layer ABOVE the drawer, which would
-		 * make `askClaimsEscape` stand down and silently drop the chat-page Escape claim.
-		 */
 		useLayoutEffect(() => {
 			const column = chatColumnRef.current;
 			if (!column) return;
-			column.inert = sessionAsksOpen && askPresentation.mode === "overlay";
-		}, [sessionAsksOpen, askPresentation.mode]);
-		/*
-		 * IS A SEPARATOR DRAWN ON THIS COLUMN'S RIGHT EDGE? Read from the SAME
-		 * open-flags and mode pairs the row's own `{... && (` blocks use, which is why
-		 * the two canvas families carry `canvasDocked` as well: the canvas and the ask
-		 * drawer draw their divider only while they DOCK, so `canvasDocked` alone -
-		 * "the row is wide enough to dock" - is true with no pane open at all, and
-		 * gating the inset on it alone insets every chat on a wide window.
-		 *
-		 * THE LIST IS HAND-KEPT, and a sixth occupant has to be added here beside its
-		 * `{... && (` block; `scripts/chat-pane-floors.test.mjs` pins the canvas half,
-		 * which is the one that was missing.
-		 */
+			column.inert =
+				(isRightCanvasOpen && !canvasDocked) ||
+				(sessionAsksOpen && askPresentation.mode === "overlay");
+		}, [
+			isRightCanvasOpen,
+			canvasDocked,
+			sessionAsksOpen,
+			askPresentation.mode,
+		]);
 		const rightPaneDocked =
-			(isCanvasOpen && canvasDocked) ||
-			(sessionAsksOpen && canvasDocked) ||
-			isRunPanelOpen ||
-			isBrowserPaneOpen ||
-			isConsolePaneOpen ||
-			isCodeReviewPaneOpen;
-		const canvasWidth = useUiPreferencesStore((state) =>
-			resolveRightSlotWidth(paneRowWidth, state),
-		);
-		/*
-		 * THE DIVIDER'S CONTRACT, the shared one now (`rightSlotDividerContract`,
-		 * `chat-sidebar-layout.ts`): what the separator announces and accepts is what
-		 * the pane renders. The browser and console read the same function - they
-		 * derive their capacity from the measured row where this pane measures it from
-		 * its own elements - and their call sites record the defect it fixes there.
-		 *
-		 * `runDivider.resizable` is false when the row cannot host even the pane's own
-		 * 320px contract floor — at 1024x673 with the rail expanded the row is 524px
-		 * and the column's 480px floor leaves the pane 44px, so no width in the
-		 * control's range (320..1200) could render as itself. Resizing is
-		 * then not a no-op that lies, it is not offered: the value is the drawn
-		 * width, the range collapses onto it, and a write is refused so the user's
-		 * stored preference survives intact for a window that can honour it.
-		 * Otherwise the range ends at the capacity, which is what makes the stored
-		 * preference and the drawn width the same number after any drag.
-		 */
-		const runDivider = rightSlotDividerContract({
-			capacity: runPanelCapacity,
-			min: RUN_PANEL_MIN_PX,
+			(isRightCanvasOpen && canvasDocked) || (sessionAsksOpen && canvasDocked);
+		const canvasSlotCapacity =
+			paneRowWidth > 0 ? canvasDockWidth(paneRowWidth) : canvasWidth;
+		const canvasDivider = rightSlotDividerContract({
+			capacity: canvasSlotCapacity,
+			min: activeTabFloor,
 			max: RIGHT_SLOT_MAX_PX,
-			drawn: renderedRunPanelWidth,
+			drawn: Math.min(canvasWidth, canvasSlotCapacity),
 		});
-		const handleRunPanelWidthChange = useCallback(
+		const handleCanvasWidthChange = useCallback(
 			(width: number) => {
-				if (!runDivider.resizable) return;
+				if (!canvasDivider.resizable) return;
 				setRightSlotWidth(width);
 			},
-			[runDivider.resizable, setRightSlotWidth],
+			[canvasDivider.resizable, setRightSlotWidth],
 		);
-		/*
-		 * A RESET IS A DRAG, to the shared width's UNSET state — the separator's
-		 * double-click, and its Enter, both land here — so it goes through the SAME
-		 * clamped write a drag does. Since #677 the reset means "forget the shared
-		 * width": every pane goes back to opening at the slot's one default, which is the
-		 * only reading of "this pane back to how it opens" that does not hand this
-		 * pane's default to its three siblings. The store's own reset writes the
-		 * preference directly and knows nothing about the row, which is round 2's
-		 * U6 on a different gesture: at 1024x673 with the rail expanded a direct
-		 * write would unset the width while the pane went on rendering 304 and the
-		 * number the control hands back would be one the pane does not use. Routing
-		 * UNSET through the clamp leaves the stored preference alone in that state —
-		 * the same refusal a drag gets — and forgets it wherever the row can host
-		 * the pane's default.
-		 */
-		const handleRunPanelWidthReset = useCallback(() => {
-			handleRunPanelWidthChange(0);
-		}, [handleRunPanelWidthChange]);
-
-		/*
-		 * THE BROWSER'S AND CONSOLE'S SEPARATORS (D4), on the same contract as the
-		 * block above. THE DEFECT THIS REPLACES: both separators were handed the
-		 * PREFERENCE (`effectiveBrowserPanelWidth`) with `minWidth={480}
-		 * maxWidth={1200}`, so at rows that cannot host the pane's floor - windows
-		 * ~800-1024 once the panel rail takes its 44px - the separator announced
-		 * aria-valuenow=640 / min 480 / max 1200 while the pane was drawn at 220.
-		 * That is the round-2 U6 class the run panel fixed for itself; the contract
-		 * hands over the DRAWN width and a range the row can honour, and the write
-		 * (a drag or the reset) is refused where it cannot.
-		 *
-		 * The capacity is derived from the already-measured `paneRowWidth` - the same
-		 * subtraction the run panel measures from its elements (row minus the
-		 * conversation's floor) - and before the row's first measurement the pane's
-		 * preference stands, the run panel's own convention (its capacity state
-		 * starts there and the first measurement corrects it).
-		 */
-		const browserSlotCapacity =
-			paneRowWidth > 0
-				? Math.max(0, paneRowWidth - CHAT_PANE_MIN_PX)
-				: effectiveBrowserPanelWidth;
-		const browserDivider = rightSlotDividerContract({
-			capacity: browserSlotCapacity,
-			min: BROWSER_PANEL_MIN_PX,
-			max: RIGHT_SLOT_MAX_PX,
-			drawn: Math.min(effectiveBrowserPanelWidth, browserSlotCapacity),
-		});
-		const handleBrowserPanelWidthChange = useCallback(
-			(width: number) => {
-				if (!browserDivider.resizable) return;
-				setRightSlotWidth(width);
-			},
-			[browserDivider.resizable, setRightSlotWidth],
-		);
-		const handleBrowserPanelWidthReset = useCallback(() => {
-			handleBrowserPanelWidthChange(0);
-		}, [handleBrowserPanelWidthChange]);
-
-		const consoleSlotCapacity =
-			paneRowWidth > 0
-				? Math.max(0, paneRowWidth - CHAT_PANE_MIN_PX)
-				: effectiveConsolePanelWidth;
-		const consoleDivider = rightSlotDividerContract({
-			capacity: consoleSlotCapacity,
-			min: CONSOLE_PANEL_MIN_PX,
-			max: RIGHT_SLOT_MAX_PX,
-			drawn: Math.min(effectiveConsolePanelWidth, consoleSlotCapacity),
-		});
-		const handleConsolePanelWidthChange = useCallback(
-			(width: number) => {
-				if (!consoleDivider.resizable) return;
-				setRightSlotWidth(width);
-			},
-			[consoleDivider.resizable, setRightSlotWidth],
-		);
-		const handleConsolePanelWidthReset = useCallback(() => {
-			handleConsolePanelWidthChange(0);
-		}, [handleConsolePanelWidthChange]);
-
-		const codeSlotCapacity =
-			paneRowWidth > 0
-				? Math.max(0, paneRowWidth - CHAT_PANE_MIN_PX)
-				: effectiveCodePanelWidth;
-		const codeDivider = rightSlotDividerContract({
-			capacity: codeSlotCapacity,
-			min: RUN_PANEL_MIN_PX,
-			max: RIGHT_SLOT_MAX_PX,
-			drawn: Math.min(effectiveCodePanelWidth, codeSlotCapacity),
-		});
-		const handleCodePanelWidthChange = useCallback(
-			(width: number) => {
-				if (!codeDivider.resizable) return;
-				setRightSlotWidth(width);
-			},
-			[codeDivider.resizable, setRightSlotWidth],
-		);
-		const handleCodePanelWidthReset = useCallback(() => {
-			handleCodePanelWidthChange(0);
-		}, [handleCodePanelWidthChange]);
-
-		const handleChangeActiveDocument = useCallback(
-			(documentId: string) => setSelectedTab(conversationId, documentId),
-			[conversationId, setSelectedTab],
-		);
+		const handleCanvasWidthReset = useCallback(() => {
+			if (!canvasDivider.resizable) return;
+			restoreDefaultRightSlotWidth();
+		}, [canvasDivider.resizable, restoreDefaultRightSlotWidth]);
 
 		const handleCloseCanvas = useCallback(() => {
-			useUiPreferencesStore.getState().setCanvasOpen(false);
+			useUiPreferencesStore.getState().setRightCanvasOpen(false);
 		}, []);
 
 		/*
@@ -2899,26 +2492,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 
 		const handleCloseDocument = useCallback(
 			(docId: string) => {
-				// Remove from openTabs and files, update selectedTabId if needed
 				const newTabs = openTabs.filter((tab) => tab.id !== docId);
 				const newFiles = files.filter((file) => file.id !== docId);
 				setOpenTabs(conversationId, newTabs);
 				setFiles(conversationId, newFiles);
+				closeCanvasTab(conversationId, `doc:${docId}`);
 				if (selectedTabId === docId) {
-					/*
-					 * THE NEIGHBOUR, NOT THE OLDEST TAB (design review round 1, D1). This
-					 * used to select `newTabs[0]`, so every close of a selected tab dropped
-					 * the reader on the first document they ever opened - which breaks the
-					 * repeated gesture the close is, and, because the strip scrolls the
-					 * selection into view, slides the whole row back to the left under the
-					 * pointer. The rule - following tab, or the preceding one when it was last
-					 * - is `tabFollowingClose`, shared with the pane's own handler and with the
-					 * strip's focus move so the three cannot disagree.
-					 *
-					 * Read off `files` rather than `openTabs` on purpose: `files` is the list
-					 * the strip and the pane are drawn from, so its order - not `openTabs`' -
-					 * is the one the reader sees and the one "neighbour" means.
-					 */
 					setSelectedTab(
 						conversationId,
 						tabFollowingClose(files, docId)?.id ?? null,
@@ -2933,6 +2512,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				setFiles,
 				setOpenTabs,
 				setSelectedTab,
+				closeCanvasTab,
 			],
 		);
 
@@ -2965,8 +2545,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const handleToggleBrowser = useCallback(
 			() =>
-				setBrowserPaneOpen(!useUiPreferencesStore.getState().isBrowserPaneOpen),
-			[setBrowserPaneOpen],
+				runWorkspacePanelAction("browser", {
+					canvasConversationId: conversationId,
+					sessionId,
+				}),
+			[conversationId, sessionId],
 		);
 		const handleToggleAsks = useCallback(() => {
 			/*
@@ -3016,28 +2599,30 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			if (sessionId) requestSessionDelete(sessionId);
 		}, [sessionId, requestSessionDelete]);
 		const handleOpenConsole = useCallback(() => {
-			if (!sessionId && useUiPreferencesStore.getState().isConsolePaneOpen) {
-				setConsolePaneOpen(false);
-				return;
-			}
-			setConsolePaneOpen(true);
-			requestConsoleOpen(consoleOwner);
-		}, [sessionId, setConsolePaneOpen, requestConsoleOpen, consoleOwner]);
+			runWorkspacePanelAction("console", {
+				canvasConversationId: conversationId,
+				sessionId,
+				consoleOwner,
+			});
+		}, [conversationId, sessionId, consoleOwner]);
 		const handleOpenCodeReview = useCallback(
 			() =>
-				setCodeReviewPaneOpen(
-					!useUiPreferencesStore.getState().isCodeReviewPaneOpen,
-				),
-			[setCodeReviewPaneOpen],
+				runWorkspacePanelAction("code", {
+					canvasConversationId: conversationId,
+					sessionId,
+				}),
+			[conversationId, sessionId],
 		);
 		const handleOverviewOpenBrowser = useCallback(
-			() => setBrowserPaneOpen(true),
-			[setBrowserPaneOpen],
+			() => openConversationBrowserTab(conversationId),
+			[conversationId],
 		);
 		const handleOverviewOpenConsole = useCallback(() => {
-			setConsolePaneOpen(true);
+			useCanvasStore
+				.getState()
+				.openCanvasTab(conversationId, CONSOLE_CANVAS_TAB);
 			requestConsoleOpen(consoleOwner);
-		}, [setConsolePaneOpen, requestConsoleOpen, consoleOwner]);
+		}, [conversationId, requestConsoleOpen, consoleOwner]);
 		const handleOverviewOpenFiles = useCallback(
 			() => openWorkspaceCanvasView("files", conversationId),
 			[conversationId],
@@ -3051,14 +2636,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					return;
 				}
 				const doc = indexedDocument(row, sessionId ?? "");
-				useUiPreferencesStore.getState().setCanvasOpen(true);
+				useUiPreferencesStore.getState().setRightCanvasOpen(true);
 				useCanvasStore.getState().addFileAndSelect(conversationId, doc);
 			},
 			[conversationId, sessionId],
 		);
 		const handleOverviewOpenCodeReview = useCallback(
-			() => setCodeReviewPaneOpen(true),
-			[setCodeReviewPaneOpen],
+			() =>
+				useCanvasStore
+					.getState()
+					.openCanvasTab(conversationId, CODE_REVIEW_CANVAS_TAB),
+			[conversationId],
 		);
 		const handleOverviewOpenProjects = useCallback(
 			() => openWorkspaceCanvasView("projects", conversationId),
@@ -3066,12 +2654,18 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const handleOverviewOpenProject = useCallback(
 			(projectId: string) => {
+				const project = linkedProjectsQuery.data?.find(
+					(candidate) => candidate.id === projectId,
+				);
+				const title = project ? projectDisplayName(project) : undefined;
 				useCanvasStore
 					.getState()
-					.setSelectedProject(conversationId, projectId, sessionId);
-				openWorkspaceCanvasView("projects", conversationId);
+					.openCanvasTab(
+						conversationId,
+						createProjectCanvasTab(projectId, title),
+					);
 			},
-			[conversationId, sessionId],
+			[conversationId, linkedProjectsQuery.data],
 		);
 		const handleOverviewOpenGoalsHistory = useCallback(
 			() => openWorkspaceCanvasView("goals", conversationId),
@@ -3079,10 +2673,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const handleOverviewOpenSubagent = useCallback(
 			(childId: string) => {
-				setReaderChildId(childId);
-				setRunPanelOpen(true);
+				const target =
+					runDetails?.lineage.find((candidate) => candidate.id === childId) ??
+					runDetails?.subagents.find((candidate) => candidate.id === childId);
+				useCanvasStore
+					.getState()
+					.openCanvasTab(
+						conversationId,
+						createSubagentCanvasTab(childId, target?.label),
+					);
 			},
-			[setRunPanelOpen],
+			[conversationId, runDetails],
 		);
 		const handleOverviewToggleAsks = useCallback(() => {
 			if (canonical?.onAskToggle) {
@@ -3097,22 +2698,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			setAskDrawerOpen(true, "session");
 			requestAskOpen("session");
 		}, [setDrawerTab, setAskDrawerOpen, requestAskOpen]);
-		const handleCloseRunPanel = useCallback(
-			() => setRunPanelOpen(false),
-			[setRunPanelOpen],
-		);
-		const handleCloseBrowserPane = useCallback(
-			() => setBrowserPaneOpen(false),
-			[setBrowserPaneOpen],
-		);
-		const handleCloseConsolePane = useCallback(
-			() => setConsolePaneOpen(false),
-			[setConsolePaneOpen],
-		);
-		const handleCloseCodeReviewPane = useCallback(
-			() => setCodeReviewPaneOpen(false),
-			[setCodeReviewPaneOpen],
-		);
 		const consoleDraftProp = useMemo(
 			() => (isDraftConsoleOwner(consoleOwner) ? { cwd } : null),
 			[consoleOwner, cwd],
@@ -3167,7 +2752,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				openAsksCount={headerAsksSession ? headerAsksCount : 0}
 				runDetails={runDetails ?? null}
 				mcpServers={mcpServers}
-				readerChildId={readerOpen ? readerChildId : null}
+				readerChildId={
+					isRightCanvasOpen && activeCanvasTab?.kind === "subagent"
+						? activeCanvasTab.childId
+						: null
+				}
 				archiveEnabled={archiveEnabled}
 				archived={archived}
 				onSetArchived={sessionId ? archiveFromHeader : undefined}
@@ -4118,39 +3707,28 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					</div>
 				</div>
 
-				{isCanvasOpen && (
+				<BrowserConversationTabSync
+					conversationId={conversationId}
+					sessionId={sessionId ?? null}
+				/>
+				{isRightCanvasOpen && (
 					<>
-						{/*
-						 * THE DIVIDER EXISTS ONLY WHILE THE CANVAS DOCKS (§I). In the overlay mode
-						 * there is nothing drawing a flow boundary to drag: the pane has stopped
-						 * docking and draws at the slot's leftover (`canvasPaneMode` carries the
-						 * mode's note), so a separator here would be a control for a layout that is
-						 * not on screen.
-						 */}
+						{!canvasDocked && rightCanvasOverlay.scrimmed && (
+							<div
+								aria-hidden="true"
+								data-right-canvas-scrim=""
+								className="absolute inset-0 z-30 bg-scrim"
+								onPointerDown={handleCloseCanvas}
+							/>
+						)}
 						{canvasDocked && (
 							<ResizableDivider
-								sidebarWidth={canvasWidth}
-								onSidebarWidthChange={setRightSlotWidth}
-								minWidth={CANVAS_PANE_MIN_PX}
-								/*
-								 * THE RANGE IS WHAT THE PANE RENDERS (review round 1, U2): the
-								 * canvas draws `min(preference, the row's leftover)`, so a divider
-								 * accepting up to 1200 used to let one drag store 660/760/960/1200
-								 * while the canvas stayed at its old 560 dock cap — numbers the
-								 * BROWSER pane then rendered, i.e. a drag that moved a pane that
-								 * was not on screen. The range is now the same function the pane's
-								 * own width is resolved by (`canvasDockWidth`, whose ceiling is the
-								 * slot's one `RIGHT_SLOT_MAX_PX`), so what the drag accepts and
-								 * what the pane draws are one number's two ends. Before the row is
-								 * measured the range collapses onto the floor until a row exists,
-								 * the run divider's own shape.
-								 */
-								maxWidth={Math.max(
-									CANVAS_PANE_MIN_PX,
-									canvasDockWidth(paneRowWidth),
-								)}
+								sidebarWidth={canvasDivider.value}
+								onSidebarWidthChange={handleCanvasWidthChange}
+								minWidth={canvasDivider.minWidth}
+								maxWidth={canvasDivider.maxWidth}
 								side="left"
-								onDoubleClick={restoreDefaultRightSlotWidth}
+								onDoubleClick={handleCanvasWidthReset}
 								label={t(
 									"ui.common.layout.chat_layout.resize_canvas_double_click_resets_the_shared_pane_width",
 								)}
@@ -4158,73 +3736,63 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						)}
 						<PaneSlot
 							ref={canvasContainerRef}
-							width={canvasWidth}
+							width={canvasDocked ? canvasWidth : rightCanvasOverlay.width}
+							data-lo-floating={canvasDocked ? undefined : ""}
+							className={
+								canvasDocked
+									? undefined
+									: "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
+							}
 							tourTag="canvas-dock"
-							/*
-							 * THE MODE AS A FACT ON THE ELEMENT, rather than something a reader has to
-							 * infer from a width. §I's two shapes - docked beside the chat, or stopped
-							 * docking once the row cannot give it 400 - are what the driver scene and
-							 * the capture meter assert against, and a mode reverse-engineered from a
-							 * number is a mode a test gets subtly wrong.
-							 */
 							data-canvas-mode={canvasDocked ? "docked" : "overlay"}
 						>
-							<Canvas
-								activeDocumentId={selectedTabId}
-								/*
-								 * THE BUFFER OWNER'S WORDS, WHERE IT STILL HAS SOME (this change's fix for
-								 * the close). `files` is the list of OPEN documents and stays that list -
-								 * this is a projection over it, not a second one: a document whose buffer
-								 * holds words the write gate refused (the file moved on disk under the
-								 * reader) is handed to the canvas as those words, at the mtime they were
-								 * read, instead of as the file's bytes. Without it a close would drop them:
-								 * closing a tab takes the document out of `files`, opening it again goes
-								 * through the files grid and re-reads the FILE, and the editor mounts from
-								 * whatever document it is handed. See `documentsForCanvas` for the promise
-								 * (in-session, and why).
-								 */
-								initialDocuments={documentsForCanvas(files)}
+							<RightCanvas
 								conversationId={conversationId}
-								agentId={agentId}
 								sessionId={sessionId}
+								consoleSessionId={
+									isDraftConsoleOwner(consoleOwner) ? null : consoleOwner
+								}
+								agentId={agentId}
+								currentWorkingDirectory={cwd}
+								draft={consoleDraftProp}
+								consoleOwner={consoleOwner}
+								ground={canvasDocked ? "glass" : "solid"}
+								paneWidth={
+									canvasDocked ? canvasWidth : rightCanvasOverlay.width
+								}
+								documents={documentsForCanvas(files)}
+								fileCount={canvasFileCount}
 								filesSourceReady={
 									Boolean(!sessionId || canonical?.view.frontend) &&
 									!canonical?.view.awaitingHydration
 								}
-								turnTerminal={turnTerminal}
-								currentWorkingDirectory={cwd}
-								fileCount={canvasFileCount}
 								fileIndex={indexedFiles}
 								attachments={userAttachments}
 								scan={filesScan}
-								/*
-								 * The pane's goals come off the SAME canonical frontend the composer
-								 * row reads, so the chip and the pane cannot describe one session's
-								 * history differently.
-								 *
-								 * AND THE SAME PRESENCE CHECK, READ ONCE, HERE (UX round 1, U4):
-								 * `goalCapability` is the chip's own gate — `typeof goal_status ===
-								 * "string"` — called on the same snapshot and handed down as one
-								 * boolean, so the pane's fourth segment cannot exist on a backend whose
-								 * goal controls the chip refuses to render. An older backend publishes
-								 * neither field, and the defaults below are then what a view this build
-								 * does not offer would have read.
-								 */
-								goalCapable={goalCapability(canonical?.view.frontend)}
-								/*
-								 * The empty state's description is gated on whether a goal EXISTS at all,
-								 * not on whether one has settled (design review round 2, D2): read off the
-								 * same snapshot as the capability above, so the pane cannot tell a user to
-								 * set a goal the chip two panes over is already showing.
-								 */
-								goalPresent={goalPresent(canonical?.view.frontend)}
-								goalHistory={canonical?.view.frontend?.goal_history}
+								turnTerminal={turnTerminal}
+								goalHistory={
+									canonical?.view.frontend?.goal_history ?? EMPTY_GOAL_HISTORY
+								}
 								goalHistoryTruncated={
 									canonical?.view.frontend?.goal_history_truncated === true
 								}
-								onChangeActiveDocument={handleChangeActiveDocument}
-								onClose={handleCloseCanvas}
+								goalCapable={goalCapability(canonical?.view.frontend)}
+								goalPresent={goalPresent(canonical?.view.frontend)}
 								onCloseDocument={handleCloseDocument}
+								allowCommandSubmit={allowCommandSubmit}
+								sessionLive={canonical?.turnAlive === true}
+								codeNeedsAttention={codeSummary.cause !== null}
+								codeReviewNotice={codeSlot.notice}
+								projectsCapable={projectsBySession}
+								runDetails={runDetails ?? null}
+								pulses={pulses ?? EMPTY_PULSES}
+								childrenOpenable={childrenOpenable}
+								messagingEnabled={childrenMessageable}
+								busyDefault={canonical?.busyDefaultMode ?? "steer"}
+								olderTransportDown={
+									(canonical?.view.status ?? "live") !== "live"
+								}
+								onCloseCanvas={handleCloseCanvas}
 							/>
 						</PaneSlot>
 					</>
@@ -4443,282 +4011,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					</>
 				)}
 
-				{/*
-				 * The run panel: the SAME slot, mutually exclusive with the canvas by
-				 * construction (`setRunPanelOpen`/`setCanvasOpen` each clear the other), so
-				 * only one of these two blocks can ever be mounted and neither needs a
-				 * guard against the other. It reuses the canvas's own three pieces — the
-				 * divider, the shrinkable wrapper with the `border-l` seam, and a root
-				 * element — because the pane mechanics are the slot's rather than either
-				 * occupant's. The divider takes its own label: two separators named
-				 * "Resize canvas" 8px apart are indistinguishable to a screen reader.
-				 *
-				 * The width range is the slot's (320..1200, opening at the slot's one
-				 * default, `RIGHT_SLOT_MAX_PX` over `RUN_PANEL_MIN_PX`), the same range
-				 * every pane offers — one column, so one band, and the pane does NOT
-				 * auto-hide at narrow widths: the operator asked for persistence, and a
-				 * pane that disappears below a breakpoint is the defect this replaces in a
-				 * new costume.
-				 */}
-				{/*
-				 * THE PANE OPENS WITH OR WITHOUT A MODEL (the always-visible rail, D1):
-				 * the rail's Run details door is present on every chat route, so the slot
-				 * answers its press with the real panel when there is a model and with a
-				 * notice saying why there is none otherwise (`runPaneNotice`). The ref
-				 * stays on the slot, so the width measurement reads the same box either
-				 * way. The trigger's focus-return guard needs no marker on the notice: its
-				 * close control unmounts with it, and focus on `<body>` is the signature
-				 * the guard already answers.
-				 */}
-				{isRunPanelOpen && (
-					<>
-						<ResizableDivider
-							sidebarWidth={runDivider.value}
-							onSidebarWidthChange={handleRunPanelWidthChange}
-							minWidth={runDivider.minWidth}
-							maxWidth={runDivider.maxWidth}
-							side="left"
-							onDoubleClick={handleRunPanelWidthReset}
-							label={t(
-								"ui.common.layout.chat_layout.resize_run_details_double_click_resets_the_shared_pane_width",
-							)}
-						/>
-						<PaneSlot
-							ref={runPanelRef}
-							width={effectiveRunPanelWidth}
-							tourTag="run-panel-dock"
-						>
-							{runDetails ? (
-								<RunPanel
-									details={runDetails}
-									mcpServers={mcpServers}
-									mcpGrantRunning={mcpGrantRunning}
-									mcpRemedy={mcpRemedy}
-									monitorControls={monitorControls}
-									wakeControls={wakeControls}
-									jobControls={jobControls}
-									wakeAida={wakeAida}
-									/*
-									 * THE COMPONENT'S OWN `sessionId`, not the frame's (agent review m2):
-									 * the pane is held through a reconnect gap (`runDetails` reads the
-									 * hold), but `view.frontend` is null for the gap, and `RunPanel`
-									 * resets its open child reader whenever this prop changes - so the
-									 * frame's id sent the reader back to the roster on every gap while
-									 * the pane around it looked stable.
-									 */
-									sessionId={sessionId ?? null}
-									pulses={pulses ?? EMPTY_PULSES}
-									childrenOpenable={childrenOpenable}
-									/*
-									 * The reader's composer (§ 5): the page's capability answer, the
-									 * SAME busy default the parent composer resolves its chords by, and
-									 * the split preset the header toggles.
-									 */
-									messagingEnabled={childrenMessageable}
-									busyDefault={canonical?.busyDefaultMode ?? "steer"}
-									split={readerSplit}
-									/*
-									 * The session's own transport truth, and the SAME predicate the
-									 * transcript above hands its own slot (`status !== "live"`). The
-									 * child reader's page is a read-only GET with no stream of its
-									 * own, so its older-history row can only know this by being told,
-									 * and one transport must not be read two ways in one window
-									 * (design round 1, D2). A window with no canonical session has
-									 * no stream to be down — no child reader can be open in it —
-									 * and reads as live.
-									 */
-									olderTransportDown={
-										(canonical?.view.status ?? "live") !== "live"
-									}
-									/*
-									 * The pane's own width, in pixels: the box it is actually drawn in
-									 * (`renderedRunPanelWidth`, measured on the wrapper above), not the
-									 * preference the wrapper asks for. The two differ whenever the row
-									 * cannot host the preference — a narrow window, or a wide rail — and
-									 * only the measured one is a width this pane has. The pane owns its
-									 * width; the sections whose tallies are budgeted against it (`§ 8`)
-									 * receive it rather than measuring themselves, so a section can
-									 * never disagree with the pane it is drawn in at the window floor.
-									 */
-									paneWidth={renderedRunPanelWidth}
-									readerChildId={readerChildId}
-									onReaderChildChange={setReaderChildId}
-									onClose={handleCloseRunPanel}
-								/>
-							) : (
-								<SlotPaneNotice
-									label={t("ui.chat.run_details.pane_label")}
-									closeLabel={t("ui.chat.run_details.close_label")}
-									onClose={handleCloseRunPanel}
-									labelInk="dim"
-									labelInset
-									{...runPaneNotice({
-										sessionId,
-										status: canonical.view.status,
-										missing: canonical.view.missing,
-										failure: canonical.view.failure,
-									})}
-								/>
-							)}
-						</PaneSlot>
-					</>
-				)}
-
-				{/*
-				 * The conversation's browser: the THIRD occupant of this slot, mutually
-				 * exclusive with the other two by construction (`claimRightSlot` clears the
-				 * losing sides), so only one of the three blocks can ever be mounted and
-				 * none needs a guard against another. It reuses the canvas's three pieces —
-				 * the divider, the pinned-width wrapper with the `border-l` seam, and a root
-				 * element — because the pane mechanics are the slot's rather than either
-				 * occupant's.
-				 *
-				 * THE DIVIDER'S FLOOR IS 480 AND NOTHING ELSE ENFORCES IT: `maxWidth` is the
-				 * slot's one ceiling (`RIGHT_SLOT_MAX_PX`), so the browser offers the same
-				 * range as every sibling, and the floor is the DRAG limit rather than a `minWidth` on this wrapper —
-				 * the canvas's own note records what a pinned floor costs (it made a column
-				 * unreachable at the app's default window, because a floor larger than the
-				 * space available is clipped by the row and no scroll container in between can
-				 * reach it). A page narrower than 480px is a mobile column with its layout
-				 * broken, which is why the drag stops there rather than why the flex row must.
-				 *
-				 * NO AUTO-HIDE AT NARROW WIDTHS, for the reason the run panel states: the
-				 * operator asked for persistence, and a pane that disappears below a
-				 * breakpoint is the defect this replaces in a new costume.
-				 */}
-				{isBrowserPaneOpen && (
-					<>
-						<ResizableDivider
-							sidebarWidth={browserDivider.value}
-							onSidebarWidthChange={handleBrowserPanelWidthChange}
-							minWidth={browserDivider.minWidth}
-							maxWidth={browserDivider.maxWidth}
-							side="left"
-							onDoubleClick={handleBrowserPanelWidthReset}
-							label={t(
-								"ui.common.layout.chat_layout.resize_browser_double_click_resets_the_shared_pane_width",
-							)}
-						/>
-						<PaneSlot
-							width={effectiveBrowserPanelWidth}
-							tourTag="browser-pane-slot"
-						>
-							{/*
-							 * The session id as a SCOPE rather than as a page: the pane renders the
-							 * same surface the route does, scoped to this conversation (spec 7.1).
-							 * `null` on a draft, where there is no set to scope to — the pane then
-							 * shows All tabs with the conversation side disabled
-							 * (`browser-pane.tsx` states why that is the honest reading).
-							 */}
-							<BrowserPane
-								sessionId={sessionId ?? null}
-								onClose={handleCloseBrowserPane}
-							/>
-						</PaneSlot>
-					</>
-				)}
-				{/*
-				 * The console: the FOURTH occupant of this slot (§6.1), mutually exclusive
-				 * with the other three by construction (`claimRightSlot`), and built from
-				 * the same three pieces the browser pane reuses — the divider, the wrapper
-				 * with the `border-l` seam, and a root element — because those mechanics
-				 * belong to the slot rather than to any occupant.
-				 *
-				 * THE DIVIDER'S FLOOR IS 480, the browser pane's own (§6.1 asks for it by
-				 * that number): a terminal pane narrower than its grid rows start wrapping
-				 * into a soup, and the surface's 40-column floor is MAIN's, not this drag's
-				 * (§8.5) — the pane crops horizontally rather than shrinking the grid below
-				 * what a program can use.
-				 */}
-				{isConsolePaneOpen && (
-					<>
-						<ResizableDivider
-							sidebarWidth={consoleDivider.value}
-							onSidebarWidthChange={handleConsolePanelWidthChange}
-							minWidth={consoleDivider.minWidth}
-							maxWidth={consoleDivider.maxWidth}
-							side="left"
-							onDoubleClick={handleConsolePanelWidthReset}
-							label={t(
-								"ui.common.layout.chat_layout.resize_console_double_click_resets_the_shared_pane_width",
-							)}
-						/>
-						<PaneSlot
-							width={effectiveConsolePanelWidth}
-							tourTag="console-pane-slot"
-						>
-							<ConsolePane
-								/*
-								 * THE PANE'S API IS `null` FOR A DRAFT, which is what arms its
-								 * Escape rule and its draft copy; the owner itself is the pending
-								 * constant, so a draft view is passed as “no session”. See
-								 * `consoleOwner`: it is the pending owner even after the draft's
-								 * create answered, which is the state this split exists for.
-								 */
-								sessionId={
-									isDraftConsoleOwner(consoleOwner) ? null : consoleOwner
-								}
-								draft={consoleDraftProp}
-								onClose={handleCloseConsolePane}
-								allowCommandSubmit={allowCommandSubmit}
-							/>
-						</PaneSlot>
-					</>
-				)}
-				{/*
-				 * THE CODE REVIEW PANE. `CodeReviewPane` - and the ledger's query with it -
-				 * mounts only where it has a SUBJECT (a conversation) and the backend
-				 * serves its feature (`codeSlot.notice` is null): on a draft there is no ledger,
-				 * and against an older backend the routes it reads do not exist. Anywhere
-				 * else the slot still opens, because the rail's door is always present
-				 * (D3), and it shows a notice naming which of those is missing
-				 * (`codeReviewPaneNotice`).
-				 */}
-				{isCodeReviewPaneOpen && (
-					<>
-						<ResizableDivider
-							sidebarWidth={codeDivider.value}
-							onSidebarWidthChange={handleCodePanelWidthChange}
-							minWidth={codeDivider.minWidth}
-							maxWidth={codeDivider.maxWidth}
-							side="left"
-							onDoubleClick={handleCodePanelWidthReset}
-							label={t(
-								"ui.common.layout.chat_layout.resize_code_review_double_click_resets_the_shared_pane_width",
-							)}
-						/>
-						<PaneSlot
-							width={effectiveCodePanelWidth}
-							tourTag="code-review-pane-slot"
-						>
-							{codeSlot.notice !== null ? (
-								<SlotPaneNotice
-									label={t("ui.code_review.code_review_pane.code_review")}
-									closeLabel={t(
-										"ui.code_review.code_review_pane.close_code_review",
-									)}
-									onClose={handleCloseCodeReviewPane}
-									labelInk="muted"
-									{...codeSlot.notice}
-								/>
-							) : (
-								<CodeReviewPane
-									sessionId={codeSlot.sessionId}
-									/*
-									 * THE POLL GATE'S "live", the Stop control's own reading (`turnAlive`, the
-									 * frontend's `streaming` flag through the held frame): a turn is RUNNING.
-									 * The transport-attached reading this replaced was true for every open
-									 * window, so an idle conversation with the pane open polled forever (QA
-									 * round 1, Q-2 / review F5).
-									 */
-									sessionLive={canonical?.turnAlive === true}
-									onClose={handleCloseCodeReviewPane}
-								/>
-							)}
-						</PaneSlot>
-					</>
-				)}
-				{/* Keep the live session's device picker & move dialog mounted for the `...` menu until Slice 3 moves it into OverviewCard. */}
+				{/* Keep the live session's device picker & move dialog mounted for the `...` menu. */}
 				{deviceSlot}
 			</div>
 		);

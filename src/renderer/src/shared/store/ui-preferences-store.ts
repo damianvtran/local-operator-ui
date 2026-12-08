@@ -12,7 +12,6 @@ import {
 import type { AskScope } from "@features/chat/ask-queue";
 import {
 	CANVAS_PANE_MIN_PX,
-	CHAT_PANE_MIN_PX,
 	RIGHT_SLOT_MAX_PX,
 	SIDEBAR_DEFAULT_WIDTH,
 	SIDEBAR_MAX_WIDTH,
@@ -76,19 +75,18 @@ import { sanitizeCustomAccentNames } from "../../../../shared/theme-engine/picke
 import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
-	MEMORY_PANES,
+	LEGACY_MEMORY_FLAGS,
 	type MemoryPane,
 	type RightSlotMemory,
 	isDraftMemoryKey,
-	isMemoryPane,
 	memoryCarry,
 	memoryDismiss,
-	memoryPaneFlag,
 	memoryProject,
 	memoryPut,
 	memoryRead,
 	memoryRemove,
 	memorySanitize,
+	normalizeMemoryPane,
 } from "./right-slot-memory";
 
 /**
@@ -243,8 +241,11 @@ type UiPreferencesState = {
 	setOverviewCardSection: (id: OverviewSectionId, enabled: boolean) => void;
 	resetOverviewCardSections: () => void;
 	/**
-	 * Unified Right Canvas open state introduced in v8. Kept synchronized with
-	 * the legacy right-slot pane booleans until Slice 4 retires them.
+	 * Unified Right Canvas open state FOR THE ACTIVE CONVERSATION (`redesign-spec.md` §4.1).
+	 *
+	 * The single durable right-slot flag, projected from per-conversation
+	 * `rightSlotMemory` when bound (`rightSlotKey` is a string) and acting as a
+	 * direct boolean when unbound (`rightSlotKey === undefined`).
 	 */
 	isRightCanvasOpen: boolean;
 	setRightCanvasOpen: (open: boolean) => void;
@@ -309,80 +310,6 @@ type UiPreferencesState = {
 	 * @param query - The query string
 	 */
 	setCommandPaletteQuery: (query: string) => void;
-
-	/**
-	 * Whether the canvas is open FOR THE ACTIVE CONVERSATION (issue #894).
-	 *
-	 * The flag is the live PROJECTION of one conversation's memory
-	 * (`rightSlotMemory`, read through `memoryProject`), not a global preference:
-	 * each conversation remembers its own occupant, `bindRightSlotKey` writes these
-	 * flags from the memory when the active conversation moves, and a read here
-	 * is therefore "what this conversation had open" — which is what arrives on the
-	 * same frame as the transcript it belongs to. A conversation with no memory
-	 * projects to every flag false, so a switch shows no panel rather than the
-	 * previous conversation's. UNBOUND (`rightSlotKey === undefined`) the flag
-	 * behaves exactly as the global boolean it always was — see `rightSlotKey`.
-	 */
-	isCanvasOpen: boolean;
-
-	/**
-	 * Set the canvas open state
-	 *
-	 * Opening the canvas CLOSES the run panel. See `setRunPanelOpen` for why the
-	 * pair is excluded by construction rather than by one union field.
-	 *
-	 * @param open - Whether the canvas should be open
-	 */
-	setCanvasOpen: (open: boolean) => void;
-
-	/**
-	 * Whether the run panel is open FOR THE ACTIVE CONVERSATION.
-	 *
-	 * Per conversation for the same reason `isCanvasOpen` is (issue #894): the pane
-	 * holds one conversation's roster, prose and jobs, so returning to a
-	 * conversation restores it and a conversation that never opened it shows none.
-	 * What was ALREADY per conversation is the reader's open child, which belongs to
-	 * one session's lineage and is therefore the panel component's own state.
-	 */
-	isRunPanelOpen: boolean;
-
-	/**
-	 * Set the run panel open state
-	 *
-	 * One right pane at a time: opening the run panel closes the canvas. The two
-	 * states are separate booleans whose SETTERS own the exclusion, rather than
-	 * one `rightPane: "canvas" | "run" | null` field, because `setCanvasOpen(true)`
-	 * is called from eleven sites that mean "show me this file" and a union field
-	 * would churn all of them for no behavioural gain.
-	 *
-	 * @param open - Whether the run panel should be open
-	 */
-	setRunPanelOpen: (open: boolean) => void;
-
-	/**
-	 * Whether the conversation's browser pane is open (per conversation).
-	 *
-	 * The third occupant of the window's right slot, added by the
-	 * conversation-scoped browser (`docs/design/browser-approval-ux.md` 7.3).
-	 * Per conversation since issue #894, and that is a CORRECTION of the rule this
-	 * comment used to state: the pane's TABS were the conversation's while the pane
-	 * being open was the window's, so a session with no browser of its own was
-	 * handed one it had never opened. A session with no entry now opens with no
-	 * panel — the browser included, since opening one is a rail press or a header
-	 * trigger.
-	 */
-	isBrowserPaneOpen: boolean;
-
-	/**
-	 * Set the browser pane open state.
-	 *
-	 * Opening it closes the other two occupants of the slot, by the same
-	 * construction as the other two setters: one slot, one pane, and the exclusion
-	 * lives in `claimRightSlot` so no call site has to remember it.
-	 *
-	 * @param open - Whether the browser pane should be open
-	 */
-	setBrowserPaneOpen: (open: boolean) => void;
 
 	/**
 	 * THE CONVERSATION THE SLOT IS BOUND TO (issue #894), and the tri-state that
@@ -500,38 +427,6 @@ type UiPreferencesState = {
 	restoreDefaultRightSlotWidth: () => void;
 
 	/**
-	 * "SPLIT EVENLY" (`docs/SUBAGENT_COMPOSER.md` § 5): while a child READER is
-	 * open in the run pane, the slot takes half the row instead of the shared
-	 * width — the Antigravity shape the operator named, where the child's
-	 * trajectory and composer sit beside the parent's at equal weight.
-	 *
-	 * A PRESET, NOT A CAP CHANGE: `resolveRightSlotWidth` answers
-	 * `floor(row / 2)` under the SAME floors (`CHAT_PANE_MIN_PX` for the
-	 * conversation, `RUN_PANEL_MIN_PX` for the pane) and the slot's one ceiling
-	 * (`RIGHT_SLOT_MAX_PX`), so no window can draw a split a drag could not have
-	 * reached. A BOOLEAN rather than a stored half-width because the half has to
-	 * follow the window: a pixel value written at one size is wrong at the next.
-	 * It leaves `rightSlotWidth` untouched, so turning the split off returns the
-	 * slot to exactly the width it had.
-	 *
-	 * PERSISTED (a preference the user set); whether a reader is open is NOT
-	 * (`runReaderOpen`, below, a fact of this launch).
-	 */
-	rightSlotSplit: boolean;
-	setRightSlotSplit: (on: boolean) => void;
-
-	/**
-	 * Whether the run pane is showing a child READER rather than its roster — the
-	 * second term of the split preset, published by the pane's owner
-	 * (`chat-content.tsx`, which already holds `readerChildId` for the trigger's
-	 * attention dot). The resolver cannot read React state, and the reader is a
-	 * mode of the pane, not a preference (`docs/run-sidebar.md` § 3.5), so it is a
-	 * transient fact here: never persisted, reset on every launch.
-	 */
-	runReaderOpen: boolean;
-	setRunReaderOpen: (open: boolean) => void;
-
-	/**
 	 * WHAT THE CURRENT ROUTE CAN DRAW INTO THE SLOT - the half of the slot's truth
 	 * the flags cannot answer alone (#868).
 	 *
@@ -628,109 +523,8 @@ type UiPreferencesState = {
 	setBrowserPaneScope: (scope: BrowserPaneScope) => void;
 
 	/**
-	 * Whether the console pane is open (the FOURTH occupant of the right slot).
-	 *
-	 * Per conversation, for the reason `isBrowserPaneOpen` states: a console's
-	 * surfaces belong to exactly one session (design 6.3), so remembering the pane
-	 * per conversation is the same rule its content already followed — and it is
-	 * one-at-a-time with its three siblings through `claimRightSlot`.
-	 */
-	isConsolePaneOpen: boolean;
-
-	/**
-	 * Whether the CODE REVIEW pane is open (a durable occupant of the right slot,
-	 * arriving after the asks drawer).
-	 *
-	 * Per conversation, for the reason `isBrowserPaneOpen` states: the pane's
-	 * subject is exactly one session's ledger of PRs/MRs (derived from THAT
-	 * conversation's transcript, plus its own fetch cache), so remembering it per
-	 * conversation is the same rule its content already follows — and it is
-	 * one-at-a-time with its siblings through `claimRightSlot`.
-	 *
-	 * IT IS A DURABLE OCCUPANT, so it is remembered in the per-conversation memory
-	 * beside the four that predate it (`right-slot-memory`). Its DOOR is
-	 * capability-gated (`features.code_requests`; the rail item and the composer
-	 * chip are the two presses that set this flag), which means a flag restored from
-	 * memory on a backend that no longer serves the feature claims the slot without
-	 * a pane to draw — the state is cleared by the next claim of ANY other pane or
-	 * by the drawer, exactly as two panes' claims clear each other, and it cannot be
-	 * entered on such a backend because both doors are absent there.
-	 */
-	isCodeReviewPaneOpen: boolean;
-
-	/**
-	 * Whether the ASKS drawer is open (the FIFTH occupant of the right slot).
-	 *
-	 * IT IS THE ASK LANE'S ONE FLAG, and that is why it lives here rather than in
-	 * `chat-page`: the readers have to agree about it or the surface contradicts
-	 * itself - the status-row chip that opens it (`composer-status-row.tsx`), the
-	 * rail's asks item (the header door before #896), the Escape claim and the
-	 * drawer itself. A second copy is exactly
-	 * how the chip and the surface it opens end up disagreeing. It does NOT put the
-	 * composer into any mode: the routing that once did (`ask-nonblocking.md` §5.0,
-	 * R7) was retired on 2026-10-07.
-	 *
-	 * ONE AT A TIME WITH ITS FOUR SIBLINGS, through `claimRightSlot`: opening the
-	 * asks drawer closes the canvas, the run panel, the browser and the console, and
-	 * opening any of them closes the drawer. That rule is the design note's own
-	 * (`~/workspace/ask-panel-design-1004/ask-panel-design-note.md` §2C: "two right
-	 * panes cannot both dock"), and the store's exclusion is what makes it a
-	 * construction rather than a promise each call site has to keep.
-	 *
-	 * IT IS THE ONE SLOT FLAG DELIBERATELY NOT PERSISTED (see
-	 * `persistedUiPreferences`). A drawer is a reading of the queue you have right
-	 * now; the canvas is a document you keep open across launches, and this is not
-	 * one - relaunching into a drawer nobody opened, over the asks of a session that
-	 * has not loaded yet, is a surface the user has to dismiss.
-	 *
-	 * AND IT SURVIVES A CONVERSATION SWITCH (agent review round 1, M2).
-	 * `SessionPanel` is keyed by the conversation, so the old in-component `useState`
-	 * reset to closed on every switch; a store flag does not. So switching A -> B with
-	 * the drawer open shows B's queue in a surface that was opened for A. (That used
-	 * to ALSO put B's composer into answer mode for a question nobody opened, which
-	 * was the sharp edge of keeping it; with the routing retired the composer is
-	 * unaffected and what remains is a drawer the user can see and close.)
-	 *
-	 * IT IS KEPT, deliberately, and since issue #894 the drawer is the ONLY pane that
-	 * follows the user across conversations: the durable panes are per-conversation
-	 * memory now, while a DRAWER is a reading of the queue you have
-	 * right now rather than a document you keep open (the same distinction that keeps
-	 * this flag out of persistence). The design note's §4.4 sentence ("opening from
-	 * inside a session can never present another session's questions") is about the
-	 * ENTRY POINT rather than the flag: what the chip opens is always this
-	 * conversation's queue.
-	 *
-	 * AND IT BORROWS THE SLOT RATHER THAN TAKING IT (UX round 1, U6). The exclusivity
-	 * above means opening the drawer writes `isCanvasOpen: false`, so the pane it
-	 * displaced has to be GIVEN BACK rather than lost to a transient surface. HOW it
-	 * is given back is the one thing issue #894 split in two:
-	 *
-	 * - BOUND (`rightSlotKey` is a string) the memory already holds the displaced
-	 *   pane, so no record is written and a close restores `memoryProject` - which
-	 *   also fixes the case the per-run record could not: a fleet drawer opened over
-	 *   A's canvas and closed over B used to put A's canvas onto B, because the drawer
-	 *   is the one occupant that travels;
-	 * - UNBOUND (stories, the desktop rigs, the mini window) `askDrawerEvictedPane`
-	 *   is written and read back exactly as it was, because there is no memory to hold
-	 *   the answer and a behaviour change there would touch surfaces this feature does
-	 *   not.
-	 *
-	 * In both modes an explicit choice made while the drawer is up (any of the four
-	 * claiming the slot) forfeits the borrow: the user replaced the pane on purpose,
-	 * and returning it later would be the surface resurrecting itself.
-	 *
-	 * AND SINCE #1079 THERE ARE TWO KINDS OF CLOSE, because "the drawer withdrew" and
-	 * "the user asked for an empty slot" are not the same request. EVERY CLOSE THE USER
-	 * ASKS FOR EMPTIES THE SLOT - the rail's lit asks item (and its `panel.ask` chord,
-	 * one path through `togglePanelRailItem`), the header menu's `Close asks` row, the
-	 * drawer's X, the composer chip - because each of those doors is a TOGGLE the user
-	 * pressed, the same door in both directions as every sibling item is. Bound, the
-	 * conversation's memory entry goes (`memoryDismiss`) rather than being projected,
-	 * so switching away and back shows no panel; unbound, the per-run borrow record is
-	 * dropped rather than restored. The give-back above is the WITHDRAWAL that nobody
-	 * asked for - the queue emptying, a carried fleet drawer retired - plus Escape
-	 * inside the drawer, which reads as dismissing an overlay (the U2 decision). The
-	 * sign of all of it is `AskDrawerCloseOptions`.
+	 * Whether the ASKS drawer is open (Session AskDrawer until Slice 5 removes it,
+	 * and Fleet Asks shell drawer in `ChatLayout`).
 	 */
 	isAskDrawerOpen: boolean;
 
@@ -1003,27 +797,6 @@ type UiPreferencesState = {
 	setConsoleLiveSurface: (sessionId: string | null, count: number) => void;
 
 	/**
-	 * Set the console pane open state.
-	 *
-	 * Opening it closes the other three occupants, by the same construction as
-	 * theirs: one slot, one pane, and the exclusion lives in `claimRightSlot` so no
-	 * call site has to remember it.
-	 *
-	 * @param open - Whether the console pane should be open
-	 */
-	setConsolePaneOpen: (open: boolean) => void;
-
-	/**
-	 * Set the code review pane open state.
-	 *
-	 * Opening it closes every other occupant, by the same construction as theirs:
-	 * one slot, one pane.
-	 *
-	 * @param open - Whether the code review pane should be open
-	 */
-	setCodeReviewPaneOpen: (open: boolean) => void;
-
-	/**
 	 * Which surface the console pane is showing.
 	 *
 	 * THE SLOT'S STATE, NOT THE PANE'S (design 6.1), for the reason
@@ -1075,60 +848,15 @@ type UiPreferencesState = {
 	clearConsoleUnseen: (surface: string | string[]) => void;
 
 	/**
-	 * A pending request to open the run pane AT one of its sections.
-	 *
-	 * A request rather than a mode, and CONSUMED ONCE: the composer's plan chip
-	 * names a destination inside the pane ("open the plan"), and the pane's own
-	 * view state — the reader's open child — is the pane's, not a preference
-	 * (`docs/run-sidebar.md` § 3.5). So the requester states what it wants once
-	 * and the pane acts on it; nothing here is a second source of truth for which
-	 * view is showing, and a request nobody consumes is inert rather than sticky.
-	 *
-	 * `null` in every ordinary state, which is the state this store ships in.
-	 */
-	runPanelReveal: RunPanelReveal | null;
-
-	/**
-	 * Opens the run pane at a section, from a control outside the pane.
-	 *
-	 * Both halves of that in ONE update: opening the pane has to clear the canvas
-	 * (the two share the window's right slot, and the exclusion lives in
-	 * `setRunPanelOpen`), and a request set against a still-closed pane would be
-	 * consumed by nothing — the pane is what reads it. Two `set` calls would
-	 * render either a closed pane holding a request or an open one with none.
-	 *
-	 * @param section - Which of the pane's sections to bring into view
-	 */
-	revealRunPanelSection: (section: RunPanelSection) => void;
-
-	/**
-	 * A one-shot request to bring the CODE REVIEW pane to attention (UX round 1,
-	 * U11). The chip's press while the pane is already open behaves like the
-	 * monitors chip's reveal rather than a no-op: the request re-runs, and the
-	 * pane's own effect answers it by taking focus (its root is `tabIndex={-1}`)
-	 * - the code pane has no sections to scroll, so focus is the whole of what a
-	 * reveal can be here.
+	 * A one-shot request to bring the CODE REVIEW tab to attention.
 	 */
 	codeReviewReveal: CodeReviewReveal | null;
 
-	/** Open the code review pane and ask it to take attention; see the field. */
+	/** Open the right canvas (code review tab) and ask it to take attention. */
 	revealCodeReviewPane: () => void;
 
-	/**
-	 * Retires a request the pane has acted on.
-	 *
-	 * @param nonce - The request's own nonce. An effect finishing older work must
-	 * not consume a newer request that arrived while it ran.
-	 */
+	/** Retires a code review reveal request once acted on. */
 	clearCodeReviewReveal: (nonce: number) => void;
-
-	/**
-	 * Retires a request the pane has acted on.
-	 *
-	 * @param nonce - The request's own nonce. An effect that is finishing work for
-	 * an older request must not consume a newer one that arrived while it ran.
-	 */
-	clearRunPanelReveal: (nonce: number) => void;
 
 	/**
 	 * Whether the create agent dialog is open
@@ -1483,120 +1211,26 @@ type UiPreferencesState = {
 };
 
 /**
- * The sections of the run pane that a control outside it can point at.
- *
- * A union rather than a bare string, and it is the place a second control's
- * destination has to be added: the composer's status row names one of these in a
- * `revealRunPanelSection` call, and whoever consumes the request reads the same
- * union, so a section spelled at a call site and nowhere here would be a request
- * nothing could resolve.
- *
- * The five are the pane's five LIVE lists — the plan, the roster, the tool jobs,
- * the session's armed wake schedules and its armed monitors — and they are
- * named for their sections rather than for their controls: `jobs` is the section
- * that draws `bash` rows, which the roster deliberately does not hold
- * (`run-detail-model.ts`'s partition), `wakes` is the section that draws the
- * schedules, and `monitors` the section that draws the watches — neither of
- * the last two held anywhere else in the pane.
- */
-export type RunPanelSection =
-	| "todos"
-	| "subagents"
-	| "jobs"
-	| "wakes"
-	| "monitors";
-
-/**
- * Which list the browser pane's strip shows: this conversation's tabs, or all of
- * them (`docs/design/browser-approval-ux.md` 7.2).
- *
- * It is the pane's own vocabulary rather than a `SurfaceScope`, because it is a
- * CHOICE rather than a scope: `"conversation"` resolves to `{ sessionId }` for
- * whichever conversation the pane is showing, and only the pane (which knows that
- * session) can resolve it. The store holds the choice; the scope is derived.
+ * Which list the browser pane's strip shows (`BrowserPane` / standalone pane).
  */
 export type BrowserPaneScope = "conversation" | "all";
 
 /**
- * The FIVE DURABLE occupants of the right slot, named by the FLAG that owns each.
- *
- * The asks drawer is the slot's transient pane and the only one outside this set
- * (see `isAskDrawerOpen`): opening it takes the slot from one of these, and this union is
- * what lets that borrow be RECORDED and given back (UX round 1, U6). Naming the flag
- * rather than the pane (`RightSlotPane`'s names are the short ones) is deliberate:
- * giving the slot back is one write to one field, so the record and the write have to
- * agree on the field's own name.
- *
- * `isCodeReviewPaneOpen` is the newest member, appended so the four that predate it
- * keep their positions in every reader that walks this order.
+ * The single durable occupant of the right slot, named by the flag that owns it.
  */
-export type DurableRightSlotPane =
-	| "isCanvasOpen"
-	| "isRunPanelOpen"
-	| "isBrowserPaneOpen"
-	| "isConsolePaneOpen"
-	| "isCodeReviewPaneOpen";
-
-/**
- * The flag that owns each durable pane, keyed by the SHORT name the slot's own
- * resolver uses (`RightSlotPane`'s spelling, minus the transient `ask`).
- *
- * Two spellings of one pane exist because they answer two questions - "which pane is
- * up?" (the resolver) and "which field do I write?" (a claim or a restore) - and this
- * map is the single place they are held against each other. A restore that wrote the
- * short name would set a field nothing reads, which is how a borrowed slot would
- * come back as an empty one.
- */
-const DURABLE_PANE_FLAG: Record<
-	Exclude<RightSlotPane, "ask">,
-	DurableRightSlotPane
-> = {
-	canvas: "isCanvasOpen",
-	run: "isRunPanelOpen",
-	browser: "isBrowserPaneOpen",
-	console: "isConsolePaneOpen",
-	code: "isCodeReviewPaneOpen",
-};
+export type DurableRightSlotPane = "isRightCanvasOpen";
 
 /**
  * Which pane holds the window's right slot, or null when the slot is empty.
- *
- * THE ONE DERIVATION, read by `resolveRightSlotWidth` and by the drawer's borrow
- * below from the same flags in the same order: `claimRightSlot` keeps at most one of
- * them true, and this is the reading that says which. A second copy of the order
- * would be a second answer to "which pane is up?", which is exactly what a reader
- * of the width and a reader of the borrow must not have.
  */
 const activeRightSlotPane = (state: {
-	isCanvasOpen: boolean;
-	isRunPanelOpen: boolean;
-	isBrowserPaneOpen: boolean;
-	isConsolePaneOpen: boolean;
-	isCodeReviewPaneOpen: boolean;
+	isRightCanvasOpen: boolean;
 	isAskDrawerOpen: boolean;
 }): RightSlotPane | null =>
-	state.isCanvasOpen
-		? "canvas"
-		: state.isRunPanelOpen
-			? "run"
-			: state.isBrowserPaneOpen
-				? "browser"
-				: state.isConsolePaneOpen
-					? "console"
-					: state.isCodeReviewPaneOpen
-						? "code"
-						: state.isAskDrawerOpen
-							? "ask"
-							: null;
+	state.isRightCanvasOpen ? "canvas" : state.isAskDrawerOpen ? "ask" : null;
 
 /**
  * Whether the current route can actually DRAW the pane that holds the slot.
- *
- * The claims above say which pane WANTS the slot; this is the half a claim cannot
- * answer - see `rightSlotRoute`. It is a separate function rather than folded
- * into `activeRightSlotPane` because the drawer's borrow (`evictedFlag` below)
- * records the CLAIM the drawer displaced: a claim survives routes, and a record
- * that disappeared with the route would lose the flag the drawer must give back.
  */
 const rightSlotPaneDrawable = (
 	pane: RightSlotPane,
@@ -1606,111 +1240,35 @@ const rightSlotPaneDrawable = (
 	},
 ): boolean => {
 	if (pane === "ask") {
-		/*
-		 * THE TWO ASKS HOMES, one fact each: the fleet drawer's home is the shell
-		 * (`chat-layout`), mounted on every route, so it always draws; the session
-		 * drawer's home is the conversation's own mount, which a draft and a
-		 * non-chat route do not have.
-		 */
 		return (
 			state.askDrawerScope === "fleet" ||
 			(state.rightSlotRoute.mounted && state.rightSlotRoute.session)
 		);
 	}
-	/*
-	 * EVERY DURABLE PANE DRAWS ON A CHAT ROUTE (the always-visible rail, D2). A
-	 * pane that cannot act there - run details before a frame or on a draft, code
-	 * review on a draft or without `features.code_requests` - mounts a notice that
-	 * says why (`SlotPaneNotice` in `chat-content`), so the slot is never an empty
-	 * reserved column: the F6 case (a remembered pane with no door to close it)
-	 * cannot occur, because the rail's six doors and the notice's close are always
-	 * there.
-	 */
 	return state.rightSlotRoute.mounted;
 };
 
 /**
- * The DURABLE flag the drawer is about to borrow the slot from, or null.
- *
- * `ask` is excluded: a second open of the drawer is not a borrow from itself, and
- * recording it would be a restore that no-ops. The null is the honest answer for an
- * empty slot - there is nothing to give back.
+ * The durable flag the drawer is about to borrow the slot from, or null.
  */
 const evictedFlag = (state: {
-	isCanvasOpen: boolean;
-	isRunPanelOpen: boolean;
-	isBrowserPaneOpen: boolean;
-	isConsolePaneOpen: boolean;
-	isCodeReviewPaneOpen: boolean;
+	isRightCanvasOpen: boolean;
 	isAskDrawerOpen: boolean;
-}): DurableRightSlotPane | null => {
-	const pane = activeRightSlotPane(state);
-	return pane === null || pane === "ask" ? null : DURABLE_PANE_FLAG[pane];
-};
+}): DurableRightSlotPane | null =>
+	activeRightSlotPane(state) === "canvas" ? "isRightCanvasOpen" : null;
 
 /**
- * Claiming the right slot for one of the panes that can live in it.
- *
- * The rule, stated once because the panes' docs point at it: the right slot holds
- * one pane at a time, so opening one closes the others by construction, and no
- * call site has to remember which ones to clear. Each arrival cost exactly what
- * the previous one's predicted: one more name in this union and one more `===`
- * below (the console was the fourth, the code review pane is the fifth durable
- * one).
- *
- * The slot holds ONE pane, so every claim is "this side wins and the other two are
- * cleared" - a rule that was written out at each of the three call sites until
- * agent review round 1 (M4) counted them. Three copies is not redundant, it is
- * drift waiting for a reason to happen: the next person to add a term to the rule
- * (a third pane, telemetry, a width reset on the losing side) would update the two
- * toggles and miss `revealRunPanelSection`, whose body cannot simply call one of
- * them because a request and the pane it targets have to land in ONE update - the
- * request must never exist against a closed pane.
- *
- * The third pane arrived exactly as that comment predicted, and this is the whole
- * of what it cost: one more name in the union and one more `===` below. The
- * browser pane (`docs/design/browser-approval-ux.md` 7.3) is the window's, not the
- * conversation's, so it belongs in this rule rather than beside it.
- *
- * So the rule lives here, the caller names only what it is claiming, and the
- * losing side is not something any call site has to remember.
+ * Claiming the right slot for either the Unified Right Canvas or AskDrawer.
+ * Opening one closes the other and clears any recorded borrow.
  */
 const claimRightSlot = (
-	pane:
-		| "isRunPanelOpen"
-		| "isCanvasOpen"
-		| "isBrowserPaneOpen"
-		| "isConsolePaneOpen"
-		| "isCodeReviewPaneOpen"
-		| "isAskDrawerOpen",
+	pane: "isRightCanvasOpen" | "isAskDrawerOpen",
 ): Pick<
 	UiPreferencesState,
-	| "isRunPanelOpen"
-	| "isCanvasOpen"
-	| "isBrowserPaneOpen"
-	| "isConsolePaneOpen"
-	| "isCodeReviewPaneOpen"
-	| "isAskDrawerOpen"
-	| "isRightCanvasOpen"
-	/*
-	 * AND ANY RECORDED BORROW IS FORFEIT. A durable pane claiming the slot is the user
-	 * choosing what they want there, so the pane the drawer had been covering is not
-	 * owed back any more - restoring it later would reopen a surface the user replaced
-	 * on purpose (UX round 1, U6).
-	 */
-	| "askDrawerEvictedPane"
+	"isRightCanvasOpen" | "isAskDrawerOpen" | "askDrawerEvictedPane"
 > => ({
-	isRunPanelOpen: pane === "isRunPanelOpen",
-	isCanvasOpen: pane === "isCanvasOpen",
-	isBrowserPaneOpen: pane === "isBrowserPaneOpen",
-	isConsolePaneOpen: pane === "isConsolePaneOpen",
-	isCodeReviewPaneOpen: pane === "isCodeReviewPaneOpen",
+	isRightCanvasOpen: pane === "isRightCanvasOpen",
 	isAskDrawerOpen: pane === "isAskDrawerOpen",
-	isRightCanvasOpen:
-		pane === "isCanvasOpen" ||
-		pane === "isBrowserPaneOpen" ||
-		pane === "isConsolePaneOpen" ||
-		pane === "isCodeReviewPaneOpen",
 	askDrawerEvictedPane: null,
 });
 
@@ -1778,13 +1336,7 @@ const dismissedMemory = (
 	return memory === state.rightSlotMemory ? {} : { rightSlotMemory: memory };
 };
 
-export type RightSlotPane =
-	| "canvas"
-	| "run"
-	| "browser"
-	| "console"
-	| "code"
-	| "ask";
+export type RightSlotPane = "canvas" | "ask";
 
 /**
  * WHAT THE CURRENT ROUTE CAN RENDER, in the slot's own terms (#868).
@@ -1898,86 +1450,59 @@ export const EMPTY_RIGHT_SLOT_MEMORY: RightSlotMemory = Object.freeze([]);
  * chat surface and a session-scoped drawer on a route with no conversation are
  * claims with nothing to mount, and they answer 0.
  */
+/**
+ * Compute the Unified Right Canvas's docked width (`redesign-spec.md` §4.4):
+ * - When `rightSlotWidth === 0` (unset): defaults to a true 50% right-half split
+ *   (`Math.floor(rowWidth / 2)`), clamped to `[tabFloor, canvasDockWidth(rowWidth)]`
+ *   (or `canvasDockWidth(rowWidth)` when the row cannot host `tabFloor` beside the
+ *   chat's 480px floor).
+ * - When `rightSlotWidth > 0` (user dragged divider): uses `rightSlotPaneWidth(tabFloor, rightSlotWidth)`
+ *   clamped to `canvasDockWidth(rowWidth)`.
+ * - Before first measurement (`rowWidth <= 0`): returns the preference directly so
+ *   first paint never collapses to 0.
+ */
+export function resolveRightCanvasWidth({
+	rowWidth,
+	rightSlotWidth,
+	tabFloor = CANVAS_PANE_MIN_PX,
+}: {
+	rowWidth: number;
+	rightSlotWidth: number;
+	tabFloor?: number;
+}): number {
+	if (rowWidth <= 0) {
+		return rightSlotPaneWidth(tabFloor, rightSlotWidth);
+	}
+	const capacity = canvasDockWidth(rowWidth);
+	if (rightSlotWidth === 0) {
+		const half = Math.floor(rowWidth / 2);
+		const target = Math.min(RIGHT_SLOT_MAX_PX, Math.max(tabFloor, half));
+		return Math.min(target, capacity);
+	}
+	return Math.min(rightSlotPaneWidth(tabFloor, rightSlotWidth), capacity);
+}
+
 export function resolveRightSlotWidth(
 	rowWidth: number,
 	state: UiPreferencesState,
+	tabFloor: number = CANVAS_PANE_MIN_PX,
 ): number {
 	const pane: RightSlotPane | null = activeRightSlotPane(state);
-	/*
-	 * A CLAIMED PANE THE ROUTE CANNOT DRAW IS NOT AN OCCUPIED SLOT (#868): this
-	 * answer is the lane's stop and the column's deficit, and a width for a pane
-	 * nothing will mount is the empty band and the reserved column the issue
-	 * reports. See `rightSlotPaneDrawable` / `rightSlotRoute`.
-	 */
 	if (pane === null || !rightSlotPaneDrawable(pane, state)) return 0;
 
-	// THE SHARED WIDTH OR THE ONE DEFAULT, HELD TO THIS PANE'S FLOOR AND THE
-	// SLOT'S ONE CEILING: one read, one default + four floors + one ceiling,
-	// which is the whole of #677 at the resolving end (see `rightSlotWidth`,
-	// `RIGHT_SLOT_MAX_PX` and the floor constants).
-	let preferred: number;
-	switch (pane) {
-		/*
-		 * THE ASKS DRAWER WEARS THE CANVAS'S GEOMETRY, deliberately and not by
-		 * oversight (design note §2: the drawer "must be a member of the existing canvas
-		 * family"). Reusing the floor and the band is what makes the card "never again
-		 * the widest thing on the screen": its width is the family's, so it needs no rule
-		 * of its own - which is the mistake the note names ("do not patch the width
-		 * separately"). Since the slot has one ceiling, this is simply the width every
-		 * pane opens at; the canvas dock's arithmetic (`canvasDockWidth`) bounds it by the
-		 * row below.
-		 */
-		case "canvas":
-		case "ask":
-			preferred = rightSlotPaneWidth(CANVAS_PANE_MIN_PX, state.rightSlotWidth);
-			break;
-		case "run":
-			preferred = rightSlotPaneWidth(RUN_PANEL_MIN_PX, state.rightSlotWidth);
-			break;
-		case "browser":
-			preferred = rightSlotPaneWidth(
-				BROWSER_PANEL_MIN_PX,
-				state.rightSlotWidth,
-			);
-			break;
-		case "console":
-			preferred = rightSlotPaneWidth(
-				CONSOLE_PANEL_MIN_PX,
-				state.rightSlotWidth,
-			);
-			break;
-		/*
-		 * THE CODE REVIEW PANE WEARS THE RUN PANEL'S FLOOR, deliberately (design
-		 * §9 gave the two one ladder): its rows are the same kind of
-		 * prose-and-figures content the run panel draws, so one floor for the two is
-		 * one number to keep true rather than two that can drift. There is no
-		 * per-pane ceiling left to carry - `RIGHT_SLOT_MAX_PX` is the slot's.
-		 */
-		case "code":
-			preferred = rightSlotPaneWidth(RUN_PANEL_MIN_PX, state.rightSlotWidth);
-			break;
+	if (pane === "canvas") {
+		return resolveRightCanvasWidth({
+			rowWidth,
+			rightSlotWidth: state.rightSlotWidth,
+			tabFloor,
+		});
 	}
+	const preferred = rightSlotPaneWidth(
+		CANVAS_PANE_MIN_PX,
+		state.rightSlotWidth,
+	);
 	if (rowWidth <= 0) return preferred;
-
-	if (pane === "canvas" || pane === "ask") {
-		return Math.min(preferred, canvasDockWidth(rowWidth));
-	}
-	/*
-	 * THE SPLIT PRESET (`docs/SUBAGENT_COMPOSER.md` § 5): a child reader open in
-	 * the run pane with "Split evenly" on takes half the row, under the SAME two
-	 * floors and the one ceiling the drag obeys. Stated as its own step so the
-	 * arithmetic reads: half the row, lifted to the pane's floor, held to the
-	 * slot's ceiling, then the row's leftover beside a conversation at its floor
-	 * — which is what makes a split at a row narrower than 2 × 480 degrade
-	 * exactly as a drag to that width would (the conversation keeps 480).
-	 */
-	if (pane === "run" && state.rightSlotSplit && state.runReaderOpen) {
-		preferred = Math.min(
-			RIGHT_SLOT_MAX_PX,
-			Math.max(RUN_PANEL_MIN_PX, Math.floor(rowWidth / 2)),
-		);
-	}
-	return Math.min(preferred, Math.max(0, rowWidth - CHAT_PANE_MIN_PX));
+	return Math.min(preferred, canvasDockWidth(rowWidth));
 }
 
 /**
@@ -2080,20 +1605,6 @@ export function resolveRightSlotYieldsSidebar(
  * answers by focusing its own root. A nonce so two presses are two requests.
  */
 export type CodeReviewReveal = {
-	nonce: number;
-};
-
-/**
- * A one-shot request to bring one of the pane's sections into view.
- */
-export type RunPanelReveal = {
-	section: RunPanelSection;
-	/**
-	 * Bumped on every request, so two presses of the same section are two
-	 * requests. Anything reacting to the request can then compare the pair rather
-	 * than rely on the object identity of a fresh `set`, which is the property a
-	 * future refactor would silently take away.
-	 */
 	nonce: number;
 };
 
@@ -2363,10 +1874,12 @@ const RETIRED_IN_V8: readonly string[] = [
 	"workspaceTabs",
 	"workspaceAutoClose",
 	"workspaceTabOrder",
+	"isCanvasOpen",
 	"isRunPanelOpen",
 	"isBrowserPaneOpen",
 	"isConsolePaneOpen",
 	"isCodeReviewPaneOpen",
+	"rightSlotSplit",
 ];
 
 /**
@@ -2583,31 +2096,17 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			resetOverviewCardSections: () => set({ overviewCardSections: {} }),
 			isRightCanvasOpen: false,
 			setRightCanvasOpen: (open) =>
-				set((state) => {
-					if (!open) {
-						return {
-							isRightCanvasOpen: false,
-							isCanvasOpen: false,
-							isBrowserPaneOpen: false,
-							isConsolePaneOpen: false,
-							isCodeReviewPaneOpen: false,
-							isRunPanelOpen: false,
-							...dismissedMemory(state),
-						};
-					}
-					if (
-						state.isCanvasOpen ||
-						state.isBrowserPaneOpen ||
-						state.isConsolePaneOpen ||
-						state.isCodeReviewPaneOpen
-					) {
-						return { isRightCanvasOpen: true };
-					}
-					return {
-						...claimRightSlot("isCanvasOpen"),
-						...claimedMemory(state, "canvas"),
-					};
-				}),
+				set((state) =>
+					open
+						? {
+								...claimRightSlot("isRightCanvasOpen"),
+								...claimedMemory(state, "canvas"),
+							}
+						: {
+								isRightCanvasOpen: false,
+								...releasedMemory(state, "canvas"),
+							},
+				),
 			finderFiles: DEFAULT_FINDER,
 			setFinderFiles: (patch) =>
 				set({
@@ -2722,8 +2221,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 					};
 				}),
 			rightSlotWidth: 0,
-			rightSlotSplit: false,
-			runReaderOpen: false,
 			chatSidebarWidth: DEFAULT_CHAT_SIDEBAR_WIDTH,
 			/*
 			 * Both defaults are the SHIPPED panel: no stored height means the list
@@ -2739,13 +2236,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			chatSidebarListHeight: null,
 			chatSidebarOrder: "entities-first",
 			dismissedBuiltinOfferSignature: "",
-			isCanvasOpen: false,
-			isRunPanelOpen: false,
-			isBrowserPaneOpen: false,
-			isConsolePaneOpen: false,
-			isCodeReviewPaneOpen: false,
 			/*
-			 * The memory the flags above are the projection of (issue #894):
+			 * The memory `isRightCanvasOpen` is the projection of (issue #894):
 			 * nothing bound, nothing remembered, no handed-over seed. See
 			 * `rightSlotKey` for what each of the three means.
 			 */
@@ -2760,7 +2252,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			consoleOpenIntent: null,
 			consoleCommandIntent: null,
 			consoleLiveSurface: null,
-			runPanelReveal: null,
 			codeReviewReveal: null,
 			browserPaneScope: "conversation",
 			consoleActiveSurface: null,
@@ -2844,89 +2335,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				});
 			},
 
-			setCanvasOpen: (open: boolean) => {
-				set((state) =>
-					open
-						? {
-								...claimRightSlot("isCanvasOpen"),
-								...claimedMemory(state, "canvas"),
-							}
-						: {
-								isCanvasOpen: false,
-								isRightCanvasOpen:
-									state.isBrowserPaneOpen ||
-									state.isConsolePaneOpen ||
-									state.isCodeReviewPaneOpen,
-								...releasedMemory(state, "canvas"),
-							},
-				);
-			},
-
-			setRunPanelOpen: (open: boolean) => {
-				set((state) =>
-					open
-						? {
-								...claimRightSlot("isRunPanelOpen"),
-								...claimedMemory(state, "run"),
-							}
-						: { isRunPanelOpen: false, ...releasedMemory(state, "run") },
-				);
-			},
-
-			setBrowserPaneOpen: (open: boolean) => {
-				set((state) =>
-					open
-						? {
-								...claimRightSlot("isBrowserPaneOpen"),
-								...claimedMemory(state, "browser"),
-							}
-						: {
-								isBrowserPaneOpen: false,
-								isRightCanvasOpen:
-									state.isCanvasOpen ||
-									state.isConsolePaneOpen ||
-									state.isCodeReviewPaneOpen,
-								...releasedMemory(state, "browser"),
-							},
-				);
-			},
-
-			setConsolePaneOpen: (open: boolean) => {
-				set((state) =>
-					open
-						? {
-								...claimRightSlot("isConsolePaneOpen"),
-								...claimedMemory(state, "console"),
-							}
-						: {
-								isConsolePaneOpen: false,
-								isRightCanvasOpen:
-									state.isCanvasOpen ||
-									state.isBrowserPaneOpen ||
-									state.isCodeReviewPaneOpen,
-								...releasedMemory(state, "console"),
-							},
-				);
-			},
-
-			setCodeReviewPaneOpen: (open: boolean) => {
-				set((state) =>
-					open
-						? {
-								...claimRightSlot("isCodeReviewPaneOpen"),
-								...claimedMemory(state, "code"),
-							}
-						: {
-								isCodeReviewPaneOpen: false,
-								isRightCanvasOpen:
-									state.isCanvasOpen ||
-									state.isBrowserPaneOpen ||
-									state.isConsolePaneOpen,
-								...releasedMemory(state, "code"),
-							},
-				);
-			},
-
 			clearCodeReviewReveal: (nonce: number) => {
 				if (get().codeReviewReveal?.nonce !== nonce) return;
 				set({ codeReviewReveal: null });
@@ -2934,9 +2342,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 			revealCodeReviewPane: () => {
 				set((state) => ({
-					// The claim is spread rather than restated: see `claimRightSlot`.
-					...claimRightSlot("isCodeReviewPaneOpen"),
-					...claimedMemory(state, "code"),
+					...claimRightSlot("isRightCanvasOpen"),
+					...claimedMemory(state, "canvas"),
 					codeReviewReveal: {
 						nonce: (state.codeReviewReveal?.nonce ?? 0) + 1,
 					},
@@ -3010,11 +2417,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						return {
 							...closed,
 							...projected,
-							isRightCanvasOpen:
-								projected.isCanvasOpen ||
-								projected.isBrowserPaneOpen ||
-								projected.isConsolePaneOpen ||
-								projected.isCodeReviewPaneOpen,
 						};
 					}
 					if (state.rightSlotKey === null) {
@@ -3145,50 +2547,19 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set({ rightSlotWidth: 0 });
 			},
 
-			setRightSlotSplit: (on: boolean) => {
-				if (get().rightSlotSplit === on) return;
-				set({ rightSlotSplit: on });
-			},
-
-			setRunReaderOpen: (open: boolean) => {
-				if (get().runReaderOpen === open) return;
-				set({ runReaderOpen: open });
-			},
-
 			bindRightSlotKey: (key, options) => {
 				set((state) => {
 					let memory = state.rightSlotMemory;
 					let seed = state.rightSlotLegacySeed;
 					const admittedFrom = options?.admittedFrom;
 					if (typeof admittedFrom === "string" && typeof key === "string") {
-						/*
-						 * THE ADMISSION CARRY, and it is what keeps the remount invisible: the
-						 * draft's entry moves to the session id so the panel is still open in the
-						 * first frame after the identity flip, rather than closing and reopening.
-						 */
 						memory = memoryCarry(memory, admittedFrom, key);
 					}
 					if (key === null) {
-						/*
-						 * A ROUTE WITH NO CONVERSATION IS NOT A DECISION ABOUT ONE, so the seed
-						 * is HELD rather than planted on nothing or dropped: the session it was
-						 * meant for is the one the app is about to open.
-						 */
+						// Route with no conversation: hold the seed until a session binds.
 					} else if (isDraftMemoryKey(key)) {
-						/*
-						 * A DRAFT IS A LAUNCH'S OWN ROW — the canonical store mints a fresh key
-						 * per launch — so the seed does not land here: the panel would come back
-						 * hanging off a conversation nothing can reach. Dropped, deliberately
-						 * (the decision record's "a first launch on a draft drops it").
-						 */
 						seed = null;
 					} else if (seed !== null && memoryRead(memory, key) === undefined) {
-						/*
-						 * THE HANDOVER, once: the legacy flag becomes this session's entry and the
-						 * seed is spent. A session that already has an entry keeps its own answer
-						 * — the user's choice in THIS profile outranks a flag from a launch that
-						 * predates the memory.
-						 */
 						memory = memoryPut(memory, key, seed);
 						seed = null;
 					}
@@ -3198,11 +2569,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						rightSlotMemory: memory,
 						rightSlotLegacySeed: seed,
 						...projected,
-						isRightCanvasOpen:
-							projected.isCanvasOpen ||
-							projected.isBrowserPaneOpen ||
-							projected.isConsolePaneOpen ||
-							projected.isCodeReviewPaneOpen,
 					};
 				});
 			},
@@ -3291,23 +2657,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set({
 					browserPaneScope: scope,
 				});
-			},
-
-			revealRunPanelSection: (section: RunPanelSection) => {
-				set((state) => ({
-					// The claim is spread rather than restated: see `claimRightSlot`.
-					...claimRightSlot("isRunPanelOpen"),
-					...claimedMemory(state, "run"),
-					runPanelReveal: {
-						section,
-						nonce: (state.runPanelReveal?.nonce ?? 0) + 1,
-					},
-				}));
-			},
-
-			clearRunPanelReveal: (nonce: number) => {
-				if (get().runPanelReveal?.nonce !== nonce) return;
-				set({ runPanelReveal: null });
 			},
 
 			setChatSidebarWidth: (width: number) => {
@@ -3604,7 +2953,7 @@ export function parseConversationRecents(value: unknown): string[] {
  */
 export function persistedUiPreferences<
 	T extends {
-		runPanelReveal: unknown;
+		runPanelReveal?: unknown;
 		codeReviewReveal: unknown;
 		consoleOpenIntent: unknown;
 		consoleCommandIntent: unknown;
@@ -3615,20 +2964,14 @@ export function persistedUiPreferences<
 		askDrawerScope: unknown;
 		askDrawerEvictedPane: unknown;
 		rightSlotRoute: unknown;
-		isCanvasOpen: unknown;
-		isRunPanelOpen: unknown;
-		isBrowserPaneOpen: unknown;
-		isConsolePaneOpen: unknown;
-		isCodeReviewPaneOpen: unknown;
+		isRightCanvasOpen: unknown;
 		rightSlotKey: unknown;
-		runReaderOpen: unknown;
 		rightSlotMemory: RightSlotMemory;
 	},
 >(
 	state: T,
 ): Omit<
 	T,
-	| "runReaderOpen"
 	| "runPanelReveal"
 	| "codeReviewReveal"
 	| "consoleOpenIntent"
@@ -3640,75 +2983,25 @@ export function persistedUiPreferences<
 	| "askDrawerScope"
 	| "askDrawerEvictedPane"
 	| "rightSlotRoute"
-	| "isCanvasOpen"
-	| "isRunPanelOpen"
-	| "isBrowserPaneOpen"
-	| "isConsolePaneOpen"
-	| "isCodeReviewPaneOpen"
+	| "isRightCanvasOpen"
 	| "rightSlotKey"
 > {
 	const {
-		runPanelReveal: _pending,
+		runPanelReveal: _runReveal,
 		codeReviewReveal: _reveal,
 		consoleOpenIntent: _intent,
-		/* The ask card's suggested command (`consoleCommandIntent`): a restored copy
-		 * would type — or run — a command on launch with no press behind it. */
 		consoleCommandIntent: _commandIntent,
-		/*
-		 * THE LIVENESS FACT IS A RUN'S OWN READING, not a preference: a restored count
-		 * would claim a process this launch did not start. It is excluded for
-		 * `consoleOpenIntent`'s reason, and the rail reads "no fact" as no live console.
-		 */
 		consoleLiveSurface: _live,
 		consoleUnseen: _consoleUnseen,
-		/* The menu row's open request (round-1 Q1): the drawer consumes it on the
-		 * commit that answers it, so a restored copy would open a surface nobody
-		 * pressed a door for. Excluded beside the console's for the same reason. */
 		askOpenIntent: _askIntent,
-		/*
-		 * THE ASKS DRAWER IS NOT PERSISTED, and it is excluded here rather than in the
-		 * flag's own note because this is where the decision is executed (see
-		 * `isAskDrawerOpen` for the argument): a relaunch must not reopen a surface nobody
-		 * opened this launch. The durable panes are restored from the memory, which
-		 * is per conversation; the drawer holds a queue, which the session republishes on
-		 * its own.
-		 */
 		isAskDrawerOpen: _drawerOpen,
 		askDrawerScope: _scope,
 		askDrawerEvictedPane: _evicted,
-		/*
-		 * THE ROUTE FACTS JOIN THE REQUESTS RATHER THAN THE PREFERENCES: they
-		 * describe where the app IS, not what the user chose, and the next launch
-		 * publishes its own (see `rightSlotRoute`).
-		 */
 		rightSlotRoute: _route,
-		/*
-		 * THE FLAGS AND THE BIND, excluded together because they are one fact: the flags
-		 * are `rightSlotMemory`'s projection for `rightSlotKey`, and a persisted key
-		 * would name a conversation from the previous process (see `rightSlotKey`).
-		 * `isCodeReviewPaneOpen` is in this list from its arrival: the memory is what
-		 * persists the code review pane, never the flag.
-		 */
-		isCanvasOpen: _canvas,
-		isRunPanelOpen: _run,
-		isBrowserPaneOpen: _browser,
-		isConsolePaneOpen: _console,
-		isCodeReviewPaneOpen: _code,
+		isRightCanvasOpen: _rightCanvasOpen,
 		rightSlotKey: _key,
-		/*
-		 * THE READER IS A MODE OF THE PANE, not a preference (`docs/run-sidebar.md`
-		 * § 3.5): a restored `true` would tell the resolver to split the slot on a
-		 * launch whose pane is at its roster. The split PREFERENCE beside it
-		 * (`rightSlotSplit`) does persist.
-		 */
-		runReaderOpen: _readerOpen,
 		...persisted
 	} = state;
-	/*
-	 * The memory is read off the state rather than destructured out of it: `persisted`
-	 * then keeps the field's own type, so the filtered value below is an OVERRIDE of a
-	 * present field rather than a property the omit-type says cannot exist.
-	 */
 	return {
 		...persisted,
 		rightSlotMemory: persistableRightSlotMemory(state.rightSlotMemory),
@@ -3777,11 +3070,13 @@ export function mergePersistedUiPreferences(
 	const blob = (persisted ?? {}) as Partial<UiPreferencesState> &
 		Record<string, unknown>;
 	const {
+		isRightCanvasOpen: _rightCanvasOpen,
 		isCanvasOpen: _canvas,
 		isRunPanelOpen: _run,
 		isBrowserPaneOpen: _browser,
 		isConsolePaneOpen: _console,
 		isCodeReviewPaneOpen: _code,
+		rightSlotSplit: _rightSlotSplit,
 		workspaceTabs: _workspaceTabs,
 		workspaceAutoClose: _workspaceAutoClose,
 		workspaceTabOrder: _workspaceTabOrder,
@@ -3801,16 +3096,11 @@ export function mergePersistedUiPreferences(
 		overviewCardSections: sanitizeOverviewCardSections(
 			blob.overviewCardSections,
 		),
-		isRightCanvasOpen:
-			typeof blob.isRightCanvasOpen === "boolean"
-				? blob.isRightCanvasOpen
-				: current.isRightCanvasOpen,
+		isRightCanvasOpen: current.isRightCanvasOpen,
 		finderFiles: sanitizeFinderPreferences(blob.finderFiles),
 		rightSlotKey: current.rightSlotKey,
 		rightSlotMemory: memorySanitize(blob.rightSlotMemory),
-		rightSlotLegacySeed: isMemoryPane(blob.rightSlotLegacySeed)
-			? blob.rightSlotLegacySeed
-			: null,
+		rightSlotLegacySeed: normalizeMemoryPane(blob.rightSlotLegacySeed),
 		/*
 		 * THE SHORTCUT OVERRIDES ARE RE-VALIDATED, never trusted (issue #928):
 		 * `localStorage` can be hand-edited, written by an older build, or left
@@ -3878,30 +3168,15 @@ export function migrateUiPreferences(
 	if (version < 1) foldLegacyPaneWidths(blob);
 	if (version < 2) for (const key of RETIRED_IN_V2) delete blob[key];
 	if (version < 3) {
-		/*
-		 * v3 LIFTS THE FOUR GLOBAL FLAGS INTO THE ONE-SHOT SEED, and deletes them
-		 * UNCONDITIONALLY - the second half is what makes the step idempotent and what
-		 * stops a flag from being persisted again by the fresh blob's first write.
-		 *
-		 * WHICH FLAG WINS, when a hand-edited or oddly-written blob carries more than
-		 * one: the slot's own precedence order (canvas -> run -> browser -> console),
-		 * read from `MEMORY_PANES`, which is the same order `activeRightSlotPane`
-		 * answers with. Two orders would be two answers to "which pane was up?".
-		 *
-		 * The seed is what the FIRST BIND plants on the session it lands on (see
-		 * `rightSlotLegacySeed`): the migrated profile was looking at that pane, so
-		 * opening onto a conversation with nothing is the honest reading, and a first
-		 * launch onto a draft drops it.
-		 */
 		let seed: MemoryPane | null = null;
-		for (const pane of MEMORY_PANES) {
-			if (blob[memoryPaneFlag(pane)] === true) {
-				seed = pane;
+		for (const [pane, flag] of LEGACY_MEMORY_FLAGS) {
+			if (blob[flag] === true) {
+				seed = normalizeMemoryPane(pane);
 				break;
 			}
 		}
 		if (seed !== null) blob.rightSlotLegacySeed = seed;
-		for (const pane of MEMORY_PANES) delete blob[memoryPaneFlag(pane)];
+		for (const [, flag] of LEGACY_MEMORY_FLAGS) delete blob[flag];
 	}
 	if (version < 4)
 		blob.finderFiles = sanitizeFinderPreferences(blob.finderFiles);
@@ -3925,8 +3200,13 @@ export function migrateUiPreferences(
 				blob.isConsolePaneOpen ||
 				blob.isCodeReviewPaneOpen,
 		);
-		if (typeof blob.isRightCanvasOpen !== "boolean") {
-			blob.isRightCanvasOpen = wasAnyRightPaneOpen;
+		if (wasAnyRightPaneOpen && blob.rightSlotLegacySeed == null) {
+			blob.rightSlotLegacySeed = "canvas";
+		} else if (blob.rightSlotLegacySeed != null) {
+			blob.rightSlotLegacySeed = normalizeMemoryPane(blob.rightSlotLegacySeed);
+		}
+		if (blob.rightSlotMemory !== undefined) {
+			blob.rightSlotMemory = memorySanitize(blob.rightSlotMemory);
 		}
 		if (typeof blob.overviewCardOpen !== "boolean") {
 			blob.overviewCardOpen = true;

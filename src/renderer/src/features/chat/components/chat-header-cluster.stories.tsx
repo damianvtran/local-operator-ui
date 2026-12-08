@@ -80,9 +80,7 @@ const Cluster = ({
 }) => {
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: false,
-			isCanvasOpen: false,
-			isBrowserPaneOpen: false,
+			isRightCanvasOpen: false,
 		});
 	}, []);
 	return (

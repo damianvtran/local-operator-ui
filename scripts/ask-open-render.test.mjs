@@ -339,10 +339,7 @@ const reset = () => {
 		isAskDrawerOpen: false,
 		askDrawerScope: "session",
 		askDrawerEvictedPane: null,
-		isCanvasOpen: false,
-		isRunPanelOpen: false,
-		isBrowserPaneOpen: false,
-		isConsolePaneOpen: false,
+		isRightCanvasOpen: false,
 	});
 	useConversationInputStore.setState({ inputByConversation: {} });
 	for (const node of document.body.querySelectorAll("[data-test-door]")) {
@@ -660,7 +657,7 @@ test("another pane taking the slot is read as a dismissal: the user chose someth
 	const row = ask("open");
 	await view.show("c-a", withRows([row]));
 	await act(async () => {
-		useUiPreferencesStore.getState().setCanvasOpen(true);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	});
 	assert.equal(view.flag(), false, "the canvas claimed the slot");
 	assert.equal(askDismissals.has("c-a"), true);
@@ -696,17 +693,17 @@ test("the drawer's own close over a queue that emptied is NOT a dismissal", asyn
 test("the withdraw-kind closes still GIVE THE DISPLACED PANE BACK: Escape and an emptied queue are not the rail's press (#1079)", async (t) => {
 	const view = await rig(t);
 	await act(async () => {
-		useUiPreferencesStore.getState().setCanvasOpen(true);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	});
 	await view.show("c-a", withRows([ask("open")]));
 	const state = () => useUiPreferencesStore.getState();
 	assert.equal(state().isAskDrawerOpen, true);
 	assert.equal(
-		state().isCanvasOpen,
+		state().isRightCanvasOpen,
 		false,
 		"the drawer borrowed the canvas's slot",
 	);
-	assert.equal(state().askDrawerEvictedPane, "isCanvasOpen");
+	assert.equal(state().askDrawerEvictedPane, "isRightCanvasOpen");
 	/*
 	 * ESCAPE is the drawer's own door, and "dismiss this overlay" is not "empty the
 	 * slot": the borrow is given back rather than retracted, which is the U6
@@ -723,7 +720,7 @@ test("the withdraw-kind closes still GIVE THE DISPLACED PANE BACK: Escape and an
 		);
 	});
 	assert.equal(state().isAskDrawerOpen, false);
-	assert.equal(state().isCanvasOpen, true, "the canvas comes back");
+	assert.equal(state().isRightCanvasOpen, true, "the canvas comes back");
 	assert.equal(state().askDrawerEvictedPane, null);
 	/*
 	 * The QUEUE EMPTYING under the open drawer (#864) closes through the same
@@ -735,11 +732,11 @@ test("the withdraw-kind closes still GIVE THE DISPLACED PANE BACK: Escape and an
 		true,
 		"a fresh conversation opens again",
 	);
-	assert.equal(state().isCanvasOpen, false, "over the canvas again");
+	assert.equal(state().isRightCanvasOpen, false, "over the canvas again");
 	await view.show("c-b", liveEmpty());
 	assert.equal(state().isAskDrawerOpen, false, "the drawer closed itself");
 	assert.equal(
-		state().isCanvasOpen,
+		state().isRightCanvasOpen,
 		true,
 		"and the pane it displaced is handed back",
 	);
@@ -1063,17 +1060,17 @@ test("StrictMode's second effect pass is not a second 'once'", async (t) => {
 test("the policy opens through the store's one writer, borrowing a durable pane a withdrawal gives back", async (t) => {
 	const view = await rig(t);
 	await act(async () => {
-		useUiPreferencesStore.getState().setCanvasOpen(true);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	});
 	await view.show("c-a", withRows([ask("open")]));
 	const state = () => useUiPreferencesStore.getState();
 	assert.equal(state().isAskDrawerOpen, true);
 	assert.equal(
-		state().isCanvasOpen,
+		state().isRightCanvasOpen,
 		false,
 		"the slot is borrowed from the canvas",
 	);
-	assert.equal(state().askDrawerEvictedPane, "isCanvasOpen");
+	assert.equal(state().askDrawerEvictedPane, "isRightCanvasOpen");
 	/*
 	 * THE DOOR THAT STILL GIVES IT BACK IS ESCAPE, NOT THE X (#1079): this cell's claim
 	 * is about the BORROW, and the only closes that still return it are the ones nobody
@@ -1088,7 +1085,7 @@ test("the policy opens through the store's one writer, borrowing a durable pane 
 		);
 	});
 	assert.equal(state().isAskDrawerOpen, false, "the withdrawal closed it");
-	assert.equal(state().isCanvasOpen, true, "and the close gives it back");
+	assert.equal(state().isRightCanvasOpen, true, "and the close gives it back");
 });
 
 /*
@@ -1102,21 +1099,21 @@ test("the policy opens through the store's one writer, borrowing a durable pane 
 test("the drawer's X is the pressed kind: it empties the slot rather than handing the pane back (#1079)", async (t) => {
 	const view = await rig(t);
 	await act(async () => {
-		useUiPreferencesStore.getState().setCanvasOpen(true);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	});
 	await view.show("c-a", withRows([ask("open")]));
 	const state = () => useUiPreferencesStore.getState();
 	assert.equal(state().isAskDrawerOpen, true);
 	assert.equal(
-		state().isCanvasOpen,
+		state().isRightCanvasOpen,
 		false,
 		"the drawer borrowed the canvas's slot",
 	);
-	assert.equal(state().askDrawerEvictedPane, "isCanvasOpen");
+	assert.equal(state().askDrawerEvictedPane, "isRightCanvasOpen");
 	await view.press("Close asks");
 	assert.equal(state().isAskDrawerOpen, false, "the X closed it");
 	assert.equal(
-		state().isCanvasOpen,
+		state().isRightCanvasOpen,
 		false,
 		"the canvas does NOT come back: the X is the user's own press, so it asks for an empty slot exactly as the rail item, the menu row and the chip do",
 	);

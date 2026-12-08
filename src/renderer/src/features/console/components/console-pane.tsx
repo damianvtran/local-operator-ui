@@ -161,6 +161,11 @@ export interface ConsolePaneProps {
 	 * false`) is never guarded — typing without Enter runs nothing.
 	 */
 	allowCommandSubmit?: (intent: ConsoleCommandIntent) => boolean;
+	/**
+	 * When true, this console is hosted inside the unified `RightCanvas` tab
+	 * strip, omitting the redundant outer 40px close chrome and OS caption inset.
+	 */
+	embedded?: boolean;
 }
 
 export const ConsolePane: FC<ConsolePaneProps> = ({
@@ -168,6 +173,7 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	draft,
 	onClose,
 	allowCommandSubmit,
+	embedded = false,
 }) => {
 	/*
 	 * THE CONSOLE'S OWNER, WHICH IS NOT ALWAYS A CONVERSATION.
@@ -1321,39 +1327,22 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				 * summary switches to a compact spelling and the title yields below
 				 * 420px rather than overprinting or spilling the Close control.
 				 */
-				"panel-top-pad relative flex h-full flex-col bg-elevated @container/consolepane",
+				"relative flex h-full flex-col bg-elevated @container/consolepane",
+				!embedded && "panel-top-pad",
 			)}
-			data-glass-region="pane"
+			data-glass-region={embedded ? undefined : "pane"}
 			data-tour-tag="console-pane"
 		>
 			{/*
-			 * The pane's header: 40px, the slot's own height, so the bar does not move
-			 * when the user switches mode. NO GROUND OF ITS OWN (`bg-sunken` until the
-			 * canvas chrome pass): the bar is transparent so the pane reads as one
-			 * surface, and the terminal below is what bounds it.
+			 * The pane's header: 40px standalone, slim 32px contextual toolbar when
+			 * embedded beneath `RightCanvasTabStrip`.
 			 */}
 			<div
 				className={cn(
-					"flex h-10 shrink-0 items-center justify-between gap-2 px-2",
-					/*
-					 * THE CONTROLS' CORNER, RESERVED (chat redesign §J4). On Windows and Linux
-					 * Electron draws the caption buttons into the client area's top-right 40px,
-					 * and a pane's toolbar is the row that reaches the window's right edge while
-					 * that pane is open - so its trailing control has to end before them.
-					 *
-					 * PADDING here where the chat header uses a spacer, and the difference is the
-					 * row rather than the rule: this row is a single `justify-between` line whose
-					 * last child IS the control that must clear the buttons, so reserving the
-					 * width at the end is the same thing as moving it left. The header cannot use
-					 * padding because its action cluster is `ml-auto` inside a row that can wrap,
-					 * and padding there would spend the buttons' width on the wrapped line too.
-					 * `max(0.5rem, ...)` keeps the row's own 8px at rest, which is where
-					 * `--chrome-inset-end` is 0 (macOS, and every native-frame launch). The inset
-					 * is the shell's `--chrome-inset-end-pane` - the OS buttons' width LESS the 44px
-					 * panel rail that now stands under their trailing part (#872) - with the full
-					 * inset as the fallback for a pane rendered outside the shell.
-					 */
-					"[padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+					"flex shrink-0 items-center justify-between gap-2 px-2",
+					embedded
+						? "h-8"
+						: "h-10 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
 				)}
 				data-tour-tag="console-pane-header"
 			>
@@ -1367,16 +1356,17 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 					)}
 				>
 					{/* The pane's title at the slot's own title step, not louder: the pane's
-					    contents name it, which is the browser pane's measured D4. It yields to
-					    the surface's command at narrow widths (D7); the command already
-					    truncates. */}
-					<span
-						className={cn(
-							"min-w-0 truncate font-sans text-meta text-ink-dim @max-[460px]/consolepane:hidden",
-						)}
-					>
-						{t("ui.console.pane.label")}
-					</span>
+					    contents name it, which is the browser pane's measured D4. Omitted
+					    when embedded because the unified tab strip already labels this tab. */}
+					{!embedded && (
+						<span
+							className={cn(
+								"min-w-0 truncate font-sans text-meta text-ink-dim @max-[460px]/consolepane:hidden",
+							)}
+						>
+							{t("ui.console.pane.label")}
+						</span>
+					)}
 					{/* The surface's own command, which §6.5 makes load-bearing: a person
 					    looking at this bar and an agent reading `console_list` describe the
 					    same object. Truncated rather than wrapped in a 40px bar. */}
@@ -1578,21 +1568,19 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 							</Button>
 						</Tooltip>
 					) : null}
-					{/* THE SAME EXIT AS THE SLOT'S OTHER THREE PANES: the same glyph, size
-					    and tooltip in the same corner, because an icon-only control whose
-					    siblings all carry a label is the one that gets mistaken for
-					    something else. */}
-					<Tooltip content={t("ui.console.pane.close")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.console.pane.close")}
-							onClick={onClose}
-							data-tour-tag="console-pane-close"
-						>
-							<PanelRightClose aria-hidden="true" />
-						</Button>
-					</Tooltip>
+					{!embedded && (
+						<Tooltip content={t("ui.console.pane.close")}>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.console.pane.close")}
+								onClick={onClose}
+								data-tour-tag="console-pane-close"
+							>
+								<PanelRightClose aria-hidden="true" />
+							</Button>
+						</Tooltip>
+					)}
 				</div>
 			</div>
 			{/*

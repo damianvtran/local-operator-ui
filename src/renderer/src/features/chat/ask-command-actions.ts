@@ -17,6 +17,7 @@ import {
 	panelSessionIdOfView,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import { CONSOLE_CANVAS_TAB, useCanvasStore } from "@shared/store/canvas-store";
 import {
 	type ConsoleCommandIntent,
 	useUiPreferencesStore,
@@ -113,7 +114,9 @@ export function fileAskCommand(request: {
 		questionId: request.questionId,
 	});
 	dropConsoleCommandOnLeave(filed);
-	ui.setConsolePaneOpen(true);
+	useCanvasStore
+		.getState()
+		.openCanvasTab(request.sessionId, CONSOLE_CANVAS_TAB);
 	return true;
 }
 

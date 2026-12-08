@@ -8,7 +8,10 @@ import { READ_ENCODING, viewerFor } from "@features/chat/utils/viewer-routing";
 import { desktopRequest } from "@shared/api/local-operator/desktop-api";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { isRemoteFilePath } from "@shared/lib/remote-file-path";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import {
+	createDocumentCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import type { FC } from "react";
 import { memo, useCallback, useMemo } from "react";
@@ -138,6 +141,10 @@ const CanvasFileViewerComponent: FC<CanvasFileViewerProps> = ({
 				setOpenTabs(conversationId, updatedTabs);
 				setSelectedTab(conversationId, document.id);
 				setViewMode(conversationId, "documents");
+				state.openCanvasTab(
+					conversationId,
+					createDocumentCanvasTab(document.id, document.title),
+				);
 				onSwitchToDocumentView(document.id);
 			};
 

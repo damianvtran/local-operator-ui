@@ -14,7 +14,13 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useResolvedAppearance } from "@shared/themes/use-resolved-appearance";
-import { AlertTriangle, Globe, ShieldCheck, X } from "lucide-react";
+import {
+	AlertTriangle,
+	ExternalLink,
+	Globe,
+	ShieldCheck,
+	X,
+} from "lucide-react";
 import type { ComponentProps, FC } from "react";
 import {
 	useCallback,
@@ -184,24 +190,6 @@ const PasskeyNoticeWithExtensions: FC<PasskeyNoticeHostProps> = (props) => {
  * a UI lock, so there is nothing to render for it here.
  */
 
-/** The rect in CSS pixels, rounded, because Electron positions a native view in
- * device-independent pixels and a fractional origin shows as a seam. */
-
-function measure(element: HTMLElement): {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-} {
-	const rect = element.getBoundingClientRect();
-	return {
-		x: Math.round(rect.left),
-		y: Math.round(rect.top),
-		width: Math.round(rect.width),
-		height: Math.round(rect.height),
-	};
-}
-
 export interface BrowserSurfaceProps {
 	/** Which tabs this host shows. See the header comment. A host may pass a fresh
 	 * object on every render: the surface keys its filters on the scope's VALUE (see
@@ -271,6 +259,21 @@ export interface BrowserSurfaceProps {
 	 * host that must not offer one.
 	 */
 	onShowAllTabs?: () => void;
+	/**
+	 * Whether this surface renders its own tab strip (`"standalone"`, the default
+	 * for `/browser` and `BrowserPane`) or integrates its tabs into the Unified
+	 * Right Canvas tab strip (`"canvas-integrated"`, `redesign-spec.md` §4.2).
+	 *
+	 * In `"canvas-integrated"` mode the single `<BrowserSurface>` keeps the URL
+	 * bar, find bar, transfer/permission/passkey notices, approvals dock/dialog,
+	 * and single `WebContentsView` rect reporter while omitting the duplicate
+	 * nested tab strip.
+	 */
+	chromeMode?: "standalone" | "canvas-integrated";
+	/** Optional override for the tabpanel `aria-labelledby` when tabs are hosted externally. */
+	externalTabLabelledBy?: string;
+	/** Optional override for the tabpanel element `id` when tabs are hosted externally. */
+	externalTabPanelId?: string;
 }
 
 const DEFAULT_APPROVAL_HEADER = defaultApprovalHeaderLabel;
@@ -301,8 +304,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	dockSurfaceTag,
 	approvalHeaderLabel = DEFAULT_APPROVAL_HEADER,
 	onShowAllTabs,
+	chromeMode = "standalone",
+	externalTabLabelledBy,
+	externalTabPanelId,
 }) => {
-	const tabPanelId = useId();
+	const generatedTabPanelId = useId();
+	const tabPanelId = externalTabPanelId ?? generatedTabPanelId;
 	/**
 	 * WHY BOTH: `useId()` names this surface's tab panel elements (main's redesign,
 	 * used at four sites below), and `useI18nLocale()` subscribes this component to
@@ -706,14 +713,18 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 
 	const availability = state?.availability;
 	const waitingForBrowser = availability && availability.status !== "ready";
-	const routeViewportReady =
-		isRoutePage && chrome.available && !waitingForBrowser;
-	// React 18 can replay effects without reattaching the DOM ref. The tracker
-	// must resample the attached node after the transport's replay cleanup, even
-	// if its bounds did not move. The render gate also tears it down when the
-	// ready node is replaced by the startup or retry UI, not just on route exit.
+	const viewportReady = chrome.available && !waitingForBrowser;
+	// ---- layout: report the rectangle ---------------------------------------
+	// React 18 can replay effects without reattaching the DOM ref, and
+	// ResizeObserver alone misses position-only x/y shifts (sidebar collapse,
+	// Overview Card tier change, or divider movement without changing contentRef
+	// width/height). Both route and embedded hosts therefore share
+	// `measureBrowserRouteRect` (inward integer containment inside `.workspace-frame`
+	// + its 0.3r bottom-end corner inset) and `trackBrowserRouteRect` (rAF diffing
+	// that emits zero IPC when bounds are unchanged and synchronously reports
+	// `null` on unmount so switching to any non-browser tab hides the native view).
 	useLayoutEffect(() => {
-		if (!routeViewportReady) return;
+		if (!viewportReady) return;
 		const element = contentRef.current;
 		if (!element) return;
 		// Both the native host and overlay hit tests read the same safe box.
@@ -724,38 +735,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			unregisterRect();
 			stop();
 		};
-	}, [chrome.setContentRect, routeViewportReady]);
-
-	// ---- layout: report the rectangle ---------------------------------------
-	// `useLayoutEffect` so the first report lands before the browser paints: with
-	// a passive effect the view would appear one frame after the chrome, which is
-	// a flash of the placeholder under it.
-	useLayoutEffect(() => {
-		if (isRoutePage) return;
-		const element = contentRef.current;
-		if (!element) return;
-		// Preserve the embedded Chat Browser's layout and measurement path.
-		const report = (): void => chrome.setContentRect(measure(element));
-		report();
-		// The SAME box, offered to the overlay policy: an overlay that is only
-		// sometimes over the page (every shared `Tooltip`) decides whether it needs
-		// the view hidden by overlapping THIS rect, not a copy of it that could drift.
-		const unregisterRect = registerBrowserViewRect(() => measure(element));
-		const observer = new ResizeObserver(report);
-		observer.observe(element);
-		// Also on window resize: a monitor switch changes the device pixel ratio
-		// without necessarily changing this element's CSS box (design 11.2 names
-		// "devicePixelRatio changes on a monitor switch" as a source of rect
-		// change), and the observer cannot see that.
-		window.addEventListener("resize", report);
-		return () => {
-			unregisterRect();
-			observer.disconnect();
-			window.removeEventListener("resize", report);
-			// The surface is going away: nothing knows where the view belongs now.
-			chrome.setContentRect(null);
-		};
-	}, [chrome.setContentRect, isRoutePage]);
+	}, [chrome.setContentRect, viewportReady]);
 
 	// A banner click names the pending request; the band is already rendering it,
 	// so the only job here is to make sure this surface is showing current state.
@@ -1244,39 +1224,41 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    round 2, A-2), and discarding it here would leave the one caller that needs
 			    the answer with nothing to read. Every other chrome call stays fired-and-
 			    forgotten, which is what `void` says. */}
-				<div className="relative">
-					<BrowserTabStrip
-						tabPanelId={tabPanelId}
-						tabs={tabs}
-						sessions={sessions}
-						activeTabId={state?.activeTabId ?? null}
-						waiting={queue.waiting}
-						onActivate={(tabId, trusted) =>
-							void chrome.activateTab(tabId, trusted)
-						}
-						onClose={closeTab}
-						onCloseTabs={(intent) => chrome.closeTabs(intent)}
-						onNewTab={() => void chrome.newTab(hostSessionId)}
-						onReorder={(ids) => chrome.reorderTabs(ids)}
-						onTabAction={(id, action) => {
-							void chrome.actOnTab(id, action).then((outcome) => {
-								// A failed navigation still retains an active plain-user copy. Reveal
-								// an actual destination, never a refusal that created none; do not
-								// copy conversation association just to make the failure inspectable.
-								if (
-									outcome?.tabId != null &&
-									action === "duplicate" &&
-									tabScope !== "all"
-								)
-									onShowAllTabs?.();
-							});
-						}}
-						newTabLabel={newTabLabel}
-						onHandOver={(tab) => setHandOverTab(tab)}
-						onRevokeHandOver={(tabId) => void chrome.revokeHandOver(tabId)}
-						onShowTabActionsMenu={chrome.showTabActionsMenu}
-					/>
-				</div>
+				{chromeMode !== "canvas-integrated" && (
+					<div className="relative">
+						<BrowserTabStrip
+							tabPanelId={tabPanelId}
+							tabs={tabs}
+							sessions={sessions}
+							activeTabId={state?.activeTabId ?? null}
+							waiting={queue.waiting}
+							onActivate={(tabId, trusted) =>
+								void chrome.activateTab(tabId, trusted)
+							}
+							onClose={closeTab}
+							onCloseTabs={(intent) => chrome.closeTabs(intent)}
+							onNewTab={() => void chrome.newTab(hostSessionId)}
+							onReorder={(ids) => chrome.reorderTabs(ids)}
+							onTabAction={(id, action) => {
+								void chrome.actOnTab(id, action).then((outcome) => {
+									// A failed navigation still retains an active plain-user copy. Reveal
+									// an actual destination, never a refusal that created none; do not
+									// copy conversation association just to make the failure inspectable.
+									if (
+										outcome?.tabId != null &&
+										action === "duplicate" &&
+										tabScope !== "all"
+									)
+										onShowAllTabs?.();
+								});
+							}}
+							newTabLabel={newTabLabel}
+							onHandOver={(tab) => setHandOverTab(tab)}
+							onRevokeHandOver={(tabId) => void chrome.revokeHandOver(tabId)}
+							onShowTabActionsMenu={chrome.showTabActionsMenu}
+						/>
+					</div>
+				)}
 				{/* THE PERMANENT ADDRESS ROW (S5, LOH-13). One 37px in-flow band
 			    between the strip and the page: Back, Forward, Reload/Stop, Home, the
 			    field with its site mark, the fixed 28px Approvals control and the
@@ -1393,6 +1375,23 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 										</span>
 									)}
 								</span>
+							)}
+							{chromeMode === "canvas-integrated" && onShowAllTabs && (
+								<Tooltip
+									side="top"
+									align="end"
+									content={t("ui.browser.browser_surface.show_all_tabs")}
+								>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										onClick={onShowAllTabs}
+										aria-label={t("ui.browser.browser_surface.show_all_tabs")}
+										data-tour-tag="browser-canvas-all-tabs"
+									>
+										<ExternalLink aria-hidden className="size-3.5" />
+									</Button>
+								</Tooltip>
 							)}
 							<BrowserPageMenu
 								disabled={tabs.length === 0}
@@ -1639,11 +1638,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					id={tabPanelId}
 					role="tabpanel"
 					aria-labelledby={
-						tabs.some((tab) => tab.tabId === state?.activeTabId)
+						externalTabLabelledBy ??
+						(tabs.some((tab) => tab.tabId === state?.activeTabId)
 							? `${tabPanelId}-tab-${state?.activeTabId}`
-							: undefined
+							: undefined)
 					}
 					aria-label={
+						externalTabLabelledBy ||
 						tabs.some((tab) => tab.tabId === state?.activeTabId)
 							? undefined
 							: newTabLabel

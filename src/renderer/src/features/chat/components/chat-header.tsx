@@ -479,17 +479,12 @@ const WorkspaceCanvasTrigger: FC<{
 		const rightSlotMemory = useUiPreferencesStore((s) => s.rightSlotMemory);
 		const openCanvasTabsCount = useCanvasStore((s) =>
 			canvasConversationId
-				? (s.conversations[canvasConversationId]?.openTabs.length ?? 0)
+				? (s.conversations[canvasConversationId]?.tabs.length ?? 0)
 				: 0,
 		);
 		const platform = useMemo(rendererPlatform, []);
 
-		const rightCanvasOpen =
-			drawnPane === "canvas" ||
-			drawnPane === "browser" ||
-			drawnPane === "console" ||
-			drawnPane === "code" ||
-			drawnPane === "run";
+		const rightCanvasOpen = drawnPane === "canvas";
 
 		const canvasShortcut = displayChord("panel.canvas", bindings, platform);
 		const browserShortcut = displayChord("panel.browser", bindings, platform);
@@ -583,7 +578,10 @@ const WorkspaceCanvasTrigger: FC<{
 						onSelect={() =>
 							onToggleBrowser
 								? onToggleBrowser()
-								: runWorkspacePanelAction("browser")
+								: runWorkspacePanelAction("browser", {
+										canvasConversationId,
+										sessionId,
+									})
 						}
 					>
 						<Globe aria-hidden="true" />
@@ -598,6 +596,7 @@ const WorkspaceCanvasTrigger: FC<{
 							onOpenConsole
 								? onOpenConsole()
 								: runWorkspacePanelAction("console", {
+										canvasConversationId,
 										sessionId,
 										consoleOwner,
 									})
@@ -623,7 +622,10 @@ const WorkspaceCanvasTrigger: FC<{
 						onSelect={() =>
 							onOpenCodeReview
 								? onOpenCodeReview()
-								: runWorkspacePanelAction("code")
+								: runWorkspacePanelAction("code", {
+										canvasConversationId,
+										sessionId,
+									})
 						}
 					>
 						<GitPullRequest aria-hidden="true" />

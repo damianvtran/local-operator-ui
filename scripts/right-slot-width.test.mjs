@@ -28,7 +28,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
-			'export { useUiPreferencesStore, persistedUiPreferences, migrateUiPreferences, UI_PREFERENCES_VERSION, resolveRightSlotWidth, resolveRightSlotOccupied, resolveRightSlotYieldsSidebar, resolveDrawnRightSlotPane, EMPTY_RIGHT_SLOT_ROUTE, DEFAULT_RIGHT_SLOT_WIDTH, RUN_PANEL_MIN_PX, BROWSER_PANEL_MIN_PX, CONSOLE_PANEL_MIN_PX } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { useUiPreferencesStore, persistedUiPreferences, migrateUiPreferences, UI_PREFERENCES_VERSION, resolveRightSlotWidth, resolveRightCanvasWidth, resolveRightSlotOccupied, resolveRightSlotYieldsSidebar, resolveDrawnRightSlotPane, EMPTY_RIGHT_SLOT_ROUTE, DEFAULT_RIGHT_SLOT_WIDTH, RUN_PANEL_MIN_PX, BROWSER_PANEL_MIN_PX, CONSOLE_PANEL_MIN_PX } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { CHAT_PANE_MIN_PX, CANVAS_PANE_MIN_PX, RIGHT_SLOT_MAX_PX, canvasDockWidth, resolveSidebarLayout, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_COLLAPSED_WIDTH } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -55,6 +55,7 @@ const {
 	migrateUiPreferences,
 	UI_PREFERENCES_VERSION,
 	resolveRightSlotWidth,
+	resolveRightCanvasWidth,
 	resolveRightSlotOccupied,
 	resolveRightSlotYieldsSidebar,
 	resolveDrawnRightSlotPane,
@@ -76,29 +77,17 @@ const {
 const withPane = (pane, width) => ({
 	...useUiPreferencesStore.getState(),
 	rightSlotWidth: width,
-	isCanvasOpen: pane === "canvas",
-	isRunPanelOpen: pane === "run",
-	isBrowserPaneOpen: pane === "browser",
-	isConsolePaneOpen: pane === "console",
+	isRightCanvasOpen: pane === "canvas",
 	isAskDrawerOpen: pane === "ask",
-	isCodeReviewPaneOpen: pane === "code",
-	/*
-	 * A route every pane is drawable on: the facts the slot's readers take since
-	 * #868. These cells are about the WIDTH arithmetic, so the route is the
-	 * drawable one; the route matrix is `claimed`'s subject below.
-	 */
 	rightSlotRoute: { mounted: true, session: true },
 });
 
 /** Every occupant of the right slot, in the resolver's own precedence order. */
-const ALL_PANES = ["canvas", "ask", "run", "browser", "console", "code"];
+const ALL_PANES = ["canvas", "ask"];
 
 const ROW = 1400;
 
 test("a dragged width is what every pane renders: switching surfaces stops resizing (#677)", () => {
-	// The reporter's repro, at the resolver: the same row, the same shared 700,
-	// whichever pane is up - the canvas and the asks drawer included, which the
-	// resolver used to hold to the canvas dock's own 560 cap.
 	const width = 700;
 	const values = ALL_PANES.map((pane) =>
 		resolveRightSlotWidth(ROW, withPane(pane, width)),
@@ -109,42 +98,34 @@ test("a dragged width is what every pane renders: switching surfaces stops resiz
 	);
 });
 
-test("unset opens every pane at the ONE default, so switching panes never re-sizes the slot (#872 follow-up)", () => {
-	// The defect: with nothing dragged, run opened at 420, browser at 640, the
-	// console at 796 and the canvas at 800, so the slot (and the chat column
-	// beside it) moved on every switch. One number now for every pane that can
-	// occupy the slot: the canvas and the asks drawer used to open at the dock's
-	// 560 even after the one default landed, which is the mismatch this cell
-	// pins shut.
-	const values = ALL_PANES.map((pane) =>
-		resolveRightSlotWidth(ROW, withPane(pane, 0)),
+test("unset opens unified Right Canvas at a true 50% split and AskDrawer at DEFAULT_RIGHT_SLOT_WIDTH", () => {
+	assert.equal(resolveRightSlotWidth(ROW, withPane("canvas", 0)), 700);
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: ROW,
+			rightSlotWidth: 0,
+			tabFloor: BROWSER_PANEL_MIN_PX,
+		}),
+		700,
 	);
-	assert.deepEqual(
-		values,
-		ALL_PANES.map(() => DEFAULT_RIGHT_SLOT_WIDTH),
+	assert.equal(
+		resolveRightSlotWidth(ROW, withPane("ask", 0)),
+		DEFAULT_RIGHT_SLOT_WIDTH,
 	);
-	// 640 is the number the browser already shipped and 80 console columns at the
-	// shipped face (`console-pane.test.mjs` pins the column arithmetic); stated
-	// here so a retune is a visible edit to a test, not a drift.
 	assert.equal(DEFAULT_RIGHT_SLOT_WIDTH, 640);
 });
 
-/*
- * ONE BAND FOR EVERY PANE (the uniform-widths change): at a row wide enough to
- * host anything, every pane opens at the one default and every pane can be
- * dragged to the one ceiling; at a row too narrow to hold a pane beside the
- * conversation's floor, every pane takes the SAME leftover rather than one pane
- * keeping a tighter private cap.
- */
-test("every pane shares one default and one ceiling at a wide row, and the leftover keeps the 480 chat floor at a narrow one", () => {
+test("every pane shares one ceiling at a wide row, and the leftover keeps the 480 chat floor at a narrow one", () => {
 	const wide = 2800;
-	for (const pane of ALL_PANES) {
-		assert.equal(
-			resolveRightSlotWidth(wide, withPane(pane, 0)),
-			DEFAULT_RIGHT_SLOT_WIDTH,
-			`${pane} does not open at the slot's one default`,
-		);
-	}
+	// At 2800px, 50% split (1400) caps at RIGHT_SLOT_MAX_PX (1200).
+	assert.equal(
+		resolveRightSlotWidth(wide, withPane("canvas", 0)),
+		RIGHT_SLOT_MAX_PX,
+	);
+	assert.equal(
+		resolveRightSlotWidth(wide, withPane("ask", 0)),
+		DEFAULT_RIGHT_SLOT_WIDTH,
+	);
 	assert.equal(RIGHT_SLOT_MAX_PX, 1200);
 	for (const pane of ALL_PANES) {
 		assert.equal(
@@ -175,48 +156,43 @@ test("every pane shares one default and one ceiling at a wide row, and the lefto
 	}
 });
 
-test("the one default is still bounded by the row: the conversation's floor wins (#872 follow-up)", () => {
-	// A row that cannot host 640 beside the 480 chat floor gives the pane the
-	// leftover, identically for every pane - the default is a preference.
+test("the default is still bounded by the row: the conversation's floor wins", () => {
+	// At row = 1040 (480 + 560), 50% is 520 <= 560, while ask's 640 caps to 560.
 	const row = CHAT_PANE_MIN_PX + 560;
-	const values = ["run", "browser", "console"].map((pane) =>
-		resolveRightSlotWidth(row, withPane(pane, 0)),
-	);
-	assert.deepEqual(values, [560, 560, 560]);
+	assert.equal(resolveRightSlotWidth(row, withPane("canvas", 0)), 520);
+	assert.equal(resolveRightSlotWidth(row, withPane("ask", 0)), 560);
 	// Before the row is measured (0) the preference is the honest answer.
 	assert.equal(
-		resolveRightSlotWidth(0, withPane("run", 0)),
+		resolveRightSlotWidth(0, withPane("canvas", 0)),
 		DEFAULT_RIGHT_SLOT_WIDTH,
 	);
 });
 
-test("no pane resolves below its own floor, whatever it was shared from (#677 round 1, D2)", () => {
-	// The reviewer's repro: a shared 320 is legal from the run pane's own 320
-	// floor, and used to resolve canvas/run/browser/console ALL to 320 — a page
-	// drawn under its own 480 while its separator announced the same 320. The
-	// resolver holds each pane to its floor, and the separators' minWidths are
-	// the same constants, so the range a control reports and the width its pane
-	// draws cannot disagree.
+test("no tab floor resolves below its own minimum when dragged smaller (#677 round 1, D2)", () => {
 	const shared = RUN_PANEL_MIN_PX;
-	assert.equal(resolveRightSlotWidth(ROW, withPane("run", shared)), shared);
 	assert.equal(
-		resolveRightSlotWidth(ROW, withPane("browser", shared)),
+		resolveRightSlotWidth(
+			ROW,
+			withPane("canvas", shared),
+			BROWSER_PANEL_MIN_PX,
+		),
 		BROWSER_PANEL_MIN_PX,
 	);
 	assert.equal(
-		resolveRightSlotWidth(ROW, withPane("console", shared)),
+		resolveRightSlotWidth(
+			ROW,
+			withPane("canvas", shared),
+			CONSOLE_PANEL_MIN_PX,
+		),
 		CONSOLE_PANEL_MIN_PX,
 	);
 	assert.equal(
-		resolveRightSlotWidth(ROW, withPane("canvas", shared)),
+		resolveRightSlotWidth(ROW, withPane("canvas", shared), CANVAS_PANE_MIN_PX),
 		Math.min(CANVAS_PANE_MIN_PX, canvasDockWidth(ROW)),
 	);
 });
 
 test("from every floor upwards the one width still holds exactly (#677 round 1, D2)", () => {
-	// A lift, not a rewrite: at and above the highest floor every pane renders the
-	// shared value itself - the switch-equality #677 promised, now including the
-	// canvas and the asks drawer, whose dock cap no longer sits below it.
 	for (const width of [480, 700, 900]) {
 		const values = ALL_PANES.map((pane) =>
 			resolveRightSlotWidth(ROW, withPane(pane, width)),
@@ -229,35 +205,24 @@ test("from every floor upwards the one width still holds exactly (#677 round 1, 
 });
 
 test("the conversation's floor still wins over the shared width", () => {
-	// The leftover arithmetic is untouched by #677: a shared width cannot push
-	// the conversation below its floor.
 	const width = 900;
 	const row = CHAT_PANE_MIN_PX + 300;
-	assert.equal(resolveRightSlotWidth(row, withPane("browser", width)), 300);
+	assert.equal(
+		resolveRightSlotWidth(row, withPane("canvas", width), BROWSER_PANEL_MIN_PX),
+		300,
+	);
 	assert.equal(resolveRightSlotWidth(row, withPane("canvas", width)), 300);
 });
 
 /*
  * #868: THE ROUTE'S HALF OF THE SLOT'S TRUTH.
- *
- * The five pane flags persist across routes ON PURPOSE (what belongs to the
- * window's slot survives a conversation switch), so a claimed pane is not
- * always a pane a route can DRAW: the run panel needs run details, the
- * session-scoped asks drawer needs a conversation, and a route with no chat
- * surface mounts none of the five. The resolver and the header's occupancy
- * boolean have to answer from the route's facts (see `rightSlotRoute`) or a
- * flag that outlived its route reserves an empty column and paints the empty
- * band the operator reported.
  */
 const route = (mounted, session) => ({ mounted, session });
 /** The store's state with `pane` claimed and the route's facts set. */
 const claimed = (pane, facts, scope = "session") => ({
 	...useUiPreferencesStore.getState(),
 	rightSlotWidth: 0,
-	isCanvasOpen: pane === "canvas",
-	isRunPanelOpen: pane === "run",
-	isBrowserPaneOpen: pane === "browser",
-	isConsolePaneOpen: pane === "console",
+	isRightCanvasOpen: pane === "canvas",
 	isAskDrawerOpen: pane === "ask",
 	askDrawerScope: scope,
 	rightSlotRoute: facts,
@@ -269,16 +234,14 @@ test("a claimed pane the route cannot draw answers no width (#868)", () => {
 		resolveRightSlotWidth(ROW, claimed("ask", route(true, false))),
 		0,
 	);
-	// A route with no chat surface at all (settings, agents): none of the five
-	// mounts, so no flag holds the slot.
-	for (const pane of ["canvas", "run", "browser", "console", "ask"]) {
+	// A route with no chat surface at all (settings, agents): neither mounts, so no flag holds the slot.
+	for (const pane of ["canvas", "ask"]) {
 		assert.equal(
 			resolveRightSlotWidth(ROW, claimed(pane, route(false, false))),
 			0,
 			`${pane} held the slot on a route with no chat surface`,
 		);
 	}
-	// The occupancy boolean the header reserves from answers the same.
 	assert.equal(
 		resolveRightSlotOccupied(claimed("ask", route(true, false))),
 		false,
@@ -290,28 +253,17 @@ test("a claimed pane the route cannot draw answers no width (#868)", () => {
 });
 
 test("the drawable half is untouched: a pane the route mounts still holds the slot (#868)", () => {
-	// The fix must not release panes a route CAN draw - a second way of leaking
-	// the column would be no better than the first.
 	assert.equal(
-		resolveRightSlotWidth(ROW, claimed("run", route(true, true))),
-		DEFAULT_RIGHT_SLOT_WIDTH,
-	);
-	/*
-	 * THE ALWAYS-VISIBLE RAIL (D2): the run panel on a draft, or on a conversation
-	 * whose frame has not arrived, DRAWS - its notice ("needs a conversation",
-	 * "reading") - so it holds the slot like any other pane on a chat route.
-	 */
-	assert.equal(
-		resolveRightSlotWidth(ROW, claimed("run", route(true, false))),
-		DEFAULT_RIGHT_SLOT_WIDTH,
-	);
-	assert.equal(
-		resolveRightSlotOccupied(claimed("run", route(true, false))),
-		true,
+		resolveRightSlotWidth(ROW, claimed("canvas", route(true, true))),
+		700,
 	);
 	assert.equal(
 		resolveRightSlotWidth(ROW, claimed("canvas", route(true, false))),
-		Math.min(DEFAULT_RIGHT_SLOT_WIDTH, canvasDockWidth(ROW)),
+		700,
+	);
+	assert.equal(
+		resolveRightSlotOccupied(claimed("canvas", route(true, false))),
+		true,
 	);
 	assert.equal(
 		resolveRightSlotWidth(ROW, claimed("ask", route(true, true))),
@@ -324,7 +276,7 @@ test("the drawable half is untouched: a pane the route mounts still holds the sl
 		Math.min(DEFAULT_RIGHT_SLOT_WIDTH, canvasDockWidth(ROW)),
 	);
 	assert.equal(
-		resolveRightSlotOccupied(claimed("run", route(true, true))),
+		resolveRightSlotOccupied(claimed("canvas", route(true, true))),
 		true,
 	);
 	assert.equal(
@@ -336,8 +288,6 @@ test("the drawable half is untouched: a pane the route mounts still holds the sl
 		resolveRightSlotOccupied(claimed("none", route(true, true))),
 		false,
 	);
-	// The route facts are not persisted: they describe where the app IS, and the
-	// next launch publishes its own.
 	assert.equal(
 		"rightSlotRoute" in
 			persistedUiPreferences(useUiPreferencesStore.getState()),
@@ -457,21 +407,10 @@ test("a flag that outlived its route does not collapse the docked sidebar (#868,
 			assert.equal(layout.width, SIDEBAR_COLLAPSED_WIDTH);
 		}
 	}
-	// Outside the band nothing yields, drawn or not: 1184 keeps both floors (the
-	// band is 980-1183 since the 44px panel rail joined the row's deficit, #872).
 	assert.equal(
 		layoutFor(1184, claimed("canvas", route(true, false))).mode,
 		"docked",
 	);
-	// The run panel, the browser and the console never yielded the sidebar, and
-	// still do not - the answer is the canvas family's, not "any pane".
-	for (const pane of ["run", "browser", "console"]) {
-		assert.equal(
-			resolveRightSlotYieldsSidebar(claimed(pane, route(true, true))),
-			false,
-			`${pane} started yielding the sidebar`,
-		);
-	}
 });
 
 test("the store's setter and reset move the one shared value", () => {
@@ -624,8 +563,7 @@ test("a v1 blob loses only the retired chatMeasureWidth (#895) and gains v5/v7/v
 		customThemeId: null,
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
-		/* v8 seeds Overview card defaults and unified right-canvas open state. */
-		isRightCanvasOpen: false,
+		/* v8 seeds Overview card defaults (isRightCanvasOpen is projected, never persisted). */
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
@@ -650,8 +588,7 @@ test("a v1 blob is passed through untouched, apart from the v3 handover and late
 		customThemeId: null,
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
-		/* v8 seeds Overview card defaults and unified right-canvas open state. */
-		isRightCanvasOpen: false,
+		/* v8 seeds Overview card defaults. */
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
@@ -748,15 +685,14 @@ test("a v5 blob loses the retired showAgentReasoning (v6) and gains v7/v8 defaul
 		contrast: { dark: 0, light: 0 },
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
-		/* v8 seeds Overview card defaults and unified right-canvas open state. */
-		isRightCanvasOpen: false,
+		/* v8 seeds Overview card defaults. */
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
 	});
 });
 
-test("v8 migration drops retired workspace-tab keys, folds open right-pane booleans, and seeds Overview card defaults", async () => {
+test("v8 migration drops retired workspace-tab and pane boolean keys, folds open right-pane booleans into legacy seed, and seeds Overview card defaults", async () => {
 	const migrated = migrateUiPreferences(
 		{
 			themeName: "dracula",
@@ -767,6 +703,7 @@ test("v8 migration drops retired workspace-tab keys, folds open right-pane boole
 			isBrowserPaneOpen: true,
 			isConsolePaneOpen: false,
 			isCodeReviewPaneOpen: false,
+			rightSlotSplit: true,
 			overviewCardSections: {
 				todos: true,
 				subagents: false,
@@ -779,11 +716,14 @@ test("v8 migration drops retired workspace-tab keys, folds open right-pane boole
 	assert.equal("workspaceTabs" in migrated, false);
 	assert.equal("workspaceAutoClose" in migrated, false);
 	assert.equal("workspaceTabOrder" in migrated, false);
+	assert.equal("isCanvasOpen" in migrated, false);
 	assert.equal("isRunPanelOpen" in migrated, false);
 	assert.equal("isBrowserPaneOpen" in migrated, false);
 	assert.equal("isConsolePaneOpen" in migrated, false);
 	assert.equal("isCodeReviewPaneOpen" in migrated, false);
-	assert.equal(migrated.isRightCanvasOpen, true);
+	assert.equal("rightSlotSplit" in migrated, false);
+	assert.equal("isRightCanvasOpen" in migrated, false);
+	assert.equal(migrated.rightSlotLegacySeed, "canvas");
 	assert.equal(migrated.overviewCardOpen, true);
 	assert.equal(migrated.overviewCardMinimized, false);
 	assert.deepEqual(migrated.overviewCardSections, {
@@ -878,77 +818,37 @@ test("the asks drawer wears the canvas family's width, and takes the slot alone"
 	assert.equal(resolveRightSlotWidth(CHAT_PANE_MIN_PX, withPane("ask", 0)), 0);
 
 	// EXCLUSION, through the store's own actions rather than restated here: opening
-	// the drawer closes all four siblings, and each of them closes the drawer.
+	// the drawer closes the right canvas, and opening the right canvas closes the drawer.
 	const slotState = () => ({
 		ask: useUiPreferencesStore.getState().isAskDrawerOpen,
-		canvas: useUiPreferencesStore.getState().isCanvasOpen,
-		run: useUiPreferencesStore.getState().isRunPanelOpen,
-		browser: useUiPreferencesStore.getState().isBrowserPaneOpen,
-		console: useUiPreferencesStore.getState().isConsolePaneOpen,
+		canvas: useUiPreferencesStore.getState().isRightCanvasOpen,
 	});
 	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
 	assert.deepEqual(
 		slotState(),
-		{ ask: true, canvas: false, run: false, browser: false, console: false },
+		{ ask: true, canvas: false },
 		"opening the drawer takes the slot",
 	);
-	for (const [open, flag] of [
-		["setCanvasOpen", "canvas"],
-		["setRunPanelOpen", "run"],
-		["setBrowserPaneOpen", "browser"],
-		["setConsolePaneOpen", "console"],
-	]) {
-		useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
-		useUiPreferencesStore.getState()[open](true);
-		/*
-		 * THE WHOLE SLOT, not just the drawer's flag (agent review round 1, N2): the
-		 * sibling has to have actually CLAIMED it. An assertion on
-		 * `isAskDrawerOpen === false` alone passes for a setter that cleared the drawer
-		 * without taking the slot, which would leave the window with nothing drawn in
-		 * the place the user asked for a pane.
-		 */
-		assert.deepEqual(
-			slotState(),
-			{
-				ask: false,
-				canvas: flag === "canvas",
-				run: flag === "run",
-				browser: flag === "browser",
-				console: flag === "console",
-			},
-			`${open} takes the slot from the drawer`,
-		);
-	}
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
+	assert.deepEqual(
+		slotState(),
+		{ ask: false, canvas: true },
+		"setRightCanvasOpen takes the slot from the drawer",
+	);
 	useUiPreferencesStore.getState().setAskDrawerOpen(false, "session");
 
-	/*
-	 * AND THE DRAWER BORROWS THE SLOT RATHER THAN EVICTING IT (UX round 1, U6).
-	 *
-	 * The exclusivity above means opening the drawer writes `isCanvasOpen: false`, so the
-	 * pane it displaced has to be given back on close rather than lost to a transient
-	 * surface. HOW that survives a relaunch changed in issue #894, and this cell is where
-	 * the change is visible.
-	 *
-	 * It used to be that flag's own persistence: the snapshot carried the displaced
-	 * pane's flag so a relaunch could not come back with the document missing. The four
-	 * flags are no longer persisted at all — the bound conversation's `rightSlotMemory`
-	 * entry is what a relaunch restores, and the drawer never writes it (it borrows the
-	 * slot, it does not claim it). In UNBOUND mode, which is what this file drives, there
-	 * is no memory to hold the answer and the borrow is a per-run record: a relaunch
-	 * deliberately forgets it, exactly as it forgets the drawer. What is asserted here is
-	 * both halves of that — the record is live, and no flag reaches the blob.
-	 */
-	useUiPreferencesStore.getState().setCanvasOpen(true);
+	// Borrow & restore in unbound mode.
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
 	assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, true);
 	assert.equal(
 		useUiPreferencesStore.getState().askDrawerEvictedPane,
-		"isCanvasOpen",
+		"isRightCanvasOpen",
 		"the pane the drawer took the slot from is recorded",
 	);
 	const whilePeeking = persistedUiPreferences(useUiPreferencesStore.getState());
 	assert.equal(
-		"isCanvasOpen" in whilePeeking,
+		"isRightCanvasOpen" in whilePeeking,
 		false,
 		"the displaced pane is not persisted as a flag (issue #894)",
 	);
@@ -964,34 +864,24 @@ test("the asks drawer wears the canvas family's width, and takes the slot alone"
 	useUiPreferencesStore.getState().setAskDrawerOpen(false, "session");
 	assert.deepEqual(
 		slotState(),
-		{ ask: false, canvas: true, run: false, browser: false, console: false },
+		{ ask: false, canvas: true },
 		"closing the drawer returns the slot to the pane it borrowed",
 	);
 	assert.equal(useUiPreferencesStore.getState().askDrawerEvictedPane, null);
 
-	// A DELIBERATE CHOICE DURING THE PEEK WINS: opening another pane while the drawer
-	// is up forfeits the record, so closing the drawer cannot resurrect a surface the
-	// user replaced on purpose.
-	useUiPreferencesStore.getState().setCanvasOpen(true);
+	// A DELIBERATE CHOICE DURING THE PEEK WINS: opening the right canvas while
+	// the drawer is up forfeits the borrow record.
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
-	useUiPreferencesStore.getState().setConsolePaneOpen(true);
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	assert.equal(
 		useUiPreferencesStore.getState().askDrawerEvictedPane,
 		null,
 		"an explicit claim forfeits the borrow",
 	);
-	assert.deepEqual(slotState(), {
-		ask: false,
-		canvas: false,
-		run: false,
-		browser: false,
-		console: true,
-	});
-	useUiPreferencesStore.getState().setConsolePaneOpen(false);
+	assert.deepEqual(slotState(), { ask: false, canvas: true });
+	useUiPreferencesStore.getState().setRightCanvasOpen(false);
 
-	// AND THE FLAGS THEMSELVES ARE NOT PERSISTED ANY MORE (issue #894): each is the
-	// bound conversation's projection of `rightSlotMemory`, and that memory is what goes
-	// to disk — a bare flag could not say which conversation it belonged to.
 	const persisted = persistedUiPreferences(useUiPreferencesStore.getState());
 	assert.equal(
 		"isAskDrawerOpen" in persisted,
@@ -999,47 +889,30 @@ test("the asks drawer wears the canvas family's width, and takes the slot alone"
 		"the drawer must not be persisted",
 	);
 	assert.equal(
-		"isCanvasOpen" in persisted,
+		"isRightCanvasOpen" in persisted,
 		false,
-		"the four durable flags are the memory's projection and are not persisted",
+		"the durable flag is the memory's projection and is not persisted",
 	);
 	assert.equal("rightSlotMemory" in persisted, true);
 });
 
-test("the panel rail's lit pane is the DRAWN pane, built from the same two inputs (#872)", () => {
-	/*
-	 * `resolveDrawnRightSlotPane` answers WHICH pane is on screen where
-	 * `resolveRightSlotOccupied` answers WHETHER one is. A claimed-but-undrawable
-	 * pane must answer null (a lit rail item is a statement about what is on screen),
-	 * and the asks drawer is an answer of its own - "ask" - that the rail reads as
-	 * "light none of my four".
-	 */
-	for (const pane of ["run", "browser", "console", "canvas"]) {
-		assert.equal(
-			resolveDrawnRightSlotPane(claimed(pane, route(true, true))),
-			pane,
-			`${pane} is drawn on a route that mounts it`,
-		);
-		/* The sibling readers agree with it on WHETHER, which is the point of one derivation. */
-		assert.equal(
-			resolveRightSlotOccupied(claimed(pane, route(true, true))),
-			true,
-		);
-		assert.equal(
-			resolveDrawnRightSlotPane(claimed(pane, route(false, false))),
-			null,
-			`${pane} claimed on a route with no chat surface is not drawn`,
-		);
-	}
+test("the drawn right slot pane answers canvas, ask, or null built from one derivation (#872)", () => {
 	assert.equal(
-		resolveDrawnRightSlotPane(claimed("run", route(true, false))),
-		"run",
-		"the run panel on a draft draws its notice (D2)",
+		resolveDrawnRightSlotPane(claimed("canvas", route(true, true))),
+		"canvas",
 	);
-	/* The other three mount whenever the chat surface does, with or without a conversation. */
 	assert.equal(
-		resolveDrawnRightSlotPane(claimed("browser", route(true, false))),
-		"browser",
+		resolveRightSlotOccupied(claimed("canvas", route(true, true))),
+		true,
+	);
+	assert.equal(
+		resolveDrawnRightSlotPane(claimed("canvas", route(false, false))),
+		null,
+		"canvas claimed on a route with no chat surface is not drawn",
+	);
+	assert.equal(
+		resolveDrawnRightSlotPane(claimed("canvas", route(true, false))),
+		"canvas",
 	);
 	assert.equal(
 		resolveDrawnRightSlotPane(claimed("ask", route(true, true))),
@@ -1060,7 +933,7 @@ test("the panel rail's lit pane is the DRAWN pane, built from the same two input
 		null,
 	);
 	/* Whatever it answers, WHETHER is the occupied reader's answer. */
-	for (const pane of ["run", "browser", "console", "canvas", "ask", "none"]) {
+	for (const pane of ["canvas", "ask", "none"]) {
 		for (const r of [
 			route(true, true),
 			route(true, false),

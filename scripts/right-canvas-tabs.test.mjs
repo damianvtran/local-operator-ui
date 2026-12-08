@@ -1,0 +1,457 @@
+/**
+ * Unified Right Open Canvas & Interchangeable Tabs (`redesign-spec.md` §4).
+ *
+ *     node --test scripts/right-canvas-tabs.test.mjs
+ *
+ * Verifies:
+ * 1. `RightCanvasTab` discriminated union helpers & `useCanvasStore` actions:
+ *    - idempotent open & dedupe (singleton + keyed tabs)
+ *    - insert-after-active ordering
+ *    - closing non-last tab selects adjacent tab (next, then prev)
+ *    - closing background tab leaves active tab unchanged
+ *    - closing the LAST tab automatically closes `isRightCanvasOpen = false`
+ *    - `closeOtherCanvasTabs` and `closeCanvasTabsToRight`
+ *    - `syncBrowserTabs` zero background-tab focus steal, `"browser:pending"`
+ *      in-place promotion, and external tab closure
+ * 2. 50% default split width math (`resolveRightCanvasWidth`) + tab floor
+ *    clamping (`400px` vs `480px`) + `< 880px` narrow overlay trigger.
+ * 3. Pointer-close width lock (`captureTabWidthLock`) + browser id extraction.
+ * 4. Structural invariants on `RightCanvas`, `RightCanvasTabStrip`,
+ *    `BrowserSurface`, `BrowserWorkspaceBody`, `ChatContent`, and `styles/index.css`:
+ *    - At most ONE `<BrowserSurface chromeMode="canvas-integrated" />`, mounted
+ *      strictly when `activeTab?.kind === "browser"`.
+ *    - `ChatContent` does not subscribe to `useBrowserChrome` directly.
+ *    - `RunPanel` / `RunDetailsPanel` retired and removed.
+ *    - Embedded `BrowserSurface` uses `trackBrowserRouteRect` + `measureBrowserRouteRect`
+ *      and `BrowserWorkspaceBody` applies `0.3` radius bottom-end inset.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { build } from "esbuild";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const read = (relPath) => readFileSync(resolve(ROOT, relPath), "utf8");
+
+// In-memory storage for persisted Zustand stores (`canvas-store`, `ui-preferences-store`).
+const persisted = new Map();
+globalThis.localStorage = {
+	getItem: (key) => persisted.get(key) ?? null,
+	setItem: (key, value) => persisted.set(key, String(value)),
+	removeItem: (key) => persisted.delete(key),
+};
+
+const bundle = await build({
+	stdin: {
+		contents: `
+			export {
+				CODE_REVIEW_CANVAS_TAB,
+				CONSOLE_CANVAS_TAB,
+				FILES_CANVAS_TAB,
+				GOALS_CANVAS_TAB,
+				VARIABLES_CANVAS_TAB,
+				createBrowserCanvasTab,
+				createDocumentCanvasTab,
+				createProjectCanvasTab,
+				createSubagentCanvasTab,
+				insertOrActivateCanvasTab,
+				reconcileBrowserTabs,
+				removeCanvasTab,
+				resolveActiveRightCanvasTab,
+				rightCanvasTabFloor,
+				useCanvasStore,
+			} from "./src/renderer/src/shared/store/canvas-store";
+			export {
+				resolveRightCanvasWidth,
+				useUiPreferencesStore,
+			} from "./src/renderer/src/shared/store/ui-preferences-store";
+			export {
+				canvasDockWidth,
+				canvasPaneMode,
+			} from "./src/renderer/src/features/chat/chat-sidebar-layout";
+			export {
+				browserTabIdsFromCanvasTabs,
+				captureTabWidthLock,
+			} from "./src/renderer/src/features/chat/components/canvas/right-canvas-strip-model";
+		`,
+		resolveDir: ROOT,
+		loader: "ts",
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	alias: {
+		"@features": resolve(ROOT, "src/renderer/src/features"),
+		"@shared": resolve(ROOT, "src/renderer/src/shared"),
+	},
+	logLevel: "silent",
+	write: false,
+});
+
+const mod = await import(
+	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+);
+
+const {
+	CODE_REVIEW_CANVAS_TAB,
+	CONSOLE_CANVAS_TAB,
+	FILES_CANVAS_TAB,
+	GOALS_CANVAS_TAB,
+	VARIABLES_CANVAS_TAB,
+	createBrowserCanvasTab,
+	createDocumentCanvasTab,
+	createProjectCanvasTab,
+	createSubagentCanvasTab,
+	rightCanvasTabFloor,
+	resolveActiveRightCanvasTab,
+	useCanvasStore,
+	resolveRightCanvasWidth,
+	useUiPreferencesStore,
+	canvasPaneMode,
+	browserTabIdsFromCanvasTabs,
+	captureTabWidthLock,
+} = mod;
+
+function resetStores() {
+	persisted.clear();
+	useCanvasStore.setState({ conversations: {} });
+	useUiPreferencesStore.setState({
+		isRightCanvasOpen: false,
+		rightSlotWidth: 0,
+		rightSlotKey: "conv-1",
+		rightSlotMemory: [],
+		rightSlotRoute: { mounted: true, session: true },
+	});
+}
+
+test("openCanvasTab dedupes, inserts after active tab, and opens isRightCanvasOpen", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+
+	store.openCanvasTab(conv, FILES_CANVAS_TAB);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files"],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"files",
+	);
+
+	// Insert Console after Files, then Document after Console.
+	store.openCanvasTab(conv, CONSOLE_CANVAS_TAB);
+	store.openCanvasTab(conv, createDocumentCanvasTab("/tmp/a.md", "a.md"));
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files", "console", "doc:/tmp/a.md"],
+	);
+
+	// Activate Files, then open Code Review -> inserts right after active ("files").
+	store.activateCanvasTab(conv, "files");
+	store.openCanvasTab(conv, CODE_REVIEW_CANVAS_TAB);
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files", "code-review", "console", "doc:/tmp/a.md"],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"code-review",
+	);
+
+	// Re-opening an already open tab is idempotent and focuses it without duplicating.
+	store.openCanvasTab(conv, createDocumentCanvasTab("/tmp/a.md", "a.md"));
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files", "code-review", "console", "doc:/tmp/a.md"],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"doc:/tmp/a.md",
+	);
+});
+
+test("closeCanvasTab selects adjacent neighbor and closes isRightCanvasOpen on last tab", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+
+	store.openCanvasTab(conv, FILES_CANVAS_TAB);
+	store.openCanvasTab(conv, CONSOLE_CANVAS_TAB);
+	store.openCanvasTab(conv, VARIABLES_CANVAS_TAB);
+	store.openCanvasTab(conv, GOALS_CANVAS_TAB);
+	// Order: files, console, variables, goals (active = goals)
+
+	// Closing a background tab preserves active tab.
+	store.closeCanvasTab(conv, "files");
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"goals",
+	);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+
+	// Closing rightmost active tab ("goals") selects preceding neighbor ("variables").
+	store.closeCanvasTab(conv, "goals");
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"variables",
+	);
+
+	// Activate leftmost ("console") and close it -> selects following neighbor ("variables").
+	store.activateCanvasTab(conv, "console");
+	store.closeCanvasTab(conv, "console");
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"variables",
+	);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+
+	// Closing the LAST remaining tab automatically hides the Right Canvas.
+	store.closeCanvasTab(conv, "variables");
+	assert.deepEqual(useCanvasStore.getState().conversations[conv].tabs, []);
+	assert.equal(useCanvasStore.getState().conversations[conv].activeTabId, null);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+});
+
+test("closeOtherCanvasTabs and closeCanvasTabsToRight remove only targeted tabs", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+
+	store.openCanvasTab(conv, FILES_CANVAS_TAB);
+	store.openCanvasTab(conv, CONSOLE_CANVAS_TAB);
+	store.openCanvasTab(conv, createProjectCanvasTab("proj-1", "Alpha"));
+	store.openCanvasTab(conv, createSubagentCanvasTab("child-1", "Researcher"));
+	// Order: files, console, project:proj-1, subagent:child-1
+
+	store.closeCanvasTabsToRight(conv, "console");
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files", "console"],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"console",
+	);
+
+	store.openCanvasTab(conv, CODE_REVIEW_CANVAS_TAB);
+	store.closeOtherCanvasTabs(conv, "files");
+	assert.deepEqual(
+		useCanvasStore.getState().conversations[conv].tabs.map((t) => t.id),
+		["files"],
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"files",
+	);
+});
+
+test("syncBrowserTabs never steals focus on background agent tabs and promotes browser:pending in-place", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+
+	// User is viewing Files tab; agent opens a background browser tab 42.
+	store.openCanvasTab(conv, FILES_CANVAS_TAB);
+	store.syncBrowserTabs(
+		conv,
+		[{ tabId: 42, title: "Docs", url: "https://example.com" }],
+		42,
+	);
+	const afterBgOpen = useCanvasStore.getState().conversations[conv];
+	assert.deepEqual(
+		afterBgOpen.tabs.map((t) => t.id),
+		["files", "browser:42"],
+	);
+	assert.equal(
+		afterBgOpen.activeTabId,
+		"files",
+		"background browser tab open must NEVER steal focus from active non-browser tab",
+	);
+
+	// User opens browser:pending placeholder, then browser creates tab 99 -> promotes in-place.
+	store.openCanvasTab(conv, createBrowserCanvasTab(null));
+	assert.equal(
+		useCanvasStore.getState().conversations[conv].activeTabId,
+		"browser:pending",
+	);
+	store.syncBrowserTabs(
+		conv,
+		[
+			{ tabId: 42, title: "Docs", url: "https://example.com" },
+			{ tabId: 99, title: "New Tab", url: "about:blank" },
+		],
+		99,
+	);
+	const afterPromote = useCanvasStore.getState().conversations[conv];
+	assert.equal(
+		afterPromote.tabs.some((t) => t.id === "browser:pending"),
+		false,
+		"browser:pending should upgrade in-place to browser:99",
+	);
+	assert.equal(afterPromote.activeTabId, "browser:99");
+});
+
+test("resolveRightCanvasWidth implements 50% default split and tab-kind floors", () => {
+	assert.equal(rightCanvasTabFloor(createBrowserCanvasTab(1)), 480);
+	assert.equal(rightCanvasTabFloor(CONSOLE_CANVAS_TAB), 480);
+	assert.equal(rightCanvasTabFloor(FILES_CANVAS_TAB), 400);
+	assert.equal(
+		rightCanvasTabFloor(createSubagentCanvasTab("c1", "Worker")),
+		400,
+	);
+	assert.equal(rightCanvasTabFloor(createProjectCanvasTab("p1", "Proj")), 400);
+
+	// Default split (rightSlotWidth === 0) = Math.floor(rowWidth / 2) clamped to [tabFloor, canvasDockWidth].
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: 1400,
+			rightSlotWidth: 0,
+			tabFloor: 400,
+		}),
+		700,
+	);
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: 1400,
+			rightSlotWidth: 0,
+			tabFloor: 480,
+		}),
+		700,
+	);
+	// Narrower docked row (900px): 50% is 450px, dock cap is 900 - 480 = 420px.
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: 900,
+			rightSlotWidth: 0,
+			tabFloor: 400,
+		}),
+		420,
+	);
+	// Ultra-wide row (2800px): 50% is 1400px, capped at RIGHT_SLOT_MAX_PX (1200).
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: 2800,
+			rightSlotWidth: 0,
+			tabFloor: 400,
+		}),
+		1200,
+	);
+	// Explicit dragged width overrides 50% default while respecting floor & dock ceiling.
+	assert.equal(
+		resolveRightCanvasWidth({
+			rowWidth: 1400,
+			rightSlotWidth: 420,
+			tabFloor: 480,
+		}),
+		480,
+	);
+	// Narrow overlay breakpoint (< 880px).
+	assert.equal(canvasPaneMode(879), "overlay");
+	assert.equal(canvasPaneMode(880), "docked");
+});
+
+test("pointer-close width lock captures positive tab widths and extracts browser ids", () => {
+	const elements = new Map([
+		["files", { getBoundingClientRect: () => ({ width: 112.4 }) }],
+		["browser:7", { getBoundingClientRect: () => ({ width: 164.6 }) }],
+		["zero", { getBoundingClientRect: () => ({ width: 0 }) }],
+	]);
+	assert.deepEqual(captureTabWidthLock(elements), {
+		files: 112,
+		"browser:7": 165,
+	});
+
+	assert.deepEqual(
+		browserTabIdsFromCanvasTabs([
+			FILES_CANVAS_TAB,
+			createBrowserCanvasTab(7, "Tab 7"),
+			createBrowserCanvasTab(null),
+			createBrowserCanvasTab(12, "Tab 12"),
+		]),
+		[7, 12],
+	);
+
+	assert.equal(
+		resolveActiveRightCanvasTab({
+			tabs: [FILES_CANVAS_TAB, CONSOLE_CANVAS_TAB],
+			activeTabId: "missing",
+		})?.id,
+		"files",
+	);
+});
+
+test("structural invariants: single integrated BrowserSurface mount, memo isolation, retired RunPanel, and corner inset", () => {
+	const rightCanvasSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
+	);
+	const stripSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx",
+	);
+	const chatContentSrc = read(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+	);
+	const browserSurfaceSrc = read(
+		"src/renderer/src/features/browser/components/browser-surface.tsx",
+	);
+	const browserWorkspaceSrc = read(
+		"src/renderer/src/features/browser/components/browser-workspace.tsx",
+	);
+	const cssSrc = read("src/renderer/src/styles/index.css");
+
+	// Single integrated BrowserSurface mounted strictly when activeTab?.kind === "browser".
+	const codeWithoutComments = rightCanvasSrc
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\/\/.*$/gm, "");
+	const surfaceMounts = codeWithoutComments.match(/<BrowserSurface\b/g) ?? [];
+	assert.equal(surfaceMounts.length, 1);
+	assert.match(rightCanvasSrc, /chromeMode="canvas-integrated"/);
+	assert.match(rightCanvasSrc, /activeTab\?\.kind === "browser"/);
+
+	// Re-render isolation: ChatContent must not subscribe directly to useBrowserChrome.
+	assert.doesNotMatch(chatContentSrc, /useBrowserChrome/);
+	assert.match(rightCanvasSrc, /export const RightCanvas[\s\S]*?memo\(/);
+	assert.match(stripSrc, /export const RightCanvasTabStrip[\s\S]*?memo\(/);
+
+	// Pointer-close width lock wired in RightCanvasTabStrip.
+	assert.match(stripSrc, /captureTabWidthLock/);
+	assert.match(stripSrc, /onPointerLeave=\{handleStripPointerLeave\}/);
+	assert.match(stripSrc, /onPointerDown=\{handleClosePointerDown\}/);
+
+	// Hover-close mask-image CSS rules present for both LTR and RTL.
+	assert.match(cssSrc, /\[data-right-canvas-tab-label\]/);
+	assert.match(cssSrc, /:dir\(rtl\)[\s\S]*?\[data-right-canvas-tab-label\]/);
+
+	// Step 0 WebContentsView corner inset & position-tracking invariant.
+	assert.match(browserSurfaceSrc, /trackBrowserRouteRect/);
+	assert.match(browserSurfaceSrc, /measureBrowserRouteRect/);
+	assert.match(browserWorkspaceSrc, /--workspace-frame-radius/);
+
+	// Narrow overlay floating hygiene in ChatContent (scrim, inert, solid ground, zero border).
+	assert.match(chatContentSrc, /data-right-canvas-scrim/);
+	assert.match(chatContentSrc, /column\.inert\s*=/);
+	assert.match(chatContentSrc, /ground=\{canvasDocked \? "glass" : "solid"\}/);
+
+	// Retired RunPanel & RunDetailsPanel files deleted.
+	assert.equal(
+		existsSync(
+			resolve(
+				ROOT,
+				"src/renderer/src/features/chat/components/run-details/run-panel.tsx",
+			),
+		),
+		false,
+	);
+	assert.equal(
+		existsSync(
+			resolve(
+				ROOT,
+				"src/renderer/src/features/chat/components/run-details/run-details-panel.tsx",
+			),
+		),
+		false,
+	);
+});

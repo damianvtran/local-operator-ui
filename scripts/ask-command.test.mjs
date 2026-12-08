@@ -809,7 +809,7 @@ test("fileAskCommand files only the ask's own validated command, and refuses a s
 	const reset = () => {
 		const pending = useUiPreferencesStore.getState().consoleCommandIntent;
 		if (pending) store.clearConsoleCommandIntent(pending.nonce);
-		useUiPreferencesStore.getState().setConsolePaneOpen(false);
+		useUiPreferencesStore.getState().setRightCanvasOpen(false);
 	};
 	const ask = commandAsk();
 	reset();
@@ -1221,7 +1221,7 @@ test("a filed press is dropped when the user leaves its conversation before pick
 			activeDraftKey: before.activeDraftKey,
 			drafts: before.drafts,
 		});
-		ui.getState().setConsolePaneOpen(false);
+		ui.getState().setRightCanvasOpen(false);
 	}
 	assert.equal(typeof dropConsoleCommandOnLeave, "function");
 });

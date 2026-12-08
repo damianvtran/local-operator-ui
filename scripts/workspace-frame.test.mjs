@@ -245,6 +245,9 @@ const frameModule = compile(frameSource);
 const { WorkspaceFrame, useWorkspaceClearance } = frameModule;
 const adapterImports = {
 	"@shared/components/common/workspace-frame": frameModule,
+	"@shared/lib/utils": {
+		cn: (...parts) => parts.filter(Boolean).join(" "),
+	},
 };
 const { ChatWorkspace } = compile(
 	read("features/chat/components/chat-workspace.tsx"),

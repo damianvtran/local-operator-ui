@@ -193,7 +193,7 @@ export async function openPathInCanvas(
 	const open = useCanvasStore.getState().conversations[conversationId];
 	const existing = (open?.files ?? []).find((file) => file.id === identity);
 	if (existing) {
-		useUiPreferencesStore.getState().setCanvasOpen(true);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
 		useCanvasStore.getState().addFileAndSelect(conversationId, existing);
 		return true;
 	}
@@ -247,12 +247,10 @@ export async function openPathInCanvas(
 			: {}),
 	});
 	/*
-	 * The slot first, the tab second: `setCanvasOpen(true)` is what claims the
-	 * right-hand pane (closing the run/browser panes, which is the app's own rule
-	 * for that slot), and a document selected into a canvas nobody can see is the
-	 * shape this ordering exists to prevent.
+	 * The slot first, the tab second: `setRightCanvasOpen(true)` claims the
+	 * unified right canvas before `addFileAndSelect` activates the document tab.
 	 */
-	useUiPreferencesStore.getState().setCanvasOpen(true);
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	useCanvasStore.getState().addFileAndSelect(conversationId, document);
 	return true;
 }

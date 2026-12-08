@@ -1,4 +1,8 @@
 import {
+	resolveActiveRightCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
+import {
 	CONSOLE_BLIP_PULSE_MS,
 	type ConsoleUnseenMark,
 	consoleBlipPulsing,
@@ -90,8 +94,16 @@ export const useConsoleAttention = (): void => {
 				// operator then found on a dead console. `displayed_surface` is written by
 				// the same `showSurface` call that puts the mirror on screen.
 				const preferences = useUiPreferencesStore.getState();
+				const boundConversation =
+					typeof preferences.rightSlotKey === "string"
+						? preferences.rightSlotKey
+						: surface.sessionId;
+				const activeCanvasTab = resolveActiveRightCanvasTab(
+					useCanvasStore.getState().conversations[boundConversation],
+				);
 				const looking =
-					preferences.isConsolePaneOpen &&
+					preferences.isRightCanvasOpen &&
+					activeCanvasTab?.kind === "console" &&
 					snapshot.displayedSurface === surface.surface &&
 					typeof document !== "undefined" &&
 					document.hasFocus();

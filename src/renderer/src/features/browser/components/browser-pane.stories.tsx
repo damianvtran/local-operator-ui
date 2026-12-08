@@ -347,9 +347,7 @@ const CompositionGround: FC<{
 	installBridge(state);
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isBrowserPaneOpen: paneOpen,
-			isCanvasOpen: false,
-			isRunPanelOpen: false,
+			isRightCanvasOpen: paneOpen,
 			rightSlotWidth: panelWidth,
 		});
 	}, [paneOpen, panelWidth]);

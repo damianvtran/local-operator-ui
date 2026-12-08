@@ -42,6 +42,7 @@ import {
 	panelIdentityOfView,
 	useCanonicalSessionsStore,
 } from "./canonical-sessions-store";
+import { useCanvasStore } from "./canvas-store";
 import {
 	type RightSlotMemory,
 	isDraftMemoryKey,
@@ -209,6 +210,9 @@ function follow(
 							? sessions.drafts[boundKey]?.sessionId
 							: undefined,
 					);
+		if (admittedFrom && key !== null) {
+			useCanvasStore.getState().carryConversationCanvas(admittedFrom, key);
+		}
 		useUiPreferencesStore
 			.getState()
 			.bindRightSlotKey(key, admittedFrom ? { admittedFrom } : undefined);

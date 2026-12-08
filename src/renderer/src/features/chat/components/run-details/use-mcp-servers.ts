@@ -194,7 +194,9 @@ export function useRunPanelMcpServers({
 		Boolean(sessionId) &&
 		accelerator !== null &&
 		desktopFeatureEnabled(capabilities.data, "mcp");
-	const isRunPanelOpen = useUiPreferencesStore((state) => state.isRunPanelOpen);
+	const overviewVisible = useUiPreferencesStore(
+		(state) => state.overviewCardOpen && !state.overviewCardMinimized,
+	);
 	const queryClient = useQueryClient();
 	const key = useMemo(() => mcpKeys.list(sessionId ?? ""), [sessionId]);
 
@@ -229,7 +231,7 @@ export function useRunPanelMcpServers({
 		refetchInterval: () => {
 			if (!isWatched()) return false;
 			if (ticksInFlight > 0) return BUSY_RETRY_MS;
-			return isRunPanelOpen ? OPEN_INTERVAL_MS : CLOSED_INTERVAL_MS;
+			return overviewVisible ? OPEN_INTERVAL_MS : CLOSED_INTERVAL_MS;
 		},
 		refetchIntervalInBackground: false,
 	});

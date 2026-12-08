@@ -517,7 +517,7 @@ test("every press is addressed at the pressed row's OWN conversation", () => {
 test("the scope travels with the flag and is never persisted", () => {
 	const store = useUiPreferencesStore.getState();
 	useUiPreferencesStore.setState({
-		isCanvasOpen: true,
+		isRightCanvasOpen: true,
 		isAskDrawerOpen: false,
 		askDrawerScope: "session",
 	});
@@ -526,7 +526,7 @@ test("the scope travels with the flag and is never persisted", () => {
 	assert.equal(opened.isAskDrawerOpen, true);
 	assert.equal(opened.askDrawerScope, "fleet");
 	/* One right pane at a time still holds: the fleet pane took the slot. */
-	assert.equal(opened.isCanvasOpen, false);
+	assert.equal(opened.isRightCanvasOpen, false);
 	/* And the scope is dropped from what goes to disk, with the flag it qualifies. */
 	assert.equal("askDrawerScope" in persistedUiPreferences(opened), false);
 	assert.equal("isAskDrawerOpen" in persistedUiPreferences(opened), false);

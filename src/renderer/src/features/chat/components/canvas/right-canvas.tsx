@@ -1,0 +1,483 @@
+/**
+ * Unified Right Canvas host (`redesign-spec.md` §4).
+ *
+ * Replaces the 5 legacy right-slot panes (`Canvas`, `RunPanel`, `BrowserPane`,
+ * `ConsolePane`, `CodeReviewPane`) with ONE interchangeable tabbed workspace:
+ * - Renders `<RightCanvasTabStrip>` (36px borderless pills) at top.
+ * - Mounts **at most ONE** `<BrowserSurface chromeMode="canvas-integrated" />`
+ *   strictly when `activeTab?.kind === "browser"`, so switching to any
+ *   non-browser tab cleanly unmounts `BrowserSurface` and calls
+ *   `setContentRect(null)` to hide the native `WebContentsView`.
+ * - Isolates `useBrowserChrome` subscriptions inside memoized leaves
+ *   (`BrowserConversationTabSync`, `RightCanvasTabStrip`, `RightCanvasBrowserBody`)
+ *   so browser navigation/spinner frames NEVER re-render `ChatContent`.
+ */
+
+import { paneApprovalHeaderLabel } from "@features/browser/components/browser-approvals-tray";
+import { BrowserSurface } from "@features/browser/components/browser-surface";
+import { useBrowserChrome } from "@features/browser/hooks/use-browser-chrome";
+import {
+	type SurfaceScope,
+	tabsInScope,
+} from "@features/browser/model/tab-index-model";
+import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
+import { ConsolePane } from "@features/console/components/console-pane";
+import { ProjectDetailScreen } from "@features/projects/components/project-detail";
+import { t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
+import {
+	type RightCanvasTab,
+	createProjectCanvasTab,
+	createSubagentCanvasTab,
+	resolveActiveRightCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
+import type { ConsoleCommandIntent } from "@shared/store/ui-preferences-store";
+import { type FC, memo, useCallback, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
+import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
+import type { useSessionFiles } from "../../canonical/use-session-files";
+import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
+import type { DeliveryMode } from "../../composer-send-key";
+import { ownsEscapeOutsideComposer } from "../../hooks/use-interrupt-on-escape";
+import { pressLandsOnOverlay } from "../../keyboard-scopes";
+import type { SlotNotice } from "../../right-slot-notices";
+import type { CanvasDocument } from "../../types/canvas";
+import type { RunDetails, SubagentRow } from "../run-details/run-detail-model";
+import { EmptyState } from "./canvas-empty-state";
+import { CanvasProjectsViewer } from "./canvas-projects-viewer";
+import { Canvas } from "./index";
+import { RightCanvasSubagentBody } from "./right-canvas-subagent-body";
+import {
+	RightCanvasTabStrip,
+	rightCanvasPanelId,
+	rightCanvasTabButtonId,
+} from "./right-canvas-tab-strip";
+
+const EMPTY_TABS: readonly RightCanvasTab[] = [];
+
+/**
+ * Memoized null-rendering bridge that projects conversation-scoped browser tabs
+ * into `canvas-store` (`syncBrowserTabs`) without stealing focus on background
+ * agent tab opens and without subscribing `ChatContent` to `useBrowserChrome`.
+ */
+export const BrowserConversationTabSync: FC<{
+	conversationId: string;
+	sessionId: string | null;
+}> = memo(({ conversationId, sessionId }) => {
+	const chrome = useBrowserChrome();
+
+	useEffect(() => {
+		if (!chrome.state) return;
+		const scoped = sessionId
+			? tabsInScope(chrome.state.tabs, { sessionId })
+			: [];
+		useCanvasStore.getState().syncBrowserTabs(
+			conversationId,
+			scoped.map((tab) => ({
+				tabId: tab.tabId,
+				title: tab.title,
+				url: tab.url,
+			})),
+			chrome.state.activeTabId,
+		);
+	}, [chrome.state, conversationId, sessionId]);
+
+	return null;
+});
+BrowserConversationTabSync.displayName = "BrowserConversationTabSync";
+
+/**
+ * Integrated browser surface mounted ONLY while `activeTab.kind === "browser"`.
+ * Switching between two browser tabs keeps `<BrowserSurface>` mounted and
+ * activates the newly selected tab in main without tearing down `WebContentsView`.
+ */
+const RightCanvasBrowserBody: FC<{
+	activeTab: Extract<RightCanvasTab, { kind: "browser" }>;
+	sessionId: string | null;
+	tabButtonId: string;
+	panelId: string;
+}> = memo(({ activeTab, sessionId, tabButtonId, panelId }) => {
+	const chrome = useBrowserChrome();
+	const navigate = useNavigate();
+
+	const scope = useMemo<SurfaceScope>(
+		() => (sessionId ? { sessionId } : "all"),
+		[sessionId],
+	);
+
+	useEffect(() => {
+		if (!chrome.state || activeTab.browserTabId === null) return;
+		const numericId = activeTab.browserTabId;
+		if (!Number.isSafeInteger(numericId) || numericId <= 0) return;
+		if (chrome.state.activeTabId === numericId) return;
+		const exists = chrome.state.tabs.some((tab) => tab.tabId === numericId);
+		if (!exists) return;
+		void chrome.activateTab(numericId, true);
+	}, [chrome, activeTab.browserTabId]);
+
+	const handleShowAllTabs = useCallback(() => {
+		navigate("/browser");
+	}, [navigate]);
+
+	return (
+		<BrowserSurface
+			tabScope={scope}
+			requestScope={scope}
+			hostSessionId={sessionId}
+			surfaceTag="browser-canvas-surface"
+			dockSurfaceTag="browser-canvas-dock"
+			approvalHeaderLabel={
+				sessionId !== null ? paneApprovalHeaderLabel : undefined
+			}
+			chromeMode="canvas-integrated"
+			externalTabLabelledBy={tabButtonId}
+			externalTabPanelId={panelId}
+			onShowAllTabs={handleShowAllTabs}
+		/>
+	);
+});
+RightCanvasBrowserBody.displayName = "RightCanvasBrowserBody";
+
+export type RightCanvasProps = {
+	conversationId: string;
+	sessionId?: string;
+	/** Session id passed to `ConsolePane` (`null` while a draft owns the pending console). */
+	consoleSessionId?: string | null;
+	agentId?: string;
+	currentWorkingDirectory?: string;
+	draft?: { cwd?: string } | null;
+	consoleOwner: string;
+	ground?: "glass" | "solid";
+	paneWidth: number;
+	// Documents / Files / Variables / Goals
+	documents: CanvasDocument[];
+	fileCount?: number | null;
+	filesSourceReady: boolean;
+	fileIndex: ReturnType<typeof useSessionFiles>;
+	attachments: UserAttachmentsState;
+	scan: MentionScanHandle | null;
+	turnTerminal?: number;
+	goalHistory: CanonicalGoalHistoryEntry[];
+	goalHistoryTruncated: boolean;
+	goalCapable: boolean;
+	goalPresent: boolean;
+	onCloseDocument: (documentId: string) => void;
+	// Console
+	allowCommandSubmit?: (intent: ConsoleCommandIntent) => boolean;
+	// Code review
+	sessionLive: boolean;
+	codeNeedsAttention: boolean;
+	codeReviewNotice?: SlotNotice | null;
+	// Projects
+	projectsCapable: boolean;
+	// Subagent reader
+	runDetails: RunDetails | null;
+	pulses: Readonly<Record<string, number>>;
+	childrenOpenable: boolean;
+	messagingEnabled: boolean;
+	busyDefault: DeliveryMode;
+	olderTransportDown: boolean;
+	// Collapse canvas (preserves open tabs)
+	onCloseCanvas: () => void;
+};
+
+export const RightCanvas: FC<RightCanvasProps> = memo(
+	({
+		conversationId,
+		sessionId,
+		consoleSessionId,
+		agentId,
+		currentWorkingDirectory,
+		draft = null,
+		consoleOwner,
+		ground = "glass",
+		paneWidth,
+		documents,
+		fileCount,
+		filesSourceReady,
+		fileIndex,
+		attachments,
+		scan,
+		turnTerminal,
+		goalHistory,
+		goalHistoryTruncated,
+		goalCapable,
+		goalPresent,
+		onCloseDocument,
+		allowCommandSubmit,
+		sessionLive,
+		codeNeedsAttention,
+		codeReviewNotice = null,
+		projectsCapable,
+		runDetails,
+		pulses,
+		childrenOpenable,
+		messagingEnabled,
+		busyDefault,
+		olderTransportDown,
+		onCloseCanvas,
+	}) => {
+		useI18nLocale();
+
+		const tabs = useCanvasStore(
+			(s) => s.conversations[conversationId]?.tabs ?? EMPTY_TABS,
+		);
+		const activeTabId = useCanvasStore(
+			(s) => s.conversations[conversationId]?.activeTabId ?? null,
+		);
+		const openCanvasTab = useCanvasStore((s) => s.openCanvasTab);
+		const activateCanvasTab = useCanvasStore((s) => s.activateCanvasTab);
+		const closeCanvasTab = useCanvasStore((s) => s.closeCanvasTab);
+
+		const activeTab = useMemo(
+			() => resolveActiveRightCanvasTab({ tabs, activeTabId }),
+			[tabs, activeTabId],
+		);
+
+		const subagentRowsById = useMemo(() => {
+			const map = new Map<string, SubagentRow>();
+			if (!runDetails) return map;
+			for (const row of runDetails.lineage) {
+				map.set(row.id, row);
+			}
+			for (const row of runDetails.subagents) {
+				if (!map.has(row.id)) map.set(row.id, row);
+			}
+			return map;
+		}, [runDetails]);
+
+		const handleChangeActiveDocument = useCallback(
+			(documentId: string) => {
+				if (!documentId) return;
+				activateCanvasTab(conversationId, `doc:${documentId}`);
+			},
+			[activateCanvasTab, conversationId],
+		);
+
+		const handleOpenProjectTab = useCallback(
+			(projectId: string, title: string) => {
+				openCanvasTab(conversationId, createProjectCanvasTab(projectId, title));
+			},
+			[openCanvasTab, conversationId],
+		);
+
+		const handleOpenSubagentTab = useCallback(
+			(childId: string, title?: string) => {
+				openCanvasTab(conversationId, createSubagentCanvasTab(childId, title));
+			},
+			[openCanvasTab, conversationId],
+		);
+
+		// Unclaimed Escape closes the Right Canvas for non-console tabs whose inner
+		// content does not already own Escape (console terminal Escape belongs to
+		// the shell; code review & embedded Canvas handle their own Escape).
+		// Registered on `document` with `stopPropagation` so it sits above
+		// `useInterruptOnEscape` on `window` (rung 3 of the Escape ladder).
+		useEffect(() => {
+			if (
+				!activeTab ||
+				activeTab.kind === "console" ||
+				activeTab.kind === "code-review" ||
+				activeTab.kind === "document" ||
+				activeTab.kind === "files" ||
+				activeTab.kind === "variables" ||
+				activeTab.kind === "goals"
+			) {
+				return;
+			}
+			const onKeyDown = (event: KeyboardEvent) => {
+				if (event.key !== "Escape") return;
+				if (event.defaultPrevented || event.isComposing) return;
+				if (pressLandsOnOverlay(event.target)) return;
+				if (ownsEscapeOutsideComposer(event.target)) return;
+				event.preventDefault();
+				event.stopPropagation();
+				onCloseCanvas();
+			};
+			document.addEventListener("keydown", onKeyDown);
+			return () => document.removeEventListener("keydown", onKeyDown);
+		}, [activeTab, onCloseCanvas]);
+
+		const activePanelId = activeTab
+			? rightCanvasPanelId(activeTab.id)
+			: undefined;
+		const activeTabButtonId = activeTab
+			? rightCanvasTabButtonId(activeTab.id)
+			: undefined;
+
+		return (
+			<section
+				aria-label={t("ui.canvas.shell.canvas")}
+				data-right-canvas=""
+				data-active-tab-kind={activeTab?.kind ?? "none"}
+				data-glass-region={ground === "glass" ? "pane" : undefined}
+				className={cn("flex h-full min-h-0 flex-col bg-elevated")}
+			>
+				<RightCanvasTabStrip
+					conversationId={conversationId}
+					sessionId={sessionId ?? null}
+					consoleOwner={consoleOwner}
+					tabs={tabs}
+					activeTabId={activeTab?.id ?? null}
+					projectsCapable={projectsCapable}
+					codeNeedsAttention={codeNeedsAttention}
+					subagentRowsById={subagentRowsById}
+					onCloseCanvas={onCloseCanvas}
+				/>
+
+				<div
+					role="tabpanel"
+					id={activePanelId}
+					aria-labelledby={activeTabButtonId}
+					data-right-canvas-body={activeTab?.kind ?? "empty"}
+					className="flex min-h-0 flex-1 flex-col overflow-hidden"
+				>
+					{activeTab?.kind === "browser" &&
+						activeTabButtonId &&
+						activePanelId && (
+							<RightCanvasBrowserBody
+								activeTab={activeTab}
+								sessionId={sessionId ?? null}
+								tabButtonId={activeTabButtonId}
+								panelId={activePanelId}
+							/>
+						)}
+
+					{(activeTab?.kind === "document" ||
+						activeTab?.kind === "files" ||
+						activeTab?.kind === "variables" ||
+						activeTab?.kind === "goals") && (
+						<Canvas
+							embedded={true}
+							embeddedView={
+								activeTab.kind === "document" ? "documents" : activeTab.kind
+							}
+							activeDocumentId={
+								activeTab.kind === "document" ? activeTab.documentId : null
+							}
+							initialDocuments={documents}
+							onChangeActiveDocument={handleChangeActiveDocument}
+							onClose={onCloseCanvas}
+							onCloseDocument={onCloseDocument}
+							conversationId={conversationId}
+							sessionId={sessionId}
+							filesSourceReady={filesSourceReady}
+							turnTerminal={turnTerminal}
+							agentId={agentId}
+							currentWorkingDirectory={currentWorkingDirectory}
+							fileCount={fileCount}
+							fileIndex={fileIndex}
+							attachments={attachments}
+							scan={scan}
+							goalHistory={goalHistory}
+							goalHistoryTruncated={goalHistoryTruncated}
+							goalCapable={goalCapable}
+							goalPresent={goalPresent}
+							onOpenProjectTab={handleOpenProjectTab}
+						/>
+					)}
+
+					{activeTab?.kind === "console" && (
+						<ConsolePane
+							embedded={true}
+							sessionId={
+								consoleSessionId !== undefined
+									? consoleSessionId
+									: (sessionId ?? null)
+							}
+							draft={draft}
+							onClose={onCloseCanvas}
+							allowCommandSubmit={allowCommandSubmit}
+						/>
+					)}
+
+					{activeTab?.kind === "code-review" &&
+						(codeReviewNotice !== null ? (
+							<div
+								data-slot-pane-notice={codeReviewNotice.kind}
+								className="flex min-h-0 flex-1 flex-col bg-elevated"
+							>
+								<EmptyState
+									title={codeReviewNotice.title}
+									description={codeReviewNotice.detail ?? ""}
+								/>
+							</div>
+						) : sessionId ? (
+							<CodeReviewPane
+								embedded={true}
+								sessionId={sessionId}
+								sessionLive={sessionLive}
+								onClose={onCloseCanvas}
+							/>
+						) : (
+							<EmptyState
+								title={t("ui.canvas.right_strip.tab.code_review")}
+								description={t(
+									"ui.canvas.shell.start_a_conversation_with_an_agent_to_see_the_files_and_variables_it_is",
+								)}
+							/>
+						))}
+
+					{activeTab?.kind === "project" &&
+						(activeTab.projectId !== null ? (
+							<div
+								data-canvas-project-detail=""
+								className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-3 py-4 [scrollbar-gutter:stable]"
+							>
+								<ProjectDetailScreen
+									key={activeTab.projectId}
+									projectKey={activeTab.projectId}
+									nowMs={Date.now()}
+									embedded={{
+										onBack: () =>
+											openCanvasTab(
+												conversationId,
+												createProjectCanvasTab(null),
+											),
+										backLabel: t("ui.canvas.projects.back"),
+										focusOnMount: false,
+									}}
+								/>
+							</div>
+						) : (
+							<CanvasProjectsViewer
+								key={sessionId ?? "draft"}
+								sessionId={sessionId}
+								conversationId={conversationId}
+								onOpenProjectTab={handleOpenProjectTab}
+							/>
+						))}
+
+					{activeTab?.kind === "subagent" && (
+						<RightCanvasSubagentBody
+							key={activeTab.childId}
+							childId={activeTab.childId}
+							conversationId={conversationId}
+							details={runDetails}
+							sessionId={sessionId ?? null}
+							pulses={pulses}
+							childrenOpenable={childrenOpenable}
+							messagingEnabled={messagingEnabled}
+							busyDefault={busyDefault}
+							olderTransportDown={olderTransportDown}
+							paneWidth={paneWidth}
+							onOpenChild={handleOpenSubagentTab}
+							onCloseTab={() => closeCanvasTab(conversationId, activeTab.id)}
+						/>
+					)}
+
+					{!activeTab && (
+						<EmptyState
+							title={t("ui.canvas.right_strip.empty_title")}
+							description={t("ui.canvas.right_strip.empty_detail")}
+						/>
+					)}
+				</div>
+			</section>
+		);
+	},
+);
+RightCanvas.displayName = "RightCanvas";

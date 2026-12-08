@@ -16,19 +16,13 @@ import {
 } from "@features/chat/chat-sidebar-layout";
 import { AskDrawer } from "@features/chat/components/asks/ask-drawer";
 import { Canvas } from "@features/chat/components/canvas";
+import { RightCanvasSubagentBody } from "@features/chat/components/canvas/right-canvas-subagent-body";
 import { ChatHeader } from "@features/chat/components/chat-header";
 import {
 	deriveMcpServers,
 	deriveRunDetails,
-	mcpGrantInFlight,
 } from "@features/chat/components/run-details/run-detail-model";
 import * as runFixtures from "@features/chat/components/run-details/run-details.fixtures";
-import { RunPanel } from "@features/chat/components/run-details/run-panel";
-import type { JobControls } from "@features/chat/components/run-details/use-job-controls";
-import type { McpRemedyControls } from "@features/chat/components/run-details/use-mcp-remedy";
-import type { MonitorControls } from "@features/chat/components/run-details/use-monitor-controls";
-import type { WakeControls } from "@features/chat/components/run-details/use-wake-controls";
-import type { AidaWakeIdentity } from "@features/chat/components/run-details/wake-controls-model";
 import {
 	CODE_NOTICE_BELOW_VERSION,
 	CODE_NOTICE_CHECKING,
@@ -1049,53 +1043,6 @@ const DOCK_DOCUMENTS: CanvasDocument[] = [
 ];
 
 /**
- * No-op MCP remedy controls. The run panel's MCP section is not this frame's
- * subject - the dock's ground and its top edge are - and the fixtures carry no
- * MCP servers, so every control here is the inert shape the panel requires
- * rather than a behaviour this story claims.
- */
-const INERT_REMEDY: McpRemedyControls = {
-	press: () => undefined,
-	pressKey: async () => true,
-	cancel: () => undefined,
-	reload: async () => true,
-	pendingName: null,
-	refusalFor: () => null,
-	failureFor: () => null,
-	clearFailure: () => undefined,
-};
-
-/**
- * No-op monitor controls. The Monitors section is not this frame's subject and
- * the fixtures carry no monitors, so the control is the inert shape the panel
- * requires rather than a behaviour this story claims.
- */
-const INERT_MONITOR_CONTROLS: MonitorControls = {
-	cancel: async () => ({ ok: true }),
-};
-
-/** No-op job controls, for the same reason as the monitor pair above. */
-const INERT_JOB_CONTROLS: JobControls = {
-	cancel: async () => ({ ok: true }),
-};
-
-/**
- * No-op wake controls and an identity that knows nothing, for the same reason as
- * the monitor pair above: the Wakes section is not these frames' subject, and the
- * fixtures carry no wakes on the ordinary sessions - so the shapes the panel
- * requires are inert rather than a behaviour a story claims.
- */
-const INERT_WAKE_CONTROLS: WakeControls = {
-	cancel: async () => ({ ok: true }),
-};
-const INERT_WAKE_AIDA: AidaWakeIdentity = {
-	capability: false,
-	statusResolved: false,
-	sessionId: null,
-	name: "Aida",
-};
-
-/**
  * The conversation column: the production `ChatHeader` over a transcript at the
  * app's own ground and inset.
  *
@@ -1464,26 +1411,21 @@ export const ChatDockFiles: Story = {
 						mentionedFiles: DOCK_DOCUMENTS,
 						openTabs: [],
 						selectedTabId: null,
+						tabs: [{ id: "files", kind: "files" as const }],
+						activeTabId: "files",
 						viewMode: "files",
 						spreadsheetData: {},
 					},
 				},
 			}));
-			/*
-			 * The pane's OPEN STATE lives in the preferences store, and the lane above
-			 * the dock reads it through the same resolver the pane does - so a story
-			 * that mounted the dock without claiming the slot would photograph a lane
-			 * painted for no pane (and a lane stop of 0). The width is the store's own
-			 * default: the story states which pane is up, not a number the app decides.
-			 */
 			useUiPreferencesStore.setState({
-				isCanvasOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isCanvasOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -1550,12 +1492,12 @@ export const WindowsCaptionPaneOpen: Story = {
 		useEmptyBridges();
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
-				isBrowserPaneOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isBrowserPaneOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -1622,13 +1564,13 @@ export const ChatDockRunPanel: Story = {
 		const { rightSlotWidth = 0 } = args as { rightSlotWidth?: number };
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
-				isRunPanelOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isRunPanelOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -1638,21 +1580,13 @@ export const ChatDockRunPanel: Story = {
 			<ChatShellFrame
 				details={deriveRunDetails(runFixtures.bothInFlight())}
 				pane={(slotWidth, rowWidth) => {
-					/*
-					 * THE PANE'S OWN SEPARATOR, through the app's shared contract. The run
-					 * pane's divider exists whenever the pane is open (the app renders it
-					 * unconditionally), and its range collapses where the row cannot host
-					 * the pane's own 320px floor; `RUN_PANEL_MIN_PX` and the slot's one
-					 * `RIGHT_SLOT_MAX_PX` are the range `chat-content.tsx` declares for this
-					 * pane, read here rather than restated (a literal is the drift the
-					 * constant exists to prevent).
-					 */
 					const divider = rightSlotDividerContract({
 						capacity: Math.max(0, rowWidth - CHAT_PANE_MIN_PX),
 						min: RUN_PANEL_MIN_PX,
 						max: RIGHT_SLOT_MAX_PX,
 						drawn: slotWidth,
 					});
+					const details = deriveRunDetails(runFixtures.bothInFlight());
 					return (
 						<>
 							<ResizableDivider
@@ -1664,25 +1598,19 @@ export const ChatDockRunPanel: Story = {
 								label="Resize run details. Double-click resets the shared pane width."
 							/>
 							<PaneSlot width={slotWidth} tourTag="run-panel-dock">
-								<RunPanel
-									details={deriveRunDetails(runFixtures.bothInFlight())}
-									mcpServers={deriveMcpServers([], {}, [])}
-									mcpGrantRunning={mcpGrantInFlight([])}
-									mcpRemedy={INERT_REMEDY}
-									monitorControls={INERT_MONITOR_CONTROLS}
-									wakeControls={INERT_WAKE_CONTROLS}
-									jobControls={INERT_JOB_CONTROLS}
-									wakeAida={INERT_WAKE_AIDA}
+								<RightCanvasSubagentBody
+									childId={details.subagents[0]?.id ?? "subagent-1"}
+									conversationId={DOCK_CONVERSATION_ID}
+									details={details}
 									sessionId="a1b2c3d4e5f6"
 									pulses={{}}
 									childrenOpenable
-									/* No session stream behind this board: the transport-up case. */
+									messagingEnabled={false}
+									busyDefault="steer"
 									olderTransportDown={false}
 									paneWidth={slotWidth}
-									readerChildId={null}
-									previewPage={null}
-									onReaderChildChange={() => undefined}
-									onClose={() => undefined}
+									onOpenChild={() => undefined}
+									onCloseTab={() => undefined}
 								/>
 							</PaneSlot>
 						</>
@@ -1835,13 +1763,13 @@ export const ChatMeasureEdgesRunPanel: Story = {
 		);
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
-				isRunPanelOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth: 0,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isRunPanelOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -1850,60 +1778,38 @@ export const ChatMeasureEdgesRunPanel: Story = {
 			<ChatShellFrame
 				details={deriveRunDetails(runFixtures.bothInFlight())}
 				body={<MeasureTranscriptBody />}
-				pane={(slotWidth) => (
-					<>
-						{/*
-						 * The pair chat-content.tsx mounts, with ITS bounds rather than a
-						 * literal: `RUN_PANEL_MIN_PX` is the range's floor (420 is the pane's
-						 * old DEFAULT width, and restating it as a floor announced a contract the
-						 * app does not have), `RIGHT_SLOT_MAX_PX` its ceiling - the slot's ONE
-						 * ceiling, which every pane shares - and both writes go
-						 * through the store's own setter exactly as the app's
-						 * `handleRunPanelWidthChange` / `handleRunPanelWidthReset` do - a reset
-						 * being a drag to UNSET rather than to a stored number (design review
-						 * round 1, D1; QA round 1, Q1).
-						 *
-						 * The slot carries no `minWidth` for the same reason the app's own mount
-						 * does not pass one: `min-width: 420` pinned the pane to its DEFAULT width,
-						 * so a drag to the floor the divider now announces rendered 420 anyway -
-						 * a promise the range could not keep (`RUN_PANEL_MIN_PX`'s own note states
-						 * the rule). The ceiling is stated raw here; the app narrows it by the
-						 * row's capacity (`Math.min(RIGHT_SLOT_MAX_PX, runPanelCapacity)`), and at
-						 * this frame's 1512px row the capacity is 728, so 640 is the value both
-						 * mounts use.
-						 */}
-						<ResizableDivider
-							sidebarWidth={slotWidth}
-							onSidebarWidthChange={setRightSlotWidth}
-							minWidth={RUN_PANEL_MIN_PX}
-							maxWidth={RIGHT_SLOT_MAX_PX}
-							side="left"
-							onDoubleClick={() => setRightSlotWidth(0)}
-							label="Resize run details. Double-click resets the shared pane width."
-						/>
-						<PaneSlot width={slotWidth} tourTag="run-panel-dock">
-							<RunPanel
-								details={deriveRunDetails(runFixtures.bothInFlight())}
-								mcpServers={deriveMcpServers([], {}, [])}
-								mcpGrantRunning={mcpGrantInFlight([])}
-								mcpRemedy={INERT_REMEDY}
-								monitorControls={INERT_MONITOR_CONTROLS}
-								wakeControls={INERT_WAKE_CONTROLS}
-								jobControls={INERT_JOB_CONTROLS}
-								wakeAida={INERT_WAKE_AIDA}
-								sessionId="a1b2c3d4e5f6"
-								pulses={{}}
-								childrenOpenable
-								olderTransportDown={false}
-								paneWidth={slotWidth}
-								readerChildId={null}
-								previewPage={null}
-								onReaderChildChange={() => undefined}
-								onClose={() => undefined}
+				pane={(slotWidth) => {
+					const details = deriveRunDetails(runFixtures.bothInFlight());
+					return (
+						<>
+							<ResizableDivider
+								sidebarWidth={slotWidth}
+								onSidebarWidthChange={setRightSlotWidth}
+								minWidth={RUN_PANEL_MIN_PX}
+								maxWidth={RIGHT_SLOT_MAX_PX}
+								side="left"
+								onDoubleClick={() => setRightSlotWidth(0)}
+								label="Resize run details. Double-click resets the shared pane width."
 							/>
-						</PaneSlot>
-					</>
-				)}
+							<PaneSlot width={slotWidth} tourTag="run-panel-dock">
+								<RightCanvasSubagentBody
+									childId={details.subagents[0]?.id ?? "subagent-1"}
+									conversationId={DOCK_CONVERSATION_ID}
+									details={details}
+									sessionId="a1b2c3d4e5f6"
+									pulses={{}}
+									childrenOpenable
+									messagingEnabled={false}
+									busyDefault="steer"
+									olderTransportDown={false}
+									paneWidth={slotWidth}
+									onOpenChild={() => undefined}
+									onCloseTab={() => undefined}
+								/>
+							</PaneSlot>
+						</>
+					);
+				}}
 			/>
 		);
 	},
@@ -2115,13 +2021,13 @@ export const ChatDockBrowser: Story = {
 		useEmptyBridges();
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
-				isBrowserPaneOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isBrowserPaneOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -2178,13 +2084,13 @@ export const ChatDockConsole: Story = {
 		useEmptyBridges();
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
-				isConsolePaneOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isConsolePaneOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -2244,8 +2150,8 @@ export const ChatDockAsksCoveringBrowser: Story = {
 			useUiPreferencesStore.setState({
 				isAskDrawerOpen: true,
 				askDrawerScope: "session",
-				isBrowserPaneOpen: false,
-				askDrawerEvictedPane: "isBrowserPaneOpen",
+				isRightCanvasOpen: false,
+				askDrawerEvictedPane: "isRightCanvasOpen",
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
@@ -2317,7 +2223,7 @@ export const ChatDockRunPanelOnDraft: Story = {
 			 * mounts the run pane's notice, as `chat-content` does.
 			 */
 			useUiPreferencesStore.setState({
-				isRunPanelOpen: true,
+				isRightCanvasOpen: true,
 				rightSlotWidth,
 				rightSlotRoute: {
 					mounted: true,
@@ -2326,7 +2232,7 @@ export const ChatDockRunPanelOnDraft: Story = {
 			});
 			return () => {
 				useUiPreferencesStore.setState({
-					isRunPanelOpen: false,
+					isRightCanvasOpen: false,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};
@@ -2410,17 +2316,17 @@ const NoticeArm: FC<{
 }> = ({ flag, session, label, closeLabel, tourTag, notice }) => {
 	useLayoutEffect(() => {
 		useUiPreferencesStore.setState({
-			[flag]: true,
+			isRightCanvasOpen: true,
 			rightSlotWidth: 0,
 			rightSlotRoute: { mounted: true, session },
 		});
 		return () => {
 			useUiPreferencesStore.setState({
-				[flag]: false,
+				isRightCanvasOpen: false,
 				rightSlotRoute: EMPTY_ROUTE,
 			});
 		};
-	}, [flag, session]);
+	}, [session]);
 	return (
 		<ChatShellFrame
 			details={session ? deriveRunDetails(runFixtures.settled()) : null}

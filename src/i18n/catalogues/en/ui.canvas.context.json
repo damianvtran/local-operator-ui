@@ -1852,5 +1852,156 @@
 		"length": "One short clause.",
 		"note": "Explains that the item (a sound clip the agent generated; 'sound' matches the Sounds section) lives in the session's own store, not on the user's disk, which is why Open file / Open folder are missing. Phrase it like the attachment tooltip's 'kept in this session'.",
 		"placeholders": {}
+	},
+	"ui.canvas.right_strip.tablist_label": {
+		"role": "accessible label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "ARIA label for the unified Right Canvas tab strip."
+	},
+	"ui.canvas.right_strip.new_tab": {
+		"role": "tooltip",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tooltip and accessible label for the + launcher button in the Right Canvas tab strip."
+	},
+	"ui.canvas.right_strip.close_canvas": {
+		"role": "tooltip",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tooltip and accessible label for the collapse button at the end of the Right Canvas tab strip."
+	},
+	"ui.canvas.right_strip.menu.new_browser_tab": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open a new browser tab."
+	},
+	"ui.canvas.right_strip.menu.console": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Console tab."
+	},
+	"ui.canvas.right_strip.menu.files": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Files tab."
+	},
+	"ui.canvas.right_strip.menu.code_review": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Code review tab."
+	},
+	"ui.canvas.right_strip.menu.projects": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Projects tab."
+	},
+	"ui.canvas.right_strip.menu.variables": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Variables tab."
+	},
+	"ui.canvas.right_strip.menu.goals": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Launcher menu item in the Right Canvas + dropdown to open the Goals tab."
+	},
+	"ui.canvas.right_strip.context.close": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Context menu item to close the right-clicked Right Canvas tab."
+	},
+	"ui.canvas.right_strip.context.close_others": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Context menu item to close all tabs except the right-clicked Right Canvas tab."
+	},
+	"ui.canvas.right_strip.context.close_to_right": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Context menu item to close all tabs positioned after the right-clicked Right Canvas tab."
+	},
+	"ui.canvas.right_strip.tab.browser": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Fallback tab label for a browser tab before a page title loads."
+	},
+	"ui.canvas.right_strip.tab.console": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tab label for the Console tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.files": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tab label for the Files tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.code_review": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tab label for the Code review tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.projects": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Default tab label for the Projects tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.subagent": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Fallback tab label for a Subagent tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.variables": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tab label for the Variables tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.goals": {
+		"role": "tab label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Tab label for the Goals tab in the Right Canvas."
+	},
+	"ui.canvas.right_strip.tab.browser_waiting": {
+		"role": "accessible label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Screen-reader label describing how many browser approvals are waiting on a browser tab.",
+		"placeholders": {
+			"count": "Count of pending browser approvals on this tab; formatted with ICU number ::group-off."
+		}
+	},
+	"ui.canvas.right_strip.subagent_unavailable": {
+		"role": "heading",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Empty-state title shown inside a subagent Right Canvas tab when that subagent is no longer available."
+	},
+	"ui.canvas.right_strip.subagent_unavailable_detail": {
+		"role": "status explanation",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Body explanation shown when a subagent opened as a tab is no longer openable from the current session."
+	},
+	"ui.canvas.right_strip.close_tab": {
+		"role": "button label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Button label inside a stale/unavailable tab allowing the user to close it."
+	},
+	"ui.canvas.right_strip.subagent_parent": {
+		"role": "button label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Lineage breadcrumb control inside a nested subagent tab to return to the parent subagent."
+	},
+	"ui.canvas.right_strip.subagent_children_count": {
+		"role": "button label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Button label showing how many child subagents a subagent owns.",
+		"placeholders": {
+			"count": "Number of direct child subagents owned by this subagent; formatted with ICU number ::group-off."
+		}
+	},
+	"ui.canvas.right_strip.empty_title": {
+		"role": "heading",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Fallback title if the Right Canvas is opened with no tabs."
+	},
+	"ui.canvas.right_strip.empty_detail": {
+		"role": "status explanation",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Fallback detail text if the Right Canvas is opened with no tabs."
 	}
 }

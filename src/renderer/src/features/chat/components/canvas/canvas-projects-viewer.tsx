@@ -80,7 +80,13 @@ export const CanvasProjectsViewer: FC<{
 	conversationId?: string;
 	/** Injected clock for stories/tests; the route reads `Date.now()` too. */
 	nowMs?: number;
-}> = ({ sessionId, conversationId, nowMs }) => {
+	/**
+	 * When hosted inside the unified `RightCanvas` `"project:list"` chooser tab,
+	 * selecting a linked project opens a dedicated `project:${projectId}` tab
+	 * instead of swapping inline detail.
+	 */
+	onOpenProjectTab?: (projectId: string, title: string) => void;
+}> = ({ sessionId, conversationId, nowMs, onOpenProjectTab }) => {
 	useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 	const gate = desktopFeatureState(capabilities.data, "projects_by_session");
@@ -129,13 +135,15 @@ export const CanvasProjectsViewer: FC<{
 		navigation?.projectListEscape === links;
 	const linked =
 		remembered !== null && rows?.some((project) => project.id === remembered);
-	const selected = authoritative
-		? linked
-			? remembered
-			: !escaped && rows?.length === 1
-				? rows[0].id
-				: null
-		: null;
+	const selected = onOpenProjectTab
+		? null
+		: authoritative
+			? linked
+				? remembered
+				: !escaped && rows?.length === 1
+					? rows[0].id
+					: null
+			: null;
 	/* Only explicit row opens persist across 1→many. Automatic singleton entry
 	   becomes the chooser on 1→many; many→1 forwards unless Back escaped this
 	   exact set. Clear invalid selections/escapes only after an authoritative read. */
@@ -316,6 +324,10 @@ export const CanvasProjectsViewer: FC<{
 						project={project}
 						nowMs={now}
 						onOpen={() => {
+							if (onOpenProjectTab) {
+								onOpenProjectTab(project.id, projectDisplayName(project));
+								return;
+							}
 							deliberateOpen.current = `${sessionId}:${project.id}`;
 							setSelected(project.id);
 						}}

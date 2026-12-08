@@ -28,8 +28,8 @@ const bundle = await build({
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 			'export { sessionCost } from "./src/renderer/src/features/chat/session-status/session-cost";',
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
-			'export { resolveRightSlotWidth, rightSlotPaneWidth, RUN_PANEL_MIN_PX } from "./src/renderer/src/shared/store/ui-preferences-store";',
-			'export { CHAT_PANE_MIN_PX, RIGHT_SLOT_MAX_PX } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
+			'export { resolveRightSlotWidth, resolveRightCanvasWidth, DEFAULT_RIGHT_SLOT_WIDTH } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { CANVAS_PANE_MIN_PX, CHAT_PANE_MIN_PX, RIGHT_SLOT_MAX_PX } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
 			'export { cardPlacement, CARD_WIDTH } from "./src/renderer/src/features/chat/components/run-details/cancel-card-placement";',
 		].join("\n"),
 		resolveDir: ROOT,
@@ -64,8 +64,9 @@ const {
 	desktopEndpoint,
 	desktopRequestSchema,
 	resolveRightSlotWidth,
-	rightSlotPaneWidth,
-	RUN_PANEL_MIN_PX,
+	resolveRightCanvasWidth,
+	DEFAULT_RIGHT_SLOT_WIDTH,
+	CANVAS_PANE_MIN_PX,
 	CHAT_PANE_MIN_PX,
 	RIGHT_SLOT_MAX_PX,
 } = mod;
@@ -575,122 +576,55 @@ test("desktop-contract: the five child ops map onto § 3.6's routes", () => {
 	);
 });
 
-/** The store state that spells "the run pane is open and drawable". */
-const runPaneState = (overrides = {}) => ({
-	isCanvasOpen: false,
+/** The store state that spells "the unified right canvas is open and drawable". */
+const rightCanvasState = (overrides = {}) => ({
+	isRightCanvasOpen: true,
 	isAskDrawerOpen: false,
-	isRunPanelOpen: true,
-	isBrowserPaneOpen: false,
-	isConsolePaneOpen: false,
-	isCodeReviewPaneOpen: false,
 	rightSlotWidth: 0,
-	rightSlotSplit: false,
-	runReaderOpen: false,
 	rightSlotRoute: { mounted: true, session: true },
 	...overrides,
 });
 
-test("resolveRightSlotWidth: 'Split evenly' is half the row, only while a reader is open", () => {
-	const shared = rightSlotPaneWidth(RUN_PANEL_MIN_PX, 0);
+test("resolveRightSlotWidth: unified Right Canvas defaults to 50% split within floor/ceiling/chat-floor", () => {
 	for (const row of [1000, 1100, 1400, 2000, 2600]) {
-		// Off: the shared width, bounded by the row, exactly as before.
-		assert.equal(
-			resolveRightSlotWidth(row, runPaneState()),
-			Math.min(shared, row - CHAT_PANE_MIN_PX),
-		);
-		// Split on but the pane is at its roster: no change — the preset is a
-		// reader's shape, not the roster's.
-		assert.equal(
-			resolveRightSlotWidth(row, runPaneState({ rightSlotSplit: true })),
-			Math.min(shared, row - CHAT_PANE_MIN_PX),
-		);
-		// Reader open but split off: the shared width still.
-		assert.equal(
-			resolveRightSlotWidth(row, runPaneState({ runReaderOpen: true })),
-			Math.min(shared, row - CHAT_PANE_MIN_PX),
-		);
-		// Both: half the row, under the pane floor and the slot ceiling, then the
-		// conversation's floor.
 		const expected = Math.min(
 			Math.min(
 				RIGHT_SLOT_MAX_PX,
-				Math.max(RUN_PANEL_MIN_PX, Math.floor(row / 2)),
+				Math.max(CANVAS_PANE_MIN_PX, Math.floor(row / 2)),
 			),
 			Math.max(0, row - CHAT_PANE_MIN_PX),
 		);
 		assert.equal(
-			resolveRightSlotWidth(
-				row,
-				runPaneState({ rightSlotSplit: true, runReaderOpen: true }),
-			),
+			resolveRightSlotWidth(row, rightCanvasState()),
 			expected,
-			`row ${row}: the split is half the row within the floors and the ceiling`,
+			`row ${row}: unset width defaults to 50% split within floor and ceiling`,
+		);
+		assert.equal(
+			resolveRightCanvasWidth({
+				rowWidth: row,
+				rightSlotWidth: 0,
+				tabFloor: CANVAS_PANE_MIN_PX,
+			}),
+			expected,
 		);
 	}
-	// The acceptance number (§ 7): a 1100px row splits 550/550 — both sides
-	// above the conversation's 480 floor.
+	// A 1100px row splits 550/550 — both sides above the conversation's 480 floor.
+	assert.equal(resolveRightSlotWidth(1100, rightCanvasState()), 550);
+	// A dragged preference overrides the 50% default until reset to 0.
 	assert.equal(
-		resolveRightSlotWidth(
-			1100,
-			runPaneState({ rightSlotSplit: true, runReaderOpen: true }),
-		),
-		550,
-	);
-	// A dragged preference is IGNORED while the split is on (the preset wins),
-	// and untouched when it is turned off again.
-	assert.equal(
-		resolveRightSlotWidth(
-			1600,
-			runPaneState({
-				rightSlotSplit: true,
-				runReaderOpen: true,
-				rightSlotWidth: 900,
-			}),
-		),
-		800,
-	);
-	assert.equal(
-		resolveRightSlotWidth(1600, runPaneState({ rightSlotWidth: 900 })),
+		resolveRightSlotWidth(1600, rightCanvasState({ rightSlotWidth: 900 })),
 		900,
 	);
-	// Narrow rows: the conversation keeps its floor, as a drag would leave it.
-	assert.equal(
-		resolveRightSlotWidth(
-			900,
-			runPaneState({ rightSlotSplit: true, runReaderOpen: true }),
-		),
-		420,
-	);
+	// Narrow rows: the conversation keeps its floor.
+	assert.equal(resolveRightSlotWidth(900, rightCanvasState()), 420);
 	// The ceiling holds on a very wide row.
 	assert.equal(
-		resolveRightSlotWidth(
-			4000,
-			runPaneState({ rightSlotSplit: true, runReaderOpen: true }),
-		),
+		resolveRightSlotWidth(4000, rightCanvasState()),
 		RIGHT_SLOT_MAX_PX,
 	);
-	// The preset is the RUN pane's: a canvas with the same flags is untouched.
+	// Unmeasured row: fallback preference stands.
 	assert.equal(
-		resolveRightSlotWidth(
-			1400,
-			runPaneState({
-				isRunPanelOpen: false,
-				isCanvasOpen: true,
-				rightSlotSplit: true,
-				runReaderOpen: true,
-			}),
-		),
-		resolveRightSlotWidth(
-			1400,
-			runPaneState({ isRunPanelOpen: false, isCanvasOpen: true }),
-		),
-	);
-	// Unmeasured row: the preference stands (the resolver's existing rule).
-	assert.equal(
-		resolveRightSlotWidth(
-			0,
-			runPaneState({ rightSlotSplit: true, runReaderOpen: true }),
-		),
-		shared,
+		resolveRightSlotWidth(0, rightCanvasState()),
+		DEFAULT_RIGHT_SLOT_WIDTH,
 	);
 });

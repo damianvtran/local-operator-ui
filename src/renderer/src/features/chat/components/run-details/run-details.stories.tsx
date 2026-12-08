@@ -50,17 +50,29 @@ import { ChatHeader } from "../chat-header";
 import { MessageItem } from "../message-item";
 import { TraceGroup, TraceLine } from "../trace";
 import { McpKeyDialog } from "./mcp-key-dialog";
+import { RunChildReader } from "./run-child-reader";
+import { RunDetailJobs } from "./run-detail-jobs";
+import { RunDetailMcp } from "./run-detail-mcp";
 import {
+	CANCELLED_BEFORE_START,
 	type RunDetailsInput,
+	childrenOf,
 	deriveMcpServers,
 	deriveRunDetails,
+	isOpenChildStatus,
+	mcpGrantInFlight,
 } from "./run-detail-model";
-import { CANCELLED_BEFORE_START, mcpGrantInFlight } from "./run-detail-model";
+import { RunDetailMonitors } from "./run-detail-monitors";
+import { RunDetailSubagents } from "./run-detail-subagents";
+import { RunDetailTodos } from "./run-detail-todos";
+import { RunDetailWakes } from "./run-detail-wakes";
 import * as fixtures from "./run-details.fixtures";
-import { RunPanel } from "./run-panel";
+import { useJobCancel } from "./use-job-cancel";
 import type { JobControls } from "./use-job-controls";
 import type { McpRemedyControls } from "./use-mcp-remedy";
+import { useMonitorCancel } from "./use-monitor-cancel";
 import type { MonitorControls } from "./use-monitor-controls";
+import { useWakeCancel } from "./use-wake-cancel";
 import type { WakeControls } from "./use-wake-controls";
 import type { AidaWakeIdentity } from "./wake-controls-model";
 
@@ -240,9 +252,9 @@ const RunPane = ({
 	width = 420,
 	pulses = {},
 	messagingEnabled = false,
-	split,
+	split: _split,
 	onReaderChildChange = () => undefined,
-	onClose = () => undefined,
+	onClose: _onClose = () => undefined,
 }: {
 	details: ReturnType<typeof deriveRunDetails>;
 	mcpServers?: readonly Record<string, unknown>[];
@@ -277,50 +289,110 @@ const RunPane = ({
 	 */
 	onReaderChildChange?: (id: string | null) => void;
 	onClose?: () => void;
-}) => (
-	<>
-		<ResizableDivider
-			sidebarWidth={width}
-			onSidebarWidthChange={() => undefined}
-			minWidth={320}
-			maxWidth={640}
-			side="left"
-			label="Resize run details"
-		/>
-		<PaneSlot width={width} minWidth={width}>
-			<RunPanel
-				details={details}
-				mcpServers={deriveMcpServers(mcpServers, mcpErrors, mcpOperations)}
-				mcpGrantRunning={mcpGrantInFlight(mcpOperations)}
-				mcpRemedy={remedy}
-				monitorControls={controls}
-				wakeControls={wakeCancel}
-				jobControls={jobWrite}
-				wakeAida={wakeAida}
-				sessionId={
-					(details.subagents.find((row) => row.childSessionId)
-						?.childSessionId as string | undefined) ?? "a1b2c3d4e5f6"
-				}
-				pulses={pulses}
-				childrenOpenable={childrenOpenable}
-				/*
-				 * A story fixture has no session stream behind it to be down, so the
-				 * board paints the transport-up case: the child's failed row keeps its
-				 * retry. `docs/evidence/child-reader-tail-follow` and the rig that
-				 * writes it drive the down case from the real thing.
-				 */
-				olderTransportDown={false}
-				paneWidth={width}
-				messagingEnabled={messagingEnabled}
-				split={split}
-				readerChildId={readerChildId}
-				previewPage={previewPage}
-				onReaderChildChange={onReaderChildChange}
-				onClose={onClose}
+}) => {
+	const resolvedSessionId =
+		(details.subagents.find((row) => row.childSessionId)?.childSessionId as
+			| string
+			| undefined) ?? "a1b2c3d4e5f6";
+	const [rosterExpanded, setRosterExpanded] = useState(false);
+	const jobCancelState = useJobCancel({
+		sessionId: resolvedSessionId,
+		controls: jobWrite,
+	});
+	const monitorCancelState = useMonitorCancel({
+		sessionId: resolvedSessionId,
+		controls,
+	});
+	const wakeCancelState = useWakeCancel({
+		sessionId: resolvedSessionId,
+		controls: wakeCancel,
+		name: wakeAida.name,
+	});
+	const readerRow = readerChildId
+		? (details.lineage.find((row) => row.id === readerChildId) ??
+			details.subagents.find((row) => row.id === readerChildId) ??
+			null)
+		: null;
+	const childRows = readerRow ? childrenOf(details.lineage, readerRow) : [];
+	return (
+		<>
+			<ResizableDivider
+				sidebarWidth={width}
+				onSidebarWidthChange={() => undefined}
+				minWidth={320}
+				maxWidth={640}
+				side="left"
+				label="Resize run details"
 			/>
-		</PaneSlot>
-	</>
-);
+			<PaneSlot width={width} minWidth={width}>
+				<section
+					data-run-panel-pane=""
+					className="flex h-full flex-col bg-elevated"
+				>
+					{readerRow ? (
+						<RunChildReader
+							row={readerRow}
+							sessionId={resolvedSessionId}
+							olderTransportDown={false}
+							attachmentScope={
+								childrenOpenable && readerRow.childSessionId
+									? {
+											sessionId: resolvedSessionId,
+											childId: readerRow.childSessionId,
+										}
+									: null
+							}
+							pulse={pulses[readerRow.id] ?? 0}
+							live={isOpenChildStatus(readerRow.status)}
+							measuredAtMs={details.measuredAtMs}
+							measuredAtRealMs={details.measuredAtRealMs}
+							previewPage={previewPage}
+							childRows={childRows}
+							childrenOpenable={childrenOpenable}
+							onOpenChild={(id) => onReaderChildChange(id)}
+							paneWidth={width}
+							messagingEnabled={messagingEnabled}
+							onUnopenable={() => onReaderChildChange(null)}
+						/>
+					) : (
+						<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+							<RunDetailSubagents
+								details={details}
+								expanded={rosterExpanded}
+								onToggleExpanded={() => setRosterExpanded((prev) => !prev)}
+								interactive={childrenOpenable}
+								onOpenChild={(id) => onReaderChildChange(id)}
+								paneWidth={width}
+							/>
+							<RunDetailJobs
+								details={details}
+								cancel={jobCancelState.section}
+								paneWidth={width}
+							/>
+							<RunDetailTodos details={details} paneWidth={width} />
+							<RunDetailWakes
+								details={details}
+								sessionId={resolvedSessionId}
+								cancel={wakeCancelState.section}
+								identity={wakeAida}
+							/>
+							<RunDetailMonitors
+								details={details}
+								cancel={monitorCancelState.section}
+							/>
+							<RunDetailMcp
+								servers={deriveMcpServers(mcpServers, mcpErrors, mcpOperations)}
+								grantRunning={mcpGrantInFlight(mcpOperations)}
+								remedy={remedy}
+								paneWidth={width}
+							/>
+						</div>
+					)}
+				</section>
+			</PaneSlot>
+		</>
+	);
+};
 
 /** The chat column with the real header, optionally with the pane beside it. */
 const ChatColumn = ({
@@ -381,8 +453,7 @@ const ChatColumn = ({
 	 */
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: openPanel,
-			isCanvasOpen: false,
+			isRightCanvasOpen: openPanel,
 		});
 	}, [openPanel]);
 	return (
@@ -454,8 +525,7 @@ const SwapGround = ({
 	const details = deriveRunDetails(input);
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isCanvasOpen: canvasOpen,
-			isRunPanelOpen: runOpen,
+			isRightCanvasOpen: canvasOpen || runOpen,
 		});
 	}, [canvasOpen, runOpen]);
 	return (
@@ -482,7 +552,7 @@ const SwapGround = ({
  */
 const withCanvasClosed = (Story: () => ReactNode) => {
 	useEffect(() => {
-		useUiPreferencesStore.setState({ isCanvasOpen: false });
+		useUiPreferencesStore.setState({ isRightCanvasOpen: false });
 	}, []);
 	return <Story />;
 };
@@ -738,8 +808,7 @@ const DotAckGround = ({ stop }: { stop: "acknowledged" | "rearmed" }) => {
 
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: open,
-			isCanvasOpen: false,
+			isRightCanvasOpen: open,
 		});
 	}, [open]);
 
@@ -928,17 +997,16 @@ const InteractiveGround = () => {
 	 * while the store said closed — the one thing a keyboard walk must not be
 	 * confused by, since closing the pane is half of what it presses keys at.
 	 */
-	const open = useUiPreferencesStore((state) => state.isRunPanelOpen);
+	const open = useUiPreferencesStore((state) => state.isRightCanvasOpen);
 	const setRunPanelOpen = useUiPreferencesStore(
-		(state) => state.setRunPanelOpen,
+		(state) => state.setRightCanvasOpen,
 	);
 	const [readerChildId, setReaderChildId] = useState<string | null>(null);
 	const details = useMemo(() => deriveRunDetails(fixtures.rosterMembers()), []);
 	const page = useMemo(() => fixtures.childPage({ includeTool: true }), []);
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: true,
-			isCanvasOpen: false,
+			isRightCanvasOpen: true,
 		});
 	}, []);
 	// The pane's reader belongs to one session's lineage: closing the pane drops
@@ -989,8 +1057,7 @@ const LatePageGround = () => {
 	const details = useMemo(() => deriveRunDetails(fixtures.rosterMembers()), []);
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: true,
-			isCanvasOpen: false,
+			isRightCanvasOpen: true,
 		});
 		/*
 		 * 2.5 s: long enough for a driver to take focus deliberately, short enough
@@ -1122,17 +1189,16 @@ const PaneFlowGround = ({
 	steps: PressStep[];
 	landed: () => boolean;
 }) => {
-	const open = useUiPreferencesStore((state) => state.isRunPanelOpen);
+	const open = useUiPreferencesStore((state) => state.isRightCanvasOpen);
 	const setRunPanelOpen = useUiPreferencesStore(
-		(state) => state.setRunPanelOpen,
+		(state) => state.setRightCanvasOpen,
 	);
 	const [readerChildId, setReaderChildId] = useState<string | null>(null);
 	const details = useMemo(() => deriveRunDetails(fixtures.rosterMembers()), []);
 	const page = useMemo(() => fixtures.childPage({ includeTool: true }), []);
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isRunPanelOpen: true,
-			isCanvasOpen: false,
+			isRightCanvasOpen: true,
 		});
 	}, []);
 	useEffect(() => {

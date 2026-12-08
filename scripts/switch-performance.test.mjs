@@ -627,15 +627,15 @@ test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stab
 		/cached:\s*canonical\.frontend === null &&\s*canonical\.heldFrontend === null &&\s*canonical\.cachedFrontend !== null/,
 	);
 
-	// ChatContent gates useSessionFiles on Canvas or expanded Overview Files section,
+	// ChatContent gates useSessionFiles on Right Canvas or expanded Overview Files section,
 	// and never starts a 60s code-requests poll from ChatContent.
 	assert.match(
 		content,
-		/useSessionFiles\(\s*sessionId,\s*isCanvasOpen \|\| \(overviewVisible && overviewFilesEnabled\),\s*turnTerminal,\s*\)/,
+		/useSessionFiles\(\s*sessionId,\s*isRightCanvasOpen \|\| \(overviewVisible && overviewFilesEnabled\),\s*turnTerminal,\s*\)/,
 	);
 	assert.match(
 		content,
-		/useCodeRequests\(sessionId \?\? null, \{\s*visible: false,\s*sessionLive: false,\s*summaryOnly: !isCodeReviewPaneOpen,\s*\}\)/,
+		/useCodeRequests\(sessionId \?\? null, \{\s*visible: false,\s*sessionLive: false,\s*summaryOnly: !codeReviewTabOpen,\s*\}\)/,
 	);
 
 	// MessageInput guards empty initial mount textarea height measurement,

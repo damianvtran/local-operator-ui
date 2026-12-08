@@ -79,6 +79,8 @@ import { useSettingsIntentsSync } from "@shared/hooks/use-settings-intents";
 import { useI18nLocaleSync } from "@shared/i18n/locale-sync";
 import { useDocumentDirection } from "@shared/i18n/use-document-direction";
 import { useKeymapShortcuts } from "@shared/keymap/use-keymap-shortcuts";
+import { openConversationBrowserTab } from "@shared/keymap/workspace-panel-actions";
+import { CONSOLE_CANVAS_TAB, useCanvasStore } from "@shared/store/canvas-store";
 import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
 import { SettingsDialog } from "./features/settings/components/settings-dialog";
@@ -717,17 +719,6 @@ const App: FC = () => {
 			state.activeSessionId,
 		);
 	});
-	/* The console pane's slot claim, for a banner click that names a surface (design
-	 * 12.3): the click lands the conversation AND the pane that shows it. */
-	const setConsolePaneOpen = useUiPreferencesStore(
-		(state) => state.setConsolePaneOpen,
-	);
-	/* The browser pane's slot claim, the same shape as the console's above and for the
-	 * same reason: a consent banner's click lands the conversation that asked AND the
-	 * pane whose tray shows the request. */
-	const setBrowserPaneOpen = useUiPreferencesStore(
-		(state) => state.setBrowserPaneOpen,
-	);
 	const setConsoleActiveSurface = useUiPreferencesStore(
 		(state) => state.setConsoleActiveSurface,
 	);
@@ -760,22 +751,23 @@ const App: FC = () => {
 				setActiveSession(sessionId);
 				//
 				// A CONSOLE BANNER'S CLICK ALSO NAMES ITS SURFACE (design 12.3). Claiming the
-				// slot for the console pane and selecting that surface is what makes the
-				// click land on the terminal that finished rather than on the conversation
-				// with whichever pane the user left open. A surface that no longer exists
-				// (the app restarted) selects the pane anyway: `pickActiveSurface` falls back
-				// to the session's own most recent surface, which for a retained one is its
-				// recorded history with the "ended" state - an honest landing rather than a
-				// no-op (§7.3).
+				// unified Right Canvas for the Console tab and selecting that surface lands
+				// the click on the terminal that finished rather than on whichever tab the
+				// user left open. A surface that no longer exists (the app restarted) selects
+				// the tab anyway: `pickActiveSurface` falls back to the session's own most
+				// recent surface, which for a retained one is its recorded history with the
+				// "ended" state - an honest landing rather than a no-op (§7.3).
 				if (surface !== undefined && sessionId !== null) {
 					setConsoleActiveSurface(surface);
-					setConsolePaneOpen(true);
+					useCanvasStore
+						.getState()
+						.openCanvasTab(sessionId, CONSOLE_CANVAS_TAB);
 				}
 				navigate(sessionId === null ? "/chat" : `/chat/${sessionId}`);
 			},
 		);
 		return () => unsubscribe?.();
-	}, [navigate, setActiveSession, setConsolePaneOpen, setConsoleActiveSurface]);
+	}, [navigate, setActiveSession, setConsoleActiveSurface]);
 
 	/*
 	 * A Team Bridge banner's click names an ORGANIZATION and a CONVERSATION. The
@@ -840,7 +832,9 @@ const App: FC = () => {
 				navigate(`/chat/${payload.session_id}`);
 			}
 			setConsoleActiveSurface(payload.surface);
-			setConsolePaneOpen(true);
+			useCanvasStore
+				.getState()
+				.openCanvasTab(payload.session_id, CONSOLE_CANVAS_TAB);
 		});
 		return () => unsubscribe?.();
 	}, [
@@ -848,7 +842,6 @@ const App: FC = () => {
 		isCommandPaletteOpen,
 		navigate,
 		setActiveSession,
-		setConsolePaneOpen,
 		setConsoleActiveSurface,
 	]);
 
@@ -903,11 +896,11 @@ const App: FC = () => {
 				return;
 			}
 			setActiveSession(target.sessionId);
-			setBrowserPaneOpen(true);
+			openConversationBrowserTab(target.sessionId);
 			navigate(`/chat/${target.sessionId}`);
 		});
 		return () => unsubscribe?.();
-	}, [navigate, setActiveSession, setBrowserPaneOpen]);
+	}, [navigate, setActiveSession]);
 
 	/*
 	 * `⌘N` / `Ctrl+N` starts a new chat, from wherever the user is — the other

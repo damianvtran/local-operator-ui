@@ -4,16 +4,23 @@
  * Keeps keyboard chords (`use-keymap-shortcuts.ts`) and top-bar controls
  * (`chat-header.tsx`) on one store-write implementation so neither surface can
  * drift. Persisted `ActionId` strings (`panel.*`) remain unchanged across the
- * minimal-chrome redesign (`redesign-spec.md` §2.3).
+ * minimal-chrome redesign (`redesign-spec.md` §2.3 & §4).
  */
 
 import type { AskScope } from "@features/chat/ask-queue";
 import {
+	CODE_REVIEW_CANVAS_TAB,
+	CONSOLE_CANVAS_TAB,
 	type CanvasViewMode,
-	canvasDoorView,
+	FILES_CANVAS_TAB,
+	GOALS_CANVAS_TAB,
+	type RightCanvasTab,
+	VARIABLES_CANVAS_TAB,
+	createBrowserCanvasTab,
+	createProjectCanvasTab,
+	resolveActiveRightCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
-import { memoryRead } from "@shared/store/right-slot-memory";
 import {
 	type RightSlotRouteFacts,
 	resolveDrawnRightSlotPane,
@@ -43,6 +50,69 @@ export type WorkspacePanelActionContext = {
 	via?: "chord";
 };
 
+function resolveConversationKey(
+	context: Pick<
+		WorkspacePanelActionContext,
+		"canvasConversationId" | "sessionId"
+	>,
+): string | null {
+	const fromContext = context.canvasConversationId ?? context.sessionId ?? null;
+	if (fromContext) return fromContext;
+	const bound = useUiPreferencesStore.getState().rightSlotKey;
+	return typeof bound === "string" ? bound : null;
+}
+
+/**
+ * Open (or focus) a conversation's browser tab in the unified Right Canvas.
+ *
+ * When `browserTabId` is omitted and the conversation already holds a browser
+ * tab, that tab is activated rather than opening a duplicate `"browser:pending"`
+ * placeholder.
+ */
+export function openConversationBrowserTab(
+	conversationId: string,
+	browserTabId?: number | null,
+	title?: string,
+): void {
+	const canvas = useCanvasStore.getState();
+	if (typeof browserTabId === "number") {
+		canvas.openCanvasTab(
+			conversationId,
+			createBrowserCanvasTab(browserTabId, title),
+		);
+		return;
+	}
+	const existing = canvas.conversations[conversationId]?.tabs.find(
+		(tab) => tab.kind === "browser",
+	);
+	if (existing) {
+		canvas.activateCanvasTab(conversationId, existing.id);
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
+		return;
+	}
+	canvas.openCanvasTab(conversationId, createBrowserCanvasTab(null, title));
+}
+
+function toggleSingletonCanvasTab(
+	conversationId: string,
+	tab: RightCanvasTab,
+): boolean {
+	const state = useUiPreferencesStore.getState();
+	const canvas = useCanvasStore.getState();
+	const active = resolveActiveRightCanvasTab(
+		canvas.conversations[conversationId],
+	);
+	if (
+		resolveDrawnRightSlotPane(state) === "canvas" &&
+		active?.kind === tab.kind
+	) {
+		state.setRightCanvasOpen(false);
+		return true;
+	}
+	canvas.openCanvasTab(conversationId, tab);
+	return true;
+}
+
 /**
  * Execute one workspace panel toggle action live against the preferences &
  * canvas stores.
@@ -52,54 +122,97 @@ export function runWorkspacePanelAction(
 	context: WorkspacePanelActionContext = {},
 ): boolean {
 	const state = useUiPreferencesStore.getState();
+	const conversationId = resolveConversationKey(context);
 	switch (id) {
 		case "run":
 			state.toggleOverviewCard();
 			return true;
-		case "browser":
-			state.setBrowserPaneOpen(!state.isBrowserPaneOpen);
-			return true;
-		case "canvas": {
-			const conversationId = context.canvasConversationId;
-			const conversation = conversationId
-				? useCanvasStore.getState().conversations[conversationId]
-				: undefined;
-			if (conversationId && conversation?.viewMode === "projects") {
-				useCanvasStore
-					.getState()
-					.setViewMode(conversationId, canvasDoorView(conversation));
-				if (resolveDrawnRightSlotPane(state) !== "canvas") {
-					state.setCanvasOpen(true);
-				}
+		case "browser": {
+			if (!conversationId) {
+				state.setRightCanvasOpen(!state.isRightCanvasOpen);
 				return true;
 			}
-			state.setCanvasOpen(!state.isCanvasOpen);
+			const active = resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations[conversationId],
+			);
+			if (
+				resolveDrawnRightSlotPane(state) === "canvas" &&
+				active?.kind === "browser"
+			) {
+				state.setRightCanvasOpen(false);
+				return true;
+			}
+			openConversationBrowserTab(conversationId);
+			return true;
+		}
+		case "canvas": {
+			if (resolveDrawnRightSlotPane(state) === "canvas") {
+				state.setRightCanvasOpen(false);
+				return true;
+			}
+			if (conversationId) {
+				const conversation =
+					useCanvasStore.getState().conversations[conversationId];
+				if (!conversation || conversation.tabs.length === 0) {
+					useCanvasStore
+						.getState()
+						.openCanvasTab(conversationId, FILES_CANVAS_TAB);
+					return true;
+				}
+			}
+			state.setRightCanvasOpen(true);
 			return true;
 		}
 		case "projects": {
-			const conversationId = context.canvasConversationId;
 			if (!conversationId) return false;
 			const canvas = useCanvasStore.getState();
+			const conversation = canvas.conversations[conversationId];
+			const active = resolveActiveRightCanvasTab(conversation);
 			if (
 				resolveDrawnRightSlotPane(state) === "canvas" &&
-				canvas.conversations[conversationId]?.viewMode === "projects"
+				active?.kind === "project"
 			) {
-				state.setCanvasOpen(false);
+				state.setRightCanvasOpen(false);
 				return true;
 			}
-			canvas.setViewMode(conversationId, "projects");
-			state.setCanvasOpen(true);
+			const existingProjectTab = conversation?.tabs.find(
+				(tab) => tab.kind === "project",
+			);
+			if (existingProjectTab) {
+				canvas.activateCanvasTab(conversationId, existingProjectTab.id);
+				state.setRightCanvasOpen(true);
+				return true;
+			}
+			canvas.openCanvasTab(conversationId, createProjectCanvasTab(null));
 			return true;
 		}
-		case "code":
-			state.setCodeReviewPaneOpen(!state.isCodeReviewPaneOpen);
-			return true;
-		case "console": {
-			if (state.isConsolePaneOpen) {
-				state.setConsolePaneOpen(false);
+		case "code": {
+			if (!conversationId) {
+				state.setRightCanvasOpen(!state.isRightCanvasOpen);
 				return true;
 			}
-			state.setConsolePaneOpen(true);
+			return toggleSingletonCanvasTab(conversationId, CODE_REVIEW_CANVAS_TAB);
+		}
+		case "console": {
+			const active = conversationId
+				? resolveActiveRightCanvasTab(
+						useCanvasStore.getState().conversations[conversationId],
+					)
+				: null;
+			if (
+				resolveDrawnRightSlotPane(state) === "canvas" &&
+				active?.kind === "console"
+			) {
+				state.setRightCanvasOpen(false);
+				return true;
+			}
+			if (conversationId) {
+				useCanvasStore
+					.getState()
+					.openCanvasTab(conversationId, CONSOLE_CANVAS_TAB);
+			} else {
+				state.setRightCanvasOpen(true);
+			}
 			state.requestConsoleOpen(
 				context.consoleOwner ?? context.sessionId ?? DRAFT_CONSOLE_OWNER,
 			);
@@ -124,48 +237,76 @@ export function runWorkspacePanelAction(
 }
 
 /**
- * Open the right workspace canvas directly on a specific view mode, writing
- * `viewMode` before opening so the first frame never flashes a previous view.
+ * Open the right workspace canvas directly on a specific view mode, creating
+ * or activating the matching unified tab before revealing the canvas.
  */
 export function openWorkspaceCanvasView(
 	view: CanvasViewMode,
 	canvasConversationId?: string | null,
 ): void {
-	if (canvasConversationId) {
-		useCanvasStore.getState().setViewMode(canvasConversationId, view);
+	const conversationId =
+		canvasConversationId ??
+		(typeof useUiPreferencesStore.getState().rightSlotKey === "string"
+			? (useUiPreferencesStore.getState().rightSlotKey as string)
+			: null);
+	if (!conversationId) {
+		useUiPreferencesStore.getState().setRightCanvasOpen(true);
+		return;
 	}
-	useUiPreferencesStore.getState().setCanvasOpen(true);
+	const canvas = useCanvasStore.getState();
+	switch (view) {
+		case "files":
+			canvas.openCanvasTab(conversationId, FILES_CANVAS_TAB);
+			return;
+		case "variables":
+			canvas.openCanvasTab(conversationId, VARIABLES_CANVAS_TAB);
+			return;
+		case "goals":
+			canvas.openCanvasTab(conversationId, GOALS_CANVAS_TAB);
+			return;
+		case "projects":
+			canvas.openCanvasTab(conversationId, createProjectCanvasTab(null));
+			return;
+		case "documents": {
+			const conversation = canvas.conversations[conversationId];
+			const existingDoc = conversation?.tabs.find(
+				(tab) => tab.kind === "document",
+			);
+			if (existingDoc) {
+				canvas.activateCanvasTab(conversationId, existingDoc.id);
+				useUiPreferencesStore.getState().setRightCanvasOpen(true);
+				return;
+			}
+			canvas.openCanvasTab(conversationId, FILES_CANVAS_TAB);
+		}
+	}
 }
 
 /**
- * Reopen the conversation's remembered workspace right pane (or canvas tabs)
- * from the top-right launcher's `"Resume workspace"` item.
+ * Reopen the conversation's preserved Right Canvas tabs (or open Files if none
+ * are currently held) from the top-right launcher's `"Resume workspace"` item.
  */
 export function resumeWorkspaceCanvas(context: {
 	canvasConversationId?: string | null;
 	sessionId?: string | null;
 	consoleOwner?: string | null;
 }): void {
-	const state = useUiPreferencesStore.getState();
-	const key =
-		typeof state.rightSlotKey === "string"
-			? state.rightSlotKey
-			: (context.sessionId ?? context.canvasConversationId ?? null);
-	const remembered = key ? memoryRead(state.rightSlotMemory, key) : null;
-	switch (remembered) {
-		case "browser":
-			state.setBrowserPaneOpen(true);
+	const conversationId = resolveConversationKey(context);
+	if (conversationId) {
+		const conversation =
+			useCanvasStore.getState().conversations[conversationId];
+		if (!conversation || conversation.tabs.length === 0) {
+			useCanvasStore.getState().openCanvasTab(conversationId, FILES_CANVAS_TAB);
 			return;
-		case "console":
-			state.setConsolePaneOpen(true);
-			state.requestConsoleOpen(
-				context.consoleOwner ?? context.sessionId ?? DRAFT_CONSOLE_OWNER,
-			);
-			return;
-		case "code":
-			state.setCodeReviewPaneOpen(true);
-			return;
-		default:
-			state.setCanvasOpen(true);
+		}
+		const active = resolveActiveRightCanvasTab(conversation);
+		if (active?.kind === "console") {
+			useUiPreferencesStore
+				.getState()
+				.requestConsoleOpen(
+					context.consoleOwner ?? context.sessionId ?? DRAFT_CONSOLE_OWNER,
+				);
+		}
 	}
+	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 }

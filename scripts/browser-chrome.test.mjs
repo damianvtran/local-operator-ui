@@ -3325,69 +3325,36 @@ test("the surface's own view registrations are not read as the overlay that hide
 /* (review round 1, F3 and F4)                                       */
 /* ---------------------------------------------------------------- */
 
-test("the browser pane is a third term of the right slot, exclusive with both siblings", () => {
+test("the unified right canvas is mutually exclusive with the ask drawer", () => {
 	const store = useUiPreferencesStore;
-	// The canvas/run pair was pinned in `composer-tabs.test.mjs`; the third term is
-	// this change's, and a store rule with no test is the rule a later edit deletes.
 	store.setState({
-		isCanvasOpen: false,
-		isRunPanelOpen: false,
-		isBrowserPaneOpen: false,
-		runPanelReveal: null,
+		isRightCanvasOpen: false,
+		isAskDrawerOpen: false,
+		askDrawerEvictedPane: null,
 	});
-	store.getState().setCanvasOpen(true);
-	store.getState().setRunPanelOpen(true);
-	assert.equal(
-		store.getState().isCanvasOpen,
-		false,
-		"opening the run panel closes the canvas",
-	);
+	store.getState().setRightCanvasOpen(true);
+	assert.equal(store.getState().isRightCanvasOpen, true);
 
-	store.getState().setBrowserPaneOpen(true);
-	const afterPane = store.getState();
+	store.getState().setAskDrawerOpen(true, "session");
 	assert.equal(
-		afterPane.isRunPanelOpen,
+		store.getState().isRightCanvasOpen,
 		false,
-		"the pane closes the run panel",
+		"opening the ask drawer yields the unified right canvas",
 	);
-	assert.equal(afterPane.isCanvasOpen, false, "and the canvas");
-	assert.equal(afterPane.isBrowserPaneOpen, true);
+	assert.equal(store.getState().isAskDrawerOpen, true);
 
-	store.getState().setCanvasOpen(true);
+	store.getState().setRightCanvasOpen(true);
 	assert.equal(
-		store.getState().isBrowserPaneOpen,
+		store.getState().isAskDrawerOpen,
 		false,
-		"the canvas closes the pane",
+		"reopening the right canvas closes the ask drawer",
 	);
-	store.getState().setBrowserPaneOpen(true);
-	assert.equal(
-		store.getState().isCanvasOpen,
-		false,
-		"and the pane closes it back",
-	);
-	store.getState().setRunPanelOpen(true);
-	assert.equal(
-		store.getState().isBrowserPaneOpen,
-		false,
-		"the run panel closes the pane too",
-	);
+	assert.equal(store.getState().isRightCanvasOpen, true);
 
-	// The FOURTH writer is the chip's one-shot reveal, which is the path a user
-	// actually takes to the run panel while the pane is open.
-	store.getState().setBrowserPaneOpen(true);
-	store.getState().revealRunPanelSection("todos");
-	const afterReveal = store.getState();
-	assert.equal(
-		afterReveal.isBrowserPaneOpen,
-		false,
-		"the composer chip's reveal clears the pane as well",
-	);
-	assert.equal(afterReveal.isRunPanelOpen, true);
 	store.setState({
-		isCanvasOpen: false,
-		isRunPanelOpen: false,
-		isBrowserPaneOpen: false,
-		runPanelReveal: null,
+		isRightCanvasOpen: false,
+		isAskDrawerOpen: false,
+		askDrawerEvictedPane: null,
 	});
 });
 
@@ -3502,7 +3469,7 @@ test("the dock's row observer is a callback ref, so a remount re-measures", () =
 	);
 	assert.match(
 		workspaceBody,
-		/className="flex min-h-0 grow" ref=\{dockRowRef\}/,
+		/className=\{cn\(\s*"flex min-h-0 grow"[\s\S]*?\)\}\s*ref=\{dockRowRef\}/,
 	);
 	assert.match(surface, /useApprovalsDockWidth\(\)/);
 	assert.doesNotMatch(surface, /const element = dockRowRef\.current/);

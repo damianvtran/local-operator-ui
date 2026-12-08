@@ -4830,7 +4830,12 @@ html[data-glass~="pane"]
 	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[role="tablist"]
-	:is([class~="bg-surface"], [class~="bg-sunken"], [class~="bg-elevated"]) {
+	:is(
+		[class~="bg-surface"],
+		[class~="bg-sunken"],
+		[class~="bg-elevated"],
+		[data-glass-selected]
+	) {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
@@ -5786,10 +5791,71 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	.lo-dialog-scrim {
 		background-color: color-mix(in srgb, var(--lo-scrim), black 30%);
 	}
+
+	/*
+	 * Unified Right Canvas tab strip (`redesign-spec.md` §4.3):
+	 *  - Horizontal scroller hides native scrollbars and masks overflowing edges
+	 *    so tabs fade cleanly into the band instead of hard-clipping.
+	 *  - Individual tab labels mask their trailing 20px only while the overlay
+	 *    close button is revealed (active, hovered, or keyboard focus-within),
+	 *    avoiding any width or padding jitter.
+	 */
+	[data-right-canvas-tablist] {
+		scrollbar-width: none;
+	}
+	[data-right-canvas-tablist]::-webkit-scrollbar {
+		display: none;
+	}
+	[data-right-canvas-tablist][data-overflow-end="true"]:not(
+			[data-overflow-start="true"]
+		) {
+		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+	}
+	[data-right-canvas-tablist][data-overflow-start="true"]:not(
+			[data-overflow-end="true"]
+		) {
+		mask-image: linear-gradient(to right, transparent, black 20px);
+	}
+	[data-right-canvas-tablist][data-overflow-start="true"][data-overflow-end="true"] {
+		mask-image: linear-gradient(
+			to right,
+			transparent,
+			black 20px,
+			black calc(100% - 20px),
+			transparent
+		);
+	}
+	[data-right-canvas-tablist]:dir(rtl)[data-overflow-end="true"]:not(
+			[data-overflow-start="true"]
+		) {
+		mask-image: linear-gradient(to left, black calc(100% - 20px), transparent);
+	}
+	[data-right-canvas-tablist]:dir(rtl)[data-overflow-start="true"]:not(
+			[data-overflow-end="true"]
+		) {
+		mask-image: linear-gradient(to left, transparent, black 20px);
+	}
+
+	[data-right-canvas-tab]:is(:hover, :focus-within, [data-active="true"])
+		[data-right-canvas-tab-label] {
+		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+	}
+	[data-right-canvas-tab]:dir(rtl):is(
+			:hover,
+			:focus-within,
+			[data-active="true"]
+		)
+		[data-right-canvas-tab-label] {
+		mask-image: linear-gradient(to left, black calc(100% - 20px), transparent);
+	}
 }
 
 @media (forced-colors: active) {
 	.lo-dialog-surface {
 		background-image: none;
+	}
+	[data-right-canvas-tablist],
+	[data-right-canvas-tab] [data-right-canvas-tab-label] {
+		mask-image: none;
 	}
 }
