@@ -1,9 +1,10 @@
 /**
- * Pure responsive tier layout, sparse visibility, and auto-minimize rules for
- * the top-right Overview card (`redesign-spec.md` §3.1, §3.4).
+ * Pure responsive tier layout, sparse visibility, and canvas space-yield rules
+ * for the top-right Overview card (`redesign-spec.md` §3.1, §3.4).
  *
- * Kept React-free so layout breakpoints, hysteresis bands, and sparse section
- * defaults can be verified directly in unit tests without mounting a DOM.
+ * Kept React-free so layout breakpoints, hysteresis bands, space-yield
+ * auto-hide/restore, and sparse section defaults can be verified directly in
+ * unit tests without mounting a DOM.
  */
 
 import type { OverviewSectionId } from "@shared/store/ui-preferences-store";
@@ -78,24 +79,50 @@ export function hasOverviewSectionOverrides(
 }
 
 /**
- * Auto-minimize rule when a right-slot pane transitions closed → open while
- * the Overview card sits in `overlay` territory, preventing the floating card
- * from obscuring the newly narrowed transcript.
+ * Whether the Overview card should ephemerally yield space because the Right
+ * Canvas is open and left the chat column too narrow (`"overlay"`, `< 820px`
+ * with hysteresis) to seat the card beside the transcript without covering text.
+ *
+ * Pure predicate over live layout state — NEVER mutates persisted
+ * `overviewCardMinimized`, so narrowing the Right Canvas back into `"sibling"` /
+ * `"gutter"` OR closing the Right Canvas automatically restores the card.
  */
-export function shouldAutoMinimizeOverview(input: {
-	prevRightPaneOpen: boolean;
-	nextRightPaneOpen: boolean;
-	nextTier: OverviewCardTier;
+export function isOverviewYieldedToCanvas(input: {
+	rightCanvasOpen: boolean;
+	tier: OverviewCardTier;
+}): boolean {
+	return input.rightCanvasOpen && input.tier === "overlay";
+}
+
+export type OverviewDisplayMode = "hidden" | "minimized" | "expanded";
+
+/**
+ * Resolve what `<OverviewCard>` actually renders on screen, combining persisted
+ * preferences (`overviewCardOpen`, `overviewCardMinimized`) with ephemeral
+ * canvas space-yield (`yieldedToCanvas`) and deliberate narrow-peek state
+ * (`overlayPeek`).
+ *
+ * - While `yieldedToCanvas` is true and `overlayPeek` is false: returns
+ *   `"hidden"` (no card and no floating pill obscuring narrowed chat text),
+ *   leaving persisted preferences untouched.
+ * - While `yieldedToCanvas` is true and `overlayPeek` is true: returns
+ *   `"expanded"` (floating overlay sheet) so the user can inspect Overview via
+ *   the top-right header toggle and dismiss it without clobbering preferences.
+ * - Once `yieldedToCanvas` clears (Right Canvas closed or narrowed until `tier`
+ *   returns to `"sibling"` / `"gutter"`), immediately restores the persisted
+ *   `overviewCardOpen` / `overviewCardMinimized` presentation.
+ */
+export function resolveOverviewDisplayMode(input: {
 	overviewCardOpen: boolean;
 	overviewCardMinimized: boolean;
-}): boolean {
-	return (
-		!input.prevRightPaneOpen &&
-		input.nextRightPaneOpen &&
-		input.nextTier === "overlay" &&
-		input.overviewCardOpen &&
-		!input.overviewCardMinimized
-	);
+	yieldedToCanvas: boolean;
+	overlayPeek: boolean;
+}): OverviewDisplayMode {
+	if (input.yieldedToCanvas) {
+		return input.overlayPeek ? "expanded" : "hidden";
+	}
+	if (!input.overviewCardOpen) return "hidden";
+	return input.overviewCardMinimized ? "minimized" : "expanded";
 }
 
 export type OverviewCustomizeGroup = {

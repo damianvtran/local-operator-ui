@@ -364,6 +364,17 @@ test("a throwing property fails closed and still returns the event", () => {
  */
 test("user-content surfaces carry USER_CONTENT_CLASS", () => {
 	const surfaces = {
+		// Active chat header title replaced the retired workspace tab strip.
+		"features/chat/components/chat-header.tsx": 1,
+		// Unified right canvas tab pills and labels carry document/browser/project/subagent titles.
+		"features/chat/components/canvas/right-canvas-tab-strip.tsx": 2,
+		// Sequential above-composer ask bar: minimized preview, question body, suggested command.
+		"features/chat/components/asks/ask-bar.tsx": 3,
+		// Overview card sections rendering user goals, loops, projects, asks, PRs, files, todos, subagents, jobs.
+		"features/chat/components/overview/overview-goals-loop-sections.tsx": 2,
+		"features/chat/components/overview/overview-projects-asks-sections.tsx": 4,
+		"features/chat/components/overview/overview-prs-files-sections.tsx": 2,
+		"features/chat/components/overview/overview-run-sections.tsx": 4,
 		// Withdrawn and menu row boxes, both boundary Move items, draft row box,
 		// pin failure line.
 		"features/chat/components/chat-sidebar.tsx": 6,
@@ -417,67 +428,6 @@ test("named product events and other properties pass through untouched", () => {
 	assert.equal(click.properties.app_version, "0.62.1");
 	assert.equal(mod.scrubCaptureResult(null), null);
 });
-
-// Compile the shipped component and Radix wrapper; the only replaced inputs
-// are catalogue data and the unrelated native BrowserView measurement bridge.
-async function loadWorkspaceTabs(require) {
-	const bundle = await build({
-		entryPoints: [
-			join(
-				repo,
-				"src/renderer/src/features/chat/components/workspace-tabs.tsx",
-			),
-		],
-		bundle: true,
-		format: "cjs",
-		platform: "node",
-		packages: "external",
-		jsx: "automatic",
-		define: { "import.meta.env": "{}" },
-		tsconfig: "tsconfig.app.json",
-		write: false,
-		plugins: [
-			{
-				name: "workspace-fixture-ports",
-				setup(b) {
-					// The barrel exactly, not by prefix (esbuild `alias` is a prefix
-					// match and would also rewrite `@shared/components/ui/context-menu`).
-					b.onResolve({ filter: /^@shared\/components\/ui$/ }, () => ({
-						path: join(
-							repo,
-							"src/renderer/src/shared/components/ui/dropdown-menu.tsx",
-						),
-					}));
-					b.onResolve(
-						{
-							filter:
-								/^@shared\/(store\/canonical-sessions-store|browser-view-policy)$/,
-						},
-						({ path }) => ({ path, namespace: "ports" }),
-					);
-					b.onLoad({ filter: /.*/, namespace: "ports" }, ({ path }) => ({
-						contents: path.endsWith("canonical-sessions-store")
-							? // Mirrors the real store's shape for every field WorkspaceTabs
-								// selects: `head` is always present there (initial state
-								// carries `at: 0`, every write spreads `...state.head`).
-								// `at: 1` is a SETTLED catalogue with no rows, so an
-								// unnamed tab falls back to "New chat" as the click
-								// assertions below expect, not the loading label.
-								"export const useCanonicalSessionsStore = (select) => select({sessions: [], head: {at: 1}, error: null});"
-							: "export const useMeasuredBrowserViewPanel = () => () => {};",
-					}));
-				},
-			},
-		],
-	});
-	const module = { exports: {} };
-	new Function("require", "module", "exports", bundle.outputFiles[0].text)(
-		require,
-		module,
-		module.exports,
-	);
-	return module.exports.WorkspaceTabs;
-}
 
 /*
  * THE REAL PATH: posthog-js's own autocapture building `$el_text`,
@@ -543,8 +493,6 @@ test("real posthog-js autocapture, through the renderer's before_send", async ()
 		started.push(handle);
 		return handle;
 	};
-	let workspaceRoot;
-	let act;
 	try {
 		const posthog = require("posthog-js").default;
 		const queued = [];
@@ -714,246 +662,30 @@ test("real posthog-js autocapture, through the renderer's before_send", async ()
 			"https://acme.sharepoint.com/[redacted:url]",
 		);
 
-		// Electron provides matchMedia; jsdom does not. The real tab title reads a
-		// snapshot and subscribes to changes, but media changes aren't under test.
-		dom.window.matchMedia = (media) =>
-			Object.assign(new dom.window.EventTarget(), {
-				matches: false,
-				media,
-				onchange: null,
-			});
-		const WorkspaceTabs = await loadWorkspaceTabs(require);
-		const React = require("react");
-		const { createRoot } = require("react-dom/client");
-		act = React.act;
-		globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-		globalThis.ResizeObserver = class {
-			observe() {}
-			disconnect() {}
-		};
-		dom.window.HTMLElement.prototype.scrollIntoView = () => {};
-		Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", {
-			get() {
-				return this.hasAttribute("data-workspace-regular") ? 1200 : 0;
-			},
-		});
-		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
-			get() {
-				return this.hasAttribute("data-workspace-regular") ? 400 : 0;
-			},
-		});
-		const host = body.appendChild(dom.window.document.createElement("div"));
-		workspaceRoot = createRoot(host);
-		const privateTitle = "Private merger";
-		const identity = "fixtureSensitiveIdentity";
-		const tabs = Array.from({ length: 32 }, (_, i) => ({
-			key: `${identity}-${i}`,
-			target: { kind: "session", id: `${identity}-${i}` },
-			pinned: false,
-		}));
-		const props = {
-			viewport: { pinned: 0, regular: 0 },
-			activeKey: tabs[0].key,
-			activeTitle: privateTitle,
-			tabs,
-			titles: { [tabs.at(-1).key]: `${privateTitle} late` },
-			autoClose: false,
-			onAutoCloseChange() {},
-			focusRequested: false,
-			onFocusHandled() {},
-			// Required by WorkspaceTabs: it reports each title it sees so the
-			// saved strip can remember names across a relaunch.
-			onTitleSeen() {},
-			onOpen() {},
-			onClose() {},
-			onCloseMany() {},
-			onPin() {},
-			onMove() {},
-		};
-		const render = (next) =>
-			act(() => workspaceRoot.render(React.createElement(WorkspaceTabs, next)));
-		await render(props);
-		const nav = host.querySelector("[data-workspace-tabs]");
-		const first = nav.querySelector(
-			'[data-workspace-tab] button[aria-current="page"]',
+		// Leak control (kept after retiring `workspace-tabs.tsx`): stripping the
+		// privacy boundary from a clone proves the same live posthog-js SDK emits
+		// the sensitive text when `USER_CONTENT_CLASS` is absent.
+		const unmarked = body.appendChild(
+			body.querySelector("#row").parentElement.cloneNode(true),
 		);
-		const close = nav.querySelector("[data-workspace-close]");
-		const trigger = nav.querySelector("[data-workspace-more]");
-		const keydown = (node, key) =>
-			act(() =>
-				node.dispatchEvent(
-					new dom.window.KeyboardEvent("keydown", {
-						key,
-						bubbles: true,
-						cancelable: true,
-					}),
-				),
-			);
-		const clickNode = (node) =>
-			act(() =>
-				node.dispatchEvent(
-					new dom.window.MouseEvent("click", {
-						bubbles: true,
-						clientX: 1,
-						clientY: 1,
-					}),
-				),
-			);
-		const captureFrom = queued.length;
-		await clickNode(first.querySelector(".truncate"));
-		await clickNode(close);
-		await clickNode(trigger);
-		await keydown(trigger, "ArrowDown");
-		const menu = body.querySelector("[data-workspace-strip-menu]");
-		assert.ok(
-			menu && !nav.contains(menu),
-			"this is the real separately portaled menu",
-		);
-		const menuItems = [...menu.querySelectorAll('[role="menuitem"]')];
-		const lastTab = menuItems[tabs.length - 1];
-		const cleanup = menu.querySelector('[role="menuitemcheckbox"]');
-		assert.equal(lastTab.textContent, `${privateTitle} late`);
-		// PostHog counts a non-native control when its cursor is a pointer. Force
-		// that eligible shape even without the renderer's stylesheet in jsdom.
-		lastTab.style.cursor = "pointer";
-		await clickNode(lastTab.querySelector(".truncate"));
-		const workspaceCaptures = queued
-			.slice(captureFrom)
-			.filter((item) => item.event === "$autocapture");
-		assert.equal(workspaceCaptures.length, 4);
-		for (const { properties } of workspaceCaptures) {
-			const wire = JSON.stringify(properties);
-			assert.doesNotMatch(wire, /Private merger|fixtureSensitiveIdentity/);
-			assert.equal(properties.$el_text, undefined);
-		}
-		// Replay's text mask doesn't cover attributes. Independently inspect
-		// the real nodes (while attached or retained from their portal).
-		for (const region of [nav, menu]) {
-			assert.ok(region.classList.contains("ph-mask"));
-			for (const element of [region, ...region.querySelectorAll("*")]) {
-				for (const attr of element.attributes)
-					assert.doesNotMatch(
-						attr.value,
-						/Private merger|fixtureSensitiveIdentity/,
-					);
-			}
-		}
-		assert.equal(first.textContent, privateTitle);
-		assert.equal(close.textContent, `Close ${privateTitle}`);
-		const unmarked = body.appendChild(nav.cloneNode(true));
 		unmarked.classList.remove("ph-sensitive", "ph-mask");
-		const unmarkedTitle = unmarked.querySelector(
-			"[data-workspace-tab] button .truncate",
+		const unmarkedButton = unmarked.querySelector("button");
+		unmarkedButton.id = "row-unmarked";
+		unmarkedButton.dispatchEvent(
+			new dom.window.MouseEvent("click", {
+				bubbles: true,
+				cancelable: true,
+				clientX: 1,
+				clientY: 1,
+			}),
 		);
-		// The real title now has its own boundary inside the strip's boundary.
-		// Remove both layers only on the clone to keep the leak control meaningful.
-		unmarkedTitle.classList.remove("ph-sensitive", "ph-mask");
-		await clickNode(unmarkedTitle);
 		assert.equal(
 			queued.at(-1).properties.$el_text,
-			privateTitle,
+			"Q3 board prep",
 			"the same SDK and click leak the label when the original boundary is absent",
 		);
 		unmarked.remove();
-
-		// Mechanical constraints + the real Radix keyboard and wheel path. jsdom
-		// has no layout, so supply a synthetic scrollbox and check the lock lets
-		// wheel through inside it without letting it scroll the page underneath.
-		await keydown(trigger, "ArrowDown");
-		const reopened = body.querySelector("[data-workspace-strip-menu]");
-		assert.ok(
-			reopened.classList.contains(
-				"max-h-[var(--radix-dropdown-menu-content-available-height)]",
-			),
-		);
-		assert.ok(reopened.classList.contains("overflow-y-auto"));
-		assert.ok(cleanup);
-		reopened.style.overflowY = "auto";
-		Object.defineProperties(reopened, {
-			scrollHeight: { value: 1100 },
-			clientHeight: { value: 550 },
-		});
-		const wheel = (node) => {
-			const e = new dom.window.WheelEvent("wheel", {
-				deltaY: 60,
-				bubbles: true,
-				cancelable: true,
-			});
-			node.dispatchEvent(e);
-			return e.defaultPrevented;
-		};
-		assert.equal(
-			wheel(reopened),
-			false,
-			"the menu's wheel reaches its scrollport",
-		);
-		assert.equal(
-			wheel(trigger),
-			true,
-			"the open menu still prevents wheel on the page",
-		);
-		await keydown(reopened, "End");
-		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		assert.equal(
-			dom.window.document.activeElement.getAttribute("role"),
-			"menuitemcheckbox",
-		);
-		const trailing =
-			reopened.querySelectorAll(
-				'[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemcheckbox"]',
-			).length - tabs.length;
-		for (let i = 0; i < trailing; i++) {
-			await keydown(dom.window.document.activeElement, "ArrowUp");
-			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		}
-		assert.equal(
-			dom.window.document.activeElement.textContent,
-			`${privateTitle} late`,
-		);
-		await keydown(dom.window.document.activeElement, "Home");
-		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		assert.equal(dom.window.document.activeElement.textContent, privateTitle);
-		await keydown(dom.window.document.activeElement, "Escape");
-		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		assert.equal(dom.window.document.activeElement, trigger);
-
-		let pinned;
-		await render({
-			...props,
-			onPin: (key) => {
-				pinned = key;
-				workspaceRoot.render(
-					React.createElement(WorkspaceTabs, {
-						...props,
-						tabs: tabs.map((tab) =>
-							tab.key === key ? { ...tab, pinned: true } : tab,
-						),
-					}),
-				);
-			},
-		});
-		// Pin is a per-tab act now: it lives in the tab's own in-tab menu, which
-		// portals outside the strip and must carry the same privacy boundary.
-		const tabMore = nav.querySelector(
-			"[data-workspace-tab][data-active] [data-workspace-tab-more]",
-		);
-		await keydown(tabMore, "ArrowDown");
-		const tabMenu = body.querySelector("[data-workspace-tab-menu]");
-		assert.ok(tabMenu && !nav.contains(tabMenu));
-		assert.ok(tabMenu.classList.contains("ph-mask"));
-		const pinAction = tabMenu.querySelector(
-			'[data-workspace-tab-action="pin"]',
-		);
-		await act(() => pinAction.focus());
-		await keydown(pinAction, "Enter");
-		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		assert.equal(pinned, tabs[0].key);
-		assert.equal(
-			dom.window.document.activeElement,
-			nav.querySelector("[data-workspace-pinned] button[aria-current]"),
-		);
 	} finally {
-		if (workspaceRoot) await act(() => workspaceRoot.unmount());
 		for (const key of globals) {
 			if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
 			else delete globalThis[key];

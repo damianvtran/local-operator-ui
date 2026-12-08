@@ -435,14 +435,11 @@ const { resolveRightSlotWidth, rightSlotPaneWidth } = await import(
 	`data:text/javascript;base64,${Buffer.from(slotBundle.outputFiles[0].text).toString("base64")}`
 );
 
-/** The store state that spells "the asks drawer is the open, drawable pane". */
-const askPaneState = (rightSlotWidth) => ({
-	isCanvasOpen: false,
+/** The store state that spells "the asks drawer is the open right-slot pane". */
+const askPaneState = (rightSlotWidth, askDrawerScope = "fleet") => ({
+	isRightCanvasOpen: false,
 	isAskDrawerOpen: true,
-	isRunPanelOpen: false,
-	isBrowserPaneOpen: false,
-	isConsolePaneOpen: false,
-	isCodeReviewPaneOpen: false,
+	askDrawerScope,
 	rightSlotWidth,
 	rightSlotRoute: { mounted: true, session: true },
 });
@@ -521,8 +518,9 @@ test("the ask drawer is a sheet where the row cannot host the dock's floor (2026
 				);
 			}
 			/*
-			 * The docked arm is the resolver's own answer for the ask pane, so the
-			 * drawn edge, the lane's stop and the divider cannot disagree.
+			 * The docked arm is the resolver's own answer for the Fleet asks drawer
+			 * (session asks moved to the in-flow above-composer AskBar, so `"session"`
+			 * no longer occupies the right slot).
 			 */
 			if (presentation.mode === "docked") {
 				for (const rightSlotWidth of [0, preferred]) {
@@ -531,8 +529,13 @@ test("the ask drawer is a sheet where the row cannot host the dock's floor (2026
 							row,
 							rightSlotPaneWidth(CANVAS_PANE_MIN_PX, rightSlotWidth),
 						).width,
-						resolveRightSlotWidth(row, askPaneState(rightSlotWidth)),
-						`row ${row} preferred ${preferred}: a docked ask drawer draws the resolver's width`,
+						resolveRightSlotWidth(row, askPaneState(rightSlotWidth, "fleet")),
+						`row ${row} preferred ${preferred}: a docked fleet ask drawer draws the resolver's width`,
+					);
+					assert.equal(
+						resolveRightSlotWidth(row, askPaneState(rightSlotWidth, "session")),
+						0,
+						`row ${row} preferred ${preferred}: retired session ask scope never occupies the right slot`,
 					);
 				}
 			}

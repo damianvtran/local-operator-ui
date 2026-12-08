@@ -14,6 +14,7 @@
  *   local `acknowledgedLoop` state keyed by `loopSignature(loop)`.
  */
 
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -141,7 +142,9 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 						) : null
 					}
 				/>
-				<div className="flex flex-col gap-1 px-1 pt-0.5">
+				<div
+					className={cn("flex flex-col gap-1 px-1 pt-0.5", USER_CONTENT_CLASS)}
+				>
 					<button
 						type="button"
 						data-overview-goal-text=""
@@ -343,7 +346,10 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 						{prompt && (
 							<span
 								title={prompt}
-								className="line-clamp-2 text-ink-muted text-meta"
+								className={cn(
+									"line-clamp-2 text-ink-muted text-meta",
+									USER_CONTENT_CLASS,
+								)}
 							>
 								{prompt}
 							</span>

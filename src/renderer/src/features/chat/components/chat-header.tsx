@@ -107,7 +107,10 @@ import {
 	deriveOverviewAttention,
 	onScreenFailures,
 } from "./overview/overview-attention";
-import { isOverviewSectionEnabled } from "./overview/overview-card-layout";
+import {
+	isOverviewSectionEnabled,
+	resolveOverviewDisplayMode,
+} from "./overview/overview-card-layout";
 import type { McpServerRow, RunDetails } from "./run-details/run-detail-model";
 
 const EMPTY_MCP_SERVERS: readonly McpServerRow[] = [];
@@ -172,6 +175,12 @@ export type ChatHeaderProps = {
 	mcpServers?: readonly McpServerRow[];
 	/** Subagent id currently open in a reader pane so its failure acknowledges immediately. */
 	readerChildId?: string | null;
+	/** True while Overview is ephemerally yielded to a wide Right Canvas in narrow `overlay` tier. */
+	overviewYielded?: boolean;
+	/** True while the user deliberately opened an ephemeral overlay peek over a yielded canvas. */
+	overviewOverlayPeek?: boolean;
+	/** Toggle ephemeral `overviewOverlayPeek` while yielded without mutating persisted preferences. */
+	onToggleOverviewPeek?: () => void;
 	/** Set false only in isolated tests/stories that omit top-right Overview/Canvas toggles. */
 	showWorkspaceControls?: boolean;
 	archived?: boolean;
@@ -323,8 +332,20 @@ const OverviewHeaderTrigger: FC<{
 	mcpServers: readonly McpServerRow[];
 	openAsksCount: number;
 	readerChildId?: string | null;
+	overviewYielded?: boolean;
+	overviewOverlayPeek?: boolean;
+	onToggleOverviewPeek?: () => void;
 }> = memo(
-	({ sessionId, details, mcpServers, openAsksCount, readerChildId }) => {
+	({
+		sessionId,
+		details,
+		mcpServers,
+		openAsksCount,
+		readerChildId,
+		overviewYielded = false,
+		overviewOverlayPeek = false,
+		onToggleOverviewPeek,
+	}) => {
 		useI18nLocale();
 		const overviewCardOpen = useUiPreferencesStore((s) => s.overviewCardOpen);
 		const overviewCardMinimized = useUiPreferencesStore(
@@ -339,7 +360,13 @@ const OverviewHeaderTrigger: FC<{
 		const bindings = useUiPreferencesStore((s) => s.shortcutBindings);
 		const platform = useMemo(rendererPlatform, []);
 		const shortcut = displayChord("panel.run", bindings, platform);
-		const overviewVisible = overviewCardOpen && !overviewCardMinimized;
+		const overviewVisible =
+			resolveOverviewDisplayMode({
+				overviewCardOpen,
+				overviewCardMinimized,
+				yieldedToCanvas: overviewYielded,
+				overlayPeek: overviewOverlayPeek,
+			}) === "expanded";
 		const subagentsOnScreen =
 			overviewVisible &&
 			isOverviewSectionEnabled(overviewCardSections, "subagents");
@@ -425,7 +452,11 @@ const OverviewHeaderTrigger: FC<{
 				aria-pressed={overviewVisible}
 				aria-label={ariaLabel}
 				title={tooltip}
-				onClick={toggleOverviewCard}
+				onClick={
+					overviewYielded && onToggleOverviewPeek
+						? onToggleOverviewPeek
+						: toggleOverviewCard
+				}
 				className={cn(
 					"relative [&_svg]:size-4",
 					overviewVisible &&
@@ -450,8 +481,11 @@ const OverviewHeaderTrigger: FC<{
 OverviewHeaderTrigger.displayName = "OverviewHeaderTrigger";
 
 /**
- * Top-right Workspace Canvas control (`PanelRight` when closed → launcher
- * dropdown menu; `PanelRightClose` when open → direct close).
+ * Top-right Workspace Canvas control:
+ * - When open: `PanelRightClose` → 1-click close preserving saved tabs.
+ * - When closed with saved tabs (`openCanvasTabsCount > 0`): `PanelRight` →
+ *   1-click direct reopen revealing the existing canvas content and tabs.
+ * - When closed with 0 tabs: `PanelRight` → sleek tool launcher `DropdownMenu`.
  */
 const WorkspaceCanvasTrigger: FC<{
 	canvasConversationId?: string;
@@ -522,6 +556,36 @@ const WorkspaceCanvasTrigger: FC<{
 			);
 		}
 
+		if (openCanvasTabsCount > 0) {
+			const reopenLabel = t("ui.chat.header.canvas_resume_tabs", {
+				count: openCanvasTabsCount,
+			});
+			const reopenTooltip = canvasShortcut
+				? `${reopenLabel} (${canvasShortcut})`
+				: reopenLabel;
+			return (
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					data-workspace-canvas-trigger="closed"
+					data-workspace-canvas-action="reopen"
+					aria-pressed={false}
+					aria-label={reopenLabel}
+					title={reopenTooltip}
+					onClick={() =>
+						resumeWorkspaceCanvas({
+							canvasConversationId,
+							sessionId,
+							consoleOwner,
+						})
+					}
+					className="[&_svg]:size-4"
+				>
+					<PanelRight aria-hidden="true" className="rtl:-scale-x-100" />
+				</Button>
+			);
+		}
+
 		const openLabel = t("ui.chat.header.open_workspace_pane");
 		const openTooltip = canvasShortcut
 			? `${openLabel} (${canvasShortcut})`
@@ -534,6 +598,7 @@ const WorkspaceCanvasTrigger: FC<{
 						variant="ghost"
 						size="icon-sm"
 						data-workspace-canvas-trigger="closed"
+						data-workspace-canvas-action="launcher"
 						aria-label={openLabel}
 						title={openTooltip}
 						className="[&_svg]:size-4"
@@ -703,6 +768,9 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 		runDetails = null,
 		mcpServers = EMPTY_MCP_SERVERS,
 		readerChildId = null,
+		overviewYielded = false,
+		overviewOverlayPeek = false,
+		onToggleOverviewPeek,
 		showWorkspaceControls = true,
 	}) => {
 		useI18nLocale();
@@ -1232,6 +1300,9 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 								mcpServers={mcpServers}
 								openAsksCount={openAsksCount}
 								readerChildId={readerChildId}
+								overviewYielded={overviewYielded}
+								overviewOverlayPeek={overviewOverlayPeek}
+								onToggleOverviewPeek={onToggleOverviewPeek}
 							/>
 							<WorkspaceCanvasTrigger
 								canvasConversationId={canvasConversationId}

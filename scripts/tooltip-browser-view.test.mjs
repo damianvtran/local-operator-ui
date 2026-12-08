@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -130,21 +130,14 @@ test("the sidebar conversation flyout opens below its row, inside the sidebar", 
 	assert.match(block, /w-\(--radix-tooltip-trigger-width\)/);
 });
 
-test("the panel rail's tooltip is conditional on a mounted browser view", () => {
-	const rail = read(
-		"src/renderer/src/shared/components/navigation/panel-rail-item.tsx",
+test("BrowserSafeTooltip reads view presence without suppressing; panel-rail-item is retired", () => {
+	assert.equal(
+		existsSync(
+			"src/renderer/src/shared/components/navigation/panel-rail-item.tsx",
+		),
+		false,
+		"the right panel rail was retired in the minimal chrome redesign",
 	);
-	// A tooltip may not pause, so with a view under the pane the label is clipped;
-	// the wrapper mounts it only when no surface is mounted, and `aria-label`
-	// carries the name then. On every other route the tooltip is unchanged. The
-	// side is direction-aware: in RTL the rail stands at the window's left, so the
-	// label has to open toward the pane on its right.
-	assert.match(
-		rail,
-		/<BrowserSafeTooltip\s+content=\{label\}\s+side=\{direction === "rtl" \? "right" : "left"\}/,
-	);
-	assert.doesNotMatch(rail, /useSuppressBrowserView/);
-	assert.match(rail, /aria-label=\{ariaLabel \?\? label\}/);
 	// The wrapper itself is the one place the presence decision lives, and it
 	// must not import the pause path beyond the read-only presence hook.
 	const wrapper = read(

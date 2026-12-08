@@ -20102,7 +20102,6 @@ test("the verdict follows the install the press ran, in both directions", async 
 test("each surface that renders an attempt's failure calls the shared reason helper", async () => {
 	const surfaces = [
 		"src/renderer/src/shared/components/common/update-notification.tsx",
-		"src/renderer/src/features/chat/components/run-details/run-panel.tsx",
 		"src/renderer/src/shared/components/common/backend-compatibility-banner.tsx",
 	];
 	for (const relative of surfaces) {

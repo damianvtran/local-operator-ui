@@ -21,6 +21,7 @@
  *   buttons (`docs/branding.md` §2).
  */
 
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button } from "@shared/components/ui/button";
 import {
 	DropdownMenu,
@@ -937,7 +938,12 @@ export const AskBar: FC<AskBarProps> = memo(
 									urgentRow ? "text-warning" : "text-accent",
 								)}
 							/>
-							<span className="min-w-0 truncate font-medium text-body-sm text-ink">
+							<span
+								className={cn(
+									"min-w-0 truncate font-medium text-body-sm text-ink",
+									USER_CONTENT_CLASS,
+								)}
+							>
 								{minimizedText}
 							</span>
 						</span>
@@ -984,6 +990,7 @@ export const AskBar: FC<AskBarProps> = memo(
 									/>
 								</Button>
 								<span
+									dir="ltr"
 									data-lo-ask-bar-counter=""
 									className="min-w-[2.5rem] text-center font-medium text-ink-muted text-meta tabular-nums"
 								>
@@ -1111,7 +1118,10 @@ export const AskBar: FC<AskBarProps> = memo(
 						{/* Bounded Question Body */}
 						<div
 							data-lo-ask-bar-body=""
-							className="max-h-[28vh] overflow-y-auto overscroll-contain px-3 pt-0.5 pb-2"
+							className={cn(
+								"max-h-[28vh] overflow-y-auto overscroll-contain px-3 pt-0.5 pb-2",
+								USER_CONTENT_CLASS,
+							)}
 						>
 							<AskQuestionField
 								key={currentStep.stepKey}
@@ -1134,7 +1144,10 @@ export const AskBar: FC<AskBarProps> = memo(
 
 						{/* Suggested Command Row rendered OUTSIDE the 28vh scroll body so Insert/Run never clip */}
 						{currentCommand ? (
-							<div data-lo-ask-bar-command="" className="px-3 pb-2">
+							<div
+								data-lo-ask-bar-command=""
+								className={cn("px-3 pb-2", USER_CONTENT_CLASS)}
+							>
 								<AskCommandRow
 									hint={currentCommand.hint}
 									placement={currentCommand.placement}

@@ -12,6 +12,7 @@
  *   refusals survive momentary canonical re-read list churn.
  */
 
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -99,7 +100,7 @@ const OverviewTodoRow: FC<{ item: TodoItemView }> = ({ item }) => {
 			: null;
 
 	return (
-		<li className="flex items-start gap-2 px-2 py-1">
+		<li className={cn("flex items-start gap-2 px-2 py-1", USER_CONTENT_CLASS)}>
 			<span
 				aria-hidden="true"
 				className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-ink-dim"
@@ -253,14 +254,20 @@ const OverviewSubagentRow: FC<{
 		return (
 			<li
 				data-overview-subagent-row={row.id}
-				className="flex items-start gap-2 rounded-sm px-2 py-1.5"
+				className={cn(
+					"flex items-start gap-2 rounded-sm px-2 py-1.5",
+					USER_CONTENT_CLASS,
+				)}
 			>
 				{body}
 			</li>
 		);
 	}
 	return (
-		<li data-overview-subagent-row={row.id} className="flex flex-col">
+		<li
+			data-overview-subagent-row={row.id}
+			className={cn("flex flex-col", USER_CONTENT_CLASS)}
+		>
 			<button
 				type="button"
 				onClick={() => onOpen(row.id)}
@@ -441,7 +448,10 @@ const OverviewJobsList: FC<{
 							<li
 								key={row.id}
 								data-overview-job-row={row.id}
-								className="flex items-start gap-2 px-2 py-1.5"
+								className={cn(
+									"flex items-start gap-2 px-2 py-1.5",
+									USER_CONTENT_CLASS,
+								)}
 							>
 								<div className="flex min-w-0 flex-1 flex-col">
 									<div className="flex min-w-0 items-start gap-2">

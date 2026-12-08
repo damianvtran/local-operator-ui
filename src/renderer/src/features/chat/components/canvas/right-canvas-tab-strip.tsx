@@ -26,6 +26,7 @@ import {
 	tabsInScope,
 } from "@features/browser/model/tab-index-model";
 import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import {
 	Button,
 	DropdownMenu,
@@ -135,11 +136,13 @@ export function rightCanvasTabLabel(
 
 /** DOM id for one Right Canvas tab button, paired with `rightCanvasPanelId`. */
 export function rightCanvasTabButtonId(tabId: string): string {
+	// i18n: ignore opaque DOM tab button id, never rendered copy
 	return `right-canvas-tab-${tabId}`;
 }
 
 /** DOM id for the active Right Canvas tabpanel. */
 export function rightCanvasPanelId(tabId: string): string {
+	// i18n: ignore opaque DOM tabpanel id, never rendered copy
 	return `right-canvas-panel-${tabId}`;
 }
 
@@ -759,6 +762,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									isActive
 										? "bg-surface font-medium text-ink"
 										: "text-ink-muted hover:bg-row-hover hover:text-ink",
+									USER_CONTENT_CLASS,
 								)}
 							>
 								<button
@@ -797,7 +801,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									)}
 									<span
 										data-right-canvas-tab-label=""
-										className="min-w-0 flex-1 truncate"
+										className={cn(
+											"min-w-0 flex-1 truncate",
+											USER_CONTENT_CLASS,
+										)}
 									>
 										{label}
 									</span>

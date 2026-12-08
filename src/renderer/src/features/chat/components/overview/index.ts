@@ -52,8 +52,10 @@ export {
 	OVERVIEW_SIBLING_SLOT_WIDTH_PX,
 	type OverviewCardTier,
 	type OverviewCustomizeGroup,
+	type OverviewDisplayMode,
 	hasOverviewSectionOverrides,
 	isOverviewSectionEnabled,
+	isOverviewYieldedToCanvas,
 	resolveOverviewCardTier,
-	shouldAutoMinimizeOverview,
+	resolveOverviewDisplayMode,
 } from "./overview-card-layout";

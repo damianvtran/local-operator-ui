@@ -726,7 +726,6 @@ test("with the panel rail retired, the shell publishes the full OS inset for top
 	);
 	for (const file of [
 		"src/renderer/src/features/chat/components/canvas/index.tsx",
-		"src/renderer/src/features/chat/components/run-details/run-panel.tsx",
 		"src/renderer/src/features/browser/components/browser-pane.tsx",
 		"src/renderer/src/features/console/components/console-pane.tsx",
 		"src/renderer/src/features/chat/components/asks/ask-drawer.tsx",

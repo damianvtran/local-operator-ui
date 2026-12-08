@@ -435,6 +435,20 @@ test("structural invariants: single integrated BrowserSurface mount, memo isolat
 	assert.match(chatContentSrc, /column\.inert\s*=/);
 	assert.match(chatContentSrc, /ground=\{canvasDocked \? "glass" : "solid"\}/);
 
+	// Top-right WorkspaceCanvasTrigger: 1-click direct reopen when saved tabs exist,
+	// launcher DropdownMenu when 0 tabs exist.
+	const headerSrc = read(
+		"src/renderer/src/features/chat/components/chat-header.tsx",
+	);
+	assert.match(
+		headerSrc,
+		/if \(openCanvasTabsCount > 0\)[\s\S]*?data-workspace-canvas-action="reopen"[\s\S]*?resumeWorkspaceCanvas\(/,
+	);
+	assert.match(headerSrc, /data-workspace-canvas-action="launcher"/);
+
+	// Tab strip masks user-content tab titles for PostHog privacy.
+	assert.match(stripSrc, /USER_CONTENT_CLASS/);
+
 	// Retired RunPanel & RunDetailsPanel files deleted.
 	assert.equal(
 		existsSync(

@@ -1370,6 +1370,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						nextTabs = res.tabs;
 						nextActiveTabId = res.activeTabId;
 					} else if (viewMode === "documents" && conv.selectedTabId) {
+						// i18n: ignore opaque internal canvas tab id key, never rendered
 						const docTabId = `doc:${conv.selectedTabId}`;
 						if (conv.tabs.some((tab) => tab.id === docTabId)) {
 							nextActiveTabId = docTabId;

@@ -121,6 +121,7 @@ const bundle = await build({
 			export * from "./src/renderer/src/features/chat/components/chat-header-draft-target-model";
 			export { ChatHeaderDraftTarget, ChatSplashTarget } from "./src/renderer/src/features/chat/components/chat-header-draft-target";
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
+			export { FILES_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
 			export { useCanonicalSessionsStore, admitChatDraft } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
@@ -173,6 +174,7 @@ const {
 	ChatHeader,
 	ChatHeaderDraftTarget,
 	ChatSplashTarget,
+	FILES_CANVAS_TAB,
 	QueryClient,
 	QueryClientProvider,
 	admitChatDraft,
@@ -188,6 +190,7 @@ const {
 	draftTargetRoster,
 	draftTargetSearchShown,
 	draftTargetShowRecentsBand,
+	useCanvasStore,
 	useCanonicalSessionsStore,
 	useConversationInputStore,
 	useUiPreferencesStore,
@@ -972,6 +975,124 @@ test("Overview toggle lights danger/info attention dot only when Overview is hid
 			container.querySelector("[data-overview-attention-dot]"),
 			null,
 			"dot clears once Overview is expanded",
+		);
+
+		// While yielded to a wide Right Canvas, the top-right Overview button stays
+		// unselected with its attention dot and routes clicks to ephemeral peek.
+		let peekToggles = 0;
+		await renderHeader({
+			openAsksCount: 1,
+			overviewYielded: true,
+			overviewOverlayPeek: false,
+			onToggleOverviewPeek: () => {
+				peekToggles += 1;
+			},
+		});
+		const yieldedToggle = container.querySelector("[data-overview-toggle]");
+		assert.equal(yieldedToggle.getAttribute("aria-pressed"), "false");
+		assert.equal(
+			container
+				.querySelector("[data-overview-attention-dot]")
+				?.getAttribute("data-overview-attention-dot"),
+			"info",
+		);
+		await act(async () => {
+			yieldedToggle.click();
+		});
+		assert.equal(peekToggles, 1);
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+test("WorkspaceCanvasTrigger opens launcher menu at 0 tabs and 1-click directly reopens saved tabs when closed", async () => {
+	reset();
+	const convId = "canvas-reopen-conv";
+	useCanvasStore.setState({ conversations: {} });
+	useUiPreferencesStore.setState({
+		isRightCanvasOpen: false,
+		rightSlotRoute: { mounted: true, session: true },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	const root = createRoot(container);
+	const renderHeader = async () => {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/chat"] },
+						React.createElement(ChatHeader, {
+							agentName: "Canvas Toggle Test",
+							canvasConversationId: convId,
+							sessionId: convId,
+						}),
+					),
+				),
+			);
+		});
+	};
+	try {
+		// 0 saved tabs -> launcher dropdown trigger.
+		await renderHeader();
+		const launcherBtn = container.querySelector(
+			"[data-workspace-canvas-trigger]",
+		);
+		assert.equal(
+			launcherBtn.getAttribute("data-workspace-canvas-trigger"),
+			"closed",
+		);
+		assert.equal(
+			launcherBtn.getAttribute("data-workspace-canvas-action"),
+			"launcher",
+		);
+
+		// Seed a saved tab while canvas is closed -> 1-click direct reopen button.
+		await act(async () => {
+			useCanvasStore.getState().openCanvasTab(convId, FILES_CANVAS_TAB);
+			useUiPreferencesStore.getState().setRightCanvasOpen(false);
+		});
+		await renderHeader();
+		const reopenBtn = container.querySelector(
+			"[data-workspace-canvas-trigger]",
+		);
+		assert.equal(
+			reopenBtn.getAttribute("data-workspace-canvas-trigger"),
+			"closed",
+		);
+		assert.equal(
+			reopenBtn.getAttribute("data-workspace-canvas-action"),
+			"reopen",
+		);
+		await act(async () => {
+			reopenBtn.click();
+		});
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+		const closeBtn = container.querySelector("[data-workspace-canvas-trigger]");
+		assert.equal(
+			closeBtn.getAttribute("data-workspace-canvas-trigger"),
+			"open",
+		);
+		await act(async () => {
+			closeBtn.click();
+		});
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+		assert.equal(
+			useCanvasStore.getState().conversations[convId]?.tabs.length,
+			1,
+			"closing preserves saved canvas tabs for next 1-click reopen",
 		);
 	} finally {
 		await act(async () => root.unmount());

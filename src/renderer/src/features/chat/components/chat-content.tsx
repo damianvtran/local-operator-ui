@@ -200,7 +200,9 @@ import {
 	OverviewCard,
 	type OverviewCardTier,
 	isOverviewSectionEnabled,
+	isOverviewYieldedToCanvas,
 	resolveOverviewCardTier,
+	resolveOverviewDisplayMode,
 	useGoalStallObserver,
 	useWireGoalUndoGuard,
 } from "./overview";
@@ -1854,6 +1856,36 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const openTabs = (canvasState ?? defaultCanvasState).openTabs;
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
+		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
+		const [overviewTier, setOverviewTier] = useState<OverviewCardTier>(() =>
+			initialPaneRowWidth > 0
+				? resolveOverviewCardTier(initialPaneRowWidth, null)
+				: "sibling",
+		);
+		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
+		overviewTierRef.current = overviewTier;
+		// Ephemeral canvas space-yield: when the Right Canvas leaves the chat column
+		// too narrow for sibling/gutter layout, hide Overview without clobbering
+		// persisted preferences so narrowing or closing the canvas restores it.
+		const overviewYielded = isOverviewYieldedToCanvas({
+			rightCanvasOpen: isRightCanvasOpen,
+			tier: overviewTier,
+		});
+		const [overviewOverlayPeek, setOverviewOverlayPeek] = useState(false);
+		const effectiveOverviewOverlayPeek = overviewYielded && overviewOverlayPeek;
+		useEffect(() => {
+			if (!overviewYielded && overviewOverlayPeek) {
+				setOverviewOverlayPeek(false);
+			}
+		}, [overviewYielded, overviewOverlayPeek]);
+		const toggleOverviewOverlayPeek = useCallback(
+			() => setOverviewOverlayPeek((prev) => !prev),
+			[],
+		);
+		const dismissOverviewOverlayPeek = useCallback(
+			() => setOverviewOverlayPeek(false),
+			[],
+		);
 		const overviewCardOpen = useUiPreferencesStore((s) => s.overviewCardOpen);
 		const overviewCardMinimized = useUiPreferencesStore(
 			(s) => s.overviewCardMinimized,
@@ -1861,10 +1893,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const overviewCardSections = useUiPreferencesStore(
 			(s) => s.overviewCardSections,
 		);
-		const setOverviewCardMinimized = useUiPreferencesStore(
-			(s) => s.setOverviewCardMinimized,
-		);
-		const overviewVisible = overviewCardOpen && !overviewCardMinimized;
+		const overviewVisible =
+			resolveOverviewDisplayMode({
+				overviewCardOpen,
+				overviewCardMinimized,
+				yieldedToCanvas: overviewYielded,
+				overlayPeek: effectiveOverviewOverlayPeek,
+			}) === "expanded";
 		const overviewFilesEnabled = isOverviewSectionEnabled(
 			overviewCardSections,
 			"files",
@@ -2005,82 +2040,51 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
-		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
 		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
 		const paneRowWidthRef = useRef(initialPaneRowWidth);
-		const [overviewTier, setOverviewTier] = useState<OverviewCardTier>(() =>
-			initialPaneRowWidth > 0
-				? resolveOverviewCardTier(initialPaneRowWidth, null)
-				: "sibling",
-		);
-		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
-		overviewTierRef.current = overviewTier;
-		const anyRightPaneOpen = isRightCanvasOpen;
-		const prevRightPaneOpenRef = useRef(anyRightPaneOpen);
-		const pendingOverlayAutoMinimizeRef = useRef(false);
-		useLayoutEffect(() => {
-			const wasOpen = prevRightPaneOpenRef.current;
-			prevRightPaneOpenRef.current = anyRightPaneOpen;
-			if (!anyRightPaneOpen) {
-				pendingOverlayAutoMinimizeRef.current = false;
-				return;
+		const measurePaneAndOverview = useCallback(() => {
+			const row = runPanelRowRef.current;
+			const column = chatColumnRef.current;
+			if (row) {
+				const width = row.getBoundingClientRect().width;
+				const prev = paneRowWidthRef.current;
+				paneRowWidthRef.current = width;
+				if (paneLayoutRef) paneLayoutRef.current.paneRowWidth = width;
+				if (width !== prev) setPaneRowWidth(width);
 			}
-			if (!wasOpen) {
-				if (overviewTierRef.current === "overlay") {
-					const prefs = useUiPreferencesStore.getState();
-					if (prefs.overviewCardOpen && !prefs.overviewCardMinimized) {
-						setOverviewCardMinimized(true);
+			if (column) {
+				// Observe `chatColumnRef` (the OUTER column container — NEVER the
+				// inner transcript subcolumn) so entering `sibling` never shrinks
+				// the observed element and cannot oscillate with `overlay`.
+				const colWidth = column.getBoundingClientRect().width;
+				if (colWidth > 0) {
+					const nextTier = resolveOverviewCardTier(
+						colWidth,
+						overviewTierRef.current,
+					);
+					if (nextTier !== overviewTierRef.current) {
+						overviewTierRef.current = nextTier;
+						setOverviewTier(nextTier);
 					}
-					pendingOverlayAutoMinimizeRef.current = false;
-				} else {
-					pendingOverlayAutoMinimizeRef.current = true;
 				}
 			}
-		}, [anyRightPaneOpen, setOverviewCardMinimized]);
+		}, [paneLayoutRef]);
 		useLayoutEffect(() => {
 			const row = runPanelRowRef.current;
 			const column = chatColumnRef.current;
 			if (!row && !column) return;
-			const measure = () => {
-				if (row) {
-					const width = row.getBoundingClientRect().width;
-					const prev = paneRowWidthRef.current;
-					paneRowWidthRef.current = width;
-					if (paneLayoutRef) paneLayoutRef.current.paneRowWidth = width;
-					if (width !== prev) setPaneRowWidth(width);
-				}
-				if (column) {
-					// Observe `chatColumnRef` (the OUTER column container — NEVER the
-					// inner transcript subcolumn) so entering `sibling` never shrinks
-					// the observed element and cannot oscillate with `overlay`.
-					const colWidth = column.getBoundingClientRect().width;
-					if (colWidth > 0) {
-						const nextTier = resolveOverviewCardTier(
-							colWidth,
-							overviewTierRef.current,
-						);
-						if (nextTier !== overviewTierRef.current) {
-							overviewTierRef.current = nextTier;
-							setOverviewTier(nextTier);
-						}
-						if (pendingOverlayAutoMinimizeRef.current) {
-							pendingOverlayAutoMinimizeRef.current = false;
-							if (nextTier === "overlay") {
-								const prefs = useUiPreferencesStore.getState();
-								if (prefs.overviewCardOpen && !prefs.overviewCardMinimized) {
-									setOverviewCardMinimized(true);
-								}
-							}
-						}
-					}
-				}
-			};
-			measure();
-			const observer = new ResizeObserver(measure);
+			measurePaneAndOverview();
+			const observer = new ResizeObserver(measurePaneAndOverview);
 			if (row) observer.observe(row);
 			if (column) observer.observe(column);
 			return () => observer.disconnect();
-		}, [paneLayoutRef, setOverviewCardMinimized]);
+		}, [measurePaneAndOverview]);
+		// Re-measure synchronously before paint when Right Canvas opens or closes so
+		// `overviewTier` and `overviewYielded` update without a 1-frame flash.
+		useLayoutEffect(() => {
+			void isRightCanvasOpen;
+			measurePaneAndOverview();
+		}, [isRightCanvasOpen, measurePaneAndOverview]);
 
 		/*
 		 * THE QUEUED SECRET ASK'S COMPOSER HOOKUP (`redesign-spec.md` §5.5).
@@ -2542,6 +2546,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						? activeCanvasTab.childId
 						: null
 				}
+				overviewYielded={overviewYielded}
+				overviewOverlayPeek={effectiveOverviewOverlayPeek}
+				onToggleOverviewPeek={toggleOverviewOverlayPeek}
 				archiveEnabled={archiveEnabled}
 				archived={archived}
 				onSetArchived={sessionId ? archiveFromHeader : undefined}
@@ -3479,6 +3486,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							</div>
 							<OverviewCard
 								tier={overviewTier}
+								yieldedToCanvas={overviewYielded}
+								overlayPeek={effectiveOverviewOverlayPeek}
+								onDismissOverlayPeek={dismissOverviewOverlayPeek}
 								conversationId={conversationId}
 								sessionId={sessionId}
 								cwd={cwd}

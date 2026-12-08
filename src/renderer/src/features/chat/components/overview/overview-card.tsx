@@ -37,7 +37,15 @@ import {
 	LayoutList,
 	MoreVertical,
 } from "lucide-react";
-import { type FC, memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type FC,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { DesktopCodeRequestRow } from "../../../../../../shared/desktop-contract";
 import type { CanonicalFrontendState } from "../../../../../../shared/desktop-session-contract";
 import type { AskQueueView } from "../../ask-queue";
@@ -61,6 +69,7 @@ import {
 	type OverviewCardTier,
 	hasOverviewSectionOverrides,
 	isOverviewSectionEnabled,
+	resolveOverviewDisplayMode,
 } from "./overview-card-layout";
 import {
 	OverviewGoalsSection,
@@ -114,6 +123,12 @@ const GROUP_LABEL_KEY: Record<
 
 export type OverviewCardProps = {
 	tier: OverviewCardTier;
+	/** Ephemeral canvas space-yield when Right Canvas narrows the chat column into `overlay`. */
+	yieldedToCanvas?: boolean;
+	/** User explicitly clicked the top-right Overview button to peek while yielded. */
+	overlayPeek?: boolean;
+	/** Dismiss ephemeral overlay peek without clobbering persisted `overviewCardMinimized`. */
+	onDismissOverlayPeek?: () => void;
 	conversationId: string;
 	sessionId?: string;
 	draftKey?: string;
@@ -267,6 +282,9 @@ OverviewCustomizePopover.displayName = "OverviewCustomizePopover";
 
 const OverviewCardBase: FC<OverviewCardProps> = ({
 	tier,
+	yieldedToCanvas = false,
+	overlayPeek = false,
+	onDismissOverlayPeek,
 	conversationId,
 	sessionId,
 	draftKey,
@@ -325,11 +343,24 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 
 	const isOverlay = tier === "overlay";
 	const isGutter = tier === "gutter";
-	const expanded = overviewCardOpen && !overviewCardMinimized;
+	const displayMode = resolveOverviewDisplayMode({
+		overviewCardOpen,
+		overviewCardMinimized,
+		yieldedToCanvas,
+		overlayPeek,
+	});
+	const expanded = displayMode === "expanded";
+	const dismissOrMinimize = useCallback(() => {
+		if (yieldedToCanvas && onDismissOverlayPeek) {
+			onDismissOverlayPeek();
+			return;
+		}
+		setOverviewCardMinimized(true);
+	}, [yieldedToCanvas, onDismissOverlayPeek, setOverviewCardMinimized]);
 
 	// In overlay mode, Escape (when focus is inside the card and no nested
-	// popover/dialog is open) or clicking outside minimizes the card back to its
-	// pill without ever stealing focus from the composer.
+	// popover/dialog is open) or clicking outside dismisses a yielded peek or
+	// minimizes the card back to its pill without ever stealing composer focus.
 	useEffect(() => {
 		if (!expanded || !isOverlay || customizeOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -339,7 +370,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 			if (!node || !(active instanceof Node) || !node.contains(active)) return;
 			event.preventDefault();
 			event.stopPropagation();
-			setOverviewCardMinimized(true);
+			dismissOrMinimize();
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
@@ -354,7 +385,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 			) {
 				return;
 			}
-			setOverviewCardMinimized(true);
+			dismissOrMinimize();
 		};
 		document.addEventListener("keydown", onKeyDown, true);
 		document.addEventListener("pointerdown", onPointerDown);
@@ -362,7 +393,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 			document.removeEventListener("keydown", onKeyDown, true);
 			document.removeEventListener("pointerdown", onPointerDown);
 		};
-	}, [expanded, isOverlay, customizeOpen, setOverviewCardMinimized]);
+	}, [expanded, isOverlay, customizeOpen, dismissOrMinimize]);
 
 	const summary = useMemo(
 		() =>
@@ -377,9 +408,9 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 		[runDetails, mcpServers, askView.waiting, expanded],
 	);
 
-	if (!overviewCardOpen) return null;
+	if (displayMode === "hidden") return null;
 
-	if (overviewCardMinimized) {
+	if (displayMode === "minimized") {
 		const pillFloating = !isGutter;
 		return (
 			<button
@@ -490,7 +521,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 						data-overview-minimize=""
 						aria-label={t("ui.chat.overview.minimize")}
 						title={t("ui.chat.overview.minimize")}
-						onClick={() => setOverviewCardMinimized(true)}
+						onClick={dismissOrMinimize}
 						className="size-6 [&_svg]:size-3.5 text-ink-muted hover:text-ink"
 					>
 						<ChevronUp aria-hidden="true" />

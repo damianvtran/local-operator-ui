@@ -12,6 +12,7 @@
  */
 
 import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -166,7 +167,7 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 										aria-label={t("ui.chat.overview.open_pr", { title: label })}
 										title={label}
 										onClick={onOpenCodeReview}
-										className={OVERVIEW_ROW_CLASS}
+										className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 									>
 										<PrStateIcon row={row} />
 										<span className="min-w-0 flex-1 truncate text-ink">
@@ -313,7 +314,7 @@ export const OverviewFilesSection: FC<OverviewFilesSectionProps> = memo(
 											onOpenFilesView();
 										}
 									}}
-									className={OVERVIEW_ROW_CLASS}
+									className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 								>
 									{entry.source === "attachment" ? (
 										<Paperclip

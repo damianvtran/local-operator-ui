@@ -17,6 +17,7 @@ import {
 	progressAge,
 	projectDisplayName,
 } from "@features/projects/project-model";
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -82,6 +83,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 						className={cn(
 							"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
 							"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+							USER_CONTENT_CLASS,
 						)}
 					>
 						<FolderKanban
@@ -139,7 +141,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 									data-overview-project-row={project.id}
 									aria-label={t("ui.canvas.projects.open_project", { name })}
 									onClick={() => onOpenProject(project.id)}
-									className={OVERVIEW_ROW_CLASS}
+									className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 								>
 									<FolderKanban
 										aria-hidden="true"
@@ -268,7 +270,10 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 								{headPrompt && waitingRows.length <= 1 && (
 									<span
 										title={headPrompt}
-										className="line-clamp-2 text-ink-muted text-meta"
+										className={cn(
+											"line-clamp-2 text-ink-muted text-meta",
+											USER_CONTENT_CLASS,
+										)}
 									>
 										{headPrompt}
 									</span>
@@ -290,7 +295,7 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 											data-overview-ask-row={row.ask.ask_id}
 											title={prompt}
 											onClick={() => onFocusAsk(row.ask.ask_id)}
-											className={OVERVIEW_ROW_CLASS}
+											className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 										>
 											<span className="min-w-0 flex-1 truncate text-ink-muted">
 												{prompt}

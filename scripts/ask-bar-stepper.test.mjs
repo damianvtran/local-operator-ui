@@ -401,6 +401,11 @@ test("AskBar navigates across 2+ asks preserving drafts and keeping secrets stri
 		);
 
 		assert.equal(counterText(view.host), "1 / 3");
+		assert.equal(
+			view.host.querySelector("[data-lo-ask-bar-counter]")?.getAttribute("dir"),
+			"ltr",
+			"step counter stays LTR so 1 / 3 never flips to 3 / 1 in RTL locales",
+		);
 
 		// Pick Staging on step 1, immediately step forward to step 2 (secret).
 		const stagingBtn = view.host.querySelectorAll("button[data-ask-option]")[0];

@@ -71,6 +71,7 @@ const bundle = await build({
 				goalStalledNote,
 				hasOverviewSectionOverrides,
 				isOverviewSectionEnabled,
+				isOverviewYieldedToCanvas,
 				loopAffordance,
 				loopSignature,
 				observeWireGoal,
@@ -78,8 +79,8 @@ const bundle = await build({
 				registerPendingGoalUndo,
 				releaseWireGoal,
 				resolveOverviewCardTier,
+				resolveOverviewDisplayMode,
 				retirePendingGoalUndos,
-				shouldAutoMinimizeOverview,
 				useGoalStallObserver,
 				useWireGoalUndoGuard,
 			} from "./src/renderer/src/features/chat/components/overview";
@@ -423,38 +424,163 @@ test("sparse overviewCardSections defaults all enabled and persists only explici
 	store.getState().setOverviewCardSection("files", false);
 	store.getState().resetOverviewCardSections();
 	assert.deepEqual(store.getState().overviewCardSections, {});
+});
 
-	// Auto-minimize predicate triggers ONLY on closed -> open right pane in overlay tier
+test("wide Right Canvas ephemerally yields Overview without clobbering persisted preference, and narrowing or closing restores it", async (t) => {
+	// Pure predicate & display-mode resolution across the full resize/close lifecycle.
 	assert.equal(
-		mod.shouldAutoMinimizeOverview({
-			prevRightPaneOpen: false,
-			nextRightPaneOpen: true,
-			nextTier: "overlay",
-			overviewCardOpen: true,
-			overviewCardMinimized: false,
-		}),
+		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: false, tier: "overlay" }),
+		false,
+	);
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "sibling" }),
+		false,
+	);
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "gutter" }),
+		false,
+	);
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "overlay" }),
 		true,
 	);
+
+	// Yielded without peek → hidden (no floating pill obscuring narrowed chat).
 	assert.equal(
-		mod.shouldAutoMinimizeOverview({
-			prevRightPaneOpen: true,
-			nextRightPaneOpen: true,
-			nextTier: "overlay",
+		mod.resolveOverviewDisplayMode({
 			overviewCardOpen: true,
 			overviewCardMinimized: false,
+			yieldedToCanvas: true,
+			overlayPeek: false,
 		}),
-		false,
+		"hidden",
 	);
+	// Deliberate peek via top-right toggle → expanded overlay sheet.
 	assert.equal(
-		mod.shouldAutoMinimizeOverview({
-			prevRightPaneOpen: false,
-			nextRightPaneOpen: true,
-			nextTier: "sibling",
+		mod.resolveOverviewDisplayMode({
 			overviewCardOpen: true,
 			overviewCardMinimized: false,
+			yieldedToCanvas: true,
+			overlayPeek: true,
 		}),
-		false,
+		"expanded",
 	);
+	// Canvas narrowed back to sibling or closed → automatically restored from persisted prefs.
+	assert.equal(
+		mod.resolveOverviewDisplayMode({
+			overviewCardOpen: true,
+			overviewCardMinimized: false,
+			yieldedToCanvas: false,
+			overlayPeek: false,
+		}),
+		"expanded",
+	);
+	// User who explicitly closed Overview stays hidden once yield clears.
+	assert.equal(
+		mod.resolveOverviewDisplayMode({
+			overviewCardOpen: false,
+			overviewCardMinimized: false,
+			yieldedToCanvas: false,
+			overlayPeek: false,
+		}),
+		"hidden",
+	);
+
+	// Mounted <OverviewCard> proof: persisted overviewCardOpen/overviewCardMinimized stay untouched.
+	const store = mod.useUiPreferencesStore;
+	store.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	let peekDismissed = 0;
+	const { host, render } = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				tier: "sibling",
+				yieldedToCanvas: false,
+				overlayPeek: false,
+			}),
+		),
+	);
+	assert.ok(
+		host.querySelector('[data-overview-card="expanded"]'),
+		"initially visible beside chat before wide canvas opens",
+	);
+
+	// 1. Wide canvas opens and narrows chat column to overlay -> Overview yields cleanly (no card, no pill).
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				tier: "overlay",
+				yieldedToCanvas: true,
+				overlayPeek: false,
+				onDismissOverlayPeek: () => {
+					peekDismissed += 1;
+				},
+			}),
+		),
+	);
+	assert.equal(host.querySelector("[data-overview-card]"), null);
+	assert.equal(store.getState().overviewCardOpen, true);
+	assert.equal(store.getState().overviewCardMinimized, false);
+
+	// 2. Deliberate top-right peek shows floating sheet; minimizing/dismissing exits peek without clobbering preference.
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				tier: "overlay",
+				yieldedToCanvas: true,
+				overlayPeek: true,
+				onDismissOverlayPeek: () => {
+					peekDismissed += 1;
+				},
+			}),
+		),
+	);
+	const peekSheet = host.querySelector('[data-overview-card="expanded"]');
+	assert.ok(peekSheet);
+	assert.ok(peekSheet.hasAttribute("data-lo-floating"));
+	const minimizeBtn = host.querySelector("[data-overview-minimize]");
+	assert.ok(minimizeBtn);
+	await act(async () => {
+		minimizeBtn.click();
+	});
+	assert.equal(peekDismissed, 1);
+	assert.equal(
+		store.getState().overviewCardMinimized,
+		false,
+		"dismissing an ephemeral peek must never clobber persisted overviewCardMinimized",
+	);
+
+	// 3. Narrowing the canvas so chat returns to sibling (or closing canvas) automatically restores Overview.
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				tier: "sibling",
+				yieldedToCanvas: false,
+				overlayPeek: false,
+			}),
+		),
+	);
+	assert.ok(
+		host.querySelector('[data-overview-card="expanded"]'),
+		"restores automatically once canvas narrows to sibling or closes",
+	);
+	assert.equal(store.getState().overviewCardMinimized, false);
+
+	// Source wiring check: ChatContent no longer writes setOverviewCardMinimized(true) on canvas open.
+	const contentSrc = read(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+	);
+	assert.doesNotMatch(contentSrc, /setOverviewCardMinimized\(true\)/);
+	assert.match(contentSrc, /isOverviewYieldedToCanvas\(/);
+	assert.match(contentSrc, /overviewOverlayPeek/);
 });
 
 test("OverviewCard hides all empty sections, preserves [data-lo-ask-item-toggle], guards goalCapability, and dismisses settled loops locally without wire commands", async (t) => {
