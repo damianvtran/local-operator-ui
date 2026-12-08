@@ -1938,6 +1938,13 @@ export type DesktopHistoryEntry = {
 	journal_seq?: number;
 	ts_source?: "entry" | "unstated" | "served";
 	/**
+	 * Sparse execution-invocation boundary marker emitted (`true`) on the first
+	 * durable row of a new wake, scheduled task, peer, monitor, or job turn so
+	 * the transcript separates prior silent/non-`no_reply` invocations from the
+	 * new one without wall-clock heuristics. Absent on older cores.
+	 */
+	invocation_start?: boolean;
+	/**
 	 * Present ONLY on a row the core clipped to its read's budget (core
 	 * `docs/DESKTOP_API.md`, "Clipped rows"). Unvalidated wire: read it through
 	 * `parseClippedMarker` (`clipped-row-model.ts`), never directly.

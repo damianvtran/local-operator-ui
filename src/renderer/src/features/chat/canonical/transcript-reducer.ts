@@ -1060,9 +1060,20 @@ export type ClippedStamp = {
 	clipped?: DesktopClippedRow & { entryId: string };
 };
 
+/**
+ * Sparse execution-invocation boundary stamp: set (`true`) only on the first
+ * paintable work/trigger record of a new invocation (from `entry.invocation_start`
+ * on durable/delta rows or from a live `agent_start` boundary), omitted
+ * everywhere else so existing record shapes stay byte-identical.
+ */
+export type InvocationStamp = {
+	invocationStart?: boolean;
+};
+
 export type TranscriptRecord = TranscriptPayloadRecord &
 	JournalPosition &
-	ClippedStamp;
+	ClippedStamp &
+	InvocationStamp;
 
 export type AskResponseQuestion = {
 	id: string;
@@ -1137,6 +1148,15 @@ export type TranscriptState = {
 	index: Map<string, number>;
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
+	/**
+	 * Set on live `agent_start` and consumed by the first newly-appended
+	 * paintable work/trigger record of that invocation (stamping
+	 * `invocationStart: true` on that record) so consecutive silent/non-`no_reply`
+	 * wakes never merge their active timer or intents. Sparse (omitted when
+	 * false) and reset on `agent_end`, authoritative/replace history pages,
+	 * `applyLiveSeed`, and receipt gaps.
+	 */
+	pendingInvocationStart?: boolean;
 	/**
 	 * A compaction pass is in flight, from `compaction_start` to `compaction_end`.
 	 *
@@ -2484,6 +2504,101 @@ function sameSkill(a: SkillRow, b: SkillRow): boolean {
 	);
 }
 
+/** Remove `pendingInvocationStart` sparsely so cleared states carry no extra key. */
+function clearPendingInvocationStart(state: TranscriptState): TranscriptState {
+	if (!state.pendingInvocationStart) return state;
+	const { pendingInvocationStart: _cleared, ...rest } = state;
+	return rest;
+}
+
+/**
+ * Records that can mark the visible start of a live execution invocation.
+ * Empty assistant shells (`text === ""` and no `inlineUi`) are dropped by
+ * `buildRows` and must NOT consume `pendingInvocationStart` prematurely before
+ * the first tool call or prose token arrives.
+ */
+function isInvocationStartCandidate(record: TranscriptRecord): boolean {
+	if (
+		record.kind === "wake" ||
+		record.kind === "peer" ||
+		record.kind === "tool"
+	) {
+		return true;
+	}
+	if (record.kind === "custom") {
+		return (
+			record.level !== "error" &&
+			(record.customType === "hub_message" ||
+				record.customType === "job_result" ||
+				record.customType === "monitor_prompt" ||
+				record.customType === "team_bridge_message")
+		);
+	}
+	if (record.kind === "assistant") {
+		return Boolean(record.text || record.inlineUi);
+	}
+	return false;
+}
+
+/**
+ * Window within which a trailing non-user trigger (`wake`, `peer`, etc.) that
+ * arrived right before a live `agent_start` is stamped directly as the new
+ * invocation's boundary so long LLM thinking (>10s) before the first tool call
+ * never orphans that trigger into a prior wake bar.
+ */
+const LIVE_TRIGGER_ADJACENCY_WINDOW_MS = 10_000;
+const LIVE_TRIGGER_CLOCK_SKEW_MS = 2_000;
+
+/**
+ * Whether `record` is a non-user delivery/trigger receipt that can open a
+ * non-human invocation ahead of `agent_start`. Operator-authored `hub_message`
+ * rows (`actor === OPERATOR_ACTOR`) open human instructions and are excluded.
+ */
+function isLiveNonUserTriggerRecord(record: TranscriptRecord): boolean {
+	if (record.kind === "wake" || record.kind === "peer") return true;
+	if (record.kind === "custom" && record.level !== "error") {
+		if (
+			record.customType === "job_result" ||
+			record.customType === "monitor_prompt" ||
+			record.customType === "team_bridge_message"
+		) {
+			return true;
+		}
+		if (
+			record.customType === "hub_message" &&
+			record.receipt?.actor !== OPERATOR_ACTOR
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function entryHasInvocationStart(
+	entry: DesktopHistoryPage["entries"][number],
+): boolean {
+	return (
+		entry.invocation_start === true ||
+		(entry.payload as Record<string, unknown> | undefined)?.invocation_start ===
+			true
+	);
+}
+
+function firstToolCallId(calls: unknown): string | null {
+	if (!Array.isArray(calls)) return null;
+	for (const call of calls) {
+		if (
+			call &&
+			typeof call === "object" &&
+			typeof (call as Record<string, unknown>).id === "string" &&
+			((call as Record<string, unknown>).id as string).length > 0
+		) {
+			return (call as Record<string, unknown>).id as string;
+		}
+	}
+	return null;
+}
+
 /**
  * Upsert one record. Returns the same state when the record is unchanged
  * (by shallow field equality), so the caller's identity gate holds.
@@ -2505,23 +2620,50 @@ function upsert(
 		const current = state.records[position];
 		// Preserve the stable mount identity across every live update once a tool
 		// record was promoted via `supersedesRekey`, so later start/update/end
-		// frames never drop `mountKey` and trigger a DOM remount.
-		const mergedRecord =
+		// frames never drop `mountKey` and trigger a DOM remount. Likewise preserve
+		// `invocationStart: true` across subsequent live updates to the same record.
+		const becamePaintableAssistant =
+			state.pendingInvocationStart === true &&
+			current.kind === "assistant" &&
+			!current.text &&
+			!current.inlineUi &&
+			record.kind === "assistant" &&
+			Boolean(record.text || record.inlineUi);
+		const clearPendingOnExistingUser =
+			state.pendingInvocationStart === true && record.kind === "user";
+		const keepMountKey =
 			current.kind === "tool" &&
 			current.mountKey !== undefined &&
 			record.kind === "tool" &&
-			record.mountKey === undefined
-				? freezeRecordDeep({ ...record, mountKey: current.mountKey })
+			record.mountKey === undefined;
+		const keepInvocationStart =
+			(current.invocationStart === true || becamePaintableAssistant) &&
+			record.invocationStart === undefined;
+		const mergedRecord =
+			keepMountKey || keepInvocationStart
+				? freezeRecordDeep({
+						...record,
+						...(keepMountKey ? { mountKey: current.mountKey } : {}),
+						...(keepInvocationStart ? { invocationStart: true } : {}),
+					} as TranscriptRecord)
 				: record;
+		const nextStateBase =
+			becamePaintableAssistant || clearPendingOnExistingUser
+				? clearPendingInvocationStart(state)
+				: state;
 		if (shallowEqual(current, mergedRecord)) {
-			if (!forceReorder || !state.journalMode) return state;
-			const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
-			return ordered === state.records
-				? state
-				: { ...state, records: ordered, index: withIndex(ordered) };
+			if (!forceReorder || !nextStateBase.journalMode) return nextStateBase;
+			const ordered = withTimeOrder(
+				nextStateBase.records,
+				NO_OWNER_IDS,
+				nextStateBase,
+			);
+			return ordered === nextStateBase.records
+				? nextStateBase
+				: { ...nextStateBase, records: ordered, index: withIndex(ordered) };
 		}
-		const records = state.records.slice();
-		records[position] = state.journalMode
+		const records = nextStateBase.records.slice();
+		records[position] = nextStateBase.journalMode
 			? freezeRecordDeep({
 					...mergedRecord,
 					...(current.sourceEntryId
@@ -2551,7 +2693,7 @@ function upsert(
 						: {}),
 				})
 			: mergedRecord;
-		if (!state.journalMode) return { ...state, records };
+		if (!nextStateBase.journalMode) return { ...nextStateBase, records };
 		const next = records[position];
 		const orderUnchanged =
 			!forceReorder &&
@@ -2576,8 +2718,8 @@ function upsert(
 			(next.kind === "user" && next.provisional === true) ||
 			next.sourcePrecedes !== undefined ||
 			(next.sourceAdmissionAnchor !== undefined &&
-				state.index.has(next.sourceAdmissionAnchor)) ||
-			(next.journalGeneration === state.journalGeneration &&
+				nextStateBase.index.has(next.sourceAdmissionAnchor)) ||
+			(next.journalGeneration === nextStateBase.journalGeneration &&
 				typeof next.journalSeq === "number" &&
 				Number.isInteger(next.journalSeq) &&
 				next.journalSeq >= 0);
@@ -2591,35 +2733,51 @@ function upsert(
 				current.kind !== "assistant" ||
 				(next.kind === "assistant" && current.streaming === next.streaming)
 			) {
-				preserveJournalOrderMeta(state.records, records);
+				preserveJournalOrderMeta(nextStateBase.records, records);
 			}
-			return { ...state, records };
+			return { ...nextStateBase, records };
 		}
-		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
-		return { ...state, records: ordered, index: withIndex(ordered) };
+		const ordered = withTimeOrder(records, NO_OWNER_IDS, nextStateBase);
+		return { ...nextStateBase, records: ordered, index: withIndex(ordered) };
 	}
-	const appended = [...state.records, record];
-	const records = state.journalMode
-		? withTimeOrder(appended, NO_OWNER_IDS, state, true)
+	const stampPending =
+		state.pendingInvocationStart === true && isInvocationStartCandidate(record);
+	const clearPending =
+		stampPending ||
+		(state.pendingInvocationStart === true && record.kind === "user");
+	const appendedRecord =
+		stampPending && record.invocationStart !== true
+			? freezeRecordDeep({ ...record, invocationStart: true })
+			: record;
+	const nextStateBase = clearPending
+		? clearPendingInvocationStart(state)
+		: state;
+	const appended = [...nextStateBase.records, appendedRecord];
+	const records = nextStateBase.journalMode
+		? withTimeOrder(appended, NO_OWNER_IDS, nextStateBase, true)
 		: appended;
 	let stayedAtTail = records === appended;
 	if (
 		!stayedAtTail &&
-		records.length === state.records.length + 1 &&
-		records[records.length - 1].id === record.id
+		records.length === nextStateBase.records.length + 1 &&
+		records[records.length - 1].id === appendedRecord.id
 	) {
 		stayedAtTail = true;
-		for (let i = 0; i < state.records.length; i += 1) {
-			if (records[i].id !== state.records[i].id) {
+		for (let i = 0; i < nextStateBase.records.length; i += 1) {
+			if (records[i].id !== nextStateBase.records[i].id) {
 				stayedAtTail = false;
 				break;
 			}
 		}
 	}
 	const index = stayedAtTail
-		? withStringMapEntry(state.index, record.id, records.length - 1)
+		? withStringMapEntry(
+				nextStateBase.index,
+				appendedRecord.id,
+				records.length - 1,
+			)
 		: withIndex(records);
-	return { ...state, records, index };
+	return { ...nextStateBase, records, index };
 }
 
 function removeMatching(
@@ -2713,12 +2871,19 @@ function supersedesRekey(
 	)
 		return state;
 	const records = state.records.slice();
-	// Keep the placeholder's original monotonic mount identity on the promoted
-	// record so React preserves the mounted `ToolRow` DOM instance across the id
-	// change without colliding with future `compose:0` rows.
+	// Keep the placeholder's original monotonic mount identity (and any
+	// `invocationStart` stamp) on the promoted record so React preserves the
+	// mounted `ToolRow` DOM instance and invocation boundary across the id change.
 	const promoted =
 		record.kind === "tool"
-			? { ...record, mountKey: announcing.mountKey ?? mintToolMountKey() }
+			? {
+					...record,
+					mountKey: announcing.mountKey ?? mintToolMountKey(),
+					...(announcing.invocationStart === true &&
+					record.invocationStart === undefined
+						? { invocationStart: true }
+						: {}),
+				}
 			: record;
 	records[at] = freezeRecordDeep(promoted);
 	return { ...state, records, index: withIndex(records) };
@@ -3976,10 +4141,25 @@ function durableRecord(
 	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
 	const marker = parseClippedMarker(entry.truncated);
-	const record =
+	let record =
 		durableRecordBody(entry, previous, inlineUiEnvelope) ??
 		(marker?.omitted ? withheldRecord(entry) : null);
 	if (!record) return record;
+	// Stamp `invocationStart: true` sparsely from wire `entry.invocation_start`
+	// (or payload fallback), and preserve a live-stamped `invocationStart: true`
+	// across older-core tail refreshes that omit the field.
+	const wireInvocationStart =
+		entry.invocation_start === true ||
+		(entry.payload as Record<string, unknown> | undefined)?.invocation_start ===
+			true;
+	const keepPriorInvocationStart =
+		entry.invocation_start !== false && previous?.invocationStart === true;
+	if (
+		(wireInvocationStart || keepPriorInvocationStart) &&
+		!record.invocationStart
+	) {
+		record = { ...record, invocationStart: true };
+	}
 	if (marker) {
 		const clipped = { ...marker, entryId: entry.id };
 		// Keep the painted marker's REFERENCE when unchanged: `shallowEqual`
@@ -5722,17 +5902,22 @@ export function applyHistoryPage(
 	 * every return below goes through it so no exit can leave a peer page
 	 * half-applied (a flag written without its debt clear, or the reverse).
 	 */
-	const finish = (result: TranscriptState): TranscriptState =>
-		finalizePeerLane(
+	const finish = (result: TranscriptState): TranscriptState => {
+		const normalized =
+			options.replace || options.authoritative
+				? clearPendingInvocationStart(result)
+				: result;
+		return finalizePeerLane(
 			clearPeerAdmissions(
-				result.profileHistoryPending === pendingProfiles
-					? result
-					: { ...result, profileHistoryPending: pendingProfiles },
+				normalized.profileHistoryPending === pendingProfiles
+					? normalized
+					: { ...normalized, profileHistoryPending: pendingProfiles },
 				admittedPeerIds,
 				options.peerSource === true && page.journal_order_state === "ready",
 			),
 			options.peerSource === true,
 		);
+	};
 	const collapsedSegments = page.collapsed_segments ?? [];
 	state = receiveJournalOrder(
 		state,
@@ -5828,8 +6013,16 @@ export function applyHistoryPage(
 			? profileHistory.pending
 			: undefined;
 	const incoming: TranscriptRecord[] = [];
+	// Carry durable `invocation_start: true` across entries that project to no
+	// painted row (hidden/catchup `wake_prompt` rows and empty tool-call-only
+	// assistant shells) onto the first subsequent paintable work/trigger record,
+	// and record the first declared `tool_calls[0].id` in `invocationStartCallIds`
+	// so cross-page empty-assistant -> tool backfills preserve the boundary too.
+	let carryInvocationStart = false;
+	const invocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
 		if (clearedView && !isCompactionOutcome(entry, state.clearedAt)) continue;
+		if (entryHasInvocationStart(entry)) carryInvocationStart = true;
 		// A tool row keys by call id, not entry id, so the prior record is looked
 		// up under both. A supplement row keys by ANCHOR (`supplementRecordKey`),
 		// not by journal entry id, because one block is one record however many
@@ -5847,6 +6040,25 @@ export function applyHistoryPage(
 		// rolling a signed completion back to a proposal on that partial read.
 		if (retainAppliedProfileReplacement(entry, previous) && previous)
 			record = previous;
+		if (carryInvocationStart) {
+			if (!record) {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) invocationStartCallIds.add(firstCallId);
+			} else if (record.kind === "user") {
+				carryInvocationStart = false;
+			} else if (isInvocationStartCandidate(record)) {
+				if (record.invocationStart !== true) {
+					record = { ...record, invocationStart: true };
+				}
+				carryInvocationStart = false;
+			} else {
+				// Unpaintable assistant shell (`text === ""` and no `inlineUi`) or
+				// non-candidate row: keep carrying `invocation_start` forward and pin
+				// its first declared tool call for cross-page backfill.
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) invocationStartCallIds.add(firstCallId);
+			}
+		}
 		// Keep the native target id for profile prune continuations arriving on a
 		// later partial page; canonical tool ids alone cannot identify their target.
 		if (
@@ -5929,10 +6141,24 @@ export function applyHistoryPage(
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (state.argsByCall.has(call.id) || seenPendingArgs.has(call.id))
+			const marksStart = invocationStartCallIds.has(call.id);
+			const existingCall = state.argsByCall.get(call.id);
+			if (
+				seenPendingArgs.has(call.id) ||
+				(existingCall !== undefined &&
+					(!marksStart || existingCall.invocationStart === true))
+			)
 				continue;
 			seenPendingArgs.add(call.id);
-			pendingArgs.push([call.id, { ...call, anchoredAt, anchorId: entry.id }]);
+			pendingArgs.push([
+				call.id,
+				{
+					...(existingCall ?? call),
+					anchoredAt,
+					anchorId: entry.id,
+					...(marksStart ? { invocationStart: true } : {}),
+				},
+			]);
 		}
 	}
 	const argsChanged = pendingArgs.length > 0;
@@ -5943,29 +6169,43 @@ export function applyHistoryPage(
 		const call = argsByCall.get(record.toolCallId);
 		if (!call) continue;
 		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		const callMarksStart =
+			call.invocationStart === true && record.invocationStart !== true;
 		incoming[i] = freezeRecordDeep({
 			...record,
 			args,
 			intent: typeof args?.i === "string" ? args.i : null,
+			...(callMarksStart ? { invocationStart: true } : {}),
 		});
 	}
-	// A page that taught us new arguments can complete rows painted EARLIER —
-	// the reconnect case, where the row settled before its arguments arrived.
-	// Only rows still missing args are touched, so an unchanged row keeps its
-	// object identity and the row memo holds.
+	// A page that taught us new arguments (or an invocation-start boundary from
+	// an empty tool-call-only assistant row) can complete rows painted EARLIER —
+	// the reconnect / older-page case, where the tool row settled before its
+	// assistant row arrived. Only rows that actually gain args or
+	// `invocationStart` are touched so unchanged rows keep object identity.
 	const backfilled: TranscriptRecord[] = argsChanged
 		? state.records.map((record) => {
-				if (record.kind !== "tool" || record.args) return record;
+				if (record.kind !== "tool") return record;
 				const call = argsByCall.get(record.toolCallId);
-				const args = (call?.arguments ?? null) as Record<
-					string,
-					unknown
-				> | null;
-				if (!args) return record;
+				if (!call) return record;
+				const needsArgs = !record.args && call.arguments != null;
+				const needsInvocationStart =
+					call.invocationStart === true && record.invocationStart !== true;
+				if (!needsArgs && !needsInvocationStart) return record;
+				const args = needsArgs
+					? (call.arguments as Record<string, unknown>)
+					: record.args;
 				return freezeRecordDeep({
 					...record,
-					args,
-					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+					...(needsArgs
+						? {
+								args,
+								intent:
+									record.intent ??
+									(typeof args?.i === "string" ? args.i : null),
+							}
+						: {}),
+					...(needsInvocationStart ? { invocationStart: true } : {}),
 				});
 			})
 		: state.records;
@@ -6485,7 +6725,10 @@ export function applyHistorySpan(
 		? profileHistory.pending
 		: undefined;
 	const incoming: TranscriptRecord[] = [];
+	let carrySpanInvocationStart = false;
+	const spanInvocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
+		if (entryHasInvocationStart(entry)) carrySpanInvocationStart = true;
 		const previous =
 			state.records[state.index.get(entry.id) ?? -1] ??
 			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
@@ -6493,6 +6736,22 @@ export function applyHistorySpan(
 		let record = durableRecord(entry, previous, page.inline_ui);
 		if (retainAppliedProfileReplacement(entry, previous) && previous) {
 			record = previous;
+		}
+		if (carrySpanInvocationStart) {
+			if (!record) {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) spanInvocationStartCallIds.add(firstCallId);
+			} else if (record.kind === "user") {
+				carrySpanInvocationStart = false;
+			} else if (isInvocationStartCandidate(record)) {
+				if (record.invocationStart !== true) {
+					record = { ...record, invocationStart: true };
+				}
+				carrySpanInvocationStart = false;
+			} else {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) spanInvocationStartCallIds.add(firstCallId);
+			}
 		}
 		if (
 			record &&
@@ -6512,11 +6771,23 @@ export function applyHistorySpan(
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (state.argsByCall.has(call.id) || seenSpanArgs.has(call.id)) continue;
+			const marksStart = spanInvocationStartCallIds.has(call.id);
+			const existingCall = state.argsByCall.get(call.id);
+			if (
+				seenSpanArgs.has(call.id) ||
+				(existingCall !== undefined &&
+					(!marksStart || existingCall.invocationStart === true))
+			)
+				continue;
 			seenSpanArgs.add(call.id);
 			pendingSpanArgs.push([
 				call.id,
-				{ ...call, anchoredAt, anchorId: entry.id },
+				{
+					...(existingCall ?? call),
+					anchoredAt,
+					anchorId: entry.id,
+					...(marksStart ? { invocationStart: true } : {}),
+				},
 			]);
 		}
 	}
@@ -6528,25 +6799,38 @@ export function applyHistorySpan(
 		const call = argsByCall.get(record.toolCallId);
 		if (!call) continue;
 		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		const callMarksStart =
+			call.invocationStart === true && record.invocationStart !== true;
 		incoming[i] = freezeRecordDeep({
 			...record,
 			args,
 			intent: typeof args?.i === "string" ? args.i : null,
+			...(callMarksStart ? { invocationStart: true } : {}),
 		});
 	}
 	const backfilled: TranscriptRecord[] = argsChanged
 		? state.records.map((record) => {
-				if (record.kind !== "tool" || record.args) return record;
+				if (record.kind !== "tool") return record;
 				const call = argsByCall.get(record.toolCallId);
-				const args = (call?.arguments ?? null) as Record<
-					string,
-					unknown
-				> | null;
-				if (!args) return record;
+				if (!call) return record;
+				const needsArgs = !record.args && call.arguments != null;
+				const needsInvocationStart =
+					call.invocationStart === true && record.invocationStart !== true;
+				if (!needsArgs && !needsInvocationStart) return record;
+				const args = needsArgs
+					? (call.arguments as Record<string, unknown>)
+					: record.args;
 				return freezeRecordDeep({
 					...record,
-					args,
-					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+					...(needsArgs
+						? {
+								args,
+								intent:
+									record.intent ??
+									(typeof args?.i === "string" ? args.i : null),
+							}
+						: {}),
+					...(needsInvocationStart ? { invocationStart: true } : {}),
 				});
 			})
 		: state.records;
@@ -6984,7 +7268,59 @@ export function applyEvent(
 			 * and retiring it here is what keeps a lost `compaction_end` from
 			 * outliving the pass it described.
 			 */
-			return { ...state, generation, compacting: false, compactingSince: 0 };
+			if (options.seed) {
+				return {
+					...state,
+					generation,
+					compacting: false,
+					compactingSince: 0,
+				};
+			}
+			// If one or more adjacent non-user trigger receipts (`wake`, `peer`, etc.)
+			// already landed at the tail immediately before `agent_start` (common on
+			// live `history_delta(wake)` -> `agent_start`), stamp `invocationStart`
+			// onto the earliest adjacent trailing trigger right now and clear
+			// `pendingInvocationStart`. That way even a >10s LLM think gap before the
+			// first tool call never orphans the wake into a prior bar.
+			let earliestTriggerIdx = -1;
+			for (let idx = state.records.length - 1; idx >= 0; idx -= 1) {
+				const tailRec = state.records[idx];
+				if (
+					isLiveNonUserTriggerRecord(tailRec) &&
+					tailRec.ts > 0 &&
+					now - tailRec.ts <= LIVE_TRIGGER_ADJACENCY_WINDOW_MS &&
+					tailRec.ts <= now + LIVE_TRIGGER_CLOCK_SKEW_MS
+				) {
+					earliestTriggerIdx = idx;
+				} else {
+					break;
+				}
+			}
+			if (earliestTriggerIdx !== -1) {
+				const target = state.records[earliestTriggerIdx];
+				const records =
+					target.invocationStart === true
+						? state.records
+						: state.records.map((rec, idx) =>
+								idx === earliestTriggerIdx
+									? freezeRecordDeep({ ...rec, invocationStart: true })
+									: rec,
+							);
+				return clearPendingInvocationStart({
+					...state,
+					records,
+					generation,
+					compacting: false,
+					compactingSince: 0,
+				});
+			}
+			return {
+				...state,
+				generation,
+				compacting: false,
+				compactingSince: 0,
+				pendingInvocationStart: true,
+			};
 		}
 		case "compaction_start": {
 			// The FIRST start of a pass owns the stamp; a replay of it is the same pass
@@ -7079,7 +7415,7 @@ export function applyEvent(
 					});
 				}
 			}
-			return next;
+			return clearPendingInvocationStart(next);
 		}
 		case "message_start": {
 			const messageId = liveMessageId(message);
@@ -7760,6 +8096,9 @@ export function applyEvent(
 								: now / 1000,
 						type: "message",
 						payload: { kind: row.custom_type ? "custom" : "message", ...row },
+						...(row.invocation_start === true
+							? { invocation_start: true }
+							: {}),
 						...(acceptedDomain && peerOrdinal(seq) ? { journal_seq: seq } : {}),
 					};
 				}),
@@ -7799,6 +8138,30 @@ export function applyEvent(
 				statedByOwner: event.reset === true,
 				peerSource: peerLane,
 			});
+			// Live `wake` / `peer` / custom trigger rows arrive through non-reset
+			// `history_delta` right after `agent_start`: consume `pendingInvocationStart`
+			// on the first newly-inserted paintable work/trigger record (or clear it on
+			// a new user row) so the receipt stays attached to its own live invocation.
+			if (event.reset !== true && next.pendingInvocationStart === true) {
+				for (let i = 0; i < next.records.length; i += 1) {
+					const rec = next.records[i];
+					if (state.index.has(rec.id)) continue;
+					if (rec.kind === "user") {
+						next = clearPendingInvocationStart(next);
+						break;
+					}
+					if (isInvocationStartCandidate(rec)) {
+						if (rec.invocationStart !== true) {
+							const records = next.records.slice();
+							records[i] = freezeRecordDeep({ ...rec, invocationStart: true });
+							next = clearPendingInvocationStart({ ...next, records });
+						} else {
+							next = clearPendingInvocationStart(next);
+						}
+						break;
+					}
+				}
+			}
 			if (peerLane && rowIds.length > 0) {
 				if (acceptedDomain) {
 					/*
@@ -8927,6 +9290,7 @@ export function applyLiveSeed(
 	 */
 	if (next.compacting)
 		next = { ...next, compacting: false, compactingSince: 0 };
+	next = clearPendingInvocationStart(next);
 	const inFlight = frontend.streaming === true;
 	/*
 	 * The settle-only mode, read from the SAME frontend this seed folds — the
@@ -9585,9 +9949,11 @@ export function labelTargetsBehind(
 export function markLiveRecordsTruncated(
 	state: TranscriptState,
 ): TranscriptState {
-	let next = state.compacting
-		? { ...state, compacting: false, compactingSince: 0 }
-		: state;
+	let next = clearPendingInvocationStart(
+		state.compacting
+			? { ...state, compacting: false, compactingSince: 0 }
+			: state,
+	);
 	for (const record of state.records) {
 		if (record.kind !== "assistant" || !record.streaming) continue;
 		if (record.truncated) continue;
@@ -9675,9 +10041,11 @@ export function dropLiveRecords(state: TranscriptState): TranscriptState {
 	 * _fold_live_event` folds agent/message/tool kinds only), so a gap during a
 	 * pass drops the rung while the pass runs on.
 	 */
-	const base = state.compacting
-		? { ...state, compacting: false, compactingSince: 0 }
-		: state;
+	const base = clearPendingInvocationStart(
+		state.compacting
+			? { ...state, compacting: false, compactingSince: 0 }
+			: state,
+	);
 	return removeMatching(
 		base,
 		(record) =>

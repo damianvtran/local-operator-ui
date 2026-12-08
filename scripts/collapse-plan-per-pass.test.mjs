@@ -827,3 +827,33 @@ test("a dev build freezes a signed record, so an in-place write throws", () => {
 		"no freeze outside a development build",
 	);
 });
+
+test("invocationStart on a record moves collapseRowsKey and activeTurnStartedAtMs moves collapsePlanOptionsKey", () => {
+	const base = [user("u1"), tool("t1"), tool("t2")];
+	const stamped = [
+		base[0],
+		base[1],
+		{ ...base[2], record: { ...base[2].record, invocationStart: true } },
+	];
+	assert.notEqual(
+		collapseRowsKey(base),
+		collapseRowsKey(stamped),
+		"recordSignature must invalidate when invocationStart changes",
+	);
+	assert.equal(
+		collapsePlanOptionsKey({ live: true }),
+		collapsePlanOptionsKey({ live: true, activeTurnStartedAtMs: null }),
+		"null activeTurnStartedAtMs preserves backward-compatible options key",
+	);
+	assert.notEqual(
+		collapsePlanOptionsKey({
+			live: true,
+			activeTurnStartedAtMs: 1_760_000_000_000,
+		}),
+		collapsePlanOptionsKey({
+			live: true,
+			activeTurnStartedAtMs: 1_760_000_010_000,
+		}),
+		"activeTurnStartedAtMs changes invalidate collapsePlanOptionsKey",
+	);
+});

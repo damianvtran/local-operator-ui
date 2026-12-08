@@ -128,9 +128,10 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type {
-	CanonicalFrontendState,
-	PendingDesktopGate,
+import {
+	type CanonicalFrontendState,
+	type PendingDesktopGate,
+	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
 import type { SessionFailureNotice } from "../../../../../shared/desktop-stream-notice";
 import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
@@ -4927,6 +4928,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	isSmallView,
 	isActivityBar,
 	activityWorking,
+	activeTurnStartedAtMs,
 	isOpen,
 	marksHead,
 	agentMark,
@@ -4949,6 +4951,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	isSmallView: boolean;
 	isActivityBar: boolean;
 	activityWorking: WorkingLineProps | null;
+	activeTurnStartedAtMs?: number | null;
 	isOpen: boolean;
 	marksHead: boolean;
 	agentMark: AvatarMark | null;
@@ -5046,6 +5049,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 									? segment.facts.activeStartedAtMs
 									: null) ??
 								activityWorking?.startedAt ??
+								activeTurnStartedAtMs ??
 								null)
 							: null
 					}
@@ -5163,6 +5167,7 @@ type UnifiedTranscriptSlotProps =
 			isSmallView: boolean;
 			isActivityBar: boolean;
 			activityWorking: WorkingLineProps | null;
+			activeTurnStartedAtMs?: number | null;
 			marksHead: boolean;
 			agentMark: AvatarMark | null;
 			agentName: string | null;
@@ -5263,6 +5268,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 				isSmallView={props.isSmallView}
 				isActivityBar={props.isActivityBar}
 				activityWorking={props.activityWorking}
+				activeTurnStartedAtMs={props.activeTurnStartedAtMs}
 				isOpen={props.expanded}
 				marksHead={props.marksHead}
 				agentMark={props.agentMark}
@@ -7836,10 +7842,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// terminal transport unavailability, and stale settle-latch history.
 	const paneActiveTurn = !paneUnavailable && gate === null && working !== null;
 	const paneActiveBlocked = paneUnavailable || gate !== null;
+	// Epoch-ms start of the currently executing invocation (`frontend.activity_started_at`).
+	// Derived from the scalar field rather than `frontend` so unrelated frontend
+	// updates never invalidate `collapseInputs`.
+	const activeTurnStartedAtMs = epochMsFromSeconds(
+		frontend?.activity_started_at,
+	);
 	const collapseInputs = useMemo(
 		() => ({
 			live: paneIsLive,
 			activeTurn: paneActiveTurn,
+			activeTurnStartedAtMs,
 			activeBlocked: paneActiveBlocked,
 			canFoldLiveJobResult,
 			focusHold: focusedRecordId ?? selectedRecordId,
@@ -7911,6 +7924,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			inlineBoundaryAfter,
 			paneActiveBlocked,
 			paneActiveTurn,
+			activeTurnStartedAtMs,
 			paneIsLive,
 			transcript.hasMore,
 			transcriptDisplayMode,
@@ -9672,6 +9686,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										? entry.segment.facts.activeStartedAtMs
 										: null) ??
 									working?.startedAt ??
+									activeTurnStartedAtMs ??
 									null)
 								: null
 						}
@@ -10711,6 +10726,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															isSmallView={isSmallView}
 															isActivityBar={isActivityBar}
 															activityWorking={isActivityBar ? working : null}
+															activeTurnStartedAtMs={
+																isActivityBar ? activeTurnStartedAtMs : null
+															}
 															marksHead={firstFact.marksHead}
 															agentMark={agentMark}
 															agentName={agentName}
