@@ -140,5 +140,5 @@
 	"ui.notifications.detail.deleted.open_tip": "Esta conversación se eliminó",
 	"ui.notifications.detail.deleted.send_withheld": "No se pueden enviar respuestas: la conversación que hizo la consulta se eliminó.",
 	"ui.notifications.low_hidden.summary": "{count, plural, one {# actualización de prioridad baja oculta} many {# de actualizaciones de prioridad baja ocultas} other {# actualizaciones de prioridad baja ocultas}}",
-	"ui.notifications.low_hidden.show_all": "Mostrar todo"
+	"ui.notifications.low_hidden.show_all": "Mostrar prioridad baja"
 }

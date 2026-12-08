@@ -140,5 +140,5 @@
 	"ui.notifications.detail.deleted.open_tip": "此对话已删除",
 	"ui.notifications.detail.deleted.send_withheld": "无法发送回答：发起请求的对话已删除。",
 	"ui.notifications.low_hidden.summary": "{count, plural, other {已隐藏#条低优先级更新}}",
-	"ui.notifications.low_hidden.show_all": "显示全部"
+	"ui.notifications.low_hidden.show_all": "显示低优先级"
 }

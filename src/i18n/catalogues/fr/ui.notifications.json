@@ -140,5 +140,5 @@
 	"ui.notifications.detail.deleted.open_tip": "Cette conversation a été supprimée",
 	"ui.notifications.detail.deleted.send_withheld": "Impossible d’envoyer une réponse : la conversation à l’origine de la demande a été supprimée.",
 	"ui.notifications.low_hidden.summary": "{count, plural, one {# mise à jour de priorité basse masquée} many {# de mises à jour de priorité basse masquées} other {# mises à jour de priorité basse masquées}}",
-	"ui.notifications.low_hidden.show_all": "Tout afficher"
+	"ui.notifications.low_hidden.show_all": "Afficher la priorité basse"
 }
