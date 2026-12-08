@@ -253,9 +253,9 @@ const sessionId = z.string().regex(sessionIdPattern);
  * THE SESSION IDS THE NOTIFICATIONS INBOX FILES ROWS UNDER.
  *
  * Not every inbox row belongs to a conversation: core files mesh credential
- * repair items under the owner-scoped pseudo-session `network-credentials`
- * (core `network/credentials/repair_inbox.py` `SESSION_ID`; no session
- * directory exists, the reel shows `/network` as its title). Validating the
+ * repair items under `network-credentials` (`network/credentials/repair_inbox.py`)
+ * and VPN notices under `vpn` (core `notifications/store.py`; no session
+ * directory exists). Validating the
  * notifications ops with the canonical 12-hex `sessionId` made the transport
  * refuse any request that NAMED such a row - the toolbar's Dismiss all, Select
  * all, opening that row's detail and its per-conversation dismiss all surfaced
@@ -264,10 +264,12 @@ const sessionId = z.string().regex(sessionIdPattern);
  * The list is closed, not a looser regex, because `sessionId` also scopes a
  * PATCH: an arbitrary string here would let a typo dismiss nothing silently or
  * a hostile renderer probe core's store keys. Keep it identical to core's
- * route-side constant (core PR #3921); a new
- * pseudo-session is added in both places at once.
+ * route-side constant; a new pseudo-session is added in both places at once.
  */
-export const NOTIFICATION_PSEUDO_SESSION_IDS = ["network-credentials"] as const;
+export const NOTIFICATION_PSEUDO_SESSION_IDS = [
+	"network-credentials",
+	"vpn",
+] as const;
 export const isNotificationSessionId = (value: string): boolean =>
 	sessionIdPattern.test(value) ||
 	(NOTIFICATION_PSEUDO_SESSION_IDS as readonly string[]).includes(value);

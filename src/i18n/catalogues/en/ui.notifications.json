@@ -138,5 +138,7 @@
 	"ui.notifications.detail.deleted.ask": "This conversation was deleted, so this ask can't be answered. Decline or dismiss it to clear it.",
 	"ui.notifications.detail.deleted.update": "This conversation was deleted. You can still dismiss this update.",
 	"ui.notifications.detail.deleted.open_tip": "This conversation was deleted",
-	"ui.notifications.detail.deleted.send_withheld": "Answers can't be sent: the conversation that asked was deleted."
+	"ui.notifications.detail.deleted.send_withheld": "Answers can't be sent: the conversation that asked was deleted.",
+	"ui.notifications.low_hidden.summary": "{count, plural, one {# low-priority update hidden} other {# low-priority updates hidden}}",
+	"ui.notifications.low_hidden.show_all": "Show low priority"
 }

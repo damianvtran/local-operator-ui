@@ -11796,6 +11796,8 @@ export type MessageParams = {
 	"ui.notifications.group.waiting": undefined;
 	"ui.notifications.group.week": undefined;
 	"ui.notifications.group.yesterday": undefined;
+	"ui.notifications.low_hidden.show_all": undefined;
+	"ui.notifications.low_hidden.summary": { count: number };
 	"ui.notifications.nav.label": undefined;
 	"ui.notifications.nav.unread": { count: number; countText: string };
 	"ui.notifications.new_pill": { count: string };

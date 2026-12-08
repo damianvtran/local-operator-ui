@@ -2601,6 +2601,8 @@ export type DesktopFeedFrame =
 				notifications?: {
 					revision: number;
 					unread_count: number;
+					/** Badge-silent `priority="low"` unread count; absent on older cores. */
+					low_unread_count?: number;
 					waiting_count: number;
 					waiting_unread_count: number;
 				} | null;
@@ -2758,6 +2760,8 @@ export type DesktopFeedFrame =
 			payload: {
 				revision: number;
 				unread_count: number;
+				/** Badge-silent `priority="low"` unread count; absent on older cores. */
+				low_unread_count?: number;
 				waiting_count: number;
 				waiting_unread_count: number;
 			};

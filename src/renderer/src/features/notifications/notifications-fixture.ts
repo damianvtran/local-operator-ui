@@ -26,7 +26,12 @@ export function createNotificationFixture(
 	const listeners = new Set<(frame: DesktopFeedFrame) => void>();
 	const requests: { op: string; [key: string]: unknown }[] = [];
 	const counts = () => ({
-		unread_count: items.filter((item) => !item.read && !item.dismissed).length,
+		unread_count: items.filter(
+			(item) => !item.read && !item.dismissed && item.priority !== "low",
+		).length,
+		low_unread_count: items.filter(
+			(item) => !item.read && !item.dismissed && item.priority === "low",
+		).length,
 		waiting_count: waiting.length,
 		waiting_unread_count: waiting.filter((item) => !item.read).length,
 		high_water: highWater,
@@ -178,6 +183,7 @@ export function createNotificationFixture(
 		expires_at: number;
 		replayed: boolean;
 		unread_count: number;
+		low_unread_count?: number;
 		waiting_count: number;
 		waiting_unread_count: number;
 		high_water: number;

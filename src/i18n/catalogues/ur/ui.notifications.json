@@ -138,5 +138,7 @@
 	"ui.notifications.detail.deleted.ask": "یہ گفتگو حذف ہو چکی ہے، اس لیے اس سوال کا جواب نہیں دیا جا سکتا۔ اسے صاف کرنے کے لیے انکار کریں یا ہٹائیں۔",
 	"ui.notifications.detail.deleted.update": "یہ گفتگو حذف ہو چکی ہے۔ آپ اب بھی یہ اپ ڈیٹ ہٹا سکتے ہیں۔",
 	"ui.notifications.detail.deleted.open_tip": "یہ گفتگو حذف ہو چکی ہے",
-	"ui.notifications.detail.deleted.send_withheld": "جواب نہیں بھیجا جا سکتا: سوال کرنے والی گفتگو حذف ہو چکی ہے۔"
+	"ui.notifications.detail.deleted.send_withheld": "جواب نہیں بھیجا جا سکتا: سوال کرنے والی گفتگو حذف ہو چکی ہے۔",
+	"ui.notifications.low_hidden.summary": "{count, plural, one {کم ترجیح والی # اپ ڈیٹ پوشیدہ ہے} other {کم ترجیح والی # اپ ڈیٹس پوشیدہ ہیں}}",
+	"ui.notifications.low_hidden.show_all": "کم ترجیح دکھائیں"
 }

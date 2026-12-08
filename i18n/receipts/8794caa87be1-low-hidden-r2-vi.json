@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "audit_kind": "independent-translation-audit",
+  "locale": "vi",
+  "namespace": "ui.notifications",
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "session": "8794caa8-7be1-4911-ba07-9b4e07dd3834",
+  "instance": "8794caa87be1-low-hidden-r2-vi",
+  "model": "Gemini 4 Neon",
+  "independence": "Independent auditor session 8794caa8-7be1-4911-ba07-9b4e07dd3834; distinct from translator session fb7f46c3-edac-4f6d-8296-e1157c22e32e; did not edit any translation bytes.",
+  "status": "passed",
+  "result": "clean",
+  "date": "2026-12-08",
+  "head": "0346e982c101c606936d387efd627a7231875bac",
+  "sha256": {
+    "en": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+    "vi": "b856de4d669aa75630568ee495e1c52525c5ffbfcfb13afb11849d7a77678ac7",
+    "en_context": "f92fce9416898c24366db8d64606bf994b068a16fab94cf384648960b64d1a32"
+  },
+  "audited_keys": [
+    "ui.notifications.low_hidden.show_all"
+  ],
+  "findings": []
+}

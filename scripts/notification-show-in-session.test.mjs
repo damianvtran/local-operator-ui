@@ -32,6 +32,8 @@ const { window } = bootstrapDOM;
 const originals = new Map();
 const rafQueue = [];
 const scrollCalls = [];
+const observers = new Set();
+let hitElement = null;
 const shims = {
 	window,
 	document: window.document,
@@ -76,9 +78,21 @@ const shims = {
 	NodeFilter: window.NodeFilter,
 	HTMLInputElement: window.HTMLInputElement,
 	IntersectionObserver: class {
-		observe() {}
-		unobserve() {}
-		disconnect() {}
+		constructor(callback) {
+			this.callback = callback;
+			this.elements = new Set();
+			observers.add(this);
+		}
+		observe(element) {
+			this.elements.add(element);
+		}
+		unobserve(element) {
+			this.elements.delete(element);
+		}
+		disconnect() {
+			this.elements.clear();
+			observers.delete(this);
+		}
 		takeRecords() {
 			return [];
 		}
@@ -113,11 +127,26 @@ window.matchMedia ??= shims.matchMedia;
  */
 window.requestAnimationFrame = shims.requestAnimationFrame;
 window.cancelAnimationFrame = shims.cancelAnimationFrame;
+const windowKeyListeners = new Set();
+const originalAddEventListener = window.addEventListener.bind(window);
+const originalRemoveEventListener = window.removeEventListener.bind(window);
+window.addEventListener = (type, listener, options) => {
+	if (type === "keydown" && typeof listener === "function")
+		windowKeyListeners.add(listener);
+	return originalAddEventListener(type, listener, options);
+};
+window.removeEventListener = (type, listener, options) => {
+	if (type === "keydown" && typeof listener === "function")
+		windowKeyListeners.delete(listener);
+	return originalRemoveEventListener(type, listener, options);
+};
 // jsdom implements neither; the failure jump uses `scrollIntoView` and the
 // disclosure section uses `ResizeObserver` (`shims` above).
 window.Element.prototype.scrollIntoView = function scrollIntoView(options) {
 	scrollCalls.push({ element: this, options });
 };
+window.document.hasFocus = () => true;
+window.document.elementFromPoint = () => hitElement;
 const { createRoot } = await import("react-dom/client");
 const { act } = await import("react");
 after(() => {
@@ -207,18 +236,18 @@ const toolCall = (callId, name, args) =>
 		tool_calls: [{ id: callId, name, arguments: args }],
 		stop_reason: "toolUse",
 	});
-const toolResult = (callId, name) =>
+const toolResult = (callId, name, isError = false) =>
 	entry({
 		kind: "message",
 		role: "tool",
 		tool_call_id: callId,
 		tool_name: name,
-		content: [{ text: "ok" }],
-		is_error: false,
+		content: [{ text: isError ? "failed" : "ok" }],
+		is_error: isError,
 	});
 
-/** One completed turn: the notify call sits between two shell calls, so it is hidden behind the bar. */
-const turn = () => {
+/** One completed turn: non-error notify stays pinned inline between two collapsed bash calls. */
+const turn = ({ notifyError = false } = {}) => {
 	sequence = 0;
 	return [
 		entry({
@@ -229,7 +258,7 @@ const turn = () => {
 		toolCall("call-1", "bash", { command: "pnpm test", i: "Testing" }),
 		toolResult("call-1", "bash"),
 		toolCall(NOTIFY_CALL, "notify", { title: "QA is blocked", i: "Flagging" }),
-		toolResult(NOTIFY_CALL, "notify"),
+		toolResult(NOTIFY_CALL, "notify", notifyError),
 		toolCall("call-2", "bash", { command: "pnpm lint", i: "Linting" }),
 		toolResult("call-2", "bash"),
 		entry({
@@ -279,9 +308,23 @@ const settle = async (done, budgetMs = 4_000) => {
 	return false;
 };
 
-const mount = async (t, { itemOverride = item } = {}) => {
+const mount = async (
+	t,
+	{
+		itemOverride = item,
+		itemsOverride,
+		entriesOverride,
+		notifyError = false,
+		withOuterOwner = false,
+	} = {},
+) => {
 	__resetTurnCollapseOpen();
-	const fixture = createNotificationFixture([itemOverride], []);
+	scrollCalls.length = 0;
+	const seenRequests = [];
+	const fixture = createNotificationFixture(
+		itemsOverride ?? [itemOverride],
+		[],
+	);
 	window.api = {
 		desktop: {
 			request: async (request) => {
@@ -297,6 +340,23 @@ const mount = async (t, { itemOverride = item } = {}) => {
 							},
 						},
 					};
+				if (request.op === "notifications.seen") {
+					seenRequests.push(request);
+					return {
+						status: 200,
+						body: {
+							result: {
+								changed: request.items.map((entryItem) => entryItem.id),
+								skipped: [],
+								unread_count: 0,
+								low_unread_count: 0,
+								waiting_count: 0,
+								waiting_unread_count: 0,
+								high_water: 10,
+							},
+						},
+					};
+				}
 				return (
 					fixture.request(request) ?? {
 						status: 404,
@@ -311,16 +371,51 @@ const mount = async (t, { itemOverride = item } = {}) => {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	const entries = entriesOverride ?? turn({ notifyError });
 	const state = applyHistoryPage(EMPTY_TRANSCRIPT, {
-		entries: turn(),
+		entries,
 		has_more: false,
 		cursor_missing: false,
 	});
 	const root = createRoot(container);
 	t.after(async () => {
+		hitElement = null;
 		await act(async () => root.unmount());
 		container.remove();
 	});
+	const transcriptNode = h(
+		"div",
+		{ "data-test-transcript": "" },
+		h(CanonicalTranscript, {
+			frontend: { session_id: SESSION },
+			attachmentScope: undefined,
+			transcript: {
+				...state,
+				records: state.records,
+				viewEpoch: undefined,
+			},
+			openFrame: undefined,
+			gate: null,
+			waiting: false,
+			workingLine: undefined,
+			loadingOlder: false,
+			onLoadOlder: async () => true,
+			containerRef: { current: container },
+			isSmallView: false,
+			status: "live",
+			failure: null,
+			awaitingHydration: false,
+			onReconnect: () => {},
+		}),
+	);
+	const chatPane = withOuterOwner
+		? h(
+				"div",
+				{ "data-notification-owner": SESSION, "data-test-chat-pane": "" },
+				transcriptNode,
+				h("textarea", { "data-test-composer": "" }),
+			)
+		: transcriptNode;
 	await act(async () => {
 		root.render(
 			h(
@@ -329,38 +424,19 @@ const mount = async (t, { itemOverride = item } = {}) => {
 				h(
 					QueryClientProvider,
 					{ client },
-					h(DrawerUpdates, { sessionId: SESSION, nowMs: NOW }),
 					h(
-						"div",
-						{ "data-test-transcript": "" },
-						h(CanonicalTranscript, {
-							frontend: { session_id: SESSION },
-							attachmentScope: undefined,
-							transcript: {
-								...state,
-								records: state.records,
-								viewEpoch: undefined,
-							},
-							openFrame: undefined,
-							gate: null,
-							waiting: false,
-							workingLine: undefined,
-							loadingOlder: false,
-							onLoadOlder: async () => true,
-							containerRef: { current: container },
-							isSmallView: false,
-							status: "live",
-							failure: null,
-							awaitingHydration: false,
-							onReconnect: () => {},
-						}),
+						"aside",
+						{ "data-test-sidebar": "" },
+						h("button", { type: "button", "data-test-sidebar-btn": "" }, "Nav"),
 					),
+					h(DrawerUpdates, { sessionId: SESSION, nowMs: NOW }),
+					chatPane,
 				),
 			),
 		);
 	});
 	await flushFrames();
-	return { container, fixture };
+	return { container, fixture, entries, seenRequests };
 };
 
 const showButton = (container) =>
@@ -371,17 +447,27 @@ const notifyRow = (container) =>
 	);
 const bar = (container) => container.querySelector("[data-turn-summary]");
 
-test("the chevron on an update row reveals the notify call inside a collapsed turn", async (t) => {
+test("non-error notify stays pinned inline as a FlagLine while surrounding bash calls collapse, and Show in conversation lands on it", async (t) => {
 	const { container } = await mount(t);
 	assert.ok(
 		await settle(() => showButton(container)),
 		"the row's button is drawn",
 	);
-	assert.ok(bar(container), "the turn arrived collapsed behind a bar");
-	assert.equal(
-		notifyRow(container),
-		null,
-		"so the notify call is not mounted yet",
+	assert.ok(
+		bar(container),
+		"surrounding bash calls still collapse behind bars",
+	);
+	assert.ok(
+		await settle(() => notifyRow(container) !== null),
+		"the non-error notify row stays pinned inline without expanding bars",
+	);
+	assert.ok(
+		await settle(
+			() =>
+				container.querySelector('[data-notification-flag="n_blocked"]') !==
+				null,
+		),
+		"FlagLine mounts immediately inside the pinned notify row",
 	);
 	await act(async () => {
 		showButton(container).dispatchEvent(
@@ -389,19 +475,23 @@ test("the chevron on an update row reveals the notify call inside a collapsed tu
 		);
 	});
 	assert.ok(
-		await settle(() => notifyRow(container) !== null),
-		"one press opens the bar and mounts the notify row",
-	);
-	assert.equal(
-		bar(container)?.querySelector("button")?.getAttribute("aria-expanded"),
-		"true",
-		"the bar that hid it is open",
+		await settle(() =>
+			notifyRow(container)?.hasAttribute("data-jump-highlight"),
+		),
+		"Show in conversation lands and highlights the pinned notify row",
 	);
 });
 
-test("a second press after the bar is closed again reveals it again", async (t) => {
-	const { container } = await mount(t);
+test("the chevron on an update row still reveals a collapsed tool anchor on first and second press", async (t) => {
+	// A failed notify call rolls into its tool group, exercising collapsed reveal.
+	const { container } = await mount(t, { notifyError: true });
 	assert.ok(await settle(() => showButton(container)));
+	assert.ok(bar(container), "the turn arrived collapsed behind a bar");
+	assert.equal(
+		notifyRow(container),
+		null,
+		"a failed notify call is collapsed behind the bar",
+	);
 	const press = async () => {
 		await act(async () => {
 			showButton(container).dispatchEvent(
@@ -410,7 +500,12 @@ test("a second press after the bar is closed again reveals it again", async (t) 
 		});
 		return settle(() => notifyRow(container) !== null);
 	};
-	assert.ok(await press(), "first press reveals");
+	assert.ok(await press(), "first press opens the bar and reveals the row");
+	assert.equal(
+		bar(container)?.querySelector("button")?.getAttribute("aria-expanded"),
+		"true",
+		"the bar that hid it is open",
+	);
 	await act(async () => {
 		bar(container)
 			.querySelector("button")
@@ -428,9 +523,186 @@ test("a second press after the bar is closed again reveals it again", async (t) 
 	);
 });
 
+test("assistant-anchored notifications mount FlagLine on AssistantRow and Show in conversation falls back to the assistant anchor", async (t) => {
+	const entries = turn();
+	const assistantEntry = entries.at(-1);
+	const assistantItem = {
+		...item,
+		id: "n_assistant_completion",
+		title: "Completion summary",
+		anchor_id: assistantEntry.id,
+	};
+	const { container } = await mount(t, {
+		entriesOverride: entries,
+		itemOverride: assistantItem,
+	});
+	assert.ok(await settle(() => showButton(container)));
+	const flag = await settle(() =>
+		container.querySelector(
+			'[data-notification-flag="n_assistant_completion"]',
+		),
+	);
+	assert.ok(
+		flag,
+		"AssistantRow mounts FlagLine when anchor_id matches record.id",
+	);
+	await act(async () => {
+		showButton(container).dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+	assert.ok(
+		await settle(() =>
+			container
+				.querySelector(`[data-record-id="${assistantEntry.id}"]`)
+				?.hasAttribute("data-jump-highlight"),
+		),
+		"Show in conversation falls back from tool:<id> to the assistant entry id",
+	);
+});
+
+test("lifted [data-notification-owner] encloses transcript and composer without nesting, and typing in composer triggers in-view read while sidebar does not", async (t) => {
+	const entries = turn();
+	const assistantEntry = entries.at(-1);
+	const now = Date.now();
+	const notifyItem = {
+		...item,
+		id: "n_live_notify",
+		created_at: now - 5_000,
+		updated_at: now - 5_000,
+		anchor_id: NOTIFY_CALL,
+	};
+	const assistantItem = {
+		...item,
+		id: "n_live_assistant",
+		seq: 2,
+		created_at: now - 5_000,
+		updated_at: now - 5_000,
+		title: "Assistant completion",
+		anchor_id: assistantEntry.id,
+	};
+	const { container, seenRequests } = await mount(t, {
+		entriesOverride: entries,
+		itemsOverride: [notifyItem, assistantItem],
+		withOuterOwner: true,
+	});
+	assert.ok(
+		await settle(
+			() =>
+				container.querySelector('[data-notification-flag="n_live_notify"]') &&
+				container.querySelector('[data-notification-flag="n_live_assistant"]'),
+		),
+		"both pinned notify and AssistantRow flag lines are mounted",
+	);
+	const owners = container.querySelectorAll("[data-notification-owner]");
+	assert.equal(
+		owners.length,
+		1,
+		"FlagLinesProvider reuses the outer [data-notification-owner] without stamping a nested duplicate",
+	);
+	assert.equal(owners[0].getAttribute("data-test-chat-pane"), "");
+
+	const notifyFlag = container.querySelector(
+		'[data-notification-flag="n_live_notify"]',
+	);
+	const assistantFlag = container.querySelector(
+		'[data-notification-flag="n_live_assistant"]',
+	);
+	for (const el of [notifyFlag, assistantFlag]) {
+		el.getBoundingClientRect = () => ({
+			left: 10,
+			top: 10,
+			width: 200,
+			height: 20,
+			right: 210,
+			bottom: 30,
+		});
+	}
+	// Mark both flag lines visible via IntersectionObserver and uncovered via elementFromPoint.
+	window.document.elementFromPoint = () => notifyFlag;
+	for (const obs of observers) {
+		const observed = [];
+		if (obs.elements.has(notifyFlag))
+			observed.push({ target: notifyFlag, intersectionRatio: 1 });
+		if (obs.elements.has(assistantFlag))
+			observed.push({ target: assistantFlag, intersectionRatio: 1 });
+		if (observed.length > 0) obs.callback(observed);
+	}
+
+	const dispatchTrustedKey = (target) => {
+		for (const listener of [...windowKeyListeners]) {
+			listener({ isTrusted: true, key: "a", target });
+		}
+	};
+
+	// Input in sidebar (outside [data-notification-owner]) must NOT acknowledge.
+	dispatchTrustedKey(container.querySelector("[data-test-sidebar-btn]"));
+	await new Promise((resolve) => setTimeout(resolve, 1_150));
+	assert.equal(
+		seenRequests.length,
+		0,
+		"keydown in sidebar outside [data-notification-owner] never posts seen",
+	);
+
+	// Input in composer (sibling of transcript INSIDE [data-notification-owner]) DOES acknowledge.
+	// Return the element matching whichever flag is queried by coordinates.
+	notifyFlag.getBoundingClientRect = () => ({
+		left: 10,
+		top: 10,
+		width: 200,
+		height: 20,
+		right: 210,
+		bottom: 30,
+	});
+	assistantFlag.getBoundingClientRect = () => ({
+		left: 10,
+		top: 60,
+		width: 200,
+		height: 20,
+		right: 210,
+		bottom: 80,
+	});
+	window.document.elementFromPoint = (_x, y) =>
+		y < 40 ? notifyFlag : assistantFlag;
+
+	dispatchTrustedKey(container.querySelector("[data-test-composer]"));
+	assert.ok(
+		await settle(() => seenRequests.length > 0, 2_500),
+		"keydown in composer inside [data-notification-owner] posts notifications.seen after dwell",
+	);
+	const postedIds = seenRequests
+		.flatMap((req) => req.items.map((entryItem) => entryItem.id))
+		.sort();
+	assert.deepEqual(
+		postedIds,
+		["n_live_assistant", "n_live_notify"],
+		"both pinned notify and AssistantRow flag lines auto-read from composer engagement",
+	);
+});
+
+test("standalone FlagLinesProvider without an outer owner sets fallback [data-notification-owner]", async (t) => {
+	const { container } = await mount(t, { withOuterOwner: false });
+	assert.ok(
+		await settle(
+			() =>
+				container.querySelectorAll("[data-notification-owner]").length === 1,
+		),
+		"standalone mount still provides a fallback [data-notification-owner] attribute",
+	);
+	assert.equal(
+		container
+			.querySelector("[data-notification-owner]")
+			.getAttribute("data-notification-owner"),
+		SESSION,
+	);
+});
+
 test("an update with no transcript anchor does nothing, and says nothing wrong", async (t) => {
 	const { anchor_id: _anchor, ...withoutAnchor } = item;
-	const { container } = await mount(t, { itemOverride: withoutAnchor });
+	const { container } = await mount(t, {
+		itemOverride: withoutAnchor,
+		notifyError: true,
+	});
 	assert.ok(await settle(() => showButton(container)));
 	await act(async () => {
 		showButton(container).dispatchEvent(

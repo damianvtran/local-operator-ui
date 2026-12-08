@@ -10178,31 +10178,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "9ce800335e8db29900ef8912987a369a73009c2812250f74074d05627d2b400a",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "5bf8bae16322d20d4a1ef294c4bda1bd0d74470c09e233b7cb83b53153c8cd39",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-es",
+					"instance": "8794caa87be1-low-hidden-r2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-es.json",
-					"receipt_sha256": "3a16f2bbf4c46e5655eabf7965b6730391167f724a2cdb1c767e313e206dec7c",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-es.json",
+					"receipt_sha256": "8a08c7b6ec9f72790c4b9b80d31d43635c3c154c52eb8aeedac868eba125442e",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-es.json."
 				}
 			],
 			"status": "audited",
@@ -10250,6 +10250,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-es.json",
 							"receipt_sha256": "a4d29565381908e2aa04321ac5fbb41bfa13052876f35d04d4d927603ca6aff5",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "9ce800335e8db29900ef8912987a369a73009c2812250f74074d05627d2b400a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-es.json",
+							"receipt_sha256": "3a16f2bbf4c46e5655eabf7965b6730391167f724a2cdb1c767e313e206dec7c",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "bb1cecb5fcca38fcce290d3b0f25b177371e19134661a7818a6830e0ca5e6026",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-es.json",
+							"receipt_sha256": "df5a9766f1786ae08846c6d4cbf5abba9b5e2dba8f0ce85692fb74d45cfb5096",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-es.json."
 						}
 					],
 					"status": "audited"
@@ -25213,31 +25261,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "67a908c1aaea323ae1bc16c8efda7073bc8062d9d513bfc3b9b5d7047bce45d3",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "29d40dbc0f62c946337930865c45a43e900ac547e13fc85bedda882a02971f65",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-fr",
+					"instance": "8794caa87be1-low-hidden-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-fr.json",
-					"receipt_sha256": "a529f885e3550f74ccb21cabf720f338ed9ce5e8afe2cf2e6b7417ea612587ed",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-fr.json",
+					"receipt_sha256": "9968c9188b71bf0f8d8fbda78acb20bc78debffc686c56f89a338935cca34bce",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-fr.json."
 				}
 			],
 			"status": "audited",
@@ -25285,6 +25333,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-fr.json",
 							"receipt_sha256": "96f5695a156c3c75a8c7ad14b7a11612f7337e184a06f2173977869745482b46",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "67a908c1aaea323ae1bc16c8efda7073bc8062d9d513bfc3b9b5d7047bce45d3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-fr.json",
+							"receipt_sha256": "a529f885e3550f74ccb21cabf720f338ed9ce5e8afe2cf2e6b7417ea612587ed",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "e975bb75a11a29ffa488b458d8894bae0da0eb2335069213946e112e48430112",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-fr.json",
+							"receipt_sha256": "b3cad969b4c0712aa01a72428c5bafa57a3f3cc1b7d854ac121392440ae638fb",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-fr.json."
 						}
 					],
 					"status": "audited"
@@ -40400,31 +40496,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "49a5438521811c7d65de5424504036760d47d53055df8df0b47954c64c936a53",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "b46442d4f54e631f02749be1912bd1e966d60dad8e8f08ee07f895b529d8236d",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-hi",
+					"instance": "8794caa87be1-low-hidden-r2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-hi.json",
-					"receipt_sha256": "772be66cabc5b8df16ea8ab9e7d2cc034e0d6b72d7e5275756d38d9d810b3493",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-hi.json",
+					"receipt_sha256": "29bab3637ee400638ec659cb0fde95d6a81d783cdfadbff4e5f5b45abf6dd911",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-hi.json."
 				}
 			],
 			"status": "audited",
@@ -40472,6 +40568,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-hi.json",
 							"receipt_sha256": "8d03f342e564e3e275667b62371601a2479ee48916cda6221b97ff4e9e566a19",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "49a5438521811c7d65de5424504036760d47d53055df8df0b47954c64c936a53",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-hi.json",
+							"receipt_sha256": "772be66cabc5b8df16ea8ab9e7d2cc034e0d6b72d7e5275756d38d9d810b3493",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "32d9462e7258bd09cffa1486c53aa5908973866c6ef45a56740294618e411b88",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-hi.json",
+							"receipt_sha256": "0ac65ec91c1bfe886a115f4af7a5ac9d226fdadd19de44dde68838abec66b058",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-hi.json."
 						}
 					],
 					"status": "audited"
@@ -55134,31 +55278,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "1e51104ff97bca888838dbe8641e5a89c3ce6f76756ea58ec327b28f84ce1553",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "06ceb8687f3dc146434f1c7ff6fcf349099b5b12c2cb2ef2b6430bf611f37813",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-ru",
+					"instance": "8794caa87be1-low-hidden-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-ru.json",
-					"receipt_sha256": "25da6267bd98feddc41d517b3e24bbefe51c75a99a11cb6bf101ef46b1738031",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-ru.json",
+					"receipt_sha256": "ffb4d205c92544235e794e508c578002f3f88ac983e9d0955852d75fbecab96b",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-ru.json."
 				}
 			],
 			"status": "audited",
@@ -55206,6 +55350,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-ru.json",
 							"receipt_sha256": "8bce2b8763fbce31ff819c628cc279fb3b8fc6d323feac80e03edc4ada73477d",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "1e51104ff97bca888838dbe8641e5a89c3ce6f76756ea58ec327b28f84ce1553",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-ru.json",
+							"receipt_sha256": "25da6267bd98feddc41d517b3e24bbefe51c75a99a11cb6bf101ef46b1738031",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "852de41db960867af91356d6a423e49434152ca65c6ff4db256c129db963e498",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-ru.json",
+							"receipt_sha256": "94d65fe42184a52f11a012b654ca4e23b7150f9cb626d6c1c868f2c2f55f583c",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-ru.json."
 						}
 					],
 					"status": "audited"
@@ -70099,31 +70291,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "1124fba8bf5c26c244ffbe5ca49d55ee36d59693d68c69779131f53defe33b2a",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "31e1f34362844af0983c1cd7a5ba867660e2aa0f1a0b7cb5a62aeef183881d5f",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-ur",
+					"instance": "8794caa87be1-low-hidden-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-ur.json",
-					"receipt_sha256": "4a1fc4dcca5e40fd37a2a7756e81e7541594561471816f4225f8a62ab099143f",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-ur.json",
+					"receipt_sha256": "bf98bb241ce311f8eb4c5407c5bc2453e8a991452b56f03b618208936532bd06",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-ur.json."
 				}
 			],
 			"status": "audited",
@@ -70171,6 +70363,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-ur.json",
 							"receipt_sha256": "d5e64fa0f5531e628b74c75170619d1ff0116efdf35ccbfc6713e4b3c64adf9b",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "1124fba8bf5c26c244ffbe5ca49d55ee36d59693d68c69779131f53defe33b2a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-ur.json",
+							"receipt_sha256": "4a1fc4dcca5e40fd37a2a7756e81e7541594561471816f4225f8a62ab099143f",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "088b2aa7c2f01ca3aa457fb1da2aad607cd0f54a077ac215125c56a68ef261b0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-ur.json",
+							"receipt_sha256": "497c602229330d68d211d11575f3dcf12644fa73010240c5bff56b2f4b7d2e35",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-ur.json."
 						}
 					],
 					"status": "audited"
@@ -85042,31 +85282,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "c24e23c90bba4f2287f33622d6d26cd74dda54c472a600d9b7dc27aabf23e4b4",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "b856de4d669aa75630568ee495e1c52525c5ffbfcfb13afb11849d7a77678ac7",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 keys UI #2082 adds by lopdev coder ui-orphan-asks (80b895d3749f, anthropic/claude-opus-5-5; toast value corrected by auditor 596d597e4ef5); other keys by lopdev coder/i18n-translator per the prior row. Auditor ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-vi",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "8794caa87be1-low-hidden-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-vi.json",
-					"receipt_sha256": "ac5b242f0afac738deea314aec3d4b5aa8abbdf54efc63002cbcf13d4fc32f3f",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-vi.json",
+					"receipt_sha256": "3d91b47ab94174bb4e2e328a27fb9d4caa4bda988942f4e59c3f5a4554269977",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-vi.json."
 				}
 			],
 			"status": "audited",
@@ -85114,6 +85354,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-vi.json",
 							"receipt_sha256": "ec5395349a9926e7716cb3e44a281752108350a5a42cc562cde7550af76bacfb",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "c24e23c90bba4f2287f33622d6d26cd74dda54c472a600d9b7dc27aabf23e4b4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-vi.json",
+							"receipt_sha256": "ac5b242f0afac738deea314aec3d4b5aa8abbdf54efc63002cbcf13d4fc32f3f",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "a8bf5fb74294faca592a72762a9f6fef5d6ef1b3bf6e4110844db055f3913887",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-vi.json",
+							"receipt_sha256": "9865954d653b164c62c953248597ba79ef8d2d2601e500ea237e9a46a3749286",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-vi.json."
 						}
 					],
 					"status": "audited"
@@ -100694,31 +100982,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.notifications",
-			"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
-			"target_sha256": "ce7809c0f650166963e927b5a5423a81bf8885e08741330d22a7eba052e30352",
+			"source_sha256": "510a1fe4b7987240f1e5ba886f2a8b0e31b8b8f1c80cb4922d79c8ea675dd87d",
+			"target_sha256": "452eab5264adb23c3c2b66339dd8516c4564c2e979beeade751b02af38ec16b1",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 6 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by lopdev coder (anthropic/claude-opus-5-5, 2026-11-13). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"agent": "i18n-translator",
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-08",
+				"note": "Mixed provenance: 2 low_hidden keys by i18n-translator (fb7f46c3-edac-4f6d-8296-e1157c22e32e); 140 prior keys carried unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-zh-cn",
+					"instance": "8794caa87be1-low-hidden-r2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-zh-cn.json",
-					"receipt_sha256": "8a4f9f1db7c06389f2641cf31c22291b0671e2451358c26cab3b45f9cb054d8e",
-					"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/8794caa87be1-low-hidden-r2-zh-CN.json",
+					"receipt_sha256": "e85b8f5db601ba1b2a6f3018e071bf0ee8d0ba4e05dc73de71913bcea2338361",
+					"scope": "Round-2 delta audit of disambiguated ui.notifications.low_hidden.show_all ('Show low priority') at 0346e982c1; 141 other keys unchanged from R1.",
+					"note": "Independent R2 delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-r2-zh-CN.json."
 				}
 			],
 			"status": "audited",
@@ -100766,6 +101054,54 @@
 							"receipt": "i18n/receipts/f08010cd574b-ntdd-r1b-zh-cn.json",
 							"receipt_sha256": "e0668048ea15fc27ceb764d810c7ad961ecaa635ca169f04124c71afa89ac598",
 							"scope": "final values of the 4 drawer view-details keys UI #1907 adds (incl. round-1 copy fixes); other 130 values byte-identical to the base audit, its open findings carried forward"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "74151b014e37c88be228c79f54aa7b36a93876dcbecf89961e4e79ab8e77a565",
+					"target_sha256": "ce7809c0f650166963e927b5a5423a81bf8885e08741330d22a7eba052e30352",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-zh-cn.json",
+							"receipt_sha256": "8a4f9f1db7c06389f2641cf31c22291b0671e2451358c26cab3b45f9cb054d8e",
+							"scope": "final values of the 6 key(s) UI #2082 adds to ui.notifications; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f7585834902fabd5a2b33ece6dabfa0efe38b4912a556068dfee568f563066d0",
+					"target_sha256": "81594f20e2a579df4a25e1fd073f92c3c6d1955682e916282536fd687389ef50",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "8794caa87be1-low-hidden-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8794caa87be1-low-hidden-zh-CN.json",
+							"receipt_sha256": "3d209e68e84e8f9cadf6f9fed6406a0526db098c8ba8f326521fe2f272ae2af3",
+							"scope": "Delta audit of 2 new keys (ui.notifications.low_hidden.summary, ui.notifications.low_hidden.show_all) at b865a704b7; 140 prior keys byte-identical to origin/main.",
+							"note": "Independent delta audit clean (0B/0M/0m/0N) by i18n-auditor 8794caa87be1; receipt i18n/receipts/8794caa87be1-low-hidden-zh-CN.json."
 						}
 					],
 					"status": "audited"

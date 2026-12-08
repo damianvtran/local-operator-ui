@@ -92,6 +92,7 @@ const {
 	foldRuns,
 	ledgerName,
 	isTraceFoldable,
+	isPinnedNotifyCall,
 	isQuietTurnCall,
 	trimSegmentReplacedRow,
 	trimSegmentRows,
@@ -8337,4 +8338,154 @@ test("R7: updating an existing provisional user echo after agent_start clears pe
 		undefined,
 		"existing user update clears pendingInvocationStart so no stale flag lingers",
 	);
+});
+
+test("non-error notify tool rows stay pinned inline while failed/never-sent/stopped notify calls still condense", () => {
+	const notifyRow = (id, extra = {}) =>
+		tool(
+			id,
+			{
+				toolName: "notify",
+				args: { title: "Build finished" },
+				phase: "done",
+				isError: false,
+				...extra,
+			},
+			"trace",
+		);
+
+	// 1. Successful notify between two bash calls splits the turn into two collapsed
+	// tool segments and stays pinned inline (never hidden inside either bar).
+	const rows = [
+		user("u-notify"),
+		tool("tool:bash-1", { toolName: "bash", ts: TS + 10 }),
+		notifyRow("tool:notify-ok", { ts: TS + 20 }),
+		tool("tool:bash-2", { toolName: "bash", ts: TS + 30 }),
+		answer("a-notify", { ts: TS + 40 }),
+	];
+	const plan = collapsePlan(rows, { live: false });
+	assert.equal(plan.runs.length, 1);
+	const hiddenIds = new Set(
+		plan.runs[0].segments.flatMap((segment) => segment.segmentIds),
+	);
+	assert.equal(
+		hiddenIds.has("tool:notify-ok"),
+		false,
+		"non-error notify stays mounted outside collapsed segments",
+	);
+	assert.equal(hiddenIds.has("tool:bash-1"), true);
+	assert.equal(hiddenIds.has("tool:bash-2"), true);
+	assert.equal(plan.runs[0].segments.length, 2);
+
+	// 2. In-flight notify calls (`running`/`composing`/`queued`) have no `<FlagLine>`
+	// yet and stay foldable so they never strand a raw ToolRow mid-turn (D5);
+	// once settled (`phase: "done"`), notify pins inline even on a live turn.
+	for (const phase of ["composing", "queued", "running"]) {
+		const inFlight = notifyRow(`tool:notify-${phase}`, { phase, ts: TS + 25 });
+		assert.equal(
+			isPinnedNotifyCall(inFlight.record),
+			false,
+			`in-flight notify (${phase}) must not pin before settling`,
+		);
+		assert.equal(
+			isTraceFoldable(inFlight.record),
+			true,
+			`in-flight notify (${phase}) stays foldable inside its tool group`,
+		);
+	}
+	const inFlightLiveRows = [
+		user("u-notify-inflight"),
+		tool("tool:read-i1", { toolName: "read", ts: TS + 10 }),
+		notifyRow("tool:notify-inflight", { phase: "running", ts: TS + 20 }),
+		tool("tool:read-i2", { toolName: "read", ts: TS + 30 }),
+	];
+	const inFlightPlan = collapsePlan(inFlightLiveRows, {
+		live: true,
+		activeTurn: true,
+	});
+	assert.equal(inFlightPlan.runs[0].segments.length, 1);
+	assert.equal(
+		inFlightPlan.runs[0].segments[0].segmentIds.includes(
+			"tool:notify-inflight",
+		),
+		true,
+		"in-flight notify rolls into the single active tool segment instead of splitting it",
+	);
+
+	const liveSettledRows = [
+		user("u-notify-live"),
+		tool("tool:read-1", { toolName: "read", ts: TS + 10 }),
+		tool("tool:read-2", { toolName: "read", ts: TS + 15 }),
+		tool("tool:read-3", { toolName: "read", ts: TS + 20 }),
+		notifyRow("tool:notify-live-done", { phase: "done", ts: TS + 25 }),
+	];
+	const livePlan = collapsePlan(liveSettledRows, {
+		live: true,
+		activeTurn: true,
+	});
+	const liveHidden = new Set(
+		livePlan.runs[0].segments.flatMap((segment) => segment.segmentIds),
+	);
+	assert.equal(liveHidden.has("tool:notify-live-done"), false);
+	assert.equal(isTraceFoldable(liveSettledRows[4].record), false);
+	const folded = foldRuns(liveSettledRows, {
+		nameOf: (row) => ledgerName(row.record),
+		failedOf: () => false,
+		isFoldable: (row) => isTraceFoldable(row.record),
+	});
+	assert.ok(
+		folded.some(
+			(group) =>
+				group.kind === "row" && group.row.record.id === "tool:notify-live-done",
+		),
+		"settled notify stays outside foldRuns action folds too",
+	);
+
+	// 3. Quiet groups split around a pinned notify row (matching collapsePlan's pinned seam).
+	const qgRows = [
+		user("u-notify-qg"),
+		peerRow("peer-n1", { ts: TS + 10 }),
+		notifyRow("tool:notify-qg", { ts: TS + 20 }),
+		peerRow("peer-n2", { ts: TS + 30 }),
+		answer("a-notify-qg", { ts: TS + 40 }),
+	];
+	assert.equal(
+		quietGroupsOf(qgRows).length,
+		0,
+		"pinned notify splits surrounding peer receipts so quietGroupsOf never spans it",
+	);
+
+	// 4. Failed, never-sent, and stopped notify calls produced no notification and condense normally.
+	const failedNotify = notifyRow("tool:notify-err", {
+		isError: true,
+		ts: TS + 20,
+	});
+	const neverSentNotify = notifyRow("tool:notify-unsent", {
+		neverSent: true,
+		ts: TS + 25,
+	});
+	const stoppedNotify = notifyRow("tool:notify-stopped", {
+		stopped: true,
+		ts: TS + 28,
+	});
+	assert.equal(isPinnedNotifyCall(failedNotify.record), false);
+	assert.equal(isPinnedNotifyCall(neverSentNotify.record), false);
+	assert.equal(isPinnedNotifyCall(stoppedNotify.record), false);
+	const errPlan = collapsePlan(
+		[
+			user("u-notify-err"),
+			tool("tool:bash-e1", { toolName: "bash", ts: TS + 10 }),
+			failedNotify,
+			neverSentNotify,
+			stoppedNotify,
+			tool("tool:bash-e2", { toolName: "bash", ts: TS + 30 }),
+			answer("a-notify-err", { ts: TS + 40 }),
+		],
+		{ live: false },
+	);
+	assert.equal(errPlan.runs[0].segments.length, 1);
+	const errHidden = new Set(errPlan.runs[0].segments[0].segmentIds);
+	assert.equal(errHidden.has("tool:notify-err"), true);
+	assert.equal(errHidden.has("tool:notify-unsent"), true);
+	assert.equal(errHidden.has("tool:notify-stopped"), true);
 });
