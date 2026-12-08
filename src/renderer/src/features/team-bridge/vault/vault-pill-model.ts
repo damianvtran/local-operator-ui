@@ -45,6 +45,11 @@ export type VaultPillView =
 			name: string | null;
 	  }
 	| {
+			state: "paused";
+			interactive: true;
+			href: string;
+	  }
+	| {
 			state: "frozen";
 			interactive: true;
 			href: string;
@@ -181,6 +186,8 @@ export function resolveVaultPillStatus(
 				href,
 				name: cleanOptionalVaultName(status.name),
 			};
+		case "paused":
+			return { state: "paused", interactive: true, href };
 		case "frozen":
 			return { state: "frozen", interactive: true, href };
 		case "not_found":
@@ -195,9 +202,11 @@ export function resolveVaultPillStatus(
  * Map a failed status fetch onto a pill view.
  *
  * `403 conversation_vaults_disabled` gets its own distinct non-interactive
- * state (VAULT.md §10.2); `vault_frozen` maps to `frozen`; `vault_no_access`
- * maps to `no_access`; everything else fails closed to `not_found` so no
- * existence signal or raw transport exception leaks into a message row.
+ * state (VAULT.md §10.2); `team_trial_ended` maps to interactive `paused`
+ * (trial ended; items are kept until the owner subscribes); `vault_frozen`
+ * maps to `frozen`; `vault_no_access` maps to `no_access`; everything else
+ * fails closed to `not_found` so no existence signal or raw transport
+ * exception leaks into a message row.
  */
 export function resolveVaultPillError(
 	vaultId: string,
@@ -214,6 +223,13 @@ export function resolveVaultPillError(
 			state: "conversation_vaults_disabled",
 			interactive: false,
 			href: null,
+		};
+	}
+	if (code === "team_trial_ended") {
+		return {
+			state: "paused",
+			interactive: true,
+			href: vaultItemConsoleUrl(vaultId, itemId),
 		};
 	}
 	if (code === "vault_frozen") {
@@ -313,7 +329,11 @@ export function classifyVaultOrgStatus(
 	if (tenantState === "disabled" || tenantState === "not_anchored") {
 		return "disabled";
 	}
-	if (tenantState === "not_available" || status.plan_required === true) {
+	if (
+		tenantState === "not_available" ||
+		tenantState === "paused" ||
+		status.plan_required === true
+	) {
 		return "plan_required";
 	}
 	if (tenantState === "enabled" || eligible === true) {

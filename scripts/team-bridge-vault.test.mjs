@@ -157,12 +157,15 @@ const ACCOUNT_ID = "acc_alice_1";
 const CONV_ID = "bcv_0123456789abcdef01234567";
 const FIXED_NOW = Date.parse("2026-12-01T12:00:00Z");
 
-const PAID_TEAM_RE = /paid Team plan/i;
-const TRIALS_EXCLUDED_RE = /trials excluded/i;
+const TEAM_PLAN_RE = /requires a Team plan/i;
+const FREE_TRIALS_RE = /including free trials/i;
+const OLD_PAID_TEAM_RE = /paid Team plan/i;
+const OLD_TRIALS_EXCLUDED_RE = /trials excluded/i;
 const LOCAL_SECRET_RE = /local secret tool/i;
 const SIGN_IN_RE = /Sign in to Radient/i;
 const SELECT_ORG_RE = /Select an organization/i;
 const DISABLED_ORG_RE = /isn't enabled for this organization/i;
+const PAUSED_PILL_RE = /Team trial has ended/i;
 const FROZEN_NOTICE_RE = /vaults are frozen/i;
 const EMPTY_VAULTS_RE = /No shared vaults available yet\./i;
 const MANUAL_VAULT_RE = /manual vault/i;
@@ -525,8 +528,8 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(btn, "available pill should render as clickable button");
 		assert.equal(
 			btn.getAttribute("title"),
-			"Prod Deploy Token",
-			"available pill exposes full item name via title",
+			"Prod Deploy Token — Open in Console to reveal",
+			"available pill exposes full item name and Console reveal hint via title",
 		);
 		assert.ok(
 			btn.className.includes("hover:bg-surface"),
@@ -631,7 +634,62 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 4. frozen -> opens Console, wraps without truncating
+	// 4a. paused (trial ended via 403 team_trial_ended or status.state === "paused")
+	//     stays interactive and deep-links to Console instead of dead not_found
+	for (const fetchStatus of [
+		async () => {
+			throw new m.DesktopControlError(
+				403,
+				"Team trial ended",
+				undefined,
+				"team_trial_ended",
+			);
+		},
+		async () => ({ state: "paused" }),
+	]) {
+		openedUrls = [];
+		const view = await mount(
+			React.createElement(m.VaultCredentialPill, {
+				vaultId: VAULT_A,
+				itemId: ITEM_1,
+				fetchStatus,
+			}),
+		);
+		const btn = view.host.querySelector("button[data-vault-pill='paused']");
+		assert.ok(btn, "trial-paused pill should stay interactive");
+		assert.match(btn.textContent ?? "", PAUSED_PILL_RE);
+		assert.ok((btn.textContent ?? "").includes("Open in Console"));
+		assert.equal(btn.getAttribute("title"), "Open in Console");
+		for (const span of btn.querySelectorAll("span")) {
+			assert.equal(span.className.includes("truncate"), false);
+		}
+		await act(async () => {
+			btn.click();
+		});
+		assert.deepEqual(openedUrls, [deepLink]);
+		await view.unmount();
+	}
+
+	// Direct model checks for resolveVaultPillError / resolveVaultPillStatus on trial-paused
+	assert.deepEqual(
+		m.resolveVaultPillError(
+			VAULT_A,
+			ITEM_1,
+			new m.DesktopControlError(
+				403,
+				"Team trial ended",
+				undefined,
+				"team_trial_ended",
+			),
+		),
+		{ state: "paused", interactive: true, href: deepLink },
+	);
+	assert.deepEqual(
+		m.resolveVaultPillStatus(VAULT_A, ITEM_1, { state: "paused" }),
+		{ state: "paused", interactive: true, href: deepLink },
+	);
+
+	// 4b. frozen -> opens Console, wraps without truncating
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -1075,7 +1133,8 @@ test("Vault share picker renders distinct honest notices for signed-out, missing
 		assert.equal(notice.getAttribute("role"), "alert");
 		assert.match(notice.textContent ?? "", SIGN_IN_RE);
 		assert.match(notice.textContent ?? "", LOCAL_SECRET_RE);
-		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		assert.doesNotMatch(notice.textContent ?? "", TEAM_PLAN_RE);
+		assert.doesNotMatch(notice.textContent ?? "", OLD_PAID_TEAM_RE);
 		assert.equal(
 			document.body.querySelector("[data-vault-picker-add-console]"),
 			null,
@@ -1105,7 +1164,8 @@ test("Vault share picker renders distinct honest notices for signed-out, missing
 		);
 		assert.ok(notice);
 		assert.match(notice.textContent ?? "", SELECT_ORG_RE);
-		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		assert.doesNotMatch(notice.textContent ?? "", TEAM_PLAN_RE);
+		assert.doesNotMatch(notice.textContent ?? "", OLD_PAID_TEAM_RE);
 		await view.unmount();
 	}
 
@@ -1149,14 +1209,72 @@ test("Vault share picker renders distinct honest notices for signed-out, missing
 		);
 		assert.ok(notice);
 		assert.equal(vaultsListed, false);
-		assert.match(notice.textContent ?? "", PAID_TEAM_RE);
-		assert.match(notice.textContent ?? "", TRIALS_EXCLUDED_RE);
+		assert.match(notice.textContent ?? "", TEAM_PLAN_RE);
+		assert.match(notice.textContent ?? "", FREE_TRIALS_RE);
+		assert.doesNotMatch(notice.textContent ?? "", OLD_PAID_TEAM_RE);
+		assert.doesNotMatch(notice.textContent ?? "", OLD_TRIALS_EXCLUDED_RE);
 		assert.match(notice.textContent ?? "", LOCAL_SECRET_RE);
 		// Notice CTA inside floating Popover uses borderless tonal variant, never outline
 		const cta = notice.querySelector("button");
 		assert.ok(cta);
 		assert.ok(cta.className.includes("bg-sunken"));
 		assert.equal(cta.className.includes("border-control"), false);
+		await view.unmount();
+	}
+
+	// Case 3b: /status reports paused (trial ended) even with conversation_scope disabled_not_available_yet
+	// -> routes to plan_required (with Console CTA), never misclassified as disabled
+	{
+		assert.equal(
+			m.classifyVaultOrgStatus(
+				{
+					organizations: [
+						{
+							tenant_id: TENANT_ID,
+							eligible: false,
+							tenant_state: "paused",
+							conversation_scope: "disabled_not_available_yet",
+						},
+					],
+				},
+				TENANT_ID,
+			),
+			"plan_required",
+		);
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					getStatus: async () => ({
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "owner",
+								eligible: false,
+								tenant_state: "paused",
+								conversation_scope: "disabled_not_available_yet",
+							},
+						],
+					}),
+					listVaults: async () => ({ vaults: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		const notice = document.body.querySelector(
+			"[data-vault-picker-notice='plan_required']",
+		);
+		assert.ok(notice, "paused org should render plan_required notice");
+		assert.match(notice.textContent ?? "", TEAM_PLAN_RE);
+		assert.match(notice.textContent ?? "", FREE_TRIALS_RE);
 		await view.unmount();
 	}
 
@@ -1285,7 +1403,8 @@ test("Vault share picker renders distinct honest notices for signed-out, missing
 		);
 		assert.ok(notice);
 		assert.match(notice.textContent ?? "", DISABLED_ORG_RE);
-		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		assert.doesNotMatch(notice.textContent ?? "", TEAM_PLAN_RE);
+		assert.doesNotMatch(notice.textContent ?? "", OLD_PAID_TEAM_RE);
 		await view.unmount();
 	}
 
@@ -2374,7 +2493,10 @@ test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and di
 		);
 		const btn = view.host.querySelector("button[data-vault-pill='available']");
 		assert.ok(btn);
-		assert.equal(btn.getAttribute("title"), "Vault credential");
+		assert.equal(
+			btn.getAttribute("title"),
+			"Vault credential — Open in Console to reveal",
+		);
 		const bdi = btn.querySelector("bdi");
 		assert.equal(bdi?.textContent, "Vault credential");
 		assert.ok((btn.textContent ?? "").includes("Login"));
@@ -2462,12 +2584,18 @@ test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and di
 			pill1?.querySelector("bdi")?.textContent,
 			"Vault credential · vit_…4567",
 		);
-		assert.equal(pill1?.getAttribute("title"), "Vault credential · vit_…4567");
+		assert.equal(
+			pill1?.getAttribute("title"),
+			"Vault credential · vit_…4567 — Open in Console to reveal",
+		);
 		assert.equal(
 			pill2?.querySelector("bdi")?.textContent,
 			"Vault credential · vit_…ef01",
 		);
-		assert.equal(pill2?.getAttribute("title"), "Vault credential · vit_…ef01");
+		assert.equal(
+			pill2?.getAttribute("title"),
+			"Vault credential · vit_…ef01 — Open in Console to reveal",
+		);
 		assert.equal(pill3?.querySelector("bdi")?.textContent, "Named Prod Key");
 		await view.unmount();
 	}
