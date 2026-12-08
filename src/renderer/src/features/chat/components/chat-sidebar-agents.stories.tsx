@@ -570,7 +570,7 @@ export const LongRoster: Story = {
 	play: async () => {
 		await screen.findByLabelText("Filter agents");
 		await waitFor(() => {
-			if (document.querySelectorAll("[data-agent-pin]").length !== 8)
+			if (document.querySelectorAll('[data-entity="agent"]').length !== 8)
 				return false;
 			return firstEntityName() === "builder";
 		});
@@ -640,17 +640,19 @@ export const PinnedFirst: Story = {
 		 * (the sweep refused the frame rather than filing a lie).
 		 */
 		await screen.findByLabelText("Filter agents");
-		const pin = await waitFor(() => {
+		const menuBtn = await waitFor(() => {
 			const control = document.querySelector(
-				'[data-agent-pin="ledger-auditor"]',
+				'[data-entity-menu-button="agent:ledger-auditor"]',
 			);
 			if (!(control instanceof HTMLButtonElement))
-				throw new Error("the ledger-auditor pin control is not drawn yet");
+				throw new Error("the ledger-auditor menu button is not drawn yet");
 			return control;
 		});
-		await userEvent.click(pin);
+		await userEvent.click(menuBtn);
+		await userEvent.click(
+			await screen.findByRole("menuitem", { name: /Pin “ledger-auditor”/i }),
+		);
 		await waitFor(() => firstEntityName() === "ledger-auditor");
-		expect(pin.getAttribute("aria-pressed")).toBe("true");
 	},
 };
 
@@ -669,19 +671,21 @@ export const PinnedAtRest: Story = {
 	},
 	play: async () => {
 		await screen.findByLabelText("Filter agents");
-		const pin = await waitFor(() => {
+		const menuBtn = await waitFor(() => {
 			const control = document.querySelector(
-				'[data-agent-pin="ledger-auditor"]',
+				'[data-entity-menu-button="agent:ledger-auditor"]',
 			);
 			if (!(control instanceof HTMLButtonElement))
-				throw new Error("the ledger-auditor pin control is not drawn yet");
+				throw new Error("the ledger-auditor menu button is not drawn yet");
 			return control;
 		});
-		await userEvent.click(pin);
+		await userEvent.click(menuBtn);
+		await userEvent.click(
+			await screen.findByRole("menuitem", { name: /Pin “ledger-auditor”/i }),
+		);
 		await waitFor(() => firstEntityName() === "ledger-auditor");
-		pin.blur();
-		expect(pin.getAttribute("aria-pressed")).toBe("true");
-		expect(document.activeElement).not.toBe(pin);
+		menuBtn.blur();
+		expect(document.activeElement).not.toBe(menuBtn);
 	},
 };
 

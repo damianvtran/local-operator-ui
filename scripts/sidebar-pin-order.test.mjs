@@ -650,17 +650,17 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 		const at = source.indexOf(`<span>{t("${key}")}</span>`);
 		assert.notEqual(at, -1, `${label} is not in the row menu`);
 		const item = source.slice(
-			source.lastIndexOf("<ContextMenuItem", at),
-			source.indexOf("</ContextMenuItem>", at),
+			source.lastIndexOf("<DropdownMenuItem", at),
+			source.indexOf("</DropdownMenuItem>", at),
 		);
 		assert.match(
 			item,
-			/aria-disabled=\{!(?:up|down)\}/,
+			/aria-disabled=\{!(?:menuUp|menuDown)\}/,
 			`${label} no longer states its boundary`,
 		);
 		assert.ok(item.includes(cap), `${label} no longer prints its chord`);
 		assert.ok(
-			item.includes(`movePinnedRow(row.session_id, ${step}, true)`),
+			item.includes(`movePinnedRow(activeMenuRow.session_id, ${step}, true)`),
 			`${label} no longer calls the move's one write`,
 		);
 		assert.equal(
@@ -706,7 +706,7 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	// An unpin forgets the slot, and only when the id was ranked at all.
 	assert.match(
 		source,
-		/pinned && view\.pins\.includes\(row\.session_id\)[\s\S]{0,120}?forgetPinnedOrder\(view\.pins, row\.session_id\)/,
+		/isPinned && view\.pins\.includes\(row\.session_id\)[\s\S]{0,120}?forgetPinnedOrder\(view\.pins, row\.session_id\)/,
 	);
 	// THE OFFER IS ONE PREDICATE the grip and the menu items both read, and its
 	// terms are the section's: the arrangement and a drawn position in it.
@@ -746,24 +746,25 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 			grouping,
 		),
 	);
-	// Sidebar tags v3 removes Move to tag… (the anchored Tags… picker now owns
-	// that act), while retaining Remove all tags and the pinned Move pair.
-	// Read only shipped menu markup so a comment cannot satisfy the item budget.
+	// Hoisted session action menu (§8.3): Rename, Pin/Unpin, Mark as read,
+	// Archive/Unarchive, Fork, Tags…, Remove all tags, Copy session ID, Move up,
+	// Move down, Delete (11 DropdownMenuItem declarations across conditional gates).
 	const code = source.replace(/\/\*[\s\S]*?\*\//g, "");
-	const menuStart = code.indexOf("<ContextMenuContent");
+	const menuAnchor = code.indexOf('data-session-action-menu=""');
+	const menuStart = code.lastIndexOf("<DropdownMenuContent", menuAnchor);
 	const menu = code.slice(
 		menuStart,
-		code.indexOf("</ContextMenuContent>", menuStart),
+		code.indexOf("</DropdownMenuContent>", menuStart),
 	);
-	assert.equal(menu.split("<ContextMenuItem").length - 1, 9);
+	assert.equal(menu.split("<DropdownMenuItem").length - 1, 11);
 	assert.equal(menu.split('t("ui.chat.tags.menu")').length - 1, 1);
 	assert.equal(menu.split('t("ui.chat.tags.remove_all",').length - 1, 1);
 	assert.ok(!menu.includes('t("ui.chat.tags.move_menu")'));
 	const tagsGate = menu.indexOf("{tagsAvailable && (");
 	const tagsLabel = menu.indexOf('t("ui.chat.tags.menu")');
 	assert.ok(tagsGate >= 0 && tagsGate < tagsLabel);
-	assert.ok(tagsLabel < menu.indexOf("</ContextMenuItem>", tagsGate));
-	assert.ok(tagsLabel < menu.indexOf("{offersMove && ("));
+	assert.ok(tagsLabel < menu.indexOf("</DropdownMenuItem>", tagsGate));
+	assert.ok(tagsLabel < menu.indexOf("{menuOffersMove && ("));
 });
 
 /*
@@ -797,10 +798,7 @@ test("the grip is a drag handle: pointer-only, hover-revealed, and one write per
 	 * row menu's two Move items (with the chords beside them), asserted above on the
 	 * menu's own item lists.
 	 */
-	assert.match(
-		grip,
-		/"group-data-\[session-hover-intent\]:flex group-data-\[session-hover-intent\]:text-ink-muted",/,
-	);
+	assert.match(grip, /"group-hover:flex group-hover:text-ink-muted",/);
 	assert.equal(
 		/"group-focus-within:flex/.test(grip),
 		false,
@@ -942,9 +940,12 @@ test("round 1's fixes are where they are written", () => {
 		/if \(next === null\) \{[\s\S]{0,900}?announcePinMove\(""\);/,
 	);
 
-	// Q1 + R3: a move's caret goes to the row's own ring stop, and the scroll
-	// correction is skipped for a reorder.
-	assert.match(source, /moved\.caret === "row"/);
+	// Q1 + R3: focus always returns to the row's own `[data-chat-row]` ring stop
+	// (§8.3 retired inline pin buttons), and scroll correction is skipped for a reorder.
+	assert.match(
+		source,
+		/const rowButton = row\.querySelector<HTMLElement>\("\[data-chat-row\]"\);\s*rowButton\?\.focus\(\{ preventScroll: true \}\);/,
+	);
 	assert.match(source, /else if \(moved\.anchorId !== null && moved\.scroll\)/);
 	assert.match(
 		source,
@@ -980,7 +981,7 @@ test("round 1's fixes are where they are written", () => {
 	// arrow pair: round 1 shed the grip because the FIVE-control cluster left the 240
 	// clamp a 40px title, and the pair's removal leaves 124px there, so the grip is
 	// drawn at every width and a scene that measured the break would measure nothing.
-	assert.match(source, /pinnedDrawnIds\.length >= 2 &&/);
+	assert.match(source, /offersMove && pinnedDrawnIds\.length >= 2/);
 	assert.equal(
 		/@container\/chatsidebar relative flex/.test(source),
 		false,

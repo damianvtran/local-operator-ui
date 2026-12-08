@@ -2159,48 +2159,25 @@ test("the empty sentence counts the rows that draw, not the matches", () => {
  * label names the SUBJECT and is constant, the state is `aria-pressed`, and the
  * tooltip is the app's own component rather than a native `title`.
  */
-test("the pin's label is the subject and the state is aria-pressed", () => {
+test("the agent pin action lives in the hoisted entity menu and names its subject", () => {
 	const source = readFileSync(SIDEBAR, "utf8");
-	const at = source.indexOf("data-agent-pin={pinKey}");
-	assert.notEqual(at, -1, "the roster's pin control is gone");
-	/*
-	 * THE SLICE IS ANCHORED AT THE TOOLTIP, because the absence it asserts
-	 * (`title=`) is only meaningful over this control: the slice must start at
-	 * the pin's own wrapper, not at an offset that could swallow the name
-	 * button's `title` above it (which is deliberate - a truncated name needs
-	 * one - and would fail this test for the wrong reason). If the wrapper is
-	 * ever dropped, the anchor walks back to some distant Tooltip and the
-	 * distance check below fails as "not wrapped", which is the finding.
-	 */
-	const tooltipAt = source.lastIndexOf("<Tooltip", at);
-	assert.ok(
-		at - tooltipAt < 600,
-		"the pin is not wrapped in the app's own Tooltip",
+	assert.equal(
+		source.includes("data-agent-pin="),
+		false,
+		"permanent inline agent pin button is retired (§8.2)",
 	);
-	const control = source.slice(tooltipAt, at + 900);
-	/*
-	 * THE LABEL IS THE CATALOGUE'S (i18n wave A), so what the pin pins is the
-	 * key, its ARGUMENT and the composed English - not the sentence a literal
-	 * used to spell. The subject is `{ name }`, and each state asks for its own
-	 * key: `entity.pin` while the row is unpinned, `entity.unpin` while it is
-	 * already pinned (QA round 1, Q2: a control that unpins must not be announced
-	 * as "Pin …" while `aria-pressed` says it is pressed). The composed messages
-	 * are checked below, because either one must still read `Pin "<name>"` /
-	 * `Unpin "<name>"` or the reader loses the object of the action.
-	 *
-	 * The shape is matched loosely across whitespace because the formatter owns
-	 * the line breaks here, the same reason `chat-sidebar-selection` matches its
-	 * keyed anchor by the expression's opening lines.
-	 */
+	const menuAt = source.indexOf('data-entity-action-menu=""');
+	assert.notEqual(menuAt, -1, "hoisted entity action menu is gone");
+	const menuSlice = source.slice(menuAt, menuAt + 3500);
 	assert.match(
-		control,
-		/aria-label=\{\s*t\(\s*pinnedAgent\s*\?\s*"ui\.chat\.sidebar\.entity\.unpin"\s*:\s*"ui\.chat\.sidebar\.entity\.pin",\s*\{\s*name\s*\},?\s*\)/,
-		"the pin's accessible name no longer names the agent AND flips with the state",
+		menuSlice,
+		/entityPinnedAgent\s*\?\s*t\("ui\.chat\.sidebar\.entity\.unpin",\s*\{\s*name:\s*entityDisplayName,?\s*\}\)\s*:\s*t\("ui\.chat\.sidebar\.entity\.pin",\s*\{\s*name:\s*entityDisplayName,?\s*\}\)/,
+		"the entity menu's agent pin item no longer asks the catalogue for Pin/Unpin with the agent's display name",
 	);
 	assert.match(
-		control,
-		/pinnedAgent\s*\?\s*t\("ui\.chat\.sidebar\.entity\.unpin",\s*\{\s*name\s*\}\)\s*:\s*t\("ui\.chat\.sidebar\.entity\.pin",\s*\{\s*name\s*\}\)/,
-		"the pin's tooltip no longer asks the catalogue for the action and its release, with the agent's name",
+		menuSlice,
+		/togglePinnedAgent\(sidebarView,\s*active\.pinKey\)/,
+		"the entity menu's agent pin item no longer dispatches togglePinnedAgent",
 	);
 	const sidebarCopy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.sidebar.json", "utf8"),
@@ -2217,14 +2194,6 @@ test("the pin's label is the subject and the state is aria-pressed", () => {
 			`${key} no longer composes to a sentence that names its subject`,
 		);
 	}
-	assert.ok(
-		control.includes("aria-pressed={pinnedAgent}"),
-		"the pin's state left aria-pressed",
-	);
-	assert.ok(
-		!control.includes("title="),
-		"the pin carries a native title again beside the app's Tooltip",
-	);
 });
 
 /*

@@ -2655,6 +2655,110 @@ export const CONTROLS = [
 		ink: "ink",
 		edge: false,
 	},
+	/*
+	 * MINIMAL CHROME REDESIGN SURFACES (spec §6.2 & §8):
+	 * Borderless tonal surfaces separated by ground steps (`canvas` -> `surface`
+	 * inline, `canvas` -> `elevated` + `shadow-overlay` overlay, `elevated` ->
+	 * `surface` active right-canvas tab). Each pair asserts text legibility across
+	 * all 59 themes x 4 presets; separation is a ground step rather than a 3:1
+	 * control stroke (`edge: false`).
+	 */
+	{
+		name: "overview card inline",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "overview card inline (muted)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "overview card overlay",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "overview card overlay (muted)",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "right canvas tab active",
+		on: ["elevated"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "right canvas tab inactive",
+		on: ["elevated"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "right canvas tab inactive (hover)",
+		on: ["elevated"],
+		fill: "rowHover",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "ask bar card",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "ask bar card (muted)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target pill",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target pill (hover)",
+		on: ["canvas"],
+		fill: "rowHover",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "sidebar team monogram",
+		on: ["surface", "rowSelected", "rowHover"],
+		fill: "elevated",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
 ];
 
 /**
@@ -2808,9 +2912,24 @@ export const GRAPHICS = [
 		 * 7.33 / 6.91 / 6.61 (surface / hover / selected), worst palette duskfox on
 		 * rowSelected 4.43:1 - all above the floor.
 		 */
+		/*
+		 * CALM NEUTRAL RUNNING LANE (§8.5): 10x2px quiet `inkDim` bar under the
+		 * right-side status slot while background work runs. Owes SC 1.4.11 3:1
+		 * non-text contrast against `surface`, `rowSelected`, and `rowHover`.
+		 */
 		name: "session row running lane",
 		on: ["surface", "rowSelected", "rowHover"],
-		fg: "accent",
+		fg: "inkDim",
+	},
+	{
+		/*
+		 * SIDEBAR UNREAD COMPLETION DOT (§6.2 & §8.5): 6px calm neutral `inkMuted`
+		 * dot replacing the neon green checkmark on unread completed rows. Owes
+		 * SC 1.4.11 >= 3:1 UI-graphic contrast against all three sidebar row grounds.
+		 */
+		name: "sidebar unread dot",
+		on: ["surface", "rowSelected", "rowHover"],
+		fg: "inkMuted",
 	},
 	{
 		/*

@@ -276,173 +276,77 @@ test("with the capability absent the partition does not run, so no row is lost",
 	assert.deepEqual(ids(rest), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
 });
 
-test("the pin slot is mounted inside the capability gate, and nowhere else", () => {
+test("pinning is capability-gated via the hoisted action menu and chord, with zero permanent inline pin button", () => {
 	const source = read(SIDEBAR);
 	/*
-	 * Exactly one slot in the panel: a second one would be a second place the
-	 * affordance could mount outside the gate, which is the failure this asserts
-	 * against.
-	 */
-	/*
-	 * `data-session-pin` FOLLOWED BY A NEWLINE, which is the JSX attribute and not
-	 * every mention of its name: the panel also SELECTS the attribute - the
-	 * move-anchoring effect puts focus back on the row's own control after a pin moves
-	 * it - and a bare-string search found that selector first, which is how this file
-	 * came to read the conversation button's classes as the slot's.
+	 * Permanent inline `[data-session-pin]` buttons are retired (§8.3): pinning
+	 * lives inside the single hoisted session action menu and the `⌘⇧P` chord,
+	 * gated on `pinsEnabled && row.pinned !== undefined`.
 	 */
 	assert.equal(
 		source.split("data-session-pin\n").length - 1,
-		1,
-		"the sidebar declares one session pin control",
+		0,
+		"the retired inline session pin button stays absent",
 	);
-	/*
-	 * THE GATE IS A BRANCH AROUND THE WHOLE ROW, not a guard around the control, and the
-	 * branch renders MAIN'S BOX (design round 8, D1). With no `session_pins` the row is
-	 * main's wrapper around the conversation button and nothing else: no slot, no `group`
-	 * (an absent control is the only thing that reads one) and no `data-session-row` (this
-	 * branch's hook for a state only a pin can produce). It used to return a bare button,
-	 * which stopped being main's row when main's `ce5fd9578` gave the row its box - and a
-	 * button alone has no flex parent to grow in, so the withdrawn button shrink-to-fit
-	 * its words (138.3 / 210.7 / 179.0 / 165.6px against main's 264px, measured on the two
-	 * trees). The assertions are positional, and the one that matters is the identity: the
-	 * box the withdrawn branch renders is the SAME literal the enabled branch does.
-	 */
-	/*
-	 * TWO CAPABILITIES NOW SHARE THIS ROW, so the fail-closed branch is entered when
-	 * NEITHER is advertised rather than when the pins are absent alone (the archive
-	 * work, which added the second per-row control). With the pins present and only
-	 * the archive withdrawn, the row is this branch's own box, class list included -
-	 * which is what keeps the archive branch's withdrawn pair byte-identical to this
-	 * one's panel.
-	 */
 	const withdrawnAt = source.indexOf("if (!menuEnabled) {");
 	assert.ok(
 		withdrawnAt > 0,
-		"the session row has a fail-closed branch on the pair of per-row capabilities",
+		"the session row has a fail-closed branch on per-row capabilities",
 	);
-	// The branch's own closing brace at this indent, rather than the next `;`: the return
-	// carries `{row.session_id}` and `{rowButton}` in braces of their own.
 	const branchEnd = source.indexOf("\n\t\t}\n", withdrawnAt);
 	assert.ok(branchEnd > withdrawnAt, "the fail-closed branch is a block");
 	const withdrawnBranch = source.slice(withdrawnAt, branchEnd);
 	assert.ok(
 		withdrawnBranch.includes("rowBoxStyle"),
-		"the withdrawn branch renders the row's box rather than the bare button: a button with no flex parent shrink-to-fits its words, which is D1",
+		"the withdrawn branch renders the row's box rather than a bare button",
 	);
 	assert.ok(
 		withdrawnBranch.includes("{rowButton}"),
 		"the withdrawn branch returns the conversation button itself",
 	);
 	assert.ok(
-		!withdrawnBranch.includes("data-session-pin"),
-		"the withdrawn branch mounts no pin at all",
+		!withdrawnBranch.includes("data-session-hover-actions"),
+		"the withdrawn branch mounts no hover action rail",
 	);
 	assert.ok(
 		!withdrawnBranch.includes("group") &&
 			!withdrawnBranch.includes("data-session-row"),
-		"the withdrawn branch adds no hover group and no pin-state hook: with no control mounted, both would be hooks nothing reads",
+		"the withdrawn branch adds no hover group and no pin-state hook",
 	);
-	const slotAt = source.indexOf("data-session-pin\n");
-	/*
-	 * The control moved into the shared `controls` constant when the archive
-	 * work added the second per-row control, so the box the enabled branch renders
-	 * and the slot are no longer contiguous: the assertions below are about ORDER
-	 * (the box, then the slot, then the wrapper that carries it), not adjacency.
-	 */
 	assert.ok(
 		source.slice(branchEnd).includes("rowBoxStyle"),
-		"the enabled branch renders the SAME named box: the two paths share one literal so the withdrawn one cannot drift off main's row again",
+		"the enabled branch renders the SAME named box",
 	);
-	assert.ok(
-		slotAt > branchEnd,
-		"the pin is mounted only in the branch the capability gate opens",
-	);
-	// The JSX attribute, not the name: the move-anchoring effect SELECTS
-	// `[data-session-row="…"]` too, and that mention sits above the gate.
 	const wrapperAt = source.indexOf("data-session-row={row.session_id}");
 	assert.ok(
 		wrapperAt > branchEnd,
 		"the hover wrapper belongs to the enabled branch",
 	);
-	/*
-	 * AND THE SLOT IS RENDERED INSIDE IT. The control is no longer written inline in
-	 * the wrapper's children: with two per-row controls the archive work extracted the
-	 * pair into one `controls` constant the wrapper renders, so the placement to assert
-	 * is that the wrapper renders that constant and the constant holds the slot.
-	 */
-	const controlsAt = source.indexOf("const controls = (");
 	assert.ok(
-		controlsAt > 0 && controlsAt < slotAt,
-		"the slot is declared inside the shared `controls` constant",
+		source.slice(wrapperAt).includes('data-session-hover-actions=""'),
+		"the enabled branch renders the overlaid hover action rail",
 	);
-	assert.ok(
-		source
-			.slice(wrapperAt, source.indexOf("</div>", wrapperAt))
-			.includes("{controls}"),
-		"the enabled branch's wrapper renders the shared controls, so the slot is inside it",
-	);
-	/*
-	 * The wrapper carries the row's current-row ground as well as the hover group -
-	 * the pin slot is a SIBLING of the conversation button, so a ground painted only
-	 * inside the button stops at the slot's edge and leaves the pin outside the row
-	 * it says is current (review round 1, M1). The same string on the wrapper is what
-	 * makes that assertion reachable from here, and `chat-sidebar-selection.test.mjs`
-	 * resolves the expression itself.
-	 */
-	// `{rowButton}` AFTER the wrapper: the withdrawn branch above renders the same
-	// expression, so a search from the top of the file finds that one and slices nothing.
 	const wrapperClasses = source.slice(
 		wrapperAt,
 		source.indexOf("{rowButton}", wrapperAt),
 	);
-	/*
-	 * The predicate's NAME is the one main's row declares (`current`, read once and
-	 * shared by the wrapper and the button). The fold re-pointed this branch's pin
-	 * onto main's row body, so the wrapper here wears main's spelling rather than the
-	 * `isCurrent` this branch's own row used; the assertion is about the ground
-	 * reaching the slot, and it has to name whatever the shipped row calls it.
-	 */
 	assert.match(
 		wrapperClasses,
 		/current && rowCurrent/,
-		"the row's box wears the current-row ground, so it spans the pin slot",
+		"the row's box wears the current-row ground",
 	);
-	/*
-	 * AND THE CONTROL IS WITHHELD WHERE IT COULD NOT ACT, which is a different fact
-	 * from the capability: `pinned` is always present on a catalogue row from a
-	 * pins-capable backend, but a row synthesized from a search hit whose backend does
-	 * not describe the pin state has no `pinned` at all - and that row is rebuilt from
-	 * the wire hit on every render, so a press there would be a no-op the user reads as
-	 * a failure. The gate is asserted on the shipped expression, in this file's idiom.
-	 */
-	assert.match(
-		source.slice(slotAt - 300, slotAt),
-		/\{row\.pinned !== undefined && \(/,
-		"the pin control is mounted only on a row whose pin state is known",
-	);
-	/*
-	 * ...and the section that draws the pinned rows is behind the same value: a
-	 * backend without the pin store must not render a heading over rows it cannot
-	 * be asked about.
-	 */
-	/*
-	 * THE VIEW'S OWN SWITCH JOINS THE GATE (the sidebar view popover, 2026-09-25):
-	 * the section is drawn when the reader has not hidden it AND there is
-	 * something to draw. It is an `&&` chain rather than a nested branch so the
-	 * capability gate is still the branch AROUND THE WHOLE SECTION - which is what
-	 * this assertion exists for, and a `pinnedShown` that swallowed it would leave
-	 * a heading over rows a backend cannot be asked about.
-	 */
 	assert.match(
 		source,
-		/*
-		 * `\b<section` rather than `<section>` (issue #697): the section now carries its
-		 * own anchors - the drag indicator's containing block and the
-		 * `data-chat-section="pinned"` marker the evidence rigs scope by - so the open tag
-		 * has attributes between its name and its bracket. What this assertion is about is
-		 * unchanged and is still the whole of it: the gate is the branch AROUND the
-		 * element, and a `pinnedShown` that swallowed it would leave the heading standing.
-		 */
+		/\{pinsEnabled && activeMenuRow\.pinned !== undefined && \(/,
+		"the hoisted menu's pin item is mounted only when pins are enabled and pin state is known",
+	);
+	assert.match(
+		source,
+		/if \(act === "pin" && pinsEnabled && row\.pinned !== undefined\)/,
+		"the pin keyboard chord checks both capability and known pin state",
+	);
+	assert.match(
+		source,
 		/pinnedShown &&[\s\S]{0,80}pinned\.length > 0 && \(\s*<section\b/,
 		"the pinned section is no longer gated by the pin capability",
 	);
@@ -480,11 +384,18 @@ test("a repeat press is dropped only when it lands on a DIFFERENT conversation",
 		/Math\.hypot\(pointer\.x - last\.x, pointer\.y - last\.y\) <= PIN_PRESS_SLOP_PX/,
 		"the repeat must be judged by the wobble slop, not by any movement at all",
 	);
-	const handlerAt = source.indexOf("dropRepeatPress(");
-	const writeAt = source.indexOf("setSessionPin(row.session_id, !pinned, {");
+	const toggleAt = source.indexOf("const handleToggleRowPin = (");
+	const handlerAt = source.indexOf("dropRepeatPress(", toggleAt);
+	const writeAt = source.indexOf(
+		"setSessionPin(row.session_id, !isPinned, {",
+		toggleAt,
+	);
 	assert.ok(
-		handlerAt !== -1 && writeAt !== -1 && handlerAt < writeAt,
-		"the guard must run before the write, or it guards nothing",
+		toggleAt !== -1 &&
+			handlerAt !== -1 &&
+			writeAt !== -1 &&
+			handlerAt < writeAt,
+		"the guard must run before the write inside handleToggleRowPin",
 	);
 	assert.match(
 		source,
@@ -521,243 +432,54 @@ test("a keyboard press cannot disarm the parked-pointer guard", () => {
 	);
 });
 
-test("a hidden reveal is absent from the layout, and the reveal is what makes it operable", () => {
+test("overlaid hover action rail is inert at rest and reveals without reflowing the title", () => {
 	const source = code(SIDEBAR);
-	const at = source.indexOf("data-session-pin\n");
-	const block = source.slice(at, at + 4200);
-	/*
-	 * An affordance the reader cannot see must not be the thing a press lands on (QA round 1,
-	 * U3), and this is now a property of LAYOUT rather than a pairing someone has to keep in
-	 * step: the unpinned control is `display: none`, and an element that is not displayed
-	 * cannot receive a press at all (design D3). The `pointer-events-none` pairing that used to
-	 * carry this is gone with the `opacity` reveal it belonged to, which is why the assertion
-	 * below asks for the display switch instead of for the class that used to prevent the
-	 * press. The pinned glyph is the STATE rather than a reveal, so it is displayed and
-	 * operable unconditionally, and its repeat-press hazard is the guard's job.
-	 */
+	const at = source.indexOf('data-session-hover-actions=""');
+	assert.notEqual(at, -1, "overlaid hover action rail must exist");
+	const block = source.slice(at, at + 700);
 	assert.ok(
-		block.includes("hidden") &&
-			block.includes("group-data-[session-hover-intent]:flex") &&
-			block.includes("group-has-[:focus-visible]:flex"),
-		"the reveal must be a display switch: hidden at rest, flex once the pointer has dwelt or a keyboard focus is inside",
+		block.includes("pointer-events-none") &&
+			block.includes("absolute inset-y-0 end-0") &&
+			block.includes("opacity-0") &&
+			block.includes("group-hover:pointer-events-auto") &&
+			block.includes("group-hover:opacity-100") &&
+			block.includes("group-has-[:focus-visible]:pointer-events-auto") &&
+			block.includes("group-has-[:focus-visible]:opacity-100") &&
+			block.includes('menuOpen && "pointer-events-auto opacity-100"'),
+		"the overlaid hover rail is inert (`pointer-events-none opacity-0`) at rest and revealed on hover, :focus-visible, and open menu",
 	);
-	assert.ok(
-		!block.includes("pointer-events-none"),
-		"`display: none` is what makes the hidden control inert now; a pointer-events pairing left beside it would be a second, weaker rule",
-	);
-	/*
-	 * Read as CLASS TOKENS rather than as a whitespace-exact substring (review round 3, NIT 3):
-	 * the old assertion broke on a re-indent and could pass with the token in the wrong branch,
-	 * while the sibling test above parses the class list, which is the form this file already
-	 * uses for the same question.
-	 */
-	const branchMatch = /\n\s*pinned\n/.exec(block);
-	const branchStart = branchMatch ? branchMatch.index : -1;
-	const pinnedBranch =
-		branchStart === -1
-			? ""
-			: block.slice(branchStart, block.indexOf(": cn(", branchStart));
-	assert.ok(
-		!pinnedBranch.includes("hidden"),
-		"the pinned glyph must be DISPLAYED at rest at every width - it is the state",
-	);
-	assert.ok(
-		pinnedBranch.includes("flex"),
-		"the pinned branch must state the display it is drawn with",
-	);
-	assert.ok(
-		/"(?:[^"]*\s)?text-ink(?:\s[^"]*)?"/.test(pinnedBranch),
-		"the pinned branch carries the visible ink role",
-	);
-});
-
-test("the unpinned reveal is a display switch and cannot reflow the row it is not in", () => {
-	const source = code(SIDEBAR);
-	// The JSX attribute (newline-terminated), never the effect's selector - see the
-	// note on the count above.
-	const anchor = source.indexOf("data-session-pin\n");
-	const open = source.indexOf("cn(", anchor);
-	const classes = source.slice(open + "cn(".length, source.indexOf(")}", open));
-	const values = [...classes.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)].map(
-		(match) => match[1] ?? match[2] ?? match[3],
-	);
-	const tokens = values.flatMap((value) => value.split(/\s+/));
-	assert.ok(
-		tokens.includes("size-6") && tokens.includes("shrink-0"),
-		`the control's own box is declared on the control itself: ${classes}`,
-	);
-	/*
-	 * THE REVEAL MOVES DISPLAY AND NOTHING ELSE, and the two halves of that are both
-	 * deliberate (design D3):
-	 *
-	 *  - the base is `hidden` rather than `flex`, because `hidden` and `flex` are two display
-	 *    utilities of EQUAL SPECIFICITY - a class list carrying both is decided by the
-	 *    stylesheet's order rather than by the pointer, which is the cascade bug this
-	 *    repository already shipped once.
-	 *  - nothing lifts, scales or translates on hover, and there is no `width` transition:
-	 *    the box is not reserved at rest at all, so the row has nothing to reflow around, and
-	 *    the old rule that protected that reservation ("the reveal is `opacity` and
-	 *    `pointer-events` only, so the reveal cannot reflow the row") is superseded rather
-	 *    than broken - what moves is the title's clip, at the moment the controls exist.
-	 */
-	assert.ok(
-		tokens.includes("hidden"),
-		`the unpinned control must be out of the layout at rest: ${classes}`,
-	);
-	for (const forbidden of [
-		"opacity-0",
-		"w-0",
-		"scale-100",
-		"translate-x-0",
-		"rotate-0",
-		"transition-opacity",
-	]) {
-		assert.ok(
-			!tokens.includes(forbidden),
-			`the pin's reveal declares no \`${forbidden}\`: ${classes}`,
-		);
-	}
-	assert.ok(
-		!tokens.some((token) => /^(scale|translate|rotate)-/.test(token)),
-		`the reveal scales, translates or rotates: ${classes}`,
-	);
-	assert.ok(
-		tokens.includes("group-data-[session-hover-intent]:flex") &&
-			tokens.includes("group-has-[:focus-visible]:flex"),
-		`the reveal is a pointer-dwell / keyboard-focus display step: ${classes}`,
-	);
-	/*
-	 * AND THE REST HALF STATES `hidden` AND NOT A BARE `flex`, which is the cascade rule
-	 * read off the branch rather than off the whole class list: the PINNED branch legitimately
-	 * declares `flex` (the mark is the state, D4), so the assertion is about the unpinned
-	 * one - the element's base plus the inner `cn` that is its rest state.
-	 *
-	 * THE ONE `flex` THE REST HALF MAY CARRY IS THE MENU HOLD, and it is GUARDED: while
-	 * this row's context menu is open the reveal is state rather than pointer state (the
-	 * menu's portal is modal, so the pointer cannot hold the group states), and the glyph
-	 * comes back as `menuOpen && "flex text-ink-muted"` - one display value per evaluated
-	 * list, because `cn`'s tailwind-merge resolves the pair and the guard is what keeps the
-	 * statement conditional rather than a tie. A bare `"flex"` here is the cascade bug this
-	 * test exists for.
-	 */
-	const rest = classes.slice(classes.indexOf(": cn("));
-	const restTokens = rest
-		? [...rest.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)]
-				.map((match) => match[1] ?? match[2] ?? match[3])
-				.flatMap((value) => value.split(/\s+/))
-		: [];
-	const bareFlex = [...rest.matchAll(/(?<!menuOpen && )"flex(?:\s|")/g)];
 	assert.equal(
-		bareFlex.length,
-		0,
-		`the rest state must not state a bare \`flex\` beside the variant's own - the only sanctioned one is the guarded \`menuOpen && "flex ..."\` hold: ${classes}`,
+		source.includes("data-session-control-pair"),
+		false,
+		"width-reflowing data-session-control-pair is retired",
 	);
-	assert.ok(
-		restTokens.includes("hidden"),
-		`the rest state must be out of the layout: ${classes}`,
+	assert.match(
+		source,
+		/const showQuickArchive = archiveEnabled && !narrowSidebar;/,
+		"narrow sidebars (< 240px) collapse the hover rail to [⋮] alone",
 	);
 });
 
 test("a press on a conversation the store does not hold carries the row it acted on", () => {
 	const source = read(SIDEBAR);
-	/*
-	 * The press has to carry enough of the row for the store to hold it: `searchChats`
-	 * rebuilds a hit-only row from the answer on every render, so a press that does not hand
-	 * the row over cannot be undone from the control that made it (Qr2-1's first mechanism).
-	 * The behaviour above is what matters; this says the call site keeps the seed.
-	 */
 	assert.match(
 		source,
-		/setSessionPin\(row\.session_id, !pinned, \{/,
-		"the press must carry the row's seed so a store that does not hold it can",
+		/setSessionPin\(row\.session_id, !isPinned, \{/,
+		"the shared pin handler must carry the row's seed so a store that does not hold it can",
 	);
 });
-test("the pinned mark is drawn at rest at every width, and is not inside a display switch (design D1/D4)", () => {
-	const source = read(SIDEBAR);
-	/*
-	 * THE DEFECT THIS EXISTS FOR, measured rather than argued: at the 240px clamp minimum
-	 * a PINNED row carried no pin at all - the mark lived inside the wrapper the old
-	 * container query hid, so its box read `0x0` and nothing was painted, in both
-	 * palettes (`docs/evidence/sidebar-row-space/rest-240/*.png`). The panel states as a
-	 * rule that a pin's state must read without hovering; at its narrowest width the
-	 * shipped build broke it.
-	 *
-	 * THE FIX IS STRUCTURAL: the mark is DISPLAYED in the pinned branch (`flex`, never
-	 * `hidden`), and the wrapper it lives in is `flex` whenever the row is pinned. The
-	 * driver asserts the drawn box at all three widths, which is the half a source read
-	 * cannot carry; this is the cheap half, and it fails loudly if either the control or
-	 * the wrapper ever becomes a display switch again.
-	 */
-	const at = source.indexOf("data-session-pin\n");
-	/*
-	 * THE SEARCH STARTS AT THE CLASS LIST, NOT AT THE ATTRIBUTE (i18n wave A).
-	 * The accessible name became a `pinned` ternary of the same shape as the
-	 * display decision, and it sits ABOVE the class list, so a search from the
-	 * attribute alone finds the NAME's branch, slides to the first `: cn(` after
-	 * it - the UNPINNED branch's - and reads that branch's `hidden` as a display
-	 * switch on the pinned one. The anchor is therefore the class attribute
-	 * itself, which is where the decision this test is about lives; `notEqual`
-	 * below still fails loudly if the branch stops being drawn.
-	 *
-	 * THE WINDOW IS 5200 RATHER THAN 4200 (UX round 2, U2), and the reason is prose
-	 * rather than structure: the control now carries a block comment explaining why
-	 * it left the Tab ring, which sits between the CLASS attribute this search
-	 * anchors on and the `pinned` ternary this reads. A window that no longer
-	 * REACHES the branch fails the `notEqual` below rather than passing quietly, so
-	 * widening it cannot hide a control that stopped being drawn - it only has to
-	 * reach the branch the assertions are about.
-	 *
-	 * THE BRANCH'S END IS READ FROM THE SOURCE, NOT FROM THE WINDOW (issue #693).
-	 * The window's job is to bound where the SEARCH STARTS, and using it as a bound
-	 * on where a slide ENDS is what made this test fail the day the unpin's
-	 * forget-write (the `forgetPinnedOrder` block, in this control's own handler)
-	 * pushed the `: cn(` marker past 5200 chars: the slice then ran to -1 and the
-	 * assertion read an empty-ish string, which is a FALSE POSITIVE about the mark
-	 * rather than a real finding. Absolute offsets from the same anchor cannot drift
-	 * apart that way.
-	 */
-	const classAt = source.indexOf("className={cn(", at);
-	assert.notEqual(classAt, -1, "the pin's class list must exist");
-	const block = source.slice(classAt, classAt + 5200);
-	const branchMatch = /\n\s*pinned\n/.exec(block);
-	assert.notEqual(branchMatch, null, "the pin's pinned branch must exist");
-	const pinnedBranchText = source.slice(
-		classAt + branchMatch.index,
-		source.indexOf(": cn(", classAt + branchMatch.index),
-	);
-	assert.ok(
-		pinnedBranchText.includes("flex"),
-		`the pinned mark must be displayed: ${pinnedBranchText}`,
-	);
-	assert.ok(
-		!pinnedBranchText.includes("hidden"),
-		`the pinned mark must never be display-switched away: ${pinnedBranchText}`,
-	);
-	/*
-	 * The slice ends where the press begins, read from the source rather than
-	 * carried as an offset: the attributes this reads (the name, `aria-pressed`)
-	 * all precede `onClick`, and a fixed window would start missing them the day
-	 * a comment is added above them - the precise class of false positive this
-	 * handler's own comments have caused before.
-	 */
-	const control = source.slice(at, source.indexOf("onClick=", at));
-	/*
-	 * THE STATE IS THE ONLY THING THE PRESS REPORTS, and the label is the ACTION.
-	 * Both are catalogue copy since i18n wave A, so the pin is the KEY and its
-	 * argument rather than the English sentence: `pins.pin_label`/`unpin_label`
-	 * carry the row's own title as `{ title }`, and `aria-pressed` - not the
-	 * name - is what says whether the row is pinned. The composed English is
-	 * checked beside it, so a catalogue entry that loses the subject (or its
-	 * quotation marks) is a finding here rather than a silent reword.
-	 */
+
+test("pinned rows announce Pinned via sr-only and draw a quiet tag-mode glyph without inline pin buttons", () => {
+	const source = code(SIDEBAR);
 	assert.match(
-		control,
-		/aria-label=\{\s*pinned\s*\?\s*t\("ui\.chat\.sidebar\.pins\.unpin_label",\s*\{\s*title:\s*label\s*\}\)\s*:\s*t\("ui\.chat\.sidebar\.pins\.pin_label",\s*\{\s*title:\s*label\s*\}\)\s*\}/,
-		"the pin's accessible name no longer asks the catalogue for the action, with the row's title",
+		source,
+		/pinned && !nested && \(\s*<span className="sr-only">\s*\{listSeparator\(\)\}\s*\{t\("ui\.chat\.sidebar_view\.section\.pinned"\)\}\s*<\/span>/,
+		"pinned rows preserve sr-only Pinned announcement",
 	);
-	assert.ok(
-		control.includes("aria-pressed={pinned}"),
-		"the pin's state left aria-pressed, so the label would have to carry it again",
+	assert.match(
+		source,
+		/pinned && groupBy === "tag" && !nested && \(\s*<Pin[\s\S]*?aria-hidden="true"[\s\S]*?data-session-tag-pin=""[\s\S]*?text-ink-dim/,
+		"tag mode draws a quiet non-interactive 11px Pin glyph",
 	);
 	const sidebarCopy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.sidebar.json", "utf8"),
@@ -774,14 +496,6 @@ test("the pinned mark is drawn at rest at every width, and is not inside a displ
 			`${key} no longer composes to a sentence that names its subject`,
 		);
 	}
-	const pairWrapper = code(SIDEBAR).slice(
-		code(SIDEBAR).indexOf("data-session-control-pair"),
-	);
-	assert.match(
-		pairWrapper.slice(0, 400),
-		/(?:pinned \|\| menuOpen)\s*\?\s*"flex"\s*:\s*"hidden group-data-\[session-hover-intent\]:flex group-has-\[\:focus-visible\]:flex"/,
-		"the pair wrapper must be displayed on a pinned row or while its menu hold is on, and revealed on an unpinned one",
-	);
 });
 
 /*

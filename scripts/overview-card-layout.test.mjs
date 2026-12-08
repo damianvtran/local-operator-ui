@@ -139,6 +139,21 @@ const bundle = await build({
 		{
 			name: "overview-card-stubs",
 			setup(b) {
+				b.onResolve({ filter: /^\.\.\/chat-sidebar$/ }, () => ({
+					path: "chat-sidebar-row-current",
+					namespace: "overview-stub",
+				}));
+				b.onLoad(
+					{
+						filter: /^chat-sidebar-row-current$/,
+						namespace: "overview-stub",
+					},
+					() => ({
+						contents:
+							'export const rowCurrent = "bg-row-selected font-medium text-ink hover:bg-row-selected";',
+						loader: "js",
+					}),
+				);
 				b.onResolve({ filter: /utils\/toast-manager$/ }, () => ({
 					path: "toast-manager",
 					namespace: "overview-stub",

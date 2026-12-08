@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const result = await build({
 	stdin: {
 		contents:
-			'export { ChatSessionStatus, ChatAsksOutstanding, withQueuedAskStatus, withQueuedAskStatuses, approvalAsksSentence, openAskCount } from "./src/renderer/src/features/chat/components/chat-session-status"; export { sectionOf, isRunningRow, isStoppedOnReader, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections"; export { renderToStaticMarkup } from "react-dom/server"; export { createElement } from "react"; export { peerLinkDownLabel, peerLinkDownVisibleLabel } from "./src/renderer/src/features/mesh/peer-presence";',
+			'export { ChatSessionStatus, ChatAsksOutstanding, statusIndicatorReplacesMeta, withQueuedAskStatus, withQueuedAskStatuses, approvalAsksSentence, openAskCount } from "./src/renderer/src/features/chat/components/chat-session-status"; export { sectionOf, isRunningRow, isStoppedOnReader, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections"; export { renderToStaticMarkup } from "react-dom/server"; export { createElement } from "react"; export { peerLinkDownLabel, peerLinkDownVisibleLabel } from "./src/renderer/src/features/mesh/peer-presence";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -26,6 +26,7 @@ new Function("module", "exports", "require", result.outputFiles[0].text)(
 const {
 	ChatSessionStatus,
 	ChatAsksOutstanding,
+	statusIndicatorReplacesMeta,
 	withQueuedAskStatus,
 	withQueuedAskStatuses,
 	approvalAsksSentence,
@@ -38,7 +39,7 @@ const {
 	renderToStaticMarkup,
 	createElement,
 } = output.exports;
-const render = (code, unseen, label = code) =>
+const render = (code, unseen, label = code, variant = "row") =>
 	renderToStaticMarkup(
 		createElement(ChatSessionStatus, {
 			row: {
@@ -46,24 +47,55 @@ const render = (code, unseen, label = code) =>
 				status: { code, label },
 				attention: { unseen },
 			},
+			variant,
 		}),
 	);
-test("read complete rests, unread complete keeps the attention check", () => {
-	assert.match(render("complete", true), /lucide-check/);
-	assert.match(render("complete", true), /text-success/);
-	assert.match(render("complete", false), /lucide-circle /);
-	assert.doesNotMatch(render("complete", false), /lucide-check|text-success/);
-	assert.match(render("complete", undefined), /lucide-circle /);
-	/*
-	 * THE NAME IS ASSERTED ON THE MARKUP, not on the code path (review round 4,
-	 * R4-2). The suffix is the half a screen reader hears and the half the ink
-	 * cannot carry, and nothing else in this repository asserts it: deleting it
-	 * left all twelve cases here green. Rendered names, not a regex over the
-	 * source — `text-success` is already asserted above for the same reason.
-	 */
+test("read complete is iconless on row variant, unread complete renders calm neutral dot, badge variant keeps explicit glyph", () => {
+	assert.match(render("complete", true), /data-unread-dot=""/);
+	assert.match(render("complete", true), /bg-ink-muted/);
+	assert.doesNotMatch(render("complete", true), /lucide-check|text-success/);
+	assert.doesNotMatch(
+		render("complete", false),
+		/<svg|data-unread-dot|text-success/,
+	);
+	assert.doesNotMatch(render("complete", undefined), /<svg|data-unread-dot/);
+	// Badge variant keeps explicit circle glyph for pickers / headers.
+	assert.match(
+		render("complete", false, "complete", "badge"),
+		/lucide-circle /,
+	);
+	assert.match(
+		render("complete", true, "complete", "badge"),
+		/data-unread-dot=""/,
+	);
+	// Accessible name preserves `, unread` suffix on both variants.
 	assert.match(render("complete", true), /sr-only">complete, unread</);
 	assert.match(render("complete", false), /sr-only">complete</);
 	assert.doesNotMatch(render("complete", false), /unread/);
+	// statusIndicatorReplacesMeta gates the single rightmost status/time slot.
+	assert.equal(
+		statusIndicatorReplacesMeta({
+			status: { code: "complete" },
+			attention: { unseen: true },
+		}),
+		true,
+	);
+	assert.equal(
+		statusIndicatorReplacesMeta({
+			status: { code: "complete" },
+			attention: { unseen: false },
+		}),
+		false,
+	);
+	assert.equal(statusIndicatorReplacesMeta({ status: { code: "busy" } }), true);
+	assert.equal(
+		statusIndicatorReplacesMeta({ status: { code: "idle" } }, 1),
+		true,
+	);
+	assert.equal(
+		statusIndicatorReplacesMeta({ status: { code: "scheduled" } }),
+		false,
+	);
 	// The narrow gating is a contract, not an accident: a code that keeps its own
 	// meaning keeps its own name, whether or not the row is unseen.
 	assert.doesNotMatch(render("danger", true), /unread/);
@@ -79,65 +111,53 @@ test("read complete rests, unread complete keeps the attention check", () => {
 	);
 });
 /*
- * The marks that are NOT the completion check: `error` and `interrupted`.
- *
- * They keep the glyph and the ink their code already had — the warning/danger
- * signalling a reader depends on — and gain only the accessible name, because
- * they are `unreadMarkKind`'s other two members: the runtime ranks them as
- * outstanding completions and labels them "Unseen error" / "Unseen
- * interruption", and a screen reader has to hear that while the mark stands.
- *
- * The delta is EXACTLY the suffix, which is what `before.replace(...)` asserts:
- * acknowledgement may not change a mark-bearing row's glyph, ink or label, only
- * stop it claiming the mark.
+ * `error` stays red (`text-danger`) with its alert glyph; `interrupted` rests
+ * iconless on `variant="row"` (§8.5 calm ladder) and keeps a quiet `ink-dim`
+ * pause glyph on `variant="badge"`. Both announce `, unread` while unseen.
  */
-for (const [code, icon, ink] of [
-	["error", "circle-alert", "danger"],
-	["interrupted", "pause", "warning"],
-]) {
-	test(`${code} draws its own glyph and names the unseen mark`, () => {
-		const before = render(code, true);
-		const after = render(code, false);
-		assert.ok(before.includes(", unread"), `${code} unseen lost the suffix`);
-		assert.equal(
-			after,
-			before.replace(", unread", ""),
-			"acknowledging changed more than the suffix",
-		);
-		assert.doesNotMatch(after, /unread/);
-		assert.match(before, new RegExp(`lucide-${icon}`));
-		assert.match(after, new RegExp(`lucide-${icon}`));
-		assert.match(before, new RegExp(`text-${ink}`));
-		assert.match(after, new RegExp(`text-${ink}`));
-	});
-}
+test("error draws its danger glyph and names the unseen mark", () => {
+	const before = render("error", true);
+	const after = render("error", false);
+	assert.ok(before.includes(", unread"), "error unseen lost the suffix");
+	assert.equal(
+		after,
+		before.replace(", unread", ""),
+		"acknowledging changed more than the suffix",
+	);
+	assert.doesNotMatch(after, /unread/);
+	assert.match(before, /lucide-circle-alert/);
+	assert.match(before, /text-danger/);
+});
+
+test("interrupted is quiet on row variant, keeps dim pause on badge variant, and names the unseen mark", () => {
+	const before = render("interrupted", true);
+	const after = render("interrupted", false);
+	assert.ok(before.includes(", unread"), "interrupted unseen lost the suffix");
+	assert.equal(
+		after,
+		before.replace(", unread", ""),
+		"acknowledging changed more than the suffix",
+	);
+	assert.doesNotMatch(after, /unread/);
+	assert.doesNotMatch(after, /<svg|text-warning/);
+	const badge = render("interrupted", false, "interrupted", "badge");
+	assert.match(badge, /lucide-pause/);
+	assert.match(badge, /text-ink-dim/);
+	assert.doesNotMatch(badge, /text-warning/);
+});
 
 /*
- * And the codes that draw NO mark of their own, which must render identically
- * whether the row is acknowledged or not — the property an unconditional
- * `, unread` suffix would break, and the reported defect in the one channel the
- * ink cannot show it in.
+ * Active/blocking/scheduled/unknown codes keep their glyph under the calm
+ * neutral color ladder (§8.5: warning strictly for blockers, danger for error,
+ * calm neutral `ink-muted` / `ink-dim` for active work).
  */
 for (const [code, icon, ink] of [
-	/*
-	 * `wedged` WEARS A MARK OF ITS OWN AND NOT `error`'S, which is the change this
-	 * file exists to pin. It used to read `["wedged", "circle-alert", "danger"]`
-	 * — byte-identical to the `error` row two cases above — so an owner that had
-	 * merely stopped reporting was drawn exactly like a turn that had failed.
-	 */
 	["wedged", "equal-approximately", "warning"],
-	["busy", "loader-circle", "accent"],
+	["busy", "loader-circle", "ink-muted"],
 	["answer", "message-circle-question", "warning"],
 	["approval", "message-circle-question", "warning"],
 	["scheduled", "clock", "ink-dim"],
-	["attached", "message-square", "ink-dim"],
-	/*
-	 * `delegating` rests on the ring since the running lane (2026-11-07): the
-	 * trio of #840 is retired, and the lane under the cell carries the liveness.
-	 */
 	["delegating", "circle", "ink-dim"],
-	["idle", "circle", "ink-dim"],
-	["dormant", "pause", "ink-dim"],
 	["unknown", "circle-help", "ink-dim"],
 ]) {
 	test(`${code} does not lose status when acknowledged`, () => {
@@ -146,6 +166,24 @@ for (const [code, icon, ink] of [
 		assert.equal(after, before);
 		assert.match(after, new RegExp(`text-${ink}`));
 		assert.match(after, new RegExp(`lucide-${icon}`));
+	});
+}
+
+/* Settled read codes omit their icon on `variant="row"` while keeping explicit glyphs on `variant="badge"`. */
+for (const [code, icon] of [
+	["attached", "message-square"],
+	["idle", "circle"],
+	["dormant", "pause"],
+]) {
+	test(`${code} omits icon on row variant and keeps dim glyph on badge variant`, () => {
+		const before = render(code, true);
+		const after = render(code, false);
+		assert.equal(after, before);
+		assert.doesNotMatch(after, /<svg/);
+		assert.match(after, new RegExp(`sr-only">${code}<`));
+		const badge = render(code, false, code, "badge");
+		assert.match(badge, /text-ink-dim/);
+		assert.match(badge, new RegExp(`lucide-${icon}`));
 	});
 }
 
@@ -360,14 +398,13 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 	const markup = renderToStaticMarkup(
 		createElement(ChatSessionStatus, { row: fed }),
 	);
-	assert.match(markup, /lucide-check/);
-	assert.match(markup, /text-success/);
+	assert.match(markup, /data-unread-dot=""/);
+	assert.match(markup, /bg-ink-muted/);
+	assert.doesNotMatch(markup, /lucide-check|text-success/);
 	// The label is the frame's own (`Complete`), so the name reads with it.
 	assert.match(markup, /sr-only">Complete, unread</);
 
-	// And the mark is not what makes it complete: acknowledging the completion
-	// rests the ICON back to a plain ring and keeps the code, which is the
-	// behaviour the twelve cases above pin for a hand-built row.
+	// Acknowledging clears the unread dot on row variant while preserving sr-only.
 	useCanonicalSessionsStore.getState().applyAttention(FEED_SESSION, {
 		conversation_id: `session/${FEED_SESSION}`,
 		completion_token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -381,8 +418,11 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 			row: useCanonicalSessionsStore.getState().sessions[0],
 		}),
 	);
-	assert.match(acknowledged, /lucide-circle /);
-	assert.doesNotMatch(acknowledged, /lucide-check|text-success|unread/);
+	assert.doesNotMatch(
+		acknowledged,
+		/<svg|data-unread-dot|lucide-check|text-success|unread/,
+	);
+	assert.match(acknowledged, /sr-only">Complete</);
 });
 
 /*
@@ -410,24 +450,14 @@ const asksRow = (asks_open) => ({
 	asks_open,
 });
 
-test("the asks mark draws the caller's count, in the accent glyph and the count ink", () => {
+test("the asks mark draws the caller's count in calm neutral ink", () => {
 	const markup = asksMark({ row: asksRow(undefined), open: 2 });
-	// One fact, one glyph: the same mark the question dock spends on "the agent
-	// is asking".
 	assert.match(markup, /lucide-message-circle-question/);
-	// THE ACCENT CARRIES THE GLYPH AND ONLY THE GLYPH (design round 1, D1). The row
-	// can be `row-selected`/`row-hover`, where `accent` measures 4.24:1 at worst
-	// over the fifty-nine palettes - under SC 1.4.3's 4.5:1 for the 12px count
-	// digits. A 14px glyph is a GRAPHIC and clears its 3:1 floor there, so the
-	// accent stays on the icon and the numeral takes `ink-muted` (5.53:1 worst on
-	// every ground this row can sit on). `scripts/contrast-contract.mjs`'s
-	// "session row ask mark" row asserts the numeral's half.
-	assert.match(markup, /text-accent/);
-	// The numeral's own span, caught as a unit: it must carry the count ink and
-	// NOT the accent, which is the whole finding.
+	assert.match(markup, /text-ink-muted/);
+	assert.doesNotMatch(markup, /text-accent/);
 	const numeral = markup.match(/<span class="([^"]*)">2<\/span>/);
 	assert.ok(numeral, "the count digits render in their own span");
-	assert.match(numeral[1], /text-ink-muted/);
+	assert.match(numeral[1], /text-ink-dim/);
 	assert.doesNotMatch(numeral[1], /text-accent/);
 	assert.match(
 		markup,
@@ -455,12 +485,12 @@ test("the row's own field answers when the caller has no read, and the caller wi
 	assert.doesNotMatch(asksMark({ row: asksRow(5), open: 2 }), />5</);
 });
 
-test("waiting uses a static accent hourglass and the backend accessible name", () => {
+test("waiting uses a static neutral hourglass and the backend accessible name", () => {
 	const label = "Waiting on 2 jobs · 1 subagent running";
 	const html = render("waiting", false, label);
 	assert.match(html, /lucide-hourglass/);
-	assert.match(html, /text-accent/);
-	assert.doesNotMatch(html, /animate-spin/);
+	assert.match(html, /text-ink-muted/);
+	assert.doesNotMatch(html, /text-accent|animate-spin/);
 	assert.match(html, /sr-only">Waiting on 2 jobs · 1 subagent running</);
 });
 
@@ -489,8 +519,8 @@ test("a link-down remote row cannot draw or announce its last-known idle state",
 			},
 		}),
 	);
-	assert.match(recovered, /lucide-circle /);
-	assert.doesNotMatch(recovered, /lucide-wifi-off|link down/);
+	assert.match(recovered, /sr-only">Idle</);
+	assert.doesNotMatch(recovered, /lucide-wifi-off|link down|<svg/);
 });
 
 test("remote glyph and sidebar age copy share the supplied list clock", () => {
@@ -533,9 +563,7 @@ for (const [code, icon] of [
 	["wedged", "lucide-equal-approximately"],
 	["busy", "lucide-loader-circle"],
 	["waiting", "lucide-hourglass"],
-	["interrupted", "lucide-pause"],
 	["scheduled", "lucide-clock"],
-	["idle", "lucide-circle "],
 ]) {
 	test(`${code} keeps its own glyph while children run and queue`, () => {
 		const html = renderRow({
@@ -553,29 +581,29 @@ for (const [code, icon] of [
 	});
 }
 
-test("an unread completion keeps its check while children run", () => {
+test("an unread completion keeps its calm neutral dot while children run without background_work", () => {
 	const html = renderRow({
 		status: { code: "complete", label: "complete, unread" },
 		attention: { unseen: true },
 		subagents_running: 2,
 	});
-	assert.match(html, /lucide-check/);
-	assert.match(html, /text-success/);
+	assert.match(html, /data-unread-dot=""/);
+	assert.match(html, /bg-ink-muted/);
+	assert.doesNotMatch(html, /lucide-check|text-success/);
 	assert.equal(
 		(html.match(/fill="currentColor"/g) ?? []).length,
 		0,
-		"no lane without core's background_work flag; the check stays",
+		"no lane without core's background_work flag; the unread dot stays",
 	);
 });
 
 /*
- * THE RUNNING LANE (2026-11-07): drawn UNDER every glyph while core says
- * `background_work`, never in place of it - geometry pinned so an edit cannot
- * quietly grow it into the cell or move the row: 10x2, radius 1, absolute,
- * accent ink through currentColor on an SVG rect (forced-colors survives).
+ * THE CALM NEUTRAL RUNNING LANE (§8.5): 10x2, radius 1, absolute, `text-ink-dim`
+ * through currentColor on an SVG rect (forced-colors survives). Iconless settled
+ * codes fall back to the quiet `lucide-circle` anchor when `background_work` runs.
  */
 const LANE =
-	/<svg aria-hidden="true" data-background-work="" viewBox="0 0 10 2" width="10" height="2" class="[^"]*absolute[^"]*text-accent[^"]*"><rect width="10" height="2" rx="1" fill="currentColor"><\/rect><\/svg>/;
+	/<svg aria-hidden="true" data-background-work="" viewBox="0 0 10 2" width="10" height="2" class="[^"]*absolute[^"]*text-ink-dim[^"]*"><rect width="10" height="2" rx="1" fill="currentColor"><\/rect><\/svg>/;
 
 for (const [code, icon] of [
 	["idle", "lucide-circle "],
@@ -583,8 +611,8 @@ for (const [code, icon] of [
 	["approval", "lucide-message-circle-question"],
 	["error", "lucide-circle-alert"],
 	["busy", "lucide-loader-circle"],
-	["attached", "lucide-message-square"],
-	["interrupted", "lucide-pause"],
+	["attached", "lucide-circle "],
+	["interrupted", "lucide-circle "],
 ]) {
 	test(`${code} keeps its glyph and gains the lane while background work runs`, () => {
 		const html = renderRow({
@@ -758,10 +786,10 @@ test("RED control: the old wiring drew two ask glyphs for one open ask", () => {
 	assert.match(old, /Answer needed/);
 });
 
-test("idle with one open ask: a resting ring and ONE ask mark", () => {
+test("idle with one open ask: iconless resting status and ONE ask mark", () => {
 	const markup = cluster(askRow({ live_state: "idle" }), 1);
 	assert.equal(questionGlyphs(markup), 1);
-	assert.match(markup, /lucide-circle /);
+	assert.doesNotMatch(markup, /lucide-circle /);
 	assert.doesNotMatch(markup, /Answer needed/);
 	assert.match(markup, /sr-only">Recent</);
 	// The ask mark is still there, with its count and its own sentence.
@@ -783,7 +811,7 @@ test("the count may come from the row's own field as well as the caller", () => 
 		undefined,
 	);
 	assert.equal(questionGlyphs(markup), 1);
-	assert.match(markup, /lucide-circle /);
+	assert.match(markup, />3</);
 });
 
 test("[M-sidebar-approval-asks1] an approval with an open ask draws ONE bubble, and says the count", () => {
@@ -826,15 +854,7 @@ test("[M-row-approval-asks3] the derived approval row keeps its code and carries
 	assert.equal(openAskCount(wire, 3), 3);
 });
 
-test("[M-sidebar-answer-fallback-asks1] attached and unread-completion rows keep the documented resting ring", () => {
-	/*
-	 * THE COLLAPSE IS PINNED, not lost (the docblock's "what it does NOT
-	 * recover"): a session that is attached, or that holds an unread completion,
-	 * is a real state under `answer`, but re-deriving it would be the second
-	 * precedence rule the contract forbids. The ask mark carries the ask and the
-	 * ring says nothing is running - asserted so a later change cannot move it
-	 * silently.
-	 */
+test("[M-sidebar-answer-fallback-asks1] attached and unread-completion rows collapse to quiet Recent beside the ask mark", () => {
 	for (const extra of [
 		{ live_state: "attached" },
 		{ attention: { unseen: true, kind: "complete" } },
@@ -842,7 +862,7 @@ test("[M-sidebar-answer-fallback-asks1] attached and unread-completion rows keep
 	]) {
 		const markup = cluster(askRow(extra), 1);
 		assert.equal(questionGlyphs(markup), 1);
-		assert.match(markup, /lucide-circle /);
+		assert.match(markup, /sr-only">Recent</);
 		assert.doesNotMatch(markup, /Answer needed/);
 	}
 });
@@ -1006,7 +1026,10 @@ test("[M-surfaces-wiring] the tag header's live cue and the switcher read derive
 	 * whose code it rewrites.
 	 */
 	const header = readFileSync(TAG_HEADER, "utf8").replace(/\s+/g, " ");
-	assert.match(header, /<ChatSessionStatus row=\{live\.row\} \/>/);
+	assert.match(
+		header,
+		/<ChatSessionStatus row=\{live\.row\} variant="badge" \/>/,
+	);
 	const sidebar = readFileSync(SIDEBAR, "utf8").replace(/\s+/g, " ");
 	assert.match(
 		sidebar,
@@ -1041,7 +1064,7 @@ const switcherCluster = (row, open) => {
 		createElement(
 			"div",
 			null,
-			createElement(ChatSessionStatus, { row: derived }),
+			createElement(ChatSessionStatus, { row: derived, variant: "badge" }),
 			createElement(ChatAsksOutstanding, { row: derived, open }),
 		),
 	);

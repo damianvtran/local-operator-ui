@@ -953,8 +953,11 @@ test("tag mode: a folded group hiding live chats owes its header a live cue", ()
 		"src/renderer/src/features/chat/components/chat-tag-header.tsx",
 		"utf8",
 	);
-	// The list's own status glyph, never a new token.
-	assert.match(header, /<ChatSessionStatus row=\{live\.row\} \/>/);
+	// The explicit badge variant keeps the folded group's live status glyph visible.
+	assert.match(
+		header,
+		/<ChatSessionStatus row=\{live\.row\} variant="badge" \/>/,
+	);
 	assert.match(
 		header,
 		/t\("ui\.chat\.tag_mode\.live", \{ count: live\.count \}\)/,
@@ -979,6 +982,10 @@ test("tag mode: the Agent/flat hint offers Tag, and Tag mode speaks a pin", () =
 	   so without an English joiner. */
 	assert.match(
 		source,
-		/pinned && groupBy === "tag" && !nested && \(\s*<span className="sr-only">\s*\{listSeparator\(\)\}\s*\{t\("ui\.chat\.sidebar_view\.section\.pinned"\)\}/,
+		/pinned && !nested && \(\s*<span className="sr-only">\s*\{listSeparator\(\)\}\s*\{t\("ui\.chat\.sidebar_view\.section\.pinned"\)\}/,
+	);
+	assert.match(
+		source,
+		/pinned && groupBy === "tag" && !nested && \(\s*<Pin[\s\S]*?data-session-tag-pin=""/,
 	);
 });

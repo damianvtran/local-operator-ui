@@ -692,5 +692,70 @@
 		"placeholders": {
 			"elsewhere": "how many of the unread chats are not active; at least 1, ungrouped digits; drives its own plural"
 		}
+	},
+	"ui.chat.sidebar.row_menu.actions_for": {
+		"role": "accessible name and tooltip of the trailing menu trigger button on a conversation row",
+		"tone": "noun phrase, sentence case, no trailing punctuation",
+		"length": "Two words plus the conversation title.",
+		"note": "Identifies the vertical ellipsis button that opens the conversation's action menu (rename, pin, archive, fork, tags, copy session ID).",
+		"placeholders": {
+			"title": "the conversation's displayed title; keep verbatim"
+		}
+	},
+	"ui.chat.sidebar.row_menu.mark_read": {
+		"role": "menu item in a conversation row's action menu that clears its unread completion mark",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Three words.",
+		"note": "Shown only when the conversation currently carries an unread completion receipt that can be acknowledged.",
+		"placeholders": {}
+	},
+	"ui.chat.sidebar.entity.actions_for": {
+		"role": "accessible name and tooltip of the trailing menu trigger button on a team or agent row in the chat sidebar",
+		"tone": "noun phrase, sentence case, no trailing punctuation",
+		"length": "Two words plus the team or agent name.",
+		"note": "Identifies the vertical ellipsis button that opens the team or agent action menu (new chat, show/hide chats, pin agent, hub link actions, manage).",
+		"placeholders": {
+			"name": "the team's or agent's displayed name; keep verbatim"
+		}
+	},
+	"ui.chat.sidebar.entity.show_chats": {
+		"role": "menu item in a team or agent row's action menu that expands its nested chat list",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Two words, optionally followed by the chat count in parentheses.",
+		"note": "Shown when the team or agent's nested chat list is currently collapsed. When count is 0, omit the parenthetical count.",
+		"placeholders": {
+			"count": "number of chats belonging to this team or agent; ungrouped digits"
+		}
+	},
+	"ui.chat.sidebar.entity.hide_chats": {
+		"role": "menu item in a team or agent row's action menu that collapses its nested chat list",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Shown when the team or agent's nested chat list is currently expanded.",
+		"placeholders": {}
+	},
+	"ui.chat.sidebar.entity.manage_team": {
+		"role": "menu item in a team row's action menu that navigates to the team's detail/editor screen",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Opens /agents?kind=team&name=<slug> so the user can edit or inspect the team.",
+		"placeholders": {}
+	},
+	"ui.chat.sidebar.entity.manage_agent": {
+		"role": "menu item in an agent row's action menu that navigates to the agent's detail/editor screen",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Opens /agents?kind=agent&name=<name> so the user can edit or inspect the agent.",
+		"placeholders": {}
+	},
+	"ui.chat.sidebar.entity.hub_status": {
+		"role": "menu item label in a team or agent row's action menu showing a Hub link's origin and current sync state",
+		"tone": "compact status line, no trailing punctuation",
+		"length": "Origin name, middle dot, short state label.",
+		"note": "Keep the middle-dot separator (or the target language's equivalent compact separator) between the Hub source name and its sync state.",
+		"placeholders": {
+			"source": "Hub source display name (e.g., Public hub or organization name); keep verbatim",
+			"state": "already-translated short Hub link state (e.g., up to date, update available, needs review, failed)"
+		}
 	}
 }

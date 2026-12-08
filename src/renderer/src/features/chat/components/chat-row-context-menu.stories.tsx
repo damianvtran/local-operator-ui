@@ -623,7 +623,7 @@ const Readout: FC<{
 				`[data-session-row="${sessionId}"]`,
 			);
 			const pair = box?.querySelector<HTMLElement>(
-				"[data-session-control-pair]",
+				"[data-session-hover-actions]",
 			);
 			const items = menu
 				? [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(
@@ -714,10 +714,10 @@ const Readout: FC<{
 								.map((child) => {
 									const hook = child.hasAttribute("data-session-archive")
 										? "[archive]"
-										: child.hasAttribute("data-session-pin")
-											? "[pin]"
-											: child.hasAttribute("data-session-pin-move")
-												? `[${child.getAttribute("data-session-pin-move")}]`
+										: child.hasAttribute("data-session-menu-button")
+											? "[menu]"
+											: child.hasAttribute("data-session-pin-grip")
+												? "[grip]"
 												: "";
 									const box = child.getBoundingClientRect();
 									return `${child.tagName.toLowerCase()}${hook}:${

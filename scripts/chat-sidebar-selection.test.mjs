@@ -486,9 +486,20 @@ const CURRENT = [
 	{
 		what: "the entity row's wrapper",
 		file: SIDEBAR,
-		expression: () => expressionAfter(SIDEBAR, "data-entity>"),
-		stubs: { revealArmed: true, rowCurrent, staged: true },
+		expression: () => expressionAfter(SIDEBAR, "data-entity-row={key}"),
+		stubs: {
+			revealArmed: true,
+			rowCurrent,
+			staged: true,
+			entityMenuOpen: false,
+		},
 		ground: true,
+		notCurrent: {
+			revealArmed: true,
+			rowCurrent,
+			staged: false,
+			entityMenuOpen: false,
+		},
 	},
 	{
 		/* The element round 1's MAJOR was about: it carries `rowStyle`, so its
@@ -497,7 +508,7 @@ const CURRENT = [
 		what: "the entity row's name button",
 		file: SIDEBAR,
 		expression: () =>
-			expressionAfterWithin(SIDEBAR, "data-entity>", "data-entity-name"),
+			expressionAfterWithin(SIDEBAR, "data-entity={kind}>", "data-entity-name"),
 		stubs: { revealArmed: true, rowStyle, rowCurrent, staged: true },
 		ground: true,
 	},
@@ -505,81 +516,31 @@ const CURRENT = [
 		what: "the entity row's disclosure control",
 		file: SIDEBAR,
 		expression: () =>
-			expressionAfterWithin(SIDEBAR, "const history = (", "data-disclosure"),
-		stubs: { revealArmed: true, staged: true },
-		ground: false,
-		notCurrent: { revealArmed: true, staged: false },
-	},
-	{
-		what: "the entity row's manage control",
-		file: SIDEBAR,
-		expression: () =>
-			/*
-			 * Keyed copy (i18n wave A): the control's accessible name is the
-			 * catalogue's, so the anchor is the expression the source carries -
-			 * matched in its formatted multi-line shape, where `expressionBefore`
-			 * reads the file as text.
-			 */
-			expressionBefore(
+			expressionAfterWithin(
 				SIDEBAR,
-				'aria-label={t("ui.chat.sidebar.entity.manage", {',
+				'data-entity-hover-actions=""',
+				"data-disclosure",
 			),
 		stubs: { revealArmed: true, staged: true },
 		ground: false,
 		notCurrent: { revealArmed: true, staged: false },
 	},
 	{
-		/*
-		 * The entity row's PIN control, added with the agents roster (issue #663).
-		 * It sits in the same trailing cluster as the manage control above and
-		 * answers the pointer the same way, so it is a row surface for the same
-		 * reason: `hover:bg-row-hover` is its only sanctioned ground and the
-		 * `!staged` guard is what keeps the pointer from painting over the ground
-		 * while the row is the staged one. It is revealed by OPACITY, like the
-		 * `MessageSquarePlus` glyph, which is why the merge is asked for the hover
-		 * step even though the element is transparent at rest - opacity paints
-		 * nothing, the ground under the pointer is still the row's.
-		 */
-		what: "the entity row's pin control",
+		what: "the entity row's action menu control",
 		file: SIDEBAR,
-		expression: () => expressionAfter(SIDEBAR, "data-agent-pin={pinKey}"),
-		stubs: { revealArmed: true, staged: true, pinnedAgent: false },
+		expression: () => expressionAfter(SIDEBAR, "data-entity-menu-button={key}"),
+		stubs: { revealArmed: true, staged: true },
 		ground: false,
-		notCurrent: { revealArmed: true, staged: false, pinnedAgent: false },
+		notCurrent: { revealArmed: true, staged: false },
 	},
 	{
-		/*
-		 * The entity row's PROFILE-PROPOSAL badge (PR #1828): a 24px control in the
-		 * same trailing cluster that opens the record's pending proposal in Agents.
-		 * It is a row surface for the pin's reason and carries the pin's `!staged`
-		 * guard, so the pointer never repaints a current row's ground.
-		 */
-		what: "the entity row's profile-proposal badge",
+		what: "the session row's action menu control",
 		file: SIDEBAR,
-		expression: () => expressionAfter(SIDEBAR, "data-proposal-badge={name}"),
-		stubs: { staged: true },
+		expression: () =>
+			expressionAfter(SIDEBAR, "data-session-menu-button={row.session_id}"),
+		stubs: { current: true },
 		ground: false,
-		notCurrent: { staged: false },
-	},
-	{
-		/*
-		 * The conversation row's pin control, added with the pinned section. It sits
-		 * INSIDE a row that can be current, which is exactly the case this table's
-		 * count exists to force somebody to notice: it carries `hover:bg-elevated`
-		 * like the two 24px controls above, and it drops it while the row is the
-		 * current one, so the pointer cannot paint over the ground that says where
-		 * the reader is. Stubbed on a row that is NOT pinned, because that is the
-		 * state in which the control is revealed and the pointer is over it.
-		 */
-		what: "the conversation row's pin control",
-		file: SIDEBAR,
-		// The JSX attribute, newline-terminated: the panel also SELECTS
-		// `[data-session-pin]` in the effect that restores focus after a pin moves a
-		// row, and a bare search for the name finds that selector first.
-		expression: () => expressionAfter(SIDEBAR, "data-session-pin\n"),
-		stubs: { revealArmed: true, pinned: false, current: true },
-		ground: false,
-		notCurrent: { revealArmed: true, pinned: false, current: false },
+		notCurrent: { current: false },
 	},
 	{
 		/*
@@ -1870,6 +1831,34 @@ const ROW_STATE_GROUNDS = [
 		ground: () =>
 			literalClassAt(LIBRARY_PAGE, 'data-library-filter-sheet=""', "after"),
 		groundFile: LIBRARY_PAGE,
+	},
+	{
+		what: "the Overview card quick-open row",
+		rowFile:
+			"src/renderer/src/features/chat/components/overview/overview-section-shell.tsx",
+		expression: () => {
+			const shell = readFileSync(
+				"src/renderer/src/features/chat/components/overview/overview-section-shell.tsx",
+				"utf8",
+			);
+			const match = shell.match(
+				/export const OVERVIEW_ROW_ACTIVE_CLASS = (cn\([^;]+\));/,
+			);
+			assert.ok(match, "OVERVIEW_ROW_ACTIVE_CLASS cn() call located");
+			return match[1];
+		},
+		stubs: { rowCurrent },
+		ground: () =>
+			merged(
+				"src/renderer/src/features/chat/components/overview/overview-card.tsx",
+				expressionAfter(
+					"src/renderer/src/features/chat/components/overview/overview-card.tsx",
+					'data-overview-card="expanded"',
+				),
+				{ tier: "sibling", isGutter: false, isOverlay: false },
+			),
+		groundFile:
+			"src/renderer/src/features/chat/components/overview/overview-card.tsx",
 	},
 ];
 

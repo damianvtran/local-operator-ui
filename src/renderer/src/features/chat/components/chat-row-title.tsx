@@ -84,7 +84,8 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 export const ChatRowTitle = memo(function ChatRowTitle({
 	text,
-}: { text: string }) {
+	className,
+}: { text: string; className?: string }) {
 	const boxRef = useRef<HTMLSpanElement | null>(null);
 	const textRef = useRef<HTMLSpanElement | null>(null);
 	const detachRef = useRef<(() => void) | null>(null);
@@ -294,6 +295,7 @@ export const ChatRowTitle = memo(function ChatRowTitle({
 				/* The shipped rest state, ellipsis and all - and the pan's own clip, which
 				   is the same box without the ellipsis over moving text. */
 				panning ? "overflow-hidden whitespace-nowrap" : "truncate",
+				className,
 			)}
 		>
 			{panning ? (

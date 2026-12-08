@@ -44,9 +44,11 @@ export const SettingsIntentDot: FC<{
 	state: SettingsIntentMarkState;
 	/** The slot's chip sentence; the generic row sentence when absent. */
 	description?: string;
-	/** Badge on an occupied locality cell (remote row) rather than its centre. */
+	/** Badge on an occupied cell rather than inline in the trailing cluster. */
 	corner?: boolean;
-}> = ({ state, description, corner = false }) => {
+	/** Inline trailing-cluster placement (default in flush-left sidebar rows, §8.4). */
+	inline?: boolean;
+}> = ({ state, description, corner = false, inline = false }) => {
 	useI18nLocale();
 	if (state === null) return null;
 	const label =
@@ -61,16 +63,20 @@ export const SettingsIntentDot: FC<{
 			aria-label={label}
 			title={label}
 			className={cn(
-				"absolute flex items-center justify-center",
-				corner ? "-end-0.5 -top-0.5 size-2" : "inset-0",
+				inline
+					? "inline-flex size-2 shrink-0 items-center justify-center"
+					: cn(
+							"absolute flex items-center justify-center",
+							corner ? "-end-0.5 -top-0.5 size-2" : "inset-0",
+						),
 			)}
 		>
 			<span
 				aria-hidden="true"
 				className={cn(
 					"block size-1.5 rounded-full",
-					// A surface ring keeps the badge legible over the locality mark.
-					corner && "ring-1 ring-surface",
+					// A surface ring keeps the badge legible when overlaid on a mark.
+					!inline && corner && "ring-1 ring-surface",
 					// `lo-intent-pulse` dips to 0.75, not `animate-pulse`'s 0.5, so the
 					// trough keeps 3:1 non-text contrast (design D5; styles/index.css).
 					state === "failed" ? "bg-warning" : "lo-intent-pulse bg-ink-dim",
@@ -85,13 +91,15 @@ export const SettingsIntentDot: FC<{
 const ActiveSettingsIntentDot: FC<{
 	intent: MirroredIntent;
 	corner?: boolean;
-}> = memo(({ intent, corner }) => {
+	inline?: boolean;
+}> = memo(({ intent, corner, inline }) => {
 	const home = useHomeDirectory();
 	return (
 		<SettingsIntentDot
 			state={intent.state === "failed" ? "failed" : "applying"}
 			description={describe(intent, home)}
 			corner={corner}
+			inline={inline}
 		/>
 	);
 });
@@ -99,12 +107,15 @@ const ActiveSettingsIntentDot: FC<{
 export const ChatSettingsIntentMark: FC<{
 	sessionId: string;
 	corner?: boolean;
-}> = memo(({ sessionId, corner }) => {
+	inline?: boolean;
+}> = memo(({ sessionId, corner, inline = true }) => {
 	const intent = useCanonicalSessionsStore((store) =>
 		indicatorIntent(store.settingsIntents[sessionId]),
 	);
 	if (!intent) return null;
-	return <ActiveSettingsIntentDot intent={intent} corner={corner} />;
+	return (
+		<ActiveSettingsIntentDot intent={intent} corner={corner} inline={inline} />
+	);
 });
 
 function describe(intent: MirroredIntent, home: string | null): string {

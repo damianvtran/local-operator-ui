@@ -1514,7 +1514,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			<item.icon
 				size={16}
 				aria-hidden="true"
-				className={cn("shrink-0", item.isActive && "text-accent")}
+				className={cn("shrink-0", item.isActive && "text-ink")}
 			/>
 		);
 		const button = (
@@ -1669,7 +1669,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						<LoaderCircle
 							size={16}
 							aria-hidden="true"
-							className="text-accent motion-safe:animate-spin"
+							className="text-ink-muted motion-safe:animate-spin"
 						/>
 					</span>
 				)}
@@ -1866,16 +1866,14 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						)}
 						{item.working && (
 							/*
-							 * THE BUSY MARK, at rail scale: the sidebar row's own working
-							 * glyph - `LoaderCircle`, the accent ink, and
-							 * `motion-safe:animate-spin`, so a reduced-motion user keeps the
-							 * STATIC glyph this app already renders for the state rather
-							 * than a second animation.
+							 * THE BUSY MARK, at rail scale: calm neutral `text-ink-muted`
+							 * matching the sidebar's calm icon color ladder (§8.5), with
+							 * `motion-safe:animate-spin` so reduced-motion keeps a static glyph.
 							 */
 							<LoaderCircle
 								size={16}
 								aria-hidden="true"
-								className="text-accent motion-safe:animate-spin"
+								className="text-ink-muted motion-safe:animate-spin"
 							/>
 						)}
 					</span>

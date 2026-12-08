@@ -152,22 +152,22 @@ const SIDEBAR = readFileSync(
 	"utf8",
 );
 
-test("the sidebar draws the reserved cell, the split lines, and no separate section", () => {
+test("the sidebar draws remote marks inline on remote rows only, with split lines and no reserved left gutter", () => {
 	/*
-	 * THE RESERVED CELL (design review round 1, D5): the row draws a `size-3.5`
-	 * locality cell on EVERY row - the mark fills it on remote rows only - so
-	 * every status glyph and title starts on the same x, and a dropped link
-	 * cannot reflow the row.
+	 * FLUSH-LEFT TITLES (§8.4): the reserved left `size-3.5` locality gutter is
+	 * retired so every local and remote title starts on one vertical line.
+	 * `<ChatRemoteMark>` renders in the trailing cluster ONLY on remote rows
+	 * (zero pixels reserved on local rows).
 	 */
-	assert.match(
+	assert.doesNotMatch(
 		SIDEBAR,
-		/size-3\.5 shrink-0 items-center justify-center/,
-		"the cell is a fixed box the mark swaps within",
+		/relative flex size-3\.5 shrink-0 items-center justify-center/,
+		"the reserved left locality gutter stays retired so local and remote rows align flush left",
 	);
 	assert.match(
 		SIDEBAR,
-		/row\.locality === "remote" && \(\s*<ChatRemoteMark\s+unreachable=\{row\.link_down === true \|\| row\.reachable === false\}\s*\/>/,
-		"a remote row is unreachable when its link is down, even if the last reachable read said true",
+		/\{remote && \(\s*<ChatRemoteMark\s+unreachable=\{row\.link_down === true \|\| row\.reachable === false\}\s*\/>\s*\)\}/,
+		"a remote row renders ChatRemoteMark only when remote and marks it unreachable when link_down or reachable === false",
 	);
 	/*
 	 * THE SECOND ANCHOR IS PART OF THE ASSERTION, not decoration: `slice(start, -1)`

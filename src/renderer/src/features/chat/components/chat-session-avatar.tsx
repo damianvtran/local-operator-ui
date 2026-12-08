@@ -81,6 +81,47 @@ const AVATAR_STATUS_VARIANT: "badge" | "beside" = "beside";
 /** The box every arm of the leading slot occupies. */
 export const SESSION_MARK_BOX = "size-4";
 
+/**
+ * Picture-only leading avatar for flush-left sidebar session rows (§8.4).
+ *
+ * Renders ONLY the 16px custom agent picture when the row's agent actually has
+ * one (and its digest has not settled empty); draws `null` on pictureless rows
+ * so local and remote titles align flush left with zero placeholder box.
+ * Status now lives in the right-aligned trailing slot (`ChatSessionStatus`).
+ */
+export function ChatSessionPicture({ row }: { row: CanonicalSessionRow }) {
+	const agentId = row.agent_id ?? null;
+	const sha256 = row.avatar_sha256 ?? null;
+	if (!agentId || !sha256) return null;
+	return <LeadingSessionPicture agentId={agentId} sha256={sha256} />;
+}
+
+function LeadingSessionPicture({
+	agentId,
+	sha256,
+}: {
+	agentId: string;
+	sha256: string;
+}) {
+	const { url, settled } = useAgentAvatarState(agentId, sha256, 16);
+	if (settled && !url) return null;
+	return (
+		<span
+			data-session-mark="avatar"
+			className={cn("relative flex shrink-0", SESSION_MARK_BOX)}
+		>
+			<AgentMark
+				agentId={agentId}
+				sha256={sha256}
+				className={cn(SESSION_MARK_BOX, "rounded-full")}
+				cssPx={16}
+				fallback={<AgentMarkPlate />}
+				glyph={<Bot className="size-2.5" aria-hidden="true" />}
+			/>
+		</span>
+	);
+}
+
 export function ChatSessionAvatar({
 	row,
 	nowSeconds,
@@ -310,7 +351,9 @@ export function ChatSessionAvatarEdit({
 			className={cn(
 				SESSION_MARK_BOX,
 				"absolute top-1/2 -translate-y-1/2",
-				nested ? "start-17" : "start-11",
+				/* Flush-left rows start at `ps-2` (8px) and nested rows at `ps-7` (28px);
+				 * `ChatSessionPicture` is the first child inside the row button (§8.4). */
+				nested ? "start-7" : "start-2",
 				className,
 			)}
 		>

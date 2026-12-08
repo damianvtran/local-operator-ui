@@ -5465,6 +5465,8 @@ html:not([data-glass]) [data-workspace-shell]:has([data-chat-workspace]) {
 		[data-session-row][class~="bg-row-hover"] > [data-chat-row],
 		[data-workspace-current]:not([data-dragging]) > [data-chat-row],
 		[data-workspace-launcher] [data-entity] > div:first-child:not(:hover),
+		[data-entity-row][class~="hover:bg-row-hover"] > [data-chat-row],
+		[data-entity-row][class~="bg-row-hover"] > [data-chat-row],
 		[data-entity] > [data-entity-staged] > [data-chat-row]
 	) {
 	background: transparent;
@@ -5541,8 +5543,9 @@ html[data-glass~="sidebar"]
 }
 /* The menu holds its box fill for touch and keyboard input too. */
 [data-workspace-shell]
-	[data-session-row]:not([data-workspace-current]):not(
-		[data-dragging]
+	:is(
+		[data-session-row]:not([data-workspace-current]):not([data-dragging]),
+		[data-entity-row]:not([data-entity-staged])
 	)[class~="bg-row-hover"] {
 	background-color: var(--sidebar-conversation-hover);
 }
@@ -5554,6 +5557,9 @@ html[data-glass~="sidebar"]
 		:is(
 			[data-session-row]:not([data-workspace-current]):not(
 					[data-dragging]
+				)[class~="hover:bg-row-hover"]:hover,
+			[data-entity-row]:not(
+					[data-entity-staged]
 				)[class~="hover:bg-row-hover"]:hover,
 			[data-session-row-button]:not([aria-current="page"]):not(
 					[data-session-row][class~="hover:bg-row-hover"] > *,
@@ -5848,6 +5854,45 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		[data-right-canvas-tab-label] {
 		mask-image: linear-gradient(to left, black calc(100% - 20px), transparent);
 	}
+
+	/*
+	 * Calm Left Sidebar overlaid hover rail mask (`redesign-spec.md` §8.2–§8.3):
+	 * fades the trailing edge of the row's label container cleanly beneath the
+	 * overlaid `[Archive] [⋮]` or `[Chevron] [⋮]` controls with zero title reflow
+	 * and zero opaque gradient seam over Window glass. Flips direction in RTL and
+	 * stands down on touch devices (`@media (hover: none)`) where the rail lays
+	 * out statically in flow.
+	 */
+	@media (hover: hover) {
+		[data-session-row]:is(:hover, :has(:focus-visible), [data-menu-open="true"])
+			[data-session-label-fade],
+		[data-entity-row]:is(:hover, :has(:focus-visible), [data-menu-open="true"])
+			[data-entity-label-fade] {
+			mask-image: linear-gradient(
+				to right,
+				black calc(100% - var(--row-hover-fade, 56px)),
+				transparent calc(100% - 6px)
+			);
+		}
+		[data-session-row]:dir(rtl):is(
+				:hover,
+				:has(:focus-visible),
+				[data-menu-open="true"]
+			)
+			[data-session-label-fade],
+		[data-entity-row]:dir(rtl):is(
+				:hover,
+				:has(:focus-visible),
+				[data-menu-open="true"]
+			)
+			[data-entity-label-fade] {
+			mask-image: linear-gradient(
+				to left,
+				black calc(100% - var(--row-hover-fade, 56px)),
+				transparent calc(100% - 6px)
+			);
+		}
+	}
 }
 
 @media (forced-colors: active) {
@@ -5855,7 +5900,9 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		background-image: none;
 	}
 	[data-right-canvas-tablist],
-	[data-right-canvas-tab] [data-right-canvas-tab-label] {
+	[data-right-canvas-tab] [data-right-canvas-tab-label],
+	[data-session-label-fade],
+	[data-entity-label-fade] {
 		mask-image: none;
 	}
 }

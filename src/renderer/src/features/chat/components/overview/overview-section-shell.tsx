@@ -17,6 +17,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { rowCurrent } from "../chat-sidebar";
 
 /** Shared interactive row classes matching Quick-Open, Context, and list rows. */
 export const OVERVIEW_ROW_CLASS = cn(
@@ -25,9 +26,7 @@ export const OVERVIEW_ROW_CLASS = cn(
 	"hover:bg-row-hover hover:text-ink",
 );
 
-export const OVERVIEW_ROW_ACTIVE_CLASS = cn(
-	"bg-row-selected font-medium text-ink hover:bg-row-selected hover:text-ink",
-);
+export const OVERVIEW_ROW_ACTIVE_CLASS = cn(rowCurrent, "hover:text-ink");
 
 /** Subtle right-aligned count badge inside section headers and quick-open rows. */
 export const OverviewCountBadge = ({
