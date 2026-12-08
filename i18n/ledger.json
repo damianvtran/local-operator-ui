@@ -140023,8 +140023,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
-			"target_sha256": "a6ff33682487294c064978c197e23e6b29ad8266acca517bfe282494e163026e",
+			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+			"target_sha256": "56a00e15be4937de866d7122dd9659d2cfaca108d57f371f6f6d4e435ac0cb0d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140034,19 +140034,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-02",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "dee245ea7ce3-ru",
+					"instance": "e2422870682e-vault-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dee245ea7ce3-ru.json",
-					"receipt_sha256": "d9b743fe826315be68a69e15ad3bc2a21f9090c0d694dd250ccdf966628ebf29",
-					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
-					"note": "3 keys (2 changed + item_staged unchanged) verified clean: вы/infinitive, genitive plural, comma before чтобы, matches общие хранилища and Открыть в консоли."
+					"receipt": "i18n/receipts/e2422870682e-vault-r2-ru.json",
+					"receipt_sha256": "9f786fd2cf61f379afecffbb66fd63d185410b065945f44572ad15b7a54f63e5",
+					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
+					"note": "Wave 2 clean: RU-1 fixed (\"повысить тариф\" in plan_required_body); all 4 changed keys in ui.teamBridge.vault verified idiomatic, вы/infinitive, matches тариф Team, консоль, secret."
 				}
 			],
 			"status": "audited",
@@ -140072,14 +140072,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+					"target_sha256": "a6ff33682487294c064978c197e23e6b29ad8266acca517bfe282494e163026e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "dee245ea7ce3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dee245ea7ce3-ru.json",
+							"receipt_sha256": "d9b743fe826315be68a69e15ad3bc2a21f9090c0d694dd250ccdf966628ebf29",
+							"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+							"note": "3 keys (2 changed + item_staged unchanged) verified clean: вы/infinitive, genitive plural, comma before чтобы, matches общие хранилища and Открыть в консоли."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
-			"target_sha256": "2c78185e59166a81602c32aee45996160835778b66ef51812cb4a6e701473d3f",
+			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+			"target_sha256": "e8e142019e845e69d64b073ae6e8b556926feb3e4ab7e74cda0db989b6d20192",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140089,19 +140113,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-02",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "dee245ea7ce3-ur",
+					"instance": "e2422870682e-vault-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dee245ea7ce3-ur.json",
-					"receipt_sha256": "e66f377c5c0e8453d15b5314ef3c7acc26109ad8c571bc0755e4b63248e3b9ed",
-					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
-					"note": "3 keys (2 changed + item_staged unchanged) verified clean: آپ/polite imperative, RTL logical order, zero manual bidi controls, Urdu full stop ۔, matches مشترکہ Vault and Radient Console."
+					"receipt": "i18n/receipts/e2422870682e-vault-r2-ur.json",
+					"receipt_sha256": "5f1295c25dea16a6a8b1aea12b53da3d3b8186e1de46f96caeb6a6af13b1f24c",
+					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
+					"note": "Wave 2 clean: UR-1 fixed (Radient Team and Vault separated by Urdu text; fribidi --rtl verified clean alternating runs & mirrored parens); all 4 changed keys clean, آپ register, zero manual bidi."
 				}
 			],
 			"status": "audited",
@@ -140124,6 +140148,30 @@
 							},
 							"receipt": "i18n/receipts/a3ff62403afb-r2-ur.json",
 							"receipt_sha256": "48b7744f92f79eadd5be7ee75b5dac94563d275d8dfae6c38c9ee7961f6b153d"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+					"target_sha256": "2c78185e59166a81602c32aee45996160835778b66ef51812cb4a6e701473d3f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "dee245ea7ce3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dee245ea7ce3-ur.json",
+							"receipt_sha256": "e66f377c5c0e8453d15b5314ef3c7acc26109ad8c571bc0755e4b63248e3b9ed",
+							"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+							"note": "3 keys (2 changed + item_staged unchanged) verified clean: آپ/polite imperative, RTL logical order, zero manual bidi controls, Urdu full stop ۔, matches مشترکہ Vault and Radient Console."
 						}
 					],
 					"status": "audited"
