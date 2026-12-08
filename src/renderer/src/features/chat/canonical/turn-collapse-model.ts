@@ -387,7 +387,7 @@ function groupSplitterOf(record: TranscriptRecord): boolean {
 	if (staysVisibleWhileCollapsed(record)) return true;
 	// Kept in step with `collapsePlan`'s `pinned` seam: a row the plan never
 	// hides must not sit inside a quiet group either.
-	if (ownsDetachedMusicJob(record)) return true;
+	if (ownsDetachedMusicJob(record) || isPinnedNotifyCall(record)) return true;
 	return record.kind === "assistant" && paintsSomething(record);
 }
 
@@ -488,6 +488,31 @@ export function ownsDetachedMusicJob(record: TranscriptRecord): boolean {
 }
 
 /**
+ * A settled, non-error `notify` tool call owns the in-transcript `<FlagLine>`
+ * anchor that `in-view-read.ts` observes to mark notifications read on real
+ * human engagement. Condensing it behind a closed `<Disclosure>` unmounts
+ * `<FlagLine>` even on live turns, breaking in-view auto-read. In-flight,
+ * failed, never-sent, and stopped calls have no `<FlagLine>` yet (or produced
+ * no notification) and roll up into their tool group instead of stranding a raw
+ * `ToolRow` mid-turn.
+ */
+export function isPinnedNotifyCall(record: TranscriptRecord): boolean {
+	if (record.kind !== "tool" || record.toolName !== "notify") return false;
+	if (record.phase !== "done") return false;
+	if (
+		isFailedCall(record) ||
+		record.isError === true ||
+		record.neverSent === true ||
+		record.stopped === true ||
+		record.notRunReason != null ||
+		isInterruptedFault(record.notRunKind)
+	) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * May this row join an ACTION FOLD (`foldRuns`' `isFoldable`, §E2's "3 files ·
  * 2 shell" groups)? Every non-quiet tool call - except a detached music job.
  *
@@ -526,7 +551,11 @@ export function isTraceFoldable(record: TranscriptRecord): boolean {
 	// Checked before `isQuietTurnCall`, whose negated type guard narrows the
 	// record to `never` for the compiler.
 	if (isMusicGenTool(record.toolName) && record.phase !== "done") return false;
-	return !isQuietTurnCall(record) && !ownsDetachedMusicJob(record);
+	return (
+		!isQuietTurnCall(record) &&
+		!ownsDetachedMusicJob(record) &&
+		!isPinnedNotifyCall(record)
+	);
 }
 
 function internalEpisodeBoundary(record: TranscriptRecord): boolean {
@@ -3615,6 +3644,9 @@ function planRun(
 			internalContext.pins.has(record) ||
 			openingReceiptPin === record ||
 			ownsDetachedMusicJob(record) ||
+			// Keep non-error `notify` rows inline so `<FlagLine>` stays mounted for
+			// in-view auto-read even when surrounding tool calls condense.
+			isPinnedNotifyCall(record) ||
 			(record.kind === "tool" &&
 				isMusicGenTool(record.toolName) &&
 				record.phase !== "done"),

@@ -138,5 +138,7 @@
 	"ui.notifications.detail.deleted.ask": "Cuộc trò chuyện này đã bị xóa nên không thể trả lời câu hỏi này. Hãy từ chối hoặc ẩn để gỡ nó.",
 	"ui.notifications.detail.deleted.update": "Cuộc trò chuyện này đã bị xóa. Bạn vẫn có thể ẩn cập nhật này.",
 	"ui.notifications.detail.deleted.open_tip": "Cuộc trò chuyện này đã bị xóa",
-	"ui.notifications.detail.deleted.send_withheld": "Không thể gửi câu trả lời: cuộc trò chuyện đặt câu hỏi đã bị xóa."
+	"ui.notifications.detail.deleted.send_withheld": "Không thể gửi câu trả lời: cuộc trò chuyện đặt câu hỏi đã bị xóa.",
+	"ui.notifications.low_hidden.summary": "{count, plural, other {Đang ẩn # cập nhật ưu tiên thấp}}",
+	"ui.notifications.low_hidden.show_all": "Hiện ưu tiên thấp"
 }

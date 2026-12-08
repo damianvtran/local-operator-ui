@@ -1137,7 +1137,7 @@ test("a notifications frame is published once per frame identity, not per subscr
 		notified += 1;
 	});
 	try {
-		const frame = (seq, revision) => ({
+		const frame = (seq, revision, extra = {}) => ({
 			epoch: EPOCH,
 			seq,
 			type: "notifications",
@@ -1146,6 +1146,7 @@ test("a notifications frame is published once per frame identity, not per subscr
 				unread_count: 2,
 				waiting_count: 1,
 				waiting_unread_count: 1,
+				...extra,
 			},
 		});
 		// Re-deliver the same frame identity twice to confirm record-level dedupe
@@ -1157,16 +1158,22 @@ test("a notifications frame is published once per frame identity, not per subscr
 			key: `${EPOCH}:40`,
 			revision: 12,
 			unreadCount: 2,
+			lowUnreadCount: 0,
 			waitingCount: 1,
 			waitingUnreadCount: 1,
 		});
-		handlers[0](frame(41, 12));
+		handlers[0](frame(41, 12, { low_unread_count: 5 }));
 		assert.equal(
 			notified,
 			2,
 			"an unchanged store revision on a new frame is still a new frame",
 		);
 		assert.equal(notificationsFrameRecord.snapshot().key, `${EPOCH}:41`);
+		assert.equal(
+			notificationsFrameRecord.snapshot().lowUnreadCount,
+			5,
+			"low_unread_count propagates from the notifications SSE frame",
+		);
 		assert.equal(
 			notificationsFrameRecord.serverSnapshot(),
 			null,

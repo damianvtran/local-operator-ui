@@ -138,5 +138,7 @@
 	"ui.notifications.detail.deleted.ask": "Этот разговор удалён, поэтому ответить на запрос нельзя. Отклоните или скройте его, чтобы убрать.",
 	"ui.notifications.detail.deleted.update": "Этот разговор удалён. Это обновление всё ещё можно скрыть.",
 	"ui.notifications.detail.deleted.open_tip": "Этот разговор удалён",
-	"ui.notifications.detail.deleted.send_withheld": "Ответ отправить нельзя: разговор, из которого пришёл запрос, удалён."
+	"ui.notifications.detail.deleted.send_withheld": "Ответ отправить нельзя: разговор, из которого пришёл запрос, удалён.",
+	"ui.notifications.low_hidden.summary": "{count, plural, one {Скрыто # обновление с низким приоритетом} few {Скрыто # обновления с низким приоритетом} many {Скрыто # обновлений с низким приоритетом} other {Скрыто # обновления с низким приоритетом}}",
+	"ui.notifications.low_hidden.show_all": "Показать низкий приоритет"
 }

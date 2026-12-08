@@ -190,6 +190,8 @@ export type NotificationsFrame = {
 	key: string;
 	revision: number;
 	unreadCount: number;
+	/** Badge-silent `priority="low"` unread count; defaults to 0 on older cores. */
+	lowUnreadCount: number;
 	waitingCount: number;
 	waitingUnreadCount: number;
 };
@@ -210,6 +212,10 @@ function publishNotificationsFrame(
 		key,
 		revision: frame.payload.revision,
 		unreadCount: frame.payload.unread_count,
+		lowUnreadCount:
+			typeof frame.payload.low_unread_count === "number"
+				? Math.max(0, frame.payload.low_unread_count)
+				: 0,
 		waitingCount: frame.payload.waiting_count,
 		waitingUnreadCount: frame.payload.waiting_unread_count,
 	};

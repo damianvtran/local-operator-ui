@@ -115,6 +115,7 @@ import {
 	useNotificationBulkState,
 	useNotificationDetail,
 	useNotificationReadState,
+	useNotificationsCount,
 	useNotificationsList,
 	useNotificationsWrite,
 	useSessionNotificationsFacts,
@@ -131,6 +132,7 @@ import {
 	filterItems,
 	filtersActive,
 	groupItems,
+	hiddenLowPriorityCount,
 	isLiveAsk,
 	mergeConfirmedReads,
 	rangeSelect,
@@ -446,6 +448,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	}, [operationBusy]);
 
 	const list = useNotificationsList(readState, enabled, { atTop: isAtTop });
+	const notificationsCount = useNotificationsCount(enabled);
 	/*
 	 * BELOW `list`, BECAUSE ITS RESET CALLBACK CALLS INTO IT (agent review round 2,
 	 * R2-2). This hook used to sit ~60 lines above `list` and close over it: correct
@@ -566,6 +569,19 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		() => filterItems(waiting, filters),
 		[waiting, filters],
 	);
+	// Prefer whichever authoritative answer (`facts` vs `count`) carries the newer
+	// `high_water` watermark so Refresh / remote clears are never shadowed by a
+	// stale count cache, while newer SSE count frames still take effect immediately.
+	const serverLowUnreadCount =
+		typeof loaded?.low_unread_count === "number" &&
+		(!notificationsCount.data ||
+			loaded.high_water >= notificationsCount.data.high_water)
+			? loaded.low_unread_count
+			: notificationsCount.data?.low_unread_count;
+	const hiddenLowCount = useMemo(
+		() => hiddenLowPriorityCount(items, filters, serverLowUnreadCount),
+		[items, filters, serverLowUnreadCount],
+	);
 	/*
 	 * THE UNREAD CHIP COUNTS WHAT THE UNREAD FILTER SHOWS (decisions D16, design
 	 * audit OD2). It printed `loaded.unread_count`, which excludes the waiting asks
@@ -613,14 +629,29 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		}
 		captureReelAnchor();
 	}, [groups, captureReelAnchor]);
-	// Filters are applied to the retained scroll window. A sparse first page is
-	// not proof of an empty result: advance until a matching row exists, and fill
-	// a short viewport so scrolling can actually reach the remaining pages.
+	// Filters are applied to the retained scroll window (including the default
+	// `"normal_up"` priority filter). A sparse first page is not proof of an empty
+	// result: advance until a matching row exists, and fill a short viewport so
+	// scrolling can reach remaining pages — except when core already confirmed zero
+	// normal/high unread items and separated `low_unread_count`, avoiding a wasted
+	// multi-page walk over a backlog of hidden low-priority updates.
+	const hasClientFilter =
+		filters.kind !== "all" ||
+		filters.priority !== "any" ||
+		filters.from !== null;
+	const knownNoNormalUnread =
+		readState === "unread" &&
+		filters.priority !== "any" &&
+		loaded !== undefined &&
+		loaded.unread_count === 0 &&
+		loaded.waiting_unread_count === 0 &&
+		typeof loaded.low_unread_count === "number";
+	const shouldFillFilteredView = hasClientFilter && !knownNoNormalUnread;
 	const fillingFilteredView =
-		filtersActive(filters) && order.length === 0 && Boolean(list.hasNextPage);
+		shouldFillFilteredView && order.length === 0 && Boolean(list.hasNextPage);
 	useEffect(() => {
 		if (
-			!filtersActive(filters) ||
+			!shouldFillFilteredView ||
 			!list.hasNextPage ||
 			list.isFetchingNextPage ||
 			list.isError
@@ -635,7 +666,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		)
 			void list.fetchNextPage();
 	}, [
-		filters,
+		shouldFillFilteredView,
 		order.length,
 		list.hasNextPage,
 		list.isFetchingNextPage,
@@ -1961,11 +1992,19 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const selection = order.filter((item) => effectiveSelected.has(item.id));
 	const showDetail = Boolean(notificationId && openItem);
 	const listHidden = narrow && showDetail;
+	// Only genuinely restrictive filters (Kind, High priority, or From) classify
+	// an empty view as "Nothing matches these filters". Switching Priority to the
+	// broadest "Any" setting must never claim filters hid rows, and when low-priority
+	// updates are hidden we stay in "All caught up" rather than claiming "No notifications yet".
+	const hasRestrictiveFilter =
+		filters.kind !== "all" ||
+		filters.priority === "high" ||
+		filters.from !== null;
 	const emptyKind: "caught_up" | "none" | "filtered" | null =
 		loaded && order.length === 0
-			? filtersActive(filters)
+			? hasRestrictiveFilter
 				? "filtered"
-				: readState === "unread"
+				: readState === "unread" || hiddenLowCount > 0
 					? "caught_up"
 					: "none"
 			: null;
@@ -2065,6 +2104,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 									setStickyRead(new Map());
 									setSettledAskRows(new Map());
 									void list.refresh();
+									void notificationsCount.refetch();
 								}}
 							>
 								<RefreshCw />
@@ -2072,6 +2112,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						</>
 					}
 					loaded={loaded}
+					serverLowUnreadCount={serverLowUnreadCount}
 					bulkEnabled={bulkEnabled}
 					readState={readState}
 					onReadState={(next) => {
@@ -2201,72 +2242,93 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						) : emptyKind ? (
 							<EmptyState
 								kind={emptyKind}
-								onShowAll={() => {
-									setReadState("all");
-									writeStored(READ_STATE_KEY, "all");
-								}}
+								onShowAll={
+									readState === "all"
+										? undefined
+										: () => {
+												setReadState("all");
+												writeStored(READ_STATE_KEY, "all");
+											}
+								}
 								onClearFilters={() => setFilters(DEFAULT_FILTERS)}
+								hiddenLowCount={hiddenLowCount}
+								onShowAllPriorities={() =>
+									setFilters((current) => ({ ...current, priority: "any" }))
+								}
 							/>
 						) : (
-							<div
-								ref={listRef}
-								// biome-ignore lint/a11y/useSemanticElements: a reel row is a grid row with roving tabindex and in-row action buttons (design.md section 14); a native table cannot host that keyboard contract
-								role="grid"
-								aria-multiselectable="true"
-								aria-label={t("ui.notifications.page.list_label")}
-								onKeyDown={onListKeyDown}
-								onScroll={(event) => {
-									const box = event.currentTarget;
-									captureReelAnchor();
-									setIsAtTop(box.scrollTop <= 24);
-									if (
-										list.hasNextPage &&
-										!list.isFetchingNextPage &&
-										box.scrollHeight - box.scrollTop - box.clientHeight < 160
-									)
-										void list.fetchNextPage();
-								}}
-								className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-6 [overflow-anchor:none] [scrollbar-gutter:stable]"
-								data-notifications-list=""
-								data-lo-pane-edge-cues="bottom"
-							>
-								{groups.map((group) => (
-									<GroupBlock
-										key={group.key}
-										group={group}
-										nowMs={nowMs}
-										openId={notificationId ?? null}
-										selected={effectiveSelected}
-										selecting={
-											frozenSelection
-												? frozenSelectionCounts(frozenSelection).count > 0
-												: selected.size > 0
-										}
-										focusedId={focusedId}
-										writesPaused={writesPaused}
-										exitingIds={exitingIds}
-										onExitFinished={finishExit}
-										onOpen={openDetail}
-										onToggleSelect={toggleSelect}
-										onToggleRead={(item) => toggleRead([item])}
-										onDismiss={(item) => dismiss([item])}
-										onAnswer={answer}
-										onFocusRow={(item) => setFocusId(item.id)}
-										onPrefetch={prefetchDetail}
-										onDismissSession={requestDismissSession}
-										/*
-										 * Unknown renders NOTHING (code round 4, R4-1): the loaded
-										 * page's number is the lie QA measured, and 0 would claim
-										 * the conversation is already clear. While the walk for the
-										 * current boundary is in flight or has failed, the header
-										 * omits the number and its Dismiss-all control.
-										 */
-										sessionCount={(sessionId) =>
-											scopeCounts?.[sessionId] ?? null
+							<>
+								<div
+									ref={listRef}
+									// biome-ignore lint/a11y/useSemanticElements: a reel row is a grid row with roving tabindex and in-row action buttons (design.md section 14); a native table cannot host that keyboard contract
+									role="grid"
+									aria-multiselectable="true"
+									aria-label={t("ui.notifications.page.list_label")}
+									onKeyDown={onListKeyDown}
+									onScroll={(event) => {
+										const box = event.currentTarget;
+										captureReelAnchor();
+										setIsAtTop(box.scrollTop <= 24);
+										if (
+											list.hasNextPage &&
+											!list.isFetchingNextPage &&
+											box.scrollHeight - box.scrollTop - box.clientHeight < 160
+										)
+											void list.fetchNextPage();
+									}}
+									className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-6 [overflow-anchor:none] [scrollbar-gutter:stable]"
+									data-notifications-list=""
+									data-lo-pane-edge-cues="bottom"
+								>
+									{groups.map((group) => (
+										<GroupBlock
+											key={group.key}
+											group={group}
+											nowMs={nowMs}
+											openId={notificationId ?? null}
+											selected={effectiveSelected}
+											selecting={
+												frozenSelection
+													? frozenSelectionCounts(frozenSelection).count > 0
+													: selected.size > 0
+											}
+											focusedId={focusedId}
+											writesPaused={writesPaused}
+											exitingIds={exitingIds}
+											onExitFinished={finishExit}
+											onOpen={openDetail}
+											onToggleSelect={toggleSelect}
+											onToggleRead={(item) => toggleRead([item])}
+											onDismiss={(item) => dismiss([item])}
+											onAnswer={answer}
+											onFocusRow={(item) => setFocusId(item.id)}
+											onPrefetch={prefetchDetail}
+											onDismissSession={requestDismissSession}
+											/*
+											 * Unknown renders NOTHING (code round 4, R4-1): the loaded
+											 * page's number is the lie QA measured, and 0 would claim
+											 * the conversation is already clear. While the walk for the
+											 * current boundary is in flight or has failed, the header
+											 * omits the number and its Dismiss-all control.
+											 */
+											sessionCount={(sessionId) =>
+												scopeCounts?.[sessionId] ?? null
+											}
+										/>
+									))}
+								</div>
+								{hiddenLowCount > 0 && (
+									<LowHiddenFooter
+										count={hiddenLowCount}
+										onShowAll={() =>
+											setFilters((current) => ({
+												...current,
+												priority: "any",
+											}))
 										}
 									/>
-								))}
-							</div>
+								)}
+							</>
 						)}
 					</div>
 				)}
@@ -2568,11 +2630,50 @@ const GroupBlock: FC<{
 	);
 };
 
+const LowHiddenFooter: FC<{
+	count: number;
+	onShowAll: () => void;
+	centered?: boolean;
+}> = ({ count, onShowAll, centered = false }) => (
+	<div
+		data-notifications-low-hidden=""
+		className={cn(
+			"flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink-dim text-meta",
+			centered
+				? "justify-center px-0 py-0"
+				: "mx-3 border-hairline border-t py-1.5",
+		)}
+	>
+		<span>{t("ui.notifications.low_hidden.summary", { count })}</span>
+		<span aria-hidden="true" className="text-ink-muted">
+			·
+		</span>
+		<button
+			type="button"
+			data-notifications-low-hidden-show-all=""
+			onClick={onShowAll}
+			className={cn(
+				"-mx-1 inline-flex min-h-6 items-center rounded-sm px-1 font-medium text-ink-muted underline decoration-current/40 underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
+			)}
+		>
+			{t("ui.notifications.low_hidden.show_all")}
+		</button>
+	</div>
+);
+
 const EmptyState: FC<{
 	kind: "caught_up" | "none" | "filtered";
-	onShowAll: () => void;
+	onShowAll?: () => void;
 	onClearFilters: () => void;
-}> = ({ kind, onShowAll, onClearFilters }) => (
+	hiddenLowCount: number;
+	onShowAllPriorities: () => void;
+}> = ({
+	kind,
+	onShowAll,
+	onClearFilters,
+	hiddenLowCount,
+	onShowAllPriorities,
+}) => (
 	<div
 		className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center"
 		data-notifications-empty={kind}
@@ -2594,7 +2695,7 @@ const EmptyState: FC<{
 					: t("ui.notifications.empty.none.body")}
 			</p>
 		)}
-		{kind === "caught_up" && (
+		{kind === "caught_up" && onShowAll && (
 			<Button variant="secondary" onClick={onShowAll}>
 				{t("ui.notifications.empty.caught_up.show_all")}
 			</Button>
@@ -2603,6 +2704,13 @@ const EmptyState: FC<{
 			<Button variant="secondary" onClick={onClearFilters}>
 				{t("ui.notifications.filter.clear")}
 			</Button>
+		)}
+		{hiddenLowCount > 0 && (
+			<LowHiddenFooter
+				centered
+				count={hiddenLowCount}
+				onShowAll={onShowAllPriorities}
+			/>
 		)}
 	</div>
 );
@@ -2657,6 +2765,8 @@ type ToolbarProps = {
 	trailing?: ReactNode;
 	bulkEnabled: boolean;
 	loaded: DesktopNotificationsList | undefined;
+	/** Watermark-resolved `low_unread_count` shared across list facts and count feed. */
+	serverLowUnreadCount?: number;
 	readState: "unread" | "all";
 	onReadState: (next: "unread" | "all") => void;
 	filters: NotificationFilters;
@@ -2705,6 +2815,7 @@ type ToolbarProps = {
 const Toolbar: FC<ToolbarProps> = ({
 	trailing,
 	loaded,
+	serverLowUnreadCount,
 	bulkEnabled,
 	readState,
 	onReadState,
@@ -2928,7 +3039,7 @@ const Toolbar: FC<ToolbarProps> = ({
 								label: t("ui.notifications.filter.kind"),
 								value: filters.kind,
 								options: ["all", "asks", "updates"] as const,
-								isDefault: filters.kind === "all",
+								isDefault: filters.kind === DEFAULT_FILTERS.kind,
 								set: (value: string) =>
 									setFilters((current) => ({
 										...current,
@@ -2944,8 +3055,8 @@ const Toolbar: FC<ToolbarProps> = ({
 							{
 								label: t("ui.notifications.filter.priority"),
 								value: filters.priority,
-								options: ["any", "high", "normal_up"] as const,
-								isDefault: filters.priority === "any",
+								options: ["normal_up", "high", "any"] as const,
+								isDefault: filters.priority === DEFAULT_FILTERS.priority,
 								set: (value: string) =>
 									setFilters((current) => ({
 										...current,
@@ -3095,9 +3206,13 @@ const Toolbar: FC<ToolbarProps> = ({
 						 */
 						disabled={
 							!loaded ||
-							(loaded?.unread_count ?? 0) +
-								(loaded?.waiting_unread_count ?? 0) ===
-								0
+							((loaded?.unread_count ?? 0) +
+								(loaded?.waiting_unread_count ?? 0) +
+								(filters.priority === "any"
+									? (serverLowUnreadCount ?? loaded?.low_unread_count ?? 0)
+									: 0) ===
+								0 &&
+								visibleUnread === 0)
 						}
 						aria-disabled={writesPaused || undefined}
 						title={
@@ -3107,7 +3222,13 @@ const Toolbar: FC<ToolbarProps> = ({
 							if (
 								!loaded ||
 								writesPaused ||
-								loaded.unread_count + loaded.waiting_unread_count === 0
+								(loaded.unread_count +
+									loaded.waiting_unread_count +
+									(filters.priority === "any"
+										? (serverLowUnreadCount ?? loaded.low_unread_count ?? 0)
+										: 0) ===
+									0 &&
+									visibleUnread === 0)
 							)
 								return;
 							markAllRead();

@@ -31,13 +31,15 @@ export type NotificationFilters = {
 
 export const DEFAULT_FILTERS: NotificationFilters = {
 	kind: "all",
-	priority: "any",
+	priority: "normal_up",
 	from: null,
 };
 
 /** Whether any filter is off its default (design § 2: drives "Clear filters"). */
 export const filtersActive = (filters: NotificationFilters): boolean =>
-	filters.kind !== "all" || filters.priority !== "any" || filters.from !== null;
+	filters.kind !== DEFAULT_FILTERS.kind ||
+	filters.priority !== DEFAULT_FILTERS.priority ||
+	filters.from !== DEFAULT_FILTERS.from;
 
 const PRIORITY_RANK: Record<DesktopNotificationPriority, number> = {
 	high: 3,
@@ -74,6 +76,29 @@ export function filterItems(
 		if (filters.from !== null && item.session.id !== filters.from) return false;
 		return true;
 	});
+}
+
+/**
+ * How many low-priority updates are hidden by the default `"normal_up"`
+ * priority filter. Combines the loaded window (respecting `kind` and `from`)
+ * with the server's `low_unread_count` when no narrower conversation/ask filter
+ * restricts the scope, gracefully defaulting to 0 when older cores omit it.
+ */
+export function hiddenLowPriorityCount(
+	items: readonly DesktopNotificationItem[],
+	filters: NotificationFilters,
+	serverLowUnreadCount?: number,
+): number {
+	if (filters.priority !== "normal_up") return 0;
+	const loadedLow = filterItems(items, {
+		...filters,
+		priority: "any",
+	}).filter((item) => item.priority === "low").length;
+	const serverLow =
+		filters.from === null && filters.kind !== "asks"
+			? Math.max(0, serverLowUnreadCount ?? 0)
+			: 0;
+	return Math.max(loadedLow, serverLow);
 }
 
 /**

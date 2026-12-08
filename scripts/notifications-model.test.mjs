@@ -46,7 +46,9 @@ const {
 	desktopRequestSchema,
 	dismissPlan,
 	filterItems,
+	filtersActive,
 	groupItems,
+	hiddenLowPriorityCount,
 	isLiveAsk,
 	rangeSelect,
 	rowOrder,
@@ -207,18 +209,44 @@ test("a bulk dismiss skips live asks and says how many stay", () => {
 	);
 });
 
-test("filters: kind, priority and source narrow the loaded set", () => {
+test("filters: default priority is normal_up, filtersActive tracks deviations, and filters narrow the loaded set", () => {
 	const high = item({ priority: "high" });
+	const normal = item({ priority: "normal" });
 	const low = item({ priority: "low" });
 	const live = ask();
-	const all = [high, low, live];
-	assert.equal(filterItems(all, DEFAULT_FILTERS).length, 3);
+	const all = [high, normal, low, live];
+	assert.equal(DEFAULT_FILTERS.priority, "normal_up");
+	assert.equal(
+		filtersActive(DEFAULT_FILTERS),
+		false,
+		"default normal_up filter does not light up Clear filters",
+	);
+	assert.equal(
+		filtersActive({ ...DEFAULT_FILTERS, priority: "any" }),
+		true,
+		"switching to Any marks filters active",
+	);
+	assert.equal(
+		filtersActive({ ...DEFAULT_FILTERS, priority: "high" }),
+		true,
+		"switching to High marks filters active",
+	);
+	assert.deepEqual(
+		filterItems(all, DEFAULT_FILTERS).map((row) => row.id),
+		[high.id, normal.id, live.id],
+		"default filter hides low-priority items",
+	);
+	assert.equal(
+		filterItems(all, { ...DEFAULT_FILTERS, priority: "any" }).length,
+		4,
+		"Any reveals low-priority items too",
+	);
 	assert.deepEqual(
 		filterItems(all, { ...DEFAULT_FILTERS, kind: "asks" }).map((row) => row.id),
 		[live.id],
 	);
 	assert.deepEqual(
-		filterItems(all, { ...DEFAULT_FILTERS, priority: "normal_up" }).map(
+		filterItems(all, { ...DEFAULT_FILTERS, priority: "high" }).map(
 			(row) => row.id,
 		),
 		[high.id, live.id],
@@ -228,6 +256,48 @@ test("filters: kind, priority and source narrow the loaded set", () => {
 			(row) => row.id,
 		),
 		[live.id],
+	);
+});
+
+test("hiddenLowPriorityCount combines loaded low rows with server low_unread_count and defaults gracefully", () => {
+	const normal = item({ priority: "normal" });
+	const lowA = item({
+		priority: "low",
+		session: { id: "s-a", title: "Alpha" },
+	});
+	const lowB = item({
+		priority: "low",
+		session: { id: "s-b", title: "Beta" },
+	});
+	const lowDismissed = item({ priority: "low", dismissed: true });
+	const rows = [normal, lowA, lowB, lowDismissed];
+
+	// Default normal_up counts loaded low items even when an older backend omits low_unread_count.
+	assert.equal(hiddenLowPriorityCount(rows, DEFAULT_FILTERS, undefined), 2);
+	// Server low_unread_count covers off-page low items too.
+	assert.equal(hiddenLowPriorityCount([normal], DEFAULT_FILTERS, 7), 7);
+	assert.equal(hiddenLowPriorityCount([], DEFAULT_FILTERS, 3), 3);
+	// Switching to Any or High hides 0 low items under the normal_up banner.
+	assert.equal(
+		hiddenLowPriorityCount(rows, { ...DEFAULT_FILTERS, priority: "any" }, 7),
+		0,
+	);
+	assert.equal(
+		hiddenLowPriorityCount(rows, { ...DEFAULT_FILTERS, priority: "high" }, 7),
+		0,
+	);
+	// Conversation and ask filters do not leak global server low_unread_count.
+	assert.equal(
+		hiddenLowPriorityCount(rows, { ...DEFAULT_FILTERS, from: "s-a" }, 7),
+		1,
+	);
+	assert.equal(
+		hiddenLowPriorityCount(rows, { ...DEFAULT_FILTERS, from: "s-other" }, 7),
+		0,
+	);
+	assert.equal(
+		hiddenLowPriorityCount(rows, { ...DEFAULT_FILTERS, kind: "asks" }, 7),
+		0,
 	);
 });
 
@@ -548,6 +618,8 @@ test("in-view coordinator refuses covered input, missing anchors, synthetic inpu
 			selector === "[data-notification-owner]" ? owner : null,
 	};
 	const insideOtherPane = paneElement(otherPane);
+	const composerInOwner = paneElement(owner);
+	const sidebarOutside = paneElement(null);
 	const fire = (name, trusted = true, target = element) =>
 		listeners.get(name)?.({ isTrusted: trusted, target });
 	const dwell = () => {
@@ -598,6 +670,29 @@ test("in-view coordinator refuses covered input, missing anchors, synthetic inpu
 		 */
 		fire("keydown", true, insideOtherPane);
 		dwell();
+		assert.equal(
+			posts.length,
+			0,
+			"input in another pane does not acknowledge this conversation",
+		);
+		fire("keydown", true, sidebarOutside);
+		dwell();
+		assert.equal(
+			posts.length,
+			0,
+			"input outside [data-notification-owner] (sidebar/drawer) does not acknowledge",
+		);
+		fire("keydown", true, composerInOwner);
+		dwell();
+		assert.equal(
+			posts.length,
+			1,
+			"typing in the conversation's composer inside [data-notification-owner] acknowledges visible flag lines",
+		);
+		assert.equal(posts[0].items[0].id, "n_abcdefghijklmnop");
+		// Forget so the remaining assertions below exercise the same anchor cleanly.
+		reader.forget(posts[0].items);
+		posts.length = 0;
 		assert.equal(
 			posts.length,
 			0,

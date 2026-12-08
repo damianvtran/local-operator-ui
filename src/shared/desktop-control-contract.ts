@@ -1167,6 +1167,8 @@ export type DesktopNotificationsList = {
 	waiting?: DesktopNotificationItem[];
 	next_cursor?: string | null;
 	unread_count: number;
+	/** Badge-silent `priority="low"` unread count; absent on older cores (treat as 0). */
+	low_unread_count?: number;
 	waiting_count: number;
 	/** Unread pending asks only: reading never removes an open ask. */
 	waiting_unread_count: number;
@@ -1185,6 +1187,8 @@ export type DesktopNotificationsList = {
 /** `GET /v1/desktop/notifications/count`, and the feed frame's payload. */
 export type DesktopNotificationsCount = {
 	unread_count: number;
+	/** Badge-silent `priority="low"` unread count; absent on older cores (treat as 0). */
+	low_unread_count?: number;
 	waiting_count: number;
 	/** Unread pending asks only: reading never removes an open ask. */
 	waiting_unread_count: number;
@@ -1242,5 +1246,7 @@ export type DesktopNotificationsWriteResult = {
 	changed: string[];
 	skipped: { id: string; reason: DesktopNotificationsSkipReason }[];
 	unread_count: number;
+	/** Badge-silent `priority="low"` unread count; absent on older cores (treat as 0). */
+	low_unread_count?: number;
 	high_water: number;
 };

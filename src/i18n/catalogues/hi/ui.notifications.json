@@ -138,5 +138,7 @@
 	"ui.notifications.detail.deleted.ask": "यह बातचीत मिटा दी गई है, इसलिए इस सवाल का जवाब नहीं दिया जा सकता। इसे साफ़ करने के लिए अस्वीकार करें या हटाएँ।",
 	"ui.notifications.detail.deleted.update": "यह बातचीत मिटा दी गई है। आप अब भी यह अपडेट हटा सकते हैं।",
 	"ui.notifications.detail.deleted.open_tip": "यह बातचीत मिटा दी गई है",
-	"ui.notifications.detail.deleted.send_withheld": "जवाब नहीं भेजा जा सकता: सवाल पूछने वाली बातचीत मिटा दी गई है।"
+	"ui.notifications.detail.deleted.send_withheld": "जवाब नहीं भेजा जा सकता: सवाल पूछने वाली बातचीत मिटा दी गई है।",
+	"ui.notifications.low_hidden.summary": "{count, plural, one {कम प्राथमिकता वाला # अपडेट छिपा है} other {कम प्राथमिकता वाले # अपडेट छिपे हैं}}",
+	"ui.notifications.low_hidden.show_all": "कम प्राथमिकता दिखाएँ"
 }

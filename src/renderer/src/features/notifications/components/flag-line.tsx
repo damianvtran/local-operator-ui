@@ -48,6 +48,8 @@ import { PriorityBars } from "./priority-bars";
 type FlagContext = {
 	byAnchor: ReadonlyMap<string, DesktopNotificationItem>;
 	reader: InViewReader | null;
+	/** Owning pane element carrying `[data-notification-owner]` (encloses transcript + composer). */
+	owner: HTMLElement | null;
 };
 
 const FlagLinesContext = createContext<FlagContext | null>(null);
@@ -64,11 +66,31 @@ export const FlagLinesProvider: FC<{
 	const enabled = useNotificationsEnabled();
 	const items = useSessionNotifications(sessionId, enabled);
 	const { client } = useOptionalQueryClient();
+	const wrapperRef = useRef<HTMLDivElement>(null);
 	const [reader, setReader] = useState<InViewReader | null>(null);
+	const [owner, setOwner] = useState<HTMLElement | null>(null);
 	useEffect(() => {
 		if (!enabled || !sessionId) {
 			setReader(null);
+			setOwner(null);
 			return;
+		}
+		const wrapper = wrapperRef.current;
+		// Prefer an enclosing pane owner (e.g. `chat-content.tsx` wrapping both
+		// transcript and composer) and NEVER stamp a nested `[data-notification-owner]`
+		// on `wrapper` when one already exists, or `target.closest("[data-notification-owner]")`
+		// inside the transcript would disagree with clicks/keystrokes in the composer.
+		// Fall back to `wrapper` for isolated stories/tests mounting `FlagLinesProvider` directly.
+		const ancestor =
+			wrapper?.parentElement?.closest<HTMLElement>(
+				"[data-notification-owner]",
+			) ?? null;
+		let ownsFallbackAttr = false;
+		let resolvedOwner: HTMLElement | null = ancestor;
+		if (!resolvedOwner && wrapper) {
+			wrapper.setAttribute("data-notification-owner", sessionId);
+			ownsFallbackAttr = true;
+			resolvedOwner = wrapper;
 		}
 		// Register browser observers/listeners only after commit: creating them in
 		// useMemo leaks listeners when React abandons or double-renders a tree.
@@ -92,8 +114,14 @@ export const FlagLinesProvider: FC<{
 					owned.forget(batch.items);
 				});
 		});
+		setOwner(resolvedOwner);
 		setReader(owned);
-		return () => owned.dispose();
+		return () => {
+			owned.dispose();
+			if (ownsFallbackAttr && wrapper) {
+				wrapper.removeAttribute("data-notification-owner");
+			}
+		};
 	}, [enabled, sessionId, client]);
 	const value = useMemo<FlagContext | null>(() => {
 		if (!enabled || !items.data) return null;
@@ -101,25 +129,33 @@ export const FlagLinesProvider: FC<{
 		for (const item of items.data.items) {
 			if (item.anchor_id) byAnchor.set(item.anchor_id, item);
 		}
-		return { byAnchor, reader };
-	}, [enabled, items.data, reader]);
+		return { byAnchor, reader, owner };
+	}, [enabled, items.data, reader, owner]);
 	return (
 		<FlagLinesContext.Provider value={value}>
-			<div
-				className="contents"
-				data-notification-owner={sessionId ?? undefined}
-			>
+			<div ref={wrapperRef} className="contents">
 				{children}
 			</div>
 		</FlagLinesContext.Provider>
 	);
 };
 
-/** The item a `notify` call raised, when the reel knows it; null otherwise. */
+/** The item anchored at `anchorId` (or optional fallback id), when the reel knows it; null otherwise. */
 export const useFlaggedItem = (
-	toolCallId: string,
-): DesktopNotificationItem | null =>
-	useContext(FlagLinesContext)?.byAnchor.get(toolCallId) ?? null;
+	anchorId: string | null | undefined,
+	fallbackAnchorId?: string | null,
+): DesktopNotificationItem | null => {
+	const byAnchor = useContext(FlagLinesContext)?.byAnchor;
+	if (!byAnchor) return null;
+	if (anchorId) {
+		const hit = byAnchor.get(anchorId);
+		if (hit) return hit;
+	}
+	if (fallbackAnchorId) {
+		return byAnchor.get(fallbackAnchorId) ?? null;
+	}
+	return null;
+};
 
 export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 	useI18nLocale();
@@ -131,7 +167,9 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 	const anchorId = item.anchor_id ?? "";
 	useEffect(() => {
 		const element = ref.current;
-		const owner = element?.closest<HTMLElement>("[data-notification-owner]");
+		const owner =
+			context?.owner ??
+			element?.closest<HTMLElement>("[data-notification-owner]");
 		if (!element || !owner || !context?.reader || !unread || !anchorId) return;
 		return context.reader.register({
 			owner,
@@ -143,6 +181,7 @@ export const FlagLine: FC<{ item: DesktopNotificationItem }> = ({ item }) => {
 			element,
 		});
 	}, [
+		context?.owner,
 		context?.reader,
 		item.id,
 		item.revision,
