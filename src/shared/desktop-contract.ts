@@ -4581,6 +4581,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z.object({ op: z.literal("accounts.list") }).strict(),
 	z
 		.object({
+			op: z.literal("accounts.select"),
+			// A stored row ID must survive the renderer and URL without rounding.
+			accountId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+		})
+		.strict(),
+	z
+		.object({
 			op: z.literal("accounts.remove"),
 			accountId: z.number().int().positive(),
 			confirmed: z.literal(true),
@@ -10673,6 +10680,23 @@ export type DesktopProvider = {
 	/** Stored credential rows; the same count as `stored_credentials`, named for the logout rows. */
 	account_count?: number;
 };
+/** Redacted row from `accounts.list` (`GET /v1/auth/status`). */
+export type StoredAccount = {
+	id: number;
+	provider: string;
+	type: string;
+	identity_label: string;
+	source: string;
+	state: string;
+	/** Present only on cores that offer selection for this account. */
+	selected?: boolean;
+};
+
+export const accountSelectionResultSchema = z.object({
+	id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+	selected: z.literal(true),
+});
+
 export type AuthOperation = {
 	id: string;
 	provider: string;
@@ -13235,6 +13259,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return { path: "/v1/auth/providers", method: "GET" };
 		case "accounts.list":
 			return { path: "/v1/auth/status", method: "GET" };
+		case "accounts.select":
+			return {
+				path: `/v1/auth/accounts/${request.accountId}/select`,
+				method: "POST",
+			};
 		case "accounts.remove":
 			return {
 				path: `/v1/auth/accounts/${request.accountId}`,

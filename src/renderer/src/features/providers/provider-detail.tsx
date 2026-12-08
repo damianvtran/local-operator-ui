@@ -38,6 +38,7 @@ import type {
 	AuthOperation,
 	DesktopProvider,
 	ProviderMethod,
+	StoredAccount,
 } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
@@ -51,6 +52,7 @@ import {
 	Alert,
 	AlertDescription,
 	AlertTitle,
+	Badge,
 	Button,
 	Label,
 	Tabs,
@@ -83,8 +85,9 @@ import {
 import { useUpdateConfig } from "@shared/hooks/use-update-config";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
 import { useModelsStore } from "@shared/store/models-store";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	CircleCheck,
 	ExternalLink,
@@ -92,11 +95,12 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import type { FC, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-	BedrockConnectResult,
-	DefaultsApplied,
-	SaveKeyResult,
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+	type BedrockConnectResult,
+	type DefaultsApplied,
+	type SaveKeyResult,
+	accountSelectionResultSchema,
 } from "../../../../shared/desktop-contract";
 import { voiceKeys } from "../voice/use-voice-status";
 import { awsPanelAvailable } from "./bedrock-connect-model";
@@ -549,6 +553,154 @@ const SignedIn: FC<{
 	);
 };
 
+// The boolean itself is the capability signal. An older core omits it, and
+// even a core with the route must never receive a choice for an API-key row.
+const selectableUltraAccount = (row: StoredAccount) =>
+	row.provider === "google-ai-ultra" &&
+	row.type === "oauth" &&
+	row.source === "oauth" &&
+	Number.isSafeInteger(row.id) &&
+	row.id > 0 &&
+	typeof row.selected === "boolean";
+
+const GoogleAiUltraAccounts: FC = () => {
+	const queryClient = useQueryClient();
+	const accounts = useQuery({
+		queryKey: desktopKeys.accounts,
+		queryFn: () =>
+			desktopResult<{ accounts: StoredAccount[] }>({
+				op: "accounts.list",
+			}).then((result) => result.accounts ?? []),
+		refetchOnMount: "always",
+	});
+	const groupId = useId();
+	const pending = useRef<number | null>(null);
+	const focusAfterSwitch = useRef<number | null>(null);
+	const [busyId, setBusyId] = useState<number | null>(null);
+	const [failed, setFailed] = useState(false);
+	// A cached flag from a previous core must not license a write while this
+	// mount is still waiting for the current core's status.
+	const rows =
+		accounts.isSuccess && accounts.isFetchedAfterMount
+			? accounts.data.filter(selectableUltraAccount)
+			: [];
+	if (!rows.length) return null;
+
+	const select = async (account: StoredAccount, button: HTMLButtonElement) => {
+		if (pending.current !== null || account.selected !== false) return;
+		pending.current = account.id;
+		setBusyId(account.id);
+		setFailed(false);
+		try {
+			const receipt = accountSelectionResultSchema.safeParse(
+				await desktopResult<unknown>({
+					op: "accounts.select",
+					accountId: account.id,
+				}),
+			);
+			if (!receipt.success || receipt.data.id !== account.id) {
+				setFailed(true);
+				return;
+			}
+
+			// The receipt, not the click, certifies the new choice. Discard any
+			// pre-write status read before applying it, then verify against core.
+			await queryClient.cancelQueries({ queryKey: desktopKeys.accounts });
+			if (document.activeElement === button)
+				focusAfterSwitch.current = account.id;
+			queryClient.setQueryData<StoredAccount[]>(
+				desktopKeys.accounts,
+				(stored) =>
+					stored?.some(
+						(row) => row.id === account.id && selectableUltraAccount(row),
+					)
+						? stored.map((row) =>
+								selectableUltraAccount(row)
+									? { ...row, selected: row.id === account.id }
+									: row,
+							)
+						: stored,
+			);
+			void queryClient.invalidateQueries({ queryKey: desktopKeys.accounts });
+			void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
+			void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
+		} catch {
+			// Neither an old route's 404 nor a provider diagnostic belongs in this list.
+			setFailed(true);
+		} finally {
+			pending.current = null;
+			setBusyId(null);
+		}
+	};
+
+	return (
+		<section aria-labelledby={groupId} className={cn("flex flex-col gap-2")}>
+			<h3 id={groupId} className={cn("font-medium text-body-sm text-ink")}>
+				{t("ui.chat.pickers.slash.source.provider_accounts")}
+			</h3>
+			<ul className={cn("flex flex-col gap-1")}>
+				{rows.map((row) => {
+					const identityId = `${groupId}-${row.id}`;
+					const actionId = `${identityId}-use`; // i18n: ignore DOM id for aria-labelledby
+					return (
+						<li
+							key={row.id}
+							className={cn(
+								"flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1",
+							)}
+						>
+							<span
+								id={identityId}
+								className={cn("min-w-0 break-all text-body-sm text-ink-muted")}
+							>
+								{row.identity_label}
+							</span>
+							{row.selected ? (
+								<Badge
+									variant="neutral"
+									tabIndex={-1}
+									ref={(node) => {
+										// The pressed control became a status. Keep keyboard
+										// focus in this row unless the user already moved it.
+										if (node && focusAfterSwitch.current === row.id) {
+											focusAfterSwitch.current = null;
+											node.focus();
+										}
+									}}
+								>
+									{t("ui.providers.google_ai_ultra.selected_account")}
+								</Badge>
+							) : (
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									aria-labelledby={`${actionId} ${identityId}`}
+									aria-disabled={busyId !== null || undefined}
+									aria-busy={busyId === row.id || undefined}
+									className={cn(
+										busyId !== null && "cursor-wait text-ink-disabled",
+									)}
+									onClick={(event) => void select(row, event.currentTarget)}
+								>
+									<span id={actionId}>
+										{t("ui.providers.google_ai_ultra.use_account")}
+									</span>
+								</Button>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+			{failed && (
+				<p role="alert" className={cn("text-danger text-meta")}>
+					{t("ui.providers.google_ai_ultra.switch_failed")}
+				</p>
+			)}
+		</section>
+	);
+};
+
 export const ProviderDetail: FC<ProviderDetailProps> = ({
 	provider,
 	onConnected,
@@ -717,6 +869,10 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		 * same event as far as the catalogue is concerned.
 		 */
 		void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
+		// A completed Ultra sign-in can add a new row to the open account picker.
+		if (provider.id === "google-ai-ultra") {
+			void queryClient.invalidateQueries({ queryKey: desktopKeys.accounts });
+		}
 		/*
 		 * AND THE VOICE STATUS: whether a speech provider is ready is a function of
 		 * its credential, and Settings (and main, which decides whether voice may
@@ -1360,6 +1516,8 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	}
 
 	/* ----------------------------------------------- browser / device flows */
+	const ultraSignIn =
+		provider.id === "google-ai-ultra" && method.kind === "browser";
 	const start = () => void flowHandle.start(method.id);
 	/*
 	 * `auth_url` ONLY. `launch_url` is the loopback `/launch` alias the backend
@@ -1410,17 +1568,21 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 						</AlertDescription>
 					</Alert>
 				) : null}
-				<p className="text-body-sm text-ink-muted">
-					{methodBlurb(method, provider)}{" "}
-					{method.kind === "device"
-						? t("ui.providers.provider_detail.you_ll_get_a_code_to_enter")
-						: t("ui.providers.provider_detail.it_opens_in_your_browser")}
-				</p>
+				{!ultraSignIn && (
+					<p className="text-body-sm text-ink-muted">
+						{methodBlurb(method, provider)}{" "}
+						{method.kind === "device"
+							? t("ui.providers.provider_detail.you_ll_get_a_code_to_enter")
+							: t("ui.providers.provider_detail.it_opens_in_your_browser")}
+					</p>
+				)}
 				<div className="flex items-center gap-2">
 					<Button variant="primary" size="sm" onClick={start}>
-						{method.kind === "device"
-							? t("ui.providers.provider_detail.get_a_sign_in_code")
-							: t("ui.providers.provider_detail.continue_in_browser")}
+						{ultraSignIn
+							? t("ui.providers.google_ai_ultra.sign_in_with_google")
+							: method.kind === "device"
+								? t("ui.providers.provider_detail.get_a_sign_in_code")
+								: t("ui.providers.provider_detail.continue_in_browser")}
 						{method.kind === "device" ? null : (
 							<ExternalLink aria-hidden="true" />
 						)}
@@ -1789,6 +1951,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		<div className="flex flex-col gap-4">
 			{methodTabs}
 			{body}
+			{provider.id === "google-ai-ultra" ? <GoogleAiUltraAccounts /> : null}
 			{/*
 			 * PHONE ACCESS, for the one provider whose login owns the phone tunnel.
 			 * Rendered only with a stored Radient credential (the signed-out

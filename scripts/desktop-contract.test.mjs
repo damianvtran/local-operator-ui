@@ -182,6 +182,22 @@ before(async () => {
 			authorization: req.headers.authorization,
 			body: Buffer.concat(chunks).toString(),
 		});
+		if (
+			req.url?.startsWith("/v1/auth/accounts/") &&
+			req.url.endsWith("/select")
+		) {
+			res.setHeader("Content-Type", "application/json");
+			const selected = req.url === "/v1/auth/accounts/42/select";
+			res.statusCode = selected ? 200 : 404;
+			res.end(
+				JSON.stringify(
+					selected
+						? { result: { id: 42, selected: true } }
+						: { detail: { code: "account_not_found" } },
+				),
+			);
+			return;
+		}
 		if (req.url === "/v1/desktop/attention/seen") {
 			// An older backend is still entitled to refuse the newly admitted ID.
 			res.writeHead(422, { "Content-Type": "application/json" });
@@ -1232,6 +1248,40 @@ test("every remaining gated legacy call travels the contract, not a bare fetch",
 	])
 		assert.equal((await requestDesktop(input, url, token)).status, 422);
 	assert.equal(seen.length, count);
+});
+
+test("Ultra account selection is a bodyless authenticated write and preserves 404", async () => {
+	const choice = { op: "accounts.select", accountId: 42 };
+	const answer = await requestDesktop(choice, url, token);
+	assert.equal(answer.status, 200);
+	assert.deepEqual(answer.body.result, { id: 42, selected: true });
+	assert.deepEqual(seen.at(-1), {
+		path: "/v1/auth/accounts/42/select",
+		method: "POST",
+		authorization: `Bearer ${token}`,
+		body: "",
+	});
+	const wrong = await requestDesktop({ ...choice, accountId: 999 }, url, token);
+	assert.equal(wrong.status, 404);
+	assert.equal(wrong.body.detail.code, "account_not_found");
+
+	const before = seen.length;
+	for (const accountId of [0, -1, 1.5, "42", Number.MAX_SAFE_INTEGER + 1]) {
+		assert.equal(
+			(await requestDesktop({ ...choice, accountId }, url, token)).status,
+			422,
+		);
+	}
+	assert.equal(
+		(await requestDesktop({ ...choice, confirmed: true }, url, token)).status,
+		422,
+	);
+	assert.equal((await requestDesktop(choice, url, null)).status, 503);
+	assert.equal(
+		seen.length,
+		before,
+		"unpaired and invalid operations never open a socket",
+	);
 });
 
 test("control catalogues, lifecycle, MCP and Radient use closed main-owned transport", async () => {

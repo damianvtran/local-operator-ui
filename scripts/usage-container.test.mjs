@@ -630,6 +630,108 @@ test("slash provider argument reaches the usage bridge request", async () => {
 	client.clear();
 });
 
+test("scoped Ultra usage reads locally once and renders observations without a meter or an ask", async () => {
+	const client = newClient();
+	const before = requests.length;
+	const now = Date.now();
+	const provider = "google-ai-ultra";
+	const base = {
+		...payload().reports[0],
+		provider,
+		limits: [],
+		state: "unavailable",
+		notes: "raw provider error fixture",
+		resets_available: 3,
+		credential_ref: "fixture-unspendable",
+	};
+	const reports = [
+		{ ...base, identity: "unknown@example.test", fetched_at: 0 },
+		{ ...base, identity: "observed@example.test", fetched_at: now - 60_000 },
+		{
+			...base,
+			identity: "known-reset@example.test",
+			fetched_at: now - 60_000,
+			state: "available",
+			limits: [
+				{
+					...payload().reports[0].limits[0],
+					id: "google-ai-ultra:monthly",
+					label: "raw provider limit fixture",
+					window: "monthly",
+					status: "exhausted",
+					resets_at_ms: now + 7_230_000,
+					amount: {
+						used: null,
+						limit: null,
+						remaining: null,
+						used_fraction: 1,
+						unit: "percent",
+					},
+				},
+			],
+		},
+	];
+	respond = async () => ({
+		status: 200,
+		body: { result: { reports, source: "cached", fetched_at: now } },
+	});
+	const view = await mountUsage(client, provider);
+	try {
+		await view.settle();
+		assert.deepEqual(requests.slice(before), [
+			{ op: "usage.get", provider, live: false, refresh: false },
+		]);
+		assert.equal(view.actionLabel(), "");
+		assert.match(
+			view.text(),
+			/Google AI Ultra.*unknown@example\.test.*Monthly allowance unknown\./,
+		);
+		assert.match(
+			view.text(),
+			/observed@example\.test.*Monthly allowance was exhausted\. Reset time unknown\./,
+		);
+		assert.match(
+			view.text(),
+			/known-reset@example\.test.*Monthly allowance exhausted\. Resets in 2h\./,
+		);
+		assert.doesNotMatch(view.text(), /%|raw provider|Ask providers|Reset ·/);
+
+		const mixed = text(
+			renderDialog({
+				payload: {
+					reports: [payload().reports[0], ...reports],
+					source: "cached",
+					fetched_at: now,
+				},
+				now,
+			}),
+		);
+		assert.match(mixed, /62%/);
+		assert.match(mixed, /Ask providers now/);
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
+test("older core refusing scoped Ultra usage does not leak the response or offer a probe", async () => {
+	const client = newClient();
+	respond = async () => ({
+		status: 422,
+		body: { detail: "raw provider error fixture" },
+	});
+	const view = await mountUsage(client, "google-ai-ultra");
+	try {
+		await view.settle();
+		assert.match(view.text(), /Usage unavailable/);
+		assert.doesNotMatch(view.text(), /raw provider error|Ask providers/);
+		assert.equal(view.actionLabel(), "");
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
 test("ask identities survive observer remounts and force distinct bridge reads", async () => {
 	const client = newClient();
 	const observed = [];

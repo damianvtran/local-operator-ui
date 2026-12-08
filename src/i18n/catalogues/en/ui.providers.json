@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}: {brand}",
 	"ui.providers.provider_detail.code_expiry": "Code expires in {minutes, plural, other {{minutes, number, ::group-off} min}}",
 	"ui.providers.provider_detail.link_expiry": "Link expires in {minutes, plural, other {{minutes, number, ::group-off} min}}",
-	"ui.providers.provider_detail.sign_in_again": "Sign in again"
+	"ui.providers.provider_detail.sign_in_again": "Sign in again",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "Sign in with Google",
+	"ui.providers.google_ai_ultra.use_account": "Use account",
+	"ui.providers.google_ai_ultra.selected_account": "Selected account",
+	"ui.providers.google_ai_ultra.switch_failed": "Could not switch accounts."
 }

@@ -41,6 +41,7 @@ import { PickerHost } from "./picker-host";
 import type { MachinePanelContext } from "./picker-registry";
 import { setResetState, useResetStates } from "./reset-attempts";
 import {
+	GOOGLE_AI_ULTRA_PROVIDER,
 	type LimitRow,
 	type ProviderBlock,
 	type ResetAccount,
@@ -72,6 +73,8 @@ import {
 	statusTone,
 } from "./usage-view-model";
 import { errorText } from "./use-picker-backend";
+
+const GOOGLE_AI_ULTRA_NAME = "Google AI Ultra";
 
 /**
  * Tint per tone. Roles, never colours — the theme decides what `success` is.
@@ -444,7 +447,9 @@ export const ProviderBlockView: FC<{
 					tabIndex={-1}
 					className="font-medium text-body-sm text-ink"
 				>
-					{block.report.provider}
+					{block.report.provider === GOOGLE_AI_ULTRA_PROVIDER
+						? GOOGLE_AI_ULTRA_NAME
+						: block.report.provider}
 				</h3>
 				{block.report.identity && (
 					<span className="truncate text-ink-muted text-meta">
@@ -885,7 +890,8 @@ export type UsageDialogProps = {
 	fetching?: boolean;
 	/** Whether the user has explicitly asked for live numbers. */
 	asked?: boolean;
-	onFetchLive: () => void;
+	/** Omitted for a provider with only passive usage observations. */
+	onFetchLive?: () => void;
 	/**
 	 * What the last completed ask did, or null before the first one settles.
 	 *
@@ -1065,23 +1071,25 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 					 * the one the wait switched off (UX U1, second half). A read the user
 					 * did not start must not block the control they did.
 					 */}
-					<Button
-						ref={actionRef}
-						className={cn("ms-auto")}
-						variant="ghost"
-						size="sm"
-						type="button"
-						onClick={onFetchLive}
-						disabled={asked && fetching}
-					>
-						{fetching
-							? asked
-								? t("ui.chat.pickers.usage_view.asking_providers")
-								: t("ui.chat.pickers.usage_view.checking_provider_usage")
-							: asked
-								? t("ui.chat.pickers.usage_view.ask_providers_again")
-								: t("ui.chat.pickers.usage_view.ask_providers_now")}
-					</Button>
+					{onFetchLive && (
+						<Button
+							ref={actionRef}
+							className={cn("ms-auto")}
+							variant="ghost"
+							size="sm"
+							type="button"
+							onClick={onFetchLive}
+							disabled={asked && fetching}
+						>
+							{fetching
+								? asked
+									? t("ui.chat.pickers.usage_view.asking_providers")
+									: t("ui.chat.pickers.usage_view.checking_provider_usage")
+								: asked
+									? t("ui.chat.pickers.usage_view.ask_providers_again")
+									: t("ui.chat.pickers.usage_view.ask_providers_now")}
+						</Button>
+					)}
 				</div>
 			}
 			body={
@@ -1127,9 +1135,11 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 					 */
 					payload && reports.length === 0 ? (
 						<p className={cn("text-body-sm text-ink-muted")}>
-							{t(
-								"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro",
-							)}
+							{onFetchLive
+								? t(
+										"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro",
+									)
+								: t("ui.chat.pickers.usage_view.usage_unavailable")}
 						</p>
 					) : reports.length === 0 ? (
 						/* No answer yet and nothing to show: the in-flight state, which the
@@ -1241,8 +1251,10 @@ export const usageQueryOptions = (
 			desktopResult<UsagePayload>({
 				op: "usage.get",
 				provider,
-				live: mode !== "cached",
-				refresh: mode === "ask",
+				// A scoped Ultra read only opens the local observation store. In an
+				// unscoped request core excludes Ultra from its provider probe path.
+				live: provider !== GOOGLE_AI_ULTRA_PROVIDER && mode !== "cached",
+				refresh: provider !== GOOGLE_AI_ULTRA_PROVIDER && mode === "ask",
 			}),
 		/*
 		 * Opening `/usage` must re-check even if an earlier open left a recent
@@ -1403,9 +1415,11 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * invisible (review R1/Q1). `auto` from the first render means the option is
 	 * consulted on the one path that reads it.
 	 */
-	const [mode, setMode] = useState<UsageQueryMode>("auto");
+	const [requestedMode, setMode] = useState<UsageQueryMode>("auto");
 	const [askId, setAskId] = useState(0);
 	const provider = action.args.trim() || undefined;
+	const passive = provider === GOOGLE_AI_ULTRA_PROVIDER;
+	const mode = passive ? "auto" : requestedMode;
 	const usage = useQuery(usageQueryOptions(provider, mode, askId));
 	/*
 	 * The cached snapshot, as its OWN query rather than as the key the view
@@ -1419,7 +1433,10 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * (review Q2/D1/U1), which is worse than the branch it replaced. Kept as a
 	 * second query it simply stays mounted, and its answer is adopted below.
 	 */
-	const snapshot = useQuery(usageQueryOptions(provider, "cached"));
+	const snapshot = useQuery({
+		...usageQueryOptions(provider, "cached"),
+		enabled: !passive,
+	});
 
 	/*
 	 * THE RESET SURFACE.
@@ -1736,7 +1753,12 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	const payload = usage.data ?? adoptedPayload(lastGood.current, provider);
 
 	/* The failure that has nothing to hide behind, so it becomes the body. */
-	const bodyError = usage.isError && !payload ? errorText(usage.error) : null;
+	const bodyError =
+		usage.isError && !payload
+			? passive
+				? t("ui.chat.pickers.usage_view.usage_unavailable")
+				: errorText(usage.error)
+			: null;
 
 	/*
 	 * A clock that moves, so an open dialog's countdowns stay true. State rather
@@ -1766,7 +1788,7 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			// react-query dedupes a second click, but the label has to say so too.
 			fetching={usage.isFetching}
 			asked={mode === "ask"}
-			onFetchLive={askLive}
+			onFetchLive={passive ? undefined : askLive}
 			// A previous round's receipt is suppressed while a fetch is out: the
 			// button already says "Asking providers", and the old receipt beside it
 			// would be reporting a round that is no longer the current one.

@@ -134,6 +134,7 @@ let currentProvider = "anthropic";
 let retainedReply = null;
 let retainedRead = null;
 let retainedReads = 0;
+let ultraAccounts = null;
 const ok = (result) => ({ status: 200, body: { result } });
 globalThis.window.api = {
 	desktop: {
@@ -158,13 +159,24 @@ globalThis.window.api = {
 						},
 					});
 				case "accounts.list":
+					if (ultraAccounts) {
+						ultraAccounts.reads++;
+						if (ultraAccounts.readGate) await ultraAccounts.readGate;
+					}
 					return ok({
-						accounts: [],
+						accounts: ultraAccounts?.rows ?? [],
 						radient_login: {
 							state: verdictState,
 							credential_id: verdictState === "ok" ? 7 : null,
 						},
 					});
+				case "accounts.select":
+					assert.ok(
+						ultraAccounts,
+						"only the Ultra panel should select accounts",
+					);
+					ultraAccounts.writes.push(request);
+					return ultraAccounts.select(request.accountId);
 				case "providers.list":
 					return ok({ providers: CENSUS });
 				case "config.get":
@@ -181,6 +193,7 @@ globalThis.window.api = {
 					ops.push({ op: "auth.key", provider: request.provider });
 					return ok(keyReply);
 				case "auth.start":
+					ultraAccounts?.signIns.push(request);
 					if (retainedReply) {
 						return ok(
 							snapshot("starting", {
@@ -342,6 +355,23 @@ CENSUS.push({
 		},
 	],
 });
+CENSUS.push({
+	...CENSUS.find((row) => row.id === "openai"),
+	id: "google-ai-ultra",
+	storage_id: "google-ai-ultra",
+	name: "Google AI Ultra",
+	brand: "Google AI Ultra",
+	auth_methods: [
+		{
+			id: "google-ai-ultra",
+			method_id: "google-ai-ultra",
+			label: "Sign in with Google",
+			kind: "browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+	],
+});
 const rowFor = (id) => CENSUS.find((row) => row.id === id);
 
 const mount = async (t, onChangeModel) => {
@@ -434,6 +464,194 @@ const trackedTest = (name, body) =>
 			throw error;
 		}
 	});
+
+const ultraRow = (id, label, extra = {}) => ({
+	id,
+	provider: "google-ai-ultra",
+	type: "oauth",
+	source: "oauth",
+	state: "configured",
+	identity_label: label,
+	...extra,
+});
+const installUltraAccounts = (t, rows, select) => {
+	const fixture = { rows, select, reads: 0, writes: [], signIns: [] };
+	ultraAccounts = fixture;
+	t.after(() => {
+		ultraAccounts = null;
+	});
+	return fixture;
+};
+const accountRowText = (mounted, label) =>
+	[...mounted.container.querySelectorAll("li")].find((row) =>
+		row.textContent.includes(label),
+	)?.textContent;
+
+trackedTest(
+	"Ultra selects B only on a matching receipt; failures keep A and redact details",
+	async (t) => {
+		const foreign = ultraRow(77, "elsewhere@example.test", {
+			provider: "openai",
+			selected: true,
+		});
+		const rows = [
+			ultraRow(41, "first@example.test", { selected: true }),
+			ultraRow(42, "second@example.test", {
+				selected: false,
+				refresh: "secret-fixture",
+			}),
+			foreign,
+			ultraRow(78, "key@example.test", {
+				source: "api_key",
+				type: "api_key",
+				selected: false,
+			}),
+		];
+		let attempt = 0;
+		const fixture = installUltraAccounts(t, rows, (id) => {
+			attempt++;
+			if (attempt === 1)
+				return { status: 404, body: { detail: "raw-provider-secret" } };
+			if (attempt === 2) return ok({ id: 999, selected: true });
+			fixture.rows = rows.map((row) =>
+				row.id === 41 || row.id === 42
+					? { ...row, selected: row.id === id }
+					: row,
+			);
+			return ok({ id, selected: true });
+		});
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "ultra");
+		await waitFor(
+			() => accountRowText(mounted, "second@example.test"),
+			"Ultra accounts",
+		);
+		const keys = [
+			["desktop", "auth", "providers"],
+			["desktop", "models", false],
+			["desktop", "models", true],
+		];
+		for (const key of keys) mounted.client.setQueryData(key, "cached");
+		const readBeforeSwitch = fixture.reads;
+		const button = () =>
+			[...mounted.container.querySelectorAll("button")].find((node) =>
+				node.textContent.includes("Use account"),
+			);
+		assert.match(
+			accountRowText(mounted, "first@example.test"),
+			/Selected account/,
+		);
+		assert.doesNotMatch(
+			mounted.text(),
+			/elsewhere@example|key@example|secret-fixture/,
+		);
+		assert.ok(button());
+
+		for (let i = 0; i < 2; i++) {
+			await clickButton(mounted, "Use account");
+			await waitFor(
+				() => mounted.text().includes("Could not switch accounts."),
+				"localized selection failure",
+			);
+			assert.match(
+				accountRowText(mounted, "first@example.test"),
+				/Selected account/,
+			);
+			assert.match(
+				accountRowText(mounted, "second@example.test"),
+				/Use account/,
+			);
+			assert.doesNotMatch(mounted.text(), /raw-provider-secret/);
+			assert.equal(fixture.reads, readBeforeSwitch);
+			for (const key of keys)
+				assert.equal(mounted.client.getQueryState(key).isInvalidated, false);
+		}
+
+		button().focus();
+		await clickButton(mounted, "Use account");
+		await waitFor(
+			() =>
+				accountRowText(mounted, "second@example.test")?.includes(
+					"Selected account",
+				),
+			"confirmed B selection",
+		);
+		await waitFor(
+			() => fixture.reads > readBeforeSwitch,
+			"post-write account status read",
+		);
+		assert.match(accountRowText(mounted, "first@example.test"), /Use account/);
+		assert.equal(document.activeElement.textContent, "Selected account");
+		assert.match(
+			document.activeElement.closest("li").textContent,
+			/second@example\.test/,
+		);
+		assert.doesNotMatch(mounted.text(), /Could not switch accounts/);
+		assert.deepEqual(
+			fixture.writes,
+			Array.from({ length: 3 }, () => ({
+				op: "accounts.select",
+				accountId: 42,
+			})),
+		);
+		assert.equal(fixture.rows[2], foreign);
+		assert.deepEqual(
+			mounted.client.getQueryData(["desktop", "auth", "accounts"])[2],
+			foreign,
+		);
+		for (const key of keys)
+			assert.equal(mounted.client.getQueryState(key).isInvalidated, true);
+	},
+);
+
+trackedTest(
+	"Older cores hide the Ultra picker and normal Google browser sign-in still starts",
+	async (t) => {
+		const fixture = installUltraAccounts(
+			t,
+			[ultraRow(41, "legacy@example.test")],
+			() => {
+				assert.fail("an old core must not be sent an account selection");
+			},
+		);
+		const mounted = await mount(t);
+		const accountKey = ["desktop", "auth", "accounts"];
+		const { promise, resolve } = Promise.withResolvers();
+		fixture.readGate = promise;
+		t.after(resolve);
+		mounted.client.setQueryData(accountKey, [
+			ultraRow(41, "prior-core@example.test", { selected: false }),
+		]);
+		await mounted.render("google-ai-ultra", "older-core");
+		assert.doesNotMatch(mounted.text(), /prior-core@example|Use account/);
+		resolve();
+		await waitFor(
+			() =>
+				mounted.client.getQueryData(accountKey)?.[0]?.identity_label ===
+				"legacy@example.test",
+			"old core's account list",
+		);
+		assert.doesNotMatch(
+			mounted.text(),
+			/legacy@example|Use account|Selected account/,
+		);
+		await clickButton(mounted, "Sign in with Google");
+		assert.deepEqual(fixture.signIns, [
+			{ op: "auth.start", provider: "google-ai-ultra" },
+		]);
+
+		// A supported Ultra row in the shared cache is not an action on OpenAI.
+		mounted.client.setQueryData(accountKey, [
+			ultraRow(41, "ultra@example.test", { selected: false }),
+		]);
+		await mounted.render("openai", "other-provider");
+		assert.doesNotMatch(
+			mounted.text(),
+			/ultra@example|Use account|Selected account|Sign in with Google/,
+		);
+		assert.deepEqual(fixture.writes, []);
+	},
+);
 
 // Exact trusted backend template; only the record IDs are synthetic.
 const RETAINED_NOTICE = [
