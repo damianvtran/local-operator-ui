@@ -44,7 +44,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import "../../../../styles/index.css";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
-import { PanelRailFrame } from "@shared/components/navigation/panel-rail-frame";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import type { Message } from "../../types/message";
 import { ChatHeader } from "../chat-header";
@@ -393,6 +392,8 @@ const ChatColumn = ({
 					agentName="Core"
 					description="Invoices workspace · on this machine"
 					onOpenOptions={() => undefined}
+					runDetails={details}
+					mcpServers={rows}
 				/>
 				<TranscriptGround />
 			</div>
@@ -421,12 +422,6 @@ const ChatColumn = ({
 					split={split}
 				/>
 			)}
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={rows}
-				listOnScreen={openPanel && readerChildId === null}
-				readerChildId={readerChildId}
-			/>
 		</div>
 	);
 };
@@ -474,12 +469,6 @@ const SwapGround = ({
 				<TranscriptGround />
 			</div>
 			{runOpen && <RunPane details={details} width={panelWidth} />}
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={[]}
-				listOnScreen={runOpen}
-				readerChildId={null}
-			/>
 		</div>
 	);
 };
@@ -761,16 +750,12 @@ const DotAckGround = ({ stop }: { stop: "acknowledged" | "rearmed" }) => {
 					agentName="Core"
 					description="Invoices workspace · on this machine"
 					onOpenOptions={() => undefined}
+					runDetails={details}
+					mcpServers={rows}
 				/>
 				<TranscriptGround />
 			</div>
 			{open && <RunPane details={details} mcpServers={raw} />}
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={rows}
-				listOnScreen={open}
-				readerChildId={null}
-			/>
 		</div>
 	);
 };
@@ -980,12 +965,6 @@ const InteractiveGround = () => {
 					onClose={() => setRunPanelOpen(false)}
 				/>
 			)}
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={[]}
-				listOnScreen={open && readerChildId === null}
-				readerChildId={readerChildId}
-			/>
 		</div>
 	);
 };
@@ -1042,12 +1021,6 @@ const LatePageGround = () => {
 				<TranscriptGround />
 			</div>
 			<RunPane details={details} readerChildId="job-audit" previewPage={page} />
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={[]}
-				listOnScreen={false}
-				readerChildId="job-audit"
-			/>
 		</div>
 	);
 };
@@ -1185,12 +1158,6 @@ const PaneFlowGround = ({
 					onClose={() => setRunPanelOpen(false)}
 				/>
 			)}
-			<PanelRailFrame
-				runDetails={details}
-				mcpServers={[]}
-				listOnScreen={open && readerChildId === null}
-				readerChildId={readerChildId}
-			/>
 		</div>
 	);
 };

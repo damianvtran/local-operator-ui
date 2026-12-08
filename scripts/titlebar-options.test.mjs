@@ -25,7 +25,6 @@ import { build, transformSync } from "esbuild";
 
 const RENDERER_ARGUMENT_FUNCTION =
 	/function rendererArgumentFlags\([\s\S]*?\n\}/;
-const RAIL_WIDTH_EXPRESSION = /\bconst railWidth\s*=\s*([^;]+);/;
 const NAV_WRAPPER = /<div[^>]*data-desktop-navigation=""[^>]*>/;
 const NAV_DEFAULT_MARGIN =
 	/^\[data-desktop-navigation-shell\]\s*\{[^}]*--app-navigation-margin:\s*8px;/m;
@@ -699,37 +698,23 @@ test("the shell renders the lane above the columns, and exactly one of it", () =
 	);
 });
 
-test("the shell publishes the inset the panel rail leaves, and every trailing row reads it (#872)", async () => {
+test("with the panel rail retired, the shell publishes the full OS inset for top-reaching panes and the top header bar reserves OS exclusions", async () => {
 	const layout = readSource(
 		"src/renderer/src/shared/components/common/chat-layout.tsx",
 	);
-	const railWidth = layout.match(RAIL_WIDTH_EXPRESSION)?.[1];
-	assert.ok(railWidth, "read the shell's actual rail width calculation");
 	const { PANEL_RAIL_WIDTH_PX } = await bundleOf(
 		"./src/renderer/src/features/chat/chat-sidebar-layout",
 	);
-	assert.ok(PANEL_RAIL_WIDTH_PX > 0);
-	// Both inputs matter: Suspense can leave Chat's mounted flag set on a
-	// pending Settings/Agents route, but its Fleet drawer needs full clearance.
-	for (const [showChatRail, railMounted, expectedWidth, reason] of [
-		[true, true, PANEL_RAIL_WIDTH_PX, "mounted Chat subtracts the rail"],
-		[false, true, 0, "pending non-Chat ignores a stale mounted rail"],
-		[true, false, 0, "Chat without a mounted rail reserves the full inset"],
-	]) {
-		assert.equal(
-			runInNewContext(
-				railWidth,
-				{ showChatRail, railMounted, PANEL_RAIL_WIDTH_PX },
-				{ timeout: 1000 },
-			),
-			expectedWidth,
-			reason,
-		);
-	}
+	assert.equal(PANEL_RAIL_WIDTH_PX, 0);
+	assert.doesNotMatch(
+		layout,
+		/--panel-rail-w|data-panel-rail-host|PanelRailHostContext/,
+		"the retired right icon rail must not remain in ChatLayout",
+	);
 	assert.match(
 		layout,
-		/"--chrome-inset-end-pane": `max\(0px, calc\(var\(--chrome-inset-end\) - \$\{railWidth\}px\)\)`/,
-		"the remainder is the OS inset less the rail's actual width",
+		/"--chrome-inset-end-pane": "var\(--chrome-inset-end\)"/,
+		"without a right rail, top-reaching shell panes reserve the full OS trailing inset",
 	);
 	assert.match(layout, /<FleetAskDrawer\b/);
 	assert.match(
@@ -750,15 +735,36 @@ test("the shell publishes the inset the panel rail leaves, and every trailing ro
 		assert.match(
 			source,
 			/\[padding-inline-end:max\(0\.5rem,var\(--chrome-inset-end-pane,var\(--chrome-inset-end\)\)\)\]/,
-			`${file}: the toolbar must reserve the shell's remainder, falling back to the full inset`,
+			`${file}: the toolbar must reserve the shell's inset, falling back to the full inset`,
 		);
 	}
-	const rail = readSource(
-		"src/renderer/src/shared/components/navigation/panel-rail.tsx",
+	const header = readSource(
+		"src/renderer/src/features/chat/components/chat-header.tsx",
 	);
 	assert.match(
-		rail,
-		/pt-\[calc\(var\(--chrome-inset-end-h\)\+0\.25rem\)\]/,
-		"the rail's top clears the caption buttons' height, as padding (no flow gap after it: design D3)",
+		header,
+		/data-workspace-header=""[\s\S]*?data-titlebar-drag=""/,
+		"ChatHeader mounts into the 40px top chrome bar as a drag region",
+	);
+	assert.doesNotMatch(
+		header,
+		/onContextMenu/,
+		"the top header drag surface must not intercept right-click (system titlebar menu contract)",
+	);
+	const styles = readSource("src/renderer/src/styles/index.css");
+	assert.match(
+		styles,
+		/\[data-workspace-header\]\s*\{[\s\S]*?height:\s*var\(--app-navigation-row-h, 40px\);/,
+		"[data-workspace-header] must size to the 40px top bar height",
+	);
+	assert.match(
+		styles,
+		/\[data-chrome-mode="integrated"\]:not\(\[data-chrome-fullscreen="true"\]\)\s+\[data-workspace-header\]\s*\{[\s\S]*?margin-block-start:\s*calc\(-1 \* var\(--panel-top-pad, 0px\)\);/,
+		"[data-workspace-header] must pull into the integrated shell top strip",
+	);
+	assert.match(
+		styles,
+		/\[data-chrome-mode="integrated"\]:not\(\[data-chrome-fullscreen="true"\]\)\s+\[data-workspace-header\]:dir\(rtl\)/,
+		"[data-workspace-header] must preserve physical RTL exclusion padding",
 	);
 });

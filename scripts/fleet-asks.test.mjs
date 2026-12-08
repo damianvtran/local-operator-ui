@@ -744,7 +744,7 @@ test("the nav list is keyed by the row's own tag, not the shared route", () => {
  * surface became unreachable. TWO SURFACES SPELL THE DOOR NOW: the rail item's own
  * press, and the header's `onToggleAsks` prop that its `...` menu row fires.
  */
-test("the asks door left the sidebar for the conversation header, and then for the panel rail", () => {
+test("the asks door stays off the sidebar and routes through the shared keymap action and header overflow menu", () => {
 	const nav = read(
 		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
 	);
@@ -757,46 +757,25 @@ test("the asks door left the sidebar for the conversation header, and then for t
 	);
 	assert.ok(
 		!header.includes('data-tour-tag="ask-pane-trigger"'),
-		"the header cluster still carries the asks trigger: #896 moved the control to the rail, and a second door of the same kind in the old place is the defect the issue names.",
+		"the top-right header cluster keeps 3 controls (overflow, Overview, Workspace) rather than adding a standalone asks icon button.",
 	);
 	assert.match(
 		header,
-		/onToggleAsks/,
-		"the header must take the asks door as a prop rather than reach into the store: its menu row is rendered for a draft too, where the scope is the fleet's.",
+		/onToggleFleetAsks/,
+		"the header's overflow menu exposes the fleet-wide 'All asks' entry when fleet asks exist or on drafts.",
 	);
-	const rail = read(
-		"src/renderer/src/shared/components/navigation/panel-rail.tsx",
-	);
-	assert.match(
-		rail,
-		/data-tour-tag="ask-pane-trigger"/,
-		"the rail no longer carries the asks item, which is the door the selector above names.",
-	);
-	/*
-	 * WHERE THE PRESS LIVES MOVED (issue #928), WHAT IT DOES DID NOT: the rail's
-	 * ask item now presses through the shared toggle (`panel-rail-actions.ts`)
-	 * that the keyboard chord runs too, so the scan follows the sequence to its
-	 * one home and pairs it with the rail's call - the door must still arrive
-	 * from the rail item, in the ITEM's own scope.
-	 */
-	const railActions = read(
-		"src/renderer/src/shared/components/navigation/panel-rail-actions.ts",
+	const panelActions = read(
+		"src/renderer/src/shared/keymap/workspace-panel-actions.ts",
 	);
 	assert.match(
-		railActions,
+		panelActions,
 		/const open = !\(\s*state\.isAskDrawerOpen && state\.askDrawerScope === context\.askScope\s*\);\s*state\.setAskDrawerOpen\(\s*open,\s*context\.askScope,/,
-
-		"the shared toggle must be the header trigger's old door: a toggle in the ITEM's own scope (this scope open closes; the other scope's open is replaced).",
+		"the shared panel toggle toggles in the context's own scope (this scope open closes; the other scope's open is replaced).",
 	);
 	assert.match(
-		railActions,
+		panelActions,
 		/setAskDrawerOpen\(\s*open,\s*context\.askScope,\s*open \? undefined : \{ dismissSlot: true \},?\s*\);/,
-		"and its CLOSE is the kind the user pressed (#1079): `dismissSlot` empties the slot the drawer borrowed, so the lit item is the same door in both directions as its five siblings are - while the re-scope arm (an open) passes no option.",
-	);
-	assert.match(
-		rail,
-		/togglePanelRailItem\("ask", actionContext\)/,
-		"the rail's asks item must press through the shared toggle, so the item and the chord run one path.",
+		"and its CLOSE passes `dismissSlot` (#1079) so closing asks empties the slot rather than restoring an unrequested pane, while re-scoping passes no option.",
 	);
 	const content = read(
 		"src/renderer/src/features/chat/components/chat-content.tsx",
@@ -804,12 +783,17 @@ test("the asks door left the sidebar for the conversation header, and then for t
 	assert.match(
 		content,
 		/if \(headerAsksOpen\) \{\s*setAskDrawerOpen\(false, headerAsksScope, \{\s*dismissSlot: true,\s*\}\);\s*return;\s*\}\s*setAskDrawerOpen\(true, headerAsksScope\);\s*requestAskOpen\(headerAsksScope\);/,
-		"the header's menu row must toggle in the scope its own conversation resolves to (session inside a session, fleet at the top level) and, on the OPEN arm, write the lane's open request - the row cannot signal its press through focus, and without the request the drawer's empty state is unreachable from this door (round-1 Q1). On the CLOSE arm it asks for the kind the USER asked for (#1079, UX round 1 U1/U2): this row is a toggle the user pressed, so `dismissSlot` makes it empty the slot like the rail item and the drawer's X, rather than sending the user who closed asks from the menu back to a pane they did not ask for. What that arm DOES is walked in `panel-rail.test.mjs` (the row cannot be mounted outside `ChatContent`).",
+		"the session/draft toggle preserves `dismissSlot: true` on close and `requestAskOpen` on open.",
 	);
 	assert.match(
 		content,
 		/headerAsksScope: AskScope = headerAsksSession \? "session" : "fleet"/,
-		"and the scope split is the operator's own: a session's asks inside a conversation, the total at the top level.",
+		"and the scope split stays session inside a conversation, fleet at the top level.",
+	);
+	assert.match(
+		content,
+		/const handleToggleFleetAsks = useCallback/,
+		"ChatContent wires the fleet asks overflow menu door directly to fleet scope.",
 	);
 });
 

@@ -82,8 +82,6 @@ import type {
 import { ChatLayout } from "@shared/components/common/chat-layout";
 import { PaneSlot } from "@shared/components/common/pane-slot";
 import { MessageInput } from "@shared/components/composer/message-input";
-import { PanelRail } from "@shared/components/navigation/panel-rail";
-import { InPanelRailHost } from "@shared/components/navigation/panel-rail-host";
 import { SidebarNavigation } from "@shared/components/navigation/sidebar-navigation";
 import { apiConfig } from "@shared/config/api-config";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
@@ -1257,7 +1255,6 @@ const AppShell: FC<{
 	runPanelWidth = 0,
 	rightPane = null,
 	details = deriveRunDetails(runFixtures.bothInFlight()),
-	rail = {},
 	children,
 }) => {
 	const rowRef = useRef<HTMLDivElement | null>(null);
@@ -1365,29 +1362,6 @@ const AppShell: FC<{
 							 * second one in this row painted two drawers side by side.
 							 */}
 						</div>
-						{/* The rail through the SHELL'S host, exactly as the app mounts it. */}
-						<InPanelRailHost>
-							<PanelRail
-								sessionId={CONVERSATION_ID}
-								runDetails={details}
-								mcpServers={deriveMcpServers([], {}, [])}
-								/* The run-details list IS on screen while its own panel is
-								   open; `false` lit the rail item's unseen dot beside it
-								   (design round 4 D10). */
-								listOnScreen={rightPane === "run"}
-								readerChildId={null}
-								browserAttentionCount={0}
-								askCount={rail.askCount ?? 0}
-								askScope={rail.askScope ?? "session"}
-								consoleUnseenCount={0}
-								consoleUnseenPulsing={false}
-								consoleLiveCount={0}
-								fileCount={0}
-								codeOpened={rail.codeOpened ?? 0}
-								codeMentioned={rail.codeMentioned ?? 0}
-								codeAttention={null}
-							/>
-						</InPanelRailHost>
 					</main>
 				}
 			/>

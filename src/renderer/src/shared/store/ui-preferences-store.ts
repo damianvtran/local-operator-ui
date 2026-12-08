@@ -73,10 +73,6 @@ import {
 	sanitizeCustomThemeId,
 } from "../../../../shared/theme-engine/appearance.mjs";
 import { sanitizeCustomAccentNames } from "../../../../shared/theme-engine/picker.mjs";
-import {
-	type SavedWorkspaceTab,
-	sanitizeSavedWorkspaceTabs,
-} from "../../features/chat/workspace-tabs-model";
 import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
@@ -101,6 +97,62 @@ import {
  * rows the other menu cannot offer.
  */
 export type ProfileRecencyKind = "agent" | "team";
+
+/**
+ * Configurable sections inside the top-right Overview card.
+ *
+ * Sparse user overrides are persisted in `overviewCardSections` (absent key =
+ * default `true`, i.e. enabled; `false` = explicitly hidden by the user).
+ */
+export type OverviewSectionId =
+	| "quickLinks"
+	| "projects"
+	| "asks"
+	| "goals"
+	| "loop"
+	| "todos"
+	| "subagents"
+	| "prs"
+	| "jobs"
+	| "monitors"
+	| "wakes"
+	| "files"
+	| "mcp";
+
+export const OVERVIEW_SECTION_IDS: readonly OverviewSectionId[] = [
+	"quickLinks",
+	"projects",
+	"asks",
+	"goals",
+	"loop",
+	"todos",
+	"subagents",
+	"prs",
+	"jobs",
+	"monitors",
+	"wakes",
+	"files",
+	"mcp",
+] as const;
+
+const OVERVIEW_SECTION_SET: ReadonlySet<string> = new Set(OVERVIEW_SECTION_IDS);
+
+/**
+ * Re-validate persisted sparse Overview section visibility overrides so unknown
+ * keys or non-boolean values from hand-edited or older blobs are dropped.
+ */
+export function sanitizeOverviewCardSections(
+	value: unknown,
+): Partial<Record<OverviewSectionId, boolean>> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	const next: Partial<Record<OverviewSectionId, boolean>> = {};
+	for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+		if (OVERVIEW_SECTION_SET.has(key) && typeof entry === "boolean") {
+			next[key as OverviewSectionId] = entry;
+		}
+	}
+	return next;
+}
 
 /**
  * WHICH KIND OF CLOSE a `setAskDrawerOpen(false, ...)` is (#1079).
@@ -179,11 +231,23 @@ const nextConsoleCommandNonce = (): string =>
  * Type definition for the UI preferences store state
  */
 type UiPreferencesState = {
-	/** Only session tab metadata survives a launch; never drafts or selection. */
-	workspaceTabs: SavedWorkspaceTab[];
-	workspaceAutoClose: boolean;
-	setWorkspaceAutoClose: (enabled: boolean) => void;
-	setWorkspaceTabs: (tabs: SavedWorkspaceTab[]) => void;
+	/** Whether the top-right Overview card is open (defaults to true). */
+	overviewCardOpen: boolean;
+	/** Whether the Overview card is collapsed to its compact 1-line pill. */
+	overviewCardMinimized: boolean;
+	/** Sparse user overrides for Overview sections (absent key = enabled). */
+	overviewCardSections: Partial<Record<OverviewSectionId, boolean>>;
+	setOverviewCardOpen: (open: boolean) => void;
+	setOverviewCardMinimized: (minimized: boolean) => void;
+	toggleOverviewCard: () => void;
+	setOverviewCardSection: (id: OverviewSectionId, enabled: boolean) => void;
+	resetOverviewCardSections: () => void;
+	/**
+	 * Unified Right Canvas open state introduced in v8. Kept synchronized with
+	 * the legacy right-slot pane booleans until Slice 4 retires them.
+	 */
+	isRightCanvasOpen: boolean;
+	setRightCanvasOpen: (open: boolean) => void;
 
 	/** User view choices, never session inventory or search query. */
 	finderFiles: FinderPreferences;
@@ -1627,6 +1691,7 @@ const claimRightSlot = (
 	| "isConsolePaneOpen"
 	| "isCodeReviewPaneOpen"
 	| "isAskDrawerOpen"
+	| "isRightCanvasOpen"
 	/*
 	 * AND ANY RECORDED BORROW IS FORFEIT. A durable pane claiming the slot is the user
 	 * choosing what they want there, so the pane the drawer had been covering is not
@@ -1641,6 +1706,11 @@ const claimRightSlot = (
 	isConsolePaneOpen: pane === "isConsolePaneOpen",
 	isCodeReviewPaneOpen: pane === "isCodeReviewPaneOpen",
 	isAskDrawerOpen: pane === "isAskDrawerOpen",
+	isRightCanvasOpen:
+		pane === "isCanvasOpen" ||
+		pane === "isBrowserPaneOpen" ||
+		pane === "isConsolePaneOpen" ||
+		pane === "isCodeReviewPaneOpen",
 	askDrawerEvictedPane: null,
 });
 
@@ -2268,8 +2338,14 @@ const EMPTY_CONSOLE_UNSEEN: ConsoleUnseenMark[] = [];
  * it did before (relevance), because the step seeds the default and nothing else -
  * and the merge re-validates it on every load, so a hand-edited value cannot reach
  * the ranking.
+ *
+ * v8 RETIRES WORKSPACE TABS & INTRODUCES OVERVIEW CARD + UNIFIED RIGHT CANVAS:
+ * drops `workspaceTabs`, `workspaceAutoClose`, and `workspaceTabOrder`, seeds
+ * `overviewCardOpen` (true), `overviewCardMinimized` (false), and
+ * `overviewCardSections` ({}), folds any legacy open right-slot pane boolean
+ * into `isRightCanvasOpen`, and deletes retired global pane booleans.
  */
-export const UI_PREFERENCES_VERSION = 7;
+export const UI_PREFERENCES_VERSION = 8;
 
 /**
  * The keys v2 removes from a stored blob. A list rather than a `delete
@@ -2281,6 +2357,17 @@ const RETIRED_IN_V2: readonly string[] = ["chatMeasureWidth"];
 
 /** The keys v6 removes from a stored blob; see `UI_PREFERENCES_VERSION`. */
 const RETIRED_IN_V6: readonly string[] = ["showAgentReasoning"];
+
+/** The keys v8 removes from a stored blob; see `UI_PREFERENCES_VERSION`. */
+const RETIRED_IN_V8: readonly string[] = [
+	"workspaceTabs",
+	"workspaceAutoClose",
+	"workspaceTabOrder",
+	"isRunPanelOpen",
+	"isBrowserPaneOpen",
+	"isConsolePaneOpen",
+	"isCodeReviewPaneOpen",
+];
 
 /**
  * The palette's row order, re-validated on every load.
@@ -2456,11 +2543,71 @@ const uiPreferencesPersistStorage: PersistStorage<unknown> = {
 export const useUiPreferencesStore = create<UiPreferencesState>()(
 	persist(
 		(set, get) => ({
-			workspaceTabs: [],
-			workspaceAutoClose: false,
-			setWorkspaceAutoClose: (enabled) => set({ workspaceAutoClose: enabled }),
-			setWorkspaceTabs: (tabs) =>
-				set({ workspaceTabs: sanitizeSavedWorkspaceTabs(tabs) }),
+			overviewCardOpen: true,
+			overviewCardMinimized: false,
+			overviewCardSections: {},
+			setOverviewCardOpen: (open) =>
+				set(
+					open
+						? { overviewCardOpen: true, overviewCardMinimized: false }
+						: { overviewCardOpen: false },
+				),
+			setOverviewCardMinimized: (minimized) =>
+				set({ overviewCardMinimized: minimized }),
+			toggleOverviewCard: () =>
+				set((state) => {
+					if (state.overviewCardOpen && state.overviewCardMinimized) {
+						return { overviewCardMinimized: false };
+					}
+					return {
+						overviewCardOpen: !state.overviewCardOpen,
+						overviewCardMinimized: false,
+					};
+				}),
+			setOverviewCardSection: (id, enabled) =>
+				set((state) => {
+					if (enabled) {
+						if (!(id in state.overviewCardSections)) return state;
+						const next = { ...state.overviewCardSections };
+						delete next[id];
+						return { overviewCardSections: next };
+					}
+					if (state.overviewCardSections[id] === false) return state;
+					return {
+						overviewCardSections: {
+							...state.overviewCardSections,
+							[id]: false,
+						},
+					};
+				}),
+			resetOverviewCardSections: () => set({ overviewCardSections: {} }),
+			isRightCanvasOpen: false,
+			setRightCanvasOpen: (open) =>
+				set((state) => {
+					if (!open) {
+						return {
+							isRightCanvasOpen: false,
+							isCanvasOpen: false,
+							isBrowserPaneOpen: false,
+							isConsolePaneOpen: false,
+							isCodeReviewPaneOpen: false,
+							isRunPanelOpen: false,
+							...dismissedMemory(state),
+						};
+					}
+					if (
+						state.isCanvasOpen ||
+						state.isBrowserPaneOpen ||
+						state.isConsolePaneOpen ||
+						state.isCodeReviewPaneOpen
+					) {
+						return { isRightCanvasOpen: true };
+					}
+					return {
+						...claimRightSlot("isCanvasOpen"),
+						...claimedMemory(state, "canvas"),
+					};
+				}),
 			finderFiles: DEFAULT_FINDER,
 			setFinderFiles: (patch) =>
 				set({
@@ -2704,7 +2851,14 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 								...claimRightSlot("isCanvasOpen"),
 								...claimedMemory(state, "canvas"),
 							}
-						: { isCanvasOpen: false, ...releasedMemory(state, "canvas") },
+						: {
+								isCanvasOpen: false,
+								isRightCanvasOpen:
+									state.isBrowserPaneOpen ||
+									state.isConsolePaneOpen ||
+									state.isCodeReviewPaneOpen,
+								...releasedMemory(state, "canvas"),
+							},
 				);
 			},
 
@@ -2728,6 +2882,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 							}
 						: {
 								isBrowserPaneOpen: false,
+								isRightCanvasOpen:
+									state.isCanvasOpen ||
+									state.isConsolePaneOpen ||
+									state.isCodeReviewPaneOpen,
 								...releasedMemory(state, "browser"),
 							},
 				);
@@ -2742,6 +2900,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 							}
 						: {
 								isConsolePaneOpen: false,
+								isRightCanvasOpen:
+									state.isCanvasOpen ||
+									state.isBrowserPaneOpen ||
+									state.isCodeReviewPaneOpen,
 								...releasedMemory(state, "console"),
 							},
 				);
@@ -2756,6 +2918,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 							}
 						: {
 								isCodeReviewPaneOpen: false,
+								isRightCanvasOpen:
+									state.isCanvasOpen ||
+									state.isBrowserPaneOpen ||
+									state.isConsolePaneOpen,
 								...releasedMemory(state, "code"),
 							},
 				);
@@ -2836,13 +3002,19 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						 * the fix for a fleet drawer opened over A's canvas and closed over B —
 						 * the per-run record could only ever name A's pane.
 						 */
+						const projected = memoryProject(
+							state.rightSlotMemory,
+							state.rightSlotKey,
+							false,
+						);
 						return {
 							...closed,
-							...memoryProject(
-								state.rightSlotMemory,
-								state.rightSlotKey,
-								false,
-							),
+							...projected,
+							isRightCanvasOpen:
+								projected.isCanvasOpen ||
+								projected.isBrowserPaneOpen ||
+								projected.isConsolePaneOpen ||
+								projected.isCodeReviewPaneOpen,
 						};
 					}
 					if (state.rightSlotKey === null) {
@@ -3020,11 +3192,17 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						memory = memoryPut(memory, key, seed);
 						seed = null;
 					}
+					const projected = memoryProject(memory, key, state.isAskDrawerOpen);
 					return {
 						rightSlotKey: key,
 						rightSlotMemory: memory,
 						rightSlotLegacySeed: seed,
-						...memoryProject(memory, key, state.isAskDrawerOpen),
+						...projected,
+						isRightCanvasOpen:
+							projected.isCanvasOpen ||
+							projected.isBrowserPaneOpen ||
+							projected.isConsolePaneOpen ||
+							projected.isCodeReviewPaneOpen,
 					};
 				});
 			},
@@ -3431,6 +3609,7 @@ export function persistedUiPreferences<
 		consoleOpenIntent: unknown;
 		consoleCommandIntent: unknown;
 		consoleLiveSurface: unknown;
+		consoleUnseen?: unknown;
 		askOpenIntent: unknown;
 		isAskDrawerOpen: unknown;
 		askDrawerScope: unknown;
@@ -3455,6 +3634,7 @@ export function persistedUiPreferences<
 	| "consoleOpenIntent"
 	| "consoleCommandIntent"
 	| "consoleLiveSurface"
+	| "consoleUnseen"
 	| "askOpenIntent"
 	| "isAskDrawerOpen"
 	| "askDrawerScope"
@@ -3480,6 +3660,7 @@ export function persistedUiPreferences<
 		 * `consoleOpenIntent`'s reason, and the rail reads "no fact" as no live console.
 		 */
 		consoleLiveSurface: _live,
+		consoleUnseen: _consoleUnseen,
 		/* The menu row's open request (round-1 Q1): the drawer consumes it on the
 		 * commit that answers it, so a restored copy would open a surface nobody
 		 * pressed a door for. Excluded beside the console's for the same reason. */
@@ -3593,20 +3774,37 @@ export function mergePersistedUiPreferences(
 	persisted: unknown,
 	current: UiPreferencesState,
 ): UiPreferencesState {
-	const blob = (persisted ?? {}) as Partial<UiPreferencesState>;
+	const blob = (persisted ?? {}) as Partial<UiPreferencesState> &
+		Record<string, unknown>;
 	const {
 		isCanvasOpen: _canvas,
 		isRunPanelOpen: _run,
 		isBrowserPaneOpen: _browser,
 		isConsolePaneOpen: _console,
 		isCodeReviewPaneOpen: _code,
+		workspaceTabs: _workspaceTabs,
+		workspaceAutoClose: _workspaceAutoClose,
+		workspaceTabOrder: _workspaceTabOrder,
 		...rest
 	} = blob;
 	return {
 		...current,
 		...rest,
-		workspaceTabs: sanitizeSavedWorkspaceTabs(blob.workspaceTabs),
-		workspaceAutoClose: blob.workspaceAutoClose === true,
+		overviewCardOpen:
+			typeof blob.overviewCardOpen === "boolean"
+				? blob.overviewCardOpen
+				: current.overviewCardOpen,
+		overviewCardMinimized:
+			typeof blob.overviewCardMinimized === "boolean"
+				? blob.overviewCardMinimized
+				: current.overviewCardMinimized,
+		overviewCardSections: sanitizeOverviewCardSections(
+			blob.overviewCardSections,
+		),
+		isRightCanvasOpen:
+			typeof blob.isRightCanvasOpen === "boolean"
+				? blob.isRightCanvasOpen
+				: current.isRightCanvasOpen,
 		finderFiles: sanitizeFinderPreferences(blob.finderFiles),
 		rightSlotKey: current.rightSlotKey,
 		rightSlotMemory: memorySanitize(blob.rightSlotMemory),
@@ -3720,6 +3918,27 @@ export function migrateUiPreferences(
 	}
 	if (version < 6) for (const key of RETIRED_IN_V6) delete blob[key];
 	if (version < 7) blob.paletteSort = sanitizePaletteSort(blob.paletteSort);
+	if (version < 8) {
+		const wasAnyRightPaneOpen = Boolean(
+			blob.isCanvasOpen ||
+				blob.isBrowserPaneOpen ||
+				blob.isConsolePaneOpen ||
+				blob.isCodeReviewPaneOpen,
+		);
+		if (typeof blob.isRightCanvasOpen !== "boolean") {
+			blob.isRightCanvasOpen = wasAnyRightPaneOpen;
+		}
+		if (typeof blob.overviewCardOpen !== "boolean") {
+			blob.overviewCardOpen = true;
+		}
+		if (typeof blob.overviewCardMinimized !== "boolean") {
+			blob.overviewCardMinimized = false;
+		}
+		blob.overviewCardSections = sanitizeOverviewCardSections(
+			blob.overviewCardSections,
+		);
+		for (const key of RETIRED_IN_V8) delete blob[key];
+	}
 	return blob;
 }
 

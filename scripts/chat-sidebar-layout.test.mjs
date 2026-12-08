@@ -148,10 +148,11 @@ test("the collapsed preference stays a strip at every window width", () => {
 	}
 });
 
-test("the render-only capacity cap preserves the chat floor and rail", () => {
-	assert.equal(sidebarDockCapacity(800), 276);
+test("the render-only capacity cap preserves the chat floor", () => {
+	assert.equal(PANEL_RAIL_WIDTH_PX, 0);
+	assert.equal(sidebarDockCapacity(800), 320);
 	assert.equal(sidebarDockCapacity(800, 0), 320);
-	assert.equal(sidebarDockCapacity(1023), 499);
+	assert.equal(sidebarDockCapacity(1023), 543);
 	assert.equal(sidebarDockCapacity(1380), SIDEBAR_MAX_WIDTH);
 });
 
@@ -159,22 +160,23 @@ test("a wide window offers the full 560px drag; a mid window stops at capacity",
 	/*
 	 * Regression for the widened ceiling: the divider's `maxWidth` is
 	 * `sidebarDockCapacity`, so this is the drag's actual stop. 1440 reaches the
-	 * new 560; 1084 (560 + 480 + 44) is the narrowest window that does; below it
-	 * the stop is the chat's 480 floor plus the 44px rail, never the old 320.
+	 * 560 ceiling; with the 44px right rail retired (`PANEL_RAIL_WIDTH_PX === 0`),
+	 * 1040 (560 + 480) is the narrowest window that does; below it the stop is
+	 * the chat's 480 floor, never the old 320.
 	 */
 	assert.equal(sidebarDockCapacity(1440), 560);
 	assert.equal(sidebarDockCapacity(1100), 560);
-	assert.equal(sidebarDockCapacity(1084), 560);
-	assert.equal(sidebarDockCapacity(1083), 559);
+	assert.equal(sidebarDockCapacity(1040), 560);
+	assert.equal(sidebarDockCapacity(1039), 559);
 	assert.equal(
 		sidebarDockCapacity(1000),
 		1000 - CHAT_PANE_MIN_PX - PANEL_RAIL_WIDTH_PX,
 	);
-	assert.equal(sidebarDockCapacity(1000), 476);
+	assert.equal(sidebarDockCapacity(1000), 520);
 	assert.equal(resolveSidebarLayout(1440, false, 560).width, 560);
 	/* A stored 560 on a narrower window draws at capacity, keeping the chat floor. */
 	const mid = resolveSidebarLayout(1000, false, 560);
-	assert.equal(mid.width, 476);
+	assert.equal(mid.width, 520);
 	assert.equal(mid.width + CHAT_PANE_MIN_PX + PANEL_RAIL_WIDTH_PX, 1000);
 });
 
@@ -182,7 +184,7 @@ test("a stored 320px width fits an 800px chat window without being rewritten", (
 	const narrow = resolveSidebarLayout(800, false, 320);
 	assert.equal(narrow.mode, "docked");
 	assert.equal(narrow.width, 800 - CHAT_PANE_MIN_PX - PANEL_RAIL_WIDTH_PX);
-	assert.equal(narrow.width, 276);
+	assert.equal(narrow.width, 320);
 	assert.equal(narrow.width + CHAT_PANE_MIN_PX + PANEL_RAIL_WIDTH_PX, 800);
 	/* The same stored preference is restored whole when the window has room. */
 	assert.equal(resolveSidebarLayout(1380, false, 320).width, 320);
@@ -340,22 +342,20 @@ test("a docked sidebar yields to the canvas where the yield is what lets it dock
 });
 
 /*
- * #872: THE PANEL RAIL IS PART OF THE ROW'S DEFICIT, so the yield's band moved up by
- * the rail's 44px. The measured row the canvas docks in is window - sidebar - rail
- * (the rail is a sibling after the measured column), and `sidebarYieldsToCanvas`
- * predicts that row from the window alone. Without the subtraction the band
- * 1140-1183 at the default 260 is the D24 defect again: the sidebar stays docked, the
- * real row is 44px short of the canvas's floor, and the canvas stops docking.
+ * Minimal-chrome redesign: the 44px right icon rail was retired, reclaiming 44px
+ * across every viewport width. At the default 260px sidebar the yield band is now
+ * 936-1139 (below 936 even the 56px strip leaves < 880 for chat + canvas; at 1140
+ * the docked row holds 400 + 480 without yielding).
  */
-test("the yield counts the 44px panel rail: the band is 980-1183 at the default sidebar", () => {
-	assert.equal(PANEL_RAIL_WIDTH_PX, 44);
-	/* 979 is below the band: even the strip leaves only 879 for chat + canvas. */
-	assert.equal(sidebarYieldsToCanvas(979, SIDEBAR_DEFAULT_WIDTH), false);
+test("with the right panel rail retired (0px), the yield band reclaims 44px: 936-1139 at the default sidebar", () => {
+	assert.equal(PANEL_RAIL_WIDTH_PX, 0);
+	/* 935 is below the band: even the strip leaves only 879 for chat + canvas. */
+	assert.equal(sidebarYieldsToCanvas(935, SIDEBAR_DEFAULT_WIDTH), false);
 	assert.equal(
-		resolveSidebarLayout(979, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
+		resolveSidebarLayout(935, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
 		"docked",
 	);
-	for (const width of [980, 1023, 1024, 1100, 1139, 1140, 1160, 1183]) {
+	for (const width of [936, 980, 1023, 1024, 1100, 1139]) {
 		const row = width - SIDEBAR_DEFAULT_WIDTH - PANEL_RAIL_WIDTH_PX;
 		assert.equal(
 			canvasPaneMode(row),
@@ -370,28 +370,24 @@ test("the yield counts the 44px panel rail: the band is 980-1183 at the default 
 		assert.equal(
 			sidebarYieldsToCanvas(width, SIDEBAR_DEFAULT_WIDTH),
 			true,
-			`${width} must yield: the rail is taken out of the row`,
+			`${width} must yield so the right canvas can dock`,
 		);
 		assert.equal(
 			resolveSidebarLayout(width, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
 			"strip",
 		);
 	}
-	/* 1184 is the first width where the docked row (880) holds 400 + 480. */
+	/* 1140 is the first width where the docked row (880) holds 400 + 480. */
 	assert.equal(
-		canvasDockWidth(1184 - SIDEBAR_DEFAULT_WIDTH - PANEL_RAIL_WIDTH_PX),
+		canvasDockWidth(1140 - SIDEBAR_DEFAULT_WIDTH - PANEL_RAIL_WIDTH_PX),
 		CANVAS_PANE_MIN_PX,
 	);
-	assert.equal(sidebarYieldsToCanvas(1184, SIDEBAR_DEFAULT_WIDTH), false);
+	assert.equal(sidebarYieldsToCanvas(1140, SIDEBAR_DEFAULT_WIDTH), false);
 	assert.equal(
-		resolveSidebarLayout(1184, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
+		resolveSidebarLayout(1140, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
 		"docked",
 	);
-	/*
-	 * NO RAIL, NO DEDUCTION: settings and agents mount no rail, and the fleet asks
-	 * pane still docks there. The shell passes 0, which restores the rail-less band
-	 * exactly, so the sidebar does not collapse for 44px nobody took.
-	 */
+	/* Passing an explicit 0 matches the default identically. */
 	assert.equal(sidebarYieldsToCanvas(1140, SIDEBAR_DEFAULT_WIDTH, 0), false);
 	assert.equal(sidebarYieldsToCanvas(1139, SIDEBAR_DEFAULT_WIDTH, 0), true);
 	assert.equal(

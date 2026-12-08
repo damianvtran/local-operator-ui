@@ -79,7 +79,7 @@ import {
 	panePlacement,
 } from "./chat-device-model";
 import { useChatDeviceStore } from "./chat-device-store";
-import { ChatHeaderDevice } from "./chat-header-device";
+import { type ChatDeviceSurface, ChatHeaderDevice } from "./chat-header-device";
 
 /** The rows the picker is currently offering, flattened: one list, one lookup. */
 function findRow(model: DevicePickerModel, deviceId: string): DeviceRow | null {
@@ -140,7 +140,13 @@ export const ChatDeviceSlot: FC<{
 	 * the staged-cwd store's own way of saying the same thing.
 	 */
 	paneCwd?: string | null;
-}> = ({ sessionId, draftKey, paneCwd }) => {
+	/**
+	 * Hosting surface: `"splash"` renders only when multi-device/remote options
+	 * exist and styles as a centered pill; `"menu-host"` keeps the picker and
+	 * move confirmation mounted invisibly for the `...` menu's Move action.
+	 */
+	surface?: ChatDeviceSurface;
+}> = ({ sessionId, draftKey, paneCwd, surface = "header" }) => {
 	const capabilities = useDesktopCapabilities();
 	const peersEnabled =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
@@ -505,6 +511,14 @@ export const ChatDeviceSlot: FC<{
 	);
 
 	if (!peersEnabled && !remoteEnabled) return null;
+	if (
+		surface === "splash" &&
+		peerList.length === 0 &&
+		destination === null &&
+		!remoteEnabled
+	) {
+		return null;
+	}
 	/*
 	 * THE OTHER GROUP IN THIS PICKER, composed here for the same reason the mesh's
 	 * rows are: the node reads its own facts, and the header stays chrome. Its directory
@@ -528,6 +542,7 @@ export const ChatDeviceSlot: FC<{
 				busy={move?.kind === "moving"}
 				onPick={onPick}
 				remoteGroup={remoteGroup}
+				surface={surface}
 				onCheckAgain={() => {
 					void peers.refetch();
 					void networks.refetch();

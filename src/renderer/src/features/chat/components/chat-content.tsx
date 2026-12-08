@@ -1,13 +1,8 @@
 import { BrowserPane } from "@features/browser/components/browser-pane";
-import { useConversationApprovals } from "@features/browser/hooks/use-conversation-approvals";
 import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
-import {
-	summarizeCodeRequests,
-	useCodeRequests,
-} from "@features/code-review/hooks/use-code-requests";
+import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
 import { ConsolePane } from "@features/console/components/console-pane";
-import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
 import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
 import {
 	DrawerAllConversations,
@@ -38,8 +33,6 @@ import {
 	MessageInput,
 	type MessageInputHandle,
 } from "@shared/components/composer/message-input";
-import { PanelRail } from "@shared/components/navigation/panel-rail";
-import { InPanelRailHost } from "@shared/components/navigation/panel-rail-host";
 import { TabPanel } from "@shared/components/ui";
 import type { CanonicalSessionHandle } from "@shared/hooks/use-canonical-session";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
@@ -63,7 +56,6 @@ import {
 	BROWSER_PANEL_MIN_PX,
 	CONSOLE_PANEL_MIN_PX,
 	type ConsoleCommandIntent,
-	type ConsoleUnseenMark,
 	EMPTY_RIGHT_SLOT_ROUTE,
 	RUN_PANEL_MIN_PX,
 	resolveRightSlotWidth,
@@ -95,11 +87,7 @@ import {
 	goalCapability,
 	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
-import {
-	linkedProjectTotal,
-	useProjectReadsTurnRefresh,
-	useSessionProjects,
-} from "../../projects/hooks/use-projects-queries";
+import { useProjectReadsTurnRefresh } from "../../projects/hooks/use-projects-queries";
 import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-cleanup-notice";
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
@@ -223,7 +211,6 @@ const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
  * Props for the ChatContent component
  */
 type ChatContentProps = {
-	workspaceTabs?: ReactNode;
 	workspaceNotice?: ReactNode;
 	activeTab: "chat" | "raw";
 	onTabChange: (tab: "chat" | "raw") => void;
@@ -957,7 +944,6 @@ const CANONICAL_NONEMPTY: Message[] = [
 ];
 /** One shared empty map, so an absent pulse prop costs no render churn. */
 const EMPTY_PULSES: Readonly<Record<string, number>> = {};
-const EMPTY_CONSOLE_UNSEEN_MARKS: readonly ConsoleUnseenMark[] = [];
 const EMPTY_DIGESTS: readonly (string | null)[] = [];
 /**
  * The composer band's only question is whether anything is painted ABOVE it,
@@ -1076,14 +1062,10 @@ const CHAT_COLUMN_MIN_PX = CHAT_PANE_MIN_PX;
 
 export const ChatContent: FC<ChatContentProps> = React.memo(
 	({
-		workspaceTabs,
 		workspaceNotice,
 		activeTab,
 		onTabChange,
 		agentName,
-		description,
-		descriptionPending,
-		identity,
 		deviceSlot,
 		draftTargetSlot,
 		deviceNotice,
@@ -1274,11 +1256,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const projectsBySession = desktopFeatureEnabled(
 			capabilities.data,
 			"projects_by_session",
-		);
-		const linkedProjects = useSessionProjects(sessionId, projectsBySession);
-		const linkedProjectCount = linkedProjectTotal(
-			projectsBySession,
-			linkedProjects.data,
 		);
 		const runEndSignal = runsEnded ?? turnTerminal;
 		/* The run-end refresh lives beside the read it keeps current (R1-3).
@@ -1850,7 +1827,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * that can answer the question once for both.
 		 */
 		const [readerChildId, setReaderChildId] = useState<string | null>(null);
-		const listOnScreen = isRunPanelOpen && readerChildId === null;
 		/*
 		 * THE READER'S PRESENCE, PUBLISHED TO THE LAYOUT STORE
 		 * (`docs/SUBAGENT_COMPOSER.md` § 5): the "Split evenly" preset is a term in
@@ -2366,9 +2342,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
 			: fleetAsks.outstanding;
-		const headerAsksUpdates = headerAsksSession ? sessionUnreadUpdates : 0;
 		const headerAsksOpen =
 			isAskDrawerOpen && askDrawerScope === headerAsksScope;
+		const fleetAsksOpen = isAskDrawerOpen && askDrawerScope === "fleet";
 		/*
 		 * THE ROUTE'S HALF OF THE SLOT'S TRUTH (#868): every gate this component
 		 * mounts a right-slot pane behind, published once so the store's derivation
@@ -2452,82 +2428,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * where the conversation's identity lives.
 		 */
 		const consoleOwner = consoleOwnerProp ?? sessionId ?? DRAFT_CONSOLE_OWNER;
-		// Narrow to a primitive key over ONLY this conversation's marks so console
-		// completions in other conversations do not re-render this pane.
-		const consoleUnseenKey = useUiPreferencesStore((s) => {
-			let key = "";
-			for (const mark of s.consoleUnseen) {
-				if (mark.sessionId === consoleOwner) {
-					key += `${mark.surface}:${mark.at}|`;
-				}
-			}
-			return key;
-		});
-		const consoleUnseenMarks = useMemo(() => {
-			if (!consoleUnseenKey) return EMPTY_CONSOLE_UNSEEN_MARKS;
-			return useUiPreferencesStore
-				.getState()
-				.consoleUnseen.filter((mark) => mark.sessionId === consoleOwner);
-		}, [consoleUnseenKey, consoleOwner]);
-		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
-		/*
-		 * THE CONSOLE'S LIVENESS FACT, for the rail item's active treatment. The pane
-		 * publishes the running count it already reads (`consoleLiveSurface`), so this
-		 * is a projection rather than a second subscription or a poll - the same
-		 * discipline the unseen marks above follow.
-		 */
-		const consoleLiveSurface = useUiPreferencesStore(
-			(s) => s.consoleLiveSurface,
-		);
-		const consoleLiveCount =
-			consoleLiveSurface !== null &&
-			consoleLiveSurface.sessionId === consoleOwner
-				? consoleLiveSurface.count
-				: 0;
 
-		/*
-		 * THE CODE REQUEST LEDGER, read here for the rail item's name and its
-		 * attention dot. THE RAIL IS AMBIENT CHROME and declares itself NOT visible
-		 * to the poll gate (its counts ride the desktop-feed frame and the
-		 * window-focus refetch, §D.5); the PANE is the one surface whose presence
-		 * turns the 60 s interval on (as amended by QA round 1, Q-2: the chip is a
-		 * door, not a timer). The query is the same key every surface reads, so the
-		 * pane's mount, the chip and this read share one cache entry rather than
-		 * three.
-		 */
 		const codeRequestsQuery = useCodeRequests(sessionId ?? null, {
-			/*
-			 * THE RAIL DOES NOT POLL. Request `summary_only=1` while the code-review
-			 * pane is closed so large ledgers (1,000+ refs) return counts and
-			 * attention cause without shipping every row on open; switch to the full
-			 * query key when the pane opens so both share one cache entry.
-			 */
 			visible: false,
 			sessionLive: false,
 			summaryOnly: !isCodeReviewPaneOpen,
 		});
 		const codeRequestsData = codeRequestsQuery.data;
 		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
-		const codeSummary = useMemo(
-			() => summarizeCodeRequests(codeRequestsData),
-			[codeRequestsData],
-		);
-
-		/*
-		 * How many approvals THIS conversation's agent is waiting on, for the header
-		 * trigger's badge (spec 7.3).
-		 *
-		 * Read here rather than inside `ChatHeader` for the reason the header's own
-		 * `listOnScreen` is passed in: the badge is a fact about the WINDOW's browser
-		 * state scoped to this conversation, and this component is where the
-		 * conversation's identity lives. It runs whether or not the pane is open, which is
-		 * the point — a user who has never opened the pane is the one the badge is for.
-		 *
-		 * No session id means a draft, and a draft owns no requests: the hook answers 0
-		 * rather than counting the whole app's queue for a conversation that does not
-		 * exist yet.
-		 */
-		const browserAttentionCount = useConversationApprovals(sessionId ?? null);
 		/*
 		 * The run pane's RENDERED width, which is not always its preference.
 		 *
@@ -2946,6 +2854,16 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			setAskDrawerOpen(true, headerAsksScope);
 			requestAskOpen(headerAsksScope);
 		}, [headerAsksOpen, headerAsksScope, setAskDrawerOpen, requestAskOpen]);
+		const handleToggleFleetAsks = useCallback(() => {
+			if (fleetAsksOpen) {
+				setAskDrawerOpen(false, "fleet", {
+					dismissSlot: true,
+				});
+				return;
+			}
+			setAskDrawerOpen(true, "fleet");
+			requestAskOpen("fleet");
+		}, [fleetAsksOpen, setAskDrawerOpen, requestAskOpen]);
 		const headerTemporaryDraft = useMemo(
 			() =>
 				draftTemporary === undefined
@@ -3031,13 +2949,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			<ChatHeader
 				startWorkMenu={guardWork.startWorkMenu}
 				canvasConversationId={conversationId}
+				consoleOwner={consoleOwner}
 				agentName={agentName}
 				agentAvatar={headerAgentAvatar}
-				description={description}
-				descriptionPending={descriptionPending}
-				identity={identity}
-				deviceSlot={deviceSlot}
-				draftTargetSlot={draftTargetSlot}
 				renameSessionId={renameSessionId}
 				renameSlotReserved={renameSlotReserved}
 				/*
@@ -3048,12 +2962,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				 */
 				sessionId={sessionId}
 				onOpenOptions={onOpenOptions}
-				/* The toolbar now spans both panes and owns the native trailing reservation. */
-				reserveTrailingChrome={true}
 				onToggleBrowser={handleToggleBrowser}
 				onToggleAsks={handleToggleAsks}
+				onToggleFleetAsks={handleToggleFleetAsks}
 				asksScope={headerAsksScope}
 				asksOpen={headerAsksOpen}
+				fleetAsksCount={fleetAsks.outstanding}
+				openAsksCount={headerAsksSession ? headerAsksCount : 0}
+				runDetails={runDetails ?? null}
+				mcpServers={mcpServers}
 				archiveEnabled={archiveEnabled}
 				archived={archived}
 				onSetArchived={sessionId ? archiveFromHeader : undefined}
@@ -3969,6 +3886,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 */
 								runDetails={runDetails}
 								isSmallView={isSmallView}
+								draftTargetSlot={draftTargetSlot}
 							/>
 						)}
 					</div>
@@ -4574,57 +4492,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						</PaneSlot>
 					</>
 				)}
-				{/*
-				 * THE PANEL RAIL (#872, #896, #927), rendered here and drawn at the window's edge.
-				 * This component owns every input the six items need (the conversation,
-				 * run view model and its acknowledgement context, the approvals count, the
-				 * asks door's count and scope, the console's unseen marks, the file count), and the shell owns the element
-				 * that sits beside the measured column; the portal joins the two without
-				 * either importing the other's tree. It renders NOTHING when no shell host
-				 * is provided, so a story that mounts this component alone is unchanged.
-				 *
-				 * It is mounted with the chat surface and unmounts with it, which is also
-				 * what the `mounted` route fact says (the shell sizes the host from it), so
-				 * the host's width and the rail's presence cannot disagree.
-				 */}
-				<InPanelRailHost>
-					<PanelRail
-						sessionId={sessionId ?? null}
-						/* THE CONSOLE'S OWNER, not the transcript's: on a held or refused
-						   first send these differ, and the pane answers only its own
-						   owner (`consoleOwnerForView`, agent review round 2 R2a). */
-						consoleOwner={consoleOwner}
-						runDetails={runDetails ?? null}
-						mcpServers={mcpServers}
-						listOnScreen={listOnScreen}
-						readerChildId={readerChildId}
-						browserAttentionCount={browserAttentionCount}
-						/* THE ASKS INPUTS (#896): the count and scope, from the same
-						   `headerAsks*` derivations the header's menu entry reads - one
-						   expression per fact, so the rail item and the menu row cannot disagree
-						   about which queue a press opens or how many are outstanding. */
-						askCount={headerAsksCount}
-						askUpdates={headerAsksUpdates}
-						askScope={headerAsksScope}
-						consoleUnseenCount={consoleUnseenMarks.length}
-						consoleUnseenPulsing={consoleUnseenPulsing}
-						consoleLiveCount={consoleLiveCount}
-						fileCount={mentionedFileCount}
-						codeOpened={codeSummary.opened}
-						codeMentioned={codeSummary.mentioned}
-						codeTotal={codeSummary.total}
-						codeAttention={codeSummary.cause}
-						canvasConversationId={conversationId}
-						linkedProjectCount={linkedProjectCount}
-					/>
-				</InPanelRailHost>
+				{/* Keep the live session's device picker & move dialog mounted for the `...` menu until Slice 3 moves it into OverviewCard. */}
+				{deviceSlot}
 			</div>
 		);
 		return (
 			<CodeRequestsProvider rows={codeRows}>
-				<ChatWorkspace tabs={workspaceTabs}>
+				<ChatWorkspace header={workspaceHeader}>
 					{workspaceNotice}
-					{workspaceHeader}
 					{paneRow}
 				</ChatWorkspace>
 			</CodeRequestsProvider>

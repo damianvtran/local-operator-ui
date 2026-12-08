@@ -198,5 +198,125 @@
 		"role": "tab list trigger accessible name",
 		"tone": "short noun phrase",
 		"note": "Names the button at the end of the conversation tab strip that opens the tab list, Close all tabs and the auto-close setting."
+	},
+	"ui.chat.header.all_asks": {
+		"role": "overflow menu item opening cross-conversation fleet asks",
+		"tone": "short noun phrase, sentence case",
+		"maxCells": 20,
+		"note": "Opens the cross-conversation asks drawer when there are zero outstanding asks to count or on drafts."
+	},
+	"ui.chat.header.all_asks_count": {
+		"role": "overflow menu item opening cross-conversation fleet asks with outstanding count",
+		"tone": "short noun phrase with parenthetical count, sentence case",
+		"maxCells": 24,
+		"note": "Opens the cross-conversation asks drawer while one or more asks are waiting across conversations.",
+		"placeholders": {
+			"count": "number of outstanding asks across conversations"
+		}
+	},
+	"ui.chat.header.overview": {
+		"role": "top-right header Overview toggle accessible name and tooltip noun",
+		"tone": "single proper feature noun, sentence case",
+		"maxCells": 16,
+		"note": "Names the top-right toggle button for the conversation Overview card. Keep consistent with ui.chat.composer.tip.run_panel."
+	},
+	"ui.chat.header.overview_show": {
+		"role": "tooltip of the top-right Overview toggle while hidden or minimized",
+		"tone": "short imperative action, sentence case",
+		"maxCells": 24,
+		"note": "Tooltip shown when hovering the top-right Overview toggle while the Overview card is hidden or minimized."
+	},
+	"ui.chat.header.overview_hide": {
+		"role": "tooltip of the top-right Overview toggle while open",
+		"tone": "short imperative action, sentence case",
+		"maxCells": 24,
+		"note": "Tooltip shown when hovering the top-right Overview toggle while the Overview card is visible."
+	},
+	"ui.chat.header.overview_with_detail": {
+		"role": "accessible name of the top-right Overview toggle when live run/ask status is present",
+		"tone": "concise comma-separated status phrase, sentence case",
+		"maxCells": 48,
+		"note": "Drops Open/Close verb because the button exposes aria-pressed. Combines Overview with live subagent/ask/problem summary.",
+		"placeholders": {
+			"detail": "localized live status summary such as running subagent count or open asks count"
+		}
+	},
+	"ui.chat.header.overview_open_asks": {
+		"role": "status clause in Overview toggle accessible name and tooltip",
+		"tone": "concise lowercase count phrase",
+		"maxCells": 20,
+		"note": "Appended to the Overview toggle's accessible name/tooltip when open asks await attention while Overview is hidden.",
+		"placeholders": {
+			"count": "number of open answerable asks in this conversation"
+		}
+	},
+	"ui.chat.header.open_workspace_pane": {
+		"role": "accessible name and tooltip of the top-right workspace canvas menu trigger when closed",
+		"tone": "short imperative phrase, sentence case",
+		"maxCells": 28,
+		"note": "Opens the dropdown menu of right-side workspace tools (Browser, Console, Files, Code review, Projects, Documents, Variables)."
+	},
+	"ui.chat.header.close_workspace_pane": {
+		"role": "accessible name and tooltip of the top-right workspace canvas close button when open",
+		"tone": "short imperative phrase, sentence case",
+		"maxCells": 28,
+		"note": "Directly closes the right-side workspace pane."
+	},
+	"ui.chat.header.canvas_resume": {
+		"role": "top menu item in the workspace canvas launcher when a previous pane is remembered",
+		"tone": "short imperative phrase, sentence case",
+		"maxCells": 24,
+		"note": "Reopens the conversation's last active right-side workspace pane."
+	},
+	"ui.chat.header.canvas_resume_tabs": {
+		"role": "top menu item in the workspace canvas launcher when remembered tabs exist",
+		"tone": "short imperative phrase with parenthetical tab count, sentence case",
+		"maxCells": 32,
+		"note": "Reopens the right-side workspace canvas with its remembered open tabs.",
+		"placeholders": {
+			"count": "number of remembered open canvas tabs"
+		}
+	},
+	"ui.chat.header.canvas_browser": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Browser pane in the right workspace."
+	},
+	"ui.chat.header.canvas_console": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Console pane in the right workspace."
+	},
+	"ui.chat.header.canvas_files": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Files view in the right workspace."
+	},
+	"ui.chat.header.canvas_code_review": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "short noun phrase, sentence case",
+		"maxCells": 20,
+		"note": "Opens the Code review pane in the right workspace."
+	},
+	"ui.chat.header.canvas_projects": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Projects view in the right workspace."
+	},
+	"ui.chat.header.canvas_documents": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Documents view in the right workspace."
+	},
+	"ui.chat.header.canvas_variables": {
+		"role": "workspace canvas launcher menu item",
+		"tone": "single noun, sentence case",
+		"maxCells": 16,
+		"note": "Opens the Variables view in the right workspace."
 	}
 }

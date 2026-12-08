@@ -405,9 +405,9 @@ test("publishing facts that did not move wakes nobody and writes nothing (#868, 
 
 test("a flag that outlived its route does not collapse the docked sidebar (#868, review R2)", () => {
 	/*
-	 * The reporter's window is 1024 wide, inside the band (980-1183 at the
-	 * default 260px sidebar and 44px rail) where a docked sidebar and a DOCKING
-	 * canvas cannot
+	 * The reporter's window is 1024 wide, inside the band (936-1139 at the
+	 * default 260px sidebar with the 44px rail retired) where a docked sidebar
+	 * and a DOCKING canvas cannot
 	 * both keep their floors, so a claimed canvas/asks pane steps the sidebar down
 	 * to the strip. That step is right for a pane that is drawn and wrong for a
 	 * flag with no pane behind it - the 1280px frames cannot show the difference.
@@ -425,7 +425,7 @@ test("a flag that outlived its route does not collapse the docked sidebar (#868,
 		resolveSidebarLayout(1024, false, SIDEBAR_DEFAULT_WIDTH, true).mode,
 		"strip",
 	);
-	for (const width of [1024, 1100, 1139, 1183]) {
+	for (const width of [936, 1024, 1100, 1139]) {
 		// Stale: the session drawer's flag on a draft, and a canvas flag on a
 		// route with no chat surface. Both must leave the sidebar docked.
 		for (const stale of [
@@ -595,12 +595,12 @@ test("a blob already at the current version is passed through untouched", () => 
  * would leave a v0 blob's key behind), and it reaches the live store through a
  * real rehydrate rather than only through the pure function.
  */
-test("the persist version is 7, the palette's row order after the v6 retirement", () => {
+test("the persist version is 8, retiring workspace tabs and seeding minimal-chrome overview state", () => {
 	/* Each step moves this number; the cells below pin what each one does. */
-	assert.equal(UI_PREFERENCES_VERSION, 7);
+	assert.equal(UI_PREFERENCES_VERSION, 8);
 });
 
-test("a v1 blob loses only the retired chatMeasureWidth (#895)", () => {
+test("a v1 blob loses only the retired chatMeasureWidth (#895) and gains v5/v7/v8 defaults", () => {
 	const migrated = migrateUiPreferences(
 		{ chatMeasureWidth: 900, rightSlotWidth: 712, themeName: "dracula" },
 		1,
@@ -624,10 +624,15 @@ test("a v1 blob loses only the retired chatMeasureWidth (#895)", () => {
 		customThemeId: null,
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
+		/* v8 seeds Overview card defaults and unified right-canvas open state. */
+		isRightCanvasOpen: false,
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
 	});
 });
 
-test("a v1 blob is passed through untouched, apart from the v3 handover", () => {
+test("a v1 blob is passed through untouched, apart from the v3 handover and later defaults", () => {
 	const blob = { rightSlotWidth: 712, themeName: "dracula" };
 	assert.deepEqual(migrateUiPreferences(blob, 1), {
 		...blob,
@@ -645,6 +650,11 @@ test("a v1 blob is passed through untouched, apart from the v3 handover", () => 
 		customThemeId: null,
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
+		/* v8 seeds Overview card defaults and unified right-canvas open state. */
+		isRightCanvasOpen: false,
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
 	});
 	/*
 	 * AND A v1 BLOB THAT CARRIED A SLOT FLAG IS THE ORDINARY #894 UPGRADE: the step
@@ -725,7 +735,7 @@ test("the store no longer exposes showAgentReasoning or its setter (v6)", () => 
 	assert.equal("showAgentReasoning" in persistedUiPreferences(state), false);
 });
 
-test("a v5 blob loses only the retired showAgentReasoning (v6)", () => {
+test("a v5 blob loses the retired showAgentReasoning (v6) and gains v7/v8 defaults", () => {
 	const blob = {
 		showAgentReasoning: true,
 		themeName: "dracula",
@@ -738,7 +748,82 @@ test("a v5 blob loses only the retired showAgentReasoning (v6)", () => {
 		contrast: { dark: 0, light: 0 },
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
+		/* v8 seeds Overview card defaults and unified right-canvas open state. */
+		isRightCanvasOpen: false,
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
 	});
+});
+
+test("v8 migration drops retired workspace-tab keys, folds open right-pane booleans, and seeds Overview card defaults", async () => {
+	const migrated = migrateUiPreferences(
+		{
+			themeName: "dracula",
+			workspaceTabs: [{ id: "abc", kind: "session" }],
+			workspaceAutoClose: true,
+			workspaceTabOrder: ["abc"],
+			isRunPanelOpen: true,
+			isBrowserPaneOpen: true,
+			isConsolePaneOpen: false,
+			isCodeReviewPaneOpen: false,
+			overviewCardSections: {
+				todos: true,
+				subagents: false,
+				bogus: true,
+				files: "yes",
+			},
+		},
+		7,
+	);
+	assert.equal("workspaceTabs" in migrated, false);
+	assert.equal("workspaceAutoClose" in migrated, false);
+	assert.equal("workspaceTabOrder" in migrated, false);
+	assert.equal("isRunPanelOpen" in migrated, false);
+	assert.equal("isBrowserPaneOpen" in migrated, false);
+	assert.equal("isConsolePaneOpen" in migrated, false);
+	assert.equal("isCodeReviewPaneOpen" in migrated, false);
+	assert.equal(migrated.isRightCanvasOpen, true);
+	assert.equal(migrated.overviewCardOpen, true);
+	assert.equal(migrated.overviewCardMinimized, false);
+	assert.deepEqual(migrated.overviewCardSections, {
+		todos: true,
+		subagents: false,
+	});
+	// Idempotent when run again on an already-v8 blob.
+	assert.deepEqual(migrateUiPreferences(migrated, 8), migrated);
+
+	// Rehydrate path also strips retired keys and persists clean v8 state.
+	memory.set(
+		"ui-preferences-storage",
+		JSON.stringify({
+			state: {
+				themeName: "dracula",
+				workspaceTabs: [{ id: "stale" }],
+				workspaceAutoClose: false,
+				overviewCardOpen: false,
+				overviewCardMinimized: true,
+				overviewCardSections: { quickLinks: false, unknown: true },
+			},
+			version: 7,
+		}),
+	);
+	await useUiPreferencesStore.persist.rehydrate();
+	const state = useUiPreferencesStore.getState();
+	assert.equal("workspaceTabs" in state, false);
+	assert.equal("workspaceAutoClose" in state, false);
+	assert.equal(state.overviewCardOpen, false);
+	assert.equal(state.overviewCardMinimized, true);
+	assert.deepEqual(state.overviewCardSections, { quickLinks: false });
+	// toggleOverviewCard restores visibility and clears minimized when reopening.
+	state.toggleOverviewCard();
+	assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+	assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+	const written = JSON.parse(memory.get("ui-preferences-storage"));
+	assert.equal(written.version, 8);
+	assert.equal("workspaceTabs" in written.state, false);
+	assert.equal("workspaceAutoClose" in written.state, false);
+	memory.delete("ui-preferences-storage");
 });
 
 test("a stored v5 blob with showAgentReasoning rehydrates without it, rewritten at the current version (v6)", async () => {

@@ -243,6 +243,7 @@ import type {
 	FormEvent,
 	KeyboardEvent,
 	PointerEvent,
+	ReactNode,
 } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
@@ -1127,6 +1128,12 @@ export type MessageInputProps = {
 	 */
 	cwdPendingAccepted?: boolean;
 	isSmallView?: boolean;
+	/**
+	 * Centered new-chat team/agent (and optional multi-device) selector rendered
+	 * inside `[data-lo-composer-splash]` directly below the welcome heading and
+	 * above `<MeasuredSuggestionStack>` on empty drafts.
+	 */
+	draftTargetSlot?: ReactNode;
 	/**
 	 * The ask lane's expanded flag and its door, forwarded to the status row's ask
 	 * item. See `ComposerStatusRowProps.askExpanded` for why they are OPTIONAL and
@@ -2092,6 +2099,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			cwdPending,
 			cwdPendingAccepted,
 			isSmallView = false,
+			draftTargetSlot,
 			askExpanded,
 			onAskToggle,
 			askOutcomes,
@@ -11868,6 +11876,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										{t("ui.chat.composer.welcome")}
 									</h2>
 								)}
+								{!noProvider && draftTargetSlot ? (
+									<div
+										data-lo-composer-draft-target=""
+										className="-mt-3 flex w-full flex-col items-center gap-2"
+									>
+										{draftTargetSlot}
+									</div>
+								) : null}
 								{noProvider ? (
 									/*
 									 * The connect card takes the chips' slot, not a slot of its own

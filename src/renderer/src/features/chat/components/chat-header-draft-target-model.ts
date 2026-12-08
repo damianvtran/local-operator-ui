@@ -30,6 +30,140 @@ export type DraftTargetRow = {
 };
 
 /**
+ * Minimal session shape needed to backfill recent team/agent picks from
+ * existing conversation history without coupling this pure model to the store.
+ */
+export type DraftTargetSessionBinding = {
+	archived?: boolean | null;
+	mtime?: number | null;
+	binding?: {
+		team?: string | null;
+		agent?: string | null;
+	} | null;
+};
+
+/** Max recent teams/agents shown in the dropdown recents band and splash chips. */
+export const DRAFT_TARGET_RECENTS_LIMIT = 4;
+
+/** Show the compact search field once combined teams + agents exceed 8 rows. */
+export const DRAFT_TARGET_SEARCH_THRESHOLD = 8;
+
+/**
+ * Derive recent teams or agents by combining explicit preference picks
+ * (priority 1, shared with `ChatHeaderIdentity`) with observed non-archived
+ * session history sorted by `mtime` descending (priority 2), then intersecting
+ * against the live roster so deleted or unregistered entries never appear.
+ */
+function deriveRecentTargets(input: {
+	kind: ChatTarget["kind"];
+	profileRecents?: readonly string[] | null;
+	sessions?: readonly DraftTargetSessionBinding[] | null;
+	roster: readonly DraftTargetRow[];
+	limit?: number;
+}): DraftTargetRow[] {
+	const limit = input.limit ?? DRAFT_TARGET_RECENTS_LIMIT;
+	if (limit <= 0 || input.roster.length === 0) return [];
+	const byName = new Map(input.roster.map((row) => [row.name, row]));
+	const seen = new Set<string>();
+	const result: DraftTargetRow[] = [];
+
+	const push = (name: string | null | undefined) => {
+		if (!name || seen.has(name) || result.length >= limit) return;
+		const row = byName.get(name);
+		if (!row) return;
+		seen.add(name);
+		result.push(row);
+	};
+
+	for (const name of input.profileRecents ?? []) {
+		push(name);
+	}
+
+	if (result.length < limit && input.sessions && input.sessions.length > 0) {
+		const liveSessions = input.sessions
+			.filter((row) => !row.archived)
+			.slice()
+			.sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0));
+		for (const session of liveSessions) {
+			const slug =
+				input.kind === "team" ? session.binding?.team : session.binding?.agent;
+			push(slug);
+			if (result.length >= limit) break;
+		}
+	}
+
+	return result;
+}
+
+/** Recent teams for the new-chat dropdown recents band and 1-click splash chips. */
+export function draftTargetRecentTeams(input: {
+	profileRecents?: readonly string[] | null;
+	sessions?: readonly DraftTargetSessionBinding[] | null;
+	rosterTeams: readonly DraftTargetRow[];
+	limit?: number;
+}): DraftTargetRow[] {
+	return deriveRecentTargets({
+		kind: "team",
+		profileRecents: input.profileRecents,
+		sessions: input.sessions,
+		roster: input.rosterTeams,
+		limit: input.limit,
+	});
+}
+
+/** Recent agents for the new-chat dropdown recents band. */
+export function draftTargetRecentAgents(input: {
+	profileRecents?: readonly string[] | null;
+	sessions?: readonly DraftTargetSessionBinding[] | null;
+	rosterAgents: readonly DraftTargetRow[];
+	limit?: number;
+}): DraftTargetRow[] {
+	return deriveRecentTargets({
+		kind: "agent",
+		profileRecents: input.profileRecents,
+		sessions: input.sessions,
+		roster: input.rosterAgents,
+		limit: input.limit,
+	});
+}
+
+/**
+ * Show a Recents band only when there is at least one recent item AND it is a
+ * strict subset of the roster (never an empty heading, and never a verbatim
+ * duplicate of the full list).
+ */
+export function draftTargetShowRecentsBand(
+	recentsCount: number,
+	rosterCount: number,
+): boolean {
+	return recentsCount > 0 && recentsCount < rosterCount;
+}
+
+/** Whether the dropdown should mount the compact search input. */
+export function draftTargetSearchShown(roster: {
+	teams: readonly DraftTargetRow[];
+	agents: readonly DraftTargetRow[];
+}): boolean {
+	return (
+		roster.teams.length + roster.agents.length > DRAFT_TARGET_SEARCH_THRESHOLD
+	);
+}
+
+/** Case-insensitive substring filter over display labels and wire slugs. */
+export function draftTargetFilterRows(
+	rows: readonly DraftTargetRow[],
+	query: string,
+): DraftTargetRow[] {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return [...rows];
+	return rows.filter(
+		(row) =>
+			row.label.toLowerCase().includes(needle) ||
+			row.name.toLowerCase().includes(needle),
+	);
+}
+
+/**
  * Whether the chip exists on this pane: a NEW chat only.
  *
  * A live session keeps the header's identity switchers and the slash commands
@@ -127,10 +261,9 @@ export function draftTargetPick(
  * light, so the open state was imperceptible there.
  */
 const CHIP_BOX =
-	// The device chip's own contract (`chat-header-device.tsx`): `h-5` and
-	// `rounded-xs` keep the title block's line height, `pe-1` pairs with the
-	// zero-width carrier.
-	"inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-xs pe-1 select-none whitespace-nowrap text-body-sm";
+	// Borderless splash pill (`redesign-spec.md` §1.5): ground-step `bg-surface`
+	// on `bg-canvas` with zero border and 6px `rounded-sm` control radius.
+	"inline-flex h-8 max-w-full shrink-0 items-center gap-1.5 rounded-sm bg-surface px-3 select-none whitespace-nowrap text-body-sm transition-colors duration-fast ease-out-quart";
 
 // Plain literals joined, not a template literal: the row-state guard in
 // `scripts/chat-sidebar-selection.test.mjs` reads string literals only, and it
@@ -146,4 +279,23 @@ export const draftTargetChipClass = (busy: boolean): string =>
 	].join(" ");
 
 export const draftTargetGlyphClass = (busy: boolean): string =>
-	busy ? "size-3 shrink-0 text-ink-disabled" : "size-3 shrink-0 text-ink-dim";
+	busy
+		? "size-3.5 shrink-0 text-ink-disabled"
+		: "size-3.5 shrink-0 text-ink-dim";
+
+const QUICK_PICK_BOX =
+	"inline-flex h-7 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-sm px-2.5 select-none whitespace-nowrap text-meta transition-colors duration-fast ease-out-quart";
+
+/** Class contract for the splash's 1-click recent team quick-pick chips. */
+export const draftTargetQuickPickClass = (
+	active: boolean,
+	busy: boolean,
+): string =>
+	[
+		QUICK_PICK_BOX,
+		busy
+			? "cursor-default bg-surface text-ink-disabled"
+			: active
+				? "cursor-pointer bg-row-selected font-medium text-ink"
+				: "cursor-pointer bg-surface text-ink-muted hover:bg-row-hover hover:text-ink",
+	].join(" ");

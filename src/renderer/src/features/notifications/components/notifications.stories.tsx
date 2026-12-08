@@ -39,7 +39,6 @@ import {
 	PROPOSAL_LEGACY_TEXT,
 } from "@features/chat/components/asks/long-ask.fixtures";
 import { ChatLayout } from "@shared/components/common/chat-layout";
-import { PanelRailFrame } from "@shared/components/navigation/panel-rail-frame";
 import { SidebarNavigation } from "@shared/components/navigation/sidebar-navigation";
 import { Badge } from "@shared/components/ui";
 import { LocaleDirectionProvider } from "@shared/i18n/locale-direction";
@@ -1367,12 +1366,6 @@ const Drawer = ({
 						}}
 					/>
 				</div>
-				<PanelRailFrame
-					sessionId="aaaaaaaaaaa1"
-					askScope={current === "all" ? "fleet" : "session"}
-					askCount={rows.length}
-					askUpdates={updates}
-				/>
 			</div>
 		</LocaleDirectionProvider>
 	);

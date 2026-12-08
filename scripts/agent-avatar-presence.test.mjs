@@ -622,8 +622,8 @@ test("the header sizes its title row from the table only when a mark is drawn, f
 		scope,
 		/agent \?\s*\(\s*<WithHeaderAvatar[\s\S]*:\s*\(\s*children\(\{ avatar: null, rowClassName: NO_MARK_ROW \}\)/,
 	);
-	/* The title row reads the scope's class, not a constant of its own. */
-	assert.match(header, /cn\(rowClassName, "flex-wrap overflow-clip"\)/);
+	/* The single-line top-bar title row reads the scope's class, not a constant of its own. */
+	assert.match(header, /cn\([^)]*\browClassName\b/);
 });
 
 test("a pictureless session row is the status cell alone, never a reserved box", () => {

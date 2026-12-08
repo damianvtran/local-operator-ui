@@ -95,7 +95,7 @@ test("workspace glass leaves the sidebars unbacked and paints the inset only onc
 		/var\(--lo-glass-a-surface\)/,
 	);
 	assert.match(
-		rule('html[data-glass~="sidebar"] [data-workspace-tabs]'),
+		rule('html[data-glass~="sidebar"] [data-workspace-header]'),
 		/var\(--lo-glass-a-surface\)/,
 	);
 });

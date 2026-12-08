@@ -1324,7 +1324,6 @@ const App: FC = () => {
 						sidebar={<SidebarNavigation />}
 						insetRouteBody
 						showDesktopNavigation
-						showChatRail={placement === "chat"}
 						/*
 						 * `StripFeedKeeper` replaces the navigation's catalogue feed while it is
 						 * unmounted, so the chat list and Aida's marks are current the moment

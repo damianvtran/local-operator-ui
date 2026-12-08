@@ -627,3 +627,30 @@ test("panel.projects (unbound by default) acts once bound: opens and closes the 
 		assert.equal(useUiPreferencesStore.getState().isCanvasOpen, false);
 	});
 });
+
+test("panel.run toggles the Overview card and expands it when minimized", async () => {
+	await mount(async (api) => {
+		const child = api.$('[data-testid="child"]');
+		act(() => {
+			useUiPreferencesStore.setState({
+				overviewCardOpen: true,
+				overviewCardMinimized: false,
+				shortcutBindings: { "panel.run": "primary+u" },
+			});
+		});
+		// Open + expanded -> closes Overview card.
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, false);
+		// Closed -> opens Overview card unminimized.
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+		// Open + minimized -> expands instead of closing.
+		act(() => {
+			useUiPreferencesStore.setState({ overviewCardMinimized: true });
+		});
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+	});
+});

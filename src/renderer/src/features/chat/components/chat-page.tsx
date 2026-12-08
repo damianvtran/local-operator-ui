@@ -260,12 +260,8 @@ import {
 	budgetCheckedSeam,
 	messageBudgetRefusal,
 } from "../utils/message-budget";
-import {
-	sameWorkspaceTarget,
-	workspaceHeaderTitle,
-} from "../workspace-tabs-model";
 import { ChatContent, type ChatPaneLayout } from "./chat-content";
-import { ChatHeaderDraftTarget } from "./chat-header-draft-target";
+import { ChatSplashTarget } from "./chat-header-draft-target";
 import { draftTargetChipShown } from "./chat-header-draft-target-model";
 import type { HeaderIdentityData } from "./chat-header-identity";
 import {
@@ -286,8 +282,6 @@ import {
 } from "./run-details";
 import { useSlashDispatch } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
-import { useWorkspaceTabs } from "./use-workspace-tabs";
-import { WorkspaceTabs } from "./workspace-tabs";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
 
@@ -367,12 +361,10 @@ function SessionPanel({
 	sessionId,
 	consoleOwner,
 	onStartNewChat,
-	workspaceTabs,
 	routeNotice,
 	paneLayoutRef,
 }: {
 	routeNotice: ReactNode;
-	workspaceTabs: (activeTitle: string | null) => ReactNode;
 	identity: string;
 	draftKey: string | null;
 	sessionId?: string;
@@ -5518,22 +5510,6 @@ function SessionPanel({
 			 * remedies included, to the one place the user is already looking. */}
 			<div className={cn("min-h-0 flex-1")}>
 				<ChatContent
-					workspaceTabs={workspaceTabs(
-						/*
-						 * The strip gets a REAL name or null, never the header's
-						 * "Untitled chat" stand-in (QA #2099 Q1B-F1): that placeholder
-						 * outranked the tab's saved name on launch.
-						 */
-						workspaceHeaderTitle({
-							draftSentence: draftKey && !draft?.sessionId ? title : null,
-							liveTitle: (canonical.frontend ?? canonical.heldFrontend)
-								?.conversation_title,
-							catalogueTitle:
-								boundRow?.title ??
-								forgottenTitle ??
-								canonical.cachedFrontend?.conversation_title,
-						}),
-					)}
 					workspaceNotice={
 						<>
 							{routeNotice}
@@ -5582,30 +5558,34 @@ function SessionPanel({
 					 * is read inside them from the store that owns it.
 					 */
 					deviceSlot={
-						<ChatDeviceSlot
-							sessionId={sessionId ?? undefined}
-							draftKey={draftKey ?? undefined}
-							/* The value the header's chip below paints; see `chipCwd`. */
-							paneCwd={chipCwd}
-						/>
+						sessionId ? (
+							<ChatDeviceSlot
+								sessionId={sessionId}
+								draftKey={draftKey ?? undefined}
+								paneCwd={chipCwd}
+								surface="menu-host"
+							/>
+						) : null
 					}
-					/*
-					 * WHO ANSWERS THIS NEW CHAT, chosen in the header (operator request,
-					 * 2026-11-11). Draft panes only - `draftTargetChipShown` states why a
-					 * live pane and a draft whose create already answered are excluded -
-					 * and it stands down while a send is starting, because a pick re-keys
-					 * the draft the admission is finishing under.
-					 */
 					draftTargetSlot={
 						draftTargetChipShown({
 							sessionId,
 							draftKey,
 							draftSessionId: draft?.sessionId,
 						}) ? (
-							<ChatHeaderDraftTarget
+							<ChatSplashTarget
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
+								draftKey={draftKey}
+								deviceSlot={
+									<ChatDeviceSlot
+										sessionId={undefined}
+										draftKey={draftKey ?? undefined}
+										paneCwd={chipCwd}
+										surface="splash"
+									/>
+								}
 							/>
 						) : null
 					}
@@ -6106,28 +6086,12 @@ export function ChatPage() {
 	// yields when a pick moved the view - can ask for the same key without keeping
 	// a second copy of the expression that computes it.
 	const id = panelSessionIdOfView(draftKey, draft?.sessionId, active);
-	const workspace = useWorkspaceTabs(
-		navigate,
-		() => stage(undefined, true),
-		desktopFeatureEnabled(capabilities.data, "desktop_feed"),
-	);
-	// The transcript remounts on navigation, but both tab lanes belong to
-	// the workspace. Keep their viewport at the page's unkeyed lifetime.
-	const workspaceViewport = useRef({ pinned: 0, regular: 0 });
 	// Keep the last measured pane dimensions across switches so the newly keyed
 	// panel starts with exact `paneRowWidth` and `isSmallView` on Render 1.
 	const paneLayoutRef = useRef<ChatPaneLayout>({
 		paneRowWidth: 0,
 		isSmallView: false,
 	});
-	const workspaceActive = id
-		? ({ kind: "session", id } as const)
-		: draftKey
-			? ({ kind: "draft", id: draftKey } as const)
-			: undefined;
-	const workspaceActiveKey = workspace.tabs.find((tab) =>
-		sameWorkspaceTarget(tab.target, workspaceActive),
-	)?.key;
 	const identity = panelIdentityFor(draftKey, id);
 	/*
 	 * WHICH CONSOLE THIS PANE SHOWS, decided here because only the page knows
@@ -6233,25 +6197,6 @@ export function ChatPage() {
 						onStartNewChat={startNewChatRoute}
 						routeNotice={routeNotice}
 						paneLayoutRef={paneLayoutRef}
-						workspaceTabs={(activeTitle) => (
-							<WorkspaceTabs
-								viewport={workspaceViewport.current}
-								activeKey={workspaceActiveKey}
-								activeTitle={activeTitle}
-								tabs={workspace.tabs}
-								autoClose={workspace.autoClose}
-								onAutoCloseChange={workspace.setAutoClose}
-								titles={workspace.titles}
-								onTitleSeen={workspace.rememberTitle}
-								focusRequested={workspace.focusRequested}
-								onFocusHandled={workspace.focusHandled}
-								onOpen={(tab) => void workspace.select(tab)}
-								onClose={(tab) => void workspace.close(tab)}
-								onCloseMany={workspace.closeMany}
-								onPin={workspace.pin}
-								onMove={workspace.move}
-							/>
-						)}
 					/>
 				</div>
 			) : (

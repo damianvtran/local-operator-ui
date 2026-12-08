@@ -482,9 +482,9 @@ test("the canvas docks at min(RIGHT_SLOT_MAX_PX, available - 480), or stops dock
 test("the sidebar's render cap preserves the chat floor at the app minimum", () => {
 	assert.equal(SIDEBAR_COLLAPSED_WIDTH, 56);
 	assert.equal(SIDEBAR_DEFAULT_WIDTH, 260);
-	assert.equal(PANEL_RAIL_WIDTH_PX, 44);
+	assert.equal(PANEL_RAIL_WIDTH_PX, 0);
 	const capacity = sidebarDockCapacity(800);
-	assert.equal(capacity, 276);
+	assert.equal(capacity, 320);
 	assert.equal(capacity + CHAT_PANE_MIN_PX + PANEL_RAIL_WIDTH_PX, 800);
 	/* A wide window does not cap the user's 220-560px drag range further. */
 	assert.equal(sidebarDockCapacity(1380), 560);

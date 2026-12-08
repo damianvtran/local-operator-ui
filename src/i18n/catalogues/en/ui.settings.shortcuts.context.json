@@ -26,8 +26,8 @@
 	"ui.settings.shortcuts.keyboard_shortcuts_section.shortcuts_for_the_panel_rail_focus_a_field_and_press_the_keys_you": {
 		"role": "Description under the section heading",
 		"tone": "Helpful explanatory prose in second person.",
-		"length": "Wrapping paragraph in the settings content column (about 60-70 characters per line); no length cap, keep every fact. English is 150 characters.",
-		"note": "Tells the user how to rebind: focus a field, press the keys; Esc cancels; Reset restores the default. \"Reset\" and \"Esc\" must match the button label and the key name. \"Panel rail\" is the vertical strip of panel icons beside the window."
+		"length": "Wrapping paragraph in the settings content column (about 60-70 characters per line); no length cap, keep every fact. English is 153 characters.",
+		"note": "Tells the user how to rebind: focus a field, press the keys; Esc cancels; Reset restores the default. \"Reset\" and \"Esc\" must match the button label and the key name."
 	},
 	"ui.settings.shortcuts.keyboard_shortcuts_section.browser_shortcuts_answer_only_while_the_browser_has_focus": {
 		"role": "Explanatory paragraph in the Keyboard shortcuts settings section, above the shortcut rows",
@@ -108,7 +108,7 @@
 		"role": "Shortcut action tooltip",
 		"tone": "Concise imperative.",
 		"length": "One shortcut row or refusal sentence; keep compact.",
-		"note": "Imperative action name used outside the settings row: Open run details"
+		"note": "Imperative action name for toggling the conversation Overview card: Toggle Overview card"
 	},
 	"ui.settings.shortcuts.capture.already_assigned": {
 		"role": "Shortcut capture validation",
@@ -141,7 +141,7 @@
 		"role": "Shortcut category",
 		"tone": "Concise grouping noun.",
 		"length": "One shortcut row or refusal sentence; keep compact.",
-		"note": "Groups the panel-rail actions in shortcut settings."
+		"note": "Groups the workspace panel actions in shortcut settings."
 	},
 	"ui.settings.shortcuts.reserved.archive_chat": {
 		"role": "Shortcut capture refusal",

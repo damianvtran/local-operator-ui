@@ -339,7 +339,7 @@
 		"role": "rotating tip line under the empty-chat composer",
 		"tone": "lowercase action sentence, no trailing period",
 		"length": "",
-		"note": "Resolved during render. Rotates under the empty-chat suggestion chips, one per 12 s; sentence case with no trailing period, and short enough to fit one line in the band. The leading verb is deliberate: every entry names a MOVE the reader can make, and the opening frame of the ring is pinned to the first pool entry.",
+		"note": "Resolved during render. Rotates under the empty-chat suggestion chips, one per 12 s; sentence case with no trailing period, and short enough to fit one line in the band (<= 62 chars). Names Overview, the workspace summary card. The leading verb is deliberate.",
 		"placeholders": {}
 	},
 	"ui.chat.composer.tip.schedule": {
@@ -369,7 +369,7 @@
 	},
 	"ui.chat.composer.secret_ask_notice": {
 		"role": "status sentence above the message box",
-		"tone": "plain sentence, second person; names the panel and the fact that the box still works",
+		"tone": "plain sentence, second person; names the asks bar and the fact that the box still works",
 		"note": "Resolved during render; maxCells is an advisory translation target, not measured fit.",
 		"maxCells": 120
 	},
@@ -441,7 +441,7 @@
 	},
 	"ui.chat.composer.secret_fill_refused": {
 		"role": "status sentence when the owner refused the posted value",
-		"tone": "plain sentence, second person; names the panel as the place the reason is shown",
+		"tone": "plain sentence, second person; points to the question above as the place the reason is shown",
 		"note": "Resolved during render; maxCells is an advisory translation target, not measured fit.",
 		"maxCells": 120
 	},
@@ -478,7 +478,7 @@
 	"ui.chat.composer.secret_closure_notice": {
 		"role": "notice rendered above the message box while a secret ask holds the composer paused",
 		"tone": "calm explanatory sentence, sentence case, one em dash before the consequence",
-		"note": "Names where the secret is answered (the asks panel, the same surface ui.chat.asks.* copy names) and the two facts the reader needs: the box is paused until that request is answered, and the draft already typed here is kept. Do not promise security properties (nothing about encryption, safety or where the value is stored) and do not state or imply a limit on attempts or budget — the notice describes the pause, not the secret's handling. Keep the em dash and the two clauses in that order.",
+		"note": "Names where the secret is answered (the asks bar above the composer) and the two facts the reader needs: the box is paused until that request is answered, and the draft already typed here is kept. Do not promise security properties (nothing about encryption, safety or where the value is stored) and do not state or imply a limit on attempts or budget — the notice describes the pause, not the secret's handling. Keep the em dash and the two clauses in that order.",
 		"placeholders": {}
 	},
 	"ui.chat.composer.placeholder.waiting_steer": {

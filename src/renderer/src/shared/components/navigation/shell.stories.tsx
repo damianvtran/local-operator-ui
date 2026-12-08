@@ -83,7 +83,6 @@ import {
 	openSettings,
 } from "../../../features/settings/settings-dialog-store";
 import type { SettingsPanelId } from "../../../features/settings/settings-target";
-import { ShellStoryRail } from "./shell-story-rail";
 
 /**
  * The app shell: the rail, the settings surface and the agents surface, in one
@@ -1434,16 +1433,6 @@ const ChatShellFrame: FC<{
 							/>
 							{pane?.(slotWidth, rowWidth)}
 						</div>
-						<ShellStoryRail
-							details={details}
-							railProps={{
-								...railProps,
-								/* The simulated asks count on the rail (#896): `asksCount` is the
-								   coarse knob, and an arm with a drawer holding the slot says so
-								   precisely through `railProps`. */
-								askCount: railProps.askCount ?? asksCount,
-							}}
-						/>
 					</main>
 				}
 			/>

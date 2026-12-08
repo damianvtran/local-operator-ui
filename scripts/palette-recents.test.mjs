@@ -414,8 +414,8 @@ test("the palette's order is a persisted preference, defaulting to relevance", (
 	assert.equal(sanitizePaletteSort({ sort: "recent" }), "best");
 });
 
-test("a v6 blob without the key migrates to the default, and a hand-edited v7 blob cannot pick a third order", async () => {
-	assert.equal(UI_PREFERENCES_VERSION, 7);
+test("a v6 blob without the key migrates to the default, and a hand-edited blob cannot pick a third order", async () => {
+	assert.equal(UI_PREFERENCES_VERSION, 8);
 	memory.set(
 		"ui-preferences-storage",
 		JSON.stringify({
@@ -435,7 +435,7 @@ test("a v6 blob without the key migrates to the default, and a hand-edited v7 bl
 		"ui-preferences-storage",
 		JSON.stringify({
 			state: { paletteSort: "by-vibes", conversationRecents: [] },
-			version: 7,
+			version: UI_PREFERENCES_VERSION,
 		}),
 	);
 	await store.persist.rehydrate();

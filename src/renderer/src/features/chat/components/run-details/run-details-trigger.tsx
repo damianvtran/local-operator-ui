@@ -51,9 +51,9 @@
  * — "is there something in the pane I should look at".
  */
 
-import { togglePanelRailItem } from "@shared/components/navigation/panel-rail-actions";
-import { PanelRailItem } from "@shared/components/navigation/panel-rail-item";
+import { Button } from "@shared/components/ui";
 import { displayChord } from "@shared/keymap/keymap-chord";
+import { runWorkspacePanelAction } from "@shared/keymap/workspace-panel-actions";
 import { cn } from "@shared/lib/utils";
 import {
 	resolveDrawnRightSlotPane,
@@ -264,56 +264,26 @@ export const RunDetailsTrigger = ({
 	 */
 
 	return (
-		<PanelRailItem
+		<Button
 			ref={triggerRef}
-			id="run"
-			label={label}
-			/*
-			 * The accessible name drops the Open/Close verb (UX round 1, U2): the item
-			 * exposes `aria-pressed`, and a name that flips to "Close run details" beside
-			 * a pressed state announces the one fact twice. The tooltip keeps the
-			 * model's sentence, which `run-detail-model.test.mjs` pins verbatim; the
-			 * clauses after the seam (counts, failures) are the name's real content.
-			 */
-			ariaLabel={runDetailTriggerLabel(details, seen, {
+			variant="ghost"
+			size="icon-sm"
+			aria-label={runDetailTriggerLabel(details, seen, {
 				...labelOptions,
 				name: true,
 			})}
-			pressed={runPanelDrawn}
-			/*
-			 * The pressed GROUND, the hover ground and the lit bar are the rail item's
-			 * (`panel-rail-item.tsx`): this trigger used to carry its own
-			 * `bg-accent-wash` pair and its own shed class, and four triggers in one
-			 * column wearing four spellings of "open" is the drift the rail removes.
-			 */
-			onClick={() => togglePanelRailItem("run")}
-			/*
-			 * Inert hook for the stories and for whatever drives this next. The
-			 * label is derived — it carries counts and flips with the pane — so it
-			 * is the wrong thing to select on, and an element a capture rig cannot
-			 * find is an element it photographs shut.
-			 */
+			title={label}
+			aria-pressed={runPanelDrawn}
+			onClick={() => runWorkspacePanelAction("run")}
 			data-run-panel-trigger=""
+			className={cn(
+				"relative [&_svg]:size-4",
+				runPanelDrawn &&
+					"bg-row-selected text-ink hover:bg-row-selected hover:text-ink",
+			)}
 		>
 			<Info aria-hidden={true} />
 			{(attention || activity) && (
-				/*
-				 * A single 8px dot at the button's top-right corner, in one of two inks
-				 * (the docblock above says which and why). It is not decoration and it is
-				 * not a count: `danger` says something needs attention and nobody has
-				 * looked (§ 3.4); `info` says the session is working while the pane is not
-				 * showing it. Both clear by themselves — the failure ledger clears while
-				 * the panel is open, the activity ink clears the moment the list is on
-				 * screen. `rounded-full` is reserved for avatars, status dots and pill
-				 * badges, which is exactly what this is.
-				 *
-				 * `aria-hidden`, and no clause is added to the accessible name for the
-				 * activity case: the label ALREADY carries the child clause whenever there
-				 * is an open child (`runDetailTriggerLabel`, which spells the state the
-				 * mark shows — `running`, `queued` or `paused`), so a spoken word here
-				 * would be the same fact twice — while the failure case has no such clause
-				 * and is precisely why the dot is the only statement that one makes.
-				 */
 				<span
 					aria-hidden={true}
 					data-run-panel-dot=""
@@ -323,6 +293,6 @@ export const RunDetailsTrigger = ({
 					)}
 				/>
 			)}
-		</PanelRailItem>
+		</Button>
 	);
 };

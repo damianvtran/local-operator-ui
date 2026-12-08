@@ -119,10 +119,11 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export * from "./src/renderer/src/features/chat/components/chat-header-draft-target-model";
-			export { ChatHeaderDraftTarget } from "./src/renderer/src/features/chat/components/chat-header-draft-target";
+			export { ChatHeaderDraftTarget, ChatSplashTarget } from "./src/renderer/src/features/chat/components/chat-header-draft-target";
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { useCanonicalSessionsStore, admitChatDraft } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		resolveDir: ROOT,
@@ -171,18 +172,25 @@ writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const {
 	ChatHeader,
 	ChatHeaderDraftTarget,
+	ChatSplashTarget,
 	QueryClient,
 	QueryClientProvider,
 	admitChatDraft,
 	draftTargetChipClass,
 	draftTargetChipShown,
+	draftTargetFilterRows,
 	draftTargetGlyphClass,
 	draftTargetIsCurrent,
 	draftTargetLabel,
 	draftTargetPick,
+	draftTargetRecentAgents,
+	draftTargetRecentTeams,
 	draftTargetRoster,
+	draftTargetSearchShown,
+	draftTargetShowRecentsBand,
 	useCanonicalSessionsStore,
 	useConversationInputStore,
+	useUiPreferencesStore,
 } = await import(pathToFileURL(bundlePath).href);
 const React = await import("react");
 const { act } = React;
@@ -216,6 +224,12 @@ function reset() {
 		error: null,
 	});
 	useConversationInputStore.setState({ inputByConversation: {} });
+	useUiPreferencesStore.setState({
+		profileRecents: { agent: [], team: [] },
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		isRightCanvasOpen: false,
+	});
 }
 
 const SEND = {
@@ -420,15 +434,8 @@ const INK_DISABLED = /\btext-ink-disabled\b/;
 const HOVER_ROW = /hover:bg-row-hover/;
 const OPEN_ELEVATED = /data-\[state=open\]:bg-elevated/;
 const AGENTS_HEADING = /Agents/;
-const MIN_H_5 = /\bmin-h-5\b/;
-const WRAP_OR_CLIP = /flex-wrap|overflow-clip/;
-const YIELDS = /\bmin-w-0\b.*\btruncate\b/;
-const MIN_W_0 = /\bmin-w-0\b/;
-const SHRINK_2 = /\bshrink-\[2\]/;
-const TRUNCATE = /\btruncate\b/;
-const SHRINK_0 = /\bshrink-0\b/;
-const WRAP_AND_CLIP = /flex-wrap overflow-clip/;
-const OVERFLOW_X_CLIP = /\boverflow-x-clip\b/;
+const RECENT_TEAMS_HEADING = /Recent teams/;
+const ROW_SELECTED = /\bbg-row-selected\b/;
 
 test("the chip reads the default, opens the rosters, and a pick restages the store", async () => {
 	reset();
@@ -482,6 +489,9 @@ test("the chip reads the default, opens the rosters, and a pick restages the sto
 			kind: "team",
 			name: "lopdev",
 		});
+		assert.deepEqual(useUiPreferencesStore.getState().profileRecents.team, [
+			"lopdev",
+		]);
 		await view.render({ target: { kind: "team", name: "lopdev" } });
 		assert.equal(
 			view.chip().textContent.replace("\u200b", ""),
@@ -522,7 +532,7 @@ test("a busy chip does not open, and steps colour rather than opacity", async ()
 	assert.match(draftTargetChipClass(false), HOVER_ROW);
 	assert.match(draftTargetChipClass(false), OPEN_ELEVATED);
 	assert.doesNotMatch(draftTargetChipClass(false), OPACITY);
-	assert.equal(draftTargetGlyphClass(false), "size-3 shrink-0 text-ink-dim");
+	assert.equal(draftTargetGlyphClass(false), "size-3.5 shrink-0 text-ink-dim");
 });
 
 test("a backend with only the team catalogue offers teams and no agents", async () => {
@@ -562,120 +572,410 @@ test("a backend with neither catalogue renders no chip", async () => {
 	);
 });
 
-// ------------------------------------------------------------------ header row
+// --------------------------------------------------------- recents & splash
 
-/*
- * THE CHIPS STAY ON THE PAINTED LINE (UX round 1, U-1). A pick lengthens the
- * title to "New chat with <name>", and the draft row used to keep the title
- * block's `flex-wrap overflow-clip`: both chips folded onto the clipped second
- * line at 800-900px - unpainted, yet still in the Tab order. The row now takes
- * the live identity controls' no-wrap arm, so the title and the path truncate
- * and the chips (shrink-0) keep their room.
- *
- * Node has no layout engine, so this pins the class contract that decides the
- * geometry; the PR's 640/800/900 frames and their `elementFromPoint` reads are
- * the painted proof.
- */
+test("draftTargetRecentTeams/Agents prioritize profileRecents, back-fill from live sessions by mtime, and intersect live roster", () => {
+	const roster = draftTargetRoster({
+		profiles: [
+			{ name: "a1", kind: "role", source: "custom", description: "" },
+			{ name: "a2", kind: "role", source: "installed", description: "" },
+			{ name: "a3", kind: "role", source: "custom", description: "" },
+		],
+		teams: [
+			{ id: "t1", name: "lopdev", label: "Local Operator Dev", manager: "m" },
+			{ id: "t2", name: "ops", label: "Ops", manager: "m" },
+			{ id: "t3", name: "design", label: "Design", manager: "m" },
+			{ id: "t4", name: "qa", label: "QA", manager: "m" },
+			{ id: "t5", name: "infra", label: "Infra", manager: "m" },
+		],
+	});
+	const sessions = [
+		{ binding: { team: "qa", agent: null }, mtime: 500, archived: false },
+		{ binding: { team: "infra", agent: null }, mtime: 900, archived: true },
+		{ binding: { team: "ops", agent: null }, mtime: 800, archived: false },
+		{ binding: { team: "design", agent: null }, mtime: 300, archived: false },
+		{ binding: { team: "infra", agent: null }, mtime: 200, archived: false },
+		{
+			binding: { team: "deleted-team", agent: null },
+			mtime: 999,
+			archived: false,
+		},
+		{ binding: { team: null, agent: "a3" }, mtime: 700, archived: false },
+		{ binding: { team: null, agent: "a2" }, mtime: 600, archived: true },
+	];
+	const recentTeams = draftTargetRecentTeams({
+		profileRecents: ["lopdev", "deleted-recent"],
+		sessions,
+		rosterTeams: roster.teams,
+	});
+	// Priority 1: lopdev (live); Priority 2: ops (800), qa (500), design (300); capped at 4.
+	assert.deepEqual(
+		recentTeams.map((row) => row.name),
+		["lopdev", "ops", "qa", "design"],
+	);
+	assert.equal(
+		draftTargetShowRecentsBand(recentTeams.length, roster.teams.length),
+		true,
+	);
+	assert.equal(draftTargetShowRecentsBand(0, roster.teams.length), false);
+	assert.equal(
+		draftTargetShowRecentsBand(roster.teams.length, roster.teams.length),
+		false,
+	);
+	assert.equal(draftTargetSearchShown(roster), false);
+	assert.equal(
+		draftTargetSearchShown({
+			teams: roster.teams,
+			agents: [...roster.agents, { kind: "agent", name: "a4", label: "a4" }],
+		}),
+		true,
+	);
+	assert.deepEqual(
+		draftTargetFilterRows(roster.teams, "dev").map((row) => row.name),
+		["lopdev"],
+	);
+
+	const recentAgents = draftTargetRecentAgents({
+		profileRecents: ["a1"],
+		sessions,
+		rosterAgents: roster.agents,
+	});
+	assert.deepEqual(
+		recentAgents.map((row) => row.name),
+		["a1", "a3"],
+	);
+});
+
+test("ChatHeaderDraftTarget renders Recent teams band only when partial recents exist and suppresses when all are recent", async () => {
+	reset();
+	store().stageDraft(undefined, true);
+	useUiPreferencesStore.setState({
+		profileRecents: { agent: [], team: ["lopdev"] },
+	});
+	await withMount(undefined, {}, async (view) => {
+		const menu = await openMenu(view.chip());
+		assert.ok(menu);
+		await waitForRow(menu, "team:ops");
+		assert.match(menu.textContent, RECENT_TEAMS_HEADING);
+		const recentRows = [
+			...menu.querySelectorAll('[data-draft-target-band="recent"]'),
+		].map((row) => row.getAttribute("data-draft-target-row"));
+		assert.deepEqual(recentRows, ["team:lopdev"]);
+	});
+
+	// When every live team is already recent, suppress the duplicate Recents band.
+	useUiPreferencesStore.setState({
+		profileRecents: { agent: [], team: ["lopdev", "ops"] },
+	});
+	await withMount(undefined, {}, async (view) => {
+		const menu = await openMenu(view.chip());
+		assert.ok(menu);
+		await waitForRow(menu, "team:ops");
+		assert.doesNotMatch(menu.textContent, RECENT_TEAMS_HEADING);
+	});
+});
+
+test("ChatHeaderDraftTarget shows search input when combined roster exceeds 8 rows and hides Recents while filtering", async () => {
+	reset();
+	store().stageDraft(undefined, true);
+	useUiPreferencesStore.setState({
+		profileRecents: { agent: [], team: ["team-1"] },
+	});
+	const manyTeams = Array.from({ length: 7 }, (_, i) => ({
+		id: `t-${i + 1}`,
+		name: `team-${i + 1}`,
+		label: `Team ${i + 1}`,
+		manager: "lead",
+	}));
+	const manyProfiles = [
+		{ name: "alpha", kind: "role", source: "custom", description: "" },
+		{ name: "beta", kind: "role", source: "custom", description: "" },
+	];
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	client.setQueryData(["desktop", "teams"], manyTeams);
+	client.setQueryData(["desktop", "profiles"], manyProfiles);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(ChatHeaderDraftTarget, {
+						capabilities: CAPABILITIES,
+					}),
+				),
+			);
+		});
+		const chip = container.querySelector("[data-draft-target-chip]");
+		const menu = await openMenu(chip);
+		assert.ok(menu);
+		const search = menu.querySelector("[data-draft-target-search]");
+		assert.ok(search, "search input renders when combined roster > 8");
+		assert.match(menu.textContent, RECENT_TEAMS_HEADING);
+
+		// Filtering hides Recents band and keeps only matching rows.
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			).set;
+			setter.call(search, "beta");
+			search.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		assert.doesNotMatch(menu.textContent, RECENT_TEAMS_HEADING);
+		assert.deepEqual(rowIds(menu), ["agent:beta"]);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+test("ChatSplashTarget renders 1-click recent team quick-pick chips and hides them once a draft is typed", async () => {
+	reset();
+	const draftKey = store().stageDraft(undefined, true);
+	useUiPreferencesStore.setState({
+		profileRecents: { agent: [], team: ["lopdev"] },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	client.setQueryData(["desktop", "profiles"], PROFILES);
+	client.setQueryData(["desktop", "teams"], TEAMS);
+	const root = createRoot(container);
+	const renderSplash = async (target) => {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(ChatSplashTarget, {
+						target,
+						capabilities: CAPABILITIES,
+						draftKey,
+						deviceSlot: React.createElement("button", {
+							"data-splash-device": "",
+						}),
+					}),
+				),
+			);
+		});
+	};
+	try {
+		await renderSplash(undefined);
+		for (
+			let tick = 0;
+			tick < 40 &&
+			!container.querySelector('[data-splash-recent-team="lopdev"]');
+			tick += 1
+		)
+			await act(async () => new Promise((done) => setTimeout(done, 5)));
+		assert.ok(
+			container.querySelector("[data-splash-device]"),
+			"multi-device slot sits beside the primary splash selector",
+		);
+		const quickChip = container.querySelector(
+			'[data-splash-recent-team="lopdev"]',
+		);
+		assert.ok(quickChip, "recent team quick-pick chip renders");
+		assert.equal(quickChip.getAttribute("aria-pressed"), "false");
+
+		// Clicking stages the team directly and updates profileRecents.
+		await act(async () => {
+			quickChip.click();
+		});
+		assert.deepEqual(store().drafts[store().activeDraftKey]?.target, {
+			kind: "team",
+			name: "lopdev",
+		});
+
+		// Re-clicking active quick-pick chip toggles back to default.
+		await renderSplash({ kind: "team", name: "lopdev" });
+		const activeChip = container.querySelector(
+			'[data-splash-recent-team="lopdev"]',
+		);
+		assert.equal(activeChip.getAttribute("aria-pressed"), "true");
+		await act(async () => {
+			activeChip.click();
+		});
+		assert.equal(store().drafts[store().activeDraftKey]?.target, undefined);
+
+		// Typing in the composer hides the quiet quick-pick row while keeping the primary picker.
+		await act(async () => {
+			input().setCurrentInput(draftKey, "Draft prompt");
+		});
+		assert.equal(
+			container.querySelector("[data-lo-splash-recent-teams]"),
+			null,
+			"quick-pick chips yield once the user starts typing",
+		);
+		assert.ok(
+			container.querySelector("[data-draft-target-chip]"),
+			"primary splash selector remains mounted",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+// ------------------------------------------------ minimal top-bar ChatHeader
+
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { MemoryRouter } = await import("react-router-dom");
 
-function headerRow(props) {
+function renderMinimalHeader(props = {}) {
 	const markup = renderToStaticMarkup(
 		React.createElement(
 			MemoryRouter,
 			{ initialEntries: ["/chat"] },
 			React.createElement(ChatHeader, {
-				agentName: "New chat with Local Operator Dev",
+				agentName: "Minimal Chrome Redesign",
 				description: "/srv/work/local-operator-ui",
 				deviceSlot: React.createElement("button", { "data-device-chip": "" }),
+				draftTargetSlot: React.createElement("button", {
+					"data-draft-target-chip": "team",
+				}),
 				...props,
 			}),
 		),
 	);
 	const host = document.createElement("div");
 	host.innerHTML = markup;
-	const device = host.querySelector("[data-device-chip]");
-	assert.ok(device, "the device chip is drawn");
-	return {
-		row: device.parentElement,
-		path: host.querySelector("[data-header-path]"),
-		title: host.querySelector("[data-header-title]"),
+	return host;
+}
+
+test("minimal top-bar ChatHeader keeps only avatar + single-line title + 3 right controls and strips legacy chips/subtitle", () => {
+	reset();
+	const host = renderMinimalHeader({
+		renameSlotReserved: true,
+		onOpenOptions: () => undefined,
+		onToggleCanvas: () => undefined,
+	});
+	const bar = host.querySelector("[data-workspace-header]");
+	assert.ok(bar, "ChatHeader wears data-workspace-header");
+	assert.ok(
+		bar.hasAttribute("data-titlebar-drag"),
+		"top bar background is a window drag surface",
+	);
+	const title = host.querySelector("[data-header-title]");
+	assert.ok(title, "single-line title is rendered");
+	assert.equal(title.textContent, "Minimal Chrome Redesign");
+	assert.equal(
+		host.querySelector("[data-header-path]"),
+		null,
+		"path/subtitle line is removed from the top bar",
+	);
+	assert.equal(
+		host.querySelector("[data-device-chip]"),
+		null,
+		"device chip is removed from the top bar",
+	);
+	assert.equal(
+		host.querySelector("[data-draft-target-chip]"),
+		null,
+		"draft target chip moved to the center splash, not the top bar",
+	);
+	const overview = host.querySelector("[data-overview-toggle]");
+	assert.ok(overview, "Overview toggle button renders in top-right cluster");
+	assert.equal(overview.getAttribute("aria-pressed"), "true");
+	assert.match(overview.className, ROW_SELECTED);
+	assert.equal(
+		overview.querySelector("[data-overview-attention-dot]"),
+		null,
+		"no attention dot while Overview is visible and unminimized",
+	);
+	const canvasTrigger = host.querySelector("[data-workspace-canvas-trigger]");
+	assert.ok(canvasTrigger, "Workspace canvas launcher renders");
+	assert.equal(
+		canvasTrigger.getAttribute("data-workspace-canvas-trigger"),
+		"closed",
+	);
+});
+
+test("Overview toggle lights danger/info attention dot only when Overview is hidden or minimized and toggles store state on click", async () => {
+	reset();
+	useUiPreferencesStore.setState({
+		overviewCardOpen: false,
+		overviewCardMinimized: false,
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	const root = createRoot(container);
+	const renderHeader = async (props) => {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/chat"] },
+						React.createElement(ChatHeader, {
+							agentName: "Minimal Chrome Redesign",
+							onToggleCanvas: () => undefined,
+							...props,
+						}),
+					),
+				),
+			);
+		});
 	};
-}
+	try {
+		await renderHeader({ openAsksCount: 1 });
+		const infoDot = container.querySelector("[data-overview-attention-dot]");
+		assert.equal(infoDot?.getAttribute("data-overview-attention-dot"), "info");
 
-test("a staged draft's header row does not wrap its chips onto the clipped line", () => {
-	const { row, path, title } = headerRow({
-		draftTargetSlot: React.createElement("button", {
-			"data-draft-target-chip": "team",
-		}),
-	});
-	assert.ok(
-		row.querySelector(":scope > [data-draft-target-chip]"),
-		"both chips share the title row",
-	);
-	assert.match(row.className, MIN_H_5);
-	assert.doesNotMatch(row.className, WRAP_OR_CLIP);
-	assert.match(
-		row.className,
-		OVERFLOW_X_CLIP,
-		"but it stops at its own edge, so a chip never paints over the action cluster",
-	);
-	assert.match(title.className, YIELDS, "the title yields");
-	assert.match(path.className, MIN_W_0, "the path yields too");
-	assert.match(path.className, SHRINK_2, "and first");
-	assert.match(path.className, TRUNCATE);
-	assert.doesNotMatch(path.className, SHRINK_0);
-});
+		await renderHeader({
+			openAsksCount: 1,
+			mcpServers: [
+				{
+					name: "linear",
+					status: "auth_required",
+					problem: true,
+					toolCount: null,
+					qualifier: null,
+					error: null,
+				},
+			],
+		});
+		const dangerDot = container.querySelector("[data-overview-attention-dot]");
+		assert.equal(
+			dangerDot?.getAttribute("data-overview-attention-dot"),
+			"danger",
+			"danger takes precedence over info when an MCP problem exists",
+		);
 
-/*
- * THE INSET OWNS THE TITLE AGAIN (operator, 2026-11-24, PR #2091): #2043 hid the
- * header's title in the workspace and left the tab as the only name, which the
- * operator found too easy to lose. The header now draws the title, then its
- * reserved pencil box, as the LEADING item of the row, before the agent/team
- * chip and the device chip, and it does so with or without workspace tabs.
- */
-/** The leading-title shape, one assertion for the real row and the control. */
-function assertLeadingTitle(row) {
-	const slot = row.firstElementChild;
-	const title = slot.querySelector("[data-header-title]");
-	assert.ok(title, "the title leads the row");
-	assert.equal(title.textContent, "New chat with Local Operator Dev");
-	assert.ok(slot.classList.contains("inline-flex"));
-	assert.ok(!slot.classList.contains("hidden"));
-	assert.ok(
-		slot.lastElementChild.classList.contains("size-5"),
-		"pencil box held",
-	);
-	assert.ok(slot.nextElementSibling.hasAttribute("data-draft-target-chip"));
-	assert.ok(row.lastElementChild.hasAttribute("data-device-chip"));
-}
-const draftChip = () =>
-	React.createElement("button", { "data-draft-target-chip": "team" });
-
-test("the header row leads with the conversation title and its pencil reserve, before the chips", () => {
-	const { row } = headerRow({
-		renameSlotReserved: true,
-		description: "",
-		draftTargetSlot: draftChip(),
-	});
-	assertLeadingTitle(row);
-});
-
-test("negative control: the #2043 shape (hidden, title-less slot) fails the leading-title check", () => {
-	const { row } = headerRow({
-		renameSlotReserved: true,
-		description: "",
-		draftTargetSlot: draftChip(),
-	});
-	const slot = row.firstElementChild;
-	slot.querySelector("[data-header-title]").remove();
-	slot.classList.replace("inline-flex", "hidden");
-	assert.throws(() => assertLeadingTitle(row));
-});
-
-test("negative control: without the agent/team chip the row keeps its wrap-and-clip", () => {
-	const { row, path } = headerRow({});
-	assert.match(row.className, WRAP_AND_CLIP);
-	assert.match(path.className, SHRINK_0, "the path folds away whole");
-	assert.doesNotMatch(path.className, TRUNCATE);
+		// Clicking the Overview toggle opens Overview and clears the dot.
+		await act(async () => {
+			container.querySelector("[data-overview-toggle]").click();
+		});
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(
+			container.querySelector("[data-overview-attention-dot]"),
+			null,
+			"dot clears once Overview is expanded",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
 });
