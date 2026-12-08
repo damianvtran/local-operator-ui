@@ -1485,10 +1485,28 @@ test("default priority filter hides low updates cleanly, surfaces footer + Show 
 		assert.ok(
 			(footer.textContent ?? "").includes("2 low-priority updates hidden"),
 		);
+		assert.ok(
+			(footer.textContent ?? "").includes("·"),
+			"footer renders a quiet dot separator between summary and button (D2)",
+		);
+		assert.ok(
+			footer.className.includes("mx-3"),
+			"list-pane footer uses mx-3 to align with 12px group headers (D3)",
+		);
 		const showAll = mixed.container.querySelector(
 			"[data-notifications-low-hidden-show-all]",
 		);
-		assert.ok(showAll, "inline Show all action renders");
+		assert.ok(showAll, "inline Show low priority action renders");
+		assert.equal(
+			showAll.textContent?.trim(),
+			"Show low priority",
+			"disambiguated from Show all notifications (D1)",
+		);
+		assert.ok(
+			showAll.className.includes("min-h-6") &&
+				showAll.className.includes("underline"),
+			"footer button meets >=24px target floor and has a resting underline (D2)",
+		);
 		await act(async () => {
 			showAll.dispatchEvent(
 				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
@@ -1496,7 +1514,7 @@ test("default priority filter hides low updates cleanly, surfaces footer + Show 
 		});
 		assert.ok(
 			await mixed.settle(() => mixed.rows().length === 3),
-			"clicking Show all reveals all low-priority rows",
+			"clicking Show low priority reveals all low-priority rows",
 		);
 		assert.equal(
 			mixed.container.querySelector("[data-notifications-low-hidden]"),
@@ -1520,7 +1538,9 @@ test("default priority filter hides low updates cleanly, surfaces footer + Show 
 		await mixed.unmount();
 	}
 
-	// 2. Empty All caught up state with only low-priority unread updates: footer STILL appears.
+	// 2. Empty All caught up state with only low-priority unread updates: footer STILL appears,
+	// and switching to All (readState="all") stays in caught_up (never "No notifications yet")
+	// without showing the redundant "Show all notifications" button (D1).
 	const lowOnly = await mount({ items: [lowRow1, lowRow2] });
 	try {
 		assert.ok(
@@ -1540,7 +1560,42 @@ test("default priority filter hides low updates cleanly, surfaces footer + Show 
 			"All caught up still surfaces hidden low-priority updates so the user is never stranded",
 		);
 		assert.ok(
+			emptyFooter.className.includes("px-0") &&
+				emptyFooter.className.includes("py-0"),
+			"centered empty-state footer avoids double horizontal padding (D3)",
+		);
+		assert.ok(
 			(emptyFooter.textContent ?? "").includes("2 low-priority updates hidden"),
+		);
+		// Click "Show all notifications" (switches readState to "all" while Priority stays normal_up).
+		const showAllNotifsBtn = [
+			...lowOnly.container.querySelectorAll("button"),
+		].find((btn) => btn.textContent?.trim() === "Show all notifications");
+		assert.ok(
+			showAllNotifsBtn,
+			"Show all notifications renders in Unread mode",
+		);
+		await act(async () => {
+			showAllNotifsBtn.dispatchEvent(
+				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		assert.ok(
+			await lowOnly.settle(
+				() =>
+					lowOnly.container.querySelector(
+						'[data-notifications-empty="caught_up"]',
+					) !== null &&
+					![...lowOnly.container.querySelectorAll("button")].some(
+						(btn) => btn.textContent?.trim() === "Show all notifications",
+					),
+			),
+			"in All mode with hidden low items, stays caught_up (never 'No notifications yet') and omits redundant Show all notifications button (D1)",
+		);
+		assert.equal(
+			lowOnly.container.querySelector('[data-notifications-empty="none"]'),
+			null,
+			"never contradicts hidden low updates with 'No notifications yet' (D1)",
 		);
 		await act(async () => {
 			lowOnly.container
@@ -1551,9 +1606,166 @@ test("default priority filter hides low updates cleanly, surfaces footer + Show 
 		});
 		assert.ok(
 			await lowOnly.settle(() => lowOnly.rows().length === 2),
-			"Show all from All caught up reveals the hidden low-priority updates",
+			"Show low priority from empty state reveals the hidden low-priority updates",
 		);
 	} finally {
 		await lowOnly.unmount();
+	}
+
+	// 3. Broadest filter ({ kind: "all", priority: "any", from: null }) on a truly empty inbox
+	// must render "none" (in All) or "caught_up" (in Unread), NEVER "filtered" (D1).
+	const emptyAll = await mount({ items: [lowRow1], state: "all" });
+	try {
+		assert.ok(
+			await emptyAll.settle(
+				() =>
+					emptyAll.container.querySelector(
+						"[data-notifications-low-hidden-show-all]",
+					) !== null,
+			),
+		);
+		// Switch priority to Any first so we have the broadest filter active.
+		await act(async () => {
+			emptyAll.container
+				.querySelector("[data-notifications-low-hidden-show-all]")
+				.dispatchEvent(
+					new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+				);
+		});
+		assert.ok(await emptyAll.settle(() => emptyAll.rows().length === 1));
+		// Dismiss the sole low item so the inbox is completely empty under Priority: Any.
+		const dismissRowBtn = emptyAll.container.querySelector(
+			'button[aria-label="Dismiss"]',
+		);
+		assert.ok(dismissRowBtn);
+		await act(async () => {
+			dismissRowBtn.dispatchEvent(
+				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		assert.ok(
+			await emptyAll.settle(
+				() =>
+					emptyAll.container.querySelector(
+						'[data-notifications-empty="none"]',
+					) !== null,
+			),
+			"empty All view under broadest Priority: Any shows 'No notifications yet', never 'Nothing matches these filters' (D1)",
+		);
+		assert.equal(
+			emptyAll.container.querySelector('[data-notifications-empty="filtered"]'),
+			null,
+		);
+	} finally {
+		await emptyAll.unmount();
+	}
+});
+
+test("M1: serverLowUnreadCount follows high_water across facts vs count and Refresh refetches count", async () => {
+	// Scenario A (remote clear): initial count + facts have hw=10, low=5.
+	// Refresh returns facts hw=20, low=0 while stale count keeps hw=10, low=5.
+	// The footer must clear immediately AND Refresh must also trigger notifications.count.
+	let factsState = {
+		items: [],
+		observed: [],
+		waiting: [],
+		next_cursor: null,
+		unread_count: 0,
+		low_unread_count: 5,
+		waiting_count: 0,
+		waiting_unread_count: 0,
+		high_water: 10,
+	};
+	let countState = {
+		unread_count: 0,
+		low_unread_count: 5,
+		waiting_count: 0,
+		waiting_unread_count: 0,
+		high_water: 10,
+	};
+	let countCalls = 0;
+	const page = await mount({ items: [] });
+	try {
+		// Wait for capabilities + initial mount so the toolbar and Refresh button exist.
+		assert.ok(
+			await page.settle(
+				() =>
+					page.container.querySelector("[data-notifications-refresh]") !==
+						null &&
+					!page.container.querySelector("[data-notifications-refresh]")
+						.disabled,
+			),
+			"toolbar and Refresh button mounted",
+		);
+		const originalRequest = window.api.desktop.request;
+		window.api.desktop.request = async (request) => {
+			if (request.op === "notifications.list") {
+				return { status: 200, body: { result: structuredClone(factsState) } };
+			}
+			if (request.op === "notifications.count") {
+				countCalls += 1;
+				return { status: 200, body: { result: structuredClone(countState) } };
+			}
+			return originalRequest(request);
+		};
+		const clickRefresh = async () => {
+			assert.ok(
+				await page.settle(
+					() =>
+						!page.container.querySelector("[data-notifications-refresh]")
+							?.disabled,
+				),
+				"Refresh button enabled",
+			);
+			await act(async () => {
+				page.container
+					.querySelector("[data-notifications-refresh]")
+					.dispatchEvent(
+						new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+					);
+			});
+		};
+		// Trigger initial refresh with hw=10, low=5.
+		await clickRefresh();
+		assert.ok(
+			await page.settle(() =>
+				(
+					page.container.querySelector("[data-notifications-low-hidden]")
+						?.textContent ?? ""
+				).includes("5 low-priority updates hidden"),
+			),
+			"shows 5 hidden low-priority updates at hw=10",
+		);
+		const callsBeforeRefresh = countCalls;
+		// Remote clear: facts jumps to hw=20, low=0 while count stays stale at hw=10, low=5.
+		factsState = { ...factsState, low_unread_count: 0, high_water: 20 };
+		await clickRefresh();
+		assert.ok(
+			await page.settle(
+				() =>
+					page.container.querySelector("[data-notifications-low-hidden]") ===
+					null,
+			),
+			"newer facts high_water (20 > 10) clears hidden-low footer despite stale count (M1)",
+		);
+		assert.ok(
+			countCalls > callsBeforeRefresh,
+			"Refresh button also refetches notifications.count alongside facts (M1)",
+		);
+
+		// Scenario B (reverse): count advances to hw=30, low=4 while facts stays at hw=20, low=0.
+		countState = { ...countState, low_unread_count: 4, high_water: 30 };
+		await clickRefresh();
+		assert.ok(
+			await page.settle(() =>
+				(
+					page.container.querySelector("[data-notifications-low-hidden]")
+						?.textContent ?? ""
+				).includes("4 low-priority updates hidden"),
+			),
+			"newer count high_water (30 > 20) surfaces 4 hidden low-priority updates (M1)",
+		);
+	} finally {
+		await page.unmount();
 	}
 });

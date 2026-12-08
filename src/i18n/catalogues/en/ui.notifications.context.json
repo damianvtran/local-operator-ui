@@ -938,15 +938,15 @@
 		"role": "quiet footer line at the bottom of the Notifications list or empty state when the default 'Normal and above' priority filter hides low-priority updates",
 		"tone": "Plain, calm product voice; sentence case; no emoji.",
 		"note": "English source: {count, plural, one {# low-priority update hidden} other {# low-priority updates hidden}}. Plural: English one/other is source grammar, not a target-locale limit. Use the target locale's native CLDR categories (Russian few/many, etc.) and keep the # count exactly.",
-		"length": "Short UI string; sits inline beside the Show all action button.",
+		"length": "Short UI string; sits inline beside the Show low priority action button.",
 		"placeholders": {
 			"count": "Number of hidden low-priority updates."
 		}
 	},
 	"ui.notifications.low_hidden.show_all": {
-		"role": "inline action button beside the hidden low-priority updates summary; switches the Priority filter to Any so low-priority updates appear",
+		"role": "inline action button beside the hidden low-priority updates summary; switches the Priority filter from Normal and above to Any so low-priority updates appear. Named distinctly from 'Show all notifications' (which switches Read state from Unread to All) so the two actions never compete when both appear in the All caught up empty state.",
 		"tone": "Plain, calm product voice; sentence case; no emoji.",
-		"note": "English source: Show all",
-		"length": "Very short button label; keep compact."
+		"note": "English source: Show low priority",
+		"length": "Short button label; keep compact."
 	}
 }

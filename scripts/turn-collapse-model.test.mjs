@@ -6806,21 +6806,58 @@ test("non-error notify tool rows stay pinned inline while failed/never-sent/stop
 	assert.equal(hiddenIds.has("tool:bash-2"), true);
 	assert.equal(plan.runs[0].segments.length, 2);
 
-	// 2. Live / running notify stays pinned on live turns too, and breaks trace folds.
-	const liveRows = [
+	// 2. In-flight notify calls (`running`/`composing`/`queued`) have no `<FlagLine>`
+	// yet and stay foldable so they never strand a raw ToolRow mid-turn (D5);
+	// once settled (`phase: "done"`), notify pins inline even on a live turn.
+	for (const phase of ["composing", "queued", "running"]) {
+		const inFlight = notifyRow(`tool:notify-${phase}`, { phase, ts: TS + 25 });
+		assert.equal(
+			isPinnedNotifyCall(inFlight.record),
+			false,
+			`in-flight notify (${phase}) must not pin before settling`,
+		);
+		assert.equal(
+			isTraceFoldable(inFlight.record),
+			true,
+			`in-flight notify (${phase}) stays foldable inside its tool group`,
+		);
+	}
+	const inFlightLiveRows = [
+		user("u-notify-inflight"),
+		tool("tool:read-i1", { toolName: "read", ts: TS + 10 }),
+		notifyRow("tool:notify-inflight", { phase: "running", ts: TS + 20 }),
+		tool("tool:read-i2", { toolName: "read", ts: TS + 30 }),
+	];
+	const inFlightPlan = collapsePlan(inFlightLiveRows, {
+		live: true,
+		activeTurn: true,
+	});
+	assert.equal(inFlightPlan.runs[0].segments.length, 1);
+	assert.equal(
+		inFlightPlan.runs[0].segments[0].segmentIds.includes(
+			"tool:notify-inflight",
+		),
+		true,
+		"in-flight notify rolls into the single active tool segment instead of splitting it",
+	);
+
+	const liveSettledRows = [
 		user("u-notify-live"),
 		tool("tool:read-1", { toolName: "read", ts: TS + 10 }),
 		tool("tool:read-2", { toolName: "read", ts: TS + 15 }),
 		tool("tool:read-3", { toolName: "read", ts: TS + 20 }),
-		notifyRow("tool:notify-live", { phase: "running", ts: TS + 25 }),
+		notifyRow("tool:notify-live-done", { phase: "done", ts: TS + 25 }),
 	];
-	const livePlan = collapsePlan(liveRows, { live: true, activeTurn: true });
+	const livePlan = collapsePlan(liveSettledRows, {
+		live: true,
+		activeTurn: true,
+	});
 	const liveHidden = new Set(
 		livePlan.runs[0].segments.flatMap((segment) => segment.segmentIds),
 	);
-	assert.equal(liveHidden.has("tool:notify-live"), false);
-	assert.equal(isTraceFoldable(liveRows[4].record), false);
-	const folded = foldRuns(liveRows, {
+	assert.equal(liveHidden.has("tool:notify-live-done"), false);
+	assert.equal(isTraceFoldable(liveSettledRows[4].record), false);
+	const folded = foldRuns(liveSettledRows, {
 		nameOf: (row) => ledgerName(row.record),
 		failedOf: () => false,
 		isFoldable: (row) => isTraceFoldable(row.record),
@@ -6828,9 +6865,9 @@ test("non-error notify tool rows stay pinned inline while failed/never-sent/stop
 	assert.ok(
 		folded.some(
 			(group) =>
-				group.kind === "row" && group.row.record.id === "tool:notify-live",
+				group.kind === "row" && group.row.record.id === "tool:notify-live-done",
 		),
-		"notify stays outside foldRuns action folds too",
+		"settled notify stays outside foldRuns action folds too",
 	);
 
 	// 3. Quiet groups split around a pinned notify row (matching collapsePlan's pinned seam).

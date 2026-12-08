@@ -569,8 +569,15 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		() => filterItems(waiting, filters),
 		[waiting, filters],
 	);
+	// Prefer whichever authoritative answer (`facts` vs `count`) carries the newer
+	// `high_water` watermark so Refresh / remote clears are never shadowed by a
+	// stale count cache, while newer SSE count frames still take effect immediately.
 	const serverLowUnreadCount =
-		notificationsCount.data?.low_unread_count ?? loaded?.low_unread_count;
+		typeof loaded?.low_unread_count === "number" &&
+		(!notificationsCount.data ||
+			loaded.high_water >= notificationsCount.data.high_water)
+			? loaded.low_unread_count
+			: notificationsCount.data?.low_unread_count;
 	const hiddenLowCount = useMemo(
 		() => hiddenLowPriorityCount(items, filters, serverLowUnreadCount),
 		[items, filters, serverLowUnreadCount],
@@ -638,9 +645,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		loaded !== undefined &&
 		loaded.unread_count === 0 &&
 		loaded.waiting_unread_count === 0 &&
-		typeof (
-			notificationsCount.data?.low_unread_count ?? loaded.low_unread_count
-		) === "number";
+		typeof loaded.low_unread_count === "number";
 	const shouldFillFilteredView = hasClientFilter && !knownNoNormalUnread;
 	const fillingFilteredView =
 		shouldFillFilteredView && order.length === 0 && Boolean(list.hasNextPage);
@@ -1987,11 +1992,19 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const selection = order.filter((item) => effectiveSelected.has(item.id));
 	const showDetail = Boolean(notificationId && openItem);
 	const listHidden = narrow && showDetail;
+	// Only genuinely restrictive filters (Kind, High priority, or From) classify
+	// an empty view as "Nothing matches these filters". Switching Priority to the
+	// broadest "Any" setting must never claim filters hid rows, and when low-priority
+	// updates are hidden we stay in "All caught up" rather than claiming "No notifications yet".
+	const hasRestrictiveFilter =
+		filters.kind !== "all" ||
+		filters.priority === "high" ||
+		filters.from !== null;
 	const emptyKind: "caught_up" | "none" | "filtered" | null =
 		loaded && order.length === 0
-			? filtersActive(filters)
+			? hasRestrictiveFilter
 				? "filtered"
-				: readState === "unread"
+				: readState === "unread" || hiddenLowCount > 0
 					? "caught_up"
 					: "none"
 			: null;
@@ -2091,6 +2104,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 									setStickyRead(new Map());
 									setSettledAskRows(new Map());
 									void list.refresh();
+									void notificationsCount.refetch();
 								}}
 							>
 								<RefreshCw />
@@ -2098,6 +2112,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						</>
 					}
 					loaded={loaded}
+					serverLowUnreadCount={serverLowUnreadCount}
 					bulkEnabled={bulkEnabled}
 					readState={readState}
 					onReadState={(next) => {
@@ -2227,10 +2242,14 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						) : emptyKind ? (
 							<EmptyState
 								kind={emptyKind}
-								onShowAll={() => {
-									setReadState("all");
-									writeStored(READ_STATE_KEY, "all");
-								}}
+								onShowAll={
+									readState === "all"
+										? undefined
+										: () => {
+												setReadState("all");
+												writeStored(READ_STATE_KEY, "all");
+											}
+								}
 								onClearFilters={() => setFilters(DEFAULT_FILTERS)}
 								hiddenLowCount={hiddenLowCount}
 								onShowAllPriorities={() =>
@@ -2619,17 +2638,22 @@ const LowHiddenFooter: FC<{
 	<div
 		data-notifications-low-hidden=""
 		className={cn(
-			"flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-6 py-2.5 text-ink-dim text-meta",
-			centered ? "justify-center" : "border-hairline border-t",
+			"flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink-dim text-meta",
+			centered
+				? "justify-center px-0 py-0"
+				: "mx-3 border-hairline border-t py-1.5",
 		)}
 	>
 		<span>{t("ui.notifications.low_hidden.summary", { count })}</span>
+		<span aria-hidden="true" className="text-ink-muted">
+			·
+		</span>
 		<button
 			type="button"
 			data-notifications-low-hidden-show-all=""
 			onClick={onShowAll}
 			className={cn(
-				"rounded-sm font-medium text-ink-muted underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
+				"-mx-1 inline-flex min-h-6 items-center rounded-sm px-1 font-medium text-ink-muted underline decoration-current/40 underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
 			)}
 		>
 			{t("ui.notifications.low_hidden.show_all")}
@@ -2639,7 +2663,7 @@ const LowHiddenFooter: FC<{
 
 const EmptyState: FC<{
 	kind: "caught_up" | "none" | "filtered";
-	onShowAll: () => void;
+	onShowAll?: () => void;
 	onClearFilters: () => void;
 	hiddenLowCount: number;
 	onShowAllPriorities: () => void;
@@ -2671,7 +2695,7 @@ const EmptyState: FC<{
 					: t("ui.notifications.empty.none.body")}
 			</p>
 		)}
-		{kind === "caught_up" && (
+		{kind === "caught_up" && onShowAll && (
 			<Button variant="secondary" onClick={onShowAll}>
 				{t("ui.notifications.empty.caught_up.show_all")}
 			</Button>
@@ -2741,6 +2765,8 @@ type ToolbarProps = {
 	trailing?: ReactNode;
 	bulkEnabled: boolean;
 	loaded: DesktopNotificationsList | undefined;
+	/** Watermark-resolved `low_unread_count` shared across list facts and count feed. */
+	serverLowUnreadCount?: number;
 	readState: "unread" | "all";
 	onReadState: (next: "unread" | "all") => void;
 	filters: NotificationFilters;
@@ -2789,6 +2815,7 @@ type ToolbarProps = {
 const Toolbar: FC<ToolbarProps> = ({
 	trailing,
 	loaded,
+	serverLowUnreadCount,
 	bulkEnabled,
 	readState,
 	onReadState,
@@ -3028,7 +3055,7 @@ const Toolbar: FC<ToolbarProps> = ({
 							{
 								label: t("ui.notifications.filter.priority"),
 								value: filters.priority,
-								options: ["any", "high", "normal_up"] as const,
+								options: ["normal_up", "high", "any"] as const,
 								isDefault: filters.priority === DEFAULT_FILTERS.priority,
 								set: (value: string) =>
 									setFilters((current) => ({
@@ -3182,7 +3209,7 @@ const Toolbar: FC<ToolbarProps> = ({
 							((loaded?.unread_count ?? 0) +
 								(loaded?.waiting_unread_count ?? 0) +
 								(filters.priority === "any"
-									? (loaded?.low_unread_count ?? 0)
+									? (serverLowUnreadCount ?? loaded?.low_unread_count ?? 0)
 									: 0) ===
 								0 &&
 								visibleUnread === 0)
@@ -3198,7 +3225,7 @@ const Toolbar: FC<ToolbarProps> = ({
 								(loaded.unread_count +
 									loaded.waiting_unread_count +
 									(filters.priority === "any"
-										? (loaded.low_unread_count ?? 0)
+										? (serverLowUnreadCount ?? loaded.low_unread_count ?? 0)
 										: 0) ===
 									0 &&
 									visibleUnread === 0)

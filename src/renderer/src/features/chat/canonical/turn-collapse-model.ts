@@ -488,14 +488,17 @@ export function ownsDetachedMusicJob(record: TranscriptRecord): boolean {
 }
 
 /**
- * A non-error `notify` tool call owns the in-transcript `<FlagLine>` anchor
- * that `in-view-read.ts` observes to mark notifications read on real human
- * engagement. Condensing it behind a closed `<Disclosure>` unmounts `<FlagLine>`
- * even on live turns, breaking in-view auto-read. Failed, never-sent, and
- * stopped calls produced no notification item and roll up into their tool group.
+ * A settled, non-error `notify` tool call owns the in-transcript `<FlagLine>`
+ * anchor that `in-view-read.ts` observes to mark notifications read on real
+ * human engagement. Condensing it behind a closed `<Disclosure>` unmounts
+ * `<FlagLine>` even on live turns, breaking in-view auto-read. In-flight,
+ * failed, never-sent, and stopped calls have no `<FlagLine>` yet (or produced
+ * no notification) and roll up into their tool group instead of stranding a raw
+ * `ToolRow` mid-turn.
  */
 export function isPinnedNotifyCall(record: TranscriptRecord): boolean {
 	if (record.kind !== "tool" || record.toolName !== "notify") return false;
+	if (record.phase !== "done") return false;
 	if (
 		isFailedCall(record) ||
 		record.isError === true ||
