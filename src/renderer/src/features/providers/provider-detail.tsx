@@ -94,7 +94,7 @@ import {
 	RotateCcw,
 	TriangleAlert,
 } from "lucide-react";
-import type { FC, ReactNode } from "react";
+import type { FC, ReactNode, RefObject } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	type BedrockConnectResult,
@@ -563,7 +563,11 @@ const selectableUltraAccount = (row: StoredAccount) =>
 	row.id > 0 &&
 	typeof row.selected === "boolean";
 
-const GoogleAiUltraAccounts: FC = () => {
+const GoogleAiUltraAccounts: FC<{
+	onSignInAgain: () => void;
+	signingIn: boolean;
+	panel: RefObject<HTMLDivElement | null>;
+}> = ({ onSignInAgain, signingIn, panel }) => {
 	const queryClient = useQueryClient();
 	const accounts = useQuery({
 		queryKey: desktopKeys.accounts,
@@ -576,21 +580,43 @@ const GoogleAiUltraAccounts: FC = () => {
 	const groupId = useId();
 	const pending = useRef<number | null>(null);
 	const focusAfterSwitch = useRef<number | null>(null);
+	const focusAfterRemoval = useRef(false);
+	const heading = useRef<HTMLHeadingElement>(null);
+	const signOutTrigger = useRef<HTMLButtonElement | null>(null);
+	const keepButton = useRef<HTMLButtonElement>(null);
+	const [confirmId, setConfirmId] = useState<number | null>(null);
 	const [busyId, setBusyId] = useState<number | null>(null);
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useState<"select" | "remove" | "census" | null>(
+		null,
+	);
+	useEffect(() => {
+		if (confirmId !== null) keepButton.current?.focus();
+		else if (focusAfterRemoval.current) {
+			focusAfterRemoval.current = false;
+			if (document.activeElement === document.body)
+				(heading.current ?? panel.current)?.focus();
+		}
+	}, [confirmId, panel]);
 	// A cached flag from a previous core must not license a write while this
 	// mount is still waiting for the current core's status.
 	const rows =
 		accounts.isSuccess && accounts.isFetchedAfterMount
 			? accounts.data.filter(selectableUltraAccount)
 			: [];
-	if (!rows.length) return null;
+	if (!rows.length && !failed) return null;
+	const locked = busyId !== null || confirmId !== null;
 
 	const select = async (account: StoredAccount, button: HTMLButtonElement) => {
-		if (pending.current !== null || account.selected !== false) return;
+		if (
+			pending.current !== null ||
+			confirmId !== null ||
+			account.selected !== false ||
+			account.state === "sign_in_required"
+		)
+			return;
 		pending.current = account.id;
 		setBusyId(account.id);
-		setFailed(false);
+		setFailed(null);
 		try {
 			const receipt = accountSelectionResultSchema.safeParse(
 				await desktopResult<unknown>({
@@ -599,7 +625,7 @@ const GoogleAiUltraAccounts: FC = () => {
 				}),
 			);
 			if (!receipt.success || receipt.data.id !== account.id) {
-				setFailed(true);
+				setFailed("select");
 				return;
 			}
 
@@ -626,8 +652,47 @@ const GoogleAiUltraAccounts: FC = () => {
 			void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
 		} catch {
 			// Neither an old route's 404 nor a provider diagnostic belongs in this list.
-			setFailed(true);
+			setFailed("select");
 		} finally {
+			pending.current = null;
+			setBusyId(null);
+		}
+	};
+
+	const remove = async (account: StoredAccount, button: HTMLButtonElement) => {
+		if (pending.current !== null || confirmId !== account.id) return;
+		pending.current = account.id;
+		setBusyId(account.id);
+		setFailed(null);
+		let removed = false;
+		try {
+			const receipt = await desktopResult<{ id: number }>({
+				op: "accounts.remove",
+				accountId: account.id,
+				confirmed: true,
+			});
+			if (receipt?.id !== account.id) {
+				setFailed("remove");
+				return;
+			}
+			removed = true;
+			focusAfterRemoval.current = document.activeElement === button;
+			await queryClient.cancelQueries({ queryKey: desktopKeys.accounts });
+			// A deletion may change the selected row. Only core's fresh census
+			// can say which account is now selected; do not appoint a replacement.
+			const current = await accounts.refetch({ throwOnError: true });
+			if (!current.data || current.data.some((row) => row.id === account.id)) {
+				setFailed("census");
+				return;
+			}
+			setConfirmId(null);
+		} catch {
+			setFailed(removed ? "census" : "remove");
+		} finally {
+			if (removed) {
+				void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
+				void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
+			}
 			pending.current = null;
 			setBusyId(null);
 		}
@@ -635,13 +700,22 @@ const GoogleAiUltraAccounts: FC = () => {
 
 	return (
 		<section aria-labelledby={groupId} className={cn("flex flex-col gap-2")}>
-			<h3 id={groupId} className={cn("font-medium text-body-sm text-ink")}>
+			<h3
+				id={groupId}
+				ref={heading}
+				tabIndex={-1}
+				className={cn("font-medium text-body-sm text-ink")}
+			>
 				{t("ui.chat.pickers.slash.source.provider_accounts")}
 			</h3>
 			<ul className={cn("flex flex-col gap-1")}>
 				{rows.map((row) => {
 					const identityId = `${groupId}-${row.id}`;
 					const actionId = `${identityId}-use`; // i18n: ignore DOM id for aria-labelledby
+					const signOutId = `${identityId}-sign-out`; // i18n: ignore DOM id for aria-labelledby
+					const needsSignIn = row.state === "sign_in_required";
+					const actionDisabled = locked || (needsSignIn && signingIn);
+					const confirming = confirmId === row.id;
 					return (
 						<li
 							key={row.id}
@@ -655,38 +729,105 @@ const GoogleAiUltraAccounts: FC = () => {
 							>
 								{row.identity_label}
 							</span>
-							{row.selected ? (
-								<Badge
-									variant="neutral"
-									tabIndex={-1}
-									ref={(node) => {
-										// The pressed control became a status. Keep keyboard
-										// focus in this row unless the user already moved it.
-										if (node && focusAfterSwitch.current === row.id) {
-											focusAfterSwitch.current = null;
-											node.focus();
-										}
-									}}
-								>
-									{t("ui.providers.google_ai_ultra.selected_account")}
-								</Badge>
-							) : (
+							<div className="flex flex-wrap items-center gap-2">
+								{row.selected && (
+									<Badge
+										variant={needsSignIn ? "warning" : "neutral"}
+										tabIndex={-1}
+										ref={(node) => {
+											// The pressed control became a status. Keep keyboard
+											// focus in this row unless the user already moved it.
+											if (node && focusAfterSwitch.current === row.id) {
+												focusAfterSwitch.current = null;
+												node.focus();
+											}
+										}}
+									>
+										{t("ui.providers.google_ai_ultra.selected_account")}
+									</Badge>
+								)}
+								{(needsSignIn || !row.selected) && (
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										aria-labelledby={`${actionId} ${identityId}`}
+										aria-disabled={actionDisabled || undefined}
+										aria-busy={busyId === row.id || undefined}
+										className={cn(actionDisabled && "text-ink-disabled")}
+										onClick={(event) => {
+											if (!needsSignIn) void select(row, event.currentTarget);
+											else if (
+												pending.current === null &&
+												confirmId === null &&
+												!signingIn
+											)
+												onSignInAgain();
+										}}
+									>
+										<span id={actionId}>
+											{needsSignIn
+												? t("ui.providers.provider_detail.sign_in_again")
+												: t("ui.providers.google_ai_ultra.use_account")}
+										</span>
+									</Button>
+								)}
 								<Button
 									type="button"
-									variant="secondary"
+									variant="ghost"
 									size="sm"
-									aria-labelledby={`${actionId} ${identityId}`}
-									aria-disabled={busyId !== null || undefined}
-									aria-busy={busyId === row.id || undefined}
-									className={cn(
-										busyId !== null && "cursor-wait text-ink-disabled",
-									)}
-									onClick={(event) => void select(row, event.currentTarget)}
+									aria-labelledby={`${signOutId} ${identityId}`}
+									aria-expanded={confirming}
+									aria-disabled={locked || undefined}
+									className={cn(locked && "text-ink-disabled")}
+									onClick={(event) => {
+										if (pending.current !== null || confirmId !== null) return;
+										signOutTrigger.current = event.currentTarget;
+										setFailed(null);
+										setConfirmId(row.id);
+									}}
 								>
-									<span id={actionId}>
-										{t("ui.providers.google_ai_ultra.use_account")}
+									<span id={signOutId}>
+										{t("ui.providers.provider_grid.sign_out_variant_351")}
 									</span>
 								</Button>
+							</div>
+							{confirming && (
+								<div className="flex basis-full flex-wrap items-center gap-2">
+									<span className="min-w-0 break-all text-body-sm text-ink">
+										{t(
+											"ui.settings.integrations.integration_row.sign_out_of_name",
+											{ name: row.identity_label },
+										)}
+									</span>
+									<Button
+										ref={keepButton}
+										type="button"
+										variant="ghost"
+										size="sm"
+										aria-disabled={busyId !== null || undefined}
+										className={cn(busyId !== null && "text-ink-disabled")}
+										onClick={() => {
+											if (pending.current !== null) return;
+											setConfirmId(null);
+											setFailed(null);
+											signOutTrigger.current?.focus();
+										}}
+									>
+										{t("ui.providers.provider_grid.keep")}
+									</Button>
+									<Button
+										type="button"
+										variant="danger"
+										size="sm"
+										aria-disabled={busyId !== null || undefined}
+										aria-busy={busyId === row.id || undefined}
+										className={cn(busyId !== null && "text-ink-disabled")}
+										onClick={(event) => void remove(row, event.currentTarget)}
+									>
+										{t("ui.providers.provider_grid.sign_out")}
+									</Button>
+								</div>
 							)}
 						</li>
 					);
@@ -694,7 +835,11 @@ const GoogleAiUltraAccounts: FC = () => {
 			</ul>
 			{failed && (
 				<p role="alert" className={cn("text-danger text-meta")}>
-					{t("ui.providers.google_ai_ultra.switch_failed")}
+					{failed === "select"
+						? t("ui.providers.google_ai_ultra.switch_failed")
+						: failed === "remove"
+							? t("ui.providers.provider_grid.sign_out_did_not_complete")
+							: t("ui.common.errors.desktop_transport_failed")}
 				</p>
 			)}
 		</section>
@@ -714,6 +859,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 }) => {
 	useI18nLocale();
 	const queryClient = useQueryClient();
+	const ultraPanel = useRef<HTMLDivElement>(null);
 	/*
 	 * The verdict on this machine's Radient sign-in. This panel rendered its
 	 * "Signed in" badge from `provider.configured` alone, which is a fact about
@@ -1948,10 +2094,20 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	}
 
 	return (
-		<div className="flex flex-col gap-4">
+		<div
+			className="flex flex-col gap-4"
+			ref={ultraSignIn ? ultraPanel : undefined}
+			tabIndex={ultraSignIn ? -1 : undefined}
+		>
 			{methodTabs}
 			{body}
-			{provider.id === "google-ai-ultra" ? <GoogleAiUltraAccounts /> : null}
+			{ultraSignIn ? (
+				<GoogleAiUltraAccounts
+					onSignInAgain={start}
+					signingIn={flow.phase === "starting" || flow.phase === "active"}
+					panel={ultraPanel}
+				/>
+			) : null}
 			{/*
 			 * PHONE ACCESS, for the one provider whose login owns the phone tunnel.
 			 * Rendered only with a stored Radient credential (the signed-out

@@ -198,6 +198,21 @@ before(async () => {
 			);
 			return;
 		}
+		if (
+			req.method === "DELETE" &&
+			["/v1/auth/accounts/42", "/v1/auth/accounts/999"].includes(req.url)
+		) {
+			const found = req.url === "/v1/auth/accounts/42";
+			res.writeHead(found ? 200 : 404, { "Content-Type": "application/json" });
+			res.end(
+				JSON.stringify(
+					found
+						? { result: { id: 42 } }
+						: { detail: { code: "account_not_found" } },
+				),
+			);
+			return;
+		}
 		if (req.url === "/v1/desktop/attention/seen") {
 			// An older backend is still entitled to refuse the newly admitted ID.
 			res.writeHead(422, { "Content-Type": "application/json" });
@@ -1282,6 +1297,38 @@ test("Ultra account selection is a bodyless authenticated write and preserves 40
 		before,
 		"unpaired and invalid operations never open a socket",
 	);
+});
+
+test("confirmed Ultra account sign-out sends a bodyless authenticated DELETE for one row", async () => {
+	const removal = { op: "accounts.remove", accountId: 42, confirmed: true };
+	const answer = await requestDesktop(removal, url, token);
+	assert.equal(answer.status, 200);
+	assert.deepEqual(answer.body.result, { id: 42 });
+	assert.deepEqual(seen.at(-1), {
+		path: "/v1/auth/accounts/42",
+		method: "DELETE",
+		authorization: `Bearer ${token}`,
+		body: "",
+	});
+	const wrong = await requestDesktop(
+		{ ...removal, accountId: 999 },
+		url,
+		token,
+	);
+	assert.equal(wrong.status, 404);
+	assert.equal(wrong.body.detail.code, "account_not_found");
+	const before = seen.length;
+	assert.equal(
+		(await requestDesktop({ ...removal, confirmed: false }, url, token)).status,
+		422,
+	);
+	assert.equal(
+		(await requestDesktop({ op: removal.op, accountId: 42 }, url, token))
+			.status,
+		422,
+	);
+	assert.equal((await requestDesktop(removal, url, null)).status, 503);
+	assert.equal(seen.length, before, "unconfirmed removal never opens a socket");
 });
 
 test("control catalogues, lifecycle, MCP and Radient use closed main-owned transport", async () => {

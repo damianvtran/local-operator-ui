@@ -118,6 +118,8 @@ export type UsagePayload = {
 	reports: UsageReport[];
 	source: "cached" | "live" | string;
 	fetched_at: number;
+	/** Core's credential-aware census; cached rows alone cannot see a cold login. */
+	probe_available?: boolean | null;
 };
 
 // Mirrors providers/usage.py: a passive allowance is evidence from an ordinary
