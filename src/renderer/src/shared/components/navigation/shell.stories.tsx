@@ -2134,13 +2134,7 @@ export const ChatDockConsole: Story = {
 };
 
 /**
- * The asks drawer HOLDING the slot it borrowed from the browser pane: the rail
- * lights the ASKS item, and nothing else (#896 - the lit item IS the answer; before
- * the move this state lit nothing on the rail and the header carried the only sign
- * of what was open). The browser's flag is down and `askDrawerEvictedPane` records
- * the borrow, which is exactly the state in which lighting the covered pane would
- * say something false; pressing any other item is a swap, and pressing the lit ask
- * item closes its own drawer.
+ * The Fleet Asks drawer holding the right slot while the canvas stays closed.
  */
 export const ChatDockAsksCoveringBrowser: Story = {
 	args: { rightSlotWidth: 0 },
@@ -2149,16 +2143,14 @@ export const ChatDockAsksCoveringBrowser: Story = {
 		useLayoutEffect(() => {
 			useUiPreferencesStore.setState({
 				isAskDrawerOpen: true,
-				askDrawerScope: "session",
+				askDrawerScope: "fleet",
 				isRightCanvasOpen: false,
-				askDrawerEvictedPane: "isRightCanvasOpen",
 				rightSlotWidth,
 				rightSlotRoute: DRAWABLE_ROUTE,
 			});
 			return () => {
 				useUiPreferencesStore.setState({
 					isAskDrawerOpen: false,
-					askDrawerEvictedPane: null,
 					rightSlotRoute: EMPTY_ROUTE,
 				});
 			};

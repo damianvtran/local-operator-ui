@@ -139,8 +139,8 @@ const NO_PANE_OPEN: RightSlotFlagProjection = Object.freeze({
 /**
  * Project the bound conversation's memory onto `isRightCanvasOpen`.
  *
- * Returns `false` while the transient AskDrawer borrows the right slot or when
- * unbound / on a route with no conversation.
+ * Returns `false` while the shell-mounted Fleet AskDrawer borrows the right
+ * slot or when unbound / on a route with no conversation.
  */
 export function memoryProject(
 	memory: RightSlotMemory,

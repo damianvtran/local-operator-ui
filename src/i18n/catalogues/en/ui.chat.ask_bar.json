@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Agent questions",
+	"ui.chat.ask_bar.prev_question": "Previous question",
+	"ui.chat.ask_bar.next_question": "Next question",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {# message since asked} other {# messages since asked}}",
+	"ui.chat.ask_bar.minimize": "Minimize questions",
+	"ui.chat.ask_bar.expand": "Expand questions",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# question waiting} other {# questions waiting}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 question waiting — {preview}",
+	"ui.chat.ask_bar.back": "Back",
+	"ui.chat.ask_bar.next": "Next",
+	"ui.chat.ask_bar.submit": "Submit",
+	"ui.chat.ask_bar.submit_all": "Submit all ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "Submit {count, number, ::group-off} answered",
+	"ui.chat.ask_bar.submitting": "Submitting…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Dismiss options"
+}

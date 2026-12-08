@@ -190,6 +190,23 @@ export type AskOpenVia = "menu" | "chord";
 /** An asks-drawer open request: the queue it is for, and the door that filed it. */
 export type AskOpenIntent = { scope: AskScope; via: AskOpenVia };
 
+/** Per-conversation display mode for the above-composer Session Ask Bar. */
+export type AskBarMode = "expanded" | "minimized";
+
+/**
+ * One-shot jump/focus request for the above-composer Session Ask Bar, filed by
+ * explicit user entry points (Overview asks row, inline transcript "Answer",
+ * composer `secretAsk`, and `panel.ask` shortcut). Consumed and cleared once
+ * applied; never persisted.
+ */
+export type AskBarFocusIntent = {
+	sessionId: string;
+	askId?: string;
+	secret?: boolean;
+	focus: boolean;
+	nonce: number;
+};
+
 /**
  * One press of an ask card's Insert or confirmed Run… (see the state's
  * `consoleCommandIntent`). `command` is already validated by `askCommandOf`;
@@ -523,80 +540,50 @@ type UiPreferencesState = {
 	setBrowserPaneScope: (scope: BrowserPaneScope) => void;
 
 	/**
-	 * Whether the ASKS drawer is open (Session AskDrawer until Slice 5 removes it,
-	 * and Fleet Asks shell drawer in `ChatLayout`).
+	 * Whether the shell-mounted Fleet Asks drawer in `ChatLayout` is open.
+	 * Session asks now live in the above-composer `<AskBar>` (`askBarModeBySession`)
+	 * and no longer mount a right-slot `AskDrawer`.
 	 */
 	isAskDrawerOpen: boolean;
 
 	/**
-	 * WHICH QUEUE THE OPEN DRAWER IS SHOWING — `session` or `fleet`.
-	 *
-	 * THE SCOPE IS CARRIED BY THE ENTRY POINT AND NOT CHOSEN BY THE SURFACE (design
-	 * note §4.4): the composer's status-row item opens `session` and a top-level
-	 * affordance opens `fleet`, and the drawer never picks for itself. It lives here,
-	 * beside the flag it qualifies, for the same reason that flag does — the two are
-	 * ONE fact ("the drawer is open, on this queue") and a second copy would let the
-	 * entry point and the surface it opened disagree about which queue is on screen.
-	 *
-	 * IT IS NOT A SETTING, deliberately. A switcher inside the drawer would make the
-	 * scope a mode the user can be in without having asked for it, which is exactly
-	 * the "a global badge above a session-scoped view" confusion this feature exists
-	 * to remove: from inside a conversation the surface can only be that
-	 * conversation's queue.
-	 *
-	 * IT IS EXCLUDED FROM PERSISTENCE with `isAskDrawerOpen`, for the same reason:
-	 * the scope means nothing while no drawer is open.
+	 * Scope of the shell asks drawer (`"fleet"` in live builds; kept typed as
+	 * `AskScope` for compatibility with shared drawer primitives). Excluded from
+	 * persistence alongside `isAskDrawerOpen`.
 	 */
 	askDrawerScope: AskScope;
 
 	/**
-	 * The DURABLE pane whose slot the asks drawer is currently borrowing, or `null`.
+	 * Set the shell Fleet Asks drawer open state.
 	 *
-	 * A RECORD OF A BORROW, NOT A PREFERENCE, and it exists because the exclusivity
-	 * rule and the persistence rule pull in opposite directions: the drawer must clear
-	 * the other flags to hold the slot (`claimRightSlot`), while those flags are
-	 * exactly what a relaunch restores - so without this the drawer's clearance would
-	 * be written to disk as the user's own choice to close the canvas.
-	 *
-	 * It is excluded from persistence itself (it only means something within the run
-	 * that recorded it, like `runPanelReveal`), and `claimRightSlot` clears it whenever
-	 * a durable pane claims the slot, so a deliberate choice always outranks a return.
-	 */
-	askDrawerEvictedPane: DurableRightSlotPane | null;
-
-	/**
-	 * Set the asks drawer open state, and WHICH QUEUE it is showing.
-	 *
-	 * Opening it closes the other four occupants, by the same construction as
-	 * theirs: one slot, one pane, and the exclusion lives in `claimRightSlot` so no
-	 * call site has to remember it. Whatever pane it displaced is REMEMBERED rather
-	 * than merely cleared, so a close NOBODY ASKED FOR - the drawer withdrawing,
-	 * because its queue emptied or because a carried fleet drawer was retired - puts it
-	 * back (see `askDrawerEvictedPane`); while a close THE USER ASKED FOR, through
-	 * `options.dismissSlot`, is "empty this slot" and deliberately does not (#1079).
-	 *
-	 * IT ALSO CLEARS ANY OPEN REQUEST IN FLIGHT (`askOpenIntent`, round-2 N1): a
-	 * request names an open that is about to happen, so any newer statement about
-	 * the drawer - an open, a close, for this scope or the other - supersedes it.
-	 * The menu row's ONE caller writes its open first and its request second
-	 * (`requestAskOpen`), which is what keeps its own request alive.
-	 *
-	 * THE SCOPE IS A REQUIRED ARGUMENT, not defaulted, because it is the entry
-	 * point's whole contribution: a caller that does not know which queue it is
-	 * opening has no business opening this surface, and a default would silently
-	 * pick the wrong queue for one of the two doors.
-	 *
-	 * @param open - Whether the asks drawer should be open
-	 * @param scope - Which queue the drawer shows
-	 * @param options - `dismissSlot` for a close the USER ASKED FOR, read as "empty
-	 * the slot" rather than as the drawer withdrawing; ignored on an open. See
-	 * `AskDrawerCloseOptions`.
+	 * Opening closes the Right Canvas in the shared right slot; closing with
+	 * `options.dismissSlot` clears the conversation's remembered slot entry,
+	 * while a withdrawal (Escape / queue emptied) projects the conversation's
+	 * remembered Right Canvas back cleanly.
 	 */
 	setAskDrawerOpen: (
 		open: boolean,
 		scope: AskScope,
 		options?: AskDrawerCloseOptions,
 	) => void;
+
+	/**
+	 * Per-conversation expanded/minimized state for the above-composer Session
+	 * Ask Bar (`redesign-spec.md` §5.5). Transient and excluded from persistence.
+	 */
+	askBarModeBySession: Readonly<Record<string, AskBarMode>>;
+
+	/** Update a conversation's Session Ask Bar mode (`"expanded" | "minimized"`). */
+	setAskBarMode: (sessionId: string, mode: AskBarMode) => void;
+
+	/** One-shot jump/focus intent for the Session Ask Bar; transient and unpersisted. */
+	askBarFocusIntent: AskBarFocusIntent | null;
+
+	/** Request the Session Ask Bar to jump to an ask/secret and optionally take focus. */
+	requestAskBarFocus: (intent: Omit<AskBarFocusIntent, "nonce">) => void;
+
+	/** Clear the pending Ask Bar focus intent once consumed. */
+	clearAskBarFocusIntent: (nonce?: number) => void;
 
 	/**
 	 * THE QUEUE the user has just asked to open from the header's `…` menu, and
@@ -1231,6 +1218,10 @@ const activeRightSlotPane = (state: {
 
 /**
  * Whether the current route can actually DRAW the pane that holds the slot.
+ *
+ * Session asks no longer mount a right-slot `AskDrawer` (they live in the
+ * above-composer `<AskBar>`), so `"ask"` is drawable strictly for the shell's
+ * Fleet Asks drawer (`askDrawerScope === "fleet"`).
  */
 const rightSlotPaneDrawable = (
 	pane: RightSlotPane,
@@ -1240,36 +1231,20 @@ const rightSlotPaneDrawable = (
 	},
 ): boolean => {
 	if (pane === "ask") {
-		return (
-			state.askDrawerScope === "fleet" ||
-			(state.rightSlotRoute.mounted && state.rightSlotRoute.session)
-		);
+		return state.askDrawerScope === "fleet";
 	}
 	return state.rightSlotRoute.mounted;
 };
 
 /**
- * The durable flag the drawer is about to borrow the slot from, or null.
- */
-const evictedFlag = (state: {
-	isRightCanvasOpen: boolean;
-	isAskDrawerOpen: boolean;
-}): DurableRightSlotPane | null =>
-	activeRightSlotPane(state) === "canvas" ? "isRightCanvasOpen" : null;
-
-/**
- * Claiming the right slot for either the Unified Right Canvas or AskDrawer.
- * Opening one closes the other and clears any recorded borrow.
+ * Claiming the right slot for either the Unified Right Canvas or Fleet AskDrawer.
+ * Opening one closes the other.
  */
 const claimRightSlot = (
 	pane: "isRightCanvasOpen" | "isAskDrawerOpen",
-): Pick<
-	UiPreferencesState,
-	"isRightCanvasOpen" | "isAskDrawerOpen" | "askDrawerEvictedPane"
-> => ({
+): Pick<UiPreferencesState, "isRightCanvasOpen" | "isAskDrawerOpen"> => ({
 	isRightCanvasOpen: pane === "isRightCanvasOpen",
 	isAskDrawerOpen: pane === "isAskDrawerOpen",
-	askDrawerEvictedPane: null,
 });
 
 /**
@@ -1354,6 +1329,8 @@ export type RightSlotPane = "canvas" | "ask";
 export type RightSlotRouteFacts = {
 	mounted: boolean;
 	session: boolean;
+	/** Answerable open ask count for the active session, driving `panel.ask` routing. */
+	sessionOpenAsks?: number;
 };
 
 /**
@@ -1363,7 +1340,13 @@ export type RightSlotRouteFacts = {
 export const EMPTY_RIGHT_SLOT_ROUTE: RightSlotRouteFacts = Object.freeze({
 	mounted: false,
 	session: false,
+	sessionOpenAsks: 0,
 });
+
+const EMPTY_ASK_BAR_MODES: Readonly<Record<string, AskBarMode>> = Object.freeze(
+	{},
+);
+let askBarFocusNonce = 0;
 
 /**
  * The empty memory: a launch knows no conversation's history yet. Shared so the
@@ -2245,9 +2228,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			rightSlotMemory: EMPTY_RIGHT_SLOT_MEMORY,
 			rightSlotLegacySeed: null,
 			isAskDrawerOpen: false,
-			askDrawerScope: "session",
-			askDrawerEvictedPane: null,
+			askDrawerScope: "fleet",
 			askOpenIntent: null,
+			askBarModeBySession: EMPTY_ASK_BAR_MODES,
+			askBarFocusIntent: null,
 			rightSlotRoute: EMPTY_RIGHT_SLOT_ROUTE,
 			consoleOpenIntent: null,
 			consoleCommandIntent: null,
@@ -2360,55 +2344,18 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 					if (open) {
 						return {
 							...claimRightSlot("isAskDrawerOpen"),
-							/*
-							 * WHICH QUEUE, written with the flag so the two are one update: a
-							 * surface reading `isAskDrawerOpen` between the two writes would
-							 * paint the previous scope's rows for a frame.
-							 */
 							askDrawerScope: scope,
-							/*
-							 * WHAT IT DISPLACED, and ONLY in unbound mode. Bound, the memory already
-							 * holds the displaced pane for this conversation, so a second record would
-							 * be a second answer to give back — and the wrong one the moment the
-							 * drawer outlives a switch (see `isAskDrawerOpen`).
-							 */
-							askDrawerEvictedPane: bound ? null : evictedFlag(state),
-							/*
-							 * AND ANY REQUEST IN FLIGHT IS SUPERSEDED (round-2 N1): an open is a
-							 * newer statement about the drawer than whatever request may be
-							 * racing it, and the row's own caller writes its open BEFORE its
-							 * request, so this never eats the pair it belongs to.
-							 */
 							askOpenIntent: null,
 						};
 					}
 					const closed = {
 						isAskDrawerOpen: false,
-						askDrawerEvictedPane: null,
-						/*
-						 * The close clears any pending request too (round-2 N1): once nothing is
-						 * open, a request that was never consumed has no open left to answer,
-						 * and the next mount of either scope must not inherit it.
-						 */
 						askOpenIntent: null,
 					} as const;
 					if (bound) {
-						/*
-						 * A CLOSE THE USER ASKED FOR EMPTIES THE SLOT (#1079) instead of projecting
-						 * the conversation's memory: the press means "close the panel", which is what
-						 * it means on every sibling item, so the entry is RETRACTED - a closed pane is
-						 * the ABSENCE of an entry (`right-slot-memory.ts`) - and the flags stay as
-						 * the open left them, all false. A close NOBODY ASKED FOR keeps the give-back
-						 * below (UX round 1, U6).
-						 */
 						if (options?.dismissSlot) {
 							return { ...closed, ...dismissedMemory(state) };
 						}
-						/*
-						 * BOUND: the close restores the BOUND conversation's own memory, which is
-						 * the fix for a fleet drawer opened over A's canvas and closed over B —
-						 * the per-run record could only ever name A's pane.
-						 */
 						const projected = memoryProject(
 							state.rightSlotMemory,
 							state.rightSlotKey,
@@ -2419,41 +2366,35 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 							...projected,
 						};
 					}
-					if (state.rightSlotKey === null) {
-						/*
-						 * BOUND, NO CONVERSATION: nothing was displaced (the open wrote no
-						 * record) and there is no memory to restore, so the close only clears the
-						 * flag. A close the user asked for lands here too - there is no entry to
-						 * retract either - BUT IT MUST ALSO SPEND THE PENDING LEGACY SEED (#1079,
-						 * agent review round 1 R2): the seed is the migrated profile's "this
-						 * window was looking at that pane", and it plants itself on the first
-						 * conversation to bind. Left standing, the press that asked for an empty
-						 * slot is followed by a browser pane on the next conversation, which is the
-						 * request it just made, undone one hop later.
-						 */
-						return options?.dismissSlot
-							? { ...closed, rightSlotLegacySeed: null }
-							: closed;
-					}
 					if (options?.dismissSlot) {
-						/*
-						 * UNBOUND, AND THE USER ASKED FOR THE CLOSE (#1079): the per-run borrow
-						 * record is dropped rather than given back - `closed` already nulls it -
-						 * and the global flags stay as the open left them, all false, so the slot
-						 * is empty. A PENDING LEGACY SEED GOES WITH IT for the reason the
-						 * `rightSlotKey === null` arm above gives: this is the other shape of
-						 * "no conversation to hold it yet", and a seed left standing would plant
-						 * the pane this close was asked to empty.
-						 */
 						return { ...closed, rightSlotLegacySeed: null };
 					}
-					return {
-						...closed,
-						...(state.askDrawerEvictedPane === null
-							? null
-							: { [state.askDrawerEvictedPane]: true }),
-					};
+					return closed;
 				});
+			},
+
+			setAskBarMode: (sessionId: string, mode: AskBarMode) => {
+				if (!sessionId) return;
+				const current = get().askBarModeBySession;
+				if (current[sessionId] === mode) return;
+				set({
+					askBarModeBySession: { ...current, [sessionId]: mode },
+				});
+			},
+
+			requestAskBarFocus: (intent: Omit<AskBarFocusIntent, "nonce">) => {
+				if (!intent.sessionId) return;
+				askBarFocusNonce += 1;
+				set({
+					askBarFocusIntent: { ...intent, nonce: askBarFocusNonce },
+				});
+			},
+
+			clearAskBarFocusIntent: (nonce?: number) => {
+				const current = get().askBarFocusIntent;
+				if (current === null) return;
+				if (nonce !== undefined && current.nonce !== nonce) return;
+				set({ askBarFocusIntent: null });
 			},
 
 			requestAskOpen: (scope: AskScope, via: AskOpenVia = "menu") => {
@@ -2592,7 +2533,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				const current = get().rightSlotRoute;
 				if (
 					current.mounted === route.mounted &&
-					current.session === route.session
+					current.session === route.session &&
+					(current.sessionOpenAsks ?? 0) === (route.sessionOpenAsks ?? 0)
 				) {
 					return;
 				}
@@ -2962,7 +2904,8 @@ export function persistedUiPreferences<
 		askOpenIntent: unknown;
 		isAskDrawerOpen: unknown;
 		askDrawerScope: unknown;
-		askDrawerEvictedPane: unknown;
+		askBarModeBySession?: unknown;
+		askBarFocusIntent?: unknown;
 		rightSlotRoute: unknown;
 		isRightCanvasOpen: unknown;
 		rightSlotKey: unknown;
@@ -2981,7 +2924,8 @@ export function persistedUiPreferences<
 	| "askOpenIntent"
 	| "isAskDrawerOpen"
 	| "askDrawerScope"
-	| "askDrawerEvictedPane"
+	| "askBarModeBySession"
+	| "askBarFocusIntent"
 	| "rightSlotRoute"
 	| "isRightCanvasOpen"
 	| "rightSlotKey"
@@ -2996,7 +2940,8 @@ export function persistedUiPreferences<
 		askOpenIntent: _askIntent,
 		isAskDrawerOpen: _drawerOpen,
 		askDrawerScope: _scope,
-		askDrawerEvictedPane: _evicted,
+		askBarModeBySession: _askBarModes,
+		askBarFocusIntent: _askBarFocus,
 		rightSlotRoute: _route,
 		isRightCanvasOpen: _rightCanvasOpen,
 		rightSlotKey: _key,

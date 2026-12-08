@@ -117,7 +117,6 @@ const reset = (overrides = {}) =>
 		rightSlotLegacySeed: null,
 		isRightCanvasOpen: false,
 		isAskDrawerOpen: false,
-		askDrawerEvictedPane: null,
 		rightSlotRoute: EMPTY_RIGHT_SLOT_ROUTE,
 		...overrides,
 	});
@@ -273,11 +272,6 @@ test("(C) a fleet drawer opened on one conversation and closed on another restor
 		false,
 		"the drawer holds the one slot",
 	);
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		null,
-		"bound mode records no borrow: the memory is the record",
-	);
 
 	sessions().setActiveSession("C-B");
 	assert.equal(prefs().isAskDrawerOpen, true, "the drawer follows the user");
@@ -307,18 +301,18 @@ test("(C) a fleet drawer opened on one conversation and closed on another restor
  * (D) ASKS PRECEDENCE. The drawer borrows over the remembered panel, writes no
  * memory of its own, and gives the memory back on close.
  */
-test("(D) the asks drawer borrows the slot over a remembered panel and never writes the memory", () => {
+test("(D) the fleet asks drawer borrows the slot over a remembered panel and never writes the memory", () => {
 	reset();
 	sessions().setActiveSession("D-A");
 	prefs().setRightCanvasOpen(true);
-	prefs().setAskDrawerOpen(true, "session");
+	prefs().setAskDrawerOpen(true, "fleet");
 	assert.equal(prefs().isRightCanvasOpen, false);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[["D-A", "canvas"]],
 		"the drawer is not memory",
 	);
-	prefs().setAskDrawerOpen(false, "session");
+	prefs().setAskDrawerOpen(false, "fleet");
 	assert.equal(
 		prefs().isRightCanvasOpen,
 		true,
@@ -337,13 +331,13 @@ test("(D2) the pressed close empties the slot: the entry goes and the pane does 
 	sessions().setActiveSession("D2-A");
 	prefs().setRightCanvasOpen(true);
 	assert.deepEqual(prefs().rightSlotMemory, [["D2-A", "canvas"]]);
-	prefs().setAskDrawerOpen(true, "session");
+	prefs().setAskDrawerOpen(true, "fleet");
 	assert.equal(
 		prefs().isRightCanvasOpen,
 		false,
 		"the drawer holds the one slot",
 	);
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	assert.equal(prefs().isAskDrawerOpen, false);
 	assert.equal(
 		prefs().isRightCanvasOpen,
@@ -374,26 +368,17 @@ test("(D2) the pressed close empties the slot: the entry goes and the pane does 
 });
 
 /*
- * (D3) UNBOUND, the same press drops the per-run borrow record rather than
- * restoring it - the sibling of (K), where the withdrawing close gives the pane
- * back.
+ * (D3) UNBOUND, closing the fleet drawer leaves the canvas closed (session
+ * asks moved to the in-flow above-composer AskBar, retiring `askDrawerEvictedPane`).
  */
-test("(D3) unbound, the pressed close drops askDrawerEvictedPane instead of restoring it", () => {
+test("(D3) unbound, the pressed close leaves the right slot empty", () => {
 	reset();
 	prefs().setRightCanvasOpen(true);
-	prefs().setAskDrawerOpen(true, "session");
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		"isRightCanvasOpen",
-		"unbound keeps the per-run borrow record",
-	);
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	prefs().setAskDrawerOpen(true, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, true);
+	assert.equal(prefs().isRightCanvasOpen, false);
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	assert.equal(prefs().isAskDrawerOpen, false);
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		null,
-		"the record is dropped, not given back",
-	);
 	assert.equal(
 		prefs().isRightCanvasOpen,
 		false,
@@ -425,8 +410,8 @@ test("(D4) the pressed close spends a pending legacy seed instead of planting it
 
 	/* The other shape: never bound at all, so the key is still `undefined`. */
 	reset({ rightSlotLegacySeed: "canvas" });
-	prefs().setAskDrawerOpen(true, "session");
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	prefs().setAskDrawerOpen(true, "fleet");
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	prefs().bindRightSlotKey("RV-B");
 	assert.equal(
 		prefs().isRightCanvasOpen,
@@ -437,8 +422,8 @@ test("(D4) the pressed close spends a pending legacy seed instead of planting it
 
 	/* A withdrawal still leaves the seed to do its work. */
 	reset({ rightSlotLegacySeed: "canvas" });
-	prefs().setAskDrawerOpen(true, "session");
-	prefs().setAskDrawerOpen(false, "session");
+	prefs().setAskDrawerOpen(true, "fleet");
+	prefs().setAskDrawerOpen(false, "fleet");
 	prefs().bindRightSlotKey("RV-C");
 	assert.equal(
 		prefs().isRightCanvasOpen,
@@ -825,7 +810,7 @@ test("(J) the shared width is identical across a switch between two remembered c
  * (K) UNBOUND. Stories, the desktop rigs and the mini window bind nothing, so the
  * setter behaves as a direct boolean, including the drawer's borrow record.
  */
-test("(K) unbound, the setters behave as global flags with per-run borrow", () => {
+test("(K) unbound, the setters behave as global flags with mutual exclusion", () => {
 	reset();
 	assert.equal(
 		prefs().rightSlotKey,
@@ -835,14 +820,11 @@ test("(K) unbound, the setters behave as global flags with per-run borrow", () =
 	prefs().setRightCanvasOpen(true);
 	assert.equal(prefs().isRightCanvasOpen, true);
 	assert.deepEqual(prefs().rightSlotMemory, [], "unbound writes no memory");
-	prefs().setAskDrawerOpen(true, "session");
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		"isRightCanvasOpen",
-		"unbound keeps the per-run borrow record",
-	);
-	prefs().setAskDrawerOpen(false, "session");
-	assert.equal(prefs().isRightCanvasOpen, true, "and gives the pane back");
+	prefs().setAskDrawerOpen(true, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, true);
+	assert.equal(prefs().isRightCanvasOpen, false);
+	prefs().setAskDrawerOpen(false, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, false);
 	assert.deepEqual(prefs().rightSlotMemory, []);
 });
 

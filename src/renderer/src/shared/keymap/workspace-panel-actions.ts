@@ -7,7 +7,9 @@
  * minimal-chrome redesign (`redesign-spec.md` §2.3 & §4).
  */
 
+import { askBarMinimized } from "@features/chat/ask-open-policy";
 import type { AskScope } from "@features/chat/ask-queue";
+import { handCaretToComposer } from "@features/chat/composer-caret";
 import {
 	CODE_REVIEW_CANVAS_TAB,
 	CONSOLE_CANVAS_TAB,
@@ -220,16 +222,40 @@ export function runWorkspacePanelAction(
 		}
 		case "ask": {
 			if (context.askScope === undefined) return false;
-			const open = !(
-				state.isAskDrawerOpen && state.askDrawerScope === context.askScope
-			);
+			const sessionId = context.sessionId ?? null;
+			const hasSessionOpenAsks =
+				context.askScope === "session" &&
+				Boolean(sessionId) &&
+				(state.rightSlotRoute.sessionOpenAsks ?? 0) > 0;
+			if (hasSessionOpenAsks && sessionId) {
+				const activeEl =
+					typeof document !== "undefined" ? document.activeElement : null;
+				const focusedInsideExpandedAskBar =
+					activeEl !== null &&
+					typeof (activeEl as Element).closest === "function" &&
+					(activeEl as Element).closest('[data-lo-ask-bar="expanded"]') !==
+						null;
+				const currentlyExpanded =
+					state.askBarModeBySession[sessionId] !== "minimized";
+				if (focusedInsideExpandedAskBar && currentlyExpanded) {
+					state.setAskBarMode(sessionId, "minimized");
+					handCaretToComposer();
+					return true;
+				}
+				askBarMinimized.forget(sessionId);
+				state.setAskBarMode(sessionId, "expanded");
+				state.requestAskBarFocus({ sessionId, focus: true });
+				return true;
+			}
+			// Drafts, non-chat routes, or active sessions with 0 open asks toggle Fleet Asks.
+			const open = !(state.isAskDrawerOpen && state.askDrawerScope === "fleet");
 			state.setAskDrawerOpen(
 				open,
-				context.askScope,
+				"fleet",
 				open ? undefined : { dismissSlot: true },
 			);
 			if (open && context.via === "chord") {
-				state.requestAskOpen(context.askScope, "chord");
+				state.requestAskOpen("fleet", "chord");
 			}
 			return true;
 		}

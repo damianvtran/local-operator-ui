@@ -882,3 +882,74 @@ export const createAskOpenView = (
 		startedAtMs,
 	};
 };
+
+/**
+ * In-memory per-conversation record of the exact open ask ID sets the user
+ * explicitly minimized in the above-composer `<AskBar>` (`redesign-spec.md` §5.5).
+ *
+ * Rules:
+ * - Minimizing over `[a-1]` stays minimized across re-renders, polls, and
+ *   conversation switches while every currently open ask ID was in that
+ *   minimized set.
+ * - Any NEW open ask ID arriving (not present in the minimized set) clears the
+ *   record and allows the Ask Bar to auto-expand without stealing focus.
+ * - An empty open queue forgets the record cleanly.
+ */
+export type AskBarMinimizedMemory = {
+	isMinimizedFor: (sessionId: string, openAskIds: readonly string[]) => boolean;
+	record: (sessionId: string, openAskIds: readonly string[]) => void;
+	forget: (sessionId: string) => void;
+	clear: () => void;
+	readonly size: number;
+};
+
+export const createAskBarMinimizedMemory = (): AskBarMinimizedMemory => {
+	const minimized = new Map<string, Set<string>>();
+	return {
+		isMinimizedFor: (sessionId, openAskIds) => {
+			if (!sessionId || openAskIds.length === 0) return false;
+			const held = minimized.get(sessionId);
+			if (held === undefined) return false;
+			return openAskIds.every((id) => held.has(id));
+		},
+		record: (sessionId, openAskIds) => {
+			if (!sessionId || openAskIds.length === 0) return;
+			minimized.set(sessionId, new Set(openAskIds));
+		},
+		forget: (sessionId) => {
+			minimized.delete(sessionId);
+		},
+		clear: () => minimized.clear(),
+		get size() {
+			return minimized.size;
+		},
+	};
+};
+
+/** Module-scoped Ask Bar minimize memory for the renderer's page lifetime. */
+export const askBarMinimized: AskBarMinimizedMemory =
+	createAskBarMinimizedMemory();
+
+export type AskBarAutoExpandDecision =
+	| { action: "expand"; reason: "new-asks" }
+	| { action: "stay-minimized"; reason: "minimized-set" }
+	| { action: "idle"; reason: "no-open-asks" };
+
+/**
+ * Pure decision for whether a conversation's above-composer `<AskBar>` should
+ * auto-expand or remain minimized for the current open ask set.
+ */
+export function decideAskBarAutoExpand(input: {
+	sessionId: string | null | undefined;
+	published: boolean;
+	openAskIds: readonly string[];
+	minimized: Pick<AskBarMinimizedMemory, "isMinimizedFor">;
+}): AskBarAutoExpandDecision {
+	if (!input.sessionId || !input.published || input.openAskIds.length === 0) {
+		return { action: "idle", reason: "no-open-asks" };
+	}
+	if (input.minimized.isMinimizedFor(input.sessionId, input.openAskIds)) {
+		return { action: "stay-minimized", reason: "minimized-set" };
+	}
+	return { action: "expand", reason: "new-asks" };
+}

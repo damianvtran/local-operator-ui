@@ -3325,21 +3325,20 @@ test("the surface's own view registrations are not read as the overlay that hide
 /* (review round 1, F3 and F4)                                       */
 /* ---------------------------------------------------------------- */
 
-test("the unified right canvas is mutually exclusive with the ask drawer", () => {
+test("the unified right canvas is mutually exclusive with the fleet ask drawer", () => {
 	const store = useUiPreferencesStore;
 	store.setState({
 		isRightCanvasOpen: false,
 		isAskDrawerOpen: false,
-		askDrawerEvictedPane: null,
 	});
 	store.getState().setRightCanvasOpen(true);
 	assert.equal(store.getState().isRightCanvasOpen, true);
 
-	store.getState().setAskDrawerOpen(true, "session");
+	store.getState().setAskDrawerOpen(true, "fleet");
 	assert.equal(
 		store.getState().isRightCanvasOpen,
 		false,
-		"opening the ask drawer yields the unified right canvas",
+		"opening the fleet ask drawer yields the unified right canvas",
 	);
 	assert.equal(store.getState().isAskDrawerOpen, true);
 
@@ -3347,14 +3346,13 @@ test("the unified right canvas is mutually exclusive with the ask drawer", () =>
 	assert.equal(
 		store.getState().isAskDrawerOpen,
 		false,
-		"reopening the right canvas closes the ask drawer",
+		"reopening the right canvas closes the fleet ask drawer",
 	);
 	assert.equal(store.getState().isRightCanvasOpen, true);
 
 	store.setState({
 		isRightCanvasOpen: false,
 		isAskDrawerOpen: false,
-		askDrawerEvictedPane: null,
 	});
 });
 

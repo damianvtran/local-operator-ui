@@ -152,6 +152,7 @@ export type OverviewCardProps = {
 	onOpenGoalsHistory: () => void;
 	onOpenSubagent: (childId: string) => void;
 	onToggleAsks: () => void;
+	onFocusAsk?: (askId: string) => void;
 	onOpenUpdates?: () => void;
 	onOpenFleetAsks: () => void;
 };
@@ -304,6 +305,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 	onOpenGoalsHistory,
 	onOpenSubagent,
 	onToggleAsks,
+	onFocusAsk,
 	onOpenUpdates,
 	onOpenFleetAsks,
 }) => {
@@ -540,6 +542,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 						sessionUnreadUpdates={sessionUnreadUpdates}
 						fleetAsksOutstanding={fleetAsksOutstanding}
 						onToggleAsks={onToggleAsks}
+						onFocusAsk={onFocusAsk}
 						onOpenUpdates={onOpenUpdates}
 						onOpenFleetAsks={onOpenFleetAsks}
 					/>

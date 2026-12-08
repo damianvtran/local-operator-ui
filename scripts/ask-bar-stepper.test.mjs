@@ -1,0 +1,1076 @@
+/**
+ * Regression & contract suite for Slice 5:
+ * - Pure multi-ask stepper model (`ask-bar-model.ts`).
+ * - Above-composer sequential `<AskBar>` (`ask-bar.tsx`) sharing `AskQuestionField`
+ *   controls with Fleet `<AskDrawer>`:
+ *   - Multi-ask FIFO flattening, `← 1/N →` navigation preserving drafts & ephemeral secrets.
+ *   - Single-select `200ms` auto-advance (cancelled on quick nav/re-pick, disabled on
+ *     `Other`, NEVER auto-submitting on final step).
+ *   - Multi-select additive checkboxes (no auto-advance), free-text `Enter` advance/submit.
+ *   - Atomic per-ask FIFO `"Submit all (K)"` / `"Submit N answered"` with partial failure
+ *     retaining failed ask draft + ephemeral secret + error and jumping to failed step.
+ *   - `features.ask_dismiss` gating, `!remoteApproval` confirm gating, external
+ *     `AskCommandRow`, borderless `bg-surface` / `data-glass-block` surface contract.
+ *   - 180ms CSS Grid minimize (`grid-template-rows: 1fr` -> `0fr`) & minimized 1-line strip.
+ * - `useAskOpenPolicy` auto-expand on new ask ID set + stay minimized for same set
+ *   (including across remount) without stealing composer focus.
+ * - Composer-safe keyboard scoping (never steals keys typed in composer `<textarea>`)
+ *   and `panel.ask` shortcut routing (AskBar in active session with open asks vs Fleet Asks).
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, beforeEach, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><body></body>", {
+	url: "http://localhost/#/chat",
+});
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.HTMLElement = dom.window.HTMLElement;
+globalThis.HTMLButtonElement = dom.window.HTMLButtonElement;
+globalThis.HTMLInputElement = dom.window.HTMLInputElement;
+globalThis.HTMLTextAreaElement = dom.window.HTMLTextAreaElement;
+globalThis.Element = dom.window.Element;
+globalThis.Node = dom.window.Node;
+globalThis.Event = dom.window.Event;
+globalThis.KeyboardEvent = dom.window.KeyboardEvent;
+globalThis.MouseEvent = dom.window.MouseEvent;
+globalThis.FocusEvent = dom.window.FocusEvent;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+
+const { act, createElement, useState } = await import("react");
+const { createRoot } = await import("react-dom/client");
+
+const storageMap = new Map();
+globalThis.localStorage = {
+	getItem: (key) => storageMap.get(key) ?? null,
+	setItem: (key, value) => storageMap.set(key, value),
+	removeItem: (key) => storageMap.delete(key),
+};
+Object.defineProperty(dom.window, "localStorage", {
+	configurable: true,
+	value: globalThis.localStorage,
+});
+
+after(() => dom.window.close());
+
+const bundle = await build({
+	stdin: {
+		contents: `
+			export {
+				ASK_BAR_AUTO_ADVANCE_MS,
+				answeredStepCount,
+				buildAskSteps,
+				clampStepIndex,
+				completeAsksInQueue,
+				findFirstSecretStepIndex,
+				findStepIndexForAsk,
+				openAskIds,
+				openAskSetKey,
+				resolveAskBarPrimaryCta,
+				stepIsAnswered,
+				nextUnansweredStepIndex,
+			} from "./src/renderer/src/features/chat/components/asks/ask-bar-model";
+			export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";
+			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
+			export {
+				askBarMinimized,
+				createAskBarMinimizedMemory,
+				decideAskBarAutoExpand,
+			} from "./src/renderer/src/features/chat/ask-open-policy";
+			export { useAskOpenPolicy } from "./src/renderer/src/features/chat/use-ask-open-policy";
+			export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";
+			export { runWorkspacePanelAction } from "./src/renderer/src/shared/keymap/workspace-panel-actions";
+			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+			export {
+				clearRegisteredCatalogues,
+				registerCatalogue,
+				setLocale,
+			} from "./src/renderer/src/shared/i18n";
+		`,
+		loader: "tsx",
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	jsx: "automatic",
+	external: [
+		"react",
+		"react-dom",
+		"react-dom/client",
+		"react/jsx-runtime",
+		"react/jsx-dev-runtime",
+	],
+	banner: {
+		js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+	},
+	alias: {
+		"@shared": `${process.cwd()}/src/renderer/src/shared`,
+		"@features": `${process.cwd()}/src/renderer/src/features`,
+	},
+	loader: { ".css": "empty" },
+	define: { "import.meta.env": "{}" },
+	write: false,
+	logLevel: "silent",
+});
+
+const outPath = new URL(
+	`./_ask-bar-stepper-${process.pid}.mjs`,
+	import.meta.url,
+);
+await writeFile(outPath, bundle.outputFiles[0].text);
+let mod;
+try {
+	mod = await import(outPath.href);
+} finally {
+	await unlink(outPath).catch(() => {});
+}
+
+const {
+	ASK_BAR_AUTO_ADVANCE_MS,
+	AskBar,
+	askBarMinimized,
+	askQueueView,
+	buildAskSteps,
+	completeAsksInQueue,
+	createAskBarMinimizedMemory,
+	decideAskBarAutoExpand,
+	nextUnansweredStepIndex,
+	openAskSetKey,
+	registerCatalogue,
+	registerComposerFocus,
+	resolveAskBarPrimaryCta,
+	runWorkspacePanelAction,
+	setLocale,
+	stepIsAnswered,
+	useAskOpenPolicy,
+	useUiPreferencesStore,
+} = mod;
+
+// Register real English catalogues used by AskBar and ask policy.
+for (const file of [
+	"src/i18n/catalogues/en/ui.chat.ask_bar.json",
+	"src/i18n/catalogues/en/ui.chat.ask_panel.json",
+	"src/i18n/catalogues/en/ui.chat.ask_command.json",
+	"src/i18n/catalogues/en/ui.chat.ask_queue.json",
+	"src/i18n/catalogues/en/ui.chat.asks.json",
+	"src/i18n/catalogues/en/ui.common.actions.json",
+]) {
+	const raw = JSON.parse(readFileSync(file, "utf8"));
+	registerCatalogue("en", raw);
+}
+setLocale("en");
+
+const RE_SHADOW_OVERLAY = /\bshadow-overlay\b/;
+const RE_BORDER_UTILITY = /(?:^|\s)border(?:-[a-z0-9[\]-]+)?(?:\s|$)/;
+const RE_ASK_DRAWER_MOUNT = /<AskDrawer\b/;
+const RE_ASK_BAR_MOUNT = /<AskBar\b/;
+const RE_BACKEND_REJECTED = /Backend rejected token/;
+const RE_FIRST_QUESTION = /First question/;
+
+function counterText(host) {
+	return (
+		host
+			.querySelector("[data-lo-ask-bar-counter]")
+			?.firstChild?.textContent?.trim() ?? ""
+	);
+}
+
+const TS = 1_760_000_000_000;
+
+function makeAsk(id, questions, extra = {}) {
+	return {
+		ask_id: id,
+		created_at: TS,
+		expires_at: TS + 600_000,
+		timeout_s: 600,
+		urgent: false,
+		status: "open",
+		delivered: false,
+		questions,
+		...extra,
+	};
+}
+
+function makeOpenRows(asks) {
+	return askQueueView({ asks, asks_open: asks.length }).rows.filter(
+		(row) => row.canAnswer,
+	);
+}
+
+function sleep(ms) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function mount(element) {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	act(() => {
+		root.render(element);
+	});
+	return {
+		host,
+		rerender(next) {
+			act(() => {
+				root.render(next);
+			});
+		},
+		unmount() {
+			act(() => {
+				root.unmount();
+			});
+			host.remove();
+		},
+	};
+}
+
+function clickEl(el) {
+	act(() => {
+		el.dispatchEvent(
+			new MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+}
+
+function keyDown(el, key, extra = {}) {
+	const event = new KeyboardEvent("keydown", {
+		key,
+		bubbles: true,
+		cancelable: true,
+		...extra,
+	});
+	act(() => {
+		el.dispatchEvent(event);
+	});
+	return event;
+}
+
+function setInputValue(input, value) {
+	const proto =
+		input.tagName === "TEXTAREA"
+			? HTMLTextAreaElement.prototype
+			: HTMLInputElement.prototype;
+	const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+	act(() => {
+		setter?.call(input, value);
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+}
+
+beforeEach(() => {
+	storageMap.clear();
+	askBarMinimized.clear();
+	useUiPreferencesStore.setState({
+		isAskDrawerOpen: false,
+		askDrawerScope: "fleet",
+		isRightCanvasOpen: false,
+		askBarModeBySession: {},
+		askBarFocusIntent: null,
+		rightSlotRoute: { mounted: false, session: false, sessionOpenAsks: 0 },
+	});
+});
+
+/* ----------------------------------------------------- Pure stepper model ---- */
+
+test("buildAskSteps flattens multi-ask queue in FIFO order and ignores non-answerable asks", () => {
+	const asks = [
+		makeAsk("a-settled", [{ id: "s1", question: "Already answered?" }], {
+			status: "answered",
+		}),
+		makeAsk("a-1", [
+			{
+				id: "q1",
+				question: "Pick env?",
+				options: [{ label: "Dev" }, { label: "Prod" }],
+			},
+			{ id: "q2", question: "API key?", secret: true },
+		]),
+		makeAsk("a-2", [{ id: "q3", question: "Notes?" }]),
+	];
+	const allRows = askQueueView({ asks, asks_open: 2 }).rows;
+	const steps = buildAskSteps(allRows);
+
+	assert.equal(steps.length, 3);
+	assert.deepEqual(
+		steps.map((s) => `${s.askId}:${s.question.id}`),
+		["a-1:q1", "a-1:q2", "a-2:q3"],
+	);
+	assert.equal(steps[0].questionIndex, 0);
+	assert.equal(steps[0].questionCountInAsk, 2);
+	assert.equal(steps[1].questionIndex, 1);
+	assert.equal(steps[2].questionCountInAsk, 1);
+
+	const drafts = { "a-1": { q1: ["Dev"] } };
+	const secrets = { "a-1": { q2: "sk-secret" } };
+	assert.equal(stepIsAnswered(steps[0], drafts, secrets), true);
+	assert.equal(stepIsAnswered(steps[1], drafts, secrets), true);
+	assert.equal(stepIsAnswered(steps[2], drafts, secrets), false);
+	assert.equal(nextUnansweredStepIndex(steps, 0, drafts, secrets), 2);
+
+	assert.equal(
+		openAskSetKey(allRows),
+		openAskSetKey([...allRows].reverse()),
+		"openAskSetKey is order-insensitive for the same open ask set",
+	);
+	const complete = completeAsksInQueue(allRows, drafts, secrets);
+	assert.deepEqual(
+		complete.map((row) => row.ask.ask_id),
+		["a-1"],
+	);
+	assert.deepEqual(
+		resolveAskBarPrimaryCta({
+			stepsCount: 3,
+			stepIndex: 2,
+			openAskCount: 2,
+			completeAskCount: 1,
+			currentStepAnswered: false,
+		}),
+		{ kind: "submit_partial", count: 1, disabled: false },
+	);
+	assert.deepEqual(
+		resolveAskBarPrimaryCta({
+			stepsCount: 3,
+			stepIndex: 0,
+			openAskCount: 2,
+			completeAskCount: 2,
+			currentStepAnswered: true,
+		}),
+		{ kind: "submit_all", count: 2, disabled: false },
+	);
+});
+
+/* ------------------------------------------- Multi-ask stepper & secrets ---- */
+
+test("AskBar navigates across 2+ asks preserving drafts and keeping secrets strictly ephemeral", () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-1", [
+			{
+				id: "env",
+				question: "Target environment?",
+				options: [{ label: "Staging" }, { label: "Production" }],
+			},
+			{ id: "token", question: "Deploy token?", secret: true },
+		]),
+		makeAsk("a-2", [{ id: "note", question: "Release note?" }]),
+	]);
+
+	let latestDrafts = {};
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		latestDrafts = drafts;
+		return createElement(AskBar, {
+			sessionId: "sess-1",
+			openRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+
+	const view = mount(createElement(Harness));
+	try {
+		const bar = view.host.querySelector("[data-lo-ask-bar]");
+		assert.ok(bar, "AskBar mounts");
+		assert.equal(bar.getAttribute("data-lo-ask-bar"), "expanded");
+		assert.equal(bar.getAttribute("data-glass-block"), "");
+		assert.ok(bar.className.includes("bg-surface"), "uses bg-surface ground");
+		assert.ok(bar.className.includes("rounded-md"), "uses rounded-md");
+		assert.equal(
+			RE_SHADOW_OVERLAY.test(bar.className),
+			false,
+			"in-flow AskBar never uses shadow-overlay",
+		);
+		assert.equal(
+			RE_BORDER_UTILITY.test(bar.className),
+			false,
+			"in-flow AskBar carries zero border stroke",
+		);
+
+		assert.equal(counterText(view.host), "1 / 3");
+
+		// Pick Staging on step 1, immediately step forward to step 2 (secret).
+		const stagingBtn = view.host.querySelectorAll("button[data-ask-option]")[0];
+		clickEl(stagingBtn);
+		const nextBtn = view.host.querySelector("[data-lo-ask-bar-next]");
+		clickEl(nextBtn);
+		assert.equal(counterText(view.host), "2 / 3");
+
+		const secretInput = view.host.querySelector(
+			'input[type="password"][data-ask-secret="token"]',
+		);
+		assert.ok(secretInput, "renders masked password input for secret step");
+		setInputValue(secretInput, "super-secret-value");
+
+		// Step forward to ask 2 and type release note, then step back to step 2.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-next]"));
+		assert.equal(counterText(view.host), "3 / 3");
+		const noteField = view.host.querySelector(
+			"[data-lo-ask-bar-body] textarea",
+		);
+		assert.ok(noteField, "free-text step renders open answer field");
+		setInputValue(noteField, "Ship slice 5");
+
+		// Step back to step 2: ephemeral secret survives navigation, never leaks to drafts or localStorage.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-prev]"));
+		const restoredSecret = view.host.querySelector(
+			'input[type="password"][data-ask-secret="token"]',
+		);
+		assert.equal(restoredSecret?.value, "super-secret-value");
+		assert.equal(
+			JSON.stringify(latestDrafts).includes("super-secret-value"),
+			false,
+			"secret never enters askDrafts",
+		);
+		assert.equal(
+			[...storageMap.values()].some((v) =>
+				String(v).includes("super-secret-value"),
+			),
+			false,
+			"secret never enters localStorage",
+		);
+
+		// Primary CTA advertises truthful multi-ask Submit all (2).
+		const primary = view.host.querySelector("[data-lo-ask-bar-primary]");
+		assert.equal(primary?.textContent?.trim(), "Submit all (2)");
+	} finally {
+		view.unmount();
+	}
+});
+
+/* ------------------------------ 200ms auto-advance & never auto-submit ---- */
+
+test("single-select auto-advances after 200ms, cancels on quick nav, skips Other, and never auto-submits on final step", async () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-1", [
+			{
+				id: "q1",
+				question: "Step one?",
+				options: [{ label: "Alpha" }, { label: "Beta" }],
+			},
+			{
+				id: "q2",
+				question: "Step two?",
+				options: [{ label: "One" }, { label: "Two" }],
+			},
+		]),
+	]);
+
+	let submitted = 0;
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		return createElement(AskBar, {
+			sessionId: "sess-adv",
+			openRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+			onAnswer: async () => {
+				submitted += 1;
+				return { status: "sent" };
+			},
+		});
+	}
+
+	const view = mount(createElement(Harness));
+	try {
+		// 1. Clicking "Other" must NOT auto-advance.
+		const otherBtn = view.host.querySelector("[data-ask-option-other]");
+		assert.ok(otherBtn, "Other option is offered");
+		clickEl(otherBtn);
+		await act(async () => {
+			await sleep(ASK_BAR_AUTO_ADVANCE_MS + 60);
+		});
+		assert.equal(counterText(view.host), "1 / 2", "Other never auto-advances");
+
+		// 2. Clicking a predefined option schedules 200ms auto-advance to step 2.
+		clickEl(view.host.querySelectorAll("button[data-ask-option]")[0]);
+		assert.equal(
+			counterText(view.host),
+			"1 / 2",
+			"has not jumped synchronously before 200ms",
+		);
+		await act(async () => {
+			await sleep(ASK_BAR_AUTO_ADVANCE_MS + 80);
+		});
+		assert.equal(
+			counterText(view.host),
+			"2 / 2",
+			"auto-advanced to step 2 after 200ms",
+		);
+
+		// 3. Picking an option on the FINAL step must NEVER auto-submit.
+		clickEl(view.host.querySelectorAll("button[data-ask-option]")[1]);
+		await act(async () => {
+			await sleep(ASK_BAR_AUTO_ADVANCE_MS + 80);
+		});
+		assert.equal(submitted, 0, "final step never auto-submits");
+		assert.equal(
+			view.host.querySelector("[data-lo-ask-bar-primary]")?.textContent?.trim(),
+			"Submit",
+		);
+
+		// 4. Going back to step 1, picking Beta, and immediately hitting Prev/Next cancels auto-advance.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-prev]"));
+		assert.equal(counterText(view.host), "1 / 2");
+		clickEl(view.host.querySelectorAll("button[data-ask-option]")[1]);
+		// Cancel by clicking the counter's next then prev inside 200ms window.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-next]"));
+		clickEl(view.host.querySelector("[data-lo-ask-bar-prev]"));
+		await act(async () => {
+			await sleep(ASK_BAR_AUTO_ADVANCE_MS + 80);
+		});
+		assert.equal(
+			counterText(view.host),
+			"1 / 2",
+			"manual navigation cancelled pending auto-advance timer",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+test("multi-select options never auto-advance", async () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-multi", [
+			{
+				id: "tags",
+				question: "Select tags",
+				multi: true,
+				options: [{ label: "Web" }, { label: "API" }],
+			},
+			{ id: "next", question: "Second step?" },
+		]),
+	]);
+
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		return createElement(AskBar, {
+			sessionId: "sess-multi",
+			openRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+
+	const view = mount(createElement(Harness));
+	try {
+		const options = view.host.querySelectorAll("button[data-ask-option]");
+		clickEl(options[0]);
+		clickEl(options[1]);
+		await act(async () => {
+			await sleep(ASK_BAR_AUTO_ADVANCE_MS + 80);
+		});
+		assert.equal(
+			counterText(view.host),
+			"1 / 2",
+			"multi-select stays on step 1",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+/* ---------------- Atomic FIFO Submit all + partial failure recovery -------- */
+
+test("atomic FIFO Submit all clears succeeded ask secrets, retains failed ask secret/draft/error, and jumps to failed step", async () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-1", [{ id: "s1", question: "First token?", secret: true }]),
+		makeAsk("a-2", [{ id: "s2", question: "Second token?", secret: true }]),
+	]);
+
+	const calls = [];
+	let outcomesState = {};
+	let expandedState = true;
+
+	function Harness({ outcomes = {}, rows = openRows }) {
+		const [drafts, setDrafts] = useState({});
+		const [expanded, setExpanded] = useState(true);
+		expandedState = expanded;
+		return createElement(AskBar, {
+			sessionId: "sess-batch",
+			openRows: rows,
+			expanded,
+			onSetExpanded: setExpanded,
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+			outcomes,
+			onAnswer: async (askId, answers) => {
+				calls.push({ askId, answers });
+				if (askId === "a-1") return { status: "sent" };
+				outcomesState = {
+					"a-2": { sending: false, refused: "Backend rejected token" },
+				};
+				return { status: "failed" };
+			},
+		});
+	}
+
+	const view = mount(createElement(Harness, { outcomes: outcomesState }));
+	try {
+		// Enter secret on ask 1
+		setInputValue(
+			view.host.querySelector('input[data-ask-secret="s1"]'),
+			"tok-one",
+		);
+		// Advance to ask 2 and enter secret
+		clickEl(view.host.querySelector("[data-lo-ask-bar-next]"));
+		setInputValue(
+			view.host.querySelector('input[data-ask-secret="s2"]'),
+			"tok-two",
+		);
+		// Step back to step 1 before hitting Submit all so we verify the jump to ask 2 on failure!
+		clickEl(view.host.querySelector("[data-lo-ask-bar-prev]"));
+		assert.equal(counterText(view.host), "1 / 2");
+
+		const primary = view.host.querySelector("[data-lo-ask-bar-primary]");
+		assert.equal(primary?.textContent?.trim(), "Submit all (2)");
+		await act(async () => {
+			primary.dispatchEvent(
+				new MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+			await sleep(0);
+		});
+
+		// Re-render with updated outcomes (as ChatPage does when refusal lands).
+		view.rerender(createElement(Harness, { outcomes: outcomesState }));
+
+		assert.deepEqual(calls, [
+			{ askId: "a-1", answers: { s1: ["tok-one"] } },
+			{ askId: "a-2", answers: { s2: ["tok-two"] } },
+		]);
+		assert.equal(
+			expandedState,
+			true,
+			"AskBar stays expanded after partial failure",
+		);
+		assert.equal(
+			counterText(view.host),
+			"2 / 2",
+			"jumped directly to the first failed ask",
+		);
+		assert.equal(
+			view.host.querySelector('input[data-ask-secret="s2"]')?.value,
+			"tok-two",
+			"failed ask keeps its ephemeral secret for retry",
+		);
+		assert.match(
+			view.host.querySelector("[data-lo-ask-bar-error]")?.textContent ?? "",
+			RE_BACKEND_REJECTED,
+		);
+
+		// Step back to ask 1 to confirm its ephemeral secret was wiped on success.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-prev]"));
+		assert.equal(
+			view.host.querySelector('input[data-ask-secret="s1"]')?.value,
+			"",
+			"succeeded ask wiped its ephemeral secret immediately",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+/* ----------- features.ask_dismiss, remoteApproval, external command row ---- */
+
+test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval is true, and mounts AskCommandRow outside scroll body", () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-cmd", [
+			{
+				id: "q1",
+				question: "Run `pnpm test`?",
+				options: [{ label: "Done" }],
+				command: "pnpm test",
+				command_target: "user",
+			},
+		]),
+	]);
+
+	// 1. Without onDismiss + with remoteApproval=true
+	const view = mount(
+		createElement(AskBar, {
+			sessionId: "sess-cap",
+			openRows,
+			expanded: true,
+			onSetExpanded: () => {},
+			drafts: { "a-cmd": { q1: ["Done"] } },
+			onDraftChange: () => {},
+			onConfirm: () => {},
+			onCommand: () => true,
+			approvalSessionIdOf: () => "sess-cap",
+			approvalPlacement: {
+				subscribe: () => () => {},
+				isRemote: () => true,
+			},
+		}),
+	);
+	try {
+		assert.equal(
+			view.host.querySelector("[data-lo-ask-bar-dismiss]"),
+			null,
+			"zero dismiss menu rendered when features.ask_dismiss is absent",
+		);
+		assert.equal(
+			view.host.querySelector("[data-lo-ask-bar-confirm]"),
+			null,
+			"Confirm and send is hidden when remoteApproval is true",
+		);
+
+		const body = view.host.querySelector("[data-lo-ask-bar-body]");
+		const commandRow = view.host.querySelector("[data-ask-command]");
+		assert.ok(body, "scroll body exists");
+		assert.ok(commandRow, "suggested command row exists");
+		assert.equal(
+			body.contains(commandRow),
+			false,
+			"AskCommandRow lives outside the max-h-[28vh] scroll body so Insert/Run never clips",
+		);
+
+		// 2. Re-render with onDismiss + local approval (remoteApproval=false)
+		view.rerender(
+			createElement(AskBar, {
+				sessionId: "sess-cap",
+				openRows,
+				expanded: true,
+				onSetExpanded: () => {},
+				drafts: { "a-cmd": { q1: ["Done"] } },
+				onDraftChange: () => {},
+				onDismiss: () => {},
+				onConfirm: () => {},
+				onCommand: () => true,
+				approvalSessionIdOf: () => "sess-cap",
+				approvalPlacement: {
+					subscribe: () => () => {},
+					isRemote: () => false,
+				},
+			}),
+		);
+		assert.ok(
+			view.host.querySelector("[data-lo-ask-bar-dismiss]"),
+			"dismiss menu trigger renders when features.ask_dismiss is advertised",
+		);
+		assert.ok(
+			view.host.querySelector("[data-lo-ask-bar-confirm]"),
+			"Confirm and send renders when local and ask is complete",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+/* ---------------- Minimize transition, auto-open policy & remount ---------- */
+
+test("useAskOpenPolicy auto-expands without stealing composer focus, remembers minimized set across remount, and re-expands on new ask ID", () => {
+	const composer = document.createElement("textarea");
+	document.body.appendChild(composer);
+	composer.focus();
+	assert.equal(document.activeElement, composer);
+
+	const mem = createAskBarMinimizedMemory();
+	assert.equal(
+		decideAskBarAutoExpand({
+			sessionId: "s-1",
+			published: true,
+			openAskIds: ["a-1"],
+			minimized: mem,
+		}).action,
+		"expand",
+	);
+	mem.record("s-1", ["a-1"]);
+	assert.equal(
+		decideAskBarAutoExpand({
+			sessionId: "s-1",
+			published: true,
+			openAskIds: ["a-1"],
+			minimized: mem,
+		}).action,
+		"stay-minimized",
+	);
+	assert.equal(
+		decideAskBarAutoExpand({
+			sessionId: "s-1",
+			published: true,
+			openAskIds: ["a-1", "a-2"],
+			minimized: mem,
+		}).action,
+		"expand",
+		"new ask ID triggers re-expand",
+	);
+
+	let policyApi = null;
+	function PolicyHost({ asks }) {
+		const queue = askQueueView({ asks, asks_open: asks.length });
+		const policy = useAskOpenPolicy({ sessionId: "s-live", view: queue });
+		policyApi = policy;
+		return createElement(
+			"div",
+			null,
+			createElement("output", { "data-announce": "" }, policy.announcement),
+			createElement(AskBar, {
+				sessionId: "s-live",
+				openRows: queue.rows.filter((r) => r.canAnswer),
+				expanded: policy.mode === "expanded",
+				onSetExpanded: (next) =>
+					policy.setMode(next ? "expanded" : "minimized"),
+				drafts: {},
+				onDraftChange: () => {},
+			}),
+		);
+	}
+
+	const ask1 = makeAsk("a-1", [{ id: "q1", question: "First question?" }]);
+	const ask2 = makeAsk("a-2", [{ id: "q2", question: "Second question?" }]);
+
+	const view = mount(createElement(PolicyHost, { asks: [ask1] }));
+	try {
+		assert.equal(policyApi.mode, "expanded");
+		assert.equal(
+			document.activeElement,
+			composer,
+			"auto-expand NEVER steals focus from composer",
+		);
+		assert.ok(
+			(view.host.querySelector("[data-announce]")?.textContent ?? "").length >
+				0,
+			"polite announcement emitted on policy auto-expand",
+		);
+
+		// Minimize AskBar via its minimize button.
+		clickEl(view.host.querySelector("[data-lo-ask-bar-minimize]"));
+		assert.equal(policyApi.mode, "minimized");
+		assert.equal(
+			view.host
+				.querySelector("[data-lo-ask-bar]")
+				?.getAttribute("data-lo-ask-bar"),
+			"minimized",
+		);
+		const strip = view.host.querySelector("[data-lo-ask-bar-expand]");
+		assert.ok(strip, "minimized 1-line strip renders");
+		assert.match(strip.textContent ?? "", RE_FIRST_QUESTION);
+
+		// Unmount & remount with SAME ask set -> stays minimized.
+		view.unmount();
+		const remountSame = mount(createElement(PolicyHost, { asks: [ask1] }));
+		try {
+			assert.equal(
+				policyApi.mode,
+				"minimized",
+				"stays minimized across remount for identical ask set",
+			);
+		} finally {
+			remountSame.unmount();
+		}
+
+		// Remount after a NEW ask ID arrived while away -> auto-expands!
+		const remountNew = mount(createElement(PolicyHost, { asks: [ask1, ask2] }));
+		try {
+			assert.equal(
+				policyApi.mode,
+				"expanded",
+				"re-expands automatically when a new ask ID arrives while minimized",
+			);
+			assert.equal(
+				document.activeElement,
+				composer,
+				"re-expand still never steals composer focus",
+			);
+		} finally {
+			remountNew.unmount();
+		}
+	} finally {
+		composer.remove();
+	}
+});
+
+/* ---------------- Composer-safe keyboard scoping & panel.ask --------------- */
+
+test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal composer keys, and Esc minimizes returning focus to composer", () => {
+	const openRows = makeOpenRows([
+		makeAsk("a-kb", [
+			{
+				id: "q1",
+				question: "Choose color",
+				options: [{ label: "Red" }, { label: "Blue" }],
+			},
+			{
+				id: "q2",
+				question: "Choose size",
+				options: [{ label: "Small" }, { label: "Large" }],
+			},
+		]),
+	]);
+
+	const composer = document.createElement("textarea");
+	document.body.appendChild(composer);
+	const unregister = registerComposerFocus(
+		() => composer.focus(),
+		() => composer,
+	);
+
+	let expandedState = true;
+	let latestDrafts = {};
+	function Harness() {
+		const [expanded, setExpanded] = useState(true);
+		const [drafts, setDrafts] = useState({});
+		expandedState = expanded;
+		latestDrafts = drafts;
+		return createElement(AskBar, {
+			sessionId: "sess-kb",
+			openRows,
+			expanded,
+			onSetExpanded: setExpanded,
+			drafts,
+			onDraftChange: (askId, next) =>
+				setDrafts((cur) => ({ ...cur, [askId]: next })),
+		});
+	}
+
+	const view = mount(createElement(Harness));
+	try {
+		// 1. Typing digits, arrows, Enter inside composer textarea must NEVER touch AskBar.
+		composer.focus();
+		for (const key of [
+			"1",
+			"2",
+			"ArrowRight",
+			"ArrowLeft",
+			"ArrowDown",
+			"Enter",
+		]) {
+			keyDown(composer, key);
+		}
+		assert.deepEqual(
+			latestDrafts,
+			{},
+			"composer typing never selects AskBar options",
+		);
+		assert.equal(
+			counterText(view.host),
+			"1 / 2",
+			"composer arrows never step AskBar",
+		);
+		assert.equal(expandedState, true);
+
+		// 2. Focus inside [data-lo-ask-bar] (non-input): `2` picks Blue, ArrowRight steps to 2/2.
+		const bar = view.host.querySelector("[data-lo-ask-bar]");
+		bar.focus();
+		keyDown(bar, "2");
+		assert.deepEqual(latestDrafts["a-kb"]?.q1, ["Blue"]);
+
+		keyDown(bar, "ArrowRight");
+		assert.equal(counterText(view.host), "2 / 2");
+
+		// 3. ArrowDown moves focus onto first option button.
+		keyDown(bar, "ArrowDown");
+		assert.equal(
+			document.activeElement?.getAttribute("data-ask-option"),
+			"Small",
+		);
+
+		// 4. Escape inside [data-lo-ask-bar] minimizes, calls preventDefault, and hands caret to composer.
+		const escEvent = keyDown(document.activeElement, "Escape");
+		assert.equal(escEvent.defaultPrevented, true);
+		assert.equal(expandedState, false);
+		assert.equal(
+			document.activeElement,
+			composer,
+			"Escape returns focus cleanly to composer",
+		);
+	} finally {
+		unregister();
+		view.unmount();
+		composer.remove();
+	}
+});
+
+test("panel.ask focuses/toggles AskBar in an active session with open asks and toggles Fleet Asks otherwise", () => {
+	// 1. Active session with open asks -> expands & requests focus on AskBar.
+	useUiPreferencesStore.setState({
+		rightSlotRoute: { mounted: true, session: true, sessionOpenAsks: 2 },
+		askBarModeBySession: { "sess-a": "minimized" },
+	});
+	assert.equal(
+		runWorkspacePanelAction("ask", {
+			sessionId: "sess-a",
+			askScope: "session",
+			via: "chord",
+		}),
+		true,
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().askBarModeBySession["sess-a"],
+		"expanded",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().askBarFocusIntent?.sessionId,
+		"sess-a",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().isAskDrawerOpen,
+		false,
+		"session panel.ask does not open right-slot Fleet AskDrawer",
+	);
+
+	// 2. Active session with 0 open asks -> toggles Fleet Asks drawer.
+	useUiPreferencesStore.setState({
+		rightSlotRoute: { mounted: true, session: true, sessionOpenAsks: 0 },
+		isAskDrawerOpen: false,
+	});
+	assert.equal(
+		runWorkspacePanelAction("ask", {
+			sessionId: "sess-a",
+			askScope: "session",
+			via: "chord",
+		}),
+		true,
+	);
+	assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, true);
+	assert.equal(useUiPreferencesStore.getState().askDrawerScope, "fleet");
+
+	// 3. Draft (no session) -> toggles Fleet Asks drawer closed.
+	assert.equal(
+		runWorkspacePanelAction("ask", {
+			sessionId: undefined,
+			askScope: "fleet",
+			via: "chord",
+		}),
+		true,
+	);
+	assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, false);
+});
+
+test("chat-content.tsx mounts AskBar and no longer mounts session AskDrawer", () => {
+	const content = readFileSync(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+		"utf8",
+	);
+	assert.equal(
+		RE_ASK_DRAWER_MOUNT.test(content),
+		false,
+		"session AskDrawer mount retired from chat-content.tsx",
+	);
+	assert.equal(
+		RE_ASK_BAR_MOUNT.test(content),
+		true,
+		"AskBar mounted in chat-content.tsx",
+	);
+});

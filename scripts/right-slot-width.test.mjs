@@ -265,12 +265,12 @@ test("the drawable half is untouched: a pane the route mounts still holds the sl
 		resolveRightSlotOccupied(claimed("canvas", route(true, false))),
 		true,
 	);
+	// Session asks retired from the right slot into the in-flow above-composer AskBar,
+	// so only Fleet Asks draws in the right slot (and its home is the shell on every route).
 	assert.equal(
-		resolveRightSlotWidth(ROW, claimed("ask", route(true, true))),
-		Math.min(DEFAULT_RIGHT_SLOT_WIDTH, canvasDockWidth(ROW)),
+		resolveRightSlotWidth(ROW, claimed("ask", route(true, true), "session")),
+		0,
 	);
-	// The fleet drawer's home is the shell, which every route has - it needs no
-	// conversation, and it is drawable even where the chat surface is not.
 	assert.equal(
 		resolveRightSlotWidth(ROW, claimed("ask", route(false, false), "fleet")),
 		Math.min(DEFAULT_RIGHT_SLOT_WIDTH, canvasDockWidth(ROW)),
@@ -394,7 +394,6 @@ test("a flag that outlived its route does not collapse the docked sidebar (#868,
 		// the bare flag did before.
 		for (const drawn of [
 			claimed("canvas", route(true, false)),
-			claimed("ask", route(true, true)),
 			// the fleet scope's home is the shell: drawn on every route
 			claimed("ask", route(false, false), "fleet"),
 		]) {
@@ -818,16 +817,17 @@ test("the asks drawer wears the canvas family's width, and takes the slot alone"
 	assert.equal(resolveRightSlotWidth(CHAT_PANE_MIN_PX, withPane("ask", 0)), 0);
 
 	// EXCLUSION, through the store's own actions rather than restated here: opening
-	// the drawer closes the right canvas, and opening the right canvas closes the drawer.
+	// the Fleet AskDrawer closes the right canvas, and opening the right canvas
+	// closes the Fleet AskDrawer.
 	const slotState = () => ({
 		ask: useUiPreferencesStore.getState().isAskDrawerOpen,
 		canvas: useUiPreferencesStore.getState().isRightCanvasOpen,
 	});
-	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
+	useUiPreferencesStore.getState().setAskDrawerOpen(true, "fleet");
 	assert.deepEqual(
 		slotState(),
 		{ ask: true, canvas: false },
-		"opening the drawer takes the slot",
+		"opening the fleet ask drawer takes the slot",
 	);
 	useUiPreferencesStore.getState().setRightCanvasOpen(true);
 	assert.deepEqual(
@@ -835,51 +835,7 @@ test("the asks drawer wears the canvas family's width, and takes the slot alone"
 		{ ask: false, canvas: true },
 		"setRightCanvasOpen takes the slot from the drawer",
 	);
-	useUiPreferencesStore.getState().setAskDrawerOpen(false, "session");
-
-	// Borrow & restore in unbound mode.
-	useUiPreferencesStore.getState().setRightCanvasOpen(true);
-	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
-	assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, true);
-	assert.equal(
-		useUiPreferencesStore.getState().askDrawerEvictedPane,
-		"isRightCanvasOpen",
-		"the pane the drawer took the slot from is recorded",
-	);
-	const whilePeeking = persistedUiPreferences(useUiPreferencesStore.getState());
-	assert.equal(
-		"isRightCanvasOpen" in whilePeeking,
-		false,
-		"the displaced pane is not persisted as a flag (issue #894)",
-	);
-	assert.deepEqual(
-		whilePeeking.rightSlotMemory,
-		[],
-		"and this store is unbound, so there is no memory the relaunch could restore from",
-	);
-	assert.equal("isAskDrawerOpen" in whilePeeking, false);
-	assert.equal("askDrawerEvictedPane" in whilePeeking, false);
-
-	// Closing gives the slot back rather than leaving the user with nothing.
-	useUiPreferencesStore.getState().setAskDrawerOpen(false, "session");
-	assert.deepEqual(
-		slotState(),
-		{ ask: false, canvas: true },
-		"closing the drawer returns the slot to the pane it borrowed",
-	);
-	assert.equal(useUiPreferencesStore.getState().askDrawerEvictedPane, null);
-
-	// A DELIBERATE CHOICE DURING THE PEEK WINS: opening the right canvas while
-	// the drawer is up forfeits the borrow record.
-	useUiPreferencesStore.getState().setRightCanvasOpen(true);
-	useUiPreferencesStore.getState().setAskDrawerOpen(true, "session");
-	useUiPreferencesStore.getState().setRightCanvasOpen(true);
-	assert.equal(
-		useUiPreferencesStore.getState().askDrawerEvictedPane,
-		null,
-		"an explicit claim forfeits the borrow",
-	);
-	assert.deepEqual(slotState(), { ask: false, canvas: true });
+	useUiPreferencesStore.getState().setAskDrawerOpen(false, "fleet");
 	useUiPreferencesStore.getState().setRightCanvasOpen(false);
 
 	const persisted = persistedUiPreferences(useUiPreferencesStore.getState());
@@ -915,13 +871,14 @@ test("the drawn right slot pane answers canvas, ask, or null built from one deri
 		"canvas",
 	);
 	assert.equal(
-		resolveDrawnRightSlotPane(claimed("ask", route(true, true))),
-		"ask",
+		resolveDrawnRightSlotPane(claimed("ask", route(true, true), "session")),
+		null,
+		"session asks live in the in-flow above-composer AskBar, not the right slot",
 	);
 	assert.equal(
-		resolveDrawnRightSlotPane(claimed("ask", route(true, false))),
+		resolveDrawnRightSlotPane(claimed("ask", route(true, false), "session")),
 		null,
-		"the session drawer on a draft is not drawn",
+		"the retired session scope on a draft is not drawn",
 	);
 	assert.equal(
 		resolveDrawnRightSlotPane(claimed("ask", route(false, false), "fleet")),

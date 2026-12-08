@@ -1,0 +1,1267 @@
+/**
+ * Above-composer Sequential Ask Bar (`redesign-spec.md` §5).
+ *
+ * Replaces the retired session-scoped right-slot `AskDrawer` with a calm,
+ * non-blocking in-flow card mounted directly above `<MessageInput>` inside the
+ * shared `CHAT_MEASURE` (`max-w-[810px]`) column. Users can keep typing and
+ * sending normal chat messages while questions wait, step across flattened
+ * multi-ask queues (`← 1 / N →`), and submit complete asks atomically in FIFO
+ * order via `"Submit"` / `"Submit all (K)"` / `"Submit N answered"`.
+ *
+ * Performance & safety invariants:
+ * - Wrapped in `React.memo`; 1-second deadline countdown lives strictly inside
+ *   the memoized `<AskDeadlineLabel>` leaf so `<AskBar>` never re-renders at 1Hz.
+ * - Secret values live strictly in ephemeral `secretsByAskId` React state (never
+ *   in `askDrafts` or `localStorage`) and are wiped as soon as each ask settles.
+ * - Keyboard shortcuts (`1–9`, arrows, `Enter`, `Escape`) bind strictly on the
+ *   `[data-lo-ask-bar]` element — never on `window` — and stand down for editable
+ *   inputs/textareas and portalled overlays so composer typing is never stolen.
+ * - Borderless `bg-surface` ground-step card (`data-glass-block=""`, `rounded-md`,
+ *   zero `border`, zero `shadow-overlay`) using only `primary`, `tonal`, `ghost`
+ *   buttons (`docs/branding.md` §2).
+ */
+
+import { Button } from "@shared/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@shared/components/ui/dropdown-menu";
+import { t } from "@shared/i18n";
+import { useTextDirection } from "@shared/i18n/use-document-direction";
+import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
+import type { AskBarFocusIntent } from "@shared/store/ui-preferences-store";
+import {
+	ChevronDown,
+	ChevronLeft,
+	ChevronRight,
+	ChevronUp,
+	CircleHelp,
+	Clock,
+	Loader2,
+	MoreHorizontal,
+} from "lucide-react";
+import {
+	type FC,
+	type KeyboardEvent,
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
+import { type AskAgentPlacement, askCommandOf } from "../../ask-command";
+import {
+	type AskAnswerAttempt,
+	type AskDismissReason,
+	type AskDraft,
+	type AskOutcome,
+	type AskPresentation,
+	type AskSecrets,
+	EMPTY_DRAFT,
+	askAnswerMap,
+	askDeadlineShortText,
+	askExpiryText,
+	askSecretPlaceholder,
+	draftFor,
+} from "../../ask-queue";
+import { handCaretToComposer } from "../../composer-caret";
+import { pressLandsOnOverlay } from "../../keyboard-scopes";
+import { useAskClock } from "../../use-ask-clock";
+import { markdownToText } from "../../utils/markdown-to-text";
+import {
+	ASK_BAR_AUTO_ADVANCE_MS,
+	answeredStepCount,
+	buildAskSteps,
+	clampStepIndex,
+	completeAsksInQueue,
+	findFirstSecretStepIndex,
+	findStepIndexForAsk,
+	isEditableEventTarget,
+	nextUnansweredStepIndex,
+	resolveAskBarPrimaryCta,
+	stepIsAnswered,
+} from "./ask-bar-model";
+import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
+import {
+	type AskApprovalPlacementSource,
+	type AskCommandRequest,
+	AskQuestionField,
+	DISMISS_REASONS,
+	LIVE_CONTROL,
+	UNKNOWN_APPROVAL_PLACEMENT,
+	UNKNOWN_PLACEMENT,
+	dismissReasonNote,
+	dismissReasonTitle,
+	focusAtEnd,
+} from "./ask-question-field";
+
+/**
+ * Isolated leaf owning the 1-second ask deadline timer so `<AskBar>` never
+ * re-renders at 1Hz while a question with `expires_at` waits.
+ */
+const AskDeadlineLabel = memo(
+	({
+		ask,
+		urgent,
+		compact = false,
+	}: {
+		ask: PendingAsk;
+		urgent: boolean;
+		compact?: boolean;
+	}) => {
+		useI18nLocale();
+		const expiresAt = Number(ask.expires_at ?? 0);
+		const hasDeadline = Number.isFinite(expiresAt) && expiresAt > 0;
+		const nowMs = useAskClock(hasDeadline);
+		if (!hasDeadline) return null;
+		const text = compact
+			? askDeadlineShortText(expiresAt, nowMs)
+			: askExpiryText(ask, nowMs);
+		if (!text) return null;
+		return (
+			<span
+				data-lo-ask-bar-deadline=""
+				className={cn(
+					"inline-flex shrink-0 items-center gap-1 text-meta tabular-nums",
+					urgent ? "font-medium text-warning" : "text-ink-dim",
+				)}
+			>
+				<Clock aria-hidden="true" className="size-3 shrink-0" />
+				<span>{text}</span>
+				{urgent ? (
+					<span className="sr-only"> {t("ui.chat.asks.urgent_label")}</span>
+				) : null}
+			</span>
+		);
+	},
+);
+AskDeadlineLabel.displayName = "AskDeadlineLabel";
+
+export type AskBarProps = {
+	sessionId?: string;
+	/** Answerable open ask rows from `sessionAsksView.rows`, preserving wire FIFO order. */
+	openRows: readonly AskPresentation[];
+	/** Whether the Ask Bar is expanded or collapsed into its 1-line strip. */
+	expanded: boolean;
+	onSetExpanded: (next: boolean) => void;
+	/** Caller-owned per-ask draft answers (secrets are NEVER stored here). */
+	drafts: Readonly<Record<string, AskDraft | undefined>>;
+	onDraftChange: (askId: string, next: AskDraft) => void;
+	/**
+	 * Atomic per-ask answer handler. Returning `Promise<AskAnswerAttempt>` lets
+	 * multi-ask `"Submit all"` sequence calls cleanly behind the session's send
+	 * lock and detect partial failures; sync `void` mocks are also supported.
+	 */
+	onAnswer?:
+		| ((
+				askId: string,
+				answers: Record<string, string[]>,
+		  ) => Promise<AskAnswerAttempt | undefined>)
+		| ((askId: string, answers: Record<string, string[]>) => void);
+	onDecline?: (askId: string) => void;
+	/**
+	 * Present ONLY when the backend advertises `features.ask_dismiss`. Leaving
+	 * this undefined suppresses all dismiss UI so older cores never receive a
+	 * 422 `extra="forbid"` body.
+	 */
+	onDismiss?: (askId: string, reason: AskDismissReason) => void;
+	onConfirm?: (
+		askId: string,
+		answers: Record<string, string[]>,
+		revise: boolean,
+	) => void;
+	answering?: boolean;
+	outcomes?: Readonly<Record<string, AskOutcome | undefined>>;
+	onCommand?: (request: AskCommandRequest) => boolean;
+	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
+	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
+	approvalPlacement?: AskApprovalPlacementSource;
+	/** Optional one-shot jump/focus request from Overview, inline transcript, secretAsk, or `panel.ask`. */
+	focusIntent?: AskBarFocusIntent | null;
+	onConsumeFocusIntent?: (nonce: number) => void;
+	className?: string;
+};
+
+/** Compact single-line preview for the 1-question minimized strip. */
+function singleLinePreview(questionText: string): string {
+	const plain = markdownToText(questionText).replace(/\s+/g, " ").trim();
+	return plain.length > 96 ? `${plain.slice(0, 95)}…` : plain;
+}
+
+export const AskBar: FC<AskBarProps> = memo(
+	({
+		sessionId,
+		openRows,
+		expanded,
+		onSetExpanded,
+		drafts,
+		onDraftChange,
+		onAnswer,
+		onDecline,
+		onDismiss,
+		onConfirm,
+		answering = false,
+		outcomes,
+		onCommand,
+		commandPlacementOf,
+		approvalSessionIdOf,
+		approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
+		focusIntent,
+		onConsumeFocusIntent,
+		className,
+	}) => {
+		const locale = useI18nLocale();
+		const textDirection = useTextDirection();
+
+		const steps = useMemo(() => buildAskSteps(openRows), [openRows]);
+		const answerableRows = useMemo(
+			() => openRows.filter((row) => row.canAnswer),
+			[openRows],
+		);
+
+		/*
+		 * Ephemeral secret values keyed strictly by `askId -> questionId` inside
+		 * local React state — never placed in `askDrafts` or persisted storage.
+		 */
+		const [secretsByAskId, setSecretsByAskId] = useState<
+			Record<string, AskSecrets>
+		>({});
+
+		/*
+		 * Wipe ephemeral secrets the moment an ask settles or leaves the live open
+		 * queue so answered credentials never linger in component memory.
+		 */
+		useEffect(() => {
+			const liveAskIds = new Set(answerableRows.map((row) => row.ask.ask_id));
+			setSecretsByAskId((current) => {
+				const keys = Object.keys(current);
+				if (keys.length === 0) return current;
+				let changed = false;
+				const next: Record<string, AskSecrets> = {};
+				for (const askId of keys) {
+					const settled = outcomes?.[askId]?.settled !== undefined;
+					if (!liveAskIds.has(askId) || settled) {
+						changed = true;
+						continue;
+					}
+					next[askId] = current[askId];
+				}
+				return changed ? next : current;
+			});
+		}, [answerableRows, outcomes]);
+
+		/*
+		 * Current flattened step cursor, pinned by `stepKey` across queue refreshes
+		 * so an earlier ask settling does not silently shift the question in view.
+		 * Stored as a single React state pair (never a render-mutated ref) so async
+		 * jumps after batch submission or StrictMode double-renders can never tear.
+		 */
+		const stepsRef = useRef(steps);
+		stepsRef.current = steps;
+		const [stepCursor, setStepCursor] = useState<{
+			index: number;
+			stepKey: string | null;
+		}>({ index: 0, stepKey: null });
+		const safeStepIndex = useMemo(
+			() => clampStepIndex(stepCursor.index, stepCursor.stepKey, steps),
+			[stepCursor.index, stepCursor.stepKey, steps],
+		);
+		const currentStep = steps[safeStepIndex] ?? null;
+		const currentStepKey = currentStep?.stepKey ?? null;
+
+		useEffect(() => {
+			if (
+				safeStepIndex !== stepCursor.index ||
+				currentStepKey !== stepCursor.stepKey
+			) {
+				setStepCursor({ index: safeStepIndex, stepKey: currentStepKey });
+			}
+		}, [safeStepIndex, currentStepKey, stepCursor.index, stepCursor.stepKey]);
+
+		const rootRef = useRef<HTMLElement | null>(null);
+		const collapseRef = useRef<HTMLDivElement | null>(null);
+		const focusOtherRef = useRef<string | null>(null);
+		const [pendingFocus, setPendingFocus] = useState<{
+			mode: "control" | "secret";
+			nonce: number;
+		} | null>(null);
+		const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+			null,
+		);
+		const [submittingBatch, setSubmittingBatch] = useState(false);
+		const [confirming, setConfirming] = useState(false);
+		const [runCommandDialog, setRunCommandDialog] = useState<{
+			ask: PendingAsk;
+			questionId: string;
+			command: string;
+			refused?: boolean;
+		} | null>(null);
+
+		const cancelAutoAdvance = useCallback(() => {
+			if (autoAdvanceTimerRef.current !== null) {
+				clearTimeout(autoAdvanceTimerRef.current);
+				autoAdvanceTimerRef.current = null;
+			}
+		}, []);
+
+		useEffect(() => cancelAutoAdvance, [cancelAutoAdvance]);
+
+		/*
+		 * Set `inert` imperatively on the 0fr collapsed wrapper (React 18 warns on
+		 * JSX boolean `inert`) so hidden controls inside a minimized Ask Bar never
+		 * accept Tab focus while keeping the 180ms CSS Grid collapse intact.
+		 */
+		useLayoutEffect(() => {
+			const node = collapseRef.current;
+			if (!node) return;
+			node.inert = !expanded;
+		}, [expanded]);
+
+		/*
+		 * Consume one-shot focus/jump requests from Overview, inline transcript
+		 * `"Answer"`, composer `secretAsk`, and `panel.ask` keyboard chord.
+		 */
+		const lastConsumedNonceRef = useRef<number | null>(null);
+		useLayoutEffect(() => {
+			if (!focusIntent || steps.length === 0) return;
+			if (sessionId && focusIntent.sessionId !== sessionId) return;
+			if (lastConsumedNonceRef.current === focusIntent.nonce) return;
+			lastConsumedNonceRef.current = focusIntent.nonce;
+			cancelAutoAdvance();
+
+			let targetIndex = -1;
+			if (focusIntent.secret) {
+				targetIndex = findFirstSecretStepIndex(steps, focusIntent.askId);
+			}
+			if (targetIndex < 0 && focusIntent.askId) {
+				targetIndex = findStepIndexForAsk(
+					steps,
+					focusIntent.askId,
+					drafts,
+					secretsByAskId,
+				);
+			}
+			if (targetIndex >= 0 && targetIndex < steps.length) {
+				setStepCursor({
+					index: targetIndex,
+					stepKey: steps[targetIndex].stepKey,
+				});
+			}
+			if (focusIntent.focus) {
+				setPendingFocus({
+					mode: focusIntent.secret ? "secret" : "control",
+					nonce: focusIntent.nonce,
+				});
+			}
+			onConsumeFocusIntent?.(focusIntent.nonce);
+		}, [
+			focusIntent,
+			sessionId,
+			steps,
+			drafts,
+			secretsByAskId,
+			cancelAutoAdvance,
+			onConsumeFocusIntent,
+		]);
+
+		/*
+		 * Land focus after the target step renders and the bar is expanded. Only
+		 * runs when an explicit user entry point armed `pendingFocus` —
+		 * auto-expanding on new ask arrival NEVER steals focus from the composer.
+		 */
+		useLayoutEffect(() => {
+			if (!pendingFocus || !expanded || !currentStep) return;
+			const root = rootRef.current;
+			if (!root) return;
+			setPendingFocus(null);
+			const target =
+				pendingFocus.mode === "secret"
+					? (root.querySelector<HTMLElement>(
+							"input[data-ask-secret]:not([disabled])",
+						) ?? root.querySelector<HTMLElement>(LIVE_CONTROL))
+					: root.querySelector<HTMLElement>(LIVE_CONTROL);
+			if (target) focusAtEnd(target);
+			else root.focus({ preventScroll: true });
+		}, [expanded, currentStep, pendingFocus]);
+
+		const approvalSessionId = currentStep
+			? (approvalSessionIdOf?.(currentStep.ask) ?? sessionId)
+			: sessionId;
+		const readRemoteApproval = useCallback(
+			() => approvalPlacement.isRemote(approvalSessionId),
+			[approvalPlacement, approvalSessionId],
+		);
+		const remoteApproval = useSyncExternalStore(
+			approvalPlacement.subscribe,
+			readRemoteApproval,
+			() => false,
+		);
+
+		const busy =
+			answering ||
+			submittingBatch ||
+			(currentStep ? Boolean(outcomes?.[currentStep.askId]?.sending) : false);
+
+		useEffect(() => {
+			if (!busy) setConfirming(false);
+		}, [busy]);
+
+		const answeredCount = useMemo(
+			() => answeredStepCount(steps, drafts, secretsByAskId),
+			[steps, drafts, secretsByAskId],
+		);
+		const completeAsks = useMemo(
+			() => completeAsksInQueue(answerableRows, drafts, secretsByAskId),
+			[answerableRows, drafts, secretsByAskId],
+		);
+		const currentDraft = currentStep
+			? (drafts[currentStep.askId] ?? EMPTY_DRAFT)
+			: EMPTY_DRAFT;
+		const currentSecrets = currentStep
+			? (secretsByAskId[currentStep.askId] ?? {})
+			: {};
+		const currentStepAnswered = currentStep
+			? stepIsAnswered(currentStep, drafts, secretsByAskId)
+			: false;
+		const currentAskAnswers = useMemo(
+			() =>
+				currentStep
+					? askAnswerMap(currentStep.ask, currentDraft, currentSecrets)
+					: null,
+			[currentStep, currentDraft, currentSecrets],
+		);
+		const currentAskComplete = currentAskAnswers !== null;
+
+		const primaryCta = useMemo(
+			() =>
+				resolveAskBarPrimaryCta({
+					stepsCount: steps.length,
+					stepIndex: safeStepIndex,
+					openAskCount: answerableRows.length,
+					completeAskCount: completeAsks.length,
+					currentStepAnswered,
+				}),
+			[
+				steps.length,
+				safeStepIndex,
+				answerableRows.length,
+				completeAsks.length,
+				currentStepAnswered,
+			],
+		);
+
+		const goToStep = useCallback(
+			(nextIndex: number) => {
+				cancelAutoAdvance();
+				if (steps.length === 0) return;
+				const clamped = Math.max(0, Math.min(nextIndex, steps.length - 1));
+				setStepCursor({
+					index: clamped,
+					stepKey: steps[clamped].stepKey,
+				});
+			},
+			[cancelAutoAdvance, steps],
+		);
+
+		const handlePrev = useCallback(() => {
+			goToStep(safeStepIndex - 1);
+		}, [goToStep, safeStepIndex]);
+
+		const handleNext = useCallback(() => {
+			goToStep(safeStepIndex + 1);
+		}, [goToStep, safeStepIndex]);
+
+		/*
+		 * Atomic per-ask submission in wire FIFO order. Each complete ask is sent
+		 * sequentially through the existing single-ask `onAnswer` API so the
+		 * session's send lock serializes cleanly; succeeded asks clear ephemeral
+		 * secrets immediately, while any failed ask keeps its draft + ephemeral
+		 * secrets + error, keeps AskBar expanded, and jumps `stepIndex` directly
+		 * to the first failed ask for retry.
+		 */
+		const handleSubmitBatch = useCallback(async () => {
+			if (!onAnswer || busy) return;
+			cancelAutoAdvance();
+			const readyBatch = completeAsks
+				.map((row) => {
+					const askId = row.ask.ask_id;
+					const answers = askAnswerMap(
+						row.ask,
+						drafts[askId] ?? EMPTY_DRAFT,
+						secretsByAskId[askId] ?? {},
+					);
+					return answers ? { askId, answers } : null;
+				})
+				.filter(
+					(
+						entry,
+					): entry is { askId: string; answers: Record<string, string[]> } =>
+						entry !== null,
+				);
+			if (readyBatch.length === 0) return;
+
+			setSubmittingBatch(true);
+			let firstFailedAskId: string | null = null;
+			const succeededAskIds: string[] = [];
+			try {
+				for (const item of readyBatch) {
+					try {
+						const attempt = await onAnswer(item.askId, item.answers);
+						if (attempt && attempt.status !== "sent") {
+							if (firstFailedAskId === null) firstFailedAskId = item.askId;
+						} else if (attempt?.status === "sent") {
+							succeededAskIds.push(item.askId);
+						}
+					} catch {
+						if (firstFailedAskId === null) firstFailedAskId = item.askId;
+					}
+				}
+			} finally {
+				setSubmittingBatch(false);
+			}
+
+			if (succeededAskIds.length > 0) {
+				const succeededSet = new Set(succeededAskIds);
+				setSecretsByAskId((current) => {
+					let changed = false;
+					const next: Record<string, AskSecrets> = {};
+					for (const [askId, value] of Object.entries(current)) {
+						if (succeededSet.has(askId)) {
+							changed = true;
+							continue;
+						}
+						next[askId] = value;
+					}
+					return changed ? next : current;
+				});
+			}
+
+			if (firstFailedAskId !== null) {
+				onSetExpanded(true);
+				const liveSteps = stepsRef.current;
+				const failedIndex = liveSteps.findIndex(
+					(step) => step.askId === firstFailedAskId,
+				);
+				if (failedIndex >= 0) {
+					setStepCursor({
+						index: failedIndex,
+						stepKey: liveSteps[failedIndex].stepKey,
+					});
+				}
+			}
+		}, [
+			onAnswer,
+			busy,
+			cancelAutoAdvance,
+			completeAsks,
+			drafts,
+			secretsByAskId,
+			onSetExpanded,
+		]);
+
+		const handleConfirmCurrent = useCallback(() => {
+			if (
+				!onConfirm ||
+				!currentStep ||
+				!currentAskAnswers ||
+				remoteApproval ||
+				readRemoteApproval() ||
+				busy
+			) {
+				return;
+			}
+			cancelAutoAdvance();
+			setConfirming(true);
+			onConfirm(currentStep.askId, currentAskAnswers, false);
+		}, [
+			onConfirm,
+			currentStep,
+			currentAskAnswers,
+			remoteApproval,
+			readRemoteApproval,
+			busy,
+			cancelAutoAdvance,
+		]);
+
+		const handleCellChange = useCallback(
+			(cell: string[]) => {
+				if (!currentStep) return;
+				cancelAutoAdvance();
+				onDraftChange(currentStep.askId, {
+					...currentDraft,
+					[currentStep.question.id]: cell,
+				});
+			},
+			[currentStep, currentDraft, onDraftChange, cancelAutoAdvance],
+		);
+
+		const handleSecretChange = useCallback(
+			(value: string) => {
+				if (!currentStep) return;
+				cancelAutoAdvance();
+				const askId = currentStep.askId;
+				const questionId = currentStep.question.id;
+				setSecretsByAskId((current) => ({
+					...current,
+					[askId]: {
+						...(current[askId] ?? {}),
+						[questionId]: value,
+					},
+				}));
+			},
+			[currentStep, cancelAutoAdvance],
+		);
+
+		/*
+		 * Single-select predefined option click: schedules a 200ms auto-advance to
+		 * the next unanswered step (cancelled immediately on Back/Next/re-pick or
+		 * `Other`), and NEVER auto-submits on the last step so the user explicitly
+		 * reviews and confirms.
+		 */
+		const handleSingleOptionPick = useCallback(
+			(optionLabel: string) => {
+				if (!currentStep || steps.length <= 1) return;
+				cancelAutoAdvance();
+				const nextDrafts = {
+					...drafts,
+					[currentStep.askId]: {
+						...currentDraft,
+						[currentStep.question.id]: [optionLabel],
+					},
+				};
+				const nextIndex = nextUnansweredStepIndex(
+					steps,
+					safeStepIndex,
+					nextDrafts,
+					secretsByAskId,
+				);
+				if (nextIndex === null || nextIndex === safeStepIndex) return;
+				autoAdvanceTimerRef.current = setTimeout(() => {
+					autoAdvanceTimerRef.current = null;
+					const liveSteps = stepsRef.current;
+					const targetStep = liveSteps[nextIndex];
+					if (!targetStep) return;
+					setStepCursor({ index: nextIndex, stepKey: targetStep.stepKey });
+				}, ASK_BAR_AUTO_ADVANCE_MS);
+			},
+			[
+				currentStep,
+				steps,
+				cancelAutoAdvance,
+				drafts,
+				currentDraft,
+				safeStepIndex,
+				secretsByAskId,
+			],
+		);
+
+		/*
+		 * Enter inside a free-text / `Other` / secret field: advances to the next
+		 * unanswered step, or submits when the queue/current ask is complete.
+		 */
+		const handleAdvanceFromField = useCallback(
+			(questionId: string) => {
+				if (!currentStep || currentStep.question.id !== questionId || busy)
+					return;
+				cancelAutoAdvance();
+				const nextIndex = nextUnansweredStepIndex(
+					steps,
+					safeStepIndex,
+					drafts,
+					secretsByAskId,
+				);
+				if (nextIndex !== null) {
+					goToStep(nextIndex);
+					return;
+				}
+				if (completeAsks.length > 0) {
+					void handleSubmitBatch();
+				}
+			},
+			[
+				currentStep,
+				busy,
+				cancelAutoAdvance,
+				steps,
+				safeStepIndex,
+				drafts,
+				secretsByAskId,
+				goToStep,
+				completeAsks.length,
+				handleSubmitBatch,
+			],
+		);
+
+		/*
+		 * Composer-safe keyboard shortcuts scoped strictly to `[data-lo-ask-bar]`
+		 * (never bound to `window`). Stands down inside text inputs/textareas and
+		 * portalled overlays so typing in the composer or dialogs is never hijacked.
+		 */
+		const handleKeyDown = useCallback(
+			(event: KeyboardEvent<HTMLElement>) => {
+				if (!expanded || !currentStep) return;
+				if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+				if (pressLandsOnOverlay(event.target)) return;
+
+				if (event.key === "Escape") {
+					event.preventDefault();
+					cancelAutoAdvance();
+					onSetExpanded(false);
+					handCaretToComposer();
+					return;
+				}
+
+				if (event.metaKey || event.ctrlKey || event.altKey) return;
+				if (isEditableEventTarget(event.target)) return;
+
+				if (event.key >= "1" && event.key <= "9") {
+					const optionIndex = Number.parseInt(event.key, 10) - 1;
+					const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>(
+						"button[data-ask-option]:not([disabled])",
+					);
+					const targetButton = buttons?.[optionIndex];
+					if (targetButton) {
+						event.preventDefault();
+						targetButton.click();
+					}
+					return;
+				}
+
+				if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+					const optionButtons = [
+						...(rootRef.current?.querySelectorAll<HTMLButtonElement>(
+							"button[data-ask-option]:not([disabled]), button[data-ask-option-other]:not([disabled])",
+						) ?? []),
+					];
+					if (optionButtons.length === 0) return;
+					event.preventDefault();
+					const activeIndex = optionButtons.findIndex(
+						(button) => button === document.activeElement,
+					);
+					const delta = event.key === "ArrowDown" ? 1 : -1;
+					const nextIndex =
+						activeIndex < 0
+							? delta > 0
+								? 0
+								: optionButtons.length - 1
+							: (activeIndex + delta + optionButtons.length) %
+								optionButtons.length;
+					optionButtons[nextIndex]?.focus();
+					return;
+				}
+
+				if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+					event.preventDefault();
+					const rtl =
+						textDirection === "rtl" || document.documentElement.dir === "rtl";
+					const forward = rtl
+						? event.key === "ArrowLeft"
+						: event.key === "ArrowRight";
+					if (forward) {
+						if (safeStepIndex < steps.length - 1) goToStep(safeStepIndex + 1);
+					} else if (safeStepIndex > 0) {
+						goToStep(safeStepIndex - 1);
+					}
+					return;
+				}
+
+				if (event.key === "Enter") {
+					const targetEl = event.target as HTMLElement | null;
+					const tag = targetEl?.tagName?.toUpperCase() ?? "";
+					if (tag === "A") return;
+					if (tag === "BUTTON") {
+						const isOption = targetEl?.hasAttribute("data-ask-option");
+						const alreadyCheckedRadio =
+							isOption &&
+							targetEl?.getAttribute("role") === "radio" &&
+							targetEl?.getAttribute("aria-checked") === "true";
+						// Preserve native Enter click on buttons (Back, Decline, Minimize,
+						// Submit, unchecked options); allow Enter on an already-chosen radio
+						// option to advance or submit smoothly.
+						if (!alreadyCheckedRadio) return;
+					}
+					event.preventDefault();
+					if (primaryCta.kind === "next") {
+						const nextUnanswered = nextUnansweredStepIndex(
+							steps,
+							safeStepIndex,
+							drafts,
+							secretsByAskId,
+						);
+						goToStep(nextUnanswered ?? safeStepIndex + 1);
+					} else if (!primaryCta.disabled) {
+						void handleSubmitBatch();
+					}
+				}
+			},
+			[
+				expanded,
+				currentStep,
+				cancelAutoAdvance,
+				onSetExpanded,
+				textDirection,
+				safeStepIndex,
+				steps,
+				goToStep,
+				primaryCta,
+				drafts,
+				secretsByAskId,
+				handleSubmitBatch,
+			],
+		);
+
+		if (steps.length === 0 || currentStep === null) return null;
+
+		const currentOutcome = outcomes?.[currentStep.askId];
+		const currentUrgent =
+			currentStep.ask.urgent === true && currentStep.presentation.waiting;
+		const urgentRow =
+			answerableRows.find((row) => row.ask.urgent === true && row.waiting) ??
+			null;
+		const messagesSince =
+			typeof currentStep.ask.user_messages_since === "number" &&
+			Number.isFinite(currentStep.ask.user_messages_since) &&
+			currentStep.ask.user_messages_since > 0
+				? currentStep.ask.user_messages_since
+				: 0;
+		const lastUserMessageAt =
+			typeof currentStep.ask.last_user_message_at === "number" &&
+			Number.isFinite(currentStep.ask.last_user_message_at) &&
+			currentStep.ask.last_user_message_at > 0
+				? currentStep.ask.last_user_message_at
+				: null;
+		const lastUserMessageTime =
+			lastUserMessageAt === null
+				? null
+				: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+						new Date(lastUserMessageAt),
+					);
+		const messagesSinceTitle =
+			messagesSince > 0 && lastUserMessageTime !== null
+				? t("ui.chat.asks.context.messages_since", {
+						count: messagesSince,
+						time: lastUserMessageTime,
+					})
+				: undefined;
+
+		const currentCommandHint = currentStep.presentation.canAnswer
+			? askCommandOf(currentStep.question)
+			: null;
+		const currentPlacement =
+			commandPlacementOf?.(currentStep.ask) ?? UNKNOWN_PLACEMENT;
+		const currentCommand =
+			currentCommandHint !== null
+				? {
+						hint: currentCommandHint,
+						placement: currentPlacement,
+						onInsert: onCommand
+							? () => {
+									onCommand({
+										ask: currentStep.ask,
+										questionId: currentStep.question.id,
+										command: currentCommandHint.command,
+										submit: false,
+									});
+								}
+							: undefined,
+						onRun: onCommand
+							? () => {
+									setRunCommandDialog({
+										ask: currentStep.ask,
+										questionId: currentStep.question.id,
+										command: currentCommandHint.command,
+									});
+								}
+							: undefined,
+					}
+				: null;
+
+		const confirmOffered =
+			onConfirm !== undefined && !remoteApproval && currentAskComplete;
+
+		const minimizedText =
+			steps.length === 1
+				? (() => {
+						const preview = singleLinePreview(steps[0].question.question);
+						return preview.length > 0
+							? t("ui.chat.ask_bar.minimized_one_preview", { preview })
+							: t("ui.chat.ask_bar.minimized_count", { count: 1 });
+					})()
+				: t("ui.chat.ask_bar.minimized_count", { count: steps.length });
+
+		const primaryLabel = busy
+			? t("ui.chat.ask_bar.submitting")
+			: primaryCta.kind === "next"
+				? t("ui.chat.ask_bar.next")
+				: primaryCta.kind === "submit_all"
+					? t("ui.chat.ask_bar.submit_all", { count: primaryCta.count })
+					: primaryCta.kind === "submit_partial"
+						? t("ui.chat.ask_bar.submit_partial", { count: primaryCta.count })
+						: t("ui.chat.ask_bar.submit");
+
+		return (
+			<section
+				ref={rootRef}
+				tabIndex={-1}
+				data-lo-ask-bar={expanded ? "expanded" : "minimized"}
+				data-lo-ask-surfaces={expanded ? "" : undefined}
+				data-glass-block=""
+				aria-label={t("ui.chat.ask_bar.region_label")}
+				onKeyDown={handleKeyDown}
+				className={cn(
+					"rounded-md bg-surface text-ink focus:outline-none",
+					className,
+				)}
+			>
+				{!expanded ? (
+					<button
+						type="button"
+						data-lo-ask-bar-expand=""
+						aria-expanded={false}
+						aria-label={t("ui.chat.ask_bar.expand")}
+						onClick={() => onSetExpanded(true)}
+						className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-3 text-start transition-colors duration-fast ease-out-quart hover:bg-row-hover"
+					>
+						<span className="flex min-w-0 flex-1 items-center gap-2">
+							<CircleHelp
+								aria-hidden="true"
+								className={cn(
+									"size-3.5 shrink-0",
+									urgentRow ? "text-warning" : "text-accent",
+								)}
+							/>
+							<span className="min-w-0 truncate font-medium text-body-sm text-ink">
+								{minimizedText}
+							</span>
+						</span>
+						<span className="flex shrink-0 items-center gap-2">
+							{urgentRow ? (
+								<AskDeadlineLabel ask={urgentRow.ask} urgent compact />
+							) : null}
+							<ChevronUp
+								aria-hidden="true"
+								className="size-3.5 shrink-0 text-ink-muted"
+							/>
+						</span>
+					</button>
+				) : null}
+
+				<div
+					ref={collapseRef}
+					data-lo-ask-bar-collapse=""
+					aria-hidden={!expanded || undefined}
+					className={cn(
+						"grid transition-[grid-template-rows,opacity] duration-base ease-out-quart motion-reduce:transition-none",
+						expanded
+							? "grid-rows-[1fr] opacity-100"
+							: "pointer-events-none grid-rows-[0fr] opacity-0",
+					)}
+				>
+					<div className="min-h-0 overflow-hidden">
+						{/* Header Row */}
+						<div className="flex h-9 items-center justify-between gap-2 px-3">
+							<div className="flex shrink-0 items-center gap-0.5">
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									data-lo-ask-bar-prev=""
+									disabled={safeStepIndex === 0}
+									aria-label={t("ui.chat.ask_bar.prev_question")}
+									title={t("ui.chat.ask_bar.prev_question")}
+									onClick={handlePrev}
+								>
+									<ChevronLeft
+										aria-hidden="true"
+										className="size-3.5 rtl:-scale-x-100"
+									/>
+								</Button>
+								<span
+									data-lo-ask-bar-counter=""
+									className="min-w-[2.5rem] text-center font-medium text-ink-muted text-meta tabular-nums"
+								>
+									{t("ui.chat.ask_bar.step_counter", {
+										current: safeStepIndex + 1,
+										total: steps.length,
+									})}
+									<span className="sr-only">
+										{" "}
+										{t("ui.chat.asks.progress", {
+											answered: answeredCount,
+											total: steps.length,
+										})}
+									</span>
+								</span>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									data-lo-ask-bar-next=""
+									disabled={safeStepIndex >= steps.length - 1}
+									aria-label={t("ui.chat.ask_bar.next_question")}
+									title={t("ui.chat.ask_bar.next_question")}
+									onClick={handleNext}
+								>
+									<ChevronRight
+										aria-hidden="true"
+										className="size-3.5 rtl:-scale-x-100"
+									/>
+								</Button>
+							</div>
+
+							<div className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden">
+								<AskDeadlineLabel
+									ask={currentStep.ask}
+									urgent={currentUrgent}
+								/>
+								{messagesSince > 0 ? (
+									<span
+										data-lo-ask-bar-context=""
+										title={messagesSinceTitle}
+										className="truncate rounded-xs bg-canvas/70 px-1.5 py-0.5 text-ink-muted text-meta tabular-nums"
+									>
+										{t("ui.chat.ask_bar.messages_since", {
+											count: messagesSince,
+										})}
+									</span>
+								) : null}
+							</div>
+
+							<div className="flex shrink-0 items-center gap-1">
+								{onDecline && currentStep.presentation.canDecline ? (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										data-lo-ask-bar-decline=""
+										disabled={busy}
+										onClick={() => {
+											cancelAutoAdvance();
+											onDecline(currentStep.askId);
+										}}
+									>
+										{t("ui.chat.asks.decline")}
+									</Button>
+								) : null}
+								{onDismiss && currentStep.presentation.canAnswer ? (
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<Button
+												type="button"
+												variant="ghost"
+												size="icon-sm"
+												data-lo-ask-bar-dismiss=""
+												disabled={busy}
+												aria-label={t("ui.chat.ask_bar.dismiss_menu_label")}
+												title={t("ui.chat.asks.dismiss.trigger")}
+											>
+												<MoreHorizontal
+													aria-hidden="true"
+													className="size-3.5"
+												/>
+											</Button>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end">
+											{DISMISS_REASONS.map((reason) => (
+												<DropdownMenuItem
+													key={reason}
+													data-lo-ask-bar-dismiss-reason={reason}
+													onSelect={() => {
+														cancelAutoAdvance();
+														onDismiss(currentStep.askId, reason);
+													}}
+												>
+													<div className="flex flex-col">
+														<span className="text-body-sm text-ink">
+															{dismissReasonTitle(reason)}
+														</span>
+														<span className="text-ink-muted text-meta">
+															{dismissReasonNote(reason)}
+														</span>
+													</div>
+												</DropdownMenuItem>
+											))}
+										</DropdownMenuContent>
+									</DropdownMenu>
+								) : null}
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									data-lo-ask-bar-minimize=""
+									aria-label={t("ui.chat.ask_bar.minimize")}
+									title={t("ui.chat.ask_bar.minimize")}
+									onClick={() => {
+										cancelAutoAdvance();
+										onSetExpanded(false);
+									}}
+								>
+									<ChevronDown aria-hidden="true" className="size-3.5" />
+								</Button>
+							</div>
+						</div>
+
+						{/* Bounded Question Body */}
+						<div
+							data-lo-ask-bar-body=""
+							className="max-h-[28vh] overflow-y-auto overscroll-contain px-3 pt-0.5 pb-2"
+						>
+							<AskQuestionField
+								key={currentStep.stepKey}
+								question={currentStep.question}
+								selected={draftFor(currentDraft, currentStep.question.id)}
+								secret={currentSecrets[currentStep.question.id] ?? ""}
+								secretPlaceholder={askSecretPlaceholder(
+									currentStep.ask,
+									currentStep.question,
+								)}
+								disabled={busy || !currentStep.presentation.canAnswer}
+								onCell={handleCellChange}
+								onSecret={handleSecretChange}
+								onAdvance={handleAdvanceFromField}
+								onSingleOptionPick={handleSingleOptionPick}
+								focusOtherRef={focusOtherRef}
+								compactScrollBody
+							/>
+						</div>
+
+						{/* Suggested Command Row rendered OUTSIDE the 28vh scroll body so Insert/Run never clip */}
+						{currentCommand ? (
+							<div data-lo-ask-bar-command="" className="px-3 pb-2">
+								<AskCommandRow
+									hint={currentCommand.hint}
+									placement={currentCommand.placement}
+									onInsert={currentCommand.onInsert}
+									onRun={currentCommand.onRun}
+									enabled={!busy && currentStep.presentation.canAnswer}
+								/>
+							</div>
+						) : null}
+
+						{/* Footer */}
+						<div className="flex items-center justify-between gap-2 px-3 py-2">
+							<div className="min-w-0 flex-1">
+								{currentOutcome?.refused ? (
+									<p
+										role="alert"
+										data-lo-ask-bar-error=""
+										className={cn(
+											"truncate text-meta",
+											currentOutcome.busy ? "text-ink-muted" : "text-danger",
+										)}
+										title={currentOutcome.refused}
+									>
+										{currentOutcome.refused}
+									</p>
+								) : (
+									<span
+										data-lo-ask-bar-status=""
+										className="text-ink-dim text-meta tabular-nums"
+									>
+										{t("ui.chat.asks.progress", {
+											answered: answeredCount,
+											total: steps.length,
+										})}
+									</span>
+								)}
+							</div>
+
+							<div className="flex shrink-0 items-center gap-1.5">
+								{safeStepIndex > 0 ? (
+									<Button
+										type="button"
+										variant="tonal"
+										size="sm"
+										data-lo-ask-bar-back=""
+										disabled={busy}
+										onClick={handlePrev}
+									>
+										{t("ui.chat.ask_bar.back")}
+									</Button>
+								) : null}
+
+								{confirmOffered ? (
+									<Button
+										type="button"
+										variant="tonal"
+										size="sm"
+										data-lo-ask-bar-confirm=""
+										disabled={busy}
+										onClick={handleConfirmCurrent}
+									>
+										{confirming
+											? t("ui.chat.ask_attest.action.confirming")
+											: t("ui.chat.ask_attest.action.confirm")}
+									</Button>
+								) : null}
+
+								<Button
+									type="button"
+									variant={
+										primaryCta.kind === "next" ? primaryCta.emphasis : "primary"
+									}
+									size="sm"
+									data-lo-ask-bar-primary=""
+									disabled={busy || primaryCta.disabled}
+									onClick={() => {
+										if (primaryCta.kind === "next") {
+											handleNext();
+											return;
+										}
+										void handleSubmitBatch();
+									}}
+								>
+									{busy ? (
+										<Loader2
+											aria-hidden="true"
+											className="size-3.5 animate-spin"
+										/>
+									) : null}
+									<span>{primaryLabel}</span>
+								</Button>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				{runCommandDialog && onCommand ? (
+					<AskCommandRunDialog
+						open
+						command={runCommandDialog.command}
+						placement={
+							commandPlacementOf?.(runCommandDialog.ask) ?? UNKNOWN_PLACEMENT
+						}
+						askOpen={answerableRows.some(
+							(row) => row.ask.ask_id === runCommandDialog.ask.ask_id,
+						)}
+						refused={runCommandDialog.refused === true}
+						onCancel={() => setRunCommandDialog(null)}
+						onConfirm={() => {
+							const ok = onCommand({
+								ask: runCommandDialog.ask,
+								questionId: runCommandDialog.questionId,
+								command: runCommandDialog.command,
+								submit: true,
+							});
+							if (ok) {
+								setRunCommandDialog(null);
+								return;
+							}
+							setRunCommandDialog((current) =>
+								current ? { ...current, refused: true } : null,
+							);
+						}}
+					/>
+				) : null}
+			</section>
+		);
+	},
+);
+AskBar.displayName = "AskBar";

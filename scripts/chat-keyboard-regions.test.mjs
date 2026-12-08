@@ -108,19 +108,15 @@ test("the canvas chord lives in the registry now, and the header's listener reti
 		/isCanvasTogglePress|canvas-shortcut/,
 		"the header's canvas listener must have retired into the registry router",
 	);
-	const rail = readFileSync(
-		"src/renderer/src/shared/components/navigation/panel-rail.tsx",
-		"utf8",
-	);
 	assert.match(
-		rail,
-		/capFor\("panel\.canvas"\)/,
-		"the control's printed cap must come from the registry, so what it promises and what answers it cannot drift",
+		header,
+		/displayChord\("panel\.canvas"/,
+		"the canvas header trigger's printed cap must come from the registry, so what it promises and what answers it cannot drift",
 	);
 	assert.doesNotMatch(
-		rail,
+		header,
 		/addEventListener\(\s*"keydown"/,
-		"the rail binds no listener of its own: the one router is mounted in app.tsx",
+		"the header binds no keydown listener of its own: the one router is mounted in app.tsx",
 	);
 	assert.match(
 		readFileSync("src/renderer/src/app.tsx", "utf8"),

@@ -38,7 +38,6 @@ const rightWidth = 380;
 const emptySlot = {
 	isRightCanvasOpen: false,
 	isAskDrawerOpen: false,
-	askDrawerEvictedPane: null,
 } as const;
 const model = {
 	provider: "openrouter",

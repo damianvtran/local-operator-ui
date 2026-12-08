@@ -4,14 +4,7 @@ import {
 	useCodeRequests,
 } from "@features/code-review/hooks/use-code-requests";
 import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
-import {
-	DrawerAllConversations,
-	DrawerBackToTop,
-	DrawerTabs,
-	DrawerUpdates,
-	defaultDrawerTab,
-	useSessionUnreadUpdates,
-} from "@features/notifications/components/drawer-updates";
+import { useSessionUnreadUpdates } from "@features/notifications/components/drawer-updates";
 import { useNotificationDrawerTab } from "@features/notifications/drawer-tab-store";
 import { useNotificationsEnabled } from "@features/notifications/notifications-api";
 import { useProviderStatus } from "@features/providers/use-provider-status";
@@ -68,7 +61,6 @@ import {
 	type ConsoleCommandIntent,
 	EMPTY_RIGHT_SLOT_ROUTE,
 	resolveRightCanvasWidth,
-	resolveRightSlotWidth,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
 import { isDevelopmentMode } from "@shared/utils/env-utils";
@@ -112,6 +104,7 @@ import {
 	fileAskCommand,
 	readAskAgentPlacement,
 } from "../ask-command-actions";
+import { askBarMinimized } from "../ask-open-policy";
 import type {
 	AskAnswerAttempt,
 	AskDismissReason,
@@ -160,7 +153,6 @@ import {
 	CHAT_MEASURE,
 } from "../chat-measure";
 import {
-	CANVAS_PANE_MIN_PX,
 	CHAT_SEAM_INSET_PX,
 	RIGHT_SLOT_MAX_PX,
 	askPanePresentation,
@@ -182,8 +174,9 @@ import type { SettingsIntentsBand } from "../session-status/settings-intent-chip
 import type { Message } from "../types/message";
 import { useAskOpenPolicy } from "../use-ask-open-policy";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import { AskDrawer } from "./asks/ask-drawer";
-import type { AskCommandRequest } from "./asks/ask-panel";
+import { AskBar } from "./asks/ask-bar";
+import { buildAskSteps } from "./asks/ask-bar-model";
+import type { AskCommandRequest } from "./asks/ask-question-field";
 import { combinedFileCount } from "./canvas/attachment-items";
 import { documentsForCanvas } from "./canvas/document-buffers";
 import { BrowserConversationTabSync, RightCanvas } from "./canvas/right-canvas";
@@ -230,6 +223,8 @@ import { QuestionDock } from "./trace/question-dock";
  * across streaming deltas on drafts, older backends, and initial load.
  */
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
+const EMPTY_ASK_DRAFTS: Readonly<Record<string, AskDraft>> = {};
+const NOOP_ASK_DRAFT_CHANGE = (): void => {};
 
 /**
  * Props for the ChatContent component
@@ -762,7 +757,12 @@ type ChatContentProps = {
 		 * the whole ask by id - and folding them would leave this pane deciding which
 		 * machinery a payload belongs to from the ask it happens to render.
 		 */
-		onAnswerAsk?: (askId: string, answers: Record<string, string[]>) => void;
+		onAnswerAsk?:
+			| ((
+					askId: string,
+					answers: Record<string, string[]>,
+			  ) => Promise<AskAnswerAttempt | undefined>)
+			| ((askId: string, answers: Record<string, string[]>) => void);
 		/**
 		 * THE COMPOSER'S "Put in secret field" DOOR, and the one difference from
 		 * `onAnswerAsk` is its return value: the composer has to know what happened
@@ -1935,71 +1935,54 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				? null
 				: mentionedFileCount;
 
-		const isAskDrawerOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
-		/*
-		 * WHICH QUEUE THIS ROUTE'S DRAWER SHOWS. The route renders the SESSION scope
-		 * only: the fleet scope is the SHELL's (see `chat-layout.tsx`), because it spans
-		 * conversations and its entry point is drawn on every route. One flag, two
-		 * homes, and the scope is what decides which home paints — so exactly one
-		 * drawer can ever be on screen, by construction rather than by a guard.
-		 */
-		const askDrawerScope = useUiPreferencesStore((s) => s.askDrawerScope);
-		/*
-		 * `sessionId` IS PART OF THE MOUNT, NOT ONLY OF THE SCOPE (remediation round 1,
-		 * U1). This mount is the CONVERSATION's own, and a draft has no conversation: with
-		 * the store flag alone the session pane followed the user onto `New chat` (\u2318N)
-		 * and parked there, painting the slot over a page with no subject, naming a
-		 * scope it is not in and reading `Not read yet` forever - there is no frame on a
-		 * draft to resolve, so nothing ever clears it. The flag is deliberately left
-		 * alone: the drawer still follows the user back INTO a conversation, which is the
-		 * behaviour the lane claims. A route with no session simply has no session pane to
-		 * paint, and the shell's fleet mount is what a draft can show - which is the scope
-		 * the draft's own door already opens.
-		 */
-		const sessionAsksOpen =
-			isAskDrawerOpen && askDrawerScope === "session" && Boolean(sessionId);
+		const fleetAsksOpen = useUiPreferencesStore(
+			(s) => s.isAskDrawerOpen && s.askDrawerScope === "fleet",
+		);
 		const setAskDrawerOpen = useUiPreferencesStore((s) => s.setAskDrawerOpen);
 		const requestAskOpen = useUiPreferencesStore((s) => s.requestAskOpen);
+		const askBarFocusIntent = useUiPreferencesStore((s) => s.askBarFocusIntent);
+		const requestAskBarFocus = useUiPreferencesStore(
+			(s) => s.requestAskBarFocus,
+		);
+		const clearAskBarFocusIntent = useUiPreferencesStore(
+			(s) => s.clearAskBarFocusIntent,
+		);
 
 		/*
-		 * THE ASKS DOOR: the entry point the sidebar's `All asks` row used to be.
-		 * #820/#835 moved it into this conversation's header, and #896 moved it again,
-		 * onto the panel rail beside the four panel doors that open the same right
-		 * slot - the rail item below and the header's `...` menu row are the two
-		 * controls these derivations describe.
-		 *
-		 * THE SCOPE IS THE OPERATOR'S OWN SPLIT: inside a conversation the door and its
-		 * count are THAT conversation's; at the top level - a draft, with no
-		 * `sessionId` - they are the whole fleet's. The two readings are one expression
-		 * so the count and the queue the press opens can never disagree about which set
-		 * they describe, and the scope rides the SAME store seam the drawer already
-		 * reads (`setAskDrawerOpen(open, scope)`) rather than a second scope written for
-		 * the door.
-		 *
-		 * THE SESSION COUNT IS THE DRAWER'S OWN VIEW (`askQueueView`), not a second
-		 * tally: a badge counting one set over a pane drawing another is the
-		 * two-numbers-for-one-payload class the chip and the drawer already had to fix.
-		 * `published` IS THE DOOR'S GATE, AND `asks !== null` IS NOT (remediation round 1,
-		 * R3/Q1). The old read is the one the WIRE FIX retired: `askQueuePublished` says
-		 * the capability is the presence of `asks` OR `asks_open`, so a live-but-EMPTY
-		 * queue (`asks` absent, `asks_open: 0`) is an engine this runtime runs and its door
-		 * must be offered - without it, the very frame the drawer's empty state documents
-		 * had no entry point at all, and the two scopes disagreed about whether an empty
-		 * queue gets a door (the fleet half beside it is offered at zero by design).
-		 * Reading this lane's own field here, rather than re-deriving the rule, is what
-		 * makes `askQueuePublished` the ONE vocabulary point it claims to be.
-		 */
-		/*
 		 * THE SESSION'S ASK FRAME, RESOLVED ONCE BY THE PAGE (`session-asks.ts`).
-		 * The fallback is only for a caller with no page (a story/rig): in the app
-		 * this field is always supplied, and it is what keeps a claimless resumed
-		 * snapshot from reading as a runtime that cannot queue asks.
+		 * Feeds both the above-composer sequential `<AskBar>` and `<OverviewCard>`.
 		 */
 		const askFrame =
 			canonical.asks === undefined
 				? (canonical?.view.frontend ?? null)
 				: canonical.asks;
 		const sessionAsksView = useMemo(() => askQueueView(askFrame), [askFrame]);
+		const openAskRows = useMemo(
+			() => sessionAsksView.rows.filter((row) => row.canAnswer),
+			[sessionAsksView.rows],
+		);
+		const openAskStepsCount = useMemo(
+			() => buildAskSteps(openAskRows).length,
+			[openAskRows],
+		);
+		/*
+		 * Per-conversation expanded/minimized policy + screen-reader announcements
+		 * for the above-composer Session `<AskBar>` (`redesign-spec.md` §5.5).
+		 */
+		const {
+			mode: askBarMode,
+			setMode: setAskBarMode,
+			announcement: asksAnnouncement,
+		} = useAskOpenPolicy({
+			sessionId,
+			composerId: conversationId,
+			view: sessionAsksView,
+		});
+		const askBarExpanded = askBarMode === "expanded";
+		const handleSetAskBarExpanded = useCallback(
+			(next: boolean) => setAskBarMode(next ? "expanded" : "minimized"),
+			[setAskBarMode],
+		);
 		/*
 		 * THE CONSOLE'S SUBMIT GUARD for a suggested command's confirmed Run (QA
 		 * round 1, Q1): the console pane beside this conversation asks it at
@@ -2020,28 +2003,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				}),
 			[sessionId],
 		);
-		/*
-		 * THE ROW'S OWN WIDTH, which the canvas's mode, the ask sheet's geometry and the
-		 * open policy's `covers-conversation` fact are all decided from (§I).
-		 *
-		 * Measured rather than computed from `window.innerWidth`: the row is the work area
-		 * AFTER the sidebar has taken its width, and the sidebar is 0, 56 or 260 of those
-		 * pixels depending on the band (`resolveSidebarLayout`) - so a window-width
-		 * calculation here would re-derive a decision another module already owns, and
-		 * would be wrong in exactly the two bands §I's order of yielding is about. The
-		 * same idiom as the run panel's capacity above, for the same reason.
-		 *
-		 * It is measured whether or not a pane is open: a resize while the pane is closed
-		 * has to be accounted for by the time it opens, and the observer is one element.
-		 *
-		 * IT LIVES HERE, ABOVE THE OPEN POLICY, because that policy takes the row's
-		 * PRESENTATION as a fact (an auto-open below the dock breakpoint would cover and
-		 * inert the conversation). The ref carries the same number to code that runs
-		 * outside a render: the policy's decision runs in an effect, and a cached frame can
-		 * take the view's one decision in the commit that first measures it, so a
-		 * render-time value would answer with the pre-measurement row (0, i.e. docked)
-		 * exactly where the answer matters.
-		 */
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
 		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
@@ -2054,7 +2015,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
 		overviewTierRef.current = overviewTier;
-		const anyRightPaneOpen = isRightCanvasOpen || sessionAsksOpen;
+		const anyRightPaneOpen = isRightCanvasOpen;
 		const prevRightPaneOpenRef = useRef(anyRightPaneOpen);
 		const pendingOverlayAutoMinimizeRef = useRef(false);
 		useLayoutEffect(() => {
@@ -2120,75 +2081,28 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			if (column) observer.observe(column);
 			return () => observer.disconnect();
 		}, [paneLayoutRef, setOverviewCardMinimized]);
-		/*
-		 * THE PRESENTATION FACT, read live rather than at render: the row's first
-		 * measurement is a layout effect, and a decision can run in the commit that
-		 * first measures it, so a render-time boolean would answer the
-		 * pre-measurement question (row 0, i.e. docked) exactly where it matters.
-		 * `canvasPaneMode` is the one predicate, here read for its mode.
-		 */
-		const inOverlayPresentation = useCallback(
-			() =>
-				canvasPaneMode(paneRowWidthRef.current || Number.MAX_SAFE_INTEGER) ===
-				"overlay",
-			[],
-		);
 
 		/*
-		 * THE QUEUED SECRET ASK'S COMPOSER HOOKUP (the operator's ask, `a-9e0c`).
-		 *
-		 * The composer used to REFUSE ALL TYPING while a secret-only ask waited, on
-		 * the reading that an open box there is where a typed credential becomes a
-		 * chat message. The operator overruled that: the secret is entered in the
-		 * asks panel, and the chat should stay usable meanwhile. What replaces the
-		 * lock is this pair — a sentence that says where the secret goes, and a
-		 * confirm on a password-shaped send — because the hazard is real and the
-		 * refusal was the wrong shape for it. `ask-queue.ts`'s
-		 * `askComposerHoldsSecret` carries the decision itself.
-		 *
-		 * `onOpen` is the header asks control's own two calls, so the notice's door
-		 * lands on the surface the header's does rather than on a second notion of
-		 * "open the asks". The request is written as a CHORD (`via: "chord"`), which
-		 * is the rail's spelling: the drawer latches the open as the user's and moves
-		 * the keyboard into the card, the same entry move the header chip gets (UX
-		 * round 1, U4). The `focus: false` arm exists for the paths that open the
-		 * drawer as a RESULT rather than as a press - a refused "Put in secret field"
-		 * must leave the caret in the box, not take it into the panel (QA round 1, Q3).
-		 *
-		 * THE THREE KINDS OF OPEN, and the sheet changes only the middle one (agent
-		 * review round 2, M2-r2):
-		 *
-		 *  - A PRESS (`options` absent): a user pressed a control whose label says it
-		 *    opens the panel - the notice's "Open asks", the multi-secret confirm's
-		 *    "Open asks panel". It opens, and the request moves the keyboard into the
-		 *    card in BOTH presentations: a labelled door that does nothing below the
-		 *    breakpoint is a dead control.
-		 *  - A QUIET RESULT (`focus: false, openInSheet: false`): a fill landed, the
-		 *    composer already said so, and the act is DONE. Docked it opens beside the
-		 *    box without taking the caret; under the sheet it does NOT open at all -
-		 *    covering the conversation after a completed action is noise.
-		 *  - A REFUSED RESULT (`focus: false`): the reason lives on the card and the
-		 *    composer still shows its sentence. Docked, the panel opens and the caret
-		 *    stays in the box. Under the sheet the box is `inert`, so the caret CANNOT
-		 *    stay: the sheet opens and takes it, which is also what keeps
-		 *    `secret_fill_refused` ("the asks panel shows why") true. Leaving it shut
-		 *    would strand the keyboard on `<body>` and point at a panel nothing opened.
-		 *
-		 * IT RETURNS WHETHER THE OPEN TOOK THE KEYBOARD, so the composer knows whether
-		 * to hand the caret back (`message-input.tsx`). A caller cannot know the
-		 * presentation; this is the one place that does.
+		 * THE QUEUED SECRET ASK'S COMPOSER HOOKUP (`redesign-spec.md` §5.5).
+		 * Because `<AskBar>` sits in-flow directly above `<MessageInput>` and never
+		 * overlays or inerts the composer, opening it expands the bar, jumps to the
+		 * secret step, and focuses `[data-ask-secret]` only when requested.
 		 */
 		const openAsksForSecret = useCallback(
 			(options?: { focus?: boolean; openInSheet?: boolean }): boolean => {
-				const sheet = inOverlayPresentation();
-				if (sheet && options?.focus === false && options.openInSheet === false)
-					return false;
-				const takesFocus = options?.focus !== false || sheet;
-				setAskDrawerOpen(true, "session");
-				if (takesFocus) requestAskOpen("session", "chord");
+				if (!sessionId) return false;
+				const takesFocus = options?.focus !== false;
+				askBarMinimized.forget(sessionId);
+				setAskBarMode("expanded");
+				requestAskBarFocus({
+					sessionId,
+					askId: sessionAsksViewRef.current.head?.ask.ask_id,
+					secret: true,
+					focus: takesFocus,
+				});
 				return takesFocus;
 			},
-			[setAskDrawerOpen, requestAskOpen, inOverlayPresentation],
+			[sessionId, setAskBarMode, requestAskBarFocus],
 		);
 
 		const secretAsk = useMemo(() => {
@@ -2197,20 +2111,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				return null;
 			const field = askSecretField(head.ask);
 			return {
-				/*
-				 * THE BINDING (agent review round 1, m1; QA round 1, Q2). The confirm records
-				 * this key when it arms and hands it back on the press; `fillSecretField`
-				 * refuses a mismatch, so a value typed for one ask cannot be posted to a
-				 * different one that became the head meanwhile.
-				 */
 				key: field.key,
-				/*
-				 * ONLY A SINGLE-QUESTION SECRET ASK CAN BE FILLED BY THIS GESTURE. With more
-				 * than one secret question the value names no question, so the door degrades
-				 * to opening the panel and keeps the draft — posting it to an arbitrary
-				 * question would be a guess about what the user meant, and the label says so
-				 * (design round 1, D2).
-				 */
 				fillable: field.questionId !== null,
 				onOpen: openAsksForSecret,
 				onFill: (value: string, key: string) =>
@@ -2221,13 +2122,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						canonical?.onFillSecretAnswer ??
 							(async () => ({ status: "unavailable" as const })),
 					).then((outcome) => {
-						/*
-						 * A LANDED VALUE OPENS THE DRAWER ONLY WHERE IT CAN DO SO WITHOUT
-						 * TAKING THE CARET (`openInSheet: false`): in the overlay the sheet
-						 * would cover the box the value just left, for a result the user
-						 * already sees. The refusal path is the opposite case and lives in
-						 * `message-input.tsx` (see `openAsksForSecret`).
-						 */
 						if (outcome === "sent")
 							openAsksForSecret({ focus: false, openInSheet: false });
 						return outcome;
@@ -2235,76 +2129,36 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			};
 		}, [sessionAsksView, canonical?.onFillSecretAnswer, openAsksForSecret]);
 		/*
-		 * OPEN BY DEFAULT over pending asks (the open policy; `ask-open-policy.ts` states
-		 * the six-rule contract it shares with the TUI, the relay and the native app).
-		 *
-		 * HERE, AND NOT IN `chat-page.tsx`, because this is the one mount that owns the
-		 * drawer's lifetime: `sessionAsksOpen` below is what draws it, `handleCloseAskDrawer`
-		 * is its close door, and this component is keyed by conversation (`SessionPanel
-		 * key={mountKey}`, `panelMountKeyFor`: one mount per conversation, held through
-		 * its own draft's admission), so a mount IS a "view" and coming back to a
-		 * conversation is a new one. `chat-page.tsx` owns the composer's answer-mode routing, which this does
-		 * not touch: the hook writes the same store flag a press on the chip writes, through
-		 * the same writer, and nothing else. IT ALSO RETURNS the one sentence a policy open
-		 * speaks to assistive tech (design review round 1, D1), rendered by the `<output>`
-		 * the row mounts below - the hook owns both edges of it, so the region here is
-		 * mounted before it ever has text and only its CONTENT changes.
-		 */
-		const asksAnnouncement = useAskOpenPolicy({
-			sessionId,
-			composerId: conversationId,
-			view: sessionAsksView,
-			/*
-			 * THE PRESENTATION FACT (design 2026-11-03, D5): below the dock breakpoint the
-			 * drawer is a sheet OVER the row and the covered content goes `inert`, so an
-			 * auto-open there would cover and disable what the user is reading.
-			 */
-			overlayPresentation: inOverlayPresentation,
-		});
-		/*
 		 * The same `FLEET_ASKS_QUERY_KEY` read the sidebar and the sessions list already
 		 * make (react-query dedupes it), so the top-level count adds no second poll.
 		 */
 		const fleetAsks = useFleetAsks();
 		const headerAsksSession = Boolean(sessionId);
 		const headerAsksScope: AskScope = headerAsksSession ? "session" : "fleet";
-		/*
-		 * Both scopes count ANSWERABLE asks, so a lapsed one pulls no attention (D10, D11):
-		 * the session read falls back to the tally only when its list is incomplete.
-		 */
-		/*
-		 * THE DOOR COUNTS LIVE ASKS PLUS THIS CONVERSATION'S UNREAD UPDATES when the
-		 * backend serves the reel (design § 18, contract § 6.5): one door answers
-		 * "what does this conversation need from me?". Without the capability the
-		 * second term is zero and the count is exactly today's.
-		 */
 		const notificationsEnabled = useNotificationsEnabled();
 		const sessionUnreadUpdates = useSessionUnreadUpdates(
 			sessionId ?? null,
 			notificationsEnabled,
 		);
-		const drawerTab = useNotificationDrawerTab((state) => state.tab);
 		const setDrawerTab = useNotificationDrawerTab((state) => state.setTab);
-		const [inlineAskReveal, setInlineAskReveal] =
-			useState<InlineAskReveal | null>(null);
 		const handleInlineAskReveal = useCallback(
 			(request: InlineAskReveal) => {
 				// The question may have closed or the route changed between paint and press.
-				// Never turn a stale press into the ordinary drawer's head-card intent.
-				if (
-					!canonical.onAnswerAsk ||
-					!sessionAsksViewRef.current.rows.some(
-						(row) =>
-							row.canAnswer &&
-							matchesInlineAsk(request.target, sessionId, row.ask),
-					)
-				)
-					return;
-				setDrawerTab("asks");
-				setInlineAskReveal(request);
-				setAskDrawerOpen(true, "session");
+				if (!sessionId || !canonical.onAnswerAsk) return;
+				const matched = sessionAsksViewRef.current.rows.find(
+					(row) =>
+						row.canAnswer &&
+						matchesInlineAsk(request.target, sessionId, row.ask),
+				);
+				if (!matched) return;
+				setAskBarMode("expanded");
+				requestAskBarFocus({
+					sessionId,
+					askId: matched.ask.ask_id,
+					focus: true,
+				});
 			},
-			[canonical.onAnswerAsk, sessionId, setAskDrawerOpen, setDrawerTab],
+			[canonical.onAnswerAsk, sessionId, setAskBarMode, requestAskBarFocus],
 		);
 		const inlineAskItems = useMemo(
 			() =>
@@ -2322,55 +2176,22 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			}),
 			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems, sessionId],
 		);
-		const clearInlineAskReveal = useCallback((request: InlineAskReveal) => {
-			setInlineAskReveal((current) => (current === request ? null : current));
-		}, []);
-		// An unconsumed landing belongs to this open, not a later visit to the route.
-		useEffect(() => {
-			if (
-				inlineAskReveal &&
-				(!sessionAsksOpen || inlineAskReveal.target.sessionId !== sessionId)
-			) {
-				clearInlineAskReveal(inlineAskReveal);
-			}
-		}, [clearInlineAskReveal, inlineAskReveal, sessionAsksOpen, sessionId]);
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
 			: fleetAsks.outstanding;
-		const headerAsksOpen =
-			isAskDrawerOpen && askDrawerScope === headerAsksScope;
-		const fleetAsksOpen = isAskDrawerOpen && askDrawerScope === "fleet";
-		/*
-		 * THE ROUTE'S HALF OF THE SLOT'S TRUTH (#868): every gate this component
-		 * mounts a right-slot pane behind, published once so the store's derivation
-		 * (the lane's stop, the column's width, the header's reservation) answers
-		 * from what THIS route can actually draw rather than from a flag that
-		 * outlived its route.
-		 *
-		 * `mounted` is this effect's own act of being here; `session` is read from
-		 * the same value the session drawer's own mount condition reads
-		 * (`Boolean(sessionId)`), so the fact and the mount cannot drift. Every other
-		 * pane mounts on any chat route - a pane that cannot act there mounts a
-		 * notice instead (the always-visible rail, D2) - so `mounted` is the whole of
-		 * their condition, and of every rail door's (`panelRailDoorPresent`).
-		 *
-		 * IT IS A LAYOUT EFFECT because the readers are in OTHER components (the
-		 * chrome lane belongs to the SHELL, above this one): a passive effect would
-		 * paint one frame of the previous route's answer - the stale band this issue
-		 * is about - before correcting it, and a layout effect's synchronous
-		 * re-render lands before the frame.
-		 *
-		 * The layout effect's ordering relative to its neighbours is not
-		 * load-bearing - every reader is in another component, and a child's layout
-		 * effects run before the parent's either way.
-		 */
+		const headerAsksOpen = headerAsksSession
+			? Boolean(openAskRows.length > 0 && askBarExpanded)
+			: fleetAsksOpen;
 		const setRightSlotRoute = useUiPreferencesStore((s) => s.setRightSlotRoute);
-		/* A boolean, not the id, is the effect's key: it only changes when the
-		   answer does. */
 		const hasSession = Boolean(sessionId);
+		const openAskCount = openAskRows.length;
 		useLayoutEffect(() => {
-			setRightSlotRoute({ mounted: true, session: hasSession });
-		}, [setRightSlotRoute, hasSession]);
+			setRightSlotRoute({
+				mounted: true,
+				session: hasSession,
+				sessionOpenAsks: openAskCount,
+			});
+		}, [setRightSlotRoute, hasSession, openAskCount]);
 		/*
 		 * The unmount reset: a route with no chat surface draws none of the five.
 		 *
@@ -2426,27 +2247,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			canvasWidth,
 		);
 
-		const askPreferredWidth = useUiPreferencesStore((state) =>
-			resolveRightSlotWidth(Number.MAX_SAFE_INTEGER, state),
-		);
-		const askPresentation = askPanePresentation(
-			paneRowWidth || Number.MAX_SAFE_INTEGER,
-			askPreferredWidth,
-		);
 		useLayoutEffect(() => {
 			const column = chatColumnRef.current;
 			if (!column) return;
-			column.inert =
-				(isRightCanvasOpen && !canvasDocked) ||
-				(sessionAsksOpen && askPresentation.mode === "overlay");
-		}, [
-			isRightCanvasOpen,
-			canvasDocked,
-			sessionAsksOpen,
-			askPresentation.mode,
-		]);
-		const rightPaneDocked =
-			(isRightCanvasOpen && canvasDocked) || (sessionAsksOpen && canvasDocked);
+			column.inert = isRightCanvasOpen && !canvasDocked;
+		}, [isRightCanvasOpen, canvasDocked]);
+		const rightPaneDocked = isRightCanvasOpen && canvasDocked;
 		const canvasSlotCapacity =
 			paneRowWidth > 0 ? canvasDockWidth(paneRowWidth) : canvasWidth;
 		const canvasDivider = rightSlotDividerContract({
@@ -2470,25 +2276,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const handleCloseCanvas = useCallback(() => {
 			useUiPreferencesStore.getState().setRightCanvasOpen(false);
 		}, []);
-
-		/*
-		 * The drawer's own dismiss door, and it FORWARDS WHICH KIND OF CLOSE IT IS (#1079).
-		 * The drawer's X passes `dismissSlot` - the user asked for the slot to be EMPTY -
-		 * while the two closes the user did NOT ask for pass nothing and keep the give-back
-		 * (the queue emptying under the surface, and Escape inside it, which reads as
-		 * dismissing an overlay). The X and Escape write the same flag through this one call,
-		 * which is why the kind has to travel as an argument rather than as a second door.
-		 *
-		 * It reports to the store rather than to local state because the flag it clears is
-		 * the ask lane's one flag (the chip reads it, the composer's routing reads it), so
-		 * closing by the X cannot be a private write.
-		 */
-		const handleCloseAskDrawer = useCallback(
-			(options?: AskDrawerCloseOptions) => {
-				setAskDrawerOpen(false, "session", options);
-			},
-			[setAskDrawerOpen],
-		);
 
 		const handleCloseDocument = useCallback(
 			(docId: string) => {
@@ -2551,21 +2338,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				}),
 			[conversationId, sessionId],
 		);
-		const handleToggleAsks = useCallback(() => {
-			/*
-			 * THE MENU ROW IS A TOGGLE IN THIS CONVERSATION'S SCOPE, and its
-			 * OPEN is where the request is written (round-1 Q1).
-			 * AND THE CLOSE IS THE KIND THE USER ASKED FOR (#1079).
-			 */
-			if (headerAsksOpen) {
-				setAskDrawerOpen(false, headerAsksScope, {
-					dismissSlot: true,
-				});
-				return;
-			}
-			setAskDrawerOpen(true, headerAsksScope);
-			requestAskOpen(headerAsksScope);
-		}, [headerAsksOpen, headerAsksScope, setAskDrawerOpen, requestAskOpen]);
 		const handleToggleFleetAsks = useCallback(() => {
 			if (fleetAsksOpen) {
 				setAskDrawerOpen(false, "fleet", {
@@ -2685,46 +2457,59 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			},
 			[conversationId, runDetails],
 		);
+		const handleOverviewFocusAsk = useCallback(
+			(askId: string) => {
+				if (!sessionId) return;
+				setAskBarMode("expanded");
+				requestAskBarFocus({ sessionId, askId, focus: true });
+			},
+			[sessionId, setAskBarMode, requestAskBarFocus],
+		);
 		const handleOverviewToggleAsks = useCallback(() => {
-			if (canonical?.onAskToggle) {
-				const next = !canonical.askExpanded;
-				canonical.onAskToggle(next, next ? undefined : { dismissSlot: true });
+			if (sessionId && openAskRows.length > 0) {
+				const next = !askBarExpanded;
+				setAskBarMode(next ? "expanded" : "minimized");
+				if (next) {
+					requestAskBarFocus({ sessionId, focus: true });
+				}
 				return;
 			}
-			handleToggleAsks();
-		}, [canonical, handleToggleAsks]);
+			if (sessionId && sessionAsksView.delivering > 0) {
+				setAskDrawerOpen(true, "fleet");
+				requestAskOpen("fleet");
+				return;
+			}
+			handleToggleFleetAsks();
+		}, [
+			sessionId,
+			openAskRows.length,
+			askBarExpanded,
+			setAskBarMode,
+			requestAskBarFocus,
+			sessionAsksView.delivering,
+			setAskDrawerOpen,
+			requestAskOpen,
+			handleToggleFleetAsks,
+		]);
 		const handleOverviewOpenUpdates = useCallback(() => {
 			setDrawerTab("updates");
-			setAskDrawerOpen(true, "session");
-			requestAskOpen("session");
+			setAskDrawerOpen(true, "fleet");
+			requestAskOpen("fleet");
 		}, [setDrawerTab, setAskDrawerOpen, requestAskOpen]);
 		const consoleDraftProp = useMemo(
 			() => (isDraftConsoleOwner(consoleOwner) ? { cwd } : null),
 			[consoleOwner, cwd],
-		);
-		const askInlineAnswer = useMemo(
-			() =>
-				sessionId && inlineAskReveal?.target.sessionId === sessionId
-					? {
-							sessionId,
-							request: inlineAskReveal,
-							handled: clearInlineAskReveal,
-						}
-					: undefined,
-			[sessionId, inlineAskReveal, clearInlineAskReveal],
-		);
-		const handleCloseAskDrawerWithTab = useCallback(
-			(options?: AskDrawerCloseOptions) => {
-				setDrawerTab(null);
-				handleCloseAskDrawer(options);
-			},
-			[handleCloseAskDrawer, setDrawerTab],
 		);
 		const handleAskCommand = useCallback(
 			(request: AskCommandRequest): boolean =>
 				sessionId ? fileAskCommand({ sessionId, ...request }) : false,
 			[sessionId],
 		);
+		const readAskCommandPlacement = useCallback(
+			() => readAskAgentPlacement(sessionId),
+			[sessionId],
+		);
+		const readAskApprovalSessionId = useCallback(() => sessionId, [sessionId]);
 
 		const workspaceHeader = (
 			<ChatHeader
@@ -2744,7 +2529,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				sessionId={sessionId}
 				onOpenOptions={onOpenOptions}
 				onToggleBrowser={handleToggleBrowser}
-				onToggleAsks={handleToggleAsks}
+				onToggleAsks={handleOverviewToggleAsks}
 				onToggleFleetAsks={handleToggleFleetAsks}
 				asksScope={headerAsksScope}
 				asksOpen={headerAsksOpen}
@@ -3409,6 +3194,43 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											</p>
 										</div>
 									)}
+								{/* Above-composer Sequential Ask Bar (strictly below QuestionDock & StoppedTurn) */}
+								{sessionId &&
+									!guardWork.readOnly &&
+									sessionAsksView.published &&
+									openAskStepsCount > 0 && (
+										<div
+											className={cn(
+												CHAT_COLUMN_CONTAINER,
+												CHAT_COLUMN_INSET,
+												"mb-2 w-full shrink-0 pt-2",
+											)}
+										>
+											<AskBar
+												className={CHAT_MEASURE}
+												sessionId={sessionId}
+												openRows={openAskRows}
+												expanded={askBarExpanded}
+												onSetExpanded={handleSetAskBarExpanded}
+												drafts={canonical?.askDrafts ?? EMPTY_ASK_DRAFTS}
+												onDraftChange={
+													canonical?.onAskDraftChange ?? NOOP_ASK_DRAFT_CHANGE
+												}
+												onAnswer={canonical?.onAnswerAsk}
+												onDecline={canonical?.onDeclineAsk}
+												onDismiss={canonical?.onDismissAsk}
+												onConfirm={canonical?.onConfirmAsk}
+												answering={Boolean(canonical?.admitting)}
+												outcomes={canonical?.askOutcomes}
+												onCommand={handleAskCommand}
+												commandPlacementOf={readAskCommandPlacement}
+												approvalSessionIdOf={readAskApprovalSessionId}
+												approvalPlacement={askApprovalPlacement}
+												focusIntent={askBarFocusIntent}
+												onConsumeFocusIntent={clearAskBarFocusIntent}
+											/>
+										</div>
+									)}
 								{/* Message input */}
 								{showComposer && (
 									<MessageInput
@@ -3673,7 +3495,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								wakeAida={wakeAida}
 								childrenOpenable={childrenOpenable}
 								askView={sessionAsksView}
-								askExpanded={Boolean(canonical?.askExpanded ?? sessionAsksOpen)}
+								askExpanded={Boolean(
+									sessionId && openAskRows.length > 0 && askBarExpanded,
+								)}
 								sessionUnreadUpdates={
 									notificationsEnabled ? sessionUnreadUpdates : 0
 								}
@@ -3696,6 +3520,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								onOpenGoalsHistory={handleOverviewOpenGoalsHistory}
 								onOpenSubagent={handleOverviewOpenSubagent}
 								onToggleAsks={handleOverviewToggleAsks}
+								onFocusAsk={sessionId ? handleOverviewFocusAsk : undefined}
 								onOpenUpdates={
 									sessionId && notificationsEnabled
 										? handleOverviewOpenUpdates
@@ -3793,219 +3618,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									(canonical?.view.status ?? "live") !== "live"
 								}
 								onCloseCanvas={handleCloseCanvas}
-							/>
-						</PaneSlot>
-					</>
-				)}
-
-				{/*
-				 * THE ASKS DRAWER (design note §2): the SAME slot as the canvas, and the same
-				 * three pieces, because the container decision is that the ask queue must be a
-				 * member of the canvas family rather than a second drawer idiom. What it fixes
-				 * is structural rather than cosmetic: a 40px chrome bar with its own dismiss, a
-				 * scroller of its own (D1 - the panel had none, so a long queue's last card was
-				 * unreachable), and a width that is the family's arithmetic, so the card can no
-				 * longer be the widest thing on the screen (D5) without a width rule of its own.
-				 *
-				 * ONE RIGHT PANE AT A TIME: `setAskDrawerOpen` closes the canvas and
-				 * `setCanvasOpen` closes this, through the store's `claimRightSlot`, so only one
-				 * of these blocks can ever be mounted and neither needs a guard against the
-				 * other.
-				 */}
-				{sessionAsksOpen && (
-					<>
-						{/*
-						 * THE SCRIM (2026-11-03): the strip of conversation the sheet leaves uncovered,
-						 * and the press that puts the sheet away. It covers this ROW only - the sidebar
-						 * and the panel rail are outside it, so the rail's asks item stays a working
-						 * toggle - and it is drawn only where `askPanePresentation` says a strip remains
-						 * (the sheet fills the row at or below the 416px scrim threshold - the 400px
-						 * floor plus the 16px minimum - where a sliver would not be a target).
-						 * Pointer-only by design: Escape is the keyboard door and the
-						 * drawer already claims it (`ask-drawer.tsx`), so a second focusable surface here
-						 * would be a stop with no action of its own. The close is a WITHDRAWAL (no
-						 * options), the same kind as Escape: it returns a displaced pane.
-						 */}
-						{askPresentation.scrimmed && (
-							<div
-								aria-hidden="true"
-								data-ask-scrim=""
-								className="absolute inset-0 z-30 bg-scrim"
-								onPointerDown={() => handleCloseAskDrawer()}
-							/>
-						)}
-						{/*
-						 * The divider exists only while the drawer DOCKS, for the reason the canvas's
-						 * own divider states: in the overlay mode there is no flow boundary to drag.
-						 * Its range is the same `canvasDockWidth` the resolver caps the width at, so
-						 * a drag cannot store a number the pane does not render.
-						 */}
-						{canvasDocked && (
-							<ResizableDivider
-								sidebarWidth={canvasWidth}
-								onSidebarWidthChange={setRightSlotWidth}
-								minWidth={CANVAS_PANE_MIN_PX}
-								maxWidth={Math.max(
-									CANVAS_PANE_MIN_PX,
-									canvasDockWidth(paneRowWidth),
-								)}
-								side="left"
-								onDoubleClick={restoreDefaultRightSlotWidth}
-								label={t(
-									"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width",
-								)}
-							/>
-						)}
-						{/*
-						 * THE ASK SHEET, in the two presentations `askPanePresentation` decides
-						 * (2026-11-03). DOCKED it is the family's flex pane at the resolved width;
-						 * below the dock breakpoint it is a right-anchored sheet over the row -
-						 * `absolute inset-y-0 end-0`, so it never takes (or measures) flow space and the
-						 * row's width cannot feed back into the breakpoint that chose it. `max-w-full`
-						 * resolves against the row at paint time, so the inline width cannot overrun a
-						 * row number one reflow old (the over-constrained `inset-0` + width case
-						 * `pane-slot.tsx`'s `width` note records: it kept the trailing inset and pushed
-						 * the leading edge out of the window in RTL).
-						 *
-						 * WHY A SHEET AND NOT THE 0-WIDE DOCK IT REPLACES. MEASURED at a 500x338 CSS-px
-						 * RTL viewport (200 % zoom): the rail takes 44 (`PANEL_RAIL_WIDTH_PX`), the
-						 * content column is 456 and `canvasDockWidth(row)` is `max(0, min(1200, row -
-						 * 480))` = 0, so the drawer's section measured clientWidth 0 with scrollWidth
-						 * 144, its Read segment sat at x -1.23..43.97 under the rail and could not be
-						 * pressed. The previous fix pinned it to `inset-0`, which covered the whole row
-						 * with no seam, no scrim and no focus handling - the operator's report. The sheet
-						 * keeps the conversation's leading edge visible (48px where the row can spare it)
-						 * and gives the covered half a press target that closes it.
-						 *
-						 * The box cannot leave the row, and the row is inside the content column the rail
-						 * is a sibling AFTER, so nothing the drawer draws can reach the rail. In a row
-						 * running 44..500 the Unread | Read group (144px: 84.5 + 45.2 plus the group's own
-						 * p-0.5) sits at 408..500, some 304px clear of the rail's inner edge at 44, where
-						 * before it landed at -1.23..43.97. In the docked mode nothing changes: same
-						 * width, no extra class.
-						 */}
-						<PaneSlot
-							width={askPresentation.width}
-							data-lo-floating={
-								askPresentation.mode === "docked" ? undefined : ""
-							}
-							className={
-								askPresentation.mode === "docked"
-									? undefined
-									: "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
-							}
-							tourTag="ask-drawer-slot"
-							/*
-							 * THE MODE THE PRESENTATION RESOLVED FOR THIS DRAWER - `docked` beside the
-							 * conversation, `overlay` when the row cannot host it - written for a rig to
-							 * read, mirroring the canvas dock's own `data-canvas-mode` (read by
-							 * `scripts/renderer-driver.mjs`'s canvas-dock probe). Its reader is
-							 * `scripts/pane-slot-ground.test.mjs`, which pins both values on this call
-							 * site; the frames are the visual half.
-							 */
-							data-ask-mode={askPresentation.mode}
-						>
-							<AskDrawer
-								frontend={askFrame}
-								/*
-								 * AN OPAQUE GROUND OVER THE CONVERSATION (2026-11-03): the glass token is
-								 * a translucent window-glass ground for a pane docked over window material,
-								 * and over a transcript it lets the text show through. The sheet drops the
-								 * `data-glass-region="pane"` marker so `bg-elevated` is opaque.
-								 */
-								ground={askPresentation.mode === "docked" ? "glass" : "solid"}
-								presentation={askPresentation.mode}
-								/*
-								 * SESSION-SCOPED, because this mount is the conversation's own: its rows
-								 * arrive on this session's frame and its answers go to this session.
-								 * The fleet scope is the other half and lives in the SHELL
-								 * (`chat-layout.tsx`) - it spans conversations, and its entry point
-								 * (the panel rail's asks item at the top level; the conversation header's
-								 * trigger before #896) is drawn wherever the chat surface is, so a
-								 * mount here
-								 * would leave that door opening nothing wherever the user happened to
-								 * be. One container, two homes, one flag: the scope is what picks,
-								 * which is why this block is gated on it above.
-								 */
-								scope="session"
-								inlineAnswer={askInlineAnswer}
-								tabs={
-									notificationsEnabled && sessionId
-										? (() => {
-												/*
-												 * Tab state is per drawer open (design § 18): `null`
-												 * resolves to the default every time it reopens.
-												 */
-												const tab =
-													drawerTab ??
-													defaultDrawerTab(
-														"session",
-														askAttentionCount(sessionAsksView),
-													);
-												return {
-													strip: (
-														<DrawerTabs
-															tab={tab}
-															asks={askAttentionCount(sessionAsksView)}
-															unreadUpdates={sessionUnreadUpdates}
-															sessionless={false}
-															onTab={(next) => {
-																if (next === "all") {
-																	/* The fleet scope IS this tab: the
-																	   shell's mount takes the slot. */
-																	setDrawerTab(null);
-																	setAskDrawerOpen(true, "fleet");
-																	return;
-																}
-																setDrawerTab(next);
-															}}
-														/>
-													),
-													body:
-														tab === "updates" ? (
-															<DrawerUpdates sessionId={sessionId} />
-														) : null,
-													action: (
-														<>
-															{/*
-															 * THE ALL-CONVERSATIONS DOOR, IN THE BAR (design spec S4): the strip's
-															 * first row used to carry it and cost the list 28px of height at
-															 * every width. Quiet link beside the scope it widens, and it asks for
-															 * the fleet scope exactly as the old tab did.
-															 */}
-															<DrawerAllConversations
-																onSelect={() => {
-																	setDrawerTab(null);
-																	setAskDrawerOpen(true, "fleet");
-																}}
-															/>
-															<DrawerBackToTop tab={tab} />
-														</>
-													),
-												};
-											})()
-										: undefined
-								}
-								onClose={handleCloseAskDrawerWithTab}
-								onAnswer={canonical?.onAnswerAsk}
-								onDecline={canonical?.onDeclineAsk}
-								onRevise={canonical?.onReviseAsk}
-								onConfirm={canonical?.onConfirmAsk}
-								onDismiss={canonical?.onDismissAsk}
-								answering={Boolean(canonical?.admitting)}
-								outcomes={canonical?.askOutcomes}
-								drafts={canonical?.askDrafts}
-								onDraftChange={canonical?.onAskDraftChange}
-								/*
-								 * THE SUGGESTED COMMAND lands in THIS conversation's terminal: the
-								 * drawer is the conversation's own, so the intent names `sessionId`
-								 * and the console pane that opens beside it answers it. Absent
-								 * without a conversation (nothing to type into).
-								 */
-								onCommand={sessionId ? handleAskCommand : undefined}
-								commandPlacementOf={() => readAskAgentPlacement(sessionId)}
-								approvalSessionIdOf={() => sessionId}
-								approvalPlacement={askApprovalPlacement}
 							/>
 						</PaneSlot>
 					</>

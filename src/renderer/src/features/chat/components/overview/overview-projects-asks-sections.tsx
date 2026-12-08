@@ -177,6 +177,8 @@ export type OverviewAsksSectionProps = {
 	sessionUnreadUpdates: number;
 	fleetAsksOutstanding: number;
 	onToggleAsks: () => void;
+	/** Expand the above-composer `<AskBar>` and jump `stepIndex` directly to `askId`. */
+	onFocusAsk?: (askId: string) => void;
 	onOpenUpdates?: () => void;
 	onOpenFleetAsks: () => void;
 };
@@ -188,6 +190,7 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 		sessionUnreadUpdates,
 		fleetAsksOutstanding,
 		onToggleAsks,
+		onFocusAsk,
 		onOpenUpdates,
 		onOpenFleetAsks,
 	}) => {
@@ -198,7 +201,8 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 		const hasUpdates = sessionUnreadUpdates > 0 && Boolean(onOpenUpdates);
 		if (!hasSessionAsks && !hasUpdates) return null;
 
-		const headWaiting = askView.rows.find((row) => row.canAnswer);
+		const waitingRows = askView.rows.filter((row) => row.canAnswer);
+		const headWaiting = waitingRows[0];
 		const headPrompt = headWaiting?.ask.questions[0]?.question?.trim() ?? "";
 		const deadlineShort = askChipDeadlineShort(askView, askNow);
 		const askLabel = askChipLabel(askView, askExpanded, askNow);
@@ -221,7 +225,13 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 							aria-expanded={askExpanded}
 							aria-label={askLabel}
 							title={askLabel}
-							onClick={onToggleAsks}
+							onClick={() => {
+								if (onFocusAsk && headWaiting) {
+									onFocusAsk(headWaiting.ask.ask_id);
+									return;
+								}
+								onToggleAsks();
+							}}
 							className={cn(
 								"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
 								"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
@@ -255,7 +265,7 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 										</span>
 									)}
 								</span>
-								{headPrompt && (
+								{headPrompt && waitingRows.length <= 1 && (
 									<span
 										title={headPrompt}
 										className="line-clamp-2 text-ink-muted text-meta"
@@ -265,6 +275,31 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 								)}
 							</span>
 						</button>
+					)}
+
+					{waitingRows.length > 1 && onFocusAsk && (
+						<ul className="flex flex-col gap-0.5 ps-2">
+							{waitingRows.slice(0, OVERVIEW_SECTION_ROW_CAP).map((row) => {
+								const prompt =
+									row.ask.questions[0]?.question?.trim() ||
+									t("ui.chat.ask_panel.no_question_text");
+								return (
+									<li key={row.ask.ask_id}>
+										<button
+											type="button"
+											data-overview-ask-row={row.ask.ask_id}
+											title={prompt}
+											onClick={() => onFocusAsk(row.ask.ask_id)}
+											className={OVERVIEW_ROW_CLASS}
+										>
+											<span className="min-w-0 flex-1 truncate text-ink-muted">
+												{prompt}
+											</span>
+										</button>
+									</li>
+								);
+							})}
+						</ul>
 					)}
 
 					{hasUpdates && onOpenUpdates && (

@@ -157,12 +157,14 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import { askBarMinimized } from "../ask-open-policy";
 import {
 	type AskAnswerAttempt,
 	type AskDismissReason,
 	type AskDraft,
 	type AskOutcome,
 	askClaimsEscape,
+	askQueueView,
 	askRefusalIsOwner,
 	askRefusalSentence,
 	effectiveGate,
@@ -260,6 +262,7 @@ import {
 	budgetCheckedSeam,
 	messageBudgetRefusal,
 } from "../utils/message-budget";
+import { openAskIds } from "./asks/ask-bar-model";
 import { ChatContent, type ChatPaneLayout } from "./chat-content";
 import { ChatSplashTarget } from "./chat-header-draft-target";
 import { draftTargetChipShown } from "./chat-header-draft-target-model";
@@ -765,18 +768,24 @@ function SessionPanel({
 	 * at a time, `claimRightSlot`) - a rule that cannot be kept by a `useState` in this
 	 * component.
 	 */
-	const askDrawerOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
 	/*
-	 * AND WHICH QUEUE IT IS SHOWING (fleet scope, design note §4.4). The drawer is ONE
-	 * container in two scopes, and this component owns the session one: this
-	 * conversation's chip and the rail's asks item open THIS conversation's queue, and the
-	 * fleet panel's rows belong to other conversations and are answered through its
-	 * own cards. Reading the scope here keeps the Escape claim below (and the chip's
-	 * pressed state) from firing for a pane that is not this conversation's.
+	 * THE ABOVE-COMPOSER SESSION ASK BAR'S EXPANDED STATE (`redesign-spec.md` §5).
+	 * Session asks moved out of the right-slot drawer into the in-flow `<AskBar>`
+	 * directly above the composer; Fleet Asks keeps `isAskDrawerOpen` in the shell.
+	 * The composer remains an ordinary conversation box in every state.
 	 */
-	const askDrawerScope = useUiPreferencesStore((s) => s.askDrawerScope);
-	const askExpanded = askDrawerOpen && askDrawerScope === "session";
-	const setAskDrawerOpen = useUiPreferencesStore((s) => s.setAskDrawerOpen);
+	const sessionOpenAskIds = useMemo(
+		() =>
+			openAskIds(askQueueView(sessionAskFrame, askOutcomes, sessionId).rows),
+		[sessionAskFrame, askOutcomes, sessionId],
+	);
+	const askBarMode = useUiPreferencesStore((s) =>
+		sessionId ? s.askBarModeBySession[sessionId] : undefined,
+	);
+	const setAskBarMode = useUiPreferencesStore((s) => s.setAskBarMode);
+	const askExpanded = Boolean(
+		sessionId && sessionOpenAskIds.length > 0 && askBarMode !== "minimized",
+	);
 	/*
 	 * The in-flight answers, keyed by ask id then question id: the panel's own draft,
 	 * written by its ticks and by its `Other` fields. Kept HERE rather than inside the
@@ -3656,11 +3665,19 @@ function SessionPanel({
 	 * and a send from it is an ordinary chat message that never touches an ask draft.
 	 */
 	const toggleAskExpanded = useCallback(
-		(next: boolean, options?: AskDrawerCloseOptions) => {
-			if (next === askExpanded) return;
-			setAskDrawerOpen(next, "session", options);
+		(next: boolean, _options?: AskDrawerCloseOptions) => {
+			if (!sessionId || next === askExpanded) return;
+			if (next) {
+				askBarMinimized.forget(sessionId);
+				setAskBarMode(sessionId, "expanded");
+				return;
+			}
+			if (sessionOpenAskIds.length > 0) {
+				askBarMinimized.record(sessionId, sessionOpenAskIds);
+			}
+			setAskBarMode(sessionId, "minimized");
 		},
-		[askExpanded, setAskDrawerOpen],
+		[askExpanded, sessionId, sessionOpenAskIds, setAskBarMode],
 	);
 	/*
 	 * Put focus back after a keyboard answer.
@@ -5345,7 +5362,7 @@ function SessionPanel({
 	);
 	const stableOnAnswerAsk = useCallback(
 		(taskId: string, answers: Record<string, string[]>) =>
-			void askHandlersRef.current.answerAsk(taskId, answers),
+			askHandlersRef.current.answerAsk(taskId, answers),
 		[],
 	);
 	const stableOnFillSecretAnswer = useCallback(

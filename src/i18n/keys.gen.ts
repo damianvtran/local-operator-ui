@@ -60,6 +60,7 @@ import enUiChatApproval from "./catalogues/en/ui.chat.approval.json";
 import enUiChatAside from "./catalogues/en/ui.chat.aside.json";
 import enUiChatAskAnswer from "./catalogues/en/ui.chat.ask_answer.json";
 import enUiChatAskAttest from "./catalogues/en/ui.chat.ask_attest.json";
+import enUiChatAskBar from "./catalogues/en/ui.chat.ask_bar.json";
 import enUiChatAskCommand from "./catalogues/en/ui.chat.ask_command.json";
 import enUiChatAskPanel from "./catalogues/en/ui.chat.ask_panel.json";
 import enUiChatAskQueue from "./catalogues/en/ui.chat.ask_queue.json";
@@ -1632,6 +1633,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatAside,
 	...enUiChatAskAnswer,
 	...enUiChatAskAttest,
+	...enUiChatAskBar,
 	...enUiChatAskCommand,
 	...enUiChatAskPanel,
 	...enUiChatAskQueue,
@@ -5266,6 +5268,22 @@ export type MessageParams = {
 	"ui.chat.ask_attest.sheet.no_value": undefined;
 	"ui.chat.ask_attest.sheet.secret_value": undefined;
 	"ui.chat.ask_attest.sheet.typed_value": { value: string };
+	"ui.chat.ask_bar.back": undefined;
+	"ui.chat.ask_bar.dismiss_menu_label": undefined;
+	"ui.chat.ask_bar.expand": undefined;
+	"ui.chat.ask_bar.messages_since": { count: number };
+	"ui.chat.ask_bar.minimize": undefined;
+	"ui.chat.ask_bar.minimized_count": { count: number };
+	"ui.chat.ask_bar.minimized_one_preview": { preview: string };
+	"ui.chat.ask_bar.next": undefined;
+	"ui.chat.ask_bar.next_question": undefined;
+	"ui.chat.ask_bar.prev_question": undefined;
+	"ui.chat.ask_bar.region_label": undefined;
+	"ui.chat.ask_bar.step_counter": { current: number; total: number };
+	"ui.chat.ask_bar.submit": undefined;
+	"ui.chat.ask_bar.submit_all": { count: number };
+	"ui.chat.ask_bar.submit_partial": { count: number };
+	"ui.chat.ask_bar.submitting": undefined;
 	"ui.chat.ask_command.copy": undefined;
 	"ui.chat.ask_command.dialog_caution": undefined;
 	"ui.chat.ask_command.dialog_closed": undefined;
