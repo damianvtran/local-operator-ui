@@ -3187,17 +3187,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					 *
 					 * The frame starts below the titlebar and owns the canvas paint.
 					 * This column keeps only its scroll box and its semantic role.
+					 *
+					 * `data-notification-owner` sits on this surface so in-view
+					 * notification auto-read (`in-view-read.ts` § 6.4 c) encloses BOTH
+					 * `<CanonicalTranscript>` and `<MessageInput>` — typing or clicking
+					 * in the composer qualifies as engagement with visible flag lines,
+					 * while the sidebar, header chrome, right ask/updates drawer, and
+					 * portaled modals stay outside. (Comment stays above `<div` because
+					 * `scripts/chat-pane-floors.test.mjs` slices the opening tag to its
+					 * first `>`.)
 					 */}
 					<div
 						ref={chatContainerRef}
 						data-glass-region="canvas"
-						/*
-						 * Owns in-view notification auto-read for this conversation
-						 * (in-view-read.ts § 6.4 c): encloses BOTH `<CanonicalTranscript>`
-						 * and `<MessageInput>` so typing/clicking in the composer qualifies
-						 * as engagement with visible flag lines, while leaving the sidebar,
-						 * header chrome, right ask/updates drawer, and portaled modals outside.
-						 */
 						data-notification-owner={
 							sessionId ?? canonical?.view.frontend?.session_id ?? undefined
 						}
