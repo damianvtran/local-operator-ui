@@ -2160,15 +2160,17 @@ export const QuietGroupCollapsed: Story = {
 };
 
 /**
- * The no-jitter pair, after half: the next receipt has arrived and its call is
- * still running, and the group is STILL one line - the count grew, the bar did
- * not move. The `QuietGroupCollapsed` frame is the before half.
+ * The separated-invocation pair, after half: the settled twelve-receipt group
+ * stays put on its own line (`Peer messages · 12 · 2h14m`, same key) while the
+ * thirteenth incoming receipt opens a fresh active bar below it so its live
+ * clock and intents stay isolated until it closes quietly and folds back in.
+ * The `QuietGroupCollapsed` frame is the before half.
  */
 export const QuietGroupOpenTail: Story = {
 	render: () => (
 		<Frame
 			transcript={quietGroupTurn({ tail: true })}
-			caption="The same group with a thirteenth receipt landing and its call still out — the bar stays one line while the count grows; the working line carries the live half."
+			caption="The same settled twelve-receipt group (`Peer messages · 12 · 2h14m`) staying put above a fresh active bar for the thirteenth live receipt, keeping its clock and intents isolated until it settles quietly."
 			waiting={true}
 		/>
 	),

@@ -2541,6 +2541,65 @@ function isInvocationStartCandidate(record: TranscriptRecord): boolean {
 }
 
 /**
+ * Window within which a trailing non-user trigger (`wake`, `peer`, etc.) that
+ * arrived right before a live `agent_start` is stamped directly as the new
+ * invocation's boundary so long LLM thinking (>10s) before the first tool call
+ * never orphans that trigger into a prior wake bar.
+ */
+const LIVE_TRIGGER_ADJACENCY_WINDOW_MS = 10_000;
+const LIVE_TRIGGER_CLOCK_SKEW_MS = 2_000;
+
+/**
+ * Whether `record` is a non-user delivery/trigger receipt that can open a
+ * non-human invocation ahead of `agent_start`. Operator-authored `hub_message`
+ * rows (`actor === OPERATOR_ACTOR`) open human instructions and are excluded.
+ */
+function isLiveNonUserTriggerRecord(record: TranscriptRecord): boolean {
+	if (record.kind === "wake" || record.kind === "peer") return true;
+	if (record.kind === "custom" && record.level !== "error") {
+		if (
+			record.customType === "job_result" ||
+			record.customType === "monitor_prompt" ||
+			record.customType === "team_bridge_message"
+		) {
+			return true;
+		}
+		if (
+			record.customType === "hub_message" &&
+			record.receipt?.actor !== OPERATOR_ACTOR
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function entryHasInvocationStart(
+	entry: DesktopHistoryPage["entries"][number],
+): boolean {
+	return (
+		entry.invocation_start === true ||
+		(entry.payload as Record<string, unknown> | undefined)?.invocation_start ===
+			true
+	);
+}
+
+function firstToolCallId(calls: unknown): string | null {
+	if (!Array.isArray(calls)) return null;
+	for (const call of calls) {
+		if (
+			call &&
+			typeof call === "object" &&
+			typeof (call as Record<string, unknown>).id === "string" &&
+			((call as Record<string, unknown>).id as string).length > 0
+		) {
+			return (call as Record<string, unknown>).id as string;
+		}
+	}
+	return null;
+}
+
+/**
  * Upsert one record. Returns the same state when the record is unchanged
  * (by shallow field equality), so the caller's identity gate holds.
  */
@@ -2570,6 +2629,8 @@ function upsert(
 			!current.inlineUi &&
 			record.kind === "assistant" &&
 			Boolean(record.text || record.inlineUi);
+		const clearPendingOnExistingUser =
+			state.pendingInvocationStart === true && record.kind === "user";
 		const keepMountKey =
 			current.kind === "tool" &&
 			current.mountKey !== undefined &&
@@ -2586,9 +2647,10 @@ function upsert(
 						...(keepInvocationStart ? { invocationStart: true } : {}),
 					} as TranscriptRecord)
 				: record;
-		const nextStateBase = becamePaintableAssistant
-			? clearPendingInvocationStart(state)
-			: state;
+		const nextStateBase =
+			becamePaintableAssistant || clearPendingOnExistingUser
+				? clearPendingInvocationStart(state)
+				: state;
 		if (shallowEqual(current, mergedRecord)) {
 			if (!forceReorder || !nextStateBase.journalMode) return nextStateBase;
 			const ordered = withTimeOrder(
@@ -5951,8 +6013,16 @@ export function applyHistoryPage(
 			? profileHistory.pending
 			: undefined;
 	const incoming: TranscriptRecord[] = [];
+	// Carry durable `invocation_start: true` across entries that project to no
+	// painted row (hidden/catchup `wake_prompt` rows and empty tool-call-only
+	// assistant shells) onto the first subsequent paintable work/trigger record,
+	// and record the first declared `tool_calls[0].id` in `invocationStartCallIds`
+	// so cross-page empty-assistant -> tool backfills preserve the boundary too.
+	let carryInvocationStart = false;
+	const invocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
 		if (clearedView && !isCompactionOutcome(entry, state.clearedAt)) continue;
+		if (entryHasInvocationStart(entry)) carryInvocationStart = true;
 		// A tool row keys by call id, not entry id, so the prior record is looked
 		// up under both. A supplement row keys by ANCHOR (`supplementRecordKey`),
 		// not by journal entry id, because one block is one record however many
@@ -5970,6 +6040,25 @@ export function applyHistoryPage(
 		// rolling a signed completion back to a proposal on that partial read.
 		if (retainAppliedProfileReplacement(entry, previous) && previous)
 			record = previous;
+		if (carryInvocationStart) {
+			if (!record) {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) invocationStartCallIds.add(firstCallId);
+			} else if (record.kind === "user") {
+				carryInvocationStart = false;
+			} else if (isInvocationStartCandidate(record)) {
+				if (record.invocationStart !== true) {
+					record = { ...record, invocationStart: true };
+				}
+				carryInvocationStart = false;
+			} else {
+				// Unpaintable assistant shell (`text === ""` and no `inlineUi`) or
+				// non-candidate row: keep carrying `invocation_start` forward and pin
+				// its first declared tool call for cross-page backfill.
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) invocationStartCallIds.add(firstCallId);
+			}
+		}
 		// Keep the native target id for profile prune continuations arriving on a
 		// later partial page; canonical tool ids alone cannot identify their target.
 		if (
@@ -6052,10 +6141,24 @@ export function applyHistoryPage(
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (state.argsByCall.has(call.id) || seenPendingArgs.has(call.id))
+			const marksStart = invocationStartCallIds.has(call.id);
+			const existingCall = state.argsByCall.get(call.id);
+			if (
+				seenPendingArgs.has(call.id) ||
+				(existingCall !== undefined &&
+					(!marksStart || existingCall.invocationStart === true))
+			)
 				continue;
 			seenPendingArgs.add(call.id);
-			pendingArgs.push([call.id, { ...call, anchoredAt, anchorId: entry.id }]);
+			pendingArgs.push([
+				call.id,
+				{
+					...(existingCall ?? call),
+					anchoredAt,
+					anchorId: entry.id,
+					...(marksStart ? { invocationStart: true } : {}),
+				},
+			]);
 		}
 	}
 	const argsChanged = pendingArgs.length > 0;
@@ -6066,29 +6169,43 @@ export function applyHistoryPage(
 		const call = argsByCall.get(record.toolCallId);
 		if (!call) continue;
 		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		const callMarksStart =
+			call.invocationStart === true && record.invocationStart !== true;
 		incoming[i] = freezeRecordDeep({
 			...record,
 			args,
 			intent: typeof args?.i === "string" ? args.i : null,
+			...(callMarksStart ? { invocationStart: true } : {}),
 		});
 	}
-	// A page that taught us new arguments can complete rows painted EARLIER —
-	// the reconnect case, where the row settled before its arguments arrived.
-	// Only rows still missing args are touched, so an unchanged row keeps its
-	// object identity and the row memo holds.
+	// A page that taught us new arguments (or an invocation-start boundary from
+	// an empty tool-call-only assistant row) can complete rows painted EARLIER —
+	// the reconnect / older-page case, where the tool row settled before its
+	// assistant row arrived. Only rows that actually gain args or
+	// `invocationStart` are touched so unchanged rows keep object identity.
 	const backfilled: TranscriptRecord[] = argsChanged
 		? state.records.map((record) => {
-				if (record.kind !== "tool" || record.args) return record;
+				if (record.kind !== "tool") return record;
 				const call = argsByCall.get(record.toolCallId);
-				const args = (call?.arguments ?? null) as Record<
-					string,
-					unknown
-				> | null;
-				if (!args) return record;
+				if (!call) return record;
+				const needsArgs = !record.args && call.arguments != null;
+				const needsInvocationStart =
+					call.invocationStart === true && record.invocationStart !== true;
+				if (!needsArgs && !needsInvocationStart) return record;
+				const args = needsArgs
+					? (call.arguments as Record<string, unknown>)
+					: record.args;
 				return freezeRecordDeep({
 					...record,
-					args,
-					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+					...(needsArgs
+						? {
+								args,
+								intent:
+									record.intent ??
+									(typeof args?.i === "string" ? args.i : null),
+							}
+						: {}),
+					...(needsInvocationStart ? { invocationStart: true } : {}),
 				});
 			})
 		: state.records;
@@ -6608,7 +6725,10 @@ export function applyHistorySpan(
 		? profileHistory.pending
 		: undefined;
 	const incoming: TranscriptRecord[] = [];
+	let carrySpanInvocationStart = false;
+	const spanInvocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
+		if (entryHasInvocationStart(entry)) carrySpanInvocationStart = true;
 		const previous =
 			state.records[state.index.get(entry.id) ?? -1] ??
 			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
@@ -6616,6 +6736,22 @@ export function applyHistorySpan(
 		let record = durableRecord(entry, previous, page.inline_ui);
 		if (retainAppliedProfileReplacement(entry, previous) && previous) {
 			record = previous;
+		}
+		if (carrySpanInvocationStart) {
+			if (!record) {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) spanInvocationStartCallIds.add(firstCallId);
+			} else if (record.kind === "user") {
+				carrySpanInvocationStart = false;
+			} else if (isInvocationStartCandidate(record)) {
+				if (record.invocationStart !== true) {
+					record = { ...record, invocationStart: true };
+				}
+				carrySpanInvocationStart = false;
+			} else {
+				const firstCallId = firstToolCallId(entry.payload?.tool_calls);
+				if (firstCallId) spanInvocationStartCallIds.add(firstCallId);
+			}
 		}
 		if (
 			record &&
@@ -6635,11 +6771,23 @@ export function applyHistorySpan(
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (state.argsByCall.has(call.id) || seenSpanArgs.has(call.id)) continue;
+			const marksStart = spanInvocationStartCallIds.has(call.id);
+			const existingCall = state.argsByCall.get(call.id);
+			if (
+				seenSpanArgs.has(call.id) ||
+				(existingCall !== undefined &&
+					(!marksStart || existingCall.invocationStart === true))
+			)
+				continue;
 			seenSpanArgs.add(call.id);
 			pendingSpanArgs.push([
 				call.id,
-				{ ...call, anchoredAt, anchorId: entry.id },
+				{
+					...(existingCall ?? call),
+					anchoredAt,
+					anchorId: entry.id,
+					...(marksStart ? { invocationStart: true } : {}),
+				},
 			]);
 		}
 	}
@@ -6651,25 +6799,38 @@ export function applyHistorySpan(
 		const call = argsByCall.get(record.toolCallId);
 		if (!call) continue;
 		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		const callMarksStart =
+			call.invocationStart === true && record.invocationStart !== true;
 		incoming[i] = freezeRecordDeep({
 			...record,
 			args,
 			intent: typeof args?.i === "string" ? args.i : null,
+			...(callMarksStart ? { invocationStart: true } : {}),
 		});
 	}
 	const backfilled: TranscriptRecord[] = argsChanged
 		? state.records.map((record) => {
-				if (record.kind !== "tool" || record.args) return record;
+				if (record.kind !== "tool") return record;
 				const call = argsByCall.get(record.toolCallId);
-				const args = (call?.arguments ?? null) as Record<
-					string,
-					unknown
-				> | null;
-				if (!args) return record;
+				if (!call) return record;
+				const needsArgs = !record.args && call.arguments != null;
+				const needsInvocationStart =
+					call.invocationStart === true && record.invocationStart !== true;
+				if (!needsArgs && !needsInvocationStart) return record;
+				const args = needsArgs
+					? (call.arguments as Record<string, unknown>)
+					: record.args;
 				return freezeRecordDeep({
 					...record,
-					args,
-					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+					...(needsArgs
+						? {
+								args,
+								intent:
+									record.intent ??
+									(typeof args?.i === "string" ? args.i : null),
+							}
+						: {}),
+					...(needsInvocationStart ? { invocationStart: true } : {}),
 				});
 			})
 		: state.records;
@@ -7107,12 +7268,58 @@ export function applyEvent(
 			 * and retiring it here is what keeps a lost `compaction_end` from
 			 * outliving the pass it described.
 			 */
+			if (options.seed) {
+				return {
+					...state,
+					generation,
+					compacting: false,
+					compactingSince: 0,
+				};
+			}
+			// If one or more adjacent non-user trigger receipts (`wake`, `peer`, etc.)
+			// already landed at the tail immediately before `agent_start` (common on
+			// live `history_delta(wake)` -> `agent_start`), stamp `invocationStart`
+			// onto the earliest adjacent trailing trigger right now and clear
+			// `pendingInvocationStart`. That way even a >10s LLM think gap before the
+			// first tool call never orphans the wake into a prior bar.
+			let earliestTriggerIdx = -1;
+			for (let idx = state.records.length - 1; idx >= 0; idx -= 1) {
+				const tailRec = state.records[idx];
+				if (
+					isLiveNonUserTriggerRecord(tailRec) &&
+					tailRec.ts > 0 &&
+					now - tailRec.ts <= LIVE_TRIGGER_ADJACENCY_WINDOW_MS &&
+					tailRec.ts <= now + LIVE_TRIGGER_CLOCK_SKEW_MS
+				) {
+					earliestTriggerIdx = idx;
+				} else {
+					break;
+				}
+			}
+			if (earliestTriggerIdx !== -1) {
+				const target = state.records[earliestTriggerIdx];
+				const records =
+					target.invocationStart === true
+						? state.records
+						: state.records.map((rec, idx) =>
+								idx === earliestTriggerIdx
+									? freezeRecordDeep({ ...rec, invocationStart: true })
+									: rec,
+							);
+				return clearPendingInvocationStart({
+					...state,
+					records,
+					generation,
+					compacting: false,
+					compactingSince: 0,
+				});
+			}
 			return {
 				...state,
 				generation,
 				compacting: false,
 				compactingSince: 0,
-				...(options.seed ? {} : { pendingInvocationStart: true }),
+				pendingInvocationStart: true,
 			};
 		}
 		case "compaction_start": {

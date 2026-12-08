@@ -32,7 +32,7 @@ const bundle = await build({
 			'export { runsOf, closingAnswerIds, buildRows, ledgerName } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { foldRuns } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { isQuietTurnCall } from "./src/renderer/src/features/chat/canonical/turn-segments";',
-			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { applyEvent, applyHistoryPage, applyHistorySpan, appendPendingUser, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";',
 		].join("\n"),
 		resolveDir: ROOT,
@@ -78,6 +78,8 @@ const {
 	closingAnswerIds,
 	buildRows,
 	applyHistoryPage,
+	applyHistorySpan,
+	appendPendingUser,
 	applyEvent,
 	EMPTY_TRANSCRIPT,
 	visibleRecords,
@@ -7541,5 +7543,798 @@ test("clock skew safety: live wake arriving slightly before agent_start / active
 		queueRun.segments[1].segmentIds,
 		["w-cur", "t-cur"],
 		"adjacent current wake stays attached to its own tool",
+	);
+});
+
+/* ---------------- Wave 1 remediation regressions (R1-R7, D1) ------------- */
+
+test("R1: durable invocation_start carries past hidden/catchup wakes and empty tool-call-only assistant rows (same-page, span hydration, and cross-page argsByCall)", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const priorEntries = [
+		{
+			id: "u-r1",
+			ts: (TS - 60_000) / 1000,
+			type: "message",
+			payload: { role: "user", content: [{ type: "text", text: "Monitor" }] },
+		},
+		{
+			id: "a-r1",
+			ts: (TS - 50_000) / 1000,
+			type: "message",
+			payload: {
+				role: "assistant",
+				content: [{ type: "text", text: "Ready." }],
+				stop_reason: "stop",
+			},
+		},
+		{
+			id: "w1-r1",
+			ts: TS / 1000,
+			type: "message",
+			payload: {
+				kind: "custom",
+				custom_type: "wake_prompt",
+				details: { text: "Old wake" },
+			},
+		},
+		{
+			id: "t1-r1",
+			ts: (TS + 3_000) / 1000,
+			type: "message",
+			payload: {
+				role: "tool",
+				tool_call_id: "r1-c1",
+				tool_name: "bash",
+				content: [{ type: "text", text: "ok" }],
+				is_error: false,
+				provider_payload: { duration_s: 3 },
+			},
+		},
+	];
+
+	// 1. Same-page hidden wake_prompt (`details.hidden: true, invocation_start: true`)
+	// followed by empty assistant shell + tool row carries invocationStart onto tool:r1-c2.
+	const hiddenWakeState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			...priorEntries,
+			{
+				id: "w2-hidden",
+				ts: (NOW - 2_000) / 1000,
+				type: "message",
+				invocation_start: true,
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: { text: "Patience fire", hidden: true },
+				},
+			},
+			{
+				id: "a2-empty",
+				ts: (NOW - 1_500) / 1000,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [],
+					tool_calls: [
+						{ id: "r1-c2", name: "bash", arguments: { command: "date" } },
+					],
+				},
+			},
+			{
+				id: "t2-r1",
+				ts: NOW / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "r1-c2",
+					tool_name: "bash",
+					content: [{ type: "text", text: "Tue" }],
+					is_error: false,
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	assert.equal(
+		hiddenWakeState.records.find((r) => r.id === "tool:r1-c2")?.invocationStart,
+		true,
+		"hidden wake carries invocationStart past empty assistant onto tool row",
+	);
+	const hiddenWakeRun = collapsePlan(buildRows(hiddenWakeState.records, []), {
+		live: false,
+	}).runs[0];
+	assert.equal(hiddenWakeRun.segments.length, 2);
+	assert.deepEqual(hiddenWakeRun.segments[0].segmentIds, [
+		"w1-r1",
+		"tool:r1-c1",
+	]);
+	assert.deepEqual(hiddenWakeRun.segments[1].segmentIds, ["tool:r1-c2"]);
+
+	// 2. Cross-page empty tool-call-only assistant (`invocation_start: true`) loaded
+	// on an OLDER page backfills `invocationStart: true` onto `tool:r1-c3` already
+	// painted on the NEWER page (even when `tool:r1-c3` already carries args!).
+	let crossPageState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "t3-r1",
+				ts: NOW / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "r1-c3",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					is_error: false,
+					provider_payload: { duration_s: 2 },
+				},
+			},
+		],
+		has_more: true,
+		cursor_missing: false,
+	});
+	// Simulate live args already present before the older page arrives.
+	crossPageState = applyEvent(
+		crossPageState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "r1-c3",
+			tool_name: "bash",
+			args: { command: "uname" },
+		},
+		NOW - 500,
+	);
+	assert.equal(
+		crossPageState.records.find((r) => r.id === "tool:r1-c3")?.invocationStart,
+		undefined,
+	);
+	crossPageState = applyHistoryPage(
+		crossPageState,
+		{
+			entries: [
+				...priorEntries,
+				{
+					id: "a3-empty",
+					ts: (NOW - 1_000) / 1000,
+					type: "message",
+					invocation_start: true,
+					payload: {
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{ id: "r1-c3", name: "bash", arguments: { command: "uname" } },
+						],
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ pagedBefore: "t3-r1" },
+	);
+	assert.equal(
+		crossPageState.records.find((r) => r.id === "tool:r1-c3")?.invocationStart,
+		true,
+		"older page backfills invocationStart onto already-painted tool via argsByCall",
+	);
+
+	// 3. Span hydration (`applyHistorySpan`) carries invocation_start past hidden wake + empty assistant.
+	const spanBase = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: priorEntries.slice(0, 2),
+		collapsed_segments: [
+			{
+				id: "seg-span:w1-r1",
+				segment_key: "seg:w1-r1",
+				first_id: "w1-r1",
+				span_start_id: "w1-r1",
+				span_end_id: "t4-r1",
+				first_ts: TS / 1000,
+				row_count: 4,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				closes_quietly: false,
+				quiet_close_id: null,
+				after_answer: true,
+				completed: false,
+				has_narration_rows: false,
+				all_cross_session: false,
+				label_kind: { kind: "wake" },
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 4,
+				partial: false,
+				complete: true,
+				cross_session_action_count: 0,
+				cross_session_worked_seconds: 0,
+				action_buckets: [{ name: "bash", count: 2 }],
+				group: null,
+				internal: null,
+				media: [],
+				media_count: 0,
+				stamp_ts: null,
+				carries_turn_head: false,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const hydratedSpan = applyHistorySpan(spanBase, "w1-r1", {
+		entries: [
+			...priorEntries.slice(2),
+			{
+				id: "a4-empty",
+				ts: (NOW - 1_000) / 1000,
+				type: "message",
+				invocation_start: true,
+				payload: {
+					role: "assistant",
+					content: [],
+					tool_calls: [
+						{ id: "r1-c4", name: "bash", arguments: { command: "pwd" } },
+					],
+				},
+			},
+			{
+				id: "t4-r1",
+				ts: NOW / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "r1-c4",
+					tool_name: "bash",
+					content: [{ type: "text", text: "/tmp" }],
+					is_error: false,
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+	});
+	assert.equal(
+		hydratedSpan.records.find((r) => r.id === "tool:r1-c4")?.invocationStart,
+		true,
+		"applyHistorySpan preserves invocationStart from empty assistant onto tool row",
+	);
+});
+
+test("R2: split tail invocation derives labelKind locally instead of inheriting prior non-no_reply peer label", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const priorPeer = [
+		user("u-r2", { ts: TS - 60_000 }),
+		answer("a0-r2", { ts: TS - 50_000, stopReason: "stop" }),
+		peerRow("p1-r2", { ts: TS }),
+		tool("c1-r2", { ts: TS + 2_000, durationS: 2 }, "trace"),
+	];
+
+	// (a) Live wake after non-no_reply peer -> label "Wake" (NOT "Peer message").
+	const liveWake = collapsePlan(
+		[
+			...priorPeer,
+			row(
+				"w2-r2",
+				"wake",
+				{ ts: NOW - 1_000, text: "Scheduled wake", invocationStart: true },
+				"trace",
+			),
+			tool(
+				"c2-r2",
+				{
+					ts: NOW,
+					phase: "running",
+					startedAt: NOW,
+					endedAt: null,
+					durationS: null,
+				},
+				"trace",
+			),
+		],
+		{ live: true, activeTurn: true, activeTurnStartedAtMs: NOW - 1_000 },
+	).runs[0];
+	assert.equal(liveWake.segments.length, 2);
+	assert.equal(liveWake.segments[0].label, "Peer message");
+	assert.equal(liveWake.segments[1].label, "Wake");
+	assert.deepEqual(liveWake.segments[1].labelKind, { kind: "wake" });
+
+	// (b) Answering wake after non-no_reply peer -> label "Wake" (NOT "Peer message").
+	const answeringWake = collapsePlan(
+		[
+			...priorPeer,
+			row(
+				"w2-ans",
+				"wake",
+				{ ts: NOW - 5_000, text: "Answering wake", invocationStart: true },
+				"trace",
+			),
+			tool("c2-ans", { ts: NOW - 1_000, durationS: 4 }, "trace"),
+			answer("a1-r2", { ts: NOW, stopReason: "stop", text: "Done." }),
+		],
+		{ live: false },
+	).runs[0];
+	assert.equal(answeringWake.segments.length, 2);
+	assert.equal(answeringWake.segments[0].label, "Peer message");
+	assert.equal(answeringWake.segments[1].label, "Wake");
+	assert.deepEqual(answeringWake.segments[1].labelKind, { kind: "wake" });
+
+	// (c) Hidden wake (tool only, no trigger row) after non-no_reply peer -> label null (NOT "Peer message").
+	const hiddenWake = collapsePlan(
+		[
+			...priorPeer,
+			tool(
+				"c2-hid",
+				{
+					ts: NOW,
+					phase: "running",
+					startedAt: NOW,
+					endedAt: null,
+					durationS: null,
+					invocationStart: true,
+				},
+				"trace",
+			),
+		],
+		{ live: true, activeTurn: true, activeTurnStartedAtMs: NOW - 500 },
+	).runs[0];
+	assert.equal(hiddenWake.segments.length, 2);
+	assert.equal(hiddenWake.segments[0].label, "Peer message");
+	assert.equal(hiddenWake.segments[1].label, null);
+	assert.equal(hiddenWake.segments[1].labelKind, null);
+});
+
+test("R3: non-substantive split sides never mint phantom no_reply-only bars or leak trailing rows", () => {
+	// 1. Leading bare no_reply before real tool work: must NOT split into [q1] + [c2].
+	const leadingQuiet = collapsePlan(
+		[
+			user("u-r3a", { ts: TS - 60_000 }),
+			quiet("q1-r3a", { ts: TS }),
+			tool("c2-r3a", { ts: TS + 2_000, durationS: 2 }, "trace"),
+			answer("a-r3a", { ts: TS + 3_000, stopReason: "stop" }),
+		],
+		{ live: false },
+	).runs[0];
+	assert.equal(
+		leadingQuiet.segments.length,
+		1,
+		"no phantom no_reply-only bar before real tool work",
+	);
+	assert.equal(leadingQuiet.segments[0].collapsed, true);
+	assert.deepEqual(leadingQuiet.segments[0].segmentIds, ["q1-r3a", "c2-r3a"]);
+
+	// 2. Trailing running no_reply after a settled quiet wake: must NOT split or leak q2.
+	const trailingRunningQuiet = collapsePlan(
+		[
+			user("u-r3b", { ts: TS - 60_000 }),
+			answer("a-r3b", { ts: TS - 50_000, stopReason: "stop" }),
+			row("w1-r3b", "wake", { ts: TS, text: "Wake 1" }, "trace"),
+			tool("t1-r3b", { ts: TS + 2_000, durationS: 2 }, "trace"),
+			quiet("q1-r3b", { ts: TS + 3_000 }),
+			tool(
+				"q2-r3b",
+				{
+					toolName: "no_reply",
+					phase: "running",
+					ts: TS + 10_000,
+					startedAt: TS + 10_000,
+					endedAt: null,
+					durationS: null,
+				},
+				"trace",
+			),
+		],
+		{ live: true, activeTurn: true },
+	).runs[0];
+	assert.equal(
+		trailingRunningQuiet.segments.length,
+		1,
+		"trailing running no_reply stays folded instead of leaking",
+	);
+	assert.equal(trailingRunningQuiet.segments[0].collapsed, true);
+
+	// 3. Trailing info-level custom (e.g. session_mcp_unavailable at info) after a quiet close.
+	const trailingInfoCustom = collapsePlan(
+		[
+			user("u-r3c", { ts: TS - 60_000 }),
+			answer("a-r3c", { ts: TS - 50_000, stopReason: "stop" }),
+			row("w1-r3c", "wake", { ts: TS, text: "Wake 1" }, "trace"),
+			tool("t1-r3c", { ts: TS + 2_000, durationS: 2 }, "trace"),
+			quiet("q1-r3c", { ts: TS + 3_000 }),
+			row(
+				"q-info-r3c",
+				"custom",
+				{
+					ts: TS + 4_000,
+					customType: "session_mcp_unavailable",
+					level: "info",
+					text: "mcp unavailable",
+				},
+				"trace",
+			),
+		],
+		{ live: false },
+	).runs[0];
+	assert.equal(
+		trailingInfoCustom.segments.length,
+		1,
+		"trailing info custom stays folded instead of creating an empty uncollapsed bar",
+	);
+	assert.equal(trailingInfoCustom.segments[0].collapsed, true);
+});
+
+test("R4: live wake arriving before agent_start stays attached even after >25s LLM thinking", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "u-r4",
+				ts: (TS - 60_000) / 1000,
+				type: "message",
+				payload: { role: "user", content: [{ type: "text", text: "Monitor" }] },
+			},
+			{
+				id: "a-r4",
+				ts: (TS - 50_000) / 1000,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [{ type: "text", text: "Armed." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "w1-r4",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: { text: "Old wake" },
+				},
+			},
+			{
+				id: "t1-r4",
+				ts: (TS + 3_000) / 1000,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "r4-c1",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					is_error: false,
+					provider_payload: { duration_s: 3 },
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	// 1. Live history_delta delivers w2 at T, then agent_start arrives at T + 100ms.
+	state = applyEvent(
+		state,
+		{
+			type: "history_delta",
+			reset: false,
+			messages: [
+				{
+					id: "w2-r4",
+					custom_type: "wake_prompt",
+					details: { text: "New wake" },
+				},
+			],
+		},
+		NOW,
+	);
+	state = applyEvent(state, { type: "agent_start", generation: 2 }, NOW + 100);
+	assert.equal(
+		state.records.find((r) => r.id === "w2-r4")?.invocationStart,
+		true,
+		"agent_start immediately stamps trailing adjacent wake",
+	);
+	assert.equal(state.pendingInvocationStart, undefined);
+
+	// 2. After 25 seconds of LLM thinking, tool_call_compose arrives.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "r4-c2",
+			tool_name: "bash",
+			argument_bytes: 20,
+		},
+		NOW + 25_000,
+	);
+	const plan = collapsePlan(buildRows(state.records, []), {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW + 100,
+	}).runs[0];
+	assert.equal(plan.segments.length, 2);
+	assert.deepEqual(plan.segments[0].segmentIds, ["w1-r4", "tool:r4-c1"]);
+	assert.deepEqual(
+		plan.segments[1].segmentIds,
+		["w2-r4", "tool:r4-c2"],
+		"w2 stays attached to tool:r4-c2 despite 25s thinking gap",
+	);
+
+	// 3. Defense-in-depth: even if invocationStart landed on tool:r4-c2 directly
+	// (e.g. without live agent_start tail stamp), step-back compares against
+	// activeTurnStartedAtMs so w2 still stays attached after 25s thinking.
+	const fallbackRows = [
+		user("u-r4b", { ts: TS - 60_000 }),
+		answer("a-r4b", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w1-r4b", "wake", { ts: TS, text: "Old wake" }, "trace"),
+		tool("c1-r4b", { ts: TS + 3_000, durationS: 3 }, "trace"),
+		row("w2-r4b", "wake", { ts: NOW, text: "New wake" }, "trace"),
+		tool(
+			"c2-r4b",
+			{
+				ts: NOW + 25_000,
+				phase: "composing",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+				invocationStart: true,
+			},
+			"trace",
+		),
+	];
+	const fallbackPlan = collapsePlan(fallbackRows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW + 100,
+	}).runs[0];
+	assert.equal(fallbackPlan.segments.length, 2);
+	assert.deepEqual(fallbackPlan.segments[0].segmentIds, ["w1-r4b", "c1-r4b"]);
+	assert.deepEqual(fallbackPlan.segments[1].segmentIds, ["w2-r4b", "c2-r4b"]);
+});
+
+test("R5: opening an Approval or Ask gate (activeBlocked: true) keeps the live wake separated from the prior 4h-old wake", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+
+	// 1. Live wake after quiet close, parked on a queued-ask gate (`live: true, activeTurn: false, activeBlocked: true`).
+	const gateQueuedRows = [
+		user("u-r5a", { ts: TS - 60_000 }),
+		answer("a-r5a", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w1-r5a", "wake", { ts: TS, text: "Old wake" }, "trace"),
+		tool(
+			"c1-r5a",
+			{ ts: TS + 3_000, durationS: 3, intent: "Old check" },
+			"trace",
+		),
+		quiet("q1-r5a", { ts: TS + 4_000 }),
+		row("w2-r5a", "wake", { ts: NOW - 1_000, text: "Gated wake" }, "trace"),
+	];
+	const gateQueuedRun = collapsePlan(gateQueuedRows, {
+		live: true,
+		activeTurn: false,
+		activeBlocked: true,
+		activeTurnStartedAtMs: NOW - 1_000,
+	}).runs[0];
+	assert.equal(
+		gateQueuedRun.segments.length,
+		2,
+		"gate-parked wake must NOT collapse back into prior wake",
+	);
+	assert.deepEqual(gateQueuedRun.segments[0].segmentIds, [
+		"w1-r5a",
+		"c1-r5a",
+		"q1-r5a",
+	]);
+	assert.deepEqual(gateQueuedRun.segments[1].segmentIds, ["w2-r5a"]);
+	assert.equal(
+		gateQueuedRun.segments[1].active,
+		false,
+		"shimmer/clock stay suppressed while parked on gate",
+	);
+
+	// 2. Legacy old-core wake (no no_reply, no invocationStart) parked on approval gate.
+	const legacyGatedRows = [
+		user("u-r5b", { ts: TS - 60_000 }),
+		answer("a-r5b", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w1-r5b", "wake", { ts: TS, text: "Old wake" }, "trace"),
+		tool(
+			"t1-r5b",
+			{ ts: TS + 3_000, endedAt: TS + 3_000, durationS: 3 },
+			"trace",
+		),
+		row("w2-r5b", "wake", { ts: NOW - 2_000, text: "Approval wake" }, "trace"),
+		tool(
+			"t2-r5b",
+			{
+				ts: NOW - 1_000,
+				phase: "queued",
+				startedAt: null,
+				endedAt: null,
+				durationS: null,
+			},
+			"trace",
+		),
+	];
+	const legacyGatedRun = collapsePlan(legacyGatedRows, {
+		live: true,
+		activeTurn: false,
+		activeBlocked: true,
+		activeTurnStartedAtMs: NOW - 2_000,
+	}).runs[0];
+	assert.equal(
+		legacyGatedRun.segments.length,
+		2,
+		"legacy fallback still splits while parked on approval/ask gate",
+	);
+	assert.deepEqual(legacyGatedRun.segments[0].segmentIds, ["w1-r5b", "t1-r5b"]);
+	assert.deepEqual(legacyGatedRun.segments[1].segmentIds, ["w2-r5b", "t2-r5b"]);
+	assert.equal(legacyGatedRun.segments[1].active, false);
+});
+
+test("D1: sole answering wake after settled quiet wake keeps stampTs so combined multi-wake foot is withheld", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+	const rows = [
+		user("u-d1", { ts: TS - 60_000 }),
+		row("w1-d1", "wake", { ts: TS, text: "Quiet wake" }, "turn"),
+		tool("t1-d1", { ts: TS + 20_000, durationS: 20, intent: "Old" }, "trace"),
+		quiet("q1-d1", { ts: TS + 21_000 }),
+		row("w2-d1", "wake", { ts: NOW, text: "Answering wake" }, "trace"),
+		tool("t2-d1", { ts: NOW + 10_000, durationS: 10, intent: "New" }, "trace"),
+		answer("a2-d1", { ts: NOW + 11_000, stopReason: "stop", text: "Done." }),
+	];
+	const [run] = collapsePlan(rows, { live: false }).runs;
+	assert.equal(run.segments.length, 2);
+	const [quietBar, answerBar] = run.segments;
+	assert.equal(
+		quietBar.stampTs,
+		null,
+		"prior quiet wake bar carries no answer stamp",
+	);
+	assert.equal(
+		answerBar.stampTs,
+		NOW + 11_000,
+		"sole answering wake bar keeps stampTs to withhold combined 30s foot caption",
+	);
+});
+
+test("R6: 3+ consecutive non-quiet hidden wakes stay separate bars while 3 settled quiet wakes stay one QuietGroup", () => {
+	const NOW = TS + 4 * 3600 * 1000;
+
+	// 1. 3 consecutive non-quiet hidden wakes -> 3 distinct bars, unique keys.
+	const hiddenThree = [
+		user("u-r6a", { ts: TS - 60_000 }),
+		answer("a-r6a", { ts: TS - 50_000, stopReason: "stop" }),
+		tool(
+			"t1-r6",
+			{ ts: TS, durationS: 2, invocationStart: true, intent: "Run 1" },
+			"trace",
+		),
+		tool(
+			"t2-r6",
+			{
+				ts: TS + 3600_000,
+				durationS: 3,
+				invocationStart: true,
+				intent: "Run 2",
+			},
+			"trace",
+		),
+		tool(
+			"t3-r6",
+			{
+				ts: NOW,
+				phase: "running",
+				startedAt: NOW,
+				endedAt: null,
+				durationS: null,
+				invocationStart: true,
+				intent: "Run 3",
+			},
+			"trace",
+		),
+	];
+	const [threeRun] = collapsePlan(hiddenThree, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 500,
+	}).runs;
+	assert.equal(
+		threeRun.segments.length,
+		3,
+		"all 3 non-quiet hidden wakes stay separate",
+	);
+	assert.deepEqual(
+		threeRun.segments.map((s) => s.segmentIds),
+		[["t1-r6"], ["t2-r6"], ["t3-r6"]],
+	);
+	assert.equal(
+		new Set(threeRun.segments.map((s) => s.key)).size,
+		3,
+		"all 3 segment keys are unique",
+	);
+	assert.equal(threeRun.segments[0].active, false);
+	assert.equal(threeRun.segments[0].turnActive, false);
+	assert.equal(threeRun.segments[1].active, false);
+	assert.equal(threeRun.segments[1].turnActive, false);
+	assert.equal(threeRun.segments[2].active, true);
+
+	// 2. 3 settled quiet wakes + 4th active wake -> 1 settled QuietGroup (Wakes · 3) + 1 active wake bar.
+	const quietThreePlusLive = [
+		user("u-r6b", { ts: TS - 60_000 }),
+		answer("a-r6b", { ts: TS - 50_000, stopReason: "stop" }),
+		row("w1-q", "wake", { ts: TS, text: "W1", invocationStart: true }, "trace"),
+		tool("t1-q", { ts: TS + 1_000, durationS: 1 }, "trace"),
+		quiet("q1-q", { ts: TS + 2_000 }),
+		row(
+			"w2-q",
+			"wake",
+			{ ts: TS + 60_000, text: "W2", invocationStart: true },
+			"trace",
+		),
+		tool("t2-q", { ts: TS + 61_000, durationS: 1 }, "trace"),
+		quiet("q2-q", { ts: TS + 62_000 }),
+		row(
+			"w3-q",
+			"wake",
+			{ ts: TS + 120_000, text: "W3", invocationStart: true },
+			"trace",
+		),
+		tool("t3-q", { ts: TS + 121_000, durationS: 1 }, "trace"),
+		quiet("q3-q", { ts: TS + 122_000 }),
+		row(
+			"w4-q",
+			"wake",
+			{ ts: NOW - 1_000, text: "W4", invocationStart: true },
+			"trace",
+		),
+		tool(
+			"t4-q",
+			{
+				ts: NOW,
+				phase: "running",
+				startedAt: NOW,
+				endedAt: null,
+				durationS: null,
+			},
+			"trace",
+		),
+	];
+	const [quietRun] = collapsePlan(quietThreePlusLive, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: NOW - 1_000,
+	}).runs;
+	assert.equal(
+		quietRun.segments.length,
+		2,
+		"3 settled quiet wakes stay grouped as Wakes · 3 ahead of active W4",
+	);
+	assert.equal(quietRun.segments[0].key, "qg:w1-q");
+	assert.equal(quietRun.segments[0].facts.group?.count, 3);
+	assert.equal(quietRun.segments[0].label, "Wake messages");
+	assert.equal(quietRun.segments[0].active, false);
+	assert.equal(quietRun.segments[1].key, "qg:w4-q");
+	assert.equal(quietRun.segments[1].active, true);
+	assert.equal(quietRun.segments[1].label, "Wake");
+});
+
+test("R7: updating an existing provisional user echo after agent_start clears pendingInvocationStart", () => {
+	let state = appendPendingUser(EMPTY_TRANSCRIPT, "u-echo", "hello", TS);
+	state = applyEvent(state, { type: "agent_start", generation: 1 }, TS + 10);
+	assert.equal(state.pendingInvocationStart, true);
+	state = applyEvent(
+		state,
+		{
+			type: "message_start",
+			message: {
+				id: "u-echo",
+				role: "user",
+				content: [{ type: "text", text: "hello" }],
+			},
+		},
+		TS + 20,
+	);
+	assert.equal(
+		state.pendingInvocationStart,
+		undefined,
+		"existing user update clears pendingInvocationStart so no stale flag lingers",
 	);
 });

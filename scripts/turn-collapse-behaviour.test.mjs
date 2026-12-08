@@ -6024,3 +6024,56 @@ test("wake invocation lifecycle: settled wake keeps DOM node and open state whil
 		"w1-wl t1-wl q1-wl w2-wl t2a-wl t2b-wl q2-wl",
 	);
 });
+
+test("D1: answering wake after settled quiet wake suppresses contradictory combined foot caption", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const NOW = Date.now();
+	const FOUR_HOURS_AGO = NOW - 4 * 3600 * 1000;
+	const records = [
+		userRecord("u-d1-dom", { ts: FOUR_HOURS_AGO - 60_000 }),
+		wakeRecord("w1-d1-dom", { ts: FOUR_HOURS_AGO, text: "Earlier quiet wake" }),
+		toolRecord("t1-d1-dom", {
+			ts: FOUR_HOURS_AGO + 20_000,
+			durationS: 20,
+			intent: "Old check",
+		}),
+		quietRecord("q1-d1-dom", { ts: FOUR_HOURS_AGO + 21_000 }),
+		wakeRecord("w2-d1-dom", { ts: NOW - 15_000, text: "Answering wake" }),
+		toolRecord("t2-d1-dom", {
+			ts: NOW - 5_000,
+			durationS: 10,
+			intent: "New check",
+		}),
+		answerRecord("a2-d1-dom", {
+			ts: NOW - 4_000,
+			stopReason: "stop",
+			text: "All clear now.",
+		}),
+	];
+	const mounted = await mount(t, records, {
+		frontend: { session_id: "sess-d1-foot" },
+		waiting: false,
+	});
+	await flushFrames();
+	const bars = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(bars.length, 2, "settled quiet wake bar + answering wake bar");
+	assert.equal(
+		bars[0].getAttribute("data-segment-ids"),
+		"w1-d1-dom t1-d1-dom q1-d1-dom",
+	);
+	assert.equal(bars[1].getAttribute("data-segment-ids"), "w2-d1-dom t2-d1-dom");
+	const fullText = mounted.container.textContent ?? "";
+	assert.equal(
+		/30s/.test(fullText),
+		false,
+		`contradictory combined 30s foot caption must be withheld (got: ${fullText})`,
+	);
+	assert.equal(
+		/2 actions/.test(fullText),
+		false,
+		`contradictory combined 2 actions foot caption must be withheld (got: ${fullText})`,
+	);
+});
