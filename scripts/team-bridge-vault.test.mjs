@@ -14,8 +14,9 @@ import React, { act } from "react";
  *  - wire contracts (`teamBridgeVaultItemSchema`, `teamBridgeMessageSchema`,
  *    `desktopRequestSchema`, `desktopEndpoint`, closed response stripping);
  *  - `DesktopVaultApi` metadata-only client & `TeamBridgeApi.send` vault_items;
- *  - `VaultCredentialPill` (all 6 §10.2 states + unknown fallback + deep links
- *    + window-focus refresh + zero polling timers + zero plaintext leakage);
+ *  - `VaultCredentialPill` (all 7 states — 6 §10.2 states plus `paused` —
+ *    + unknown fallback + deep links + window-focus refresh + zero polling
+ *    timers + zero plaintext leakage);
  *  - `TeamBridgeMessageList` & `TeamBridgeThreadPaneView` rendering;
  *  - `TeamBridgeComposer` & `TeamBridgeThreadPaneView` Vault share picker,
  *    ineligible/signed-out notice, removable chips, and empty-body send.
@@ -504,7 +505,7 @@ test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send for
 
 /* -------------------------------------------------- VAULT CREDENTIAL PILL */
 
-test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep links, and strips secrets", async () => {
+test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus paused), external deep links, and strips secrets", async () => {
 	const deepLink = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_1}`;
 
 	// 1a. available (expiring)
@@ -666,7 +667,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await act(async () => {
 			btn.click();
 		});
-		assert.deepEqual(openedUrls, [deepLink]);
+		assert.deepEqual(openedUrls, [m.RADIENT_VAULT_CONSOLE_URL]);
 		await view.unmount();
 	}
 
@@ -682,11 +683,11 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 				"team_trial_ended",
 			),
 		),
-		{ state: "paused", interactive: true, href: deepLink },
+		{ state: "paused", interactive: true, href: m.RADIENT_VAULT_CONSOLE_URL },
 	);
 	assert.deepEqual(
 		m.resolveVaultPillStatus(VAULT_A, ITEM_1, { state: "paused" }),
-		{ state: "paused", interactive: true, href: deepLink },
+		{ state: "paused", interactive: true, href: m.RADIENT_VAULT_CONSOLE_URL },
 	);
 
 	// 4b. frozen -> opens Console, wraps without truncating

@@ -6,6 +6,7 @@
  * refusal code, and deep-link target deterministically.
  */
 import {
+	RADIENT_VAULT_CONSOLE_URL,
 	vaultErrorCode,
 	vaultErrorStatus,
 	vaultItemConsoleUrl,
@@ -187,7 +188,14 @@ export function resolveVaultPillStatus(
 				name: cleanOptionalVaultName(status.name),
 			};
 		case "paused":
-			return { state: "paused", interactive: true, href };
+			// Ended trials land on Console's Vaults index (`VaultPausedCard` with
+			// "Subscribe to Team"); the item route has no paused verdict and would
+			// render "unreachable".
+			return {
+				state: "paused",
+				interactive: true,
+				href: RADIENT_VAULT_CONSOLE_URL,
+			};
 		case "frozen":
 			return { state: "frozen", interactive: true, href };
 		case "not_found":
@@ -229,7 +237,7 @@ export function resolveVaultPillError(
 		return {
 			state: "paused",
 			interactive: true,
-			href: vaultItemConsoleUrl(vaultId, itemId),
+			href: RADIENT_VAULT_CONSOLE_URL,
 		};
 	}
 	if (code === "vault_frozen") {

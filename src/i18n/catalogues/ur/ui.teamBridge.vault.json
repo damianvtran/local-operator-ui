@@ -39,7 +39,7 @@
 	"ui.teamBridge.vault.picker.disabled_title": "اس تنظیم کے لیے Vault فعال نہیں ہے",
 	"ui.teamBridge.vault.picker.disabled_body": "اس تنظیم کے لیے مشترکہ Vault فی الحال بند ہیں یا ابھی فعال نہیں کیے گئے ہیں۔ اسناد کو شیئر کیے بغیر اسی ڈیوائس پر رکھنے کے لیے مقامی secret ٹول استعمال کریں۔",
 	"ui.teamBridge.vault.picker.plan_required_title": "Radient Vault کے لیے Team پلان درکار ہے",
-	"ui.teamBridge.vault.picker.plan_required_body": "مشترکہ Vault، Radient Team میں شامل ہیں (مفت ٹرائل سمیت)۔ مفت ٹرائل شروع کرنے یا اپ گریڈ کرنے کے لیے Radient Console کھولیں، یا اسناد کو اسی ڈیوائس پر رکھنے کے لیے مقامی secret ٹول استعمال کریں۔",
+	"ui.teamBridge.vault.picker.plan_required_body": "Radient Team (مفت ٹرائل سمیت) میں مشترکہ Vault شامل ہیں۔ مفت ٹرائل شروع کرنے یا اپ گریڈ کرنے کے لیے Radient Console کھولیں، یا اسناد کو اسی ڈیوائس پر رکھنے کے لیے مقامی secret ٹول استعمال کریں۔",
 	"ui.teamBridge.vault.picker.frozen_body": "آپ کی تنظیم کے Vault منجمد ہیں۔ بلنگ اور Vault کی حالت دیکھنے کے لیے Radient Console کھولیں۔",
 	"ui.teamBridge.vault.picker.error": "اس وقت Vault لوڈ نہیں ہو سکے۔",
 	"ui.teamBridge.vault.picker.items_error": "اس Vault کے آئٹمز لوڈ نہیں ہو سکے۔",
