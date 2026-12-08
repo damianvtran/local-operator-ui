@@ -1,5 +1,8 @@
 {
 	"ui.chat.draft_target.aria_label": "Чат начнётся с: {target}. Выберите агента или команду",
 	"ui.chat.draft_target.default_agent": "Агент по умолчанию",
-	"ui.chat.draft_target.menu_heading": "С кем начать этот чат"
+	"ui.chat.draft_target.menu_heading": "С кем начать этот чат",
+	"ui.chat.draft_target.no_matches": "Подходящих команд и агентов нет",
+	"ui.chat.draft_target.recent_teams_group": "Недавние команды",
+	"ui.chat.draft_target.search_placeholder": "Поиск команд и агентов"
 }

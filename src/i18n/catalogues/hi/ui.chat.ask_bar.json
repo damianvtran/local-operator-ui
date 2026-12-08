@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "एजेंट के सवाल",
+	"ui.chat.ask_bar.prev_question": "पिछला सवाल",
+	"ui.chat.ask_bar.next_question": "अगला सवाल",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {पूछे जाने के बाद # संदेश} other {पूछे जाने के बाद # संदेश}}",
+	"ui.chat.ask_bar.minimize": "सवाल समेटें",
+	"ui.chat.ask_bar.expand": "सवाल फैलाएँ",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# सवाल इंतज़ार में} other {# सवाल इंतज़ार में}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 सवाल इंतज़ार में — {preview}",
+	"ui.chat.ask_bar.back": "पिछला",
+	"ui.chat.ask_bar.next": "अगला",
+	"ui.chat.ask_bar.submit": "सबमिट करें",
+	"ui.chat.ask_bar.submit_all": "सभी सबमिट करें ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "{count, number, ::group-off} जवाब सबमिट करें",
+	"ui.chat.ask_bar.submitting": "सबमिट हो रहा है…",
+	"ui.chat.ask_bar.dismiss_menu_label": "हटाने के विकल्प"
+}

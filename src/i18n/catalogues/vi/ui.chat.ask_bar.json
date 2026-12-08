@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Câu hỏi của tác nhân",
+	"ui.chat.ask_bar.prev_question": "Câu hỏi trước",
+	"ui.chat.ask_bar.next_question": "Câu hỏi tiếp theo",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, other {# tin nhắn sau khi hỏi}}",
+	"ui.chat.ask_bar.minimize": "Thu gọn câu hỏi",
+	"ui.chat.ask_bar.expand": "Mở rộng câu hỏi",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, other {# câu hỏi đang chờ}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 câu hỏi đang chờ — {preview}",
+	"ui.chat.ask_bar.back": "Quay lại",
+	"ui.chat.ask_bar.next": "Tiếp",
+	"ui.chat.ask_bar.submit": "Gửi",
+	"ui.chat.ask_bar.submit_all": "Gửi tất cả ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "Gửi {count, number, ::group-off} câu đã trả lời",
+	"ui.chat.ask_bar.submitting": "Đang gửi…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Tùy chọn bỏ qua"
+}

@@ -1,0 +1,82 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r1-es",
+  "date": "2026-12-08",
+  "locale": "es",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 6f2dcd13-22f6-4f3d-b6d8-6107b6085b01). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "es": "e1aaa6d6e73ccc36f9292bf756a576a76c93270ff5797a2f6e810c4cab6c1a9f"
+      },
+      "findings": []
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "es": "54c4d117d012aa317ac9f55c89040acb81b54c78f79a99354b8eda17ae259f68"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "es": "e82a70861c5ffae06f942b8344f6b925613bf1f9fd06905c93840a394ede2501"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "es": "f30917e48b7a283db479632b6887448a5cd9abca8c2dd403c3b24248dd07856a"
+      },
+      "findings": []
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "es": "7bfe18660187d089b8eef7fb10e6ad3bdfc7a9547ad6224a62a73180b83ba4f6"
+      },
+      "findings": [
+        {
+          "id": "es-hdr-1",
+          "severity": "NIT",
+          "key": "ui.chat.header.canvas_resume",
+          "note": "Non-blocking dropdown width advisory: \"Reanudar espacio de trabajo\" is 27 chars against advisory maxCells 24 (and canvas_resume_tabs renders ~40 chars vs 32) because glossary-mandated \"espacio de trabajo\" is 18 chars. Copy itself is accurate and concise.",
+          "suggestion": "Keep \"Reanudar espacio de trabajo\" (ensure the workspace launcher dropdown accommodates ~40ch)."
+        }
+      ]
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "es": "abf3784cbb6720d7b971e7788552411475ad91a63637b14277fdfc3825357b4f"
+      },
+      "findings": []
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "es": "103d32981dce9dc8371faea4581adf8fc50f4d8633063dc306dc21c0f2d3bd61"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "es": "c2ffe4cee12a74630cb19b8b3ff081cbcb2e7cffca9e019175411e1a616800f6"
+      },
+      "findings": []
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "ایجنٹ کے سوالات",
+	"ui.chat.ask_bar.prev_question": "پچھلا سوال",
+	"ui.chat.ask_bar.next_question": "اگلا سوال",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off}/{total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {پوچھنے کے بعد # پیغام} other {پوچھنے کے بعد # پیغامات}}",
+	"ui.chat.ask_bar.minimize": "سوالات سمیٹیں",
+	"ui.chat.ask_bar.expand": "سوالات پھیلائیں",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# سوال منتظر} other {# سوالات منتظر}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 سوال منتظر — {preview}",
+	"ui.chat.ask_bar.back": "پچھلا",
+	"ui.chat.ask_bar.next": "اگلا",
+	"ui.chat.ask_bar.submit": "جمع کروائیں",
+	"ui.chat.ask_bar.submit_all": "سب جمع کروائیں ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "{count, plural, one {{count, number, ::group-off} جواب جمع کروائیں} other {{count, number, ::group-off} جوابات جمع کروائیں}}",
+	"ui.chat.ask_bar.submitting": "جمع کروایا جا رہا ہے…",
+	"ui.chat.ask_bar.dismiss_menu_label": "ہٹانے کے اختیارات"
+}

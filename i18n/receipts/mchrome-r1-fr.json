@@ -1,0 +1,97 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r1-fr",
+  "date": "2026-12-08",
+  "locale": "fr",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 6f2dcd13-22f6-4f3d-b6d8-6107b6085b01). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "fr": "829d178cdfa303fd0ed69bbf96a4211b80d1032197aaf0151dc44fce8bd5f962"
+      },
+      "findings": []
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "fr": "7ebf7235b74430d82441d80ea1ad4000e722737e86ae4e1731beff8b876339ac"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "fr": "fdd3f348ccd1f27ce5a890ee23741f940ee86847f3b548506e8fd1c0cc6603d6"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "fr": "8382e8a760c52b9bed5b502abe356ebca404e962b7a61b79d37207f3cc85bf98"
+      },
+      "findings": []
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "fr": "ed0a6f8190183f592d59f489ab0bb0db18435411441301eecad959c6bd3863a6"
+      },
+      "findings": [
+        {
+          "id": "fr-hdr-1",
+          "severity": "NIT",
+          "key": "ui.chat.header.canvas_resume",
+          "note": "Non-blocking dropdown width advisory: \"Rouvrir l’espace de travail\" is 27 chars against advisory maxCells 24 (and canvas_resume_tabs renders ~39 chars vs 32) because glossary-mandated \"espace de travail\" is 17 chars. Copy itself is accurate and concise.",
+          "suggestion": "Keep \"Rouvrir l’espace de travail\" (ensure the workspace launcher dropdown accommodates ~40ch)."
+        }
+      ]
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "fr": "a2e2a5dd26798d04c355e54d799d09168f0611d053b054739e755f7b4fd67fe4"
+      },
+      "findings": [
+        {
+          "id": "fr-ov-1",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.show_completed",
+          "note": "\"Afficher {count, number} terminé(s)\" places a bare past participle directly after a cardinal number with no noun (calque of EN \"Show {count} completed\").",
+          "suggestion": "Afficher les terminés ({count, number})"
+        },
+        {
+          "id": "fr-ov-2",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.show_finished",
+          "note": "\"Afficher {count, number} terminé(s)\" places a bare past participle directly after a cardinal number with no noun (same calque as show_completed).",
+          "suggestion": "Afficher les terminés ({count, number})"
+        }
+      ]
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "fr": "34c0c8a04cf037b47b2b20f2676d69b46093c91f75334986b0a263371f99ce22"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "fr": "6ea81ac20030a7ce21592c691debd4ee796fbc5122504872e81b187efbbfb156"
+      },
+      "findings": []
+    }
+  }
+}

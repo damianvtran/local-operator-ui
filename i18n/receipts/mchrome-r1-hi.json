@@ -1,0 +1,89 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r1-hi",
+  "date": "2026-12-08",
+  "locale": "hi",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 519f6917-788c-4620-ae0b-32610b80ef49). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "hi": "47af8de3a13d6bf6ff7a00794b907c052b0959cab62865785d4de9a605cc6716"
+      },
+      "findings": []
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "hi": "bc267a3898e7b0e931949489213b8615a6efcc25b7eed49338b83e41832b2b36"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "hi": "7b1aa1a86899ac1a137ef71abe47aa450bac0089b6ab3ebe5a87e88365d6a328"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "hi": "c5587248d35e76e4edfc0b8335205930e5507230f69e8ec0851632a7c944ecd6"
+      },
+      "findings": []
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "hi": "a5f1a3f9d430248cbe0b080e83d82942110967f8fccf5716f3ae5a2ac7a038d6"
+      },
+      "findings": []
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "hi": "d27fc397ff9ed322820ea1d41c408274cd60c64e4830a770d9b9c30da878acf1"
+      },
+      "findings": [
+        {
+          "id": "HI-1",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.section.quick_links",
+          "note": "Current \"क्विक लिंक\" transliterates English \"Quick\" directly into Devanagari; while ui.miniView uses \"क्विक सेंड\", standard Hindi product UI prefers \"त्वरित लिंक\" for \"Quick links\".",
+          "suggestion": "त्वरित लिंक"
+        },
+        {
+          "id": "HI-2",
+          "severity": "NIT",
+          "key": "ui.chat.overview.section.prs",
+          "note": "Current \"पुल रिक्वेस्ट\" aligns with audited ui.teamBridge.alerts.responder.tier_detail and avoids an identical-to-English locale-parity failure, though ui.code_review and ui.chat.slot_notice keep Latin \"pull requests\" per glossary.md's Wave-2 kept-English set. Acceptable as-is; noted for cross-surface consistency.",
+          "suggestion": "Keep \"पुल रिक्वेस्ट\" unless a repo-wide IDENTICAL_OK exemption for Latin \"Pull requests\" is preferred."
+        }
+      ]
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "hi": "feb100869b46b46f1a7b2fd5806dfff4f30efb4a8fcdee7a25fb0295ddcc016b"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "hi": "67a58c023cf7c567f719152c95cab0a1eb0843c6395a51a30f6a0fe28f21a75f"
+      },
+      "findings": []
+    }
+  }
+}

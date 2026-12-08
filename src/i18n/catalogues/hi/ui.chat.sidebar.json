@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, one {{count, number, ::group-off} अपठित चैट को पढ़ा गया चिह्नित करें} other {{count, number, ::group-off} अपठित चैट को पढ़ा गया चिह्नित करें}}, जिनमें {elsewhere, plural, one {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल है} other {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल हैं}}।",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, one {पूर्णता रसीद न होने के कारण {count, number, ::group-off} अपठित चिह्न साफ़ नहीं किया जा सकता।} other {पूर्णता रसीद न होने के कारण {count, number, ::group-off} अपठित चिह्न साफ़ नहीं किए जा सकते।}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats} {tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", जिनमें {elsewhere, plural, one {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल है} other {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल हैं}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", जिनमें {elsewhere, plural, one {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल है} other {{elsewhere, number, ::group-off} गैर-सक्रिय चैट शामिल हैं}}",
+	"ui.chat.sidebar.row_menu.actions_for": "{title} की कार्रवाइयाँ",
+	"ui.chat.sidebar.row_menu.mark_read": "पढ़ा गया चिह्नित करें",
+	"ui.chat.sidebar.entity.actions_for": "{name} की कार्रवाइयाँ",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {चैट दिखाएँ} one {चैट दिखाएँ ({count, number, ::group-off})} other {चैट दिखाएँ ({count, number, ::group-off})}}",
+	"ui.chat.sidebar.entity.hide_chats": "चैट छिपाएँ",
+	"ui.chat.sidebar.entity.manage_team": "टीम प्रबंधित करें",
+	"ui.chat.sidebar.entity.manage_agent": "एजेंट प्रबंधित करें",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }

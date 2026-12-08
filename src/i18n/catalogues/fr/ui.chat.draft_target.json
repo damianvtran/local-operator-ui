@@ -1,5 +1,8 @@
 {
 	"ui.chat.draft_target.aria_label": "Démarrer cette conversation avec {target}. Choisissez un agent ou une équipe",
 	"ui.chat.draft_target.default_agent": "Agent par défaut",
-	"ui.chat.draft_target.menu_heading": "Démarrer cette conversation avec"
+	"ui.chat.draft_target.menu_heading": "Démarrer cette conversation avec",
+	"ui.chat.draft_target.no_matches": "Aucune équipe ni aucun agent trouvé",
+	"ui.chat.draft_target.recent_teams_group": "Équipes récentes",
+	"ui.chat.draft_target.search_placeholder": "Rechercher équipes et agents"
 }

@@ -1,0 +1,112 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r2-ur",
+  "date": "2026-12-08",
+  "locale": "ur",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 519f6917-788c-4620-ae0b-32610b80ef49). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "ur": "3884f9b7e2509ce9cfeefb06d3e81836e713f9ce4724d8a549ebc3b8ce7774d3"
+      },
+      "findings": [
+        {
+          "id": "UR-1",
+          "severity": "MINOR",
+          "key": "ui.canvas.right_strip.context.close_to_right",
+          "note": "Current \"دائیں طرف کے ٹیب بند کریں\" matches pre-existing ui.browser.browser_tab_strip.close_right_tabs and ui.chat.header.close_tabs_right, but right-canvas-tab-strip.tsx mirrors the flex tablist under dir=\"rtl\" so tabs[index + 1..end] lie visually to the left/after the clicked tab.",
+          "suggestion": "بعد کے ٹیب بند کریں (ideally aligned with sibling browser/header keys)"
+        }
+      ]
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "ur": "78f692ccdca004961cc40cc61ea62aa547d057abea7ec524be683ef5f585c6fa"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "ur": "f66cef3d7f7b9612f90c5046cad143a844d9bbabd98e348569f1ae41d3e3b9e6"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "ur": "a5b97c7f3f75ef0e7565108fa65d1286f53d47439c470ee338c2c0eaea92f68a"
+      },
+      "findings": [
+        {
+          "id": "UR-3",
+          "severity": "MINOR",
+          "key": "ui.chat.draft_target.no_matches",
+          "note": "Current \"کوئی ملتی جلتی ٹیم یا ایجنٹ نہیں\" uses \"ملتی جلتی\" (\"similar / resembling\") rather than \"matching [a search filter]\". Existing Urdu search empty states use \"مماثل\" (ui.browser.browser_url_bar.address_suggestions_no_match).",
+          "suggestion": "کوئی مماثل ٹیم یا ایجنٹ نہیں"
+        }
+      ]
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "ur": "a3442f50adeccb4ce6072d37f644ee0471d4c192fcb2fa0b3d8afc6a9aecbbd0"
+      },
+      "findings": []
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "ur": "7509090a073a0e7fb63d1b8cc5d94754ee9dd7c6c0bc865a1ee2a44e0a31c3ee"
+      },
+      "findings": [
+        {
+          "id": "UR-4",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.show_completed",
+          "note": "Current \"مکمل شدہ {count, number} دکھائیں\" places the participial adjective before the numeral, which reads unnaturally in Urdu; numerals normally precede the adjective.",
+          "suggestion": "{count, number} مکمل شدہ دکھائیں"
+        },
+        {
+          "id": "UR-5",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.show_finished",
+          "note": "Current \"ختم شدہ {count, number} دکھائیں\" places the participial adjective before the numeral, which reads unnaturally in Urdu; numerals normally precede the adjective.",
+          "suggestion": "{count, number} ختم شدہ دکھائیں"
+        },
+        {
+          "id": "UR-6",
+          "severity": "NIT",
+          "key": "ui.chat.overview.section.prs",
+          "note": "Current \"پل ریکویسٹس\" matches audited ui.teamBridge.alerts.responder.tier_detail and avoids an identical-to-English locale-parity failure, though ui.code_review and ui.chat.slot_notice keep Latin \"pull requests\" per glossary.md's Wave-2 kept-English set. Acceptable as-is; noted for cross-surface consistency.",
+          "suggestion": "Keep \"پل ریکویسٹس\" unless a repo-wide IDENTICAL_OK exemption for Latin \"Pull requests\" is preferred."
+        }
+      ]
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "ur": "fedf6a757ce7c8f3f9aa22486a6c1057a75585cc209526a3ad1c20ffcdf1a35f"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "ur": "1346ca6c60378738fcf518e47de7c1f9b995412be12b3d7840a9aeeb819a84c4"
+      },
+      "findings": []
+    }
+  }
+}

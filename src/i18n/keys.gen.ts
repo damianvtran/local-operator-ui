@@ -258,6 +258,7 @@ import esUiChatApproval from "./catalogues/es/ui.chat.approval.json";
 import esUiChatAside from "./catalogues/es/ui.chat.aside.json";
 import esUiChatAskAnswer from "./catalogues/es/ui.chat.ask_answer.json";
 import esUiChatAskAttest from "./catalogues/es/ui.chat.ask_attest.json";
+import esUiChatAskBar from "./catalogues/es/ui.chat.ask_bar.json";
 import esUiChatAskCommand from "./catalogues/es/ui.chat.ask_command.json";
 import esUiChatAskPanel from "./catalogues/es/ui.chat.ask_panel.json";
 import esUiChatAskQueue from "./catalogues/es/ui.chat.ask_queue.json";
@@ -287,6 +288,7 @@ import esUiChat from "./catalogues/es/ui.chat.json";
 import esUiChatLiveUpdates from "./catalogues/es/ui.chat.live_updates.json";
 import esUiChatMessageBudget from "./catalogues/es/ui.chat.message_budget.json";
 import esUiChatMoveCwd from "./catalogues/es/ui.chat.move_cwd.json";
+import esUiChatOverview from "./catalogues/es/ui.chat.overview.json";
 import esUiChatPageChrome from "./catalogues/es/ui.chat.page_chrome.json";
 import esUiChatPickers from "./catalogues/es/ui.chat.pickers.json";
 import esUiChatQuotaResend from "./catalogues/es/ui.chat.quota_resend.json";
@@ -454,6 +456,7 @@ import frUiChatApproval from "./catalogues/fr/ui.chat.approval.json";
 import frUiChatAside from "./catalogues/fr/ui.chat.aside.json";
 import frUiChatAskAnswer from "./catalogues/fr/ui.chat.ask_answer.json";
 import frUiChatAskAttest from "./catalogues/fr/ui.chat.ask_attest.json";
+import frUiChatAskBar from "./catalogues/fr/ui.chat.ask_bar.json";
 import frUiChatAskCommand from "./catalogues/fr/ui.chat.ask_command.json";
 import frUiChatAskPanel from "./catalogues/fr/ui.chat.ask_panel.json";
 import frUiChatAskQueue from "./catalogues/fr/ui.chat.ask_queue.json";
@@ -483,6 +486,7 @@ import frUiChat from "./catalogues/fr/ui.chat.json";
 import frUiChatLiveUpdates from "./catalogues/fr/ui.chat.live_updates.json";
 import frUiChatMessageBudget from "./catalogues/fr/ui.chat.message_budget.json";
 import frUiChatMoveCwd from "./catalogues/fr/ui.chat.move_cwd.json";
+import frUiChatOverview from "./catalogues/fr/ui.chat.overview.json";
 import frUiChatPageChrome from "./catalogues/fr/ui.chat.page_chrome.json";
 import frUiChatPickers from "./catalogues/fr/ui.chat.pickers.json";
 import frUiChatQuotaResend from "./catalogues/fr/ui.chat.quota_resend.json";
@@ -650,6 +654,7 @@ import hiUiChatApproval from "./catalogues/hi/ui.chat.approval.json";
 import hiUiChatAside from "./catalogues/hi/ui.chat.aside.json";
 import hiUiChatAskAnswer from "./catalogues/hi/ui.chat.ask_answer.json";
 import hiUiChatAskAttest from "./catalogues/hi/ui.chat.ask_attest.json";
+import hiUiChatAskBar from "./catalogues/hi/ui.chat.ask_bar.json";
 import hiUiChatAskCommand from "./catalogues/hi/ui.chat.ask_command.json";
 import hiUiChatAskPanel from "./catalogues/hi/ui.chat.ask_panel.json";
 import hiUiChatAskQueue from "./catalogues/hi/ui.chat.ask_queue.json";
@@ -679,6 +684,7 @@ import hiUiChat from "./catalogues/hi/ui.chat.json";
 import hiUiChatLiveUpdates from "./catalogues/hi/ui.chat.live_updates.json";
 import hiUiChatMessageBudget from "./catalogues/hi/ui.chat.message_budget.json";
 import hiUiChatMoveCwd from "./catalogues/hi/ui.chat.move_cwd.json";
+import hiUiChatOverview from "./catalogues/hi/ui.chat.overview.json";
 import hiUiChatPageChrome from "./catalogues/hi/ui.chat.page_chrome.json";
 import hiUiChatPickers from "./catalogues/hi/ui.chat.pickers.json";
 import hiUiChatQuotaResend from "./catalogues/hi/ui.chat.quota_resend.json";
@@ -846,6 +852,7 @@ import ruUiChatApproval from "./catalogues/ru/ui.chat.approval.json";
 import ruUiChatAside from "./catalogues/ru/ui.chat.aside.json";
 import ruUiChatAskAnswer from "./catalogues/ru/ui.chat.ask_answer.json";
 import ruUiChatAskAttest from "./catalogues/ru/ui.chat.ask_attest.json";
+import ruUiChatAskBar from "./catalogues/ru/ui.chat.ask_bar.json";
 import ruUiChatAskCommand from "./catalogues/ru/ui.chat.ask_command.json";
 import ruUiChatAskPanel from "./catalogues/ru/ui.chat.ask_panel.json";
 import ruUiChatAskQueue from "./catalogues/ru/ui.chat.ask_queue.json";
@@ -875,6 +882,7 @@ import ruUiChat from "./catalogues/ru/ui.chat.json";
 import ruUiChatLiveUpdates from "./catalogues/ru/ui.chat.live_updates.json";
 import ruUiChatMessageBudget from "./catalogues/ru/ui.chat.message_budget.json";
 import ruUiChatMoveCwd from "./catalogues/ru/ui.chat.move_cwd.json";
+import ruUiChatOverview from "./catalogues/ru/ui.chat.overview.json";
 import ruUiChatPageChrome from "./catalogues/ru/ui.chat.page_chrome.json";
 import ruUiChatPickers from "./catalogues/ru/ui.chat.pickers.json";
 import ruUiChatQuotaResend from "./catalogues/ru/ui.chat.quota_resend.json";
@@ -1042,6 +1050,7 @@ import urUiChatApproval from "./catalogues/ur/ui.chat.approval.json";
 import urUiChatAside from "./catalogues/ur/ui.chat.aside.json";
 import urUiChatAskAnswer from "./catalogues/ur/ui.chat.ask_answer.json";
 import urUiChatAskAttest from "./catalogues/ur/ui.chat.ask_attest.json";
+import urUiChatAskBar from "./catalogues/ur/ui.chat.ask_bar.json";
 import urUiChatAskCommand from "./catalogues/ur/ui.chat.ask_command.json";
 import urUiChatAskPanel from "./catalogues/ur/ui.chat.ask_panel.json";
 import urUiChatAskQueue from "./catalogues/ur/ui.chat.ask_queue.json";
@@ -1071,6 +1080,7 @@ import urUiChat from "./catalogues/ur/ui.chat.json";
 import urUiChatLiveUpdates from "./catalogues/ur/ui.chat.live_updates.json";
 import urUiChatMessageBudget from "./catalogues/ur/ui.chat.message_budget.json";
 import urUiChatMoveCwd from "./catalogues/ur/ui.chat.move_cwd.json";
+import urUiChatOverview from "./catalogues/ur/ui.chat.overview.json";
 import urUiChatPageChrome from "./catalogues/ur/ui.chat.page_chrome.json";
 import urUiChatPickers from "./catalogues/ur/ui.chat.pickers.json";
 import urUiChatQuotaResend from "./catalogues/ur/ui.chat.quota_resend.json";
@@ -1238,6 +1248,7 @@ import viUiChatApproval from "./catalogues/vi/ui.chat.approval.json";
 import viUiChatAside from "./catalogues/vi/ui.chat.aside.json";
 import viUiChatAskAnswer from "./catalogues/vi/ui.chat.ask_answer.json";
 import viUiChatAskAttest from "./catalogues/vi/ui.chat.ask_attest.json";
+import viUiChatAskBar from "./catalogues/vi/ui.chat.ask_bar.json";
 import viUiChatAskCommand from "./catalogues/vi/ui.chat.ask_command.json";
 import viUiChatAskPanel from "./catalogues/vi/ui.chat.ask_panel.json";
 import viUiChatAskQueue from "./catalogues/vi/ui.chat.ask_queue.json";
@@ -1267,6 +1278,7 @@ import viUiChat from "./catalogues/vi/ui.chat.json";
 import viUiChatLiveUpdates from "./catalogues/vi/ui.chat.live_updates.json";
 import viUiChatMessageBudget from "./catalogues/vi/ui.chat.message_budget.json";
 import viUiChatMoveCwd from "./catalogues/vi/ui.chat.move_cwd.json";
+import viUiChatOverview from "./catalogues/vi/ui.chat.overview.json";
 import viUiChatPageChrome from "./catalogues/vi/ui.chat.page_chrome.json";
 import viUiChatPickers from "./catalogues/vi/ui.chat.pickers.json";
 import viUiChatQuotaResend from "./catalogues/vi/ui.chat.quota_resend.json";
@@ -1434,6 +1446,7 @@ import zhCNUiChatApproval from "./catalogues/zh-CN/ui.chat.approval.json";
 import zhCNUiChatAside from "./catalogues/zh-CN/ui.chat.aside.json";
 import zhCNUiChatAskAnswer from "./catalogues/zh-CN/ui.chat.ask_answer.json";
 import zhCNUiChatAskAttest from "./catalogues/zh-CN/ui.chat.ask_attest.json";
+import zhCNUiChatAskBar from "./catalogues/zh-CN/ui.chat.ask_bar.json";
 import zhCNUiChatAskCommand from "./catalogues/zh-CN/ui.chat.ask_command.json";
 import zhCNUiChatAskPanel from "./catalogues/zh-CN/ui.chat.ask_panel.json";
 import zhCNUiChatAskQueue from "./catalogues/zh-CN/ui.chat.ask_queue.json";
@@ -1463,6 +1476,7 @@ import zhCNUiChat from "./catalogues/zh-CN/ui.chat.json";
 import zhCNUiChatLiveUpdates from "./catalogues/zh-CN/ui.chat.live_updates.json";
 import zhCNUiChatMessageBudget from "./catalogues/zh-CN/ui.chat.message_budget.json";
 import zhCNUiChatMoveCwd from "./catalogues/zh-CN/ui.chat.move_cwd.json";
+import zhCNUiChatOverview from "./catalogues/zh-CN/ui.chat.overview.json";
 import zhCNUiChatPageChrome from "./catalogues/zh-CN/ui.chat.page_chrome.json";
 import zhCNUiChatPickers from "./catalogues/zh-CN/ui.chat.pickers.json";
 import zhCNUiChatQuotaResend from "./catalogues/zh-CN/ui.chat.quota_resend.json";
@@ -1839,6 +1853,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatAside,
 		...esUiChatAskAnswer,
 		...esUiChatAskAttest,
+		...esUiChatAskBar,
 		...esUiChatAskCommand,
 		...esUiChatAskPanel,
 		...esUiChatAskQueue,
@@ -1868,6 +1883,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatLiveUpdates,
 		...esUiChatMessageBudget,
 		...esUiChatMoveCwd,
+		...esUiChatOverview,
 		...esUiChatPageChrome,
 		...esUiChatPickers,
 		...esUiChatQuotaResend,
@@ -2037,6 +2053,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatAside,
 		...frUiChatAskAnswer,
 		...frUiChatAskAttest,
+		...frUiChatAskBar,
 		...frUiChatAskCommand,
 		...frUiChatAskPanel,
 		...frUiChatAskQueue,
@@ -2066,6 +2083,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatLiveUpdates,
 		...frUiChatMessageBudget,
 		...frUiChatMoveCwd,
+		...frUiChatOverview,
 		...frUiChatPageChrome,
 		...frUiChatPickers,
 		...frUiChatQuotaResend,
@@ -2235,6 +2253,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatAside,
 		...hiUiChatAskAnswer,
 		...hiUiChatAskAttest,
+		...hiUiChatAskBar,
 		...hiUiChatAskCommand,
 		...hiUiChatAskPanel,
 		...hiUiChatAskQueue,
@@ -2264,6 +2283,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatLiveUpdates,
 		...hiUiChatMessageBudget,
 		...hiUiChatMoveCwd,
+		...hiUiChatOverview,
 		...hiUiChatPageChrome,
 		...hiUiChatPickers,
 		...hiUiChatQuotaResend,
@@ -2433,6 +2453,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatAside,
 		...ruUiChatAskAnswer,
 		...ruUiChatAskAttest,
+		...ruUiChatAskBar,
 		...ruUiChatAskCommand,
 		...ruUiChatAskPanel,
 		...ruUiChatAskQueue,
@@ -2462,6 +2483,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatLiveUpdates,
 		...ruUiChatMessageBudget,
 		...ruUiChatMoveCwd,
+		...ruUiChatOverview,
 		...ruUiChatPageChrome,
 		...ruUiChatPickers,
 		...ruUiChatQuotaResend,
@@ -2631,6 +2653,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatAside,
 		...urUiChatAskAnswer,
 		...urUiChatAskAttest,
+		...urUiChatAskBar,
 		...urUiChatAskCommand,
 		...urUiChatAskPanel,
 		...urUiChatAskQueue,
@@ -2660,6 +2683,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatLiveUpdates,
 		...urUiChatMessageBudget,
 		...urUiChatMoveCwd,
+		...urUiChatOverview,
 		...urUiChatPageChrome,
 		...urUiChatPickers,
 		...urUiChatQuotaResend,
@@ -2829,6 +2853,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatAside,
 		...viUiChatAskAnswer,
 		...viUiChatAskAttest,
+		...viUiChatAskBar,
 		...viUiChatAskCommand,
 		...viUiChatAskPanel,
 		...viUiChatAskQueue,
@@ -2858,6 +2883,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatLiveUpdates,
 		...viUiChatMessageBudget,
 		...viUiChatMoveCwd,
+		...viUiChatOverview,
 		...viUiChatPageChrome,
 		...viUiChatPickers,
 		...viUiChatQuotaResend,
@@ -3027,6 +3053,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatAside,
 		...zhCNUiChatAskAnswer,
 		...zhCNUiChatAskAttest,
+		...zhCNUiChatAskBar,
 		...zhCNUiChatAskCommand,
 		...zhCNUiChatAskPanel,
 		...zhCNUiChatAskQueue,
@@ -3056,6 +3083,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatLiveUpdates,
 		...zhCNUiChatMessageBudget,
 		...zhCNUiChatMoveCwd,
+		...zhCNUiChatOverview,
 		...zhCNUiChatPageChrome,
 		...zhCNUiChatPickers,
 		...zhCNUiChatQuotaResend,

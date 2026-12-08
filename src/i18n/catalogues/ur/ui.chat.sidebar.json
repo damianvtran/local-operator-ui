@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, one {{count, number, ::group-off} نہ پڑھی گئی چیٹ کو پڑھا ہوا نشان زد کریں} other {{count, number, ::group-off} نہ پڑھی گئی چیٹس کو پڑھا ہوا نشان زد کریں}}، {elsewhere, plural, one {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹ} other {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹس}}۔",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, one {تکمیل کی رسید کے بغیر {count, number, ::group-off} نہ پڑھا گیا نشان صاف نہیں کیا جا سکتا۔} other {تکمیل کی رسید کے بغیر {count, number, ::group-off} نہ پڑھے گئے نشان صاف نہیں کیے جا سکتے۔}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats} {tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": "، {elsewhere, plural, one {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹ} other {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹس}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": "، {elsewhere, plural, one {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹ} other {بشمول {elsewhere, number, ::group-off} غیر فعال چیٹس}}",
+	"ui.chat.sidebar.row_menu.actions_for": "{title} کے اعمال",
+	"ui.chat.sidebar.row_menu.mark_read": "پڑھا ہوا نشان زد کریں",
+	"ui.chat.sidebar.entity.actions_for": "{name} کے اعمال",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {چیٹس دکھائیں} one {چیٹس دکھائیں ({count, number, ::group-off})} other {چیٹس دکھائیں ({count, number, ::group-off})}}",
+	"ui.chat.sidebar.entity.hide_chats": "چیٹس چھپائیں",
+	"ui.chat.sidebar.entity.manage_team": "ٹیم کا انتظام کریں",
+	"ui.chat.sidebar.entity.manage_agent": "ایجنٹ کا انتظام کریں",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }

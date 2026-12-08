@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, other {将{count, number, ::group-off}个未读对话标为已读}}，其中包含{elsewhere, plural, other {{elsewhere, number, ::group-off}个非活跃对话}}。",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, other {有{count, number, ::group-off}个未读标记没有完成回执，无法清除。}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats}{tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": "，其中包含{elsewhere, plural, other {{elsewhere, number, ::group-off}个非活跃对话}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": "，其中包含{elsewhere, plural, other {{elsewhere, number, ::group-off}个非活跃对话}}",
+	"ui.chat.sidebar.row_menu.actions_for": "{title}的操作",
+	"ui.chat.sidebar.row_menu.mark_read": "标为已读",
+	"ui.chat.sidebar.entity.actions_for": "{name}的操作",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {显示对话} other {显示对话（{count, number, ::group-off}）}}",
+	"ui.chat.sidebar.entity.hide_chats": "隐藏对话",
+	"ui.chat.sidebar.entity.manage_team": "管理团队",
+	"ui.chat.sidebar.entity.manage_agent": "管理智能体",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }

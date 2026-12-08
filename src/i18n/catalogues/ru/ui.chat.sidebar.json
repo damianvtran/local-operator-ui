@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, one {Отметить прочитанным {count, number, ::group-off} непрочитанный чат} few {Отметить прочитанными {count, number, ::group-off} непрочитанных чата} many {Отметить прочитанными {count, number, ::group-off} непрочитанных чатов} other {Отметить прочитанными {count, number, ::group-off} непрочитанного чата}}, включая {elsewhere, plural, one {{elsewhere, number, ::group-off} неактивный} few {{elsewhere, number, ::group-off} неактивных} many {{elsewhere, number, ::group-off} неактивных} other {{elsewhere, number, ::group-off} неактивного}}.",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, one {Нельзя снять {count, number, ::group-off} непрочитанную отметку без токена завершения.} few {Нельзя снять {count, number, ::group-off} непрочитанные отметки без токена завершения.} many {Нельзя снять {count, number, ::group-off} непрочитанных отметок без токена завершения.} other {Нельзя снять {count, number, ::group-off} непрочитанной отметки без токена завершения.}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats} {tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", включая {elsewhere, plural, one {{elsewhere, number, ::group-off} неактивный} few {{elsewhere, number, ::group-off} неактивных} many {{elsewhere, number, ::group-off} неактивных} other {{elsewhere, number, ::group-off} неактивного}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", включая {elsewhere, plural, one {{elsewhere, number, ::group-off} неактивный} few {{elsewhere, number, ::group-off} неактивных} many {{elsewhere, number, ::group-off} неактивных} other {{elsewhere, number, ::group-off} неактивного}}",
+	"ui.chat.sidebar.row_menu.actions_for": "Действия для {title}",
+	"ui.chat.sidebar.row_menu.mark_read": "Отметить прочитанным",
+	"ui.chat.sidebar.entity.actions_for": "Действия для {name}",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {Показать чаты} other {Показать чаты ({count, number, ::group-off})}}",
+	"ui.chat.sidebar.entity.hide_chats": "Скрыть чаты",
+	"ui.chat.sidebar.entity.manage_team": "Управлять командой",
+	"ui.chat.sidebar.entity.manage_agent": "Управлять агентом",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }
