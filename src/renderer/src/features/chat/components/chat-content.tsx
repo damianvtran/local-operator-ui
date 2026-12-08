@@ -3192,6 +3192,16 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						ref={chatContainerRef}
 						data-glass-region="canvas"
 						/*
+						 * Owns in-view notification auto-read for this conversation
+						 * (in-view-read.ts § 6.4 c): encloses BOTH `<CanonicalTranscript>`
+						 * and `<MessageInput>` so typing/clicking in the composer qualifies
+						 * as engagement with visible flag lines, while leaving the sidebar,
+						 * header chrome, right ask/updates drawer, and portaled modals outside.
+						 */
+						data-notification-owner={
+							sessionId ?? canonical?.view.frontend?.session_id ?? undefined
+						}
+						/*
 						 * THE SEAM INSET: 8px given back while a separator is drawn on this
 						 * column's inline-end edge, and it is a SCROLLBAR clearance rather than
 						 * spacing. `CHAT_SEAM_INSET_PX` carries the numbers and the reasoning

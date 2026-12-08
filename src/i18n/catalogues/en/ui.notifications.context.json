@@ -933,5 +933,20 @@
 		"tone": "Plain, calm product voice; sentence case; no emoji.",
 		"note": "English source: Answers can't be sent: the conversation that asked was deleted.",
 		"length": "One short sentence."
+	},
+	"ui.notifications.low_hidden.summary": {
+		"role": "quiet footer line at the bottom of the Notifications list or empty state when the default 'Normal and above' priority filter hides low-priority updates",
+		"tone": "Plain, calm product voice; sentence case; no emoji.",
+		"note": "English source: {count, plural, one {# low-priority update hidden} other {# low-priority updates hidden}}. Plural: English one/other is source grammar, not a target-locale limit. Use the target locale's native CLDR categories (Russian few/many, etc.) and keep the # count exactly.",
+		"length": "Short UI string; sits inline beside the Show all action button.",
+		"placeholders": {
+			"count": "Number of hidden low-priority updates."
+		}
+	},
+	"ui.notifications.low_hidden.show_all": {
+		"role": "inline action button beside the hidden low-priority updates summary; switches the Priority filter to Any so low-priority updates appear",
+		"tone": "Plain, calm product voice; sentence case; no emoji.",
+		"note": "English source: Show all",
+		"length": "Very short button label; keep compact."
 	}
 }

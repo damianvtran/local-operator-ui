@@ -120,8 +120,8 @@ test("count hints keep canonical ids only, deduplicated, capped at the contract'
 	);
 });
 
-test("session-scoped notification ops admit core's pseudo-session and nothing looser", () => {
-	assert.deepEqual([...api.NOTIFICATION_PSEUDO_SESSION_IDS], [PSEUDO]);
+test("session-scoped notification ops admit core's pseudo-sessions and nothing looser", () => {
+	assert.deepEqual([...api.NOTIFICATION_PSEUDO_SESSION_IDS], [PSEUDO, "vpn"]);
 	const facts = {
 		op: "notifications.list",
 		state: "all",
@@ -129,22 +129,37 @@ test("session-scoped notification ops admit core's pseudo-session and nothing lo
 		sessionId: PSEUDO,
 		limit: 100,
 	};
-	assert.equal(api.desktopRequestSchema.safeParse(facts).success, true);
 	const dismissSession = (sessionId) => ({
 		op: "notifications.dismiss",
 		verb: "dismiss",
 		target: { sessionId, throughSeq: 9, observed: [] },
 	});
-	assert.equal(
-		api.desktopRequestSchema.safeParse(dismissSession(PSEUDO)).success,
-		true,
-	);
-	assert.equal(
-		api.desktopEndpoint(api.desktopRequestSchema.parse(dismissSession(PSEUDO)))
-			.body.session_id,
-		PSEUDO,
-	);
-	for (const bad of [JUNK, "network-credentials/..", "", "AAAAAAAAAAA1"]) {
+	for (const pseudo of [PSEUDO, "vpn"]) {
+		assert.equal(
+			api.desktopRequestSchema.safeParse({ ...facts, sessionId: pseudo })
+				.success,
+			true,
+			pseudo,
+		);
+		assert.equal(
+			api.desktopRequestSchema.safeParse(dismissSession(pseudo)).success,
+			true,
+			pseudo,
+		);
+		assert.equal(
+			api.desktopEndpoint(
+				api.desktopRequestSchema.parse(dismissSession(pseudo)),
+			).body.session_id,
+			pseudo,
+		);
+	}
+	for (const bad of [
+		JUNK,
+		"network-credentials/..",
+		"vpn/..",
+		"",
+		"AAAAAAAAAAA1",
+	]) {
 		assert.equal(
 			api.desktopRequestSchema.safeParse({ ...facts, sessionId: bad }).success,
 			false,

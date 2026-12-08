@@ -2130,6 +2130,10 @@ const AssistantRow = memo(function AssistantRow({
 	 * was first painted in (the same reason `UserRow` above subscribes).
 	 */
 	useI18nLocale();
+	// Bind assistant-anchored notifications (e.g. historical `completion:*` rows)
+	// so they render `<FlagLine>` and auto-read cleanly in view. Check both the
+	// record id and durable `sourceEntryId` for live-streamed admitted rows.
+	const flagged = useFlaggedItem(record.id, record.sourceEntryId);
 	const turnRef = useRef<HTMLDivElement>(null);
 	/*
 	 * Which link on this turn the toolbar is about, if any. One subject per row,
@@ -2442,6 +2446,11 @@ const AssistantRow = memo(function AssistantRow({
 					answerTimestamp={final ? responseStampTime(record.ts) : undefined}
 				/>
 			) : null}
+			{flagged !== null && (
+				<div className="mt-1">
+					<FlagLine item={flagged} />
+				</div>
+			)}
 		</MessageContainer>
 	);
 });
@@ -7252,24 +7261,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * own scroll makes, one commit wide.
 	 */
 	const jumpTo = useCallback(
-		async (id: string, missCopy: string) => {
+		async (target: string | readonly string[], missCopy: string) => {
 			const region = containerRef.current;
 			const root =
 				region?.querySelector<HTMLElement>("[data-lo-transcript-content]") ??
 				null;
 			if (!region || !root) return;
+			const candidates = Array.isArray(target) ? target : [target];
+			if (candidates.length === 0) return;
 			const generation = foldSession.current;
 			const epoch = transcriptEpoch.current;
-			const release = mountAdapter.current?.acquire(id);
+			const releases = candidates.map((candidate) =>
+				mountAdapter.current?.acquire(candidate),
+			);
 			try {
+				const findTargetRow = () => {
+					for (const candidate of candidates) {
+						const match = rowsRef.current.find(
+							(row) =>
+								row.record.id === candidate ||
+								row.record.sourceEntryId === candidate,
+						);
+						if (match) return match;
+					}
+					return undefined;
+				};
 				const resolveTargetId = (): string =>
-					rowsRef.current.find(
-						(row) => row.record.id === id || row.record.sourceEntryId === id,
-					)?.record.id ?? id;
-				const hasTargetLoaded = (): boolean =>
-					rowsRef.current.some(
-						(row) => row.record.id === id || row.record.sourceEntryId === id,
-					);
+					findTargetRow()?.record.id ?? candidates[0];
+				const hasTargetLoaded = (): boolean => findTargetRow() !== undefined;
 				// Auto-expand an unhydrated `collapsed_segment` when Find or a jump
 				// targets an id or journal_seq that falls inside its collapsed span.
 				const expandCoveringCollapsedSpan = async (): Promise<
@@ -7277,7 +7296,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				> => {
 					if (!onExpandSpan) return "none";
 					const state = transcriptRef.current;
-					const targetSeq = state.journalPositions?.get(id)?.seq;
+					const targetSeqs = candidates
+						.map((candidate) => state.journalPositions?.get(candidate)?.seq)
+						.filter((seq): seq is number => typeof seq === "number");
 					const covering = state.records.find(
 						(
 							record,
@@ -7287,18 +7308,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						> => {
 							if (record.kind !== "collapsed_segment") return false;
 							if (
-								record.firstId === id ||
-								record.spanStartId === id ||
-								record.spanEndId === id
+								candidates.some(
+									(candidate) =>
+										record.firstId === candidate ||
+										record.spanStartId === candidate ||
+										record.spanEndId === candidate,
+								)
 							) {
 								return true;
 							}
 							return (
-								typeof targetSeq === "number" &&
 								record.firstSeq !== undefined &&
 								record.lastSeq !== undefined &&
-								targetSeq >= record.firstSeq &&
-								targetSeq <= record.lastSeq
+								targetSeqs.some(
+									(targetSeq) =>
+										targetSeq >= (record.firstSeq as number) &&
+										targetSeq <= (record.lastSeq as number),
+								)
 							);
 						},
 					);
@@ -7362,7 +7388,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				// Condensed jump fallback (`around_id` + `condensed=1`): when Find/Jump
 				// targets an interior row buried inside an unhydrated span (whose id
 				// and journal_seq are not yet resident client-side) or an off-page row,
-				// ask Core for the pre-expanded window around `id`.
+				// ask Core for the pre-expanded window around the target id.
 				if (
 					!hasTargetLoaded() &&
 					onLoadAround &&
@@ -7371,12 +7397,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					) ||
 						transcriptRef.current.hasMore)
 				) {
-					const loadedAround = await onLoadAround(id).catch(() => false);
-					if (
-						foldSession.current !== generation ||
-						transcriptEpoch.current !== epoch
-					) {
-						return;
+					let loadedAround = false;
+					for (const candidate of candidates) {
+						loadedAround = await onLoadAround(candidate).catch(() => false);
+						if (
+							foldSession.current !== generation ||
+							transcriptEpoch.current !== epoch
+						) {
+							return;
+						}
+						if (loadedAround) break;
 					}
 					if (loadedAround) {
 						await new Promise<void>((resolve) =>
@@ -7456,7 +7486,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				await new Promise<void>((resolve) =>
 					requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
 				);
-				release?.();
+				for (const release of releases) release?.();
 			}
 		},
 		[containerRef, onExpandSpan, onLoadAround, setRunOpen, walkLoadOlder],
@@ -7487,10 +7517,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!notificationReveal || sessionId === null) return;
 		if (notificationReveal.sessionId !== sessionId) return;
 		settleNotificationReveal(notificationReveal.nonce);
-		void jumpTo(
-			`tool:${notificationReveal.anchorId}`,
-			THREAD_SEARCH_JUMP_MISS_COPY,
-		);
+		const { anchorId } = notificationReveal;
+		// Prefer the `notify` tool row (`tool:<call id>`), falling back to the raw
+		// message entry id for assistant-anchored items (e.g. historical `completion:*`).
+		const toolTargetId = `tool:${anchorId}`; // i18n: ignore canonical transcript tool record id, never rendered
+		const targets = anchorId.startsWith("tool:")
+			? anchorId
+			: ([toolTargetId, anchorId] as const);
+		void jumpTo(targets, THREAD_SEARCH_JUMP_MISS_COPY);
 	}, [notificationReveal, sessionId, jumpTo, settleNotificationReveal]);
 	/*
 	 * The voice History's "Full reply in chat": the same near path, for the message

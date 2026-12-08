@@ -1461,3 +1461,99 @@ test(
 		}
 	},
 );
+
+test("default priority filter hides low updates cleanly, surfaces footer + Show all, and keeps footer visible on All caught up", async () => {
+	const normalRow = row(20);
+	const lowRow1 = { ...row(19), priority: "low", title: "low update 1" };
+	const lowRow2 = { ...row(18), priority: "low", title: "low update 2" };
+
+	// 1. Mixed list: normal row visible, 2 low rows hidden behind subtle footer, no Clear filters lit.
+	const mixed = await mount({ items: [normalRow, lowRow1, lowRow2] });
+	try {
+		assert.ok(await mixed.settle(() => mixed.rows().length === 1));
+		assert.equal(
+			[...mixed.container.querySelectorAll("button")].some((btn) =>
+				btn.textContent?.includes("Clear filters"),
+			),
+			false,
+			"default normal_up filter does not show Clear filters",
+		);
+		const footer = mixed.container.querySelector(
+			"[data-notifications-low-hidden]",
+		);
+		assert.ok(footer, "hidden low-priority footer renders beneath the list");
+		assert.ok(
+			(footer.textContent ?? "").includes("2 low-priority updates hidden"),
+		);
+		const showAll = mixed.container.querySelector(
+			"[data-notifications-low-hidden-show-all]",
+		);
+		assert.ok(showAll, "inline Show all action renders");
+		await act(async () => {
+			showAll.dispatchEvent(
+				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		assert.ok(
+			await mixed.settle(() => mixed.rows().length === 3),
+			"clicking Show all reveals all low-priority rows",
+		);
+		assert.equal(
+			mixed.container.querySelector("[data-notifications-low-hidden]"),
+			null,
+			"footer hides once Priority is Any",
+		);
+		const clearBtn = [...mixed.container.querySelectorAll("button")].find(
+			(btn) => btn.textContent?.includes("Clear filters"),
+		);
+		assert.ok(clearBtn, "switching to Any activates Clear filters");
+		await act(async () => {
+			clearBtn.dispatchEvent(
+				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		assert.ok(
+			await mixed.settle(() => mixed.rows().length === 1),
+			"Clear filters resets cleanly back to default normal_up",
+		);
+	} finally {
+		await mixed.unmount();
+	}
+
+	// 2. Empty All caught up state with only low-priority unread updates: footer STILL appears.
+	const lowOnly = await mount({ items: [lowRow1, lowRow2] });
+	try {
+		assert.ok(
+			await lowOnly.settle(
+				() =>
+					lowOnly.container.querySelector(
+						'[data-notifications-empty="caught_up"]',
+					) !== null,
+			),
+			"empty state shows All caught up when unread_count and waiting_unread_count are 0",
+		);
+		const emptyFooter = lowOnly.container.querySelector(
+			"[data-notifications-low-hidden]",
+		);
+		assert.ok(
+			emptyFooter,
+			"All caught up still surfaces hidden low-priority updates so the user is never stranded",
+		);
+		assert.ok(
+			(emptyFooter.textContent ?? "").includes("2 low-priority updates hidden"),
+		);
+		await act(async () => {
+			lowOnly.container
+				.querySelector("[data-notifications-low-hidden-show-all]")
+				.dispatchEvent(
+					new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+				);
+		});
+		assert.ok(
+			await lowOnly.settle(() => lowOnly.rows().length === 2),
+			"Show all from All caught up reveals the hidden low-priority updates",
+		);
+	} finally {
+		await lowOnly.unmount();
+	}
+});

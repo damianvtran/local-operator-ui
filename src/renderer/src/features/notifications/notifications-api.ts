@@ -705,7 +705,15 @@ export function useNotificationsCount(enabled: boolean) {
 		queryKey: notificationKeys.count,
 		enabled,
 		queryFn: () =>
-			desktopResult<DesktopNotificationsCount>({ op: "notifications.count" }),
+			desktopResult<DesktopNotificationsCount>({
+				op: "notifications.count",
+			}).then((result) => ({
+				...result,
+				low_unread_count:
+					typeof result.low_unread_count === "number"
+						? Math.max(0, result.low_unread_count)
+						: 0,
+			})),
 		retry: retryDesktopQuery,
 		staleTime: 5_000,
 		refetchInterval: 30_000,
@@ -791,6 +799,7 @@ export function useNotificationsFeedInvalidation() {
 		 */
 		client.setQueryData<DesktopNotificationsCount>(notificationKeys.count, {
 			unread_count: frame.unreadCount,
+			low_unread_count: frame.lowUnreadCount,
 			waiting_count: frame.waitingCount,
 			waiting_unread_count: frame.waitingUnreadCount,
 			high_water: frame.revision,
@@ -860,7 +869,11 @@ export function writeReceiptCount(
 	client: QueryClient,
 	result: Pick<
 		DesktopNotificationsWriteResult,
-		"unread_count" | "waiting_count" | "waiting_unread_count" | "high_water"
+		| "unread_count"
+		| "low_unread_count"
+		| "waiting_count"
+		| "waiting_unread_count"
+		| "high_water"
 	>,
 ) {
 	if (typeof result.unread_count !== "number") return;
@@ -870,6 +883,10 @@ export function writeReceiptCount(
 	if (cached && cached.high_water > result.high_water) return;
 	client.setQueryData<DesktopNotificationsCount>(notificationKeys.count, {
 		unread_count: result.unread_count,
+		low_unread_count:
+			typeof result.low_unread_count === "number"
+				? Math.max(0, result.low_unread_count)
+				: (cached?.low_unread_count ?? 0),
 		waiting_count: result.waiting_count,
 		waiting_unread_count: result.waiting_unread_count,
 		high_water: result.high_water,
@@ -1088,6 +1105,7 @@ type PendingScope = NotificationOptimisticScope & {
 type NotificationLedger = {
 	rows: Map<string, ReadLedgerRow>;
 	global?: CountBaseline;
+	low?: CountBaseline;
 	waiting?: CountBaseline;
 	sessions: Map<string, CountBaseline>;
 	scopes: Map<symbol, PendingScope>;
@@ -1118,6 +1136,10 @@ function writesAheadOf(client: QueryClient, atSeq: number): Set<string> {
 }
 const isUnread = (row: DesktopNotificationItem) =>
 	Number(!row.read && !row.dismissed);
+const isBadgeUnread = (row: DesktopNotificationItem) =>
+	Number(!row.read && !row.dismissed && row.priority !== "low");
+const isLowUnread = (row: DesktopNotificationItem) =>
+	Number(!row.read && !row.dismissed && row.priority === "low");
 
 /** At a count watermark only confirmed intents at/below that watermark are included. */
 function projectReadRow(
@@ -1186,6 +1208,15 @@ function ingestNotificationAnswer(
 		);
 	if (
 		["facts", "session-facts", "count"].includes(String(key[2])) &&
+		typeof answer.low_unread_count === "number"
+	)
+		ledger.low = acceptCount(
+			ledger.low,
+			Math.max(0, answer.low_unread_count),
+			answer.high_water ?? 0,
+		);
+	if (
+		["facts", "session-facts", "count"].includes(String(key[2])) &&
 		typeof answer.waiting_unread_count === "number"
 	)
 		ledger.waiting = acceptCount(
@@ -1218,17 +1249,27 @@ function publishNotificationLedger(
 	try {
 		const countAt = (baseline: CountBaseline, session?: string) => {
 			let delta = 0;
+			const metric = session ? isUnread : isBadgeUnread;
 			for (const entry of ledger.rows.values()) {
 				if (session && entry.base.session.id !== session) continue;
 				delta +=
-					isUnread(projectReadRow(entry)) -
-					isUnread(projectReadRow(entry, baseline.seq));
+					metric(projectReadRow(entry)) -
+					metric(projectReadRow(entry, baseline.seq));
 			}
 			for (const scope of ledger.scopes.values())
 				delta += session
 					? (scope.sessionUnreadDeltas[session] ?? 0) -
 						(scope.knownSessionDeltas.get(session) ?? 0)
 					: scope.unreadDelta - scope.knownDelta;
+			return Math.max(0, baseline.count + delta);
+		};
+		const lowCountAt = (baseline: CountBaseline) => {
+			let delta = 0;
+			for (const entry of ledger.rows.values()) {
+				delta +=
+					isLowUnread(projectReadRow(entry)) -
+					isLowUnread(projectReadRow(entry, baseline.seq));
+			}
 			return Math.max(0, baseline.count + delta);
 		};
 		const waitingUnread = ledger.waiting
@@ -1294,16 +1335,24 @@ function publishNotificationLedger(
 								unread_count: ledger.global
 									? countAt(ledger.global)
 									: data.unread_count,
+								...(ledger.low
+									? { low_unread_count: lowCountAt(ledger.low) }
+									: {}),
 							}
 						: data,
 			);
 		client.setQueryData<DesktopNotificationsCount>(
 			notificationKeys.count,
 			(data) =>
-				data && ledger.global
+				data && (ledger.global || ledger.low)
 					? {
 							...data,
-							unread_count: countAt(ledger.global),
+							unread_count: ledger.global
+								? countAt(ledger.global)
+								: data.unread_count,
+							...(ledger.low
+								? { low_unread_count: lowCountAt(ledger.low) }
+								: {}),
 							waiting_unread_count: waitingUnread ?? data.waiting_unread_count,
 						}
 					: data,
@@ -1365,7 +1414,11 @@ function notificationLedger(client: QueryClient): NotificationLedger {
 /** V2 metadata consumed by the shared store; mutation counts are never row IDs. */
 export type CompactNotificationReceipt = Pick<
 	DesktopNotificationsWriteResult,
-	"unread_count" | "waiting_count" | "waiting_unread_count" | "high_water"
+	| "unread_count"
+	| "low_unread_count"
+	| "waiting_count"
+	| "waiting_unread_count"
+	| "high_water"
 > & {
 	selection_version?: 2;
 	counts_high_water?: number;
@@ -1485,6 +1538,12 @@ export async function beginOptimisticWrite(
 				receipt.unread_count,
 				receipt.high_water,
 			);
+			if (typeof receipt.low_unread_count === "number")
+				ledger.low = acceptCount(
+					ledger.low,
+					Math.max(0, receipt.low_unread_count),
+					receipt.high_water,
+				);
 			ledger.waiting = acceptCount(
 				ledger.waiting,
 				receipt.waiting_unread_count,
@@ -1507,6 +1566,12 @@ export async function beginOptimisticWrite(
 				receipt.unread_count,
 				receipt.high_water,
 			);
+			if (typeof receipt.low_unread_count === "number")
+				ledger.low = acceptCount(
+					ledger.low,
+					Math.max(0, receipt.low_unread_count),
+					receipt.high_water,
+				);
 			ledger.waiting = acceptCount(
 				ledger.waiting,
 				receipt.waiting_unread_count,
@@ -1840,6 +1905,7 @@ export type NotificationBulkReceipt = {
 		{ changed_count: number; unread_delta: number; unread_count?: number }
 	>;
 	unread_count: number;
+	low_unread_count?: number;
 	waiting_count: number;
 	waiting_unread_count: number;
 };
