@@ -246,7 +246,10 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 			 * The column is bounded by its parent's `min-w-0` now, and long unbroken text
 			 * wraps (`[overflow-wrap:anywhere]` below), so there is nothing to hide.
 			 */
-			className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 pt-4 [overflow-wrap:anywhere] [scrollbar-gutter:stable] [scroll-padding-bottom:calc(var(--lo-ask-actions-h,0px)+4px)]"
+			className={cn(
+				"flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 [overflow-wrap:anywhere] [scrollbar-gutter:stable] [scroll-padding-bottom:calc(var(--lo-ask-actions-h,0px)+4px)]",
+				narrow ? "pt-0" : "pt-5",
+			)}
 			/*
 			 * The pane bounds the ask card it embeds (design D3): its first ask body
 			 * sizes itself to what is left of THIS pane's height under the header,
@@ -264,10 +267,11 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					 * STICKY WHEN NARROW (design round 1, D6). The row is inside this
 					 * scroller, so with a long body both of the pane's ways out - Back and
 					 * "Open in Notifications" - scrolled away with it. Pinned to the top on
-					 * the pane's own ground, bled over the scroller's padding so content
-					 * passes cleanly under it; nothing outside the pane moves.
+					 * the pane's own ground; the scroller omits top padding while narrow so
+					 * sticky top-0 sits flush at y=0 without a negative top margin pushing
+					 * the sticky bar over the title below it.
 					 */
-					narrow && "sticky top-0 z-10 -mx-6 -mt-4 shrink-0 px-6 py-2",
+					narrow && "sticky top-0 z-10 -mx-6 shrink-0 px-6 pt-3 pb-2",
 					narrow && (ground === "elevated" ? "bg-elevated" : "bg-surface"),
 				)}
 			>
@@ -331,6 +335,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className="text-ink-dim hover:bg-row-hover hover:text-ink"
 						aria-label={t("ui.notifications.detail.close")}
 						title={t("ui.notifications.detail.close")}
 						onClick={onClose}
@@ -405,7 +410,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 			<div className="mt-4 flex flex-wrap items-center gap-2">
 				{onOpenConversation && (
 					<Button
-						variant={deleted ? "secondary" : "primary"}
+						variant={deleted ? "tonal" : "primary"}
 						size="sm"
 						/*
 						 * WITHHELD, NOT HIDDEN, for a deleted conversation: the button keeps its
@@ -414,7 +419,11 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						 * answers "not found".
 						 */
 						aria-disabled={deleted || undefined}
-						className={deleted ? "text-ink-disabled" : undefined}
+						className={
+							deleted
+								? "text-ink-disabled hover:bg-sunken active:bg-sunken"
+								: undefined
+						}
 						title={
 							deleted
 								? t("ui.notifications.detail.deleted.open_tip")
@@ -431,7 +440,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					</Button>
 				)}
 				<Button
-					variant="secondary"
+					variant="ghost"
 					size="sm"
 					aria-disabled={actionsDisabled || undefined}
 					/*
@@ -440,7 +449,12 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					 * its full contrast and hover, so on a row dismissed a moment ago it read
 					 * as live and answered a click with nothing happening.
 					 */
-					className={actionsDisabled ? "text-ink-disabled" : undefined}
+					className={cn(
+						"font-normal",
+						actionsDisabled
+							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+							: "text-ink-muted hover:bg-row-hover hover:text-ink",
+					)}
 					title={
 						writesPaused ? t("ui.notifications.writes_paused_tip") : undefined
 					}
@@ -461,11 +475,16 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 				</Button>
 				{!liveAsk && (
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="sm"
 						aria-disabled={actionsDisabled || undefined}
 						/* See the sibling above: inert has to look inert (OD6). */
-						className={actionsDisabled ? "text-ink-disabled" : undefined}
+						className={cn(
+							"font-normal",
+							actionsDisabled
+								? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+								: "text-ink-muted hover:bg-row-hover hover:text-ink",
+						)}
 						title={
 							writesPaused ? t("ui.notifications.writes_paused_tip") : undefined
 						}
@@ -491,6 +510,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						<Button
 							variant="ghost"
 							size="icon-sm"
+							className="text-ink-dim hover:bg-row-hover hover:text-ink"
 							aria-label={t("ui.notifications.row.more")}
 							title={t("ui.notifications.row.more")}
 						>
@@ -589,6 +609,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					<OrphanAskActions
 						sessionId={item.session.id}
 						askId={orphanAskId}
+						ground={ground}
 						writesPaused={writesPaused}
 						settledStatus={settledStatus}
 						onSettled={(askId, status) => {
@@ -611,7 +632,14 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 			)}
 
 			<DetailSection title={t("ui.notifications.detail.section.from")}>
-				<div className="flex items-center justify-between gap-3 rounded-md bg-surface px-3 py-2">
+				{/* Step one ground off the pane itself: `bg-canvas` on the page's `surface` panel,
+				 * `bg-surface` on the drawer's `elevated` sheet so the card reads without a stroke. */}
+				<div
+					className={cn(
+						"flex items-center justify-between gap-3 rounded-md px-3 py-2",
+						ground === "surface" ? "bg-canvas" : "bg-surface",
+					)}
+				>
 					{onOpenConversation && !deleted ? (
 						<button
 							type="button"
@@ -643,7 +671,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="min-w-[6.5rem] shrink-0 tabular-nums"
+							className="min-w-[6.5rem] shrink-0 font-normal text-ink-muted tabular-nums hover:bg-row-hover hover:text-ink aria-disabled:text-ink-disabled aria-disabled:hover:bg-transparent aria-disabled:hover:text-ink-disabled"
 							data-detail-dismiss-all={
 								sessionDismissCount === null ? "counting" : "ready"
 							}
@@ -767,8 +795,8 @@ const DetailSection: FC<{ title: string; children: React.ReactNode }> = ({
 	title,
 	children,
 }) => (
-	<div className="mt-6 flex flex-col gap-2">
-		<h3 className="text-ink-muted text-meta">{title}</h3>
+	<div className="mt-5 flex flex-col gap-2">
+		<h3 className="font-medium text-ink-dim text-meta">{title}</h3>
 		{children}
 	</div>
 );
@@ -929,6 +957,7 @@ const DetailAsks: FC<{
 const OrphanAskActions: FC<{
 	sessionId: string;
 	askId: string;
+	ground: "surface" | "elevated";
 	writesPaused: boolean;
 	/** Settled elsewhere (the list row already moved): show the status, offer no door. */
 	settledStatus?: string | null;
@@ -936,7 +965,7 @@ const OrphanAskActions: FC<{
 		askId: string,
 		status: "answered" | "declined" | "dismissed",
 	) => void;
-}> = ({ sessionId, askId, writesPaused, settledStatus, onSettled }) => {
+}> = ({ sessionId, askId, ground, writesPaused, settledStatus, onSettled }) => {
 	const { client } = useOptionalQueryClient();
 	const { lock, outcomes, answering, run } = useAskOutcomes({
 		onAccepted: (act) => {
@@ -947,6 +976,7 @@ const OrphanAskActions: FC<{
 	const outcome = outcomes[askId];
 	const busy = answering || outcome?.sending === true || writesPaused;
 	const reasonId = useId();
+	const cardGround = ground === "surface" ? "bg-canvas" : "bg-surface";
 	/*
 	 * SETTLED IS THE PRESS'S OWN RECORD. The detail read cannot confirm it: core
 	 * stops answering an ask item once it is settled, so the refetch 404s and the
@@ -957,7 +987,10 @@ const OrphanAskActions: FC<{
 	if (settled)
 		return (
 			<output
-				className="rounded-md bg-surface px-3 py-3 text-body-sm text-ink-muted"
+				className={cn(
+					"rounded-md px-3 py-3 text-body-sm text-ink-muted",
+					cardGround,
+				)}
 				data-orphan-ask-settled={settled}
 			>
 				{askStatusWord(
@@ -968,7 +1001,7 @@ const OrphanAskActions: FC<{
 		);
 	return (
 		<div
-			className="flex flex-col gap-2 rounded-md bg-surface px-3 py-3"
+			className={cn("flex flex-col gap-2 rounded-md px-3 py-3", cardGround)}
 			data-orphan-ask={askId}
 		>
 			<p id={reasonId} className="text-body-sm text-ink-muted">
@@ -976,15 +1009,15 @@ const OrphanAskActions: FC<{
 			</p>
 			<div className="flex flex-wrap items-center gap-2">
 				{/*
-				 * Secondary, not the panel's primary: a withheld primary kept its green
+				 * Tonal, not the panel's primary: a withheld primary kept its green
 				 * fill under `text-ink-disabled` and read as the live default action.
 				 */}
 				<Button
-					variant="secondary"
+					variant="tonal"
 					size="sm"
 					aria-disabled
 					aria-describedby={reasonId}
-					className="text-ink-disabled"
+					className="text-ink-disabled hover:bg-sunken active:bg-sunken"
 					title={t("ui.notifications.detail.deleted.send_withheld")}
 					data-orphan-ask-send=""
 					onClick={() => {}}
@@ -992,10 +1025,14 @@ const OrphanAskActions: FC<{
 					{t("ui.chat.asks.send_answer")}
 				</Button>
 				<Button
-					variant="secondary"
+					variant="tonal"
 					size="sm"
 					aria-disabled={busy || undefined}
-					className={busy ? "text-ink-disabled" : undefined}
+					className={
+						busy
+							? "text-ink-disabled hover:bg-sunken active:bg-sunken"
+							: undefined
+					}
 					data-orphan-ask-decline=""
 					onClick={() => {
 						if (busy) return;
@@ -1013,10 +1050,15 @@ const OrphanAskActions: FC<{
 					{t("ui.chat.asks.decline")}
 				</Button>
 				<Button
-					variant="secondary"
+					variant="ghost"
 					size="sm"
 					aria-disabled={busy || undefined}
-					className={busy ? "text-ink-disabled" : undefined}
+					className={cn(
+						"font-normal",
+						busy
+							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+							: "text-ink-muted hover:bg-row-hover hover:text-ink",
+					)}
 					data-orphan-ask-dismiss=""
 					onClick={() => {
 						if (busy) return;
