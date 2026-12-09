@@ -4854,6 +4854,18 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
+/* Active docked Right Canvas tab pill in the outer 40px top bar on Window glass
+ * uses the same translucent selected-row ink veil so it blends over shell glass
+ * rather than painting an opaque solid slab. */
+html[data-glass~="sidebar"]
+	[data-workspace-header]
+	[data-right-canvas-tab][data-glass-selected] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
+		transparent
+	);
+}
 /*
  * A WELL'S SELECTED SEGMENT ON A PANE'S OWN TRACK (the chat rail's updates
  * drawer). The track's field overlay comes from the pane rule above, so only the
@@ -5605,6 +5617,23 @@ html[data-glass~="sidebar"]
 	transition: padding-left var(--duration-base) var(--ease-out-quart),
 		padding-right var(--duration-base) var(--ease-out-quart);
 }
+/* Split outer header when Right Canvas is open & docked: trailing gutter matches
+ * `.workspace-frame`'s 8px inline gutter so `[data-workspace-header-canvas-tabs]`
+ * aligns pixel-for-pixel with the chat/canvas divider underneath (subtracting any
+ * extra OS WCO caption clearance so close controls stay clear of OS buttons). */
+[data-workspace-header][data-workspace-header-split] {
+	gap: 0;
+	padding-inline-end: 8px;
+}
+[data-workspace-header-canvas-tabs] {
+	width: max(
+		0px,
+		calc(
+			var(--workspace-canvas-header-w, 0px) -
+			var(--workspace-header-trailing-extra, 0px)
+		)
+	);
+}
 @media (prefers-reduced-motion: reduce) {
 	[data-workspace-header] {
 		transition: none;
@@ -5630,6 +5659,10 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-workspace-header] {
 	--workspace-left-column: var(--workspace-sidebar-w, 0px);
 	--workspace-right-column: 0px;
+	--workspace-header-trailing-extra: max(
+		0px,
+		calc(var(--chrome-inset-end) - var(--workspace-right-column) - 8px)
+	);
 	position: relative;
 	z-index: 31;
 	margin-block-start: calc(-1 * var(--panel-top-pad, 0px));
@@ -5648,6 +5681,10 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-workspace-header]:dir(rtl) {
 	--workspace-left-column: 0px;
 	--workspace-right-column: var(--workspace-sidebar-w, 0px);
+	--workspace-header-trailing-extra: max(
+		0px,
+		calc(var(--chrome-inset-start) - var(--workspace-left-column) - 8px)
+	);
 	padding-left: max(
 		8px,
 		calc(var(--chrome-inset-start) - var(--workspace-left-column))
@@ -5662,6 +5699,10 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 :root [data-desktop-navigation-shell] [data-workspace-header] {
 	--workspace-left-column: var(--workspace-sidebar-w, 0px);
 	--workspace-right-column: 0px;
+	--workspace-header-trailing-extra: max(
+		0px,
+		calc(var(--app-navigation-exclusion-right) - var(--workspace-right-column))
+	);
 	position: relative;
 	z-index: 31;
 	margin-block-start: calc(-1 * var(--app-navigation-row-h));
@@ -5687,6 +5728,10 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 :root [data-desktop-navigation-shell] [data-workspace-header]:dir(rtl) {
 	--workspace-left-column: 0px;
 	--workspace-right-column: var(--workspace-sidebar-w, 0px);
+	--workspace-header-trailing-extra: max(
+		0px,
+		calc(var(--app-navigation-exclusion-left) - var(--workspace-left-column))
+	);
 	padding-left: max(
 		8px,
 		calc(

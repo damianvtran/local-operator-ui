@@ -261,21 +261,23 @@ export function draftTargetPick(
  * light, so the open state was imperceptible there.
  */
 const CHIP_BOX =
-	// Borderless splash pill (`redesign-spec.md` §1.5): ground-step `bg-surface`
-	// on `bg-canvas` with zero border and 6px `rounded-sm` control radius.
-	"inline-flex h-8 max-w-full shrink-0 items-center gap-1.5 rounded-sm bg-surface px-3 select-none whitespace-nowrap text-body-sm transition-colors duration-fast ease-out-quart";
+	// Subtle inline ghost trigger on the new-chat splash (`bg-transparent` at rest,
+	// `bg-row-selected` once a non-default target is staged, 6px `rounded-sm`).
+	"inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-sm px-2 select-none whitespace-nowrap text-body-sm transition-colors duration-fast ease-out-quart";
 
 // Plain literals joined, not a template literal: the row-state guard in
 // `scripts/chat-sidebar-selection.test.mjs` reads string literals only, and it
 // refuses a `hover:bg-row-hover` that shares a template with a substitution.
 // Not `cn()` either: tailwind-merge may drop or reorder tokens it reads as
 // conflicting, and this string must resolve exactly as written.
-export const draftTargetChipClass = (busy: boolean): string =>
+export const draftTargetChipClass = (busy: boolean, active = false): string =>
 	[
 		CHIP_BOX,
 		busy
-			? "cursor-default text-ink-disabled"
-			: "cursor-pointer text-ink-muted hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink",
+			? "cursor-default bg-transparent text-ink-disabled"
+			: active
+				? "cursor-pointer bg-row-selected font-medium text-ink hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink"
+				: "cursor-pointer bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink",
 	].join(" ");
 
 export const draftTargetGlyphClass = (busy: boolean): string =>
@@ -284,9 +286,9 @@ export const draftTargetGlyphClass = (busy: boolean): string =>
 		: "size-3.5 shrink-0 text-ink-dim";
 
 const QUICK_PICK_BOX =
-	"inline-flex h-7 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-sm px-2.5 select-none whitespace-nowrap text-meta transition-colors duration-fast ease-out-quart";
+	"inline-flex h-6 min-h-6 max-w-[14rem] shrink-0 items-center gap-1 rounded-sm px-2 select-none whitespace-nowrap text-meta transition-colors duration-fast ease-out-quart";
 
-/** Class contract for the splash's 1-click recent team quick-pick chips. */
+/** Class contract for the splash's 1-click recent team quick-pick buttons. */
 export const draftTargetQuickPickClass = (
 	active: boolean,
 	busy: boolean,
@@ -294,8 +296,8 @@ export const draftTargetQuickPickClass = (
 	[
 		QUICK_PICK_BOX,
 		busy
-			? "cursor-default bg-surface text-ink-disabled"
+			? "cursor-default bg-transparent text-ink-disabled"
 			: active
 				? "cursor-pointer bg-row-selected font-medium text-ink"
-				: "cursor-pointer bg-surface text-ink-muted hover:bg-row-hover hover:text-ink",
+				: "cursor-pointer bg-transparent text-ink-dim hover:bg-row-hover hover:text-ink",
 	].join(" ");

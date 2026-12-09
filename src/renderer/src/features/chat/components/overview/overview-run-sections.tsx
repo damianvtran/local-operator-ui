@@ -86,7 +86,7 @@ const TODO_INK: Record<TodoItemStatus, string> = {
 	pending: "text-ink-muted",
 	done: "text-ink-dim",
 	dropped: "text-ink-dim",
-	blocked: "text-ink",
+	blocked: "text-ink-muted",
 };
 
 const OverviewTodoRow: FC<{ item: TodoItemView }> = ({ item }) => {
@@ -248,6 +248,7 @@ const OverviewSubagentRow: FC<{
 			row={row}
 			kind="subagent"
 			detail={<DetailLine row={row} />}
+			mutedLabel
 		/>
 	);
 	if (!interactive || !childOpenable(row)) {
@@ -272,7 +273,7 @@ const OverviewSubagentRow: FC<{
 				type="button"
 				onClick={() => onOpen(row.id)}
 				className={cn(
-					"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+					"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
 					"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
 				)}
 			>
@@ -328,13 +329,7 @@ const OverviewSubagentsBody: FC<{
 			<OverviewSectionHeader
 				title={t("ui.chat.overview.section.subagents")}
 				count={measured.subagents.length}
-				countTone={
-					measured.failedChildIds.length > 0
-						? "danger"
-						: measured.openChildren > 0
-							? "accent"
-							: "neutral"
-				}
+				countTone={measured.failedChildIds.length > 0 ? "danger" : "neutral"}
 				collapsible
 				expanded={expanded}
 				onToggle={toggle}
@@ -436,7 +431,6 @@ const OverviewJobsList: FC<{
 			<OverviewSectionHeader
 				title={t("ui.chat.overview.section.jobs")}
 				count={openJobs.length}
-				countTone="accent"
 				collapsible
 				expanded={expanded}
 				onToggle={toggle}
@@ -455,7 +449,7 @@ const OverviewJobsList: FC<{
 							>
 								<div className="flex min-w-0 flex-1 flex-col">
 									<div className="flex min-w-0 items-start gap-2">
-										<SubagentRowBody row={row} kind="job" />
+										<SubagentRowBody row={row} kind="job" mutedLabel />
 									</div>
 									{row.jobType === "music" && (
 										<MusicJobMotif
@@ -475,7 +469,7 @@ const OverviewJobsList: FC<{
 										aria-label={t("ui.chat.run_details.job_cancel_aria", {
 											label: row.label,
 										})}
-										className="h-6 shrink-0 px-1.5 hover:bg-danger-wash hover:text-danger"
+										className="h-6 shrink-0 px-1.5 text-ink-dim hover:bg-danger-wash hover:text-danger"
 										onClick={(event) => {
 											const rect = event.currentTarget.getBoundingClientRect();
 											cancelSection.request(row, {

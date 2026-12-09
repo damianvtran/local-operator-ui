@@ -141,15 +141,17 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						<Globe
 							aria-hidden="true"
 							className={cn(
-								"size-3.5 shrink-0",
-								browserActive ? "text-ink" : "text-ink-dim",
+								"size-3.5 shrink-0 transition-colors",
+								browserActive
+									? "text-ink-muted"
+									: "text-ink-dim group-hover:text-ink-muted",
 							)}
 						/>
 						<span className="min-w-0 flex-1 truncate">
 							{t("ui.chat.overview.quick.browser")}
 						</span>
 						{browserAttentionCount > 0 && (
-							<OverviewCountBadge tone="accent">
+							<OverviewCountBadge>
 								{browserAttentionCount}
 								<span className="sr-only">
 									{` ${t("ui.chat.overview.browser_waiting", { count: browserAttentionCount })}`}
@@ -170,8 +172,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						<Terminal
 							aria-hidden="true"
 							className={cn(
-								"size-3.5 shrink-0",
-								consoleActive ? "text-ink" : "text-ink-dim",
+								"size-3.5 shrink-0 transition-colors",
+								consoleActive
+									? "text-ink-muted"
+									: "text-ink-dim group-hover:text-ink-muted",
 							)}
 						/>
 						<span className="min-w-0 flex-1 truncate">
@@ -182,13 +186,7 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 								className="inline-flex shrink-0 items-center gap-1"
 								title={t("ui.chat.overview.console_live")}
 							>
-								<span
-									aria-hidden="true"
-									className="size-1.5 rounded-full bg-accent"
-								/>
-								<OverviewCountBadge tone="accent">
-									{consoleLiveCount}
-								</OverviewCountBadge>
+								<OverviewCountBadge>{consoleLiveCount}</OverviewCountBadge>
 							</span>
 						) : hasConsoleUnseen ? (
 							<span
@@ -214,8 +212,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						<FolderOpen
 							aria-hidden="true"
 							className={cn(
-								"size-3.5 shrink-0",
-								filesActive ? "text-ink" : "text-ink-dim",
+								"size-3.5 shrink-0 transition-colors",
+								filesActive
+									? "text-ink-muted"
+									: "text-ink-dim group-hover:text-ink-muted",
 							)}
 						/>
 						<span className="min-w-0 flex-1 truncate">
@@ -238,8 +238,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						<GitPullRequest
 							aria-hidden="true"
 							className={cn(
-								"size-3.5 shrink-0",
-								reviewActive ? "text-ink" : "text-ink-dim",
+								"size-3.5 shrink-0 transition-colors",
+								reviewActive
+									? "text-ink-muted"
+									: "text-ink-dim group-hover:text-ink-muted",
 							)}
 						/>
 						<span className="min-w-0 flex-1 truncate">
@@ -252,11 +254,7 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 							/>
 						)}
 						{codeTotal > 0 && (
-							<OverviewCountBadge
-								tone={codeNeedsAttention ? "accent" : "neutral"}
-							>
-								{codeTotal}
-							</OverviewCountBadge>
+							<OverviewCountBadge>{codeTotal}</OverviewCountBadge>
 						)}
 					</button>
 
@@ -273,8 +271,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 							<FolderKanban
 								aria-hidden="true"
 								className={cn(
-									"size-3.5 shrink-0",
-									projectsActive ? "text-ink" : "text-ink-dim",
+									"size-3.5 shrink-0 transition-colors",
+									projectsActive
+										? "text-ink-muted"
+										: "text-ink-dim group-hover:text-ink-muted",
 								)}
 							/>
 							<span className="min-w-0 flex-1 truncate">

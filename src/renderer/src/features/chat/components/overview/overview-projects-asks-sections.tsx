@@ -9,13 +9,14 @@
  *   footer link; preserves `[data-lo-ask-item-toggle]`!
  */
 
-import { ProjectStatusBadge } from "@features/projects/components/project-status-badge";
 import { useSessionProjects } from "@features/projects/hooks/use-projects-queries";
 import {
 	boardProgressText,
 	listRowMeta,
 	progressAge,
 	projectDisplayName,
+	projectStatusMeta,
+	statusCarriesCheck,
 } from "@features/projects/project-model";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { t } from "@shared/i18n";
@@ -23,6 +24,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
 	Bell,
+	Check,
 	ChevronRight,
 	CircleHelp,
 	FolderKanban,
@@ -45,6 +47,23 @@ import {
 	OverviewSectionHeader,
 	OverviewSectionShell,
 } from "./overview-section-shell";
+
+/**
+ * Calm neutral project status tag for the Overview card (zero colored borders
+ * or bright accent fills competing with the chat transcript, while keeping the
+ * monochrome check mark for `done`).
+ */
+const OverviewProjectStatus: FC<{ status: string }> = ({ status }) => {
+	const meta = projectStatusMeta(status);
+	return (
+		<span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-row-hover px-1.5 text-ink-dim text-meta">
+			{statusCarriesCheck(status) && (
+				<Check aria-hidden="true" className="size-3 shrink-0" />
+			)}
+			<span>{meta.label}</span>
+		</span>
+	);
+};
 
 export type OverviewProjectsSectionProps = {
 	sessionId?: string;
@@ -81,24 +100,24 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 						aria-label={t("ui.canvas.projects.open_project", { name })}
 						onClick={() => onOpenProject(project.id)}
 						className={cn(
-							"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+							"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
 							"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
 							USER_CONTENT_CLASS,
 						)}
 					>
 						<FolderKanban
 							aria-hidden="true"
-							className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
+							className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 						/>
 						<span className="flex min-w-0 flex-1 flex-col gap-1">
 							<span className="flex items-center gap-1.5">
-								<span className="min-w-0 flex-1 truncate font-medium text-body-sm text-ink">
+								<span className="min-w-0 flex-1 truncate text-body-sm text-ink-muted transition-colors group-hover:text-ink">
 									{name}
 								</span>
-								<ProjectStatusBadge status={project.status} />
+								<OverviewProjectStatus status={project.status} />
 							</span>
 							{meta.length > 0 && (
-								<span className="truncate text-ink-muted text-meta">
+								<span className="truncate text-ink-dim text-meta">
 									{meta.map((entry) => entry.text).join(" · ")}
 								</span>
 							)}
@@ -117,7 +136,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 						</span>
 						<ChevronRight
 							aria-hidden="true"
-							className="mt-0.5 size-3.5 shrink-0 text-ink-dim rtl:-scale-x-100"
+							className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted rtl:-scale-x-100"
 						/>
 					</button>
 				</OverviewSectionShell>
@@ -145,12 +164,10 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 								>
 									<FolderKanban
 										aria-hidden="true"
-										className="size-3.5 shrink-0 text-ink-dim"
+										className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 									/>
-									<span className="min-w-0 flex-1 truncate text-ink">
-										{name}
-									</span>
-									<ProjectStatusBadge status={project.status} />
+									<span className="min-w-0 flex-1 truncate">{name}</span>
+									<OverviewProjectStatus status={project.status} />
 								</button>
 							</li>
 						);
@@ -217,7 +234,6 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.asks")}
 					count={waitingCount > 0 ? waitingCount : undefined}
-					countTone={waitingCount > 0 ? "accent" : "neutral"}
 				/>
 				<div className="flex flex-col gap-0.5">
 					{hasSessionAsks && (
@@ -239,28 +255,17 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 								onToggleAsks();
 							}}
 							className={cn(
-								"flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+								"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
 								"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
-								askExpanded && "bg-row-selected",
 							)}
 						>
 							<CircleHelp
 								aria-hidden="true"
-								className={cn(
-									"mt-0.5 size-3.5 shrink-0",
-									waitingCount > 0 ? "text-accent" : "text-ink-dim",
-								)}
+								className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 							/>
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className="flex items-center justify-between gap-1.5">
-									<span
-										className={cn(
-											"min-w-0 truncate text-body-sm",
-											waitingCount > 0
-												? "font-medium text-ink"
-												: "text-ink-muted",
-										)}
-									>
+									<span className="min-w-0 truncate text-body-sm text-ink-muted transition-colors group-hover:text-ink">
 										{askView.delivering > 0 && waitingCount === 0
 											? t("ui.chat.overview.asks_delivering")
 											: countClause}
@@ -275,7 +280,7 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 									<span
 										title={headPrompt}
 										className={cn(
-											"line-clamp-2 text-ink-muted text-meta",
+											"line-clamp-2 text-ink-dim text-meta",
 											USER_CONTENT_CLASS,
 										)}
 									>
@@ -320,16 +325,14 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 						>
 							<Bell
 								aria-hidden="true"
-								className="size-3.5 shrink-0 text-accent"
+								className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 							/>
-							<span className="min-w-0 flex-1 truncate text-ink">
+							<span className="min-w-0 flex-1 truncate">
 								{t("ui.chat.overview.unread_updates", {
 									count: sessionUnreadUpdates,
 								})}
 							</span>
-							<OverviewCountBadge tone="accent">
-								{sessionUnreadUpdates}
-							</OverviewCountBadge>
+							<OverviewCountBadge>{sessionUnreadUpdates}</OverviewCountBadge>
 						</button>
 					)}
 

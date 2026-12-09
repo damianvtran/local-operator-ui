@@ -413,7 +413,7 @@ type Props = {
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
-	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm leading-5 hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm text-ink-muted leading-5 hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -6526,10 +6526,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								) : (
 									<EntityMark agentId={localId ?? null} glyph={Bot} />
 								)}
-								<span
-									className="min-w-0 flex-1 truncate text-ink"
-									title={nameTitle}
-								>
+								<span className="min-w-0 flex-1 truncate" title={nameTitle}>
 									{displayName}
 								</span>
 							</span>

@@ -146,12 +146,21 @@ export function rightCanvasPanelId(tabId: string): string {
 	return `right-canvas-panel-${tabId}`;
 }
 
+export type RightCanvasTabStripSurface = "header" | "overlay";
+
 export type RightCanvasTabStripProps = {
 	conversationId: string;
 	sessionId?: string | null;
 	consoleOwner?: string | null;
 	tabs: readonly RightCanvasTab[];
 	activeTabId: string | null;
+	/**
+	 * `"header"` renders floating pills inside `[data-workspace-header]` above the
+	 * docked Right Canvas (outer `surface` ground / shell glass, with a flexible
+	 * window-drag spacer between `+` and `[PanelRightClose]`). `"overlay"` renders
+	 * floating pills at the top of the solid `bg-elevated` narrow overlay sheet.
+	 */
+	surface?: RightCanvasTabStripSurface;
 	projectsCapable?: boolean;
 	codeNeedsAttention?: boolean;
 	subagentRowsById?: ReadonlyMap<string, SubagentRow>;
@@ -179,12 +188,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		consoleOwner = null,
 		tabs,
 		activeTabId,
+		surface = "overlay",
 		projectsCapable = false,
 		codeNeedsAttention = false,
 		subagentRowsById,
 		onCloseCanvas,
 	}) => {
 		useI18nLocale();
+		const isHeaderSurface = surface === "header";
 		const chrome = useBrowserChrome();
 
 		const activateCanvasTab = useCanvasStore((s) => s.activateCanvasTab);
@@ -683,21 +694,124 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 			}
 		};
 
+		const newTabControl = (
+			<DropdownMenu modal={false}>
+				<Tooltip content={t("ui.canvas.right_strip.new_tab")}>
+					<DropdownMenuTrigger asChild>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							data-right-canvas-new-tab=""
+							aria-label={t("ui.canvas.right_strip.new_tab")}
+							className="size-7 rounded-sm [&_svg]:size-3.5"
+						>
+							<Plus aria-hidden="true" />
+						</Button>
+					</DropdownMenuTrigger>
+				</Tooltip>
+				<DropdownMenuContent
+					align="end"
+					data-right-canvas-new-tab-menu=""
+					className="min-w-44"
+				>
+					<DropdownMenuItem
+						data-right-canvas-launcher="browser"
+						onSelect={handleOpenNewBrowserTab}
+					>
+						<Globe aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.new_browser_tab")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						data-right-canvas-launcher="console"
+						onSelect={handleOpenConsoleTab}
+					>
+						<Terminal aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.console")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						data-right-canvas-launcher="files"
+						onSelect={() => openCanvasTab(conversationId, FILES_CANVAS_TAB)}
+					>
+						<FolderOpen aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.files")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						data-right-canvas-launcher="code-review"
+						onSelect={() =>
+							openCanvasTab(conversationId, CODE_REVIEW_CANVAS_TAB)
+						}
+					>
+						<GitPullRequest aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.code_review")}</span>
+					</DropdownMenuItem>
+					{projectsCapable && (
+						<DropdownMenuItem
+							data-right-canvas-launcher="projects"
+							onSelect={() =>
+								openCanvasTab(conversationId, createProjectCanvasTab(null))
+							}
+						>
+							<FolderKanban aria-hidden="true" />
+							<span>{t("ui.canvas.right_strip.menu.projects")}</span>
+						</DropdownMenuItem>
+					)}
+					<DropdownMenuItem
+						data-right-canvas-launcher="variables"
+						onSelect={() => openCanvasTab(conversationId, VARIABLES_CANVAS_TAB)}
+					>
+						<Braces aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.variables")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						data-right-canvas-launcher="goals"
+						onSelect={() => openCanvasTab(conversationId, GOALS_CANVAS_TAB)}
+					>
+						<Target aria-hidden="true" />
+						<span>{t("ui.canvas.right_strip.menu.goals")}</span>
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+		);
+
+		const closeCanvasControl = (
+			<Tooltip content={t("ui.canvas.right_strip.close_canvas")}>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					data-right-canvas-close=""
+					aria-label={t("ui.canvas.right_strip.close_canvas")}
+					onClick={onCloseCanvas}
+					className="size-7 rounded-sm [&_svg]:size-3.5"
+				>
+					<PanelRightClose aria-hidden="true" className="rtl:-scale-x-100" />
+				</Button>
+			</Tooltip>
+		);
+
 		return (
 			<div
 				data-right-canvas-strip=""
-				data-glass-plane="band"
+				data-right-canvas-strip-surface={surface}
 				onPointerLeave={handleStripPointerLeave}
-				className="flex h-9 shrink-0 items-center gap-1 bg-elevated px-1.5"
+				className={
+					isHeaderSurface
+						? "flex h-full w-full min-w-0 items-center gap-1 bg-transparent"
+						: "flex h-10 shrink-0 items-center gap-1 bg-transparent px-2"
+				}
 			>
 				<div
 					ref={tablistRef}
 					role="tablist"
 					aria-label={t("ui.canvas.right_strip.tablist_label")}
 					data-right-canvas-tablist=""
+					data-titlebar-no-drag={isHeaderSurface ? "" : undefined}
 					data-overflow-start={overflowStart ? "true" : undefined}
 					data-overflow-end={overflowEnd ? "true" : undefined}
-					className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
+					className={
+						isHeaderSurface
+							? "flex min-w-0 max-w-full shrink items-center gap-1 overflow-x-auto overflow-y-hidden"
+							: "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
+					}
 				>
 					{tabs.map((tab, index) => {
 						const isActive = tab.id === activeTabId;
@@ -736,7 +850,9 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								data-right-canvas-tab={tab.id}
 								data-tab-kind={tab.kind}
 								data-active={isActive ? "true" : undefined}
-								data-glass-selected={isActive ? "" : undefined}
+								data-glass-selected={
+									isHeaderSurface && isActive ? "" : undefined
+								}
 								onContextMenu={
 									useNativeBrowserMenu
 										? (event) => {
@@ -760,8 +876,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								className={cn(
 									"group relative flex h-7 min-w-[76px] max-w-[184px] shrink-0 select-none items-center rounded-sm transition-colors",
 									isActive
-										? "bg-surface font-medium text-ink"
-										: "text-ink-muted hover:bg-row-hover hover:text-ink",
+										? isHeaderSurface
+											? "bg-elevated font-medium text-ink"
+											: "bg-row-selected font-medium text-ink"
+										: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink",
 									USER_CONTENT_CLASS,
 								)}
 							>
@@ -880,102 +998,32 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 				</div>
 
 				{/* Sticky trailing controls outside the horizontal scroller */}
-				<div className="flex shrink-0 items-center gap-0.5">
-					<DropdownMenu modal={false}>
-						<Tooltip content={t("ui.canvas.right_strip.new_tab")}>
-							<DropdownMenuTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									data-right-canvas-new-tab=""
-									aria-label={t("ui.canvas.right_strip.new_tab")}
-									className="size-7 rounded-sm [&_svg]:size-3.5"
-								>
-									<Plus aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-						</Tooltip>
-						<DropdownMenuContent
-							align="end"
-							data-right-canvas-new-tab-menu=""
-							className="min-w-44"
+				{isHeaderSurface ? (
+					<>
+						<div
+							data-titlebar-no-drag=""
+							className="flex shrink-0 items-center"
 						>
-							<DropdownMenuItem
-								data-right-canvas-launcher="browser"
-								onSelect={handleOpenNewBrowserTab}
-							>
-								<Globe aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.new_browser_tab")}</span>
-							</DropdownMenuItem>
-							<DropdownMenuItem
-								data-right-canvas-launcher="console"
-								onSelect={handleOpenConsoleTab}
-							>
-								<Terminal aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.console")}</span>
-							</DropdownMenuItem>
-							<DropdownMenuItem
-								data-right-canvas-launcher="files"
-								onSelect={() => openCanvasTab(conversationId, FILES_CANVAS_TAB)}
-							>
-								<FolderOpen aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.files")}</span>
-							</DropdownMenuItem>
-							<DropdownMenuItem
-								data-right-canvas-launcher="code-review"
-								onSelect={() =>
-									openCanvasTab(conversationId, CODE_REVIEW_CANVAS_TAB)
-								}
-							>
-								<GitPullRequest aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.code_review")}</span>
-							</DropdownMenuItem>
-							{projectsCapable && (
-								<DropdownMenuItem
-									data-right-canvas-launcher="projects"
-									onSelect={() =>
-										openCanvasTab(conversationId, createProjectCanvasTab(null))
-									}
-								>
-									<FolderKanban aria-hidden="true" />
-									<span>{t("ui.canvas.right_strip.menu.projects")}</span>
-								</DropdownMenuItem>
-							)}
-							<DropdownMenuItem
-								data-right-canvas-launcher="variables"
-								onSelect={() =>
-									openCanvasTab(conversationId, VARIABLES_CANVAS_TAB)
-								}
-							>
-								<Braces aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.variables")}</span>
-							</DropdownMenuItem>
-							<DropdownMenuItem
-								data-right-canvas-launcher="goals"
-								onSelect={() => openCanvasTab(conversationId, GOALS_CANVAS_TAB)}
-							>
-								<Target aria-hidden="true" />
-								<span>{t("ui.canvas.right_strip.menu.goals")}</span>
-							</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-
-					<Tooltip content={t("ui.canvas.right_strip.close_canvas")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							data-right-canvas-close=""
-							aria-label={t("ui.canvas.right_strip.close_canvas")}
-							onClick={onCloseCanvas}
-							className="size-7 rounded-sm [&_svg]:size-3.5"
+							{newTabControl}
+						</div>
+						<div
+							aria-hidden="true"
+							data-titlebar-drag=""
+							className="min-w-2 flex-1 self-stretch"
+						/>
+						<div
+							data-titlebar-no-drag=""
+							className="flex shrink-0 items-center"
 						>
-							<PanelRightClose
-								aria-hidden="true"
-								className="rtl:-scale-x-100"
-							/>
-						</Button>
-					</Tooltip>
-				</div>
+							{closeCanvasControl}
+						</div>
+					</>
+				) : (
+					<div className="flex shrink-0 items-center gap-0.5">
+						{newTabControl}
+						{closeCanvasControl}
+					</div>
+				)}
 			</div>
 		);
 	},

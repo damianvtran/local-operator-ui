@@ -306,7 +306,7 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 					aria-label={sentence}
 					aria-disabled={busy || undefined}
 					title={sentence}
-					className={draftTargetChipClass(busy)}
+					className={draftTargetChipClass(busy, Boolean(target))}
 				>
 					<Glyph aria-hidden="true" className={draftTargetGlyphClass(busy)} />
 					<span className="max-w-[24ch] truncate">{label}</span>
@@ -440,15 +440,30 @@ export const ChatSplashTarget: FC<
 	return (
 		<div
 			data-lo-splash-target-group=""
-			className="flex w-full flex-col items-center gap-2"
+			className="flex w-full flex-col items-center gap-1"
 		>
-			<div className="flex flex-wrap items-center justify-center gap-2">
+			<div className="flex flex-wrap items-center justify-center gap-1">
 				<ChatHeaderDraftTarget
 					target={target}
 					capabilities={capabilities}
 					busy={busy}
 				/>
-				{deviceSlot}
+				{deviceSlot ? (
+					<span
+						data-splash-device-slot=""
+						className="hidden items-center gap-1 has-[button]:inline-flex"
+					>
+						{agentsOffered || teamsOffered ? (
+							<span
+								aria-hidden="true"
+								className="select-none text-ink-disabled text-meta"
+							>
+								·
+							</span>
+						) : null}
+						{deviceSlot}
+					</span>
+				) : null}
 			</div>
 			{teamsOffered && recentTeams.length > 0 && !hasComposerDraft ? (
 				<fieldset
@@ -457,7 +472,7 @@ export const ChatSplashTarget: FC<
 					// Yield the redundant quick-pick row on very short windows before
 					// crowding the heading/primary selector (the dropdown above keeps
 					// the full Recent teams band reachable).
-					className="m-0 flex flex-wrap items-center justify-center gap-1.5 border-0 p-0 [@media(max-height:540px)]:hidden"
+					className="m-0 flex flex-wrap items-center justify-center gap-1 border-0 p-0 [@media(max-height:540px)]:hidden"
 				>
 					{recentTeams.map((row) => {
 						const active = draftTargetIsCurrent(target, row);
@@ -472,17 +487,6 @@ export const ChatSplashTarget: FC<
 								onClick={() => toggleQuickTeam(row)}
 								className={draftTargetQuickPickClass(active, busy)}
 							>
-								<Users
-									aria-hidden="true"
-									className={cn(
-										"size-3 shrink-0",
-										busy
-											? "text-ink-disabled"
-											: active
-												? "text-ink"
-												: "text-ink-dim",
-									)}
-								/>
 								<span className="truncate">{row.label}</span>
 							</button>
 						);

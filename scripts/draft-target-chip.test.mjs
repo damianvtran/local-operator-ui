@@ -185,6 +185,7 @@ const {
 	draftTargetIsCurrent,
 	draftTargetLabel,
 	draftTargetPick,
+	draftTargetQuickPickClass,
 	draftTargetRecentAgents,
 	draftTargetRecentTeams,
 	draftTargetRoster,
@@ -1093,6 +1094,134 @@ test("WorkspaceCanvasTrigger opens launcher menu at 0 tabs and 1-click directly 
 			useCanvasStore.getState().conversations[convId]?.tabs.length,
 			1,
 			"closing preserves saved canvas tabs for next 1-click reopen",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+test("ChatHeader split mode mounts dockedCanvasHeaderSlot aligned to dockedCanvasWidth and hides duplicate canvas launcher", async () => {
+	reset();
+	const convId = "sess-split-header";
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/chat"] },
+						React.createElement(ChatHeader, {
+							agentName: "Split Header Session",
+							canvasConversationId: convId,
+							sessionId: convId,
+							dockedCanvasWidth: 460,
+							dockedCanvasHeaderSlot: React.createElement(
+								"div",
+								{ "data-test-docked-tabs": "true" },
+								"Files",
+							),
+						}),
+					),
+				),
+			);
+		});
+		const header = container.querySelector("[data-workspace-header]");
+		assert.ok(header);
+		assert.equal(header.hasAttribute("data-workspace-header-split"), true);
+		assert.equal(
+			header.style.getPropertyValue("--workspace-canvas-header-w"),
+			"460px",
+		);
+		assert.ok(header.querySelector("[data-workspace-header-chat]"));
+		const canvasSlot = header.querySelector(
+			"[data-workspace-header-canvas-tabs]",
+		);
+		assert.ok(canvasSlot);
+		assert.ok(canvasSlot.querySelector('[data-test-docked-tabs="true"]'));
+		assert.equal(
+			header.querySelector("[data-workspace-canvas-trigger]"),
+			null,
+			"docked split header delegates canvas close to the docked tab strip",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+test("subtle new-chat splash triggers use ghost rest chrome and drop repeated quick-pick icons", async () => {
+	reset();
+	assert.ok(draftTargetChipClass(false).includes("bg-transparent"));
+	assert.ok(!draftTargetChipClass(false).includes("bg-surface"));
+	assert.ok(
+		draftTargetChipClass(false, true).includes(
+			"bg-row-selected font-medium text-ink",
+		),
+	);
+	assert.ok(draftTargetQuickPickClass(false, false).includes("bg-transparent"));
+	assert.ok(draftTargetQuickPickClass(false, false).includes("text-ink-dim"));
+	assert.ok(!draftTargetQuickPickClass(false, false).includes("bg-surface"));
+	assert.ok(
+		draftTargetQuickPickClass(true, false).includes(
+			"bg-row-selected font-medium text-ink",
+		),
+	);
+
+	useUiPreferencesStore.getState().rememberProfile("team", "lopdev");
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	client.setQueryData(["desktop", "profiles"], PROFILES);
+	client.setQueryData(["desktop", "teams"], TEAMS);
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(ChatSplashTarget, {
+						target: undefined,
+						capabilities: CAPABILITIES,
+						draftKey: "draft:subtle",
+						deviceSlot: React.createElement(
+							"button",
+							{ type: "button", "data-test-device-btn": "" },
+							"This device",
+						),
+					}),
+				),
+			);
+		});
+		const quickBtn = container.querySelector(
+			'[data-splash-recent-team="lopdev"]',
+		);
+		assert.ok(quickBtn);
+		assert.equal(
+			quickBtn.querySelector("svg"),
+			null,
+			"recent team quick-pick drops repeated Users glyph for a sleek inline rhythm",
+		);
+		const deviceWrapper = container.querySelector("[data-splash-device-slot]");
+		assert.ok(deviceWrapper);
+		assert.ok(
+			deviceWrapper.className.includes("has-[button]:inline-flex"),
+			"separator dot hides automatically when single-device slot renders null",
 		);
 	} finally {
 		await act(async () => root.unmount());

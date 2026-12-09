@@ -50,6 +50,7 @@ import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-stor
 import {
 	CODE_REVIEW_CANVAS_TAB,
 	CONSOLE_CANVAS_TAB,
+	type RightCanvasTab,
 	createProjectCanvasTab,
 	createSubagentCanvasTab,
 	resolveActiveRightCanvasTab,
@@ -180,6 +181,7 @@ import type { AskCommandRequest } from "./asks/ask-question-field";
 import { combinedFileCount } from "./canvas/attachment-items";
 import { documentsForCanvas } from "./canvas/document-buffers";
 import { BrowserConversationTabSync, RightCanvas } from "./canvas/right-canvas";
+import { RightCanvasTabStrip } from "./canvas/right-canvas-tab-strip";
 import { tabFollowingClose } from "./canvas/tab-selection";
 import { ChatHeader } from "./chat-header";
 import type { HeaderIdentityData } from "./chat-header-identity";
@@ -210,6 +212,7 @@ import {
 import { RawInfoView } from "./raw-info-view";
 import type { McpServerRow, RunDetails } from "./run-details";
 import { JobCancelPopover } from "./run-details/job-cancel-popover";
+import type { SubagentRow } from "./run-details/run-detail-model";
 import { useJobCancel } from "./run-details/use-job-cancel";
 import type { JobControls } from "./run-details/use-job-controls";
 import type { McpRemedyControls } from "./run-details/use-mcp-remedy";
@@ -227,6 +230,7 @@ import { QuestionDock } from "./trace/question-dock";
  */
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
 const EMPTY_ASK_DRAFTS: Readonly<Record<string, AskDraft>> = {};
+const EMPTY_CANVAS_TABS: readonly RightCanvasTab[] = [];
 const NOOP_ASK_DRAFT_CHANGE = (): void => {};
 
 /**
@@ -2534,11 +2538,59 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const readAskApprovalSessionId = useCallback(() => sessionId, [sessionId]);
 
+		const canvasTabs = canvasState?.tabs ?? EMPTY_CANVAS_TABS;
+		const canvasDocuments = useMemo(() => documentsForCanvas(files), [files]);
+		const subagentRowsById = useMemo(() => {
+			const map = new Map<string, SubagentRow>();
+			if (!runDetails) return map;
+			for (const row of runDetails.lineage) {
+				map.set(row.id, row);
+			}
+			for (const row of runDetails.subagents) {
+				if (!map.has(row.id)) map.set(row.id, row);
+			}
+			return map;
+		}, [runDetails]);
+		const dockedCanvasHeaderSlot = useMemo(
+			() =>
+				isRightCanvasOpen && canvasDocked ? (
+					<RightCanvasTabStrip
+						surface="header"
+						conversationId={conversationId}
+						sessionId={sessionId ?? null}
+						consoleOwner={consoleOwner}
+						tabs={canvasTabs}
+						activeTabId={activeCanvasTab?.id ?? null}
+						projectsCapable={projectsBySession}
+						codeNeedsAttention={codeSummary.cause !== null}
+						subagentRowsById={subagentRowsById}
+						onCloseCanvas={handleCloseCanvas}
+					/>
+				) : null,
+			[
+				isRightCanvasOpen,
+				canvasDocked,
+				conversationId,
+				sessionId,
+				consoleOwner,
+				canvasTabs,
+				activeCanvasTab?.id,
+				projectsBySession,
+				codeSummary.cause,
+				subagentRowsById,
+				handleCloseCanvas,
+			],
+		);
+
 		const workspaceHeader = (
 			<ChatHeader
 				startWorkMenu={guardWork.startWorkMenu}
 				canvasConversationId={conversationId}
 				consoleOwner={consoleOwner}
+				dockedCanvasHeaderSlot={dockedCanvasHeaderSlot}
+				dockedCanvasWidth={
+					isRightCanvasOpen && canvasDocked ? canvasWidth : null
+				}
 				agentName={agentName}
 				agentAvatar={headerAgentAvatar}
 				renameSessionId={renameSessionId}
@@ -3590,7 +3642,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								paneWidth={
 									canvasDocked ? canvasWidth : rightCanvasOverlay.width
 								}
-								documents={documentsForCanvas(files)}
+								documents={canvasDocuments}
 								fileCount={canvasFileCount}
 								filesSourceReady={
 									Boolean(!sessionId || canonical?.view.frontend) &&
@@ -3623,6 +3675,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									(canonical?.view.status ?? "live") !== "live"
 								}
 								onCloseCanvas={handleCloseCanvas}
+								showTabStrip={!canvasDocked}
 							/>
 						</PaneSlot>
 					</>

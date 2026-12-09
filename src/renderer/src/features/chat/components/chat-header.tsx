@@ -67,6 +67,7 @@ import {
 	X,
 } from "lucide-react";
 import {
+	type CSSProperties,
 	type FC,
 	type ReactNode,
 	memo,
@@ -183,6 +184,13 @@ export type ChatHeaderProps = {
 	onToggleOverviewPeek?: () => void;
 	/** Set false only in isolated tests/stories that omit top-right Overview/Canvas toggles. */
 	showWorkspaceControls?: boolean;
+	/**
+	 * Docked Right Canvas tab strip mounted directly in the outer 40px top bar
+	 * (`[data-workspace-header]`) aligned above the Right Canvas column.
+	 */
+	dockedCanvasHeaderSlot?: ReactNode;
+	/** Exact pixel width of the docked Right Canvas column below the header. */
+	dockedCanvasWidth?: number | null;
 	archived?: boolean;
 	archiveEnabled?: boolean;
 	onSetArchived?: (archived: boolean) => void;
@@ -774,6 +782,8 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 		overviewOverlayPeek = false,
 		onToggleOverviewPeek,
 		showWorkspaceControls = true,
+		dockedCanvasHeaderSlot = null,
+		dockedCanvasWidth = null,
 	}) => {
 		useI18nLocale();
 		const capabilities = useDesktopCapabilities();
@@ -891,6 +901,422 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 			!renameSessionId &&
 			agentName === t("ui.chat.header.new_chat");
 
+		const hasSplitCanvasHeader = Boolean(dockedCanvasHeaderSlot);
+		const splitHeaderStyle: CSSProperties | undefined =
+			hasSplitCanvasHeader &&
+			typeof dockedCanvasWidth === "number" &&
+			dockedCanvasWidth > 0
+				? ({
+						"--workspace-canvas-header-w": `${dockedCanvasWidth}px`,
+					} as CSSProperties)
+				: undefined;
+
+		const titleCluster = (
+			<HeaderAvatarScope agent={agentAvatar}>
+				{({ avatar, rowClassName }) => (
+					<div
+						className={cn(
+							"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip",
+							rowClassName,
+						)}
+					>
+						<span
+							data-header-title-cluster=""
+							data-titlebar-no-drag=""
+							className={cn(
+								"group/title inline-flex min-w-0 max-w-full items-center gap-1",
+							)}
+						>
+							{renaming ? (
+								<input
+									ref={renameInputRef}
+									data-header-rename-input=""
+									className={cn(
+										"min-w-0 max-w-full border-0 bg-transparent p-0 outline-none",
+										"font-medium text-ink text-label",
+									)}
+									style={
+										renameWidth === null ? undefined : { width: renameWidth }
+									}
+									value={renameDraft}
+									readOnly={renameSaving}
+									aria-label={t("ui.chat.header.conversation_name")}
+									onChange={(event) => setRenameDraft(event.target.value)}
+									onKeyDown={(event) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											void commitRename(true);
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											if (renamePhaseRef.current === "saving") return;
+											closeRename(true);
+										}
+									}}
+									onBlur={() => void commitRename(false)}
+									spellCheck={false}
+								/>
+							) : (
+								<>
+									{avatar}
+									<h2
+										ref={renameTitleRef}
+										data-header-title=""
+										onDoubleClick={renameSessionId ? startRename : undefined}
+										className={cn(
+											"min-w-0 max-w-full truncate text-label",
+											isFreshDraftTitle
+												? "font-normal text-ink-muted"
+												: "font-medium text-ink",
+											"cursor-default select-none",
+											USER_CONTENT_CLASS,
+										)}
+									>
+										{agentName}
+									</h2>
+								</>
+							)}
+							{renameSessionId ? (
+								<button
+									ref={renameControlRef}
+									type="button"
+									data-header-rename=""
+									aria-label={
+										renameSaving
+											? t("ui.chat.header.saving_conversation_name")
+											: renaming
+												? t("ui.chat.header.cancel_rename")
+												: t("ui.chat.header.rename_conversation")
+									}
+									title={
+										renameSaving
+											? t("ui.chat.header.saving_conversation_name")
+											: renaming
+												? t("ui.chat.header.cancel_rename")
+												: t("ui.chat.header.rename_conversation")
+									}
+									aria-busy={renameSaving || undefined}
+									aria-disabled={renameSaving || undefined}
+									onMouseDown={(event) => {
+										if (renaming) event.preventDefault();
+									}}
+									onClick={(event) => {
+										if (event.detail > 1) return;
+										if (renamePhaseRef.current === "saving") return;
+										if (!renaming) {
+											startRename();
+											return;
+										}
+										closeRename(true);
+									}}
+									className={cn(
+										"inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-xs",
+										"text-ink-dim",
+										"transition-opacity duration-base ease-out-quart",
+										!renaming &&
+											"opacity-0 group-hover/title:opacity-100 group-hover/title:duration-fast",
+										!renaming &&
+											"group-focus-within/title:opacity-100 group-focus-within/title:duration-fast",
+										"hover:text-ink-muted",
+									)}
+								>
+									{renameSaving ? (
+										<Spinner size="xs" />
+									) : renaming ? (
+										<X className={cn("size-3")} aria-hidden="true" />
+									) : (
+										<Pencil className={cn("size-3")} aria-hidden="true" />
+									)}
+								</button>
+							) : renameSlotReserved ? (
+								<span aria-hidden="true" className={cn("size-5 shrink-0")} />
+							) : null}
+						</span>
+						{hasStatePill ? (
+							<div
+								data-titlebar-no-drag=""
+								className="flex shrink-0 items-center gap-1.5"
+							>
+								{temporaryEnabled && temporaryDraft && (
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										data-temporary-toggle
+										aria-pressed={temporaryDraft.on}
+										disabled={temporaryDraft.peerDestination === true}
+										onClick={() => temporaryDraft.onToggle(!temporaryDraft.on)}
+										aria-label={
+											temporaryDraft.on
+												? t("ui.chat.header.temporary_toggle_off")
+												: t("ui.chat.header.temporary_toggle_on")
+										}
+										title={
+											temporaryDraft.peerDestination
+												? t("ui.chat.header.temporary_peer_unavailable")
+												: t("ui.chat.header.temporary_hint")
+										}
+										className={cn(
+											"[&_svg]:size-4",
+											temporaryDraft.on &&
+												"bg-row-selected text-accent ring-1 ring-accent ring-inset hover:bg-row-selected hover:text-accent",
+										)}
+									>
+										<MessageSquareDashed aria-hidden="true" />
+									</Button>
+								)}
+								{temporaryEnabled && temporaryInfoShown && (
+									<TemporaryPill
+										info={temporaryInfoShown}
+										nowMs={temporaryNowMs}
+										onKeep={onKeepTemporary}
+									/>
+								)}
+								{archiveEnabled && archived && (
+									<>
+										<Badge
+											shape="pill"
+											data-session-archived-pill
+											title={t("ui.chat.header.archived_hint")}
+										>
+											<Archive aria-hidden="true" />
+											{t("ui.chat.header.archived")}
+										</Badge>
+										{onSetArchived && (
+											<Button
+												variant="ghost"
+												size="icon-sm"
+												onClick={() => onSetArchived(false)}
+												aria-label={archiveControlLabel(agentName, true)}
+												title={archiveControlLabel(agentName, true)}
+												className="[&_svg]:size-4"
+											>
+												<ArchiveRestore aria-hidden="true" />
+											</Button>
+										)}
+									</>
+								)}
+							</div>
+						) : null}
+					</div>
+				)}
+			</HeaderAvatarScope>
+		);
+
+		const trailingControls = (
+			/* Top-right controls: Overflow (...), Overview Toggle, and (when canvas is not docked in the split bar) Workspace Canvas */
+			<div
+				data-titlebar-no-drag=""
+				data-header-trailing-controls=""
+				className="ms-auto flex shrink-0 items-center gap-1"
+			>
+				{hasOverflowMenu && (
+					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+						<DropdownMenuTrigger asChild>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								data-conversation-actions
+								aria-label={t("ui.chat.header.actions")}
+								className="[&_svg]:size-4"
+							>
+								<MoreHorizontal aria-hidden="true" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent
+							align="end"
+							className="min-w-45"
+							onCloseAutoFocus={(event) => {
+								if (moveRequestedRef.current) {
+									moveRequestedRef.current = false;
+									if (sessionId) requestPicker(sessionId);
+									event.preventDefault();
+									return;
+								}
+								if (renameRequestedRef.current) {
+									renameRequestedRef.current = false;
+									startRename();
+									event.preventDefault();
+								}
+							}}
+						>
+							{renameSessionId && (
+								<DropdownMenuItem
+									data-session-rename-action=""
+									onSelect={() => {
+										renameRequestedRef.current = true;
+									}}
+								>
+									<Pencil aria-hidden="true" />
+									<span>{t("ui.chat.header.rename_conversation")}</span>
+								</DropdownMenuItem>
+							)}
+							{sessionId && (
+								<DropdownMenuItem
+									onSelect={() => void copySessionId(sessionId)}
+								>
+									<Copy aria-hidden="true" />
+									<span>{t("ui.chat.header.copy_id")}</span>
+								</DropdownMenuItem>
+							)}
+							{sessionId && (
+								<DropdownMenuItem
+									data-session-move-action
+									title={moveReason}
+									data-move-reason={moveReason}
+									aria-disabled={moveReason ? true : undefined}
+									onSelect={() => {
+										if (moveReason) return;
+										moveRequestedRef.current = true;
+									}}
+									className={cn(
+										moveReason &&
+											"cursor-not-allowed data-[highlighted]:bg-transparent data-[highlighted]:text-ink-muted",
+									)}
+								>
+									<MonitorSmartphone aria-hidden="true" />
+									<span className="flex min-w-0 flex-col items-start gap-0.5">
+										<span>{t("ui.chat.header.move_device")}</span>
+										{moveReason ? (
+											<span
+												className={cn(
+													"max-w-[11rem] whitespace-normal text-meta",
+													moveTone === "dim" ? "text-ink-dim" : "text-warning",
+												)}
+											>
+												{moveReason}
+											</span>
+										) : null}
+									</span>
+								</DropdownMenuItem>
+							)}
+							<DropdownMenuSub>
+								<DropdownMenuSubTrigger>
+									<Rows3 aria-hidden="true" />
+									<span>{t("ui.chat.header.transcript_display")}</span>
+									<span className="text-body-sm text-ink-dim">
+										{transcriptDisplayModeLabel(activeTranscriptDisplayMode)}
+									</span>
+								</DropdownMenuSubTrigger>
+								<DropdownMenuSubContent>
+									<DropdownMenuRadioGroup
+										value={activeTranscriptDisplayMode}
+										onValueChange={(next) =>
+											setTranscriptDisplayMode(parseTranscriptDisplayMode(next))
+										}
+									>
+										{TRANSCRIPT_DISPLAY_MODE_OPTIONS.map((option) => (
+											<DropdownMenuRadioItem
+												key={option.value}
+												value={option.value}
+											>
+												<span>{transcriptDisplayModeLabel(option.value)}</span>
+												{activeTranscriptDisplayMode === option.value && (
+													<Check
+														aria-hidden="true"
+														className="ms-auto text-accent"
+													/>
+												)}
+											</DropdownMenuRadioItem>
+										))}
+									</DropdownMenuRadioGroup>
+								</DropdownMenuSubContent>
+							</DropdownMenuSub>
+							{startWorkMenu?.(() => setMenuOpen(false))}
+							{temporaryAction === "keep" && (
+								<DropdownMenuItem
+									data-temporary-keep
+									onSelect={() => onKeepTemporary?.()}
+									disabled={!onKeepTemporary}
+								>
+									<MessageSquare aria-hidden="true" />
+									<span>{t("ui.chat.header_menu.keep_chat")}</span>
+								</DropdownMenuItem>
+							)}
+							{temporaryAction === "make" && (
+								<DropdownMenuItem
+									data-temporary-make
+									onSelect={() => onMakeTemporary?.()}
+									disabled={!onMakeTemporary}
+								>
+									<MessageSquareDashed aria-hidden="true" />
+									<span>{t("ui.chat.header_menu.make_temporary")}</span>
+								</DropdownMenuItem>
+							)}
+							{showFleetAsksItem && fleetAsksHandler && (
+								<DropdownMenuItem
+									data-header-all-asks=""
+									onSelect={() => fleetAsksHandler()}
+								>
+									<AsksScopeIcon scope="fleet" aria-hidden={true} />
+									<span>
+										{fleetAsksCount > 0
+											? t("ui.chat.header.all_asks_count", {
+													count: fleetAsksCount,
+												})
+											: t("ui.chat.header.all_asks")}
+									</span>
+								</DropdownMenuItem>
+							)}
+							{(archiveEnabled || deleteEnabled) && <DropdownMenuSeparator />}
+							{archiveEnabled && (
+								<DropdownMenuItem
+									data-session-archive-action
+									onSelect={() => onSetArchived?.(!archived)}
+									disabled={!onSetArchived}
+								>
+									{archived ? (
+										<ArchiveRestore aria-hidden="true" />
+									) : (
+										<Archive aria-hidden="true" />
+									)}
+									<span>
+										{archived
+											? t("ui.chat.header.restore_conversation")
+											: t("ui.chat.header.archive_conversation")}
+									</span>
+								</DropdownMenuItem>
+							)}
+							{archiveEnabled && deleteEnabled && <DropdownMenuSeparator />}
+							{deleteEnabled && (
+								<DropdownMenuItem
+									data-session-delete
+									className="text-danger"
+									onSelect={() => onRequestDelete?.()}
+									disabled={!onRequestDelete}
+								>
+									<Trash2 aria-hidden="true" />
+									<span>{t("ui.chat.header.delete")}</span>
+								</DropdownMenuItem>
+							)}
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
+				{showWorkspaceControls && (
+					<>
+						<OverviewHeaderTrigger
+							sessionId={sessionId}
+							details={runDetails}
+							mcpServers={mcpServers}
+							openAsksCount={openAsksCount}
+							readerChildId={readerChildId}
+							overviewYielded={overviewYielded}
+							overviewOverlayPeek={overviewOverlayPeek}
+							onToggleOverviewPeek={onToggleOverviewPeek}
+						/>
+						{!hasSplitCanvasHeader && (
+							<WorkspaceCanvasTrigger
+								canvasConversationId={canvasConversationId}
+								sessionId={sessionId}
+								consoleOwner={consoleOwner}
+								onToggleBrowser={onToggleBrowser}
+								onOpenConsole={onOpenConsole}
+								onOpenCodeReview={onOpenCodeReview}
+							/>
+						)}
+					</>
+				)}
+			</div>
+		);
+
 		return (
 			<header
 				/*
@@ -901,422 +1327,40 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 				 * interactive islands opt out with `data-titlebar-no-drag=""`.
 				 */
 				data-workspace-header=""
+				data-workspace-header-split={hasSplitCanvasHeader ? "" : undefined}
 				data-chat-region="header"
 				data-region-entry
 				tabIndex={-1}
+				style={splitHeaderStyle}
 				className={cn(
-					"@container/chathdr flex min-h-10 shrink-0 items-center gap-2",
+					"@container/chathdr flex min-h-10 shrink-0 items-center",
+					hasSplitCanvasHeader ? "gap-0" : "gap-2",
 				)}
 				data-tour-tag="chat-header"
 				data-titlebar-drag=""
 			>
-				<HeaderAvatarScope agent={agentAvatar}>
-					{({ avatar, rowClassName }) => (
+				{hasSplitCanvasHeader ? (
+					<>
 						<div
-							className={cn(
-								"flex min-w-0 flex-1 items-center gap-2 overflow-x-clip",
-								rowClassName,
-							)}
+							data-workspace-header-chat=""
+							className="flex min-w-0 flex-1 items-center gap-2 pe-3"
 						>
-							<span
-								data-header-title-cluster=""
-								data-titlebar-no-drag=""
-								className={cn(
-									"group/title inline-flex min-w-0 max-w-full items-center gap-1",
-								)}
-							>
-								{renaming ? (
-									<input
-										ref={renameInputRef}
-										data-header-rename-input=""
-										className={cn(
-											"min-w-0 max-w-full border-0 bg-transparent p-0 outline-none",
-											"font-medium text-ink text-label",
-										)}
-										style={
-											renameWidth === null ? undefined : { width: renameWidth }
-										}
-										value={renameDraft}
-										readOnly={renameSaving}
-										aria-label={t("ui.chat.header.conversation_name")}
-										onChange={(event) => setRenameDraft(event.target.value)}
-										onKeyDown={(event) => {
-											if (event.key === "Enter") {
-												event.preventDefault();
-												void commitRename(true);
-											} else if (event.key === "Escape") {
-												event.preventDefault();
-												if (renamePhaseRef.current === "saving") return;
-												closeRename(true);
-											}
-										}}
-										onBlur={() => void commitRename(false)}
-										spellCheck={false}
-									/>
-								) : (
-									<>
-										{avatar}
-										<h2
-											ref={renameTitleRef}
-											data-header-title=""
-											onDoubleClick={renameSessionId ? startRename : undefined}
-											className={cn(
-												"min-w-0 max-w-full truncate text-label",
-												isFreshDraftTitle
-													? "font-normal text-ink-muted"
-													: "font-medium text-ink",
-												"cursor-default select-none",
-												USER_CONTENT_CLASS,
-											)}
-										>
-											{agentName}
-										</h2>
-									</>
-								)}
-								{renameSessionId ? (
-									<button
-										ref={renameControlRef}
-										type="button"
-										data-header-rename=""
-										aria-label={
-											renameSaving
-												? t("ui.chat.header.saving_conversation_name")
-												: renaming
-													? t("ui.chat.header.cancel_rename")
-													: t("ui.chat.header.rename_conversation")
-										}
-										title={
-											renameSaving
-												? t("ui.chat.header.saving_conversation_name")
-												: renaming
-													? t("ui.chat.header.cancel_rename")
-													: t("ui.chat.header.rename_conversation")
-										}
-										aria-busy={renameSaving || undefined}
-										aria-disabled={renameSaving || undefined}
-										onMouseDown={(event) => {
-											if (renaming) event.preventDefault();
-										}}
-										onClick={(event) => {
-											if (event.detail > 1) return;
-											if (renamePhaseRef.current === "saving") return;
-											if (!renaming) {
-												startRename();
-												return;
-											}
-											closeRename(true);
-										}}
-										className={cn(
-											"inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-xs",
-											"text-ink-dim",
-											"transition-opacity duration-base ease-out-quart",
-											!renaming &&
-												"opacity-0 group-hover/title:opacity-100 group-hover/title:duration-fast",
-											!renaming &&
-												"group-focus-within/title:opacity-100 group-focus-within/title:duration-fast",
-											"hover:text-ink-muted",
-										)}
-									>
-										{renameSaving ? (
-											<Spinner size="xs" />
-										) : renaming ? (
-											<X className={cn("size-3")} aria-hidden="true" />
-										) : (
-											<Pencil className={cn("size-3")} aria-hidden="true" />
-										)}
-									</button>
-								) : renameSlotReserved ? (
-									<span aria-hidden="true" className={cn("size-5 shrink-0")} />
-								) : null}
-							</span>
-							{hasStatePill ? (
-								<div
-									data-titlebar-no-drag=""
-									className="flex shrink-0 items-center gap-1.5"
-								>
-									{temporaryEnabled && temporaryDraft && (
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											data-temporary-toggle
-											aria-pressed={temporaryDraft.on}
-											disabled={temporaryDraft.peerDestination === true}
-											onClick={() =>
-												temporaryDraft.onToggle(!temporaryDraft.on)
-											}
-											aria-label={
-												temporaryDraft.on
-													? t("ui.chat.header.temporary_toggle_off")
-													: t("ui.chat.header.temporary_toggle_on")
-											}
-											title={
-												temporaryDraft.peerDestination
-													? t("ui.chat.header.temporary_peer_unavailable")
-													: t("ui.chat.header.temporary_hint")
-											}
-											className={cn(
-												"[&_svg]:size-4",
-												temporaryDraft.on &&
-													"bg-row-selected text-accent ring-1 ring-accent ring-inset hover:bg-row-selected hover:text-accent",
-											)}
-										>
-											<MessageSquareDashed aria-hidden="true" />
-										</Button>
-									)}
-									{temporaryEnabled && temporaryInfoShown && (
-										<TemporaryPill
-											info={temporaryInfoShown}
-											nowMs={temporaryNowMs}
-											onKeep={onKeepTemporary}
-										/>
-									)}
-									{archiveEnabled && archived && (
-										<>
-											<Badge
-												shape="pill"
-												data-session-archived-pill
-												title={t("ui.chat.header.archived_hint")}
-											>
-												<Archive aria-hidden="true" />
-												{t("ui.chat.header.archived")}
-											</Badge>
-											{onSetArchived && (
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													onClick={() => onSetArchived(false)}
-													aria-label={archiveControlLabel(agentName, true)}
-													title={archiveControlLabel(agentName, true)}
-													className="[&_svg]:size-4"
-												>
-													<ArchiveRestore aria-hidden="true" />
-												</Button>
-											)}
-										</>
-									)}
-								</div>
-							) : null}
+							{titleCluster}
+							{trailingControls}
 						</div>
-					)}
-				</HeaderAvatarScope>
-
-				{/* Top-right 3-control cluster: Overflow (...), Overview Toggle, Workspace Canvas */}
-				<div
-					data-titlebar-no-drag=""
-					data-header-trailing-controls=""
-					className="ms-auto flex shrink-0 items-center gap-1"
-				>
-					{hasOverflowMenu && (
-						<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-							<DropdownMenuTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									data-conversation-actions
-									aria-label={t("ui.chat.header.actions")}
-									className="[&_svg]:size-4"
-								>
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="end"
-								className="min-w-45"
-								onCloseAutoFocus={(event) => {
-									if (moveRequestedRef.current) {
-										moveRequestedRef.current = false;
-										if (sessionId) requestPicker(sessionId);
-										event.preventDefault();
-										return;
-									}
-									if (renameRequestedRef.current) {
-										renameRequestedRef.current = false;
-										startRename();
-										event.preventDefault();
-									}
-								}}
-							>
-								{renameSessionId && (
-									<DropdownMenuItem
-										data-session-rename-action=""
-										onSelect={() => {
-											renameRequestedRef.current = true;
-										}}
-									>
-										<Pencil aria-hidden="true" />
-										<span>{t("ui.chat.header.rename_conversation")}</span>
-									</DropdownMenuItem>
-								)}
-								{sessionId && (
-									<DropdownMenuItem
-										onSelect={() => void copySessionId(sessionId)}
-									>
-										<Copy aria-hidden="true" />
-										<span>{t("ui.chat.header.copy_id")}</span>
-									</DropdownMenuItem>
-								)}
-								{sessionId && (
-									<DropdownMenuItem
-										data-session-move-action
-										title={moveReason}
-										data-move-reason={moveReason}
-										aria-disabled={moveReason ? true : undefined}
-										onSelect={() => {
-											if (moveReason) return;
-											moveRequestedRef.current = true;
-										}}
-										className={cn(
-											moveReason &&
-												"cursor-not-allowed data-[highlighted]:bg-transparent data-[highlighted]:text-ink-muted",
-										)}
-									>
-										<MonitorSmartphone aria-hidden="true" />
-										<span className="flex min-w-0 flex-col items-start gap-0.5">
-											<span>{t("ui.chat.header.move_device")}</span>
-											{moveReason ? (
-												<span
-													className={cn(
-														"max-w-[11rem] whitespace-normal text-meta",
-														moveTone === "dim"
-															? "text-ink-dim"
-															: "text-warning",
-													)}
-												>
-													{moveReason}
-												</span>
-											) : null}
-										</span>
-									</DropdownMenuItem>
-								)}
-								<DropdownMenuSub>
-									<DropdownMenuSubTrigger>
-										<Rows3 aria-hidden="true" />
-										<span>{t("ui.chat.header.transcript_display")}</span>
-										<span className="text-body-sm text-ink-dim">
-											{transcriptDisplayModeLabel(activeTranscriptDisplayMode)}
-										</span>
-									</DropdownMenuSubTrigger>
-									<DropdownMenuSubContent>
-										<DropdownMenuRadioGroup
-											value={activeTranscriptDisplayMode}
-											onValueChange={(next) =>
-												setTranscriptDisplayMode(
-													parseTranscriptDisplayMode(next),
-												)
-											}
-										>
-											{TRANSCRIPT_DISPLAY_MODE_OPTIONS.map((option) => (
-												<DropdownMenuRadioItem
-													key={option.value}
-													value={option.value}
-												>
-													<span>
-														{transcriptDisplayModeLabel(option.value)}
-													</span>
-													{activeTranscriptDisplayMode === option.value && (
-														<Check
-															aria-hidden="true"
-															className="ms-auto text-accent"
-														/>
-													)}
-												</DropdownMenuRadioItem>
-											))}
-										</DropdownMenuRadioGroup>
-									</DropdownMenuSubContent>
-								</DropdownMenuSub>
-								{startWorkMenu?.(() => setMenuOpen(false))}
-								{temporaryAction === "keep" && (
-									<DropdownMenuItem
-										data-temporary-keep
-										onSelect={() => onKeepTemporary?.()}
-										disabled={!onKeepTemporary}
-									>
-										<MessageSquare aria-hidden="true" />
-										<span>{t("ui.chat.header_menu.keep_chat")}</span>
-									</DropdownMenuItem>
-								)}
-								{temporaryAction === "make" && (
-									<DropdownMenuItem
-										data-temporary-make
-										onSelect={() => onMakeTemporary?.()}
-										disabled={!onMakeTemporary}
-									>
-										<MessageSquareDashed aria-hidden="true" />
-										<span>{t("ui.chat.header_menu.make_temporary")}</span>
-									</DropdownMenuItem>
-								)}
-								{showFleetAsksItem && fleetAsksHandler && (
-									<DropdownMenuItem
-										data-header-all-asks=""
-										onSelect={() => fleetAsksHandler()}
-									>
-										<AsksScopeIcon scope="fleet" aria-hidden={true} />
-										<span>
-											{fleetAsksCount > 0
-												? t("ui.chat.header.all_asks_count", {
-														count: fleetAsksCount,
-													})
-												: t("ui.chat.header.all_asks")}
-										</span>
-									</DropdownMenuItem>
-								)}
-								{(archiveEnabled || deleteEnabled) && <DropdownMenuSeparator />}
-								{archiveEnabled && (
-									<DropdownMenuItem
-										data-session-archive-action
-										onSelect={() => onSetArchived?.(!archived)}
-										disabled={!onSetArchived}
-									>
-										{archived ? (
-											<ArchiveRestore aria-hidden="true" />
-										) : (
-											<Archive aria-hidden="true" />
-										)}
-										<span>
-											{archived
-												? t("ui.chat.header.restore_conversation")
-												: t("ui.chat.header.archive_conversation")}
-										</span>
-									</DropdownMenuItem>
-								)}
-								{archiveEnabled && deleteEnabled && <DropdownMenuSeparator />}
-								{deleteEnabled && (
-									<DropdownMenuItem
-										data-session-delete
-										className="text-danger"
-										onSelect={() => onRequestDelete?.()}
-										disabled={!onRequestDelete}
-									>
-										<Trash2 aria-hidden="true" />
-										<span>{t("ui.chat.header.delete")}</span>
-									</DropdownMenuItem>
-								)}
-							</DropdownMenuContent>
-						</DropdownMenu>
-					)}
-					{showWorkspaceControls && (
-						<>
-							<OverviewHeaderTrigger
-								sessionId={sessionId}
-								details={runDetails}
-								mcpServers={mcpServers}
-								openAsksCount={openAsksCount}
-								readerChildId={readerChildId}
-								overviewYielded={overviewYielded}
-								overviewOverlayPeek={overviewOverlayPeek}
-								onToggleOverviewPeek={onToggleOverviewPeek}
-							/>
-							<WorkspaceCanvasTrigger
-								canvasConversationId={canvasConversationId}
-								sessionId={sessionId}
-								consoleOwner={consoleOwner}
-								onToggleBrowser={onToggleBrowser}
-								onOpenConsole={onOpenConsole}
-								onOpenCodeReview={onOpenCodeReview}
-							/>
-						</>
-					)}
-				</div>
+						<div
+							data-workspace-header-canvas-tabs=""
+							className="flex h-full min-w-0 shrink-0 items-center"
+						>
+							{dockedCanvasHeaderSlot}
+						</div>
+					</>
+				) : (
+					<>
+						{titleCluster}
+						{trailingControls}
+					</>
+				)}
 			</header>
 		);
 	},

@@ -11694,7 +11694,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								{!noProvider && draftTargetSlot ? (
 									<div
 										data-lo-composer-draft-target=""
-										className="-mt-3 flex w-full flex-col items-center gap-2"
+										className="-mt-4 mb-1 flex w-full flex-col items-center gap-1"
 									>
 										{draftTargetSlot}
 									</div>

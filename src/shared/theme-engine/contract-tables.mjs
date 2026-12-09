@@ -2658,10 +2658,11 @@ export const CONTROLS = [
 	/*
 	 * MINIMAL CHROME REDESIGN SURFACES (spec §6.2 & §8):
 	 * Borderless tonal surfaces separated by ground steps (`canvas` -> `surface`
-	 * inline, `canvas` -> `elevated` + `shadow-overlay` overlay, `elevated` ->
-	 * `surface` active right-canvas tab). Each pair asserts text legibility across
-	 * all 59 themes x 4 presets; separation is a ground step rather than a 3:1
-	 * control stroke (`edge: false`).
+	 * inline, `canvas` -> `elevated` + `shadow-overlay` overlay, outer `surface`
+	 * bar -> `elevated` active docked right-canvas tab, `elevated` overlay ->
+	 * `rowSelected` active overlay right-canvas tab, ghost new-chat splash triggers).
+	 * Each pair asserts text legibility across all 59 themes x 4 presets;
+	 * separation is a ground step rather than a 3:1 control stroke (`edge: false`).
 	 */
 	{
 		name: "overview card inline",
@@ -2677,6 +2678,14 @@ export const CONTROLS = [
 		fill: "surface",
 		border: null,
 		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "overview card inline (dim)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkDim",
 		edge: false,
 	},
 	{
@@ -2696,16 +2705,40 @@ export const CONTROLS = [
 		edge: false,
 	},
 	{
-		name: "right canvas tab active",
+		name: "overview card overlay (dim)",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "overview count badge (neutral)",
+		on: ["surface", "elevated"],
+		fill: "rowHover",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "right canvas tab active (header)",
+		on: ["surface"],
+		fill: "elevated",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "right canvas tab active (overlay)",
 		on: ["elevated"],
-		fill: "surface",
+		fill: "rowSelected",
 		border: null,
 		ink: "ink",
 		edge: false,
 	},
 	{
 		name: "right canvas tab inactive",
-		on: ["elevated"],
+		on: ["surface", "elevated"],
 		fill: null,
 		border: null,
 		ink: "inkMuted",
@@ -2713,7 +2746,7 @@ export const CONTROLS = [
 	},
 	{
 		name: "right canvas tab inactive (hover)",
-		on: ["elevated"],
+		on: ["surface", "elevated"],
 		fill: "rowHover",
 		border: null,
 		ink: "ink",
@@ -2736,19 +2769,51 @@ export const CONTROLS = [
 		edge: false,
 	},
 	{
-		name: "new-chat splash target pill",
+		name: "new-chat splash target trigger",
 		on: ["canvas"],
-		fill: "surface",
+		fill: null,
 		border: null,
 		ink: "inkMuted",
 		edge: false,
 	},
 	{
-		name: "new-chat splash target pill (hover)",
+		name: "new-chat splash target trigger (active)",
+		on: ["canvas"],
+		fill: "rowSelected",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target trigger (hover)",
 		on: ["canvas"],
 		fill: "rowHover",
 		border: null,
 		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "new-chat splash recent team",
+		on: ["canvas"],
+		fill: null,
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "sidebar row (rest muted)",
+		on: ["surface"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "sidebar section header",
+		on: ["surface"],
+		fill: null,
+		border: null,
+		ink: "inkDim",
 		edge: false,
 	},
 	{

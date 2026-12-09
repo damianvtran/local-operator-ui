@@ -1,8 +1,7 @@
 import { cn } from "@shared/lib/utils";
 import type { ReactNode } from "react";
 
-const labelStyle =
-	"min-w-0 flex-1 truncate font-medium text-ink-dim text-meta uppercase tracking-wide";
+const labelStyle = "min-w-0 flex-1 truncate font-normal text-ink-dim text-meta";
 
 export function SidebarSectionHeading({
 	label,

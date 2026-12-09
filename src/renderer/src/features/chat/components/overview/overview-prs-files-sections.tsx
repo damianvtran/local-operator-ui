@@ -42,8 +42,8 @@ import {
 } from "./overview-section-shell";
 
 const PR_CI_TONE: Record<string, string> = {
-	passing: "text-success",
-	success: "text-success",
+	passing: "text-ink-dim",
+	success: "text-ink-dim",
 	failing: "text-danger",
 	failure: "text-danger",
 	error: "text-danger",
@@ -77,7 +77,7 @@ function PrStateIcon({ row }: { row: DesktopCodeRequestRow }) {
 	return (
 		<GitPullRequest
 			aria-hidden="true"
-			className="size-3.5 shrink-0 text-accent"
+			className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 		/>
 	);
 }
@@ -148,12 +148,15 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 		const displayTotal = Math.max(codeTotal, rows.length);
 		const visible = openRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
 
+		// `codeNeedsAttention` is reflected via the CI status indicator on each PR
+		// row while the Overview section header keeps a calm neutral count pill.
+		void codeNeedsAttention;
+
 		return (
 			<OverviewSectionShell sectionId="prs">
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.prs")}
 					count={displayTotal}
-					countTone={codeNeedsAttention ? "accent" : "neutral"}
 				/>
 				{visible.length > 0 && (
 					<ul className="flex flex-col gap-0.5">
@@ -170,9 +173,7 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 										className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 									>
 										<PrStateIcon row={row} />
-										<span className="min-w-0 flex-1 truncate text-ink">
-											{label}
-										</span>
+										<span className="min-w-0 flex-1 truncate">{label}</span>
 										<span className="shrink-0 text-ink-dim text-meta tabular-nums">
 											{`#${row.number}`}
 										</span>
@@ -319,17 +320,15 @@ export const OverviewFilesSection: FC<OverviewFilesSectionProps> = memo(
 									{entry.source === "attachment" ? (
 										<Paperclip
 											aria-hidden="true"
-											className="size-3.5 shrink-0 text-ink-dim"
+											className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 										/>
 									) : (
 										<FileText
 											aria-hidden="true"
-											className="size-3.5 shrink-0 text-ink-dim"
+											className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 										/>
 									)}
-									<span className="min-w-0 flex-1 truncate text-ink">
-										{entry.name}
-									</span>
+									<span className="min-w-0 flex-1 truncate">{entry.name}</span>
 									{entry.subtitle && (
 										<span className="max-w-20 shrink-0 truncate text-ink-dim text-meta">
 											{entry.subtitle}

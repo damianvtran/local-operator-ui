@@ -180,6 +180,7 @@ export const SubagentRowBody = ({
 	kind,
 	detail = null,
 	trailing = null,
+	mutedLabel = false,
 }: {
 	row: SubagentRow;
 	/**
@@ -202,6 +203,12 @@ export const SubagentRowBody = ({
 	 * control's subject, one level up.
 	 */
 	trailing?: ReactNode;
+	/**
+	 * Step the row label to calm `text-ink-muted` (brightening on `group-hover`)
+	 * inside peripheral surfaces like `<OverviewCard>` so it doesn't compete with
+	 * the active chat transcript.
+	 */
+	mutedLabel?: boolean;
 }) => (
 	<>
 		<span className={cn("pt-0.5")}>
@@ -211,7 +218,10 @@ export const SubagentRowBody = ({
 			<div className={cn("flex items-baseline gap-2")}>
 				<span
 					className={cn(
-						"min-w-0 flex-1 truncate text-body-sm text-ink leading-5",
+						"min-w-0 flex-1 truncate text-body-sm leading-5",
+						mutedLabel
+							? "text-ink-muted transition-colors group-hover:text-ink"
+							: "text-ink",
 					)}
 					title={row.label}
 				>

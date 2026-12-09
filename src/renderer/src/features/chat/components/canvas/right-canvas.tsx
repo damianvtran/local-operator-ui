@@ -183,6 +183,12 @@ export type RightCanvasProps = {
 	olderTransportDown: boolean;
 	// Collapse canvas (preserves open tabs)
 	onCloseCanvas: () => void;
+	/**
+	 * False when the docked Right Canvas renders its tab strip inside the outer
+	 * `[data-workspace-header]` top bar above `.workspace-frame` (Antigravity split
+	 * header pattern); true in narrow overlay mode where tabs sit inside the sheet.
+	 */
+	showTabStrip?: boolean;
 };
 
 export const RightCanvas: FC<RightCanvasProps> = memo(
@@ -220,6 +226,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 		busyDefault,
 		olderTransportDown,
 		onCloseCanvas,
+		showTabStrip = true,
 	}) => {
 		useI18nLocale();
 
@@ -352,17 +359,20 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 				data-glass-region={ground === "glass" ? "pane" : undefined}
 				className={cn("flex h-full min-h-0 flex-col bg-elevated")}
 			>
-				<RightCanvasTabStrip
-					conversationId={conversationId}
-					sessionId={sessionId ?? null}
-					consoleOwner={consoleOwner}
-					tabs={tabs}
-					activeTabId={activeTab?.id ?? null}
-					projectsCapable={projectsCapable}
-					codeNeedsAttention={codeNeedsAttention}
-					subagentRowsById={subagentRowsById}
-					onCloseCanvas={onCloseCanvas}
-				/>
+				{showTabStrip && (
+					<RightCanvasTabStrip
+						surface="overlay"
+						conversationId={conversationId}
+						sessionId={sessionId ?? null}
+						consoleOwner={consoleOwner}
+						tabs={tabs}
+						activeTabId={activeTab?.id ?? null}
+						projectsCapable={projectsCapable}
+						codeNeedsAttention={codeNeedsAttention}
+						subagentRowsById={subagentRowsById}
+						onCloseCanvas={onCloseCanvas}
+					/>
+				)}
 
 				<div
 					role="tabpanel"

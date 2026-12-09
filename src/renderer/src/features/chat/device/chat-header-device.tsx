@@ -193,7 +193,7 @@ const ChipButton = forwardRef<
 				overviewRow
 					? "flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start select-none text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-row-selected data-[state=open]:text-ink"
 					: splash
-						? "inline-flex h-8 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-surface px-3 select-none whitespace-nowrap text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink"
+						? "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-transparent px-2 select-none whitespace-nowrap text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink data-[state=open]:bg-elevated data-[state=open]:text-ink"
 						: "inline-flex h-5 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-xs pe-1 select-none whitespace-nowrap text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink",
 				className,
 			)}

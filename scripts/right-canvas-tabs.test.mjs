@@ -571,3 +571,97 @@ test("M5: New Chat draft (sessionId === null) projects unbound browser tabs and 
 	);
 	assert.equal(draftConv.activeTabId, "browser:21");
 });
+
+const DOCKED_HEADER_STRIP =
+	/dockedCanvasHeaderSlot[\s\S]*?<RightCanvasTabStrip[\s\S]*?surface="header"/;
+const OVERLAY_TAB_STRIP_GATE = /showTabStrip=\{!canvasDocked\}/;
+const HEADER_SPLIT_CONTAINER =
+	/data-workspace-header-split[\s\S]*?data-workspace-header-chat[\s\S]*?data-workspace-header-canvas-tabs/;
+const OVERLAY_ONLY_STRIP =
+	/\{showTabStrip\s*&&\s*\(\s*<RightCanvasTabStrip[\s\S]*?surface="overlay"/;
+const STRIP_TRANSPARENT = /bg-transparent/;
+const STRIP_GLASS_BAND = /data-glass-plane="band"/;
+const HEADER_GLASS_SELECTED_CSS =
+	/html\[data-glass~="sidebar"\][\s\S]*?\[data-workspace-header\][\s\S]*?\[data-right-canvas-tab\]\[data-glass-selected\]/;
+const HEADER_SPLIT_CSS =
+	/\[data-workspace-header\]\[data-workspace-header-split\][\s\S]*?\[data-workspace-header-canvas-tabs\]/;
+
+test("docked right canvas tabs render in outer [data-workspace-header] without strip backdrop while overlay tabs stay in the sheet", () => {
+	const chatContentSrc = read(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+	);
+	const chatHeaderSrc = read(
+		"src/renderer/src/features/chat/components/chat-header.tsx",
+	);
+	const rightCanvasSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
+	);
+	const stripSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx",
+	);
+	const cssSrc = read("src/renderer/src/styles/index.css");
+
+	assert.match(chatContentSrc, DOCKED_HEADER_STRIP);
+	assert.match(chatContentSrc, OVERLAY_TAB_STRIP_GATE);
+	assert.match(chatHeaderSrc, HEADER_SPLIT_CONTAINER);
+	assert.match(rightCanvasSrc, OVERLAY_ONLY_STRIP);
+	assert.match(stripSrc, STRIP_TRANSPARENT);
+	assert.doesNotMatch(stripSrc, STRIP_GLASS_BAND);
+	assert.ok(
+		stripSrc.includes('data-titlebar-drag=""'),
+		"header tab strip keeps a flexible window-drag spacer between + and close",
+	);
+	assert.ok(
+		stripSrc.includes("bg-elevated font-medium text-ink"),
+		"docked header active pill steps cleanly above outer surface shell",
+	);
+	assert.ok(
+		stripSrc.includes("bg-row-selected font-medium text-ink"),
+		"overlay active pill steps cleanly above solid elevated sheet",
+	);
+	assert.match(cssSrc, HEADER_GLASS_SELECTED_CSS);
+	assert.match(cssSrc, HEADER_SPLIT_CSS);
+});
+
+test("overview card and sidebar headers use calm low-cognitive-load muted tones", () => {
+	const overviewCardSrc = read(
+		"src/renderer/src/features/chat/components/overview/overview-card.tsx",
+	);
+	const projectsAsksSrc = read(
+		"src/renderer/src/features/chat/components/overview/overview-projects-asks-sections.tsx",
+	);
+	const quickLinksSrc = read(
+		"src/renderer/src/features/chat/components/overview/overview-quick-links.tsx",
+	);
+	const sidebarHeadingSrc = read(
+		"src/renderer/src/features/chat/components/sidebar-section-heading.tsx",
+	);
+	const sidebarSrc = read(
+		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
+	);
+
+	assert.ok(
+		overviewCardSrc.includes("font-medium text-ink-dim text-label"),
+		"Overview header title steps down to calm text-ink-dim",
+	);
+	assert.ok(
+		!projectsAsksSrc.includes("ProjectStatusBadge"),
+		"Overview projects section uses calm borderless status tag instead of bright bordered ProjectStatusBadge",
+	);
+	assert.ok(
+		!quickLinksSrc.includes('tone="accent"'),
+		"Overview quick-open counts stay neutral without routine green accent pills",
+	);
+	assert.ok(
+		!sidebarHeadingSrc.includes("uppercase"),
+		"Sidebar section headers use calm sentence-case instead of loud uppercase",
+	);
+	assert.ok(
+		sidebarHeadingSrc.includes("font-normal text-ink-dim"),
+		"Sidebar section headers use quiet normal weight and text-ink-dim",
+	);
+	assert.ok(
+		sidebarSrc.includes("text-body-sm text-ink-muted leading-5"),
+		"Resting unselected sidebar rows sit calmly in text-ink-muted until hovered or selected",
+	);
+});

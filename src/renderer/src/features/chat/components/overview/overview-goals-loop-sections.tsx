@@ -120,9 +120,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 		const stateTone =
 			goalState === "stalled"
 				? "bg-warning-wash text-warning"
-				: goalState === "done"
-					? "bg-success-wash text-success"
-					: "bg-row-hover text-ink-muted";
+				: "bg-row-hover text-ink-dim";
 
 		return (
 			<OverviewSectionShell sectionId="goals">
@@ -151,26 +149,28 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 						aria-label={t("ui.chat.overview.goal_open_history")}
 						onClick={onOpenGoalsHistory}
 						className={cn(
-							"flex w-full cursor-pointer items-start gap-2 rounded-sm px-1.5 py-1 text-start",
+							"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-1.5 py-1 text-start",
 							"text-body-sm transition-colors duration-fast ease-out-quart hover:bg-row-hover",
 						)}
 					>
 						{goalDone ? (
 							<CircleCheck
 								aria-hidden="true"
-								className="mt-0.5 size-3.5 shrink-0 text-success"
+								className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
 							/>
 						) : (
 							<Target
 								aria-hidden="true"
-								className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
+								className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 							/>
 						)}
 						<span
 							title={goal}
 							className={cn(
-								"line-clamp-2 min-w-0 flex-1 text-ink",
-								goalDone && "text-ink-muted line-through",
+								"line-clamp-2 min-w-0 flex-1 transition-colors",
+								goalDone
+									? "text-ink-dim line-through"
+									: "text-ink-muted group-hover:text-ink",
 							)}
 						>
 							{goal}
@@ -194,7 +194,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 										"done",
 									)
 								}
-								className="h-6 px-1.5 text-ink-muted text-meta hover:text-ink"
+								className="h-6 px-1.5 text-ink-dim text-meta hover:text-ink"
 							>
 								<Check aria-hidden="true" className="size-3" />
 								{t("ui.chat.overview.goal_done")}
@@ -217,7 +217,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 										"cleared",
 									)
 								}
-								className="h-6 px-1.5 text-ink-muted text-meta hover:text-ink"
+								className="h-6 px-1.5 text-ink-dim text-meta hover:text-ink"
 							>
 								<X aria-hidden="true" className="size-3" />
 								{t("ui.chat.overview.goal_clear")}
@@ -240,7 +240,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 										"dismissed",
 									)
 								}
-								className="h-6 px-1.5 text-ink-muted text-meta hover:text-ink"
+								className="h-6 px-1.5 text-ink-dim text-meta hover:text-ink"
 							>
 								<X aria-hidden="true" className="size-3" />
 								{t("ui.chat.overview.goal_dismiss")}
@@ -329,7 +329,7 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 							className={cn(
 								"h-6 min-w-6 px-2 text-meta",
 								running
-									? "text-ink-muted hover:bg-danger-wash hover:text-danger"
+									? "text-ink-dim hover:bg-danger-wash hover:text-danger"
 									: "text-ink-dim hover:text-ink",
 							)}
 						>
@@ -342,18 +342,17 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 				<div className="flex items-start gap-2 px-2 py-1">
 					<Repeat
 						aria-hidden="true"
-						className={cn(
-							"mt-0.5 size-3.5 shrink-0",
-							running ? "text-accent" : "text-ink-dim",
-						)}
+						className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
 					/>
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<span className="truncate text-body-sm text-ink">{clause}</span>
+						<span className="truncate text-body-sm text-ink-muted">
+							{clause}
+						</span>
 						{prompt && (
 							<span
 								title={prompt}
 								className={cn(
-									"line-clamp-2 text-ink-muted text-meta",
+									"line-clamp-2 text-ink-dim text-meta",
 									USER_CONTENT_CLASS,
 								)}
 							>

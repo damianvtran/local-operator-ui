@@ -197,7 +197,7 @@ const OverviewCustomizePopover: FC<{
 					aria-label={t("ui.chat.overview.customize")}
 					title={t("ui.chat.overview.customize")}
 					className={cn(
-						"size-6 [&_svg]:size-3.5 text-ink-muted hover:text-ink",
+						"size-6 [&_svg]:size-3.5 text-ink-dim hover:text-ink",
 						"opacity-75 transition-opacity duration-fast group-hover/overview:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
 					)}
 				>
@@ -433,9 +433,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 					aria-hidden="true"
 					className="size-3.5 shrink-0 text-ink-dim"
 				/>
-				<span className="min-w-0 truncate font-medium text-ink">
-					{summary.pillLabel}
-				</span>
+				<span className="min-w-0 truncate">{summary.pillLabel}</span>
 				{(summary.attention || summary.activity) && (
 					<span
 						aria-hidden="true"
@@ -501,7 +499,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 		>
 			<div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="truncate font-medium text-ink text-label">
+					<span className="truncate font-medium text-ink-dim text-label">
 						{t("ui.chat.overview.title")}
 					</span>
 					{summary.activeCount > 0 && (
@@ -525,7 +523,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 						aria-label={t("ui.chat.overview.minimize")}
 						title={t("ui.chat.overview.minimize")}
 						onClick={dismissOrMinimize}
-						className="size-6 [&_svg]:size-3.5 text-ink-muted hover:text-ink"
+						className="size-6 [&_svg]:size-3.5 text-ink-dim hover:text-ink"
 					>
 						<ChevronUp aria-hidden="true" />
 					</Button>

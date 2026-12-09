@@ -20,7 +20,7 @@ import {
 
 /** Shared interactive row classes matching Quick-Open, Context, and list rows. */
 export const OVERVIEW_ROW_CLASS = cn(
-	"flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start",
+	"group flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start",
 	"text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart",
 	"hover:bg-row-hover hover:text-ink",
 );
@@ -42,7 +42,7 @@ export const OverviewCountBadge = ({
 				? "bg-accent-wash text-accent"
 				: tone === "danger"
 					? "bg-danger-wash text-danger"
-					: "bg-row-hover text-ink-muted",
+					: "bg-row-hover text-ink-dim",
 			className,
 		)}
 	>
