@@ -6,10 +6,11 @@ import {
 /**
  * Team Bridge image attachments: the composer strip and the message's images.
  *
- * TWO SURFACES, ONE RULE. Pictures in a message come ONLY from the structured
- * `message.attachments[]` list, fetched through main's bearer relay
- * (`TeamBridgeApi.attachmentBytes` → `team_bridge.attachment`) into the shared
- * refcounted `blob-url-cache`. Nothing here reads the body, and the Markdown
+ * TWO SURFACES, ONE RULE. Inline pictures come only from structured native
+ * `message.attachments[]`, through main's bearer relay into the shared
+ * refcounted `blob-url-cache`. Supported `files[]` can also be previewed on
+ * demand through the bound member file relay, never through that cache.
+ * Nothing here reads the body, and the Markdown
  * `img` renderer stays alt-only (`team-bridge-markdown.tsx`): a teammate's text
  * can never make the reader's app fetch an address, while an image the author
  * attached is still shown - because it was screened into the message, not
@@ -20,8 +21,8 @@ import {
  * A member fetch may offer explicit retry for a transient relay error, never
  * for an authenticated refusal. Audit descriptors never enter this byte flow.
  *
- * Bytes are never logged and no element carries the attachment's id, digest
- * or filename as text (D9). Alt text is a positional label ("Image 2 of 4").
+ * Bytes are never logged. Filenames are visible text only (D9), and no DOM
+ * attribute exposes the resource id or digest. Image alt text is positional.
  */
 
 import {
@@ -42,6 +43,7 @@ import {
 	retain,
 	revokeBlobUrl,
 } from "@shared/lib/blob-url-cache";
+import { wrapGroupIndex } from "@shared/lib/image-viewer-model";
 import { cn } from "@shared/lib/utils";
 import {
 	AlertCircle,
@@ -54,18 +56,43 @@ import {
 	X,
 } from "lucide-react";
 import type { ClipboardEvent, DragEvent, FC, ReactNode } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+	useCallback,
+	useContext,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type {
 	TeamBridgeAttachment,
 	TeamBridgeMessage,
 } from "../../../../shared/team-bridge-contract";
 import { AttachmentFrame } from "../chat/components/message-item/attachment-frame";
 import { downloadBlob } from "../chat/utils/image-actions";
-import { toBridgeFileDescriptor } from "./attachments/attachment-model";
+import {
+	bridgeGalleryKey,
+	filePreviewKind,
+	isBridgeRaster,
+	memberImageGallery,
+	toBridgeFileDescriptor,
+} from "./attachments/attachment-model";
+import {
+	BridgeAttachmentCanvasContext,
+	bridgePreviewScope,
+} from "./attachments/bridge-attachment-canvas-state";
 import {
 	BridgeAttachmentGroup,
 	type BridgeImageSlot,
+	type PreviewBridgeFile,
 } from "./attachments/bridge-attachment-group";
+import {
+	BridgeFilePreviewFeedback,
+	useBridgeFilePreview,
+} from "./attachments/bridge-file-preview";
+import { BridgeImageFilmstrip } from "./attachments/bridge-image-filmstrip";
 import {
 	type InlineImageBox,
 	InlineImageFailure,
@@ -604,9 +631,8 @@ const MessageImage: FC<{
 	index: number;
 	count: number;
 	slot: BridgeImageSlot;
-	onOpen: (index: number) => void;
-	register: (index: number, url: string | null) => void;
-	buttonRef: (node: HTMLButtonElement | null) => void;
+	onOpen: (button: HTMLButtonElement) => void;
+	register: (id: string, source: FetchState | undefined) => void;
 }> = ({
 	message,
 	tenantId,
@@ -617,12 +643,10 @@ const MessageImage: FC<{
 	slot,
 	onOpen,
 	register,
-	buttonRef,
 }) => {
+	const button = useRef<HTMLButtonElement>(null);
 	const view =
-		tenantId === null || !accountId
-			? "unavailable"
-			: attachmentView(attachment);
+		!tenantId || !accountId ? "unavailable" : attachmentView(attachment);
 	const [attempt, setAttempt] = useState(0);
 	// Member and owner-audit resources never share an authority/cache key.
 	const key = JSON.stringify([
@@ -651,8 +675,10 @@ const MessageImage: FC<{
 		count: String(count),
 	});
 	const url = source.state === "ready" ? source.url : null;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: publish the URL to the lightbox set when it changes.
-	useEffect(() => register(index, url), [url, index]);
+	useLayoutEffect(() => {
+		register(attachment.id, source);
+		return () => register(attachment.id, undefined);
+	}, [attachment.id, register, source]);
 	const saveBlob = url ? blobAt(url) : null;
 	if (view !== "fetch" || source.state === "unavailable")
 		return <Placeholder kind="unavailable" label={label} box={slot.box} />;
@@ -676,8 +702,10 @@ const MessageImage: FC<{
 				index: String(index + 1),
 				count: String(count),
 			})}
-			buttonRef={buttonRef}
-			onOpen={() => onOpen(index)}
+			buttonRef={button}
+			onOpen={() => {
+				if (button.current) onOpen(button.current);
+			}}
 			onDownload={
 				saveBlob
 					? () => saveBridgeImage(saveBlob, attachment.mime, index)
@@ -688,62 +716,170 @@ const MessageImage: FC<{
 };
 
 /**
- * A message's images: a row of tiles and one lightbox for the set (arrow
- * keys walk it). Mounted by `TeamBridgeMessageList` for both the timeline and
- * the thread pane, so a reply's images are the same component.
+ * A message's structured attachments. Timeline and thread share the exact
+ * captured member route; galleries belong to one message, and text goes to
+ * the page's single scoped Canvas. Neither opens just by rendering a card.
  */
-export const TeamBridgeMessageAttachments: FC<{
+type MemberAttachmentProps = {
 	message: TeamBridgeMessage;
 	/* `null` = the caller does not know the organization: nothing is fetched. */
 	tenantId: string | null;
 	/* The captured owner this subtree was rendered under; the byte route needs it. */
 	accountId?: string;
 	density?: "regular" | "compact";
-}> = ({ message, tenantId, density = "regular", accountId }) => {
+};
+
+export function TeamBridgeMessageAttachments(props: MemberAttachmentProps) {
+	// The same attachment id can exist in a different message/account scope.
+	// Reset the gallery, native URL registrations, and Save phases before that
+	// binding can paint, even if a caller reuses this row component in place.
+	const { accountId, tenantId, message } = props;
+	return (
+		<ScopedMemberAttachments
+			key={JSON.stringify([
+				accountId,
+				tenantId,
+				message.conversation_id,
+				message.id,
+			])}
+			{...props}
+		/>
+	);
+}
+
+const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
+	message,
+	tenantId,
+	density = "regular",
+	accountId,
+}) => {
 	useI18nLocale();
 	const attachments = message.attachments ?? [];
-	/* S3b generic files ride beside the images as cards. They never enter this
-	 * component's picture relay, blob cache or lightbox: a file is never drawn.
-	 * Its one action, Save (decision a-fdf0), reads the bound file through the
-	 * same member relay in file mode, only when pressed, and only with the
-	 * tenant and captured account this subtree was rendered under. */
-	const files = (message.files ?? []).map(toBridgeFileDescriptor);
-	const readFile =
-		tenantId !== null && accountId
-			? (file: { id: string }) =>
-					TeamBridgeApi.fileBytes({
-						tenantId,
-						conversationId: message.conversation_id,
-						messageId: message.id,
-						attachmentId: file.id,
-						expectedAccountId: accountId,
-					})
-			: undefined;
-	const fileCount = Math.max(files.length, message.file_count ?? 0);
-	const [open, setOpen] = useState<number | null>(null);
-	const [urls, setUrls] = useState<(string | null)[]>([]);
-	const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+	const { conversation_id: conversationId, id: messageId } = message;
+	const scope = bridgePreviewScope(accountId, tenantId, conversationId);
+	const files = useMemo(
+		() => (message.files ?? []).map(toBridgeFileDescriptor),
+		[message.files],
+	);
+	// Both buttons commission the exact same bound byte route, once pressed.
+	// Keep the captured account and tenant; never substitute an ambient viewer.
+	const readFile = useMemo(
+		() =>
+			tenantId && accountId && conversationId
+				? (file: { id: string }) =>
+						TeamBridgeApi.fileBytes({
+							tenantId,
+							conversationId,
+							messageId,
+							attachmentId: file.id,
+							expectedAccountId: accountId,
+						})
+				: undefined,
+		[tenantId, accountId, conversationId, messageId],
+	);
+	const canvas = useContext(BridgeAttachmentCanvasContext);
+	// The root may also appear in an open thread. The exact invoking row (not
+	// whichever instance looks it up first) owns the scoped text selection.
+	const owner = useId();
+	const discardText = canvas?.discard;
+	const selectedText = canvas?.selection;
+	useLayoutEffect(() => () => discardText?.(owner), [discardText, owner]);
+	useLayoutEffect(() => {
+		if (!selectedText || selectedText.owner !== owner) return;
+		const current = files[selectedText.index];
+		const before = selectedText.file;
+		if (
+			selectedText.scope !== scope ||
+			!current ||
+			current.id !== before.id ||
+			filePreviewKind(current) !== selectedText.kind ||
+			current.expiresAt !== before.expiresAt ||
+			current.size !== before.size ||
+			current.displayName !== before.displayName
+		)
+			discardText?.(owner);
+	}, [selectedText, owner, files, scope, discardText]);
+
+	const [open, setOpen] = useState<string | null>(null);
+	const [nativeSources, setNativeSources] = useState(
+		() => new Map<string, FetchState>(),
+	);
 	const restore = useRef<HTMLElement | null>(null);
-	if (attachments.length === 0 && fileCount === 0) return null;
-	const count = attachments.length;
-	const register = (index: number, url: string | null) =>
-		setUrls((previous) => {
-			if (previous[index] === url) return previous;
-			const next = [...previous];
-			next[index] = url;
+	const gallery = scope ? memberImageGallery(attachments, files) : [];
+	const count = gallery.length;
+	const activeIndex = gallery.findIndex((image) => image.key === open);
+	const active = gallery[activeIndex];
+	// If the descriptor vanishes or is revoked, unmount the active source and
+	// forget the selection instead of resurrecting it on a later refetch.
+	useLayoutEffect(() => {
+		if (open !== null && !active) setOpen(null);
+	}, [open, active]);
+	const activeFile = active?.source === "file" ? active.file : null;
+	const activeFileIndex = active?.source === "file" ? active.index : 0;
+	const activeFileKind = active?.source === "file" ? active.kind : null;
+	const rasterRequest = useMemo(
+		() =>
+			activeFile && activeFileKind && readFile
+				? {
+						file: activeFile,
+						index: activeFileIndex,
+						kind: activeFileKind,
+						readFile,
+					}
+				: null,
+		[activeFile, activeFileIndex, activeFileKind, readFile],
+	);
+	const raster = useBridgeFilePreview(rasterRequest);
+	const native =
+		active?.source === "attachment" ? nativeSources.get(active.id) : undefined;
+	const src =
+		raster.status === "image"
+			? raster.url
+			: native?.state === "ready"
+				? native.url
+				: undefined;
+	const register = useCallback((id: string, source: FetchState | undefined) => {
+		setNativeSources((previous) => {
+			if (previous.get(id) === source) return previous;
+			const next = new Map(previous);
+			if (source) next.set(id, source);
+			else next.delete(id);
 			return next;
 		});
+	}, []);
+	const openImage = (key: string, button: HTMLButtonElement) => {
+		if (!gallery.some((image) => image.key === key)) return;
+		restore.current = button;
+		setOpen(key);
+	};
+	const previewFile: PreviewBridgeFile = (file, index, kind, button) => {
+		if (!readFile || !scope || filePreviewKind(file) !== kind) return;
+		if (isBridgeRaster(kind))
+			openImage(bridgeGalleryKey("file", file.id), button);
+		else if (canvas?.scope === scope)
+			canvas.show({
+				file,
+				index,
+				kind,
+				readFile,
+				scope,
+				owner,
+				trigger: button,
+			});
+	};
 	const walk = (step: number) =>
-		setOpen((current) =>
-			current === null ? null : (current + step + count) % count,
-		);
-	const label =
-		open === null
-			? ""
-			: t("ui.teamBridge.attachments.position", {
-					index: String(open + 1),
-					count: String(count),
-				});
+		setOpen((previous) => {
+			const index = gallery.findIndex((image) => image.key === previous);
+			return index < 0 ? null : gallery[wrapGroupIndex(index, count, step)].key;
+		});
+	const fileCount = Math.max(files.length, message.file_count ?? 0);
+	if (attachments.length === 0 && fileCount === 0) return null;
+	const label = active
+		? t("ui.teamBridge.attachments.position", {
+				index: String(activeIndex + 1),
+				count: String(count),
+			})
+		: "";
 	return (
 		<>
 			<BridgeAttachmentGroup
@@ -752,49 +888,87 @@ export const TeamBridgeMessageAttachments: FC<{
 				files={files}
 				fileCount={fileCount}
 				readFile={readFile}
-				renderPreview={(attachment, index, slot) => (
-					<MessageImage
-						message={message}
-						tenantId={tenantId}
-						accountId={accountId}
-						attachment={attachment}
-						index={index}
-						count={count}
-						slot={slot}
-						register={register}
-						buttonRef={(node) => {
-							buttons.current[index] = node;
-						}}
-						onOpen={(next) => {
-							restore.current = buttons.current[next] ?? null;
-							setOpen(next);
-						}}
-					/>
-				)}
+				getFilePreview={
+					readFile
+						? (kind) =>
+								isBridgeRaster(kind) || canvas?.scope === scope
+									? previewFile
+									: undefined
+						: undefined
+				}
+				renderPreview={(attachment, index, slot) => {
+					const key = bridgeGalleryKey("attachment", attachment.id);
+					const position = gallery.findIndex((row) => row.key === key);
+					return (
+						<MessageImage
+							message={message}
+							tenantId={tenantId}
+							accountId={accountId}
+							attachment={attachment}
+							index={position < 0 ? index : position}
+							count={position < 0 ? attachments.length : count}
+							slot={slot}
+							register={register}
+							onOpen={(button) => openImage(key, button)}
+						/>
+					);
+				}}
 			/>
 			<ImageLightbox
-				src={open === null ? undefined : (urls[open] ?? undefined)}
-				pending={open !== null && !urls[open]}
+				src={src}
+				pending={
+					active?.source === "attachment" &&
+					(!native || native.state === "loading")
+				}
 				label={label}
-				open={open !== null}
+				open={Boolean(active)}
 				onOpenChange={(next) => {
 					if (!next) setOpen(null);
 				}}
 				restoreFocusTo={restore}
 				fallback={
-					<Placeholder
-						kind="unavailable"
-						label={label}
-						box={{ width: 240, height: 160 }}
-					/>
+					rasterRequest ? (
+						// Unlike the Canvas, the lightbox reserves space but paints no
+						// ground for feedback. Keep its copy and actions off the scrim.
+						<AttachmentFrame
+							data-bridge-gallery-feedback=""
+							className="min-h-40 w-60"
+						>
+							<BridgeFilePreviewFeedback
+								state={raster}
+								request={rasterRequest}
+							/>
+						</AttachmentFrame>
+					) : (
+						<Placeholder
+							kind="unavailable"
+							label={label}
+							box={{ width: 240, height: 160 }}
+						/>
+					)
 				}
 				group={
-					count > 1 && open !== null
+					count > 1 && active
 						? {
-								index: open,
+								index: activeIndex,
 								count,
 								onPrev: () => walk(-1),
 								onNext: () => walk(1),
+								filmstrip: (
+									<BridgeImageFilmstrip
+										images={gallery}
+										index={activeIndex}
+										onSelect={setOpen}
+										sourceFor={(entry) => {
+											// The strip never commissions a read: native bytes are
+											// already inline, and only the selected file owns a URL.
+											if (entry.source === "file")
+												return entry.key === active.key ? src : undefined;
+											const source = nativeSources.get(entry.id);
+											return source?.state === "ready" ? source.url : undefined;
+										}}
+									/>
+								),
 							}
 						: undefined
 				}

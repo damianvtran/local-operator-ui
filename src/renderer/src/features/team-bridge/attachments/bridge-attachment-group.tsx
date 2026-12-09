@@ -1,8 +1,9 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Spinner } from "@shared/components/common/spinner";
 /**
- * Presentation, plus the generic file's Save: resource authority stays with the
- * caller. In particular, owner-audit descriptors must never fall through to the
- * member byte relay, so a file's bytes come only from the caller's `readFile`.
+ * Presentation for images and files, including caller-commissioned Save and
+ * optional member Preview. Owner-audit descriptors must never fall through to
+ * the member byte relay; this module never chooses a byte route.
  * Image names are intentionally generic: the image contract carries no name.
  * Generic FILES (S3b `files[]`) do carry the cleaned uploader name, rendered as
  * visible text only (see `BridgeFileGroup`).
@@ -14,11 +15,12 @@ import {
 	CircleAlert,
 	Clock,
 	Download,
+	Eye,
 	FileIcon,
 	FileX,
 	ImageIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import {
 	AttachmentKindIcon,
@@ -26,20 +28,19 @@ import {
 	attachmentTypeLabel,
 } from "../../chat/components/attachment-file-card";
 import { extensionOf } from "../../chat/utils/file-kind";
-import { downloadBlob } from "../../chat/utils/image-actions";
 import {
 	ATTACHMENT_GRID_VISIBLE,
 	ATTACHMENT_GROUP_MAX,
 	type BridgeAttachmentDescriptor,
 	type BridgeFileDescriptor,
+	type BridgeFilePreviewKind,
 	attachmentBox,
 	attachmentFit,
 	fileCardWidth,
-	fileSaveFailure,
-	fileSaveName,
-	fileView,
+	filePreviewKind,
 	isAttachmentImage,
 	isAvailableAttachment,
+	isBridgeRaster,
 	splitFileNameTail,
 } from "./attachment-model";
 import {
@@ -48,6 +49,17 @@ import {
 	InlineImageFailure,
 	InlineImageOverflow,
 } from "./inline-image-tile";
+import { type ReadBridgeFile, useBridgeFileSave } from "./use-bridge-file-save";
+
+export type PreviewBridgeFile = (
+	file: BridgeFileDescriptor,
+	index: number,
+	kind: BridgeFilePreviewKind,
+	trigger: HTMLButtonElement,
+) => void;
+type GetFilePreview = (
+	kind: BridgeFilePreviewKind,
+) => PreviewBridgeFile | undefined;
 
 /**
  * Where the group puts one picture: a reserved single box, or a grid cell
@@ -85,6 +97,7 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	files = [],
 	fileCount = files.length,
 	readFile,
+	getFilePreview,
 	inlineReview = false,
 }: {
 	attachments: readonly T[];
@@ -99,7 +112,9 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	files?: readonly BridgeFileDescriptor[];
 	fileCount?: number;
 	/** The caller's byte authority for a file's Save; absent offers no Save. */
-	readFile?: (file: BridgeFileDescriptor) => Promise<Uint8Array>;
+	readFile?: ReadBridgeFile;
+	/** Only the member renderer opts in, never audit, holds or scheduled rows. */
+	getFilePreview?: GetFilePreview;
 	/** Approval must not count a cropped or hidden grid slot as reviewed. */
 	inlineReview?: boolean;
 }) {
@@ -110,6 +125,7 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 			count={fileCount}
 			compact={compact}
 			readFile={readFile}
+			getFilePreview={getFilePreview}
 		/>
 	);
 	// A count-only audit response confirms presence, not descriptor authority.
@@ -377,7 +393,7 @@ const CLASS_MIME = new Map<string, string>([
  * name's own script, and pinning them LTR would print the fragment reversed.
  * D9: text only, never an aria-label, title or id.
  */
-function FileNameLabel({
+export function FileNameLabel({
 	label,
 	available,
 }: {
@@ -390,6 +406,7 @@ function FileNameLabel({
 			dir="auto"
 			className={cn(
 				"flex min-w-0 font-medium",
+				USER_CONTENT_CLASS,
 				available ? "text-ink" : "text-ink-muted",
 			)}
 		>
@@ -415,55 +432,37 @@ function FileNameLabel({
 	);
 }
 
-/*
- * WHY A SAVE IS STATEFUL. The image tile's Save writes bytes the reader already
- * holds; a file's bytes are fetched only when Save is pressed (up to 25 MiB),
- * so the press has a life: `saving` while the relay answers, then the platform
- * save dialog. The dialog's own outcome never comes back to the renderer - a
- * cancelled dialog is the reader's choice, not a failure - so a handed-off save
- * simply returns to `idle`. The four other outcomes are the relay's closed
- * vocabulary (`fileSaveFailure`) plus the descriptor's own deadline.
- */
-type SavePhase =
-	| "idle"
-	| "saving"
-	| "failed"
-	| "too_large"
-	| "unavailable"
-	| "expired";
-
-/** One file as a card, and its Save when the caller can commission one. */
+/** The main card action and Save are siblings; neither activates the other. */
 function BridgeFileCard({
 	file,
 	index,
 	count,
 	width,
 	readFile,
+	getFilePreview,
 }: {
 	file: BridgeFileDescriptor;
 	index: number;
 	count: number;
 	width: number;
-	readFile?: (file: BridgeFileDescriptor) => Promise<Uint8Array>;
+	readFile?: ReadBridgeFile;
+	getFilePreview?: GetFilePreview;
 }) {
-	const [phase, setPhase] = useState<SavePhase>("idle");
-	/* A ref as well as state: two clicks inside one frame both see `idle` in
-	 * state, and a second fetch of up to 25 MiB is the double fire to refuse. */
-	const inFlight = useRef(false);
-	const live = useRef(true);
 	const card = useRef<HTMLLIElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const refocus = useRef(false);
-	useEffect(() => {
-		live.current = true;
-		return () => {
-			live.current = false;
-		};
-	}, []);
-	const view =
-		phase === "unavailable" || phase === "expired" ? phase : fileView(file);
+	const { phase, view, offersSave, save } = useBridgeFileSave(
+		file,
+		index,
+		readFile,
+		() => {
+			refocus.current = document.activeElement === button.current;
+		},
+	);
 	const available = view === "available";
-	const offersSave = available && Boolean(readFile) && phase !== "too_large";
+	const previewKind =
+		offersSave && getFilePreview ? filePreviewKind(file) : null;
+	const onPreviewFile = previewKind ? getFilePreview?.(previewKind) : undefined;
 	/*
 	 * FOCUS STAYS ON THE CARD. A refusal or a too-large answer removes the Save
 	 * button the reader just pressed; without a hand-off, focus would fall to the
@@ -476,40 +475,6 @@ function BridgeFileCard({
 		refocus.current = false;
 		card.current?.focus({ preventScroll: true });
 	}, [offersSave]);
-	const save = async () => {
-		if (!readFile || inFlight.current) return;
-		// The deadline can pass while the card is on screen: say so, read nothing.
-		if (fileView(file) !== "available") {
-			refocus.current = document.activeElement === button.current;
-			setPhase(fileView(file) === "expired" ? "expired" : "unavailable");
-			return;
-		}
-		inFlight.current = true;
-		setPhase("saving");
-		try {
-			const bytes = await readFile(file);
-			if (!live.current) return;
-			/* The bytes go to the platform's save dialog and nowhere else: no blob
-			 * cache, no preview, no log. `downloadBlob` revokes its URL after the
-			 * hand-off; the name is the descriptor's, never the server's. */
-			downloadBlob(
-				new Blob([bytes as BlobPart], { type: "application/octet-stream" }),
-				fileSaveName(file, index),
-			);
-			setPhase("idle");
-		} catch (error) {
-			if (!live.current) return;
-			const status = (error as { status?: unknown } | null)?.status;
-			const outcome = fileSaveFailure(
-				typeof status === "number" ? status : null,
-			);
-			refocus.current =
-				outcome !== "failed" && document.activeElement === button.current;
-			setPhase(outcome);
-		} finally {
-			inFlight.current = false;
-		}
-	};
 	const name = file.displayName;
 	const extension = name ? extensionOf(name) : null;
 	const kind = CLASS_MIME.has(file.fileClass) ? file.fileClass : "other";
@@ -561,6 +526,32 @@ function BridgeFileCard({
 	 * a failure: a distinct glyph and "Couldn't save. Try again."
 	 */
 	const failed = available && phase === "failed";
+	const body = (
+		<span className="min-w-0 flex-1 text-[13px]">
+			{name ? (
+				<FileNameLabel label={name} available={available} />
+			) : (
+				<span
+					dir="auto"
+					className={cn(
+						"block truncate font-medium",
+						available ? "text-ink" : "text-ink-muted",
+					)}
+				>
+					{t("ui.teamBridge.attachmentCard.file")}
+				</span>
+			)}
+			{status && (
+				<span
+					aria-live="polite"
+					/* Two lines keep both halves of a translated Save failure reachable. */
+					className="line-clamp-2 break-words text-meta-sm text-ink-dim"
+				>
+					{status}
+				</span>
+			)}
+		</span>
+	);
 	return (
 		<li
 			ref={card}
@@ -591,7 +582,11 @@ function BridgeFileCard({
 				) : available ? (
 					<AttachmentKindIcon
 						name={name ?? ""}
-						mimeType={CLASS_MIME.get(file.fileClass)}
+						mimeType={
+							previewKind && isBridgeRaster(previewKind)
+								? previewKind
+								: CLASS_MIME.get(file.fileClass)
+						}
 						className="size-4"
 					/>
 				) : view === "expired" ? (
@@ -600,33 +595,25 @@ function BridgeFileCard({
 					<FileX size={16} aria-hidden="true" />
 				)}
 			</span>
-			<span className="min-w-0 flex-1 text-[13px]">
-				{name ? (
-					<FileNameLabel label={name} available={available} />
-				) : (
-					<span
-						dir="auto"
-						className={cn(
-							"block truncate font-medium",
-							available ? "text-ink" : "text-ink-muted",
-						)}
-					>
-						{t("ui.teamBridge.attachmentCard.file")}
-					</span>
-				)}
-				{status && (
-					<span
-						aria-live="polite"
-						/* Up to two lines, never one: the second half of the failure copy
-						   is the remedy ("Try again"), and a single-line truncate deleted
-						   it in two shipped locales (design round 1, D1). The copy is
-						   two short sentences by contract, so two lines hold it. */
-						className="line-clamp-2 break-words text-meta-sm text-ink-dim"
-					>
-						{status}
-					</span>
-				)}
-			</span>
+			{previewKind && onPreviewFile ? (
+				<button
+					type="button"
+					data-bridge-file-preview=""
+					aria-haspopup={isBridgeRaster(previewKind) ? "dialog" : undefined}
+					className={cn(
+						"flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-xs px-1 text-start text-ink-muted hover:bg-row-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus",
+					)}
+					onClick={(event) =>
+						onPreviewFile(file, index, previewKind, event.currentTarget)
+					}
+				>
+					<span className="sr-only">{t("ui.common.file_actions.preview")}</span>
+					{body}
+					<Eye size={16} aria-hidden="true" className="shrink-0" />
+				</button>
+			) : (
+				body
+			)}
 			{offersSave && (
 				<button
 					type="button"
@@ -659,10 +646,8 @@ function BridgeFileCard({
 
 /**
  * Generic files (S3b) as cards: a class glyph, the cleaned name, `TYPE · size`,
- * and - where the caller hands in `readFile` - ONE action, Save (decision a-fdf0,
- * which replaced #1634's metadata-only rule for files). Preview stays refused
- * for every class (`download_only`): nothing here renders, opens or caches a
- * file's bytes; Save hands them straight to the platform save dialog.
+ * and Save when the caller provides a byte reader. The member view can also
+ * commission a local preview; the audit/hold/scheduled callers do not.
  *
  * AUTHORITY STAYS WITH THE CALLER. `readFile` is the member relay in a thread
  * and the owner-audit relay in the audit; this module never picks a route. With
@@ -681,11 +666,13 @@ export function BridgeFileGroup({
 	count = files.length,
 	compact = false,
 	readFile,
+	getFilePreview,
 }: {
 	files: readonly BridgeFileDescriptor[];
 	count?: number;
 	compact?: boolean;
-	readFile?: (file: BridgeFileDescriptor) => Promise<Uint8Array>;
+	readFile?: ReadBridgeFile;
+	getFilePreview?: GetFilePreview;
 }) {
 	useI18nLocale();
 	if (files.length === 0 && !(count > 0)) return null;
@@ -706,6 +693,7 @@ export function BridgeFileGroup({
 						count={files.length}
 						width={width}
 						readFile={readFile}
+						getFilePreview={getFilePreview}
 					/>
 				))
 			) : (

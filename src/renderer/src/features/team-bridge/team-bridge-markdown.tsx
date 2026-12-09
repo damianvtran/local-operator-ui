@@ -36,7 +36,7 @@ import { EXTERNAL_HREF } from "./team-bridge-external-href";
  * none), never as an element that fetches. Arbitrary raw HTML remains inert:
  * the shared table transform projects only allowlisted presentation nodes and
  * drops images, active elements and attributes; `rehype-raw` is not enabled.
- * Attachments, when Team Bridge has them, will be a separate, explicit surface.
+ * File previews use the passive presentation below, not message actions.
  */
 const ProofBridgeLink: NonNullable<Components["a"]> = ({ href, children }) =>
 	typeof href === "string" && EXTERNAL_HREF.test(href) ? (
@@ -74,6 +74,14 @@ const COMPONENTS: Components = {
 	),
 	table: MarkdownTable,
 };
+
+// A file preview is a document, not a message surface. Never generate anchors,
+// code-review pills, mentions, or unfurls from it, even when clicked.
+const PASSIVE_COMPONENTS: Components = {
+	...COMPONENTS,
+	a: ({ children }) => <span>{children}</span>,
+};
+const PASSIVE_PLUGINS = [remarkGfm];
 
 // A Deliver binds more than the link label. In the approval inbox, print the
 // destination too, keeping links uncollapsed so the reviewer reads the exact
@@ -197,6 +205,8 @@ export const TeamBridgeMarkdown: FC<{
 	className?: string;
 	/** Only the hold inbox uses this; ordinary messages keep concise labels. */
 	showDestinations?: boolean;
+	/** An attachment is rendered without interactive links or raw-HTML transforms. */
+	passive?: boolean;
 	/** @-mention runs to highlight (`mentions/use-message-mentions.ts`). */
 	mentions?: readonly MessageMentionRun[];
 	/**
@@ -210,7 +220,14 @@ export const TeamBridgeMarkdown: FC<{
 	/* Custom properties are legal in a style object but not in `CSSProperties`. */
 	style?: CSSProperties & Record<`--${string}`, string>;
 }> = memo(
-	({ children, className, mentions, style, showDestinations = false }) => {
+	({
+		children,
+		className,
+		mentions,
+		style,
+		showDestinations = false,
+		passive = false,
+	}) => {
 		const plugins = useMemo(
 			() =>
 				mentions?.length
@@ -223,11 +240,20 @@ export const TeamBridgeMarkdown: FC<{
 		   `MarkdownRenderer` (review round 1, Q2). */
 			<div
 				className={cn("lo-markdown", USER_CONTENT_CLASS, className)}
+				// The file's own prose orders its punctuation, not the Canvas locale.
+				dir={passive ? "auto" : undefined}
 				style={style}
 			>
 				<ReactMarkdown
-					remarkPlugins={plugins}
-					components={showDestinations ? PROOF_COMPONENTS : COMPONENTS}
+					remarkPlugins={passive ? PASSIVE_PLUGINS : plugins}
+					components={
+						passive
+							? PASSIVE_COMPONENTS
+							: showDestinations
+								? PROOF_COMPONENTS
+								: COMPONENTS
+					}
+					skipHtml={passive}
 				>
 					{children}
 				</ReactMarkdown>

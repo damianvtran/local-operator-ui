@@ -572,13 +572,11 @@ export const TeamBridgeApi = {
 	},
 
 	/**
-	 * One bound GENERIC FILE's bytes for the signed-in member's Save (decision
-	 * a-fdf0; core #3521's `?mode=file`). Same route and gates as the picture
-	 * read - tenant, membership, binding, the captured-owner receipt - only the
-	 * type class differs. Main accepts exactly `application/octet-stream` up to
-	 * 25 MiB and answers 413 when the file is over that ceiling, so a caller can
-	 * tell "too large" from a refusal by status alone. The bytes are for a save
-	 * dialog and nothing else: never a blob URL, cache entry, preview or log.
+	 * One bound GENERIC FILE's opaque bytes (core #3521's `?mode=file`). Same
+	 * route and gates as the picture read: tenant, membership, binding and the
+	 * captured-owner receipt. Main accepts exactly `application/octet-stream`
+	 * up to 25 MiB (413 above that ceiling). Save uses the opaque bytes; a
+	 * member preview must explicitly validate them before local rendering.
 	 */
 	async fileBytes(input: {
 		tenantId: string;
