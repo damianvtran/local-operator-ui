@@ -555,12 +555,13 @@
 	"ui.chat.canonical.segment.label.job": "Résultat de tâche",
 	"ui.chat.canonical.segment.label.ask": "Question",
 	"ui.chat.canonical.segment.group.peer": "Messages de pairs",
-	"ui.chat.canonical.segment.group.wake": "Messages de réveil",
+	"ui.chat.canonical.segment.group.wake": "Réveils",
 	"ui.chat.canonical.segment.group.monitor": "Messages de surveillance",
 	"ui.chat.canonical.segment.group.job": "Résultats de tâches",
 	"ui.chat.canonical.segment.group.mixed": "Messages",
 	"ui.chat.canonical.turn_summary.actions_at_least": "{count, plural, one {Au moins {count, number, ::group-off} action — les lignes précédentes de ce tour ne sont pas chargées} many {Au moins {count, number, ::group-off} d’actions — les lignes précédentes de ce tour ne sont pas chargées} other {Au moins {count, number, ::group-off} actions — les lignes précédentes de ce tour ne sont pas chargées}}",
 	"ui.chat.canonical.turn_summary.messages_at_least": "{count, plural, one {Au moins {count, number, ::group-off} message — les lignes précédentes ne sont pas chargées} many {Au moins {count, number, ::group-off} de messages — les lignes précédentes ne sont pas chargées} other {Au moins {count, number, ::group-off} messages — les lignes précédentes ne sont pas chargées}}",
+	"ui.chat.canonical.turn_summary.wakes_at_least": "{count, plural, one {Au moins {count, number, ::group-off} réveil ; les lignes précédentes de ce tour ne sont pas chargées} many {Au moins {count, number, ::group-off} de réveils ; les lignes précédentes de ce tour ne sont pas chargées} other {Au moins {count, number, ::group-off} réveils ; les lignes précédentes de ce tour ne sont pas chargées}}",
 	"ui.chat.canonical.condense.turn_condensed": "Tour condensé",
 	"ui.chat.canonical.condense.at_least": "au moins {stated}",
 	"ui.chat.canonical.condense.sentence": "{lead} : {parts}.",
@@ -585,5 +586,8 @@
 	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} étape} many {{count, number, ::group-off} d’étapes} other {{count, number, ::group-off} étapes}}",
 	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ étape} many {{count, number, ::group-off}+ d’étapes} other {{count, number, ::group-off}+ étapes}}",
 	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} de plus",
-	"ui.chat.canonical.tool_group.message_from": "Message de {name}"
+	"ui.chat.canonical.tool_group.message_from": "Message de {name}",
+	"ui.chat.canonical.tool_group.worked_clause": "a travaillé {duration}",
+	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ réveil} many {{count, number, ::group-off}+ de réveils} other {{count, number, ::group-off}+ réveils}}",
+	"ui.chat.canonical.wake.fired_at": "Réveil le {date}"
 }

@@ -555,12 +555,13 @@
 	"ui.chat.canonical.segment.label.job": "后台任务结果",
 	"ui.chat.canonical.segment.label.ask": "提问",
 	"ui.chat.canonical.segment.group.peer": "跨会话消息",
-	"ui.chat.canonical.segment.group.wake": "唤醒消息",
+	"ui.chat.canonical.segment.group.wake": "唤醒",
 	"ui.chat.canonical.segment.group.monitor": "监控消息",
 	"ui.chat.canonical.segment.group.job": "后台任务结果",
 	"ui.chat.canonical.segment.group.mixed": "消息",
 	"ui.chat.canonical.turn_summary.actions_at_least": "{count, plural, other {至少{count, number, ::group-off}次操作——本轮较早的记录尚未加载}}",
 	"ui.chat.canonical.turn_summary.messages_at_least": "{count, plural, other {至少{count, number, ::group-off}条消息——较早的记录尚未加载}}",
+	"ui.chat.canonical.turn_summary.wakes_at_least": "{count, plural, other {至少{count, number, ::group-off}次唤醒；本轮较早的记录尚未加载}}",
 	"ui.chat.canonical.condense.turn_condensed": "本轮已折叠",
 	"ui.chat.canonical.condense.at_least": "至少{stated}",
 	"ui.chat.canonical.condense.sentence": "{lead}：{parts}。",
@@ -585,5 +586,8 @@
 	"ui.chat.canonical.tool_group.steps": "{count, plural, other {{count, number, ::group-off}个步骤}}",
 	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, other {{count, number, ::group-off}+个步骤}}",
 	"ui.chat.canonical.tool_group.more_intents": "另有{count, number, ::group-off}项",
-	"ui.chat.canonical.tool_group.message_from": "来自{name}的消息"
+	"ui.chat.canonical.tool_group.message_from": "来自{name}的消息",
+	"ui.chat.canonical.tool_group.worked_clause": "工作耗时{duration}",
+	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, other {{count, number, ::group-off}+次唤醒}}",
+	"ui.chat.canonical.wake.fired_at": "唤醒于{date}"
 }

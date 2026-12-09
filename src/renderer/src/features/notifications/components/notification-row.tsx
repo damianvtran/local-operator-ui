@@ -3,8 +3,9 @@
  * the hover/focus actions that replace the time.
  *
  * WHY THE LEAD SLOT NEVER CHANGES WIDTH. The unread dot becomes the checkbox on
- * hover, focus or in selection mode; both live in one 16px column so a pointer
- * crossing the list does not reflow every row it passes (design § 4 "Lead").
+ * hover, focus or in selection mode; both live in one 20px column aligned to
+ * the toolbar select-all checkbox's 34px center so a pointer crossing the list
+ * does not reflow every row it passes (design § 4 "Lead").
  *
  * WHY A LIVE ASK HAS NO DISMISS. Dismissing it in one click would leave a turn
  * waiting on an answer that will never come (design § 6, contract § 2.3). Its
@@ -217,11 +218,11 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 			onMouseEnter={onPrefetch ? () => onPrefetch(item) : undefined}
 			className={cn(
 				/*
-				 * `items-start` + `py-2`: the text block and every side cell share one top
+				 * `items-start` + `py-2.5`: the text block and every side cell share one top
 				 * edge, so FIRST_LINE_CELL lines them up (see above). `min-h-14` keeps the
-				 * measured 56px row for the usual two lines.
+				 * measured 56px row floor for two lines with crisp inset pill geometry.
 				 */
-				"group/row relative flex min-h-14 cursor-default items-start gap-3 px-3 py-2",
+				"group/row relative flex min-h-14 cursor-default items-start gap-2.5 rounded-md px-3 py-2.5",
 				"outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
 				"transition-colors duration-fast ease-out-quart",
 				picked
@@ -236,7 +237,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				role="gridcell"
 				tabIndex={-1}
 				className={cn(
-					"relative flex w-4 shrink-0 justify-center",
+					"relative flex w-5 shrink-0 justify-center",
 					FIRST_LINE_CELL,
 				)}
 			>
@@ -286,7 +287,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				// biome-ignore lint/a11y/useSemanticElements: a gridcell of the reel's grid row; the row, not the cell, is the tab stop (roving tabindex), and a native <td> cannot sit in a flex row
 				role="gridcell"
 				tabIndex={-1}
-				className={cn("flex w-5 shrink-0 justify-center", FIRST_LINE_CELL)}
+				className={cn("flex w-4 shrink-0 justify-center", FIRST_LINE_CELL)}
 			>
 				{item.source === "ask" ? (
 					<MessageCircleQuestion
@@ -309,18 +310,22 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 						data-notification-title=""
 						className={cn(
 							"min-w-0 truncate text-body-sm",
-							unread ? "font-semibold text-ink" : "text-ink-muted",
+							unread ? "font-medium text-ink" : "font-normal text-ink-muted",
 						)}
 					>
 						{item.title}
 					</span>
 					{item.priority === "high" && item.source === "notify" && (
-						<Badge variant="warning" size="count" className="h-4.5 px-1.5">
+						<Badge
+							variant="warning"
+							size="count"
+							className="h-4.5 border-0 px-1.5 font-medium"
+						>
 							{t("ui.notifications.row.chip.high")}
 						</Badge>
 					)}
 					{repeat > 0 && (
-						<Badge variant="neutral" size="count">
+						<Badge variant="attentionQuiet" size="count">
 							{t("ui.notifications.row.chip.repeat", {
 								count: countLabel(repeat, 99),
 							})}
@@ -458,7 +463,7 @@ export const RowAction: FC<{
 			}}
 			className={cn(
 				"flex size-7 items-center justify-center rounded-sm text-ink-muted",
-				"hover:bg-elevated hover:text-ink",
+				"hover:bg-row-selected hover:text-ink",
 				"focus-visible:outline-2 focus-visible:outline-accent",
 				disabled &&
 					"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",

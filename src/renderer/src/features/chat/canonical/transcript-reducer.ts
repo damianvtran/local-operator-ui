@@ -998,6 +998,8 @@ type TranscriptPayloadRecord =
 			kind: "collapsed_segment";
 			id: string;
 			ts: number;
+			/** Epoch-ms end timestamp from `seg.last_ts` (when positive) for time-proximity clustering and tooltip windows. */
+			lastTs?: number;
 			segmentKey: string;
 			firstId: string;
 			spanStartId: string;
@@ -5627,6 +5629,12 @@ function projectCollapsedSegment(
 	sourcePrecedes: string | undefined,
 ): TranscriptRecord {
 	const ts = Math.round((seg.first_ts ?? 0) * 1000);
+	const lastTs =
+		typeof seg.last_ts === "number" &&
+		Number.isFinite(seg.last_ts) &&
+		seg.last_ts > 0
+			? Math.round(seg.last_ts * 1000)
+			: undefined;
 	const firstSeq =
 		typeof seg.first_seq === "number" &&
 		Number.isSafeInteger(seg.first_seq) &&
@@ -5713,6 +5721,8 @@ function projectCollapsedSegment(
 		kind: "collapsed_segment",
 		id: seg.id || collapsedSegmentId(seg.span_start_id),
 		ts,
+		...(lastTs !== undefined ? { lastTs } : {}),
+		...(seg.invocation_start === true ? { invocationStart: true } : {}),
 		segmentKey: seg.segment_key,
 		firstId: seg.first_id,
 		spanStartId: seg.span_start_id,

@@ -555,12 +555,13 @@
 	"ui.chat.canonical.segment.label.job": "Resultado de trabajo",
 	"ui.chat.canonical.segment.label.ask": "Consulta",
 	"ui.chat.canonical.segment.group.peer": "Mensajes de pares",
-	"ui.chat.canonical.segment.group.wake": "Mensajes de despertar",
+	"ui.chat.canonical.segment.group.wake": "Despertares",
 	"ui.chat.canonical.segment.group.monitor": "Mensajes de monitor",
 	"ui.chat.canonical.segment.group.job": "Resultados de trabajos",
 	"ui.chat.canonical.segment.group.mixed": "Mensajes",
 	"ui.chat.canonical.turn_summary.actions_at_least": "{count, plural, one {Al menos {count, number, ::group-off} acción — las filas anteriores de este turno no están cargadas} many {Al menos {count, number, ::group-off} de acciones — las filas anteriores de este turno no están cargadas} other {Al menos {count, number, ::group-off} acciones — las filas anteriores de este turno no están cargadas}}",
 	"ui.chat.canonical.turn_summary.messages_at_least": "{count, plural, one {Al menos {count, number, ::group-off} mensaje — las filas anteriores no están cargadas} many {Al menos {count, number, ::group-off} de mensajes — las filas anteriores no están cargadas} other {Al menos {count, number, ::group-off} mensajes — las filas anteriores no están cargadas}}",
+	"ui.chat.canonical.turn_summary.wakes_at_least": "{count, plural, one {Al menos {count, number, ::group-off} despertar; las filas anteriores de este turno no están cargadas} many {Al menos {count, number, ::group-off} de despertares; las filas anteriores de este turno no están cargadas} other {Al menos {count, number, ::group-off} despertares; las filas anteriores de este turno no están cargadas}}",
 	"ui.chat.canonical.condense.turn_condensed": "Turno condensado",
 	"ui.chat.canonical.condense.at_least": "al menos {stated}",
 	"ui.chat.canonical.condense.sentence": "{lead}: {parts}.",
@@ -585,5 +586,8 @@
 	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} paso} many {{count, number, ::group-off} de pasos} other {{count, number, ::group-off} pasos}}",
 	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ pasos} many {{count, number, ::group-off}+ de pasos} other {{count, number, ::group-off}+ pasos}}",
 	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} más",
-	"ui.chat.canonical.tool_group.message_from": "Mensaje de {name}"
+	"ui.chat.canonical.tool_group.message_from": "Mensaje de {name}",
+	"ui.chat.canonical.tool_group.worked_clause": "trabajó {duration}",
+	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ despertares} many {{count, number, ::group-off}+ de despertares} other {{count, number, ::group-off}+ despertares}}",
+	"ui.chat.canonical.wake.fired_at": "Despertar el {date}"
 }

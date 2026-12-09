@@ -7296,3 +7296,26 @@ test("C3: painted argument-summary words are keyed, and stay bidi-free for the c
 		"abc · digest",
 	);
 });
+
+test("toolRowLabel supports named receipt labels without altering real wake tool calls", () => {
+	// Wake delivery receipt inside an expanded TurnSummary group:
+	assert.deepEqual(
+		toolRowLabel("wake", "w1 (206, every 30m)", null, false, "", "Wake", true),
+		{ verb: "Wake", object: "w1 (206, every 30m)" },
+		"named receipt label renders verb + headline directly without 'Called' or wire name prefix",
+	);
+	// Real wake tool calls remain untouched:
+	assert.deepEqual(toolRowLabel("wake", "w1", null, false, "list"), {
+		verb: "Listed wakes",
+		object: "w1",
+	});
+	assert.deepEqual(toolRowLabel("wake", "w1", null, false, "cancel"), {
+		verb: "Cancelled wake",
+		object: "w1",
+	});
+	assert.deepEqual(
+		toolRowLabel("wake", "w1", null, false, ""),
+		{ verb: "Called", object: "wake w1" },
+		"op-less real wake tool call still falls back to Called + wire name",
+	);
+});
