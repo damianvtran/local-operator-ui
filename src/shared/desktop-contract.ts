@@ -175,6 +175,17 @@ const settingKey = z
 	.min(1)
 	.max(256)
 	.regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/);
+/*
+ * The backend's opaque confirmation for turning Keenable web search on: bounded
+ * and URL-safe so a renderer value can never make main serialize anything but a
+ * token, and deliberately NOT pinned to one digest length - the backend owns the
+ * format and only ever compares it for equality.
+ */
+const keenableConfirmationToken = z
+	.string()
+	.min(16)
+	.max(256)
+	.regex(/^[A-Za-z0-9_-]+$/);
 const secret = z.string().min(1).max(32768);
 
 /*
@@ -5538,9 +5549,24 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.unknown()
 				.refine((value) => value !== undefined, "A setting value is required."),
 			base: chains.optional(),
+			/*
+			 * The operator's yes to FIRST turning Keenable web search on: the opaque
+			 * `confirmation` token the backend's 409 carried
+			 * (`keenable_activation_requires_confirmation`), sent back ONLY after the
+			 * operator pressed Confirm on that notice. The backend binds it to this
+			 * operation, the normalized value and the provider state it was issued
+			 * for, so it is never invented, stored or reused here.
+			 */
+			keenableConfirmation: keenableConfirmationToken.optional(),
 		})
 		.strict(),
-	z.object({ op: z.literal("settings.reset"), key: settingKey }).strict(),
+	z
+		.object({
+			op: z.literal("settings.reset"),
+			key: settingKey,
+			keenableConfirmation: keenableConfirmationToken.optional(),
+		})
+		.strict(),
 	/*
 	 * THE VOICING SURFACE's read (`features.tts`), and the twin of the STT
 	 * cascade report: every rung in order with its availability and the reason a
@@ -14008,10 +14034,22 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/settings/${request.key}`,
 				method: "PATCH",
-				body: { value: request.value, base: request.base },
+				body: {
+					value: request.value,
+					base: request.base,
+					// Absent unless the operator confirmed; `undefined` is dropped by JSON.
+					keenable_confirmation: request.keenableConfirmation,
+				},
 			};
 		case "settings.reset":
-			return { path: `/v1/settings/${request.key}/reset`, method: "POST" };
+			return {
+				path: `/v1/settings/${request.key}/reset`,
+				method: "POST",
+				// No body at all for an ordinary reset, exactly as before.
+				...(request.keenableConfirmation
+					? { body: { keenable_confirmation: request.keenableConfirmation } }
+					: {}),
+			};
 		/*
 		 * The synthesis availability report. A plain GET with no query at all: the
 		 * resolver reads this machine's credential store, so there is no parameter a

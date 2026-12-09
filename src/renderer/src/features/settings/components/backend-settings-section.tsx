@@ -65,6 +65,7 @@ import {
 	opensOnArrival,
 	tierFor,
 } from "../backend-settings-tiers";
+import { writeWithKeenableConfirmation } from "../keenable-confirmation";
 import { NOTIFICATIONS_SECTION_KEYS } from "../notification-sound-model";
 import {
 	MODEL_EFFORT_SETTING_KEY,
@@ -80,6 +81,7 @@ import {
 	isDraftDirty,
 } from "./backend-settings-drafts";
 import { DelegatedRetentionCopy } from "./delegated-retention-copy";
+import { useKeenableConfirmation } from "./keenable-confirm-dialog";
 import { SettingsFilterBar } from "./settings-filter-bar";
 import { SettingsGroupHeader } from "./settings-group-header";
 
@@ -229,6 +231,15 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 	const [drafts, setDrafts] = useState<Record<string, SettingDraft>>({});
 	const [savingKeys, setSavingKeys] = useState<Record<string, boolean>>({});
 	const [errors, setErrors] = useState<Record<string, string | null>>({});
+	/**
+	 * A row's non-error note: today only "Cancelled. No settings were changed." after
+	 * the operator declined the Keenable notice. Not an error, so it never uses the
+	 * row's failure alert (which offers Retry).
+	 */
+	const [notices, setNotices] = useState<Record<string, string | null>>({});
+	/** The card that asks before a write or reset first turns Keenable on. */
+	const { ask: askKeenable, dialog: keenableDialog } =
+		useKeenableConfirmation();
 	const [savingAll, setSavingAll] = useState(false);
 	/** Sections the reader opened or closed themselves, over the arrival layout. */
 	const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -589,6 +600,11 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 			setErrors((current) => ({ ...current, [key]: message })),
 		[],
 	);
+	const setNotice = useCallback(
+		(key: string, message: string | null) =>
+			setNotices((current) => ({ ...current, [key]: message })),
+		[],
+	);
 
 	/**
 	 * Write one row's draft, and re-seed it from the server that has just accepted it.
@@ -620,8 +636,22 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 			}
 			markSaving(setting.key, true);
 			setError(setting.key, null);
+			setNotice(setting.key, null);
 			try {
-				await desktopResult(outcome.request);
+				/*
+				 * A write that would first turn Keenable on is refused by the backend
+				 * (409) before anything is saved; this shows its notice and sends the
+				 * same edit again only after an explicit Confirm. Cancel sends nothing.
+				 */
+				const written = await writeWithKeenableConfirmation(
+					outcome.request,
+					askKeenable,
+				);
+				if (written.outcome === "cancelled") {
+					markSaving(setting.key, false);
+					setNotice(setting.key, written.message);
+					return false;
+				}
 				markSaving(setting.key, false);
 				renegotiateIfLanguage(setting.key);
 				const refreshed = await settingsQuery.refetch();
@@ -653,7 +683,15 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 				return false;
 			}
 		},
-		[drafts, settingsQuery, markSaving, setError, renegotiateIfLanguage],
+		[
+			drafts,
+			settingsQuery,
+			markSaving,
+			setError,
+			setNotice,
+			askKeenable,
+			renegotiateIfLanguage,
+		],
 	);
 
 	/**
@@ -668,8 +706,17 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 		async (setting: BackendSetting) => {
 			markSaving(setting.key, true);
 			setError(setting.key, null);
+			setNotice(setting.key, null);
 			try {
-				await desktopResult({ op: "settings.reset", key: setting.key });
+				const written = await writeWithKeenableConfirmation(
+					{ op: "settings.reset", key: setting.key },
+					askKeenable,
+				);
+				if (written.outcome === "cancelled") {
+					markSaving(setting.key, false);
+					setNotice(setting.key, written.message);
+					return;
+				}
 				renegotiateIfLanguage(setting.key);
 				setDrafts((current) => ({
 					...current,
@@ -693,7 +740,14 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 				);
 			}
 		},
-		[settingsQuery, markSaving, setError, renegotiateIfLanguage],
+		[
+			settingsQuery,
+			markSaving,
+			setError,
+			setNotice,
+			askKeenable,
+			renegotiateIfLanguage,
+		],
 	);
 
 	const dirtySettings = useMemo(
@@ -1193,6 +1247,7 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 											effectiveHosting={effectiveHosting}
 											saving={Boolean(savingKeys[setting.key])}
 											error={errors[setting.key] ?? null}
+											notice={notices[setting.key] ?? null}
 											onDraftChange={(draft) =>
 												setDrafts((current) => ({
 													...current,
@@ -1209,6 +1264,7 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 					);
 				})}
 			</div>
+			{keenableDialog}
 		</div>
 	);
 };
