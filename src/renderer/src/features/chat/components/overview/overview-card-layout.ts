@@ -7,7 +7,13 @@
  * unit tests without mounting a DOM.
  */
 
-import type { OverviewSectionId } from "@shared/store/ui-preferences-store";
+import {
+	OVERVIEW_SECTION_IDS,
+	type OverviewSectionId,
+	defaultOverviewSectionEnabled,
+} from "@shared/store/ui-preferences-store";
+
+export { defaultOverviewSectionEnabled };
 
 export type OverviewCardTier = "gutter" | "sibling" | "overlay";
 
@@ -65,22 +71,30 @@ export function resolveOverviewCardTier(
 
 /**
  * Whether an Overview section is enabled given sparse user overrides.
- * Absent keys default to enabled (`true`); only explicit `false` hides a section.
+ * Explicit boolean overrides win; absent keys fall back to
+ * `defaultOverviewSectionEnabled(id)` (all enabled except `"todos"`).
  */
 export function isOverviewSectionEnabled(
 	overrides: Partial<Record<OverviewSectionId, boolean>>,
 	id: OverviewSectionId,
 ): boolean {
-	return overrides[id] !== false;
+	const explicit = overrides[id];
+	if (typeof explicit === "boolean") return explicit;
+	return defaultOverviewSectionEnabled(id);
 }
 
 /**
- * Whether any sparse override differs from the all-enabled default.
+ * Whether any sparse override differs from each section's default visibility.
  */
 export function hasOverviewSectionOverrides(
 	overrides: Partial<Record<OverviewSectionId, boolean>>,
 ): boolean {
-	return Object.values(overrides).some((value) => value === false);
+	return OVERVIEW_SECTION_IDS.some((id) => {
+		const value = overrides[id];
+		return (
+			typeof value === "boolean" && value !== defaultOverviewSectionEnabled(id)
+		);
+	});
 }
 
 /**

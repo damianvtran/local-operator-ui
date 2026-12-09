@@ -91,7 +91,6 @@ import {
 	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
 import {
-	linkedProjectTotal,
 	useProjectReadsTurnRefresh,
 	useSessionProjects,
 } from "../../projects/hooks/use-projects-queries";
@@ -2258,10 +2257,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			sessionId,
 			projectsBySession && Boolean(sessionId) && overviewVisible,
 		);
-		const linkedProjectsCount = linkedProjectTotal(
-			projectsBySession && Boolean(sessionId),
-			linkedProjectsQuery.data,
-		);
 
 		const activeTabFloor = rightCanvasTabFloor(activeCanvasTab);
 		const canvasWidth = resolveRightCanvasWidth({
@@ -2453,10 +2448,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				useCanvasStore
 					.getState()
 					.openCanvasTab(conversationId, CODE_REVIEW_CANVAS_TAB),
-			[conversationId],
-		);
-		const handleOverviewOpenProjects = useCallback(
-			() => openWorkspaceCanvasView("projects", conversationId),
 			[conversationId],
 		);
 		const handleOverviewOpenProject = useCallback(
@@ -3572,19 +3563,16 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								}
 								fleetAsksOutstanding={fleetAsks.outstanding}
 								indexedFiles={indexedFiles}
-								userAttachments={userAttachments}
 								canvasFileCount={canvasFileCount}
 								codeRows={codeRows}
 								codeTotal={codeSummary.total}
 								codeNeedsAttention={codeSummary.cause !== null}
 								projectsCapable={projectsBySession}
-								linkedProjectsCount={linkedProjectsCount}
 								onOpenBrowser={handleOverviewOpenBrowser}
 								onOpenConsole={handleOverviewOpenConsole}
 								onOpenFiles={handleOverviewOpenFiles}
 								onOpenIndexedFile={handleOverviewOpenIndexedFile}
 								onOpenCodeReview={handleOverviewOpenCodeReview}
-								onOpenProjects={handleOverviewOpenProjects}
 								onOpenProject={handleOverviewOpenProject}
 								onOpenGoalsHistory={handleOverviewOpenGoalsHistory}
 								onOpenSubagent={handleOverviewOpenSubagent}

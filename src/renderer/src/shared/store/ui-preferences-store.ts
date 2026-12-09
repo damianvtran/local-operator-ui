@@ -102,8 +102,10 @@ export type ProfileRecencyKind = "agent" | "team";
 /**
  * Configurable sections inside the top-right Overview card.
  *
- * Sparse user overrides are persisted in `overviewCardSections` (absent key =
- * default `true`, i.e. enabled; `false` = explicitly hidden by the user).
+ * Sparse user overrides are persisted in `overviewCardSections`: absent keys
+ * fall back to `defaultOverviewSectionEnabled(id)` (all sections enabled by
+ * default except `"todos"`, which stays hidden until opted in). Only values
+ * that differ from the section's default are stored.
  */
 export type OverviewSectionId =
 	| "quickLinks"
@@ -119,6 +121,15 @@ export type OverviewSectionId =
 	| "wakes"
 	| "files"
 	| "mcp";
+
+/**
+ * Default visibility for each Overview section when no user override exists.
+ * `"todos"` is opt-in (hidden by default) to keep the card compact; every
+ * other section defaults to enabled and auto-hides when empty.
+ */
+export function defaultOverviewSectionEnabled(id: OverviewSectionId): boolean {
+	return id !== "todos";
+}
 
 export const OVERVIEW_SECTION_IDS: readonly OverviewSectionId[] = [
 	"quickLinks",
@@ -253,7 +264,7 @@ type UiPreferencesState = {
 	overviewCardOpen: boolean;
 	/** Whether the Overview card is collapsed to its compact 1-line pill. */
 	overviewCardMinimized: boolean;
-	/** Sparse user overrides for Overview sections (absent key = enabled). */
+	/** Sparse user overrides for Overview sections (absent key = section default). */
 	overviewCardSections: Partial<Record<OverviewSectionId, boolean>>;
 	setOverviewCardOpen: (open: boolean) => void;
 	setOverviewCardMinimized: (minimized: boolean) => void;
@@ -2070,18 +2081,18 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				}),
 			setOverviewCardSection: (id, enabled) => {
 				const sections = get().overviewCardSections;
-				if (enabled) {
+				if (enabled === defaultOverviewSectionEnabled(id)) {
 					if (!(id in sections)) return;
 					const next = { ...sections };
 					delete next[id];
 					set({ overviewCardSections: next });
 					return;
 				}
-				if (sections[id] === false) return;
+				if (sections[id] === enabled) return;
 				set({
 					overviewCardSections: {
 						...sections,
-						[id]: false,
+						[id]: enabled,
 					},
 				});
 			},

@@ -440,7 +440,7 @@ export const ChatSplashTarget: FC<
 	return (
 		<div
 			data-lo-splash-target-group=""
-			className="flex w-full flex-col items-center gap-1"
+			className="flex w-full flex-col items-center gap-2"
 		>
 			<div className="flex flex-wrap items-center justify-center gap-1">
 				<ChatHeaderDraftTarget

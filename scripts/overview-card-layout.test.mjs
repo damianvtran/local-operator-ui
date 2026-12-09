@@ -25,17 +25,42 @@ import { createRoot } from "react-dom/client";
 const dom = new JSDOM("<!doctype html><body></body>", {
 	url: "http://localhost/#/chat",
 });
+const savedGlobals = {
+	Event: globalThis.Event,
+	CustomEvent: globalThis.CustomEvent,
+};
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.Element = dom.window.Element;
 globalThis.Node = dom.window.Node;
+globalThis.NodeFilter = dom.window.NodeFilter;
+globalThis.Event = dom.window.Event;
+globalThis.CustomEvent = dom.window.CustomEvent;
+globalThis.getComputedStyle = dom.window.getComputedStyle;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver = class {
 	observe() {}
 	unobserve() {}
 	disconnect() {}
 };
+if (typeof globalThis.DOMRect === "undefined") {
+	globalThis.DOMRect = class DOMRect {
+		constructor(x = 0, y = 0, width = 0, height = 0) {
+			this.x = x;
+			this.y = y;
+			this.width = width;
+			this.height = height;
+			this.top = y;
+			this.left = x;
+			this.right = x + width;
+			this.bottom = y + height;
+		}
+		static fromRect(rect = {}) {
+			return new DOMRect(rect.x, rect.y, rect.width, rect.height);
+		}
+	};
+}
 
 const storageMap = new Map();
 globalThis.localStorage = {
@@ -48,7 +73,11 @@ Object.defineProperty(dom.window, "localStorage", {
 	value: globalThis.localStorage,
 });
 
-after(() => dom.window.close());
+after(() => {
+	dom.window.close();
+	globalThis.Event = savedGlobals.Event;
+	globalThis.CustomEvent = savedGlobals.CustomEvent;
+});
 
 const bundle = await build({
 	stdin: {
@@ -68,6 +97,7 @@ const bundle = await build({
 				GOAL_DONE_ARGS,
 				LOOP_COMMAND,
 				LOOP_STOP_ARGS,
+				defaultOverviewSectionEnabled,
 				deriveOverviewAttention,
 				goalStalledNote,
 				hasOverviewSectionOverrides,
@@ -86,8 +116,24 @@ const bundle = await build({
 				useGoalStallObserver,
 				useWireGoalUndoGuard,
 			} from "./src/renderer/src/features/chat/components/overview";
+			export {
+				OVERVIEW_CHEVRON_CLOSE_LINGER_MS,
+				OverviewSectionHeader,
+			} from "./src/renderer/src/features/chat/components/overview/overview-section-shell";
 			export { OverviewLoopSection } from "./src/renderer/src/features/chat/components/overview/overview-goals-loop-sections";
-			export { OverviewAsksSection } from "./src/renderer/src/features/chat/components/overview/overview-projects-asks-sections";
+			export {
+				OverviewAsksSection,
+				OverviewProjectsSection,
+			} from "./src/renderer/src/features/chat/components/overview/overview-projects-asks-sections";
+			export {
+				OverviewFilesSection,
+				OverviewPrsSection,
+			} from "./src/renderer/src/features/chat/components/overview/overview-prs-files-sections";
+			export {
+				OverviewMcpSection,
+				OverviewSubagentsSection,
+				OverviewTodosSection,
+			} from "./src/renderer/src/features/chat/components/overview/overview-run-sections";
 			export { shouldRestoreComposerFocus } from "./src/renderer/src/features/chat/components/composer-focus";
 			export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
@@ -261,14 +307,6 @@ function makeBaseOverviewProps(overrides = {}) {
 		loadedRows: 0,
 		pendingTotal: 0,
 	};
-	const emptyAttachments = {
-		items: [],
-		verdicts: new Map(),
-		complete: true,
-		state: "ready",
-		capable: true,
-		retry: () => {},
-	};
 	return {
 		tier: "sibling",
 		conversationId: "s-overview-1",
@@ -305,19 +343,16 @@ function makeBaseOverviewProps(overrides = {}) {
 		sessionUnreadUpdates: 0,
 		fleetAsksOutstanding: 0,
 		indexedFiles: emptyFileIndex,
-		userAttachments: emptyAttachments,
 		canvasFileCount: 0,
 		codeRows: [],
 		codeTotal: 0,
 		codeNeedsAttention: false,
 		projectsCapable: false,
-		linkedProjectsCount: 0,
 		onOpenBrowser: () => {},
 		onOpenConsole: () => {},
 		onOpenFiles: () => {},
 		onOpenIndexedFile: () => {},
 		onOpenCodeReview: () => {},
-		onOpenProjects: () => {},
 		onOpenProject: () => {},
 		onOpenGoalsHistory: () => {},
 		onOpenSubagent: () => {},
@@ -328,13 +363,16 @@ function makeBaseOverviewProps(overrides = {}) {
 	};
 }
 
-async function mountOverview(t, element) {
+async function mountOverview(t, element, seedQuery) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	if (seedQuery) {
+		seedQuery(client);
+	}
 	t.after(async () => {
 		await act(async () => root.unmount());
 		client.clear();
@@ -346,7 +384,7 @@ async function mountOverview(t, element) {
 		});
 	};
 	await render(element);
-	return { host, render };
+	return { host, render, client };
 }
 
 test("3-tier responsive layout resolves gutter, sibling, and overlay with 12px hysteresis", () => {
@@ -396,18 +434,46 @@ test("ChatContent ResizeObserver observes outer chatColumnRef, never inner trans
 	);
 });
 
-test("sparse overviewCardSections defaults all enabled and persists only explicit false overrides", () => {
+test("sparse overviewCardSections hides todos by default and persists only non-default overrides", () => {
 	const store = mod.useUiPreferencesStore;
 	store.getState().resetOverviewCardSections();
 	assert.deepEqual(store.getState().overviewCardSections, {});
 	assert.equal(mod.hasOverviewSectionOverrides({}), false);
 
 	for (const id of mod.OVERVIEW_SECTION_IDS) {
+		const expected = id !== "todos";
+		assert.equal(mod.defaultOverviewSectionEnabled(id), expected);
 		assert.equal(
 			mod.isOverviewSectionEnabled(store.getState().overviewCardSections, id),
-			true,
+			expected,
 		);
 	}
+
+	// Opting into default-hidden `todos` stores `{ todos: true }`
+	store.getState().setOverviewCardSection("todos", true);
+	assert.deepEqual(store.getState().overviewCardSections, { todos: true });
+	assert.equal(
+		mod.isOverviewSectionEnabled(
+			store.getState().overviewCardSections,
+			"todos",
+		),
+		true,
+	);
+	assert.equal(
+		mod.hasOverviewSectionOverrides(store.getState().overviewCardSections),
+		true,
+	);
+
+	// Returning `todos` to default-hidden deletes the sparse key back to `{}`
+	store.getState().setOverviewCardSection("todos", false);
+	assert.deepEqual(store.getState().overviewCardSections, {});
+	assert.equal(mod.hasOverviewSectionOverrides({}), false);
+
+	// Explicit default-matching entries do not count as overrides
+	assert.equal(
+		mod.hasOverviewSectionOverrides({ mcp: true, todos: false }),
+		false,
+	);
 
 	store.getState().setOverviewCardSection("mcp", false);
 	assert.deepEqual(store.getState().overviewCardSections, { mcp: false });
@@ -425,9 +491,11 @@ test("sparse overviewCardSections defaults all enabled and persists only explici
 	assert.deepEqual(store.getState().overviewCardSections, {});
 
 	store.getState().setOverviewCardSection("quickLinks", false);
-	store.getState().setOverviewCardSection("files", false);
+	store.getState().setOverviewCardSection("todos", true);
 	store.getState().resetOverviewCardSections();
 	assert.deepEqual(store.getState().overviewCardSections, {});
+	assert.equal(mod.isOverviewSectionEnabled({}, "todos"), false);
+	assert.equal(mod.isOverviewSectionEnabled({}, "quickLinks"), true);
 });
 
 test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephemerally yield Overview without clobbering persisted preference", async (t) => {
@@ -775,10 +843,15 @@ test("OverviewCard hides all empty sections, preserves [data-lo-ask-item-toggle]
 	await act(async () => subBtn.click());
 	assert.equal(openedSubagent, "child-1");
 
-	// Healthy MCP collapses to 1-line summary
+	// To-dos stays hidden by default even when items exist
+	assert.equal(host.querySelector('[data-overview-section="todos"]'), null);
+
+	// Healthy MCP collapses to unified 1-line header (`MCP servers` + count `2`)
 	const mcpSummary = host.querySelector("[data-overview-mcp-summary]");
 	assert.ok(mcpSummary);
-	assert.match(mcpSummary.textContent, /MCP · 2 connected/);
+	assert.equal(mcpSummary.getAttribute("aria-expanded"), "false");
+	assert.match(mcpSummary.textContent, /MCP servers/);
+	assert.match(mcpSummary.textContent, /2/);
 
 	// Settled loop dismiss hides the loop locally and sends ZERO wire commands
 	const loopDismiss = host.querySelector("[data-status-loop-dismiss]");
@@ -1147,4 +1220,949 @@ test("Wave 1 remediation guards: focus fallback, glass-overlay attrs, switch rol
 	});
 	assert.equal(toggleCount, 1, "clicking expanded ask row toggles/minimizes");
 	assert.equal(focusCount, 0);
+});
+
+test("hover-only right chevron removes leading chevrons and runs idle -> open -> closing (450ms) -> idle state machine", async (t) => {
+	assert.equal(mod.OVERVIEW_CHEVRON_CLOSE_LINGER_MS, 450);
+	let expanded = false;
+	const makeEl = (isExpanded) =>
+		createElement(mod.OverviewSectionHeader, {
+			title: "Subagents",
+			count: 21,
+			collapsible: true,
+			expanded: isExpanded,
+			onToggle: () => {
+				expanded = !expanded;
+			},
+		});
+
+	const { host, render } = await mountOverview(t, makeEl(false));
+	const btn = host.querySelector("button");
+	assert.ok(btn);
+	assert.equal(btn.getAttribute("aria-expanded"), "false");
+	// Zero leading chevrons: title span is the first child, count badge next, chevron on right.
+	assert.equal(btn.firstElementChild?.tagName, "SPAN");
+	assert.equal(btn.firstElementChild?.textContent, "Subagents");
+	const svgs = btn.querySelectorAll("svg");
+	assert.equal(svgs.length, 1, "must render exactly one right chevron");
+	const chevron = btn.querySelector("[data-overview-section-chevron]");
+	assert.ok(chevron);
+	assert.equal(chevron.getAttribute("data-overview-section-chevron"), "idle");
+	const idleClass = chevron.getAttribute("class") ?? "";
+	assert.ok(idleClass.includes("opacity-0"));
+	assert.ok(idleClass.includes("group-hover/sechdr:opacity-100"));
+	assert.ok(idleClass.includes("group-focus-visible/sechdr:opacity-100"));
+	assert.ok(idleClass.includes("[@media(hover:none)]:opacity-70"));
+
+	// Open -> visible + rotated
+	await render(makeEl(true));
+	const openChevron = host.querySelector("[data-overview-section-chevron]");
+	assert.equal(
+		openChevron?.getAttribute("data-overview-section-chevron"),
+		"open",
+	);
+	const openClass = openChevron?.getAttribute("class") ?? "";
+	assert.ok(openClass.includes("rotate-90"));
+	assert.ok(openClass.includes("opacity-100"));
+
+	// Close (true -> false) -> closing linger state with opacity-100 for 450ms
+	await render(makeEl(false));
+	const closingChevron = host.querySelector("[data-overview-section-chevron]");
+	assert.equal(
+		closingChevron?.getAttribute("data-overview-section-chevron"),
+		"closing",
+	);
+	assert.ok(
+		(closingChevron?.getAttribute("class") ?? "").includes("opacity-100"),
+	);
+
+	// Wait past 450ms -> fades back to idle
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 520));
+	});
+	assert.equal(
+		host
+			.querySelector("[data-overview-section-chevron]")
+			?.getAttribute("data-overview-section-chevron"),
+		"idle",
+	);
+
+	// Re-opening mid-linger cancels pending timer cleanly and stays open
+	await render(makeEl(true));
+	await render(makeEl(false));
+	assert.equal(
+		host
+			.querySelector("[data-overview-section-chevron]")
+			?.getAttribute("data-overview-section-chevron"),
+		"closing",
+	);
+	await render(makeEl(true));
+	assert.equal(
+		host
+			.querySelector("[data-overview-section-chevron]")
+			?.getAttribute("data-overview-section-chevron"),
+		"open",
+	);
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 520));
+	});
+	assert.equal(
+		host
+			.querySelector("[data-overview-section-chevron]")
+			?.getAttribute("data-overview-section-chevron"),
+		"open",
+	);
+});
+
+test("Quick Links omits Projects, todos auto-collapses when all done, and Overview body enables top+bottom scroll fades", async (t) => {
+	const store = mod.useUiPreferencesStore;
+	store.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+
+	const allDoneTodos = mod.deriveRunDetails({
+		todos: [
+			{
+				name: "Phase 1",
+				items: [
+					{ text: "Finished task A", status: "done" },
+					{ text: "Finished task B", status: "done" },
+				],
+			},
+		],
+		jobs: [],
+		wakes: [],
+		monitors: [],
+	});
+
+	const { host, render } = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				projectsCapable: true,
+				runDetails: allDoneTodos,
+			}),
+		),
+	);
+
+	// Only 4 Quick Links (Browser, Console, Files, Review) — Projects removed
+	const quickLinks = Array.from(
+		host.querySelectorAll("[data-overview-quick-link]"),
+		(el) => el.getAttribute("data-overview-quick-link"),
+	);
+	assert.deepEqual(quickLinks, ["browser", "console", "files", "review"]);
+
+	// Top & bottom scroll fade enabled on [data-overview-body] (NOT bottom-only)
+	const body = host.querySelector("[data-overview-body]");
+	assert.ok(body);
+	assert.equal(body.getAttribute("data-lo-pane-edge-cues"), "");
+
+	// To-dos hidden by default
+	assert.equal(host.querySelector('[data-overview-section="todos"]'), null);
+
+	// Opt into To-dos: when openTodos === 0, starts collapsed and reveals settled rows directly on 1st click
+	await act(async () => {
+		store.getState().setOverviewCardSection("todos", true);
+	});
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				projectsCapable: true,
+				runDetails: allDoneTodos,
+			}),
+		),
+	);
+	const todosSection = host.querySelector('[data-overview-section="todos"]');
+	assert.ok(todosSection);
+	const todosHeader = todosSection.querySelector("button[aria-expanded]");
+	assert.ok(todosHeader);
+	assert.equal(todosHeader.getAttribute("aria-expanded"), "false");
+	assert.equal(todosSection.querySelectorAll("li").length, 0);
+
+	await act(async () => {
+		todosHeader.click();
+	});
+	assert.equal(todosHeader.getAttribute("aria-expanded"), "true");
+	assert.equal(
+		todosSection.querySelectorAll("li").length,
+		2,
+		"expanding all-done todos must reveal settled items directly without a second click",
+	);
+	assert.doesNotMatch(todosSection.textContent ?? "", /Show \d+ completed/);
+	await act(async () => {
+		store.getState().resetOverviewCardSections();
+	});
+});
+
+test("Subagents and Pull requests auto-collapse when settled and reveal settled rows immediately on 1st expand", async (t) => {
+	// 1. All-completed subagents (6 finished): starts collapsed; 1st click reveals 5 + See all
+	const completedDetails = mod.deriveRunDetails({
+		todos: [],
+		jobs: Array.from({ length: 6 }, (_, idx) => ({
+			id: `sub-${idx + 1}`,
+			type: "task",
+			status: "completed",
+			label: `worker-${idx + 1}`,
+			session_id: `child-s-${idx + 1}`,
+			started_at: 1000 + idx,
+			ended_at: 2000 + idx,
+		})),
+		wakes: [],
+		monitors: [],
+	});
+	const subMount = await mountOverview(
+		t,
+		createElement(mod.OverviewSubagentsSection, {
+			details: completedDetails,
+			sessionId: "s-sub-1",
+			childrenOpenable: true,
+			onOpenSubagent: () => {},
+		}),
+	);
+	const subHeader = subMount.host.querySelector("button[aria-expanded]");
+	assert.ok(subHeader);
+	assert.equal(subHeader.getAttribute("aria-expanded"), "false");
+	assert.equal(
+		subMount.host.querySelectorAll("[data-overview-subagent-row]").length,
+		0,
+	);
+
+	await act(async () => {
+		subHeader.click();
+	});
+	assert.equal(subHeader.getAttribute("aria-expanded"), "true");
+	assert.equal(
+		subMount.host.querySelectorAll("[data-overview-subagent-row]").length,
+		5,
+		"1st expand must immediately display capped settled subagents instead of a Show N finished button",
+	);
+	assert.doesNotMatch(subMount.host.textContent ?? "", /Show \d+ finished/);
+	const seeAllBtn = Array.from(subMount.host.querySelectorAll("button")).find(
+		(b) => b.textContent?.trim() === "See all",
+	);
+	assert.ok(seeAllBtn);
+	await act(async () => {
+		seeAllBtn.click();
+	});
+	assert.equal(
+		subMount.host.querySelectorAll("[data-overview-subagent-row]").length,
+		6,
+	);
+
+	// 2. Settled-failed subagent (0 running): starts collapsed with danger badge, expands to show failure
+	const failedDetails = mod.deriveRunDetails({
+		todos: [],
+		jobs: [
+			{
+				id: "sub-fail",
+				type: "task",
+				status: "failed",
+				label: "failing-worker",
+				session_id: "child-fail",
+				started_at: 1000,
+				ended_at: 2000,
+			},
+		],
+		wakes: [],
+		monitors: [],
+	});
+	const failMount = await mountOverview(
+		t,
+		createElement(mod.OverviewSubagentsSection, {
+			details: failedDetails,
+			sessionId: "s-sub-fail",
+			childrenOpenable: true,
+			onOpenSubagent: () => {},
+		}),
+	);
+	const failHeader = failMount.host.querySelector("button[aria-expanded]");
+	assert.ok(failHeader);
+	assert.equal(failHeader.getAttribute("aria-expanded"), "false");
+	assert.ok(
+		failHeader.innerHTML.includes("bg-danger-wash"),
+		"settled failure must keep danger badge tone while collapsed",
+	);
+
+	// 3. Pull requests: all merged (6 rows) starts collapsed; 1st expand shows 5 + See all
+	const makePrRow = (num, state = "merged") => ({
+		key: `github.com/acme/repo#${num}`,
+		url: `https://github.com/acme/repo/pull/${num}`,
+		forge: "github",
+		host: "github.com",
+		project: "acme/repo",
+		number: num,
+		relation: "opened",
+		via: null,
+		acted: [],
+		mention: { sources: ["assistant"], count: 1, last_at: 1700000000 },
+		link_only: false,
+		lanes: [],
+		fetched_at: 1700000000,
+		stale: false,
+		refresh_error: null,
+		fetch_state: "ready",
+		summary: {
+			state,
+			draft: false,
+			title: `PR title ${num}`,
+			head_sha: "abc1234",
+			head_ref: `feat/pr-${num}`,
+			base_ref: "main",
+			author: "alice",
+			body_excerpt: `Details for PR ${num}`,
+			ci: { status: "success", total: 4, passed: 4, failed: 0, pending: 0 },
+			updated_at: 1700000000,
+			comments: 1,
+		},
+	});
+	const mergedRows = Array.from({ length: 6 }, (_, i) =>
+		makePrRow(100 + i, "merged"),
+	);
+	const prMount = await mountOverview(
+		t,
+		createElement(mod.OverviewPrsSection, {
+			sessionId: "s-pr-1",
+			enabled: true,
+			codeRows: mergedRows,
+			codeTotal: 6,
+			codeNeedsAttention: false,
+			onOpenCodeReview: () => {},
+		}),
+	);
+	const prHeader = prMount.host.querySelector("button[aria-expanded]");
+	assert.ok(prHeader);
+	assert.equal(prHeader.getAttribute("aria-expanded"), "false");
+	assert.equal(
+		prMount.host.querySelectorAll("[data-overview-pr-row]").length,
+		0,
+	);
+
+	await act(async () => {
+		prHeader.click();
+	});
+	assert.equal(prHeader.getAttribute("aria-expanded"), "true");
+	assert.equal(
+		prMount.host.querySelectorAll("[data-overview-pr-row]").length,
+		5,
+	);
+
+	// 4. Open + merged PRs auto-expand showing ONLY open PRs + See all
+	const mixedRows = [makePrRow(201, "open"), makePrRow(202, "merged")];
+	const mixedPrMount = await mountOverview(
+		t,
+		createElement(mod.OverviewPrsSection, {
+			sessionId: "s-pr-2",
+			enabled: true,
+			codeRows: mixedRows,
+			codeTotal: 2,
+			codeNeedsAttention: false,
+			onOpenCodeReview: () => {},
+		}),
+	);
+	const mixedHeader = mixedPrMount.host.querySelector("button[aria-expanded]");
+	assert.equal(mixedHeader?.getAttribute("aria-expanded"), "true");
+	const renderedPrKeys = Array.from(
+		mixedPrMount.host.querySelectorAll("[data-overview-pr-row]"),
+		(el) => el.getAttribute("data-overview-pr-row"),
+	);
+	assert.deepEqual(renderedPrKeys, ["github.com/acme/repo#201"]);
+	assert.ok(mixedPrMount.host.textContent?.includes("See all"));
+});
+
+test("Asks hides completely when settled and renders compact 1-line rows without redundant summary row when waiting", async (t) => {
+	const settledRow = {
+		ask: {
+			ask_id: "ask-done",
+			questions: [{ id: "q1", question: "Already answered?" }],
+			status: "answered",
+		},
+		canAnswer: false,
+	};
+	const settledMount = await mountOverview(
+		t,
+		createElement(mod.OverviewAsksSection, {
+			sessionId: "s-asks-1",
+			askView: {
+				published: true,
+				rows: [settledRow],
+				open: 0,
+				waiting: 0,
+				delivering: 0,
+				head: null,
+			},
+			askExpanded: false,
+			sessionUnreadUpdates: 0,
+			fleetAsksOutstanding: 0,
+			onToggleAsks: () => {},
+			onOpenFleetAsks: () => {},
+		}),
+	);
+	assert.equal(
+		settledMount.host.querySelector('[data-overview-section="asks"]'),
+		null,
+		"settled asks must hide completely (never render All asks settled)",
+	);
+
+	// 2 waiting asks -> collapsible header + 2 direct 1-line rows, first carries [data-lo-ask-item-toggle]
+	const focused = [];
+	const waiting1 = {
+		ask: {
+			ask_id: "ask-1",
+			questions: [{ id: "q1", question: "Approve deploy?" }],
+			status: "open",
+		},
+		canAnswer: true,
+	};
+	const waiting2 = {
+		ask: {
+			ask_id: "ask-2",
+			questions: [{ id: "q2", question: "Pick target region?" }],
+			status: "open",
+		},
+		canAnswer: true,
+	};
+	const activeMount = await mountOverview(
+		t,
+		createElement(mod.OverviewAsksSection, {
+			sessionId: "s-asks-2",
+			askView: {
+				published: true,
+				rows: [waiting1, waiting2],
+				open: 2,
+				waiting: 2,
+				delivering: 0,
+				head: waiting1,
+			},
+			askExpanded: false,
+			sessionUnreadUpdates: 0,
+			fleetAsksOutstanding: 2,
+			onToggleAsks: () => {},
+			onFocusAsk: (id) => focused.push(id),
+			onOpenFleetAsks: () => {},
+		}),
+	);
+	const rows = activeMount.host.querySelectorAll("[data-overview-ask-row]");
+	assert.equal(rows.length, 2);
+	assert.equal(rows[0].hasAttribute("data-lo-ask-item-toggle"), true);
+	assert.equal(rows[0].getAttribute("aria-expanded"), "false");
+	assert.equal(rows[1].hasAttribute("data-lo-ask-item-toggle"), false);
+	assert.doesNotMatch(
+		activeMount.host.textContent ?? "",
+		/questions waiting/i,
+		"redundant N questions waiting row must be eliminated",
+	);
+	await act(async () => {
+		rows[1].click();
+	});
+	assert.deepEqual(focused, ["ask-2"]);
+});
+
+test("Files section renders highlights only, hides at 0 highlights, and caps at 5 with See all", async (t) => {
+	const makeFile = (id, highlighted, ts) => ({
+		id,
+		name: `${id}.ts`,
+		ref: { type: "path", path: `/work/src/${id}.ts` },
+		highlighted,
+		last_ts: ts,
+	});
+	const baseIndex = {
+		mode: "index",
+		state: "ready",
+		total: 308,
+		statComplete: true,
+		error: null,
+		coveredBytes: 0,
+		totalBytes: 0,
+		loadedRows: 308,
+		pendingTotal: 0,
+	};
+
+	// Unhighlighted files only -> returns null
+	const unhighlightedMount = await mountOverview(
+		t,
+		createElement(mod.OverviewFilesSection, {
+			sessionId: "s-files-1",
+			indexedFiles: {
+				...baseIndex,
+				rows: [
+					makeFile("plain-1", false, 100),
+					makeFile("plain-2", false, 200),
+				],
+			},
+			onOpenIndexedFile: () => {},
+			onOpenFilesView: () => {},
+		}),
+	);
+	assert.equal(
+		unhighlightedMount.host.querySelector('[data-overview-section="files"]'),
+		null,
+		"Files section must hide when zero highlighted files exist",
+	);
+
+	// 6 highlighted + 2 unhighlighted -> header count is 6, renders top 5 sorted by last_ts desc + See all
+	let openedFilesView = 0;
+	const highlightedMount = await mountOverview(
+		t,
+		createElement(mod.OverviewFilesSection, {
+			sessionId: "s-files-2",
+			indexedFiles: {
+				...baseIndex,
+				rows: [
+					makeFile("plain-new", false, 999),
+					makeFile("hi-1", true, 10),
+					makeFile("hi-2", true, 20),
+					makeFile("hi-3", true, 30),
+					makeFile("hi-4", true, 40),
+					makeFile("hi-5", true, 50),
+					makeFile("hi-6", true, 60),
+				],
+			},
+			onOpenIndexedFile: () => {},
+			onOpenFilesView: () => {
+				openedFilesView += 1;
+			},
+		}),
+	);
+	const filesHeader = highlightedMount.host.querySelector(
+		"button[aria-expanded]",
+	);
+	assert.equal(filesHeader?.getAttribute("aria-expanded"), "true");
+	assert.match(filesHeader?.textContent ?? "", /6/);
+	const fileRows = Array.from(
+		highlightedMount.host.querySelectorAll("[data-overview-file-row]"),
+		(el) => el.getAttribute("data-overview-file-row"),
+	);
+	assert.deepEqual(fileRows, [
+		"file:hi-6",
+		"file:hi-5",
+		"file:hi-4",
+		"file:hi-3",
+		"file:hi-2",
+	]);
+	const seeAll = Array.from(
+		highlightedMount.host.querySelectorAll("button"),
+	).find((b) => b.textContent?.trim() === "See all");
+	assert.ok(seeAll);
+	await act(async () => {
+		seeAll.click();
+	});
+	assert.equal(openedFilesView, 1);
+
+	// <= 5 highlighted files -> no See all button
+	const fewMount = await mountOverview(
+		t,
+		createElement(mod.OverviewFilesSection, {
+			sessionId: "s-files-3",
+			indexedFiles: {
+				...baseIndex,
+				rows: [makeFile("hi-a", true, 10), makeFile("hi-b", true, 20)],
+			},
+			onOpenIndexedFile: () => {},
+			onOpenFilesView: () => {},
+		}),
+	);
+	assert.equal(
+		fewMount.host.querySelectorAll("[data-overview-file-row]").length,
+		2,
+	);
+	assert.equal(
+		Array.from(fewMount.host.querySelectorAll("button")).some(
+			(b) => b.textContent?.trim() === "See all",
+		),
+		false,
+	);
+});
+
+test("Monitors, Wakes, and MCP (including with issues) start collapsed by default and expand on click", async (t) => {
+	const store = mod.useUiPreferencesStore;
+	store.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	const nowMs = Date.now();
+	const details = mod.deriveRunDetails({
+		nowMs,
+		todos: [],
+		jobs: [],
+		monitors: [
+			{
+				id: "m1",
+				name: "ci-build-watch",
+				tool: "bash",
+				arguments: { command: "gh pr checks" },
+				every_ms: 60_000,
+				until_at: null,
+				description: "Watch CI build",
+				notify: false,
+				sort_lines: false,
+				ignore: [],
+				cwd: "/synthetic/work",
+				created_at: nowMs - 120_000,
+				next_due_at: nowMs + 60_000,
+				last_checked_at: nowMs - 30_000,
+				check_count: 3,
+				consecutive_failures: 0,
+				disabled: false,
+				disabled_reason: null,
+			},
+		],
+		wakes: [
+			{
+				id: "w1",
+				message: "Check deployment status",
+				next_due_at: nowMs + 180_000,
+				created_at: nowMs - 60_000,
+				every_ms: null,
+				remaining: null,
+				limit: null,
+				fired_count: 0,
+			},
+		],
+	});
+	const mcpServers = [
+		{
+			name: "google",
+			status: "auth_required",
+			problem: true,
+			toolCount: null,
+			scope: "user",
+			transport: "http",
+			error: "Authorization required",
+			authUrl: null,
+			reauthCommand: null,
+		},
+		{
+			name: "github",
+			status: "connected",
+			problem: false,
+			toolCount: 12,
+			scope: "user",
+			transport: "stdio",
+			error: null,
+			authUrl: null,
+			reauthCommand: null,
+		},
+	];
+
+	const { host, render } = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				sessionId: "s-collapse-1",
+				runDetails: details,
+				mcpServers,
+			}),
+		),
+	);
+
+	// All three start collapsed by default
+	const monSection = host.querySelector('[data-overview-section="monitors"]');
+	const wakeSection = host.querySelector('[data-overview-section="wakes"]');
+	const mcpSection = host.querySelector('[data-overview-section="mcp"]');
+	assert.ok(monSection && wakeSection && mcpSection);
+	const monBtn = monSection.querySelector("button[aria-expanded]");
+	const wakeBtn = wakeSection.querySelector("button[aria-expanded]");
+	const mcpBtn = mcpSection.querySelector("button[aria-expanded]");
+	assert.equal(monBtn?.getAttribute("aria-expanded"), "false");
+	assert.equal(wakeBtn?.getAttribute("aria-expanded"), "false");
+	assert.equal(mcpBtn?.getAttribute("aria-expanded"), "false");
+	assert.ok(
+		mcpBtn?.innerHTML.includes("bg-danger-wash"),
+		"collapsed MCP header must show danger issue badge",
+	);
+	assert.ok(
+		mcpBtn?.querySelector('[aria-label="MCP · 1 issue"]'),
+		"collapsed MCP danger count must carry issue aria-label/title",
+	);
+	assert.doesNotMatch(
+		mcpSection.textContent ?? "",
+		/google/,
+		"collapsed MCP must not render server rows until expanded",
+	);
+
+	// Clicking each header expands it
+	await act(async () => {
+		monBtn?.click();
+		wakeBtn?.click();
+		mcpBtn?.click();
+	});
+	assert.equal(monBtn?.getAttribute("aria-expanded"), "true");
+	assert.equal(wakeBtn?.getAttribute("aria-expanded"), "true");
+	assert.equal(mcpBtn?.getAttribute("aria-expanded"), "true");
+	assert.match(mcpSection.textContent ?? "", /google/);
+	assert.match(mcpSection.textContent ?? "", /MCP · 1 connected/);
+
+	// Switching sessionId resets all three back to collapsed
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				sessionId: "s-collapse-2",
+				runDetails: details,
+				mcpServers,
+			}),
+		),
+	);
+	assert.equal(
+		host
+			.querySelector('[data-overview-section="monitors"] button[aria-expanded]')
+			?.getAttribute("aria-expanded"),
+		"false",
+	);
+	assert.equal(
+		host
+			.querySelector('[data-overview-section="wakes"] button[aria-expanded]')
+			?.getAttribute("aria-expanded"),
+		"false",
+	);
+	assert.equal(
+		host
+			.querySelector('[data-overview-section="mcp"] button[aria-expanded]')
+			?.getAttribute("aria-expanded"),
+		"false",
+	);
+});
+
+test("Overview PR row opens Antigravity-style hover card on inline-start side, preserves click, and dismisses on scroll", async (t) => {
+	const richPr = {
+		key: "github.com/damianvtran/local-operator-ui#2200",
+		url: "https://github.com/damianvtran/local-operator-ui/pull/2200",
+		forge: "github",
+		host: "github.com",
+		project: "damianvtran/local-operator-ui",
+		number: 2200,
+		relation: "opened",
+		via: null,
+		acted: [],
+		mention: { sources: ["assistant"], count: 1, last_at: 1700000000 },
+		link_only: false,
+		lanes: [],
+		fetched_at: 1700000000,
+		stale: false,
+		refresh_error: null,
+		fetch_state: "ready",
+		summary: {
+			state: "open",
+			draft: false,
+			title: "feat(ui): compact overview card defaults",
+			head_sha: "deadbeef",
+			head_ref: "feat/overview-card-compact-ux",
+			base_ref: "main",
+			author: "@damianvtran",
+			body_excerpt: "Shrinks Overview default height and adds PR hover cards.",
+			ci: { status: "success", total: 8, passed: 8, failed: 0, pending: 0 },
+			updated_at: 1700000000,
+			comments: 3,
+		},
+	};
+	let openedCodeReview = 0;
+	const store = mod.useUiPreferencesStore;
+	store.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+	const { host } = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				sessionId: "s-pr-hover",
+				codeRows: [richPr],
+				codeTotal: 1,
+				onOpenCodeReview: () => {
+					openedCodeReview += 1;
+				},
+			}),
+		),
+	);
+
+	const prBtn = host.querySelector("[data-overview-pr-row]");
+	assert.ok(prBtn);
+	assert.equal(
+		prBtn.getAttribute("title"),
+		null,
+		"PR row trigger must omit native title tooltip so it never collides with the hover card",
+	);
+
+	// Give jsdom realistic viewport and anchor geometry so Floating UI's flip()
+	// sees the real available space on the inline-start side in both LTR & RTL.
+	const origClientWidth = Object.getOwnPropertyDescriptor(
+		document.documentElement,
+		"clientWidth",
+	);
+	const origClientHeight = Object.getOwnPropertyDescriptor(
+		document.documentElement,
+		"clientHeight",
+	);
+	Object.defineProperty(document.documentElement, "clientWidth", {
+		configurable: true,
+		value: 1280,
+	});
+	Object.defineProperty(document.documentElement, "clientHeight", {
+		configurable: true,
+		value: 800,
+	});
+	let anchorLeft = 960;
+	prBtn.getBoundingClientRect = () =>
+		new globalThis.DOMRect(anchorLeft, 200, 280, 28);
+
+	const prevLocale = mod.currentLocale();
+	try {
+		// Focus PR row and wait past Radix 250ms openDelay
+		await act(async () => {
+			prBtn.focus();
+			await new Promise((resolve) => setTimeout(resolve, 320));
+		});
+		const card = document.querySelector("[data-lo-floating]");
+		assert.ok(card, "focusing Overview PR row must open floating hover card");
+		assert.equal(card.getAttribute("data-side"), "left");
+		const text = card.textContent ?? "";
+		assert.ok(text.includes("damianvtran/local-operator-ui#2200"));
+		assert.ok(text.includes("feat(ui): compact overview card defaults"));
+		assert.ok(text.includes("feat/overview-card-compact-ux \u2192 main"));
+		assert.ok(text.includes("@damianvtran"));
+		assert.ok(text.includes("8/8 passed"));
+		assert.ok(
+			text.includes("Shrinks Overview default height and adds PR hover cards."),
+		);
+
+		// Scrolling [data-overview-body] dismisses the hover card via capture listener
+		const body = host.querySelector("[data-overview-body]");
+		assert.ok(body);
+		await act(async () => {
+			body.dispatchEvent(new window.Event("scroll"));
+		});
+		assert.equal(
+			document.querySelector("[data-lo-floating]"),
+			null,
+			"scrolling [data-overview-body] must dismiss the PR hover card",
+		);
+
+		// Clicking the PR row button still opens Code Review
+		await act(async () => {
+			prBtn.click();
+		});
+		assert.equal(openedCodeReview, 1);
+
+		// RTL locale anchors the PR hover card on the inline-start side ("right")
+		anchorLeft = 16;
+		await act(async () => {
+			mod.setLocale("ur");
+		});
+		await act(async () => {
+			prBtn.blur();
+			prBtn.focus();
+			await new Promise((resolve) => setTimeout(resolve, 320));
+		});
+		const rtlCard = document.querySelector("[data-lo-floating]");
+		assert.ok(rtlCard);
+		assert.equal(rtlCard.getAttribute("data-side"), "right");
+	} finally {
+		await act(async () => {
+			mod.setLocale(prevLocale);
+		});
+		if (origClientWidth) {
+			Object.defineProperty(
+				document.documentElement,
+				"clientWidth",
+				origClientWidth,
+			);
+		} else {
+			Reflect.deleteProperty(document.documentElement, "clientWidth");
+		}
+		if (origClientHeight) {
+			Object.defineProperty(
+				document.documentElement,
+				"clientHeight",
+				origClientHeight,
+			);
+		} else {
+			Reflect.deleteProperty(document.documentElement, "clientHeight");
+		}
+	}
+});
+
+test("Projects section is collapsible and renders a sleek 2-line single-project row without permanent right chevron", async (t) => {
+	const project = {
+		id: "proj-1",
+		name: "Minimal Chrome",
+		status: "active",
+		milestone_summary: { total: 4, done: 2 },
+		progress_updated_at: Date.now() - 120_000,
+		progress_stale: true,
+	};
+	let openedProjectId = null;
+	const { host } = await mountOverview(
+		t,
+		createElement(mod.OverviewProjectsSection, {
+			sessionId: "s-proj-1",
+			projectsCapable: true,
+			enabled: true,
+			onOpenProject: (id) => {
+				openedProjectId = id;
+			},
+		}),
+		(client) => {
+			client.setQueryData(
+				["desktop", "projects", "session", "s-proj-1"],
+				[project],
+			);
+		},
+	);
+
+	const headerBtn = host.querySelector("button[aria-expanded]");
+	assert.ok(headerBtn);
+	assert.equal(headerBtn.getAttribute("aria-expanded"), "true");
+	const rowBtn = host.querySelector('[data-overview-project-row="proj-1"]');
+	assert.ok(rowBtn);
+	// Only the leading FolderKanban icon — NO permanent right chevron inside the row
+	assert.equal(rowBtn.querySelectorAll("svg").length, 1);
+	// 2 lines max inside the text column: line 1 (title + status), line 2 (dot-joined meta + age + stale dot)
+	const textCol = rowBtn.querySelector("span.flex-col");
+	assert.ok(textCol);
+	assert.equal(textCol.children.length, 2);
+
+	await act(async () => {
+		rowBtn.click();
+	});
+	assert.equal(openedProjectId, "proj-1");
+
+	// Collapsing header hides project row
+	await act(async () => {
+		headerBtn.click();
+	});
+	assert.equal(headerBtn.getAttribute("aria-expanded"), "false");
+	assert.equal(
+		host.querySelector('[data-overview-project-row="proj-1"]'),
+		null,
+	);
+});
+
+test("New Chat splash applies vertical optical-center counterbalance and balanced draft-target spacing", () => {
+	const messageInput = read(
+		"src/renderer/src/shared/components/composer/message-input.tsx",
+	);
+	assert.match(
+		messageInput,
+		/data-lo-composer-splash=""[\s\S]*?bandCentred[\s\S]*?pt-\[clamp\(0px,calc\(\(100vh-560px\)\*0\.45\),116px\)\]/,
+	);
+	assert.match(
+		messageInput,
+		/data-lo-composer-draft-target=""\s+className="-mt-1\.5 mb-2 flex w-full flex-col items-center gap-1"/,
+	);
+
+	const draftTarget = read(
+		"src/renderer/src/features/chat/components/chat-header-draft-target.tsx",
+	);
+	assert.match(
+		draftTarget,
+		/data-lo-splash-target-group=""\s+className="flex w-full flex-col items-center gap-2"/,
+	);
 });

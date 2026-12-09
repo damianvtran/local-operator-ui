@@ -11653,7 +11653,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					data-lo-composer-splash=""
 					className={cn(
 						"flex w-full flex-col items-center justify-center",
-						bandCentred ? "grow" : null,
+						// Counterbalance the bottom-docked composer's height on normal/tall
+						// windows so the splash reads optically centered while collapsing
+						// smoothly toward 0 on short viewports.
+						bandCentred
+							? "grow pt-[clamp(0px,calc((100vh-560px)*0.45),116px)]"
+							: null,
 						// The band's reason, for the same `grow` flip (Q3, see the band).
 						"transition-none",
 					)}
@@ -11694,7 +11699,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								{!noProvider && draftTargetSlot ? (
 									<div
 										data-lo-composer-draft-target=""
-										className="-mt-4 mb-1 flex w-full flex-col items-center gap-1"
+										className="-mt-1.5 mb-2 flex w-full flex-col items-center gap-1"
 									>
 										{draftTargetSlot}
 									</div>

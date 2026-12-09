@@ -1,6 +1,6 @@
 /**
  * Top rows of `<OverviewCard>`:
- * 1. Quick-Open Canvas rows (`Browser`, `Console`, `Files`, `Review`, `Projects`)
+ * 1. Quick-Open Canvas rows (`Browser`, `Console`, `Files`, `Review`)
  * 2. Subtle Session Context rows (active sessions ONLY: Agent/Team + Device)
  *
  * Every row shares the exact `h-7 px-2 rounded-sm text-body-sm` cadence and
@@ -21,13 +21,7 @@ import {
 	resolveDrawnRightSlotPane,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import {
-	FolderKanban,
-	FolderOpen,
-	GitPullRequest,
-	Globe,
-	Terminal,
-} from "lucide-react";
+import { FolderOpen, GitPullRequest, Globe, Terminal } from "lucide-react";
 import { type FC, memo, useMemo } from "react";
 import { ChatDeviceSlot } from "../../device/chat-device-slot";
 import {
@@ -58,13 +52,10 @@ export type OverviewQuickLinksProps = {
 	canvasFileCount: number | null;
 	codeTotal: number;
 	codeNeedsAttention: boolean;
-	projectsCapable: boolean;
-	linkedProjectsCount: number;
 	onOpenBrowser: () => void;
 	onOpenConsole: () => void;
 	onOpenFiles: () => void;
 	onOpenCodeReview: () => void;
-	onOpenProjects: () => void;
 };
 
 export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
@@ -75,13 +66,10 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 		canvasFileCount,
 		codeTotal,
 		codeNeedsAttention,
-		projectsCapable,
-		linkedProjectsCount,
 		onOpenBrowser,
 		onOpenConsole,
 		onOpenFiles,
 		onOpenCodeReview,
-		onOpenProjects,
 	}) => {
 		useI18nLocale();
 		const drawnPane = useUiPreferencesStore(resolveDrawnRightSlotPane);
@@ -124,7 +112,6 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 		const consoleActive = canvasDrawn && activeCanvasTabKind === "console";
 		const filesActive = canvasDrawn && activeCanvasTabKind === "files";
 		const reviewActive = canvasDrawn && activeCanvasTabKind === "code-review";
-		const projectsActive = canvasDrawn && activeCanvasTabKind === "project";
 
 		return (
 			<OverviewSectionShell sectionId="quickLinks">
@@ -257,34 +244,6 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 							<OverviewCountBadge>{codeTotal}</OverviewCountBadge>
 						)}
 					</button>
-
-					{projectsCapable && (
-						<button
-							type="button"
-							data-overview-quick-link="projects"
-							onClick={onOpenProjects}
-							className={cn(
-								OVERVIEW_ROW_CLASS,
-								projectsActive && OVERVIEW_ROW_ACTIVE_CLASS,
-							)}
-						>
-							<FolderKanban
-								aria-hidden="true"
-								className={cn(
-									"size-3.5 shrink-0 transition-colors",
-									projectsActive
-										? "text-ink-muted"
-										: "text-ink-dim group-hover:text-ink-muted",
-								)}
-							/>
-							<span className="min-w-0 flex-1 truncate">
-								{t("ui.chat.overview.quick.projects")}
-							</span>
-							{linkedProjectsCount > 0 && (
-								<OverviewCountBadge>{linkedProjectsCount}</OverviewCountBadge>
-							)}
-						</button>
-					)}
 				</div>
 			</OverviewSectionShell>
 		);
@@ -314,7 +273,7 @@ export const OverviewSessionContext: FC<OverviewSessionContextProps> = memo(
 			>
 				<div
 					aria-hidden="true"
-					className="mx-1 my-1.5 h-px bg-hairline/60 group-first/sec:hidden"
+					className="mx-1 my-1 h-px bg-hairline/60 group-first/sec:hidden"
 				/>
 				<div
 					data-overview-context-rows=""

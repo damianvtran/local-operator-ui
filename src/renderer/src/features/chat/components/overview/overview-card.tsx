@@ -51,7 +51,6 @@ import type { CanonicalFrontendState } from "../../../../../../shared/desktop-se
 import type { AskQueueView } from "../../ask-queue";
 import type { SessionFile } from "../../canonical/session-files";
 import type { FileIndexState } from "../../canonical/use-session-files";
-import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
 import type { HeaderIdentityData } from "../chat-header-identity";
 import type { JobControls } from "../run-details/job-controls-model";
 import {
@@ -150,19 +149,16 @@ export type OverviewCardProps = {
 	sessionUnreadUpdates: number;
 	fleetAsksOutstanding: number;
 	indexedFiles: FileIndexState;
-	userAttachments: UserAttachmentsState;
 	canvasFileCount: number | null;
 	codeRows: readonly DesktopCodeRequestRow[];
 	codeTotal: number;
 	codeNeedsAttention: boolean;
 	projectsCapable: boolean;
-	linkedProjectsCount: number;
 	onOpenBrowser: () => void;
 	onOpenConsole: () => void;
 	onOpenFiles: () => void;
 	onOpenIndexedFile: (row: SessionFile) => void;
 	onOpenCodeReview: () => void;
-	onOpenProjects: () => void;
 	onOpenProject: (projectId: string) => void;
 	onOpenGoalsHistory: () => void;
 	onOpenSubagent: (childId: string) => void;
@@ -306,19 +302,16 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 	sessionUnreadUpdates,
 	fleetAsksOutstanding,
 	indexedFiles,
-	userAttachments,
 	canvasFileCount,
 	codeRows,
 	codeTotal,
 	codeNeedsAttention,
 	projectsCapable,
-	linkedProjectsCount,
 	onOpenBrowser,
 	onOpenConsole,
 	onOpenFiles,
 	onOpenIndexedFile,
 	onOpenCodeReview,
-	onOpenProjects,
 	onOpenProject,
 	onOpenGoalsHistory,
 	onOpenSubagent,
@@ -532,7 +525,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 
 			<div
 				data-overview-body=""
-				data-lo-pane-edge-cues="bottom"
+				data-lo-pane-edge-cues=""
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-2"
 			>
 				{quickLinksEnabled && (
@@ -543,13 +536,10 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 						canvasFileCount={canvasFileCount}
 						codeTotal={codeTotal}
 						codeNeedsAttention={codeNeedsAttention}
-						projectsCapable={projectsCapable}
-						linkedProjectsCount={linkedProjectsCount}
 						onOpenBrowser={onOpenBrowser}
 						onOpenConsole={onOpenConsole}
 						onOpenFiles={onOpenFiles}
 						onOpenCodeReview={onOpenCodeReview}
-						onOpenProjects={onOpenProjects}
 					/>
 				)}
 
@@ -569,6 +559,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 
 				{asksEnabled && (
 					<OverviewAsksSection
+						sessionId={sessionId}
 						askView={askView}
 						askExpanded={askExpanded}
 						sessionUnreadUpdates={sessionUnreadUpdates}
@@ -638,9 +629,8 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 
 				{filesEnabled && (
 					<OverviewFilesSection
+						sessionId={sessionId}
 						indexedFiles={indexedFiles}
-						userAttachments={userAttachments}
-						totalCount={canvasFileCount}
 						onOpenIndexedFile={onOpenIndexedFile}
 						onOpenFilesView={onOpenFiles}
 					/>
@@ -648,6 +638,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 
 				{mcpEnabled && (
 					<OverviewMcpSection
+						sessionId={sessionId ?? null}
 						servers={mcpServers}
 						grantRunning={mcpGrantRunning}
 						remedy={mcpRemedy}

@@ -22,19 +22,11 @@ import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import {
-	Bell,
-	Check,
-	ChevronRight,
-	CircleHelp,
-	FolderKanban,
-	Inbox,
-} from "lucide-react";
+import { Bell, Check, CircleHelp, FolderKanban, Inbox } from "lucide-react";
 import { type FC, memo, useState } from "react";
 import type { DesktopProject } from "../../../../../../shared/desktop-control-contract";
 import {
 	type AskQueueView,
-	askChipCountClause,
 	askChipDeadlineShort,
 	askChipLabel,
 } from "../../ask-queue";
@@ -46,6 +38,7 @@ import {
 	OverviewDisclosureButton,
 	OverviewSectionHeader,
 	OverviewSectionShell,
+	useSectionAutoExpand,
 } from "./overview-section-shell";
 
 /**
@@ -76,11 +69,20 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 	({ sessionId, projectsCapable, enabled, onOpenProject }) => {
 		useI18nLocale();
 		const [showAll, setShowAll] = useState(false);
+		const [prevSessionId, setPrevSessionId] = useState(sessionId);
+		if (prevSessionId !== sessionId) {
+			setPrevSessionId(sessionId);
+			setShowAll(false);
+		}
 		const query = useSessionProjects(
 			sessionId,
 			Boolean(sessionId) && projectsCapable && enabled,
 		);
 		const rows: readonly DesktopProject[] = query.data ?? [];
+		const { expanded, toggle } = useSectionAutoExpand(
+			rows.length,
+			sessionId ?? null,
+		);
 		if (!enabled || rows.length === 0) return null;
 
 		const nowMs = Date.now();
@@ -89,56 +91,61 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 			const name = projectDisplayName(project);
 			const meta = listRowMeta(project).filter((entry) => entry.key !== "live");
 			const age = progressAge(project.progress_updated_at, nowMs);
+			const subtitle = [
+				...meta.map((entry) => entry.text),
+				boardProgressText(age),
+			]
+				.filter(Boolean)
+				.join(" · ");
 			return (
 				<OverviewSectionShell sectionId="projects">
 					<OverviewSectionHeader
 						title={t("ui.chat.overview.section.projects")}
+						collapsible
+						expanded={expanded}
+						onToggle={toggle}
 					/>
-					<button
-						type="button"
-						data-overview-project-row={project.id}
-						aria-label={t("ui.canvas.projects.open_project", { name })}
-						onClick={() => onOpenProject(project.id)}
-						className={cn(
-							"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
-							"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
-							USER_CONTENT_CLASS,
-						)}
-					>
-						<FolderKanban
-							aria-hidden="true"
-							className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-						/>
-						<span className="flex min-w-0 flex-1 flex-col gap-1">
-							<span className="flex items-center gap-1.5">
-								<span className="min-w-0 flex-1 truncate text-body-sm text-ink-muted transition-colors group-hover:text-ink">
-									{name}
-								</span>
-								<OverviewProjectStatus status={project.status} />
-							</span>
-							{meta.length > 0 && (
-								<span className="truncate text-ink-dim text-meta">
-									{meta.map((entry) => entry.text).join(" · ")}
-								</span>
+					{expanded && (
+						<button
+							type="button"
+							data-overview-project-row={project.id}
+							aria-label={t("ui.canvas.projects.open_project", { name })}
+							onClick={() => onOpenProject(project.id)}
+							className={cn(
+								"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
+								"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+								USER_CONTENT_CLASS,
 							)}
-							<span className="flex items-center gap-1.5">
-								<span className="min-w-0 truncate text-ink-dim text-meta">
-									{boardProgressText(age)}
+						>
+							<FolderKanban
+								aria-hidden="true"
+								className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+							/>
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className="flex items-center gap-1.5">
+									<span className="min-w-0 flex-1 truncate text-body-sm text-ink-muted transition-colors group-hover:text-ink">
+										{name}
+									</span>
+									<OverviewProjectStatus status={project.status} />
 								</span>
-								{project.progress_stale && (
+								<span className="flex items-center gap-1.5">
 									<span
-										aria-label={t("ui.projects.project_model.stale")}
-										title={t("ui.projects.project_model.stale")}
-										className="size-1.5 shrink-0 rounded-full bg-warning"
-									/>
-								)}
+										title={subtitle}
+										className="min-w-0 truncate text-ink-dim text-meta"
+									>
+										{subtitle}
+									</span>
+									{project.progress_stale && (
+										<span
+											aria-label={t("ui.projects.project_model.stale")}
+											title={t("ui.projects.project_model.stale")}
+											className="size-1.5 shrink-0 rounded-full bg-warning"
+										/>
+									)}
+								</span>
 							</span>
-						</span>
-						<ChevronRight
-							aria-hidden="true"
-							className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted rtl:-scale-x-100"
-						/>
-					</button>
+						</button>
+					)}
 				</OverviewSectionShell>
 			);
 		}
@@ -149,40 +156,49 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.projects")}
 					count={rows.length}
+					collapsible
+					expanded={expanded}
+					onToggle={toggle}
 				/>
-				<ul className="flex flex-col gap-0.5">
-					{visible.map((project) => {
-						const name = projectDisplayName(project);
-						return (
-							<li key={project.id}>
-								<button
-									type="button"
-									data-overview-project-row={project.id}
-									aria-label={t("ui.canvas.projects.open_project", { name })}
-									onClick={() => onOpenProject(project.id)}
-									className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
-								>
-									<FolderKanban
-										aria-hidden="true"
-										className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-									/>
-									<span className="min-w-0 flex-1 truncate">{name}</span>
-									<OverviewProjectStatus status={project.status} />
-								</button>
-							</li>
-						);
-					})}
-				</ul>
-				{rows.length > OVERVIEW_SECTION_ROW_CAP && (
-					<OverviewDisclosureButton
-						label={
-							showAll
-								? t("ui.chat.overview.show_less")
-								: t("ui.chat.overview.see_all")
-						}
-						ariaExpanded={showAll}
-						onClick={() => setShowAll((prev) => !prev)}
-					/>
+				{expanded && (
+					<>
+						<ul className="flex flex-col gap-0.5">
+							{visible.map((project) => {
+								const name = projectDisplayName(project);
+								return (
+									<li key={project.id}>
+										<button
+											type="button"
+											data-overview-project-row={project.id}
+											aria-label={t("ui.canvas.projects.open_project", {
+												name,
+											})}
+											onClick={() => onOpenProject(project.id)}
+											className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
+										>
+											<FolderKanban
+												aria-hidden="true"
+												className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+											/>
+											<span className="min-w-0 flex-1 truncate">{name}</span>
+											<OverviewProjectStatus status={project.status} />
+										</button>
+									</li>
+								);
+							})}
+						</ul>
+						{rows.length > OVERVIEW_SECTION_ROW_CAP && (
+							<OverviewDisclosureButton
+								label={
+									showAll
+										? t("ui.chat.overview.show_less")
+										: t("ui.chat.overview.see_all")
+								}
+								ariaExpanded={showAll}
+								onClick={() => setShowAll((prev) => !prev)}
+							/>
+						)}
+					</>
 				)}
 			</OverviewSectionShell>
 		);
@@ -191,6 +207,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 OverviewProjectsSection.displayName = "OverviewProjectsSection";
 
 export type OverviewAsksSectionProps = {
+	sessionId?: string;
 	askView: AskQueueView;
 	askExpanded: boolean;
 	sessionUnreadUpdates: number;
@@ -204,6 +221,7 @@ export type OverviewAsksSectionProps = {
 
 export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 	({
+		sessionId,
 		askView,
 		askExpanded,
 		sessionUnreadUpdates,
@@ -215,145 +233,160 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 	}) => {
 		useI18nLocale();
 		const askNow = useAskClock(askView.waiting > 0);
-		const hasSessionAsks =
-			askView.rows.length > 0 || askView.open > 0 || askView.delivering > 0;
+		const activeAsksCount = askView.waiting + askView.delivering;
+		const hasActiveAsks = activeAsksCount > 0;
 		const hasUpdates = sessionUnreadUpdates > 0 && Boolean(onOpenUpdates);
-		if (!hasSessionAsks && !hasUpdates) return null;
+		const { expanded, toggle } = useSectionAutoExpand(
+			activeAsksCount + (hasUpdates ? 1 : 0),
+			sessionId ?? null,
+		);
+
+		// Hide completely once every ask is answered and no unread updates remain.
+		if (!hasActiveAsks && !hasUpdates) return null;
 
 		const waitingRows = askView.rows.filter((row) => row.canAnswer);
-		const headWaiting = waitingRows[0];
-		const headPrompt = headWaiting?.ask.questions[0]?.question?.trim() ?? "";
+		const visibleWaiting = waitingRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
 		const deadlineShort = askChipDeadlineShort(askView, askNow);
 		const askLabel = askChipLabel(askView, askExpanded, askNow);
-		const countClause = askChipCountClause(askView);
-		const waitingCount = askView.waiting;
 		const showFleetLink = fleetAsksOutstanding > askView.open;
 
 		return (
 			<OverviewSectionShell sectionId="asks">
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.asks")}
-					count={waitingCount > 0 ? waitingCount : undefined}
+					count={activeAsksCount > 0 ? activeAsksCount : undefined}
+					collapsible
+					expanded={expanded}
+					onToggle={toggle}
+					trailing={
+						deadlineShort ? (
+							<span className="shrink-0 text-ink-dim text-meta tabular-nums">
+								{deadlineShort}
+							</span>
+						) : null
+					}
 				/>
-				<div className="flex flex-col gap-0.5">
-					{hasSessionAsks && (
-						<button
-							type="button"
-							data-lo-ask-item-toggle=""
-							aria-expanded={askExpanded}
-							aria-label={askLabel}
-							title={askLabel}
-							onClick={() => {
-								if (askExpanded) {
-									onToggleAsks();
-									return;
-								}
-								if (onFocusAsk && headWaiting) {
-									onFocusAsk(headWaiting.ask.ask_id);
-									return;
-								}
-								onToggleAsks();
-							}}
-							className={cn(
-								"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
-								"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
-							)}
-						>
-							<CircleHelp
-								aria-hidden="true"
-								className="mt-0.5 size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-							/>
-							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-								<span className="flex items-center justify-between gap-1.5">
-									<span className="min-w-0 truncate text-body-sm text-ink-muted transition-colors group-hover:text-ink">
-										{askView.delivering > 0 && waitingCount === 0
-											? t("ui.chat.overview.asks_delivering")
-											: countClause}
-									</span>
-									{deadlineShort && (
-										<span className="shrink-0 text-ink-dim text-meta tabular-nums">
-											{deadlineShort}
-										</span>
-									)}
-								</span>
-								{headPrompt && waitingRows.length <= 1 && (
-									<span
-										title={headPrompt}
-										className={cn(
-											"line-clamp-2 text-ink-dim text-meta",
-											USER_CONTENT_CLASS,
-										)}
-									>
-										{headPrompt}
-									</span>
-								)}
-							</span>
-						</button>
-					)}
-
-					{waitingRows.length > 1 && onFocusAsk && (
-						<ul className="flex flex-col gap-0.5 ps-2">
-							{waitingRows.slice(0, OVERVIEW_SECTION_ROW_CAP).map((row) => {
-								const prompt =
-									row.ask.questions[0]?.question?.trim() ||
-									t("ui.chat.ask_panel.no_question_text");
-								return (
-									<li key={row.ask.ask_id}>
-										<button
-											type="button"
-											data-overview-ask-row={row.ask.ask_id}
-											title={prompt}
-											onClick={() => onFocusAsk(row.ask.ask_id)}
-											className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
-										>
-											<span className="min-w-0 flex-1 truncate text-ink-muted">
-												{prompt}
-											</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
-					)}
-
-					{hasUpdates && onOpenUpdates && (
-						<button
-							type="button"
-							data-overview-unread-updates=""
-							onClick={onOpenUpdates}
-							className={OVERVIEW_ROW_CLASS}
-						>
-							<Bell
-								aria-hidden="true"
-								className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-							/>
-							<span className="min-w-0 flex-1 truncate">
-								{t("ui.chat.overview.unread_updates", {
-									count: sessionUnreadUpdates,
+				{expanded && (
+					<div className="flex flex-col gap-0.5">
+						{visibleWaiting.length > 0 ? (
+							<ul className="flex flex-col gap-0.5">
+								{visibleWaiting.map((row, index) => {
+									const prompt =
+										row.ask.questions[0]?.question?.trim() ||
+										t("ui.chat.ask_panel.no_question_text");
+									const isLead = index === 0;
+									return (
+										<li key={row.ask.ask_id}>
+											<button
+												type="button"
+												data-lo-ask-item-toggle={isLead ? "" : undefined}
+												data-overview-ask-row={row.ask.ask_id}
+												aria-expanded={isLead ? askExpanded : undefined}
+												title={prompt}
+												onClick={() => {
+													if (
+														isLead &&
+														askExpanded &&
+														waitingRows.length === 1
+													) {
+														onToggleAsks();
+														return;
+													}
+													if (onFocusAsk) {
+														onFocusAsk(row.ask.ask_id);
+														return;
+													}
+													onToggleAsks();
+												}}
+												className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
+											>
+												<CircleHelp
+													aria-hidden="true"
+													className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+												/>
+												<span className="min-w-0 flex-1 truncate">
+													{prompt}
+												</span>
+											</button>
+										</li>
+									);
 								})}
-							</span>
-							<OverviewCountBadge>{sessionUnreadUpdates}</OverviewCountBadge>
-						</button>
-					)}
+							</ul>
+						) : askView.delivering > 0 ? (
+							<button
+								type="button"
+								data-lo-ask-item-toggle=""
+								aria-expanded={askExpanded}
+								aria-label={askLabel}
+								title={askLabel}
+								onClick={onToggleAsks}
+								className={OVERVIEW_ROW_CLASS}
+							>
+								<CircleHelp
+									aria-hidden="true"
+									className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+								/>
+								<span className="min-w-0 flex-1 truncate">
+									{t("ui.chat.overview.asks_delivering")}
+								</span>
+							</button>
+						) : askView.waiting > 0 ? (
+							<button
+								type="button"
+								data-lo-ask-item-toggle=""
+								aria-expanded={askExpanded}
+								aria-label={askLabel}
+								title={askLabel}
+								onClick={onToggleAsks}
+								className={OVERVIEW_ROW_CLASS}
+							>
+								<CircleHelp
+									aria-hidden="true"
+									className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+								/>
+								<span className="min-w-0 flex-1 truncate">{askLabel}</span>
+							</button>
+						) : null}
 
-					{showFleetLink && (
-						<button
-							type="button"
-							data-overview-fleet-asks=""
-							onClick={onOpenFleetAsks}
-							className={OVERVIEW_ROW_CLASS}
-						>
-							<Inbox
-								aria-hidden="true"
-								className="size-3.5 shrink-0 text-ink-dim"
-							/>
-							<span className="min-w-0 flex-1 truncate">
-								{t("ui.chat.overview.all_conversations")}
-							</span>
-							<OverviewCountBadge>{fleetAsksOutstanding}</OverviewCountBadge>
-						</button>
-					)}
-				</div>
+						{hasUpdates && onOpenUpdates && (
+							<button
+								type="button"
+								data-overview-unread-updates=""
+								onClick={onOpenUpdates}
+								className={OVERVIEW_ROW_CLASS}
+							>
+								<Bell
+									aria-hidden="true"
+									className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+								/>
+								<span className="min-w-0 flex-1 truncate">
+									{t("ui.chat.overview.unread_updates", {
+										count: sessionUnreadUpdates,
+									})}
+								</span>
+								<OverviewCountBadge>{sessionUnreadUpdates}</OverviewCountBadge>
+							</button>
+						)}
+
+						{showFleetLink && (
+							<button
+								type="button"
+								data-overview-fleet-asks=""
+								onClick={onOpenFleetAsks}
+								className={OVERVIEW_ROW_CLASS}
+							>
+								<Inbox
+									aria-hidden="true"
+									className="size-3.5 shrink-0 text-ink-dim"
+								/>
+								<span className="min-w-0 flex-1 truncate">
+									{t("ui.chat.overview.all_conversations")}
+								</span>
+								<OverviewCountBadge>{fleetAsksOutstanding}</OverviewCountBadge>
+							</button>
+						)}
+					</div>
+				)}
 			</OverviewSectionShell>
 		);
 	},
