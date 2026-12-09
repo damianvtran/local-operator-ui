@@ -6,7 +6,7 @@
 	"ui.teamBridge.messageEdit.edited_tooltip": "Đã chỉnh sửa {time}",
 	"ui.teamBridge.messageEdit.no_notify_hint": "Chỉnh sửa sẽ không gửi thông báo mới.",
 	"ui.teamBridge.messageEdit.error.window_closed": "Không thể chỉnh sửa tin nhắn này nữa. Đã hết thời gian cho phép chỉnh sửa.",
-	"ui.teamBridge.messageEdit.error.conflict": "Tin nhắn này đã được thay đổi ở nơi khác. Phiên bản mới nhất hiển thị bên dưới và nội dung bạn nhập vẫn được giữ. Hãy lưu lại để thay thế bằng nội dung của bạn.",
+	"ui.teamBridge.messageEdit.error.conflict": "Tin nhắn này đã được thay đổi ở nơi khác. Phiên bản mới nhất hiển thị bên dưới và nội dung bạn nhập vẫn được giữ. Hãy lưu lần nữa để thay thế phiên bản đó bằng nội dung của bạn.",
 	"ui.teamBridge.messageEdit.error.not_permitted": "Bạn không thể chỉnh sửa tin nhắn này.",
 	"ui.teamBridge.messageEdit.error.failed": "Không lưu được nội dung chỉnh sửa. Hãy thử lại.",
 	"ui.teamBridge.messageEdit.holds.edited_chip": "Đã chỉnh sửa",
@@ -14,6 +14,6 @@
 	"ui.teamBridge.messageEdit.latest_label": "Phiên bản mới nhất",
 	"ui.teamBridge.messageEdit.saving": "Đang lưu…",
 	"ui.teamBridge.messageEdit.key_hint": "Enter để lưu, Shift+Enter để xuống dòng, Esc để hủy.",
-	"ui.teamBridge.messageEdit.action_named": "Chỉnh sửa tin nhắn của {author}, gửi lúc {time}",
-	"ui.teamBridge.messageEdit.field_label": "Đang chỉnh sửa tin nhắn của {author}, gửi lúc {time}"
+	"ui.teamBridge.messageEdit.action_named": "Chỉnh sửa tin nhắn của {author}, gửi {time}",
+	"ui.teamBridge.messageEdit.field_label": "Đang chỉnh sửa tin nhắn của {author}, gửi {time}"
 }

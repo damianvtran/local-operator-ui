@@ -14,6 +14,6 @@
 	"ui.teamBridge.messageEdit.latest_label": "تازہ ترین ورژن",
 	"ui.teamBridge.messageEdit.saving": "محفوظ ہو رہا ہے…",
 	"ui.teamBridge.messageEdit.key_hint": "محفوظ کرنے کے لیے Enter، نئی لائن کے لیے Shift+Enter، منسوخ کرنے کے لیے Esc۔",
-	"ui.teamBridge.messageEdit.action_named": "{author} کے {time} کو بھیجے گئے پیغام میں ترمیم کریں",
-	"ui.teamBridge.messageEdit.field_label": "{author} کے {time} کو بھیجے گئے پیغام میں ترمیم جاری ہے"
+	"ui.teamBridge.messageEdit.action_named": "{author} کے {time} بھیجے گئے پیغام میں ترمیم کریں",
+	"ui.teamBridge.messageEdit.field_label": "{author} کے {time} بھیجے گئے پیغام میں ترمیم جاری ہے"
 }

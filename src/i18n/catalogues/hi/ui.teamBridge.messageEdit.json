@@ -14,6 +14,6 @@
 	"ui.teamBridge.messageEdit.latest_label": "नवीनतम संस्करण",
 	"ui.teamBridge.messageEdit.saving": "सहेजा जा रहा है…",
 	"ui.teamBridge.messageEdit.key_hint": "सहेजने के लिए Enter, नई पंक्ति के लिए Shift+Enter, रद्द करने के लिए Esc।",
-	"ui.teamBridge.messageEdit.action_named": "{author} का {time} को भेजा गया संदेश संपादित करें",
-	"ui.teamBridge.messageEdit.field_label": "{author} का {time} को भेजा गया संदेश संपादित किया जा रहा है"
+	"ui.teamBridge.messageEdit.action_named": "{author} का {time} भेजा गया संदेश संपादित करें",
+	"ui.teamBridge.messageEdit.field_label": "{author} का {time} भेजा गया संदेश संपादित किया जा रहा है"
 }

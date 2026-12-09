@@ -143380,8 +143380,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "0387791b08c564f58f34368241dc6a7151c6e6f0f04e1305477c2dc9a4fef892",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "8f9c41c8dbb827514320cf9eac431d08f061ee11bd3dead672f6daf36216257f",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143393,26 +143393,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-fr",
+					"instance": "0bae70481cc4-msgedit-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-fr.json",
-					"receipt_sha256": "df45c13d4cdb640cea185e6ebc21de556c0aff84c203311ab7b524729845c737",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: vous, imperative, Messages retenus/retenu matches ui.teamBridge.holds, Modifier le message/(modifié) match ui.community.message, ’ apostrophes; FR-1 colon U+202F fixed."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-fr.json",
+					"receipt_sha256": "f8b18b0c18f34484fe75434c8e0906057f5805217882d3589f9b63cc96addf19",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict now says below/replace (la = la dernière version); Dernière version; Enregistrement… as app-wide; Entrée/Maj+Entrée/Échap as composer hint; «envoyé le {time}» reads right with fr full date. No changes."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "0387791b08c564f58f34368241dc6a7151c6e6f0f04e1305477c2dc9a4fef892",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-fr.json",
+							"receipt_sha256": "df45c13d4cdb640cea185e6ebc21de556c0aff84c203311ab7b524729845c737",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: vous, imperative, Messages retenus/retenu matches ui.teamBridge.holds, Modifier le message/(modifié) match ui.community.message, ’ apostrophes; FR-1 colon U+202F fixed."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "2e381463fddcb4b46693a5c4329c258556767cca69a1c630086c0027b0307fbd",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "60491556396f6a63d74cd7f891ec957a09aebf96e85605dcf425b448f19fbccf",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143424,26 +143450,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-es",
+					"instance": "0bae70481cc4-msgedit-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-es.json",
-					"receipt_sha256": "5b9b0e35e6cd54ea22189b3182b48c08ccc48f3eda587fd14fd10180304dcbb6",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: tú, infinitive buttons, retenido matches ui.teamBridge.holds, Editar mensaje/(editado) match ui.community.message, Editado el {time} reads with the full es date. Clean, no edits."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-es.json",
+					"receipt_sha256": "2f95e753f831a9cb30d623145f87be64f669cc00396d87337f27b2b9aa3dea76",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict says Abajo/reemplazarla (version); Versión más reciente; Guardando… as app-wide; key hint mirrors composer hint; «enviado el {time}» reads right with es full date. No changes."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "2e381463fddcb4b46693a5c4329c258556767cca69a1c630086c0027b0307fbd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-es.json",
+							"receipt_sha256": "5b9b0e35e6cd54ea22189b3182b48c08ccc48f3eda587fd14fd10180304dcbb6",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: tú, infinitive buttons, retenido matches ui.teamBridge.holds, Editar mensaje/(editado) match ui.community.message, Editado el {time} reads with the full es date. Clean, no edits."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "a1acfca76b3591f95ab0217d11e0fcf7ff08a88f82fbe27d310b5fe4b5c65732",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "0da53e745945b54c8cb42372a912de27f45ae967815d0d6b1ec186ab65a73d69",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143455,26 +143507,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-zh-CN",
+					"instance": "0bae70481cc4-msgedit-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-zh-CN.json",
-					"receipt_sha256": "fa0e0a76df72403f0b0c59cebd2ab862d9b8480d2d58fae1841364f1c4396d89",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: 你, 暂扣 matches ui.teamBridge.holds, 编辑消息/（已编辑） match ui.community.message, full-width punctuation, 请 on directives; ZH-1 placeholder spacing and ZH-2 pronoun fixed."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-zh-CN.json",
+					"receipt_sha256": "421d014b2bd3d799cae9f0c171a32bf1ee0672cf1dab0545fdc8ef86b854a7c0",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict says 下方/替换它; 正在保存…… as app-wide; key hint mirrors composer hint (按Enter…); 编辑{author}于{time}发送的消息, no space before digits (a00c34c09b05). No changes."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "a1acfca76b3591f95ab0217d11e0fcf7ff08a88f82fbe27d310b5fe4b5c65732",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-zh-CN.json",
+							"receipt_sha256": "fa0e0a76df72403f0b0c59cebd2ab862d9b8480d2d58fae1841364f1c4396d89",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: 你, 暂扣 matches ui.teamBridge.holds, 编辑消息/（已编辑） match ui.community.message, full-width punctuation, 请 on directives; ZH-1 placeholder spacing and ZH-2 pronoun fixed."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "90aab0ebfa2508a00bcf998607ed1d528ddf1afe7e24b62a520925297fb8f583",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "89c44915a4c23c13772aa6a0a8ed4222b937effe9279d25c94804a66c7a0d0ea",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143486,26 +143564,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-ru",
+					"instance": "0bae70481cc4-msgedit-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-ru.json",
-					"receipt_sha256": "e7b452bf2d6d10eb2e0bde8dbb236720cf2eb155612ae1664431d125214d170e",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: вы, impersonal, задержано matches ui.teamBridge.holds, Изменить сообщение/(изменено) match ui.community.message, ё kept; RU-1 сохранён ambiguity, RU-2 calque, RU-3 dropped \"instead\" fixed."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-ru.json",
+					"receipt_sha256": "5760824661e8c899ff1445d09962b354df8d88d8d1bb0f811fb045262834f369",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict keeps «остался в поле» (a00c34c09b05 fix), «заменить её» = версию; Сохранение…; Enter — сохранить pattern of composer hint; «отправлено: {time}» like edited_tooltip. No changes."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "90aab0ebfa2508a00bcf998607ed1d528ddf1afe7e24b62a520925297fb8f583",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-ru.json",
+							"receipt_sha256": "e7b452bf2d6d10eb2e0bde8dbb236720cf2eb155612ae1664431d125214d170e",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: вы, impersonal, задержано matches ui.teamBridge.holds, Изменить сообщение/(изменено) match ui.community.message, ё kept; RU-1 сохранён ambiguity, RU-2 calque, RU-3 dropped \"instead\" fixed."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "a2e65f2f453783ea6840bcf6b76edae9522bf9e5bbfb4e778e9c410b557487dc",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "c8b0e580454ac9066ad298ab93d4bf99044a0badeadf73772cc3e4d64fd3882b",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143517,26 +143621,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-vi",
+					"instance": "0bae70481cc4-msgedit-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-vi.json",
-					"receipt_sha256": "75e7e9d39573c1725690c424deb4ca92368af7d7d3f6fc4c0629e9b5fbeed741",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: bạn, NFC, bị giữ matches ui.teamBridge.holds; VI-1 doubled lúc in tooltip (major) fixed; VI-2 chỉnh sửa aligned with ui.teamBridge.edit/ui.community.message; VI-3, VI-4 fixed."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-vi.json",
+					"receipt_sha256": "21bcaf67bab022959b4f13df75090a0fc85a24c956dbce93b4ab1dbd8caf3a65",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: chỉnh sửa kept (a00c34c09b05). VI-D1 MAJOR fixed: gửi lúc {time} doubled lúc (vi full date starts with lúc). VI-D2 fixed: conflict lưu lại -> lưu lần nữa, names the replaced version."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "a2e65f2f453783ea6840bcf6b76edae9522bf9e5bbfb4e778e9c410b557487dc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-vi.json",
+							"receipt_sha256": "75e7e9d39573c1725690c424deb4ca92368af7d7d3f6fc4c0629e9b5fbeed741",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: bạn, NFC, bị giữ matches ui.teamBridge.holds; VI-1 doubled lúc in tooltip (major) fixed; VI-2 chỉnh sửa aligned with ui.teamBridge.edit/ui.community.message; VI-3, VI-4 fixed."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "9365645e9a7d3bc6f9e0238ec68f6a7f42412e8fa42b51cd7fd67bee2ecba7fe",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "d1c164f7fc0ea30030a7b9c2a20af4e93f3bfa5f3c502b3c1a4b3a77704ea83a",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143548,26 +143678,52 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-ur",
+					"instance": "0bae70481cc4-msgedit-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-ur.json",
-					"receipt_sha256": "208ea5f53a12be845827b0b435c5c5d49cc61f381a1e1878f8b5cb78dcb5de04",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: آپ, respectful imperative, ۔ full stops, zero bidi controls, روکے matches ui.teamBridge.holds, matches ui.community.message; UR-1 محفوظ (save) ambiguity in conflict fixed."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-ur.json",
+					"receipt_sha256": "cb31465e8c2709535365f1ffab46f8a4ce91b8a4a7bebef030d1aaa18538641e",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict keeps «یہیں موجود ہے» (a00c34c09b05 fix), محفوظ only for Save; محفوظ ہو رہا ہے… as app-wide; key hint mirrors composer hint. UR-D1 NIT fixed: doubled کو after ur full date in both names."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "9365645e9a7d3bc6f9e0238ec68f6a7f42412e8fa42b51cd7fd67bee2ecba7fe",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-ur.json",
+							"receipt_sha256": "208ea5f53a12be845827b0b435c5c5d49cc61f381a1e1878f8b5cb78dcb5de04",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: آپ, respectful imperative, ۔ full stops, zero bidi controls, روکے matches ui.teamBridge.holds, matches ui.community.message; UR-1 محفوظ (save) ambiguity in conflict fixed."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.messageEdit",
-			"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
-			"target_sha256": "3708131598cfe6fe195a5ef02a01ffba400d9473f17a5ea7fbd61b0ac9e9290c",
+			"source_sha256": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+			"target_sha256": "74fa1843f476722007fd649e0832c85014d2c21c398224e9d6de12825f17a540",
 			"translator": {
 				"agent": "coder-77090e5978c0",
 				"model": "anthropic/claude-opus-5-5",
@@ -143579,20 +143735,46 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a00c34c09b05-msgedit-hi",
+					"instance": "0bae70481cc4-msgedit-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a00c34c09b05-msgedit-hi.json",
-					"receipt_sha256": "c085968776b0d57f5d9aa651e7e24e20bf2160525445cf19902c5cd1e3a1d264",
-					"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
-					"note": "12 keys vs en+context: आप, polite imperative, । danda, रोके matches ui.teamBridge.holds, संदेश संपादित करें/(संपादित) match ui.community.message, सूचना matches ui.teamBridge.notify. Clean, no edits."
+					"receipt": "i18n/receipts/0bae70481cc4-msgedit-hi.json",
+					"receipt_sha256": "f112a6e6ea389ba0aeac43aeccb1cbe9648d2ce21df6ceb016b5ca59bab9aec2",
+					"scope": "PR #2280 delta of ui.teamBridge.messageEdit: error.conflict changed; latest_label, saving, key_hint, action_named, field_label new (independent consolidated re-audit)",
+					"note": "Delta re-audit: conflict says नीचे/दोबारा सहेजें; सहेजा जा रहा है… as app-wide; key hint mirrors composer hint. HI-D1 fixed: «{time} को» gave «बजे को» after hi full date-time; dropped को in action_named and field_label."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+					"target_sha256": "3708131598cfe6fe195a5ef02a01ffba400d9473f17a5ea7fbd61b0ac9e9290c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "a00c34c09b05-msgedit-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a00c34c09b05-msgedit-hi.json",
+							"receipt_sha256": "c085968776b0d57f5d9aa651e7e24e20bf2160525445cf19902c5cd1e3a1d264",
+							"scope": "All 12 keys of new namespace ui.teamBridge.messageEdit (independent consolidated audit)",
+							"note": "12 keys vs en+context: आप, polite imperative, । danda, रोके matches ui.teamBridge.holds, संदेश संपादित करें/(संपादित) match ui.community.message, सूचना matches ui.teamBridge.notify. Clean, no edits."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		}
 	]
 }
