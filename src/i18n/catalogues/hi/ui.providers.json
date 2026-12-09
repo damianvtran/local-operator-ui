@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}: {brand}",
 	"ui.providers.provider_detail.code_expiry": "कोड की समय-सीमा {minutes, plural, other {{minutes, number, ::group-off} min}} में खत्म होगी",
 	"ui.providers.provider_detail.link_expiry": "लिंक की समय-सीमा {minutes, plural, other {{minutes, number, ::group-off} min}} में खत्म होगी",
-	"ui.providers.provider_detail.sign_in_again": "फिर साइन इन करें"
+	"ui.providers.provider_detail.sign_in_again": "फिर साइन इन करें",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "Google से साइन इन करें",
+	"ui.providers.google_ai_ultra.use_account": "खाते का उपयोग करें",
+	"ui.providers.google_ai_ultra.selected_account": "चयनित खाता",
+	"ui.providers.google_ai_ultra.switch_failed": "खाता बदला नहीं जा सका।"
 }
