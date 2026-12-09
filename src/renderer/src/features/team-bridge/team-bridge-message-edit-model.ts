@@ -99,11 +99,46 @@ export function teamBridgeMessageEdited(message: TeamBridgeMessage): boolean {
 	);
 }
 
+/**
+ * What one save names besides the text: the revision the editor opened (or
+ * adopted after a conflict it drew) and the attempt's idempotency key. Owned
+ * by the editor, never re-derived from the row at save time, because the row
+ * may have moved to a revision the person never saw.
+ */
+export type TeamBridgeMessageEditReceipt = {
+	expectedRevision: number;
+	clientRef: string;
+};
+
 export type TeamBridgeMessageEditFailure =
 	| "window_closed"
 	| "conflict"
 	| "not_permitted"
 	| "failed";
+
+/**
+ * A refusal a retry of the same text cannot overcome: the window has passed,
+ * or the hub says this reader may not edit the message. Save stays disarmed
+ * after one until the text changes (design D4, UX U6).
+ */
+export function teamBridgeEditTerminalFailure(
+	failure: TeamBridgeMessageEditFailure,
+): boolean {
+	return failure === "window_closed" || failure === "not_permitted";
+}
+
+/**
+ * When Edit must disappear: the instant the hub's window closes for this
+ * message, or `null` when the timestamp does not parse (the gate already
+ * refuses such a row).
+ */
+export function teamBridgeEditDeadline(
+	message: TeamBridgeMessage,
+	windowSeconds: number,
+): number | null {
+	const created = Date.parse(message.created_at);
+	return Number.isNaN(created) ? null : created + windowSeconds * 1000;
+}
 
 /**
  * Map a refusal (core relays the hub's code as `DesktopControlError.code`,

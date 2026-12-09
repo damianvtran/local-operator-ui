@@ -89,6 +89,7 @@ export function TeamBridgeMessageToolbar({
 	reactions,
 	onReply,
 	onEdit,
+	editLabel,
 	editRef,
 	forceVisible = false,
 }: {
@@ -98,6 +99,11 @@ export function TeamBridgeMessageToolbar({
 	onReply?: () => void;
 	/** Edit this message inline; passed only when the row's edit gate is open. */
 	onEdit?: () => void;
+	/**
+	 * Edit's accessible name naming the message (author, time); the tooltip
+	 * keeps the short visible "Edit message".
+	 */
+	editLabel?: string;
 	/** Where the row returns focus when its editor closes. */
 	editRef?: Ref<HTMLButtonElement>;
 	/** Story/capture seed only: show the toolbar without hover or focus. */
@@ -275,6 +281,7 @@ export function TeamBridgeMessageToolbar({
 						{...item()}
 						ref={editRef}
 						label={t("ui.teamBridge.messageEdit.action")}
+						aria-label={editLabel ?? t("ui.teamBridge.messageEdit.action")}
 						onClick={onEdit}
 						data-message-edit-action=""
 					>

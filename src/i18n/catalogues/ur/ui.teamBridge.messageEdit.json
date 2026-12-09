@@ -6,9 +6,14 @@
 	"ui.teamBridge.messageEdit.edited_tooltip": "ترمیم کی گئی: {time}",
 	"ui.teamBridge.messageEdit.no_notify_hint": "ترامیم سے کوئی نئی اطلاع نہیں بھیجی جاتی۔",
 	"ui.teamBridge.messageEdit.error.window_closed": "اس پیغام میں اب ترمیم نہیں کی جا سکتی۔ ترمیم کا وقت گزر چکا ہے۔",
-	"ui.teamBridge.messageEdit.error.conflict": "یہ پیغام کسی اور جگہ بدل دیا گیا۔ اب تازہ ترین ورژن دکھایا جا رہا ہے اور آپ کا لکھا ہوا متن یہیں موجود ہے: اسے دیکھیں، پھر دوبارہ محفوظ کریں۔",
+	"ui.teamBridge.messageEdit.error.conflict": "یہ پیغام کسی اور جگہ بدل دیا گیا۔ تازہ ترین ورژن نیچے دکھایا گیا ہے اور آپ کا لکھا ہوا متن یہیں موجود ہے۔ اسے اپنے متن سے بدلنے کے لیے دوبارہ محفوظ کریں۔",
 	"ui.teamBridge.messageEdit.error.not_permitted": "آپ اس پیغام میں ترمیم نہیں کر سکتے۔",
 	"ui.teamBridge.messageEdit.error.failed": "آپ کی ترمیم محفوظ نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
 	"ui.teamBridge.messageEdit.holds.edited_chip": "ترمیم شدہ",
-	"ui.teamBridge.messageEdit.holds.superseded": "بھیجنے والے نے روکے جانے کے بعد اس پیغام میں ترمیم کی۔ اس کے بجائے ترمیم شدہ ورژن دیکھیں۔"
+	"ui.teamBridge.messageEdit.holds.superseded": "بھیجنے والے نے روکے جانے کے بعد اس پیغام میں ترمیم کی۔ اس کے بجائے ترمیم شدہ ورژن دیکھیں۔",
+	"ui.teamBridge.messageEdit.latest_label": "تازہ ترین ورژن",
+	"ui.teamBridge.messageEdit.saving": "محفوظ ہو رہا ہے…",
+	"ui.teamBridge.messageEdit.key_hint": "محفوظ کرنے کے لیے Enter، نئی لائن کے لیے Shift+Enter، منسوخ کرنے کے لیے Esc۔",
+	"ui.teamBridge.messageEdit.action_named": "{author} کے {time} کو بھیجے گئے پیغام میں ترمیم کریں",
+	"ui.teamBridge.messageEdit.field_label": "{author} کے {time} کو بھیجے گئے پیغام میں ترمیم جاری ہے"
 }

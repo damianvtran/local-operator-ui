@@ -15824,6 +15824,7 @@ export type MessageParams = {
 	"ui.teamBridge.leave.name": undefined;
 	"ui.teamBridge.leave.name_attention": { count: number };
 	"ui.teamBridge.messageEdit.action": undefined;
+	"ui.teamBridge.messageEdit.action_named": { author: string; time: string };
 	"ui.teamBridge.messageEdit.cancel": undefined;
 	"ui.teamBridge.messageEdit.edited": undefined;
 	"ui.teamBridge.messageEdit.edited_tooltip": { time: string };
@@ -15831,10 +15832,14 @@ export type MessageParams = {
 	"ui.teamBridge.messageEdit.error.failed": undefined;
 	"ui.teamBridge.messageEdit.error.not_permitted": undefined;
 	"ui.teamBridge.messageEdit.error.window_closed": undefined;
+	"ui.teamBridge.messageEdit.field_label": { author: string; time: string };
 	"ui.teamBridge.messageEdit.holds.edited_chip": undefined;
 	"ui.teamBridge.messageEdit.holds.superseded": undefined;
+	"ui.teamBridge.messageEdit.key_hint": undefined;
+	"ui.teamBridge.messageEdit.latest_label": undefined;
 	"ui.teamBridge.messageEdit.no_notify_hint": undefined;
 	"ui.teamBridge.messageEdit.save": undefined;
+	"ui.teamBridge.messageEdit.saving": undefined;
 	"ui.teamBridge.rename.cancel": undefined;
 	"ui.teamBridge.rename.description": { kind: string };
 	"ui.teamBridge.rename.error.archived": { kind: string };

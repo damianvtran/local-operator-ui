@@ -1,6 +1,6 @@
 {
 	"ui.teamBridge.messageEdit.action": {
-		"role": "icon button accessible name and tooltip, and the inline editor field's label",
+		"role": "icon button tooltip (and its accessible name where no fuller name is available)",
 		"tone": "plain, action",
 		"length": "Short; a tooltip beside a pencil icon.",
 		"placeholders": {},
@@ -55,7 +55,7 @@
 		"tone": "plain, helpful",
 		"length": "One or two sentences.",
 		"placeholders": {},
-		"note": "The message was edited again elsewhere (for example in another window) before this save. The app reloads the newest version and keeps what the person typed in the field, so they can review and save again."
+		"note": "The message was edited again elsewhere (for example in another window) before this save. The app shows the newest version as a quote directly below this sentence, labelled with ui.teamBridge.messageEdit.latest_label, and keeps what the person typed in the field. Saving again replaces that newest version with the typed text; say so plainly. 'Below' refers to that quote."
 	},
 	"ui.teamBridge.messageEdit.error.not_permitted": {
 		"role": "inline error under the editor",
@@ -84,5 +84,46 @@
 		"length": "One or two sentences.",
 		"placeholders": {},
 		"note": "Deliver or Discard was refused because the sender edited the message after it was held. The original can no longer be released; the edited version is listed as its own held message. Use the same word for \"held\" as the Held messages list."
+	},
+	"ui.teamBridge.messageEdit.latest_label": {
+		"role": "caption above a read-only quote under the inline editor",
+		"tone": "quiet, factual",
+		"length": "Two or three words.",
+		"placeholders": {},
+		"note": "After a conflict, labels the quoted text of the newest version of the message, saved elsewhere. Not a button."
+	},
+	"ui.teamBridge.messageEdit.saving": {
+		"role": "button label while a save is in progress",
+		"tone": "plain, status",
+		"length": "One short word plus an ellipsis; replaces Save on the same button.",
+		"placeholders": {},
+		"note": "Shown on the Save button of the inline message editor while the edit is being saved. Use the locale's usual in-progress form, as other Saving… labels in the app."
+	},
+	"ui.teamBridge.messageEdit.key_hint": {
+		"role": "keyboard hint under the inline editor",
+		"tone": "neutral, instructional",
+		"length": "One short sentence; shares a line with the no-notifications hint and the Cancel/Save buttons.",
+		"placeholders": {},
+		"note": "Names the three key gestures, in the same pattern as ui.teamBridge.composer.hint. Key names (Enter, Shift+Enter, Esc) stay as the composer hint writes them in this locale; only the actions are copy."
+	},
+	"ui.teamBridge.messageEdit.action_named": {
+		"role": "screen-reader name of the Edit icon button",
+		"tone": "plain, action",
+		"length": "Short phrase; not shown on screen.",
+		"placeholders": {
+			"author": "Display name of the message's sender (the reader themself), e.g. 'Ada Park'.",
+			"time": "Full localized date and time the message was sent, e.g. 'Tuesday, December 8, 2026 at 11:40 AM'."
+		},
+		"note": "Lets a screen-reader user tell which message an Edit button belongs to. Same verb as ui.teamBridge.messageEdit.action."
+	},
+	"ui.teamBridge.messageEdit.field_label": {
+		"role": "screen-reader name of the inline editor's text field",
+		"tone": "plain",
+		"length": "Short phrase; not shown on screen.",
+		"placeholders": {
+			"author": "Display name of the message's sender (the reader themself), e.g. 'Ada Park'.",
+			"time": "Full localized date and time the message was sent, e.g. 'Tuesday, December 8, 2026 at 11:40 AM'."
+		},
+		"note": "Names the field holding the text being edited, so two open editors are told apart. Describes an ongoing action (editing), not a command."
 	}
 }

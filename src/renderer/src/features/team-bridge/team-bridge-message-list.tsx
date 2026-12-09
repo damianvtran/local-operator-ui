@@ -1,6 +1,7 @@
 import { Spinner } from "@shared/components/common/spinner";
 import { Badge } from "@shared/components/ui/badge";
 import { Skeleton } from "@shared/components/ui/skeleton";
+import { Tooltip } from "@shared/components/ui/tooltip";
 import { formatDate, formatTime, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -50,7 +51,9 @@ import {
 	teamBridgeEventAnchors,
 } from "./team-bridge-member-events-model";
 import {
+	type TeamBridgeMessageEditReceipt,
 	canEditTeamBridgeMessage,
+	teamBridgeEditDeadline,
 	teamBridgeMessageEdited,
 } from "./team-bridge-message-edit-model";
 import { TeamBridgeMessageEditor } from "./team-bridge-message-editor";
@@ -267,11 +270,23 @@ export type TeamBridgeRowPresentation = {
  * dead end the fail-closed rule forbids. Per-row eligibility (own, human,
  * server row, in the window) is `canEditTeamBridgeMessage`.
  */
+/* The largest delay a browser timer honours (2^31-1 ms); see the row's
+   edit-window timer. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 export type TeamBridgeMessageEditContext = {
 	/** The hub's advertised window; never a client constant. */
 	windowSeconds: number;
-	/** Save one edit; resolves once the hub took it and history was re-read. */
-	save: (message: TeamBridgeMessage, body: string) => Promise<unknown>;
+	/**
+	 * Save one edit; resolves once the hub took it and history was re-read.
+	 * The receipt's revision is the one the editor opened (see the editor), never
+	 * the row's current one.
+	 */
+	save: (
+		message: TeamBridgeMessage,
+		body: string,
+		receipt: TeamBridgeMessageEditReceipt,
+	) => Promise<unknown>;
 	/** Injected clock for stories and tests; defaults to `Date.now`. */
 	now?: () => number;
 	/** Story/capture seed only: open this message's editor on mount. */
@@ -1168,15 +1183,39 @@ const MessageRowView: FC<MessageRowProps> = ({
 		editContext?.initialEditingId === message.id,
 	);
 	const editButton = useRef<HTMLButtonElement>(null);
+	const editClock = editContext?.now ?? Date.now;
+	/* Bumped by the window timer below so the row re-reads the clock. */
+	const [windowTick, setWindowTick] = useState(0);
 	const canEdit =
 		editContext !== undefined &&
 		delivery === undefined &&
 		canEditTeamBridgeMessage(message, {
 			accountId,
 			windowSeconds: editContext.windowSeconds,
-			nowMs: (editContext.now ?? Date.now)(),
+			nowMs: editClock(),
 			local,
 		});
+	/*
+	 * EDIT LEAVES ON TIME (review round 1, m1). One timer per editable row, at
+	 * `created_at + window`, re-renders the row so the gate drops the button;
+	 * no per-second tick. A browser clamps any delay over 2^31-1 ms (~24.8
+	 * days) to fire at once, so a longer wait is chained through `windowTick`.
+	 */
+	const editDeadline =
+		canEdit && editContext
+			? teamBridgeEditDeadline(message, editContext.windowSeconds)
+			: null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `windowTick` re-arms the timer after a clamped wait.
+	useEffect(() => {
+		if (editDeadline === null) return;
+		const delay = editDeadline - editClock();
+		if (delay <= 0) return;
+		const timer = setTimeout(
+			() => setWindowTick((tick) => tick + 1),
+			Math.min(delay, MAX_TIMER_DELAY_MS),
+		);
+		return () => clearTimeout(timer);
+	}, [editDeadline, editClock, windowTick]);
 	const showEditor = editing && editContext !== undefined && !local;
 	const closeEditor = () => {
 		setEditing(false);
@@ -1184,25 +1223,44 @@ const MessageRowView: FC<MessageRowProps> = ({
 	};
 	const edited = teamBridgeMessageEdited(message);
 	const editedAt = message.edited_at ? new Date(message.edited_at) : null;
-	const editedLabel = edited ? (
+	const editedTitle =
+		editedAt && !Number.isNaN(editedAt.getTime())
+			? t("ui.teamBridge.messageEdit.edited_tooltip", {
+					time: formatDate(
+						editedAt,
+						{ dateStyle: "full", timeStyle: "short" },
+						locale,
+					),
+				})
+			: null;
+	/*
+	 * THE EDITED TIME IS NAMED, NOT ONLY HOVERED (review n2, UX U8). With a
+	 * parseable `edited_at` the label is a machine-readable `<time>` whose
+	 * accessible name is "Edited <date>", so a screen reader's reading cursor
+	 * announces it, and the product Tooltip (not a native `title`) shows it on
+	 * hover. No tab stop: like the row's own timestamp it is text, not a
+	 * control, and a focusable `<time>` is a stop that does nothing (biome
+	 * `noNoninteractiveTabindex`). Without a time it stays a plain label.
+	 */
+	const editedLabel = !edited ? null : editedTitle && message.edited_at ? (
+		<Tooltip content={editedTitle}>
+			<time
+				data-message-edited=""
+				dateTime={message.edited_at}
+				aria-label={editedTitle}
+				className="shrink-0 cursor-default text-meta text-ink-dim"
+			>
+				{t("ui.teamBridge.messageEdit.edited")}
+			</time>
+		</Tooltip>
+	) : (
 		<span
 			data-message-edited=""
-			title={
-				editedAt && !Number.isNaN(editedAt.getTime())
-					? t("ui.teamBridge.messageEdit.edited_tooltip", {
-							time: formatDate(
-								editedAt,
-								{ dateStyle: "full", timeStyle: "short" },
-								locale,
-							),
-						})
-					: undefined
-			}
 			className="shrink-0 cursor-default text-meta text-ink-dim"
 		>
 			{t("ui.teamBridge.messageEdit.edited")}
 		</span>
-	) : null;
+	);
 	// @-mentions in the body: `message.mentions` when the hub sends it, else
 	// `@Name` matching (mentions/message-mentions.ts says why both).
 	const mentionRuns = useMessageMentions(message);
@@ -1286,6 +1344,9 @@ const MessageRowView: FC<MessageRowProps> = ({
 	const full = valid
 		? formatDate(at, { dateStyle: "full", timeStyle: "short" }, locale)
 		: "";
+	/* Whose message and when, in the Edit button's and the field's accessible
+	   names: two open editors must not both read as "Edit message" (UX U9). */
+	const editNames = { author: label, time: full };
 	const canMessage = Boolean(
 		member &&
 			onMessagePerson &&
@@ -1508,6 +1569,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					reactions={reactions}
 					onReply={canReply ? () => onReply(message) : undefined}
 					onEdit={canEdit && !showEditor ? () => setEditing(true) : undefined}
+					editLabel={t("ui.teamBridge.messageEdit.action_named", editNames)}
 					editRef={editButton}
 					forceVisible={forceToolbar}
 				/>
@@ -1602,7 +1664,8 @@ const MessageRowView: FC<MessageRowProps> = ({
 				{showEditor && editContext ? (
 					<TeamBridgeMessageEditor
 						message={message}
-						onSave={(body) => editContext.save(message, body)}
+						label={t("ui.teamBridge.messageEdit.field_label", editNames)}
+						onSave={(body, receipt) => editContext.save(message, body, receipt)}
 						onClose={closeEditor}
 					/>
 				) : alertCard ? (

@@ -125,6 +125,18 @@ const messages: Record<string, OwnerAuditMessage> = {
 		"Following up on the contract notes.",
 	),
 	bcmsg_old: audit("bcmsg_old", "Ben Tran", "Are we still on for the demo?"),
+	/* Human message edit: a PERSON's message (agents never edit) held, then
+	   edited by its sender; the edit is screened and held as its own row. */
+	bcmsg_edit_orig: audit(
+		"bcmsg_edit_orig",
+		"Ana Lee",
+		"The contract notes are attached; the renewal date is March 3.",
+	),
+	bcmsg_edit_rev: audit(
+		"bcmsg_edit_rev",
+		"Ana Lee",
+		"The contract notes are attached; the renewal date is March 13.",
+	),
 	bcmsg_decided: audit(
 		"bcmsg_decided",
 		"Renee Park",
@@ -501,15 +513,21 @@ export const Unscreened: Story = {
 	},
 };
 
-/* Human message edit: a held REVISION wears the "Edited" chip, and a Deliver
-   on the superseded original is refused with its own sentence. */
+/* Human message edit, two rows (design D3, UX U10): the superseded ORIGINAL,
+   no chip, carrying the `hold_superseded` refusal its Deliver met; and the
+   held REVISION with the "Edited" chip, which is what the owner releases. */
 export const EditedRevision: Story = {
 	args: {
-		items: items
-			.filter((item) => item.message_id === "bcmsg_failed")
-			.map((item) => ({ ...item, edit_of: "bcmsg_original", revision: 2 })),
+		items: [
+			hold("bcmsg_edit_orig", { held_at: "2026-11-18T09:00:00Z" }),
+			hold("bcmsg_edit_rev", {
+				held_at: "2026-11-18T09:04:00Z",
+				edit_of: "bcmsg_edit_orig",
+				revision: 2,
+			}),
+		],
 		refusals: {
-			bcmsg_failed: holdRefusalLabel("hold_superseded"),
+			bcmsg_edit_orig: holdRefusalLabel("hold_superseded"),
 		},
 	},
 };

@@ -29,9 +29,14 @@ import { createElement as h } from "react";
 const I18N_SEAM = /^@shared\/i18n(?:\/use-locale)?$|\/i18n\/messages$/;
 const API_SEAM = /^@shared\/api\/local-operator\/team-bridge-api$/;
 const PROSE_SEAM = /^\.\/team-bridge-markdown$/;
+/* The emoji probe draws on a canvas jsdom does not implement. */
+const FONT_SEAM = /^\.\/team-bridge-emoji-support$/;
 const ANY_SEAM = /.*/;
 const NO_NOTIFY_HINT = /ui\.teamBridge\.messageEdit\.no_notify_hint/;
 const ORIGINAL_BODY = /helo world/;
+const KEY_HINT = /ui\.teamBridge\.messageEdit\.key_hint/;
+const LATEST_LABEL = /ui\.teamBridge\.messageEdit\.latest_label/;
+const OTHER_WINDOW_TEXT = /OTHER WINDOW TEXT/;
 const dom = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
 	pretendToBeVisual: true,
@@ -70,6 +75,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export {TeamBridgeMessageList} from "./src/renderer/src/features/team-bridge/team-bridge-message-list";',
+			'export {TeamBridgeThreadPaneView} from "./src/renderer/src/features/team-bridge/team-bridge-thread-pane";',
 			'export * from "./src/renderer/src/features/team-bridge/team-bridge-message-edit-model";',
 			'export {holdRefusalLabel} from "./src/renderer/src/features/team-bridge/team-bridge-holds-model";',
 			'export {parseHoldsPage} from "./src/renderer/src/shared/api/local-operator/team-bridge-holds-api";',
@@ -94,17 +100,19 @@ const bundle = await build({
 		{
 			name: "external-boundaries",
 			setup(b) {
-				for (const filter of [I18N_SEAM, API_SEAM, PROSE_SEAM])
+				for (const filter of [I18N_SEAM, API_SEAM, PROSE_SEAM, FONT_SEAM])
 					b.onResolve({ filter }, (args) => ({
 						path: args.path,
 						namespace: "seam",
 					}));
 				b.onLoad({ filter: ANY_SEAM, namespace: "seam" }, (args) => ({
-					contents: args.path.includes("api/")
-						? "export const TeamBridgeApi={}; export const requireBridgeWriteAccount=(a)=>a; export class TeamBridgeAttachmentError extends Error {};"
-						: args.path.includes("markdown")
-							? "export const TeamBridgeMarkdown=({children})=>children;"
-							: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const translateRaw=(key)=>key;',
+					contents: args.path.includes("emoji-support")
+						? "export const canRenderEmoji=()=>true; export const warmEmojiProbeCache=()=>()=>{};"
+						: args.path.includes("api/")
+							? "export const TeamBridgeApi={}; export const requireBridgeWriteAccount=(a)=>a; export class TeamBridgeAttachmentError extends Error {};"
+							: args.path.includes("markdown")
+								? "export const TeamBridgeMarkdown=({children})=>children;"
+								: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const translateRaw=(key)=>key;',
 					loader: "js",
 				}));
 			},
@@ -115,9 +123,18 @@ const file = new URL(`./_message-edit-${process.pid}.mjs`, import.meta.url);
 await writeFile(file, bundle.outputFiles[0].text);
 const shipped = await import(file.href);
 await unlink(file);
-after(() => dom.window.close());
+/* Every root mounted, so a test that fails before its own `close()` is still
+   unmounted before the window goes: an editable row arms its window timer
+   (hours away in these fixtures), and a live timer would keep `node --test`
+   from exiting. */
+const liveRoots = new Set();
+after(async () => {
+	for (const root of liveRoots) await act(() => root.unmount());
+	dom.window.close();
+});
 const {
 	TeamBridgeMessageList,
+	TeamBridgeThreadPaneView,
 	messageEditCapability,
 	canEditTeamBridgeMessage,
 	teamBridgeEditExpectedRevision,
@@ -379,10 +396,12 @@ const mount = () => {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
+	liveRoots.add(root);
 	return {
 		host,
 		root,
 		close: async () => {
+			liveRoots.delete(root);
 			await act(() => root.unmount());
 			host.remove();
 		},
@@ -446,10 +465,18 @@ test("Edit shows only on your own human row inside the window, and only with bot
 		(button) => button.closest("[data-message-id]").dataset.messageId,
 	);
 	assert.deepEqual(shown, [own.id], "own row only");
+	// The accessible name says whose message and when (UX U9); the editor's
+	// field carries the same pair.
 	assert.equal(
 		editButtons(m.host)[0].getAttribute("aria-label"),
-		"ui.teamBridge.messageEdit.action",
+		'ui.teamBridge.messageEdit.action_named {"author":"Ada","time":"Monday"}',
 	);
+	await click(editButtons(m.host)[0]);
+	assert.equal(
+		rowOf(m.host, own.id).querySelector("textarea").getAttribute("aria-label"),
+		'ui.teamBridge.messageEdit.field_label {"author":"Ada","time":"Monday"}',
+	);
+	await press(rowOf(m.host, own.id).querySelector("textarea"), "Escape");
 	// Capability absent: no edit context, no button anywhere.
 	await render(m, {});
 	assert.equal(editButtons(m.host).length, 0, "no context, no Edit");
@@ -531,55 +558,242 @@ test("editor: Esc cancels without saving and Cancel does the same", async () => 
 	await m.close();
 });
 
-test("editor: a 409 conflict keeps the draft and says why; other refusals are worded", async () => {
+test("editor: a refresh while editing never moves expected_revision; the conflict shows the newer body, then adopts it", async () => {
 	const m = mount();
-	let refusal = { status: 409, code: "edit_conflict" };
+	/* A hub stand-in: revision 2 exists as soon as the other window saves it;
+	   any save naming another revision is refused as `edit_conflict`. */
+	let hubRevision = 1;
 	const saves = [];
 	const props = {
 		editContext: {
 			windowSeconds: WINDOW,
 			now: () => NOW,
-			save: async (message, body) => {
-				saves.push([message.revision ?? 1, body]);
-				if (refusal) throw Object.assign(new Error("refused"), refusal);
+			save: async (_message, body, receipt) => {
+				saves.push([receipt.expectedRevision, body]);
+				if (receipt.expectedRevision !== hubRevision)
+					throw Object.assign(new Error("refused"), {
+						status: 409,
+						code: "edit_conflict",
+					});
 			},
 		},
 	};
 	await render(m, props);
 	await click(editButtons(m.host)[0]);
-	const field = () => rowOf(m.host, own.id).querySelector("textarea");
+	const row = () => rowOf(m.host, own.id);
+	const field = () => row().querySelector("textarea");
 	await type(field(), "my careful fix");
+	// Another window saves revision 2; a background refresh lands it under
+	// the open editor. Nothing on screen shows it yet.
+	hubRevision = 2;
+	const newer = {
+		...own,
+		body: "OTHER WINDOW TEXT",
+		revision: 2,
+		edited: true,
+	};
+	await render(m, { ...props, messages: [newer] });
+	assert.equal(field().value, "my careful fix", "draft survives the refresh");
+	assert.equal(row().querySelector("[data-message-edit-latest]"), null);
 	await press(field(), "Enter");
-	assert.equal(field().value, "my careful fix", "the draft is kept");
+	assert.deepEqual(saves[0], [1, "my careful fix"], "the OPENED revision");
 	assert.equal(
-		rowOf(m.host, own.id).querySelector('[role="alert"]').textContent,
+		row().querySelector('[role="alert"]').textContent,
 		"ui.teamBridge.messageEdit.error.conflict",
 	);
-	// The owner's re-read lands a newer revision under the open editor: the
-	// draft stays, and the next save names the revision now on screen.
+	assert.equal(field().value, "my careful fix", "the draft is kept");
+	const latest = row().querySelector("[data-message-edit-latest]");
+	assert.ok(latest, "the conflict draws the newer body");
+	assert.match(latest.textContent, OTHER_WINDOW_TEXT);
+	assert.match(latest.textContent, LATEST_LABEL);
+	assert.ok(
+		field().getAttribute("aria-describedby").split(" ").includes(latest.id),
+		"the field is described by the quote",
+	);
+	// Only now, with revision 2 on screen, does the next save name it.
+	await press(field(), "Enter");
+	assert.deepEqual(saves.at(-1), [2, "my careful fix"]);
+	assert.equal(field(), null, "closes once the hub takes it");
+	await m.close();
+});
+
+test("editor: window_closed and not_permitted disarm Save until the text changes; other refusals keep it armed", async () => {
+	const m = mount();
+	let refusal = null;
+	const saves = [];
 	await render(m, {
-		...props,
-		messages: [{ ...own, body: "helo world!", revision: 2, edited: true }],
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (_message, body, receipt) => {
+				saves.push([body, receipt.clientRef]);
+				if (refusal) throw Object.assign(new Error("refused"), refusal);
+			},
+		},
 	});
-	assert.equal(field().value, "my careful fix", "draft survives the refresh");
+	await click(editButtons(m.host)[0]);
+	const row = () => rowOf(m.host, own.id);
+	const field = () => row().querySelector("textarea");
+	const save = () => row().querySelector("[data-message-edit-save]");
+	const alert = () => row().querySelector('[role="alert"]')?.textContent;
 	for (const [code, copy] of [
 		["edit_window_closed", "window_closed"],
 		["edit_not_permitted", "not_permitted"],
-		["conversation_archived", "failed"],
 	]) {
 		refusal = { status: 409, code };
+		await type(field(), `fix for ${code}`);
 		await press(field(), "Enter");
-		assert.equal(
-			rowOf(m.host, own.id).querySelector('[role="alert"]').textContent,
-			`ui.teamBridge.messageEdit.error.${copy}`,
-		);
-		assert.equal(field().value, "my careful fix");
+		assert.equal(alert(), `ui.teamBridge.messageEdit.error.${copy}`);
+		assert.equal(field().value, `fix for ${code}`, "draft kept");
+		assert.equal(save().disabled, true, `${code}: Save disarmed`);
+		const before = saves.length;
+		await press(field(), "Enter");
+		assert.equal(saves.length, before, `${code}: Enter is not a retry`);
+		await type(field(), `fix for ${code}!`);
+		assert.equal(save().disabled, false, `${code}: a changed text re-arms`);
 	}
-	refusal = null;
+	// A generic failure may be transient: Save stays armed, and the retry of
+	// the SAME text reuses its client_ref so the hub can deduplicate it.
+	refusal = { status: 500 };
+	await type(field(), "retry me");
 	await press(field(), "Enter");
-	assert.equal(field(), null, "closes once the hub takes it");
-	assert.deepEqual(saves[0], [1, "my careful fix"]);
-	assert.deepEqual(saves.at(-1), [2, "my careful fix"]);
+	assert.equal(alert(), "ui.teamBridge.messageEdit.error.failed");
+	assert.equal(save().disabled, false);
+	await press(field(), "Enter");
+	const [first, retry] = saves.slice(-2);
+	assert.equal(first[0], "retry me");
+	assert.equal(retry[1], first[1], "same text, same client_ref");
+	await type(field(), "retry me, changed");
+	await press(field(), "Enter");
+	assert.notEqual(saves.at(-1)[1], first[1], "changed text, new client_ref");
+	assert.equal(
+		new Set(saves.map(([, ref]) => ref)).size,
+		saves.length - 1,
+		"only the one retry shared a key",
+	);
+	await m.close();
+});
+
+test("editor: while a save is pending the editor is busy and Save says Saving", async () => {
+	const m = mount();
+	let finish;
+	await render(m, {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: () =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		},
+	});
+	await click(editButtons(m.host)[0]);
+	const row = () => rowOf(m.host, own.id);
+	const editor = () => row().querySelector("[data-message-editor]");
+	const save = () => row().querySelector("[data-message-edit-save]");
+	assert.equal(editor().getAttribute("aria-busy"), null);
+	assert.equal(save().textContent, "ui.teamBridge.messageEdit.save");
+	assert.match(row().textContent, KEY_HINT);
+	await type(row().querySelector("textarea"), "hello world");
+	await press(row().querySelector("textarea"), "Enter");
+	assert.equal(editor().getAttribute("aria-busy"), "true");
+	assert.equal(save().textContent, "ui.teamBridge.messageEdit.saving");
+	assert.equal(save().disabled, true);
+	await act(async () => {
+		finish();
+		await settle();
+	});
+	assert.equal(editor(), null, "closes once it lands");
+	await m.close();
+});
+
+test("Edit disappears when the window closes, on one timer and no tick", async () => {
+	const m = mount();
+	let clock = NOW;
+	// Inside the window by 30 ms of the story clock.
+	const closing = {
+		...own,
+		created_at: new Date(NOW - WINDOW * 1000 + 30).toISOString(),
+	};
+	const timers = [];
+	const realSetTimeout = globalThis.setTimeout;
+	globalThis.setTimeout = (fn, ms, ...rest) => {
+		timers.push(ms);
+		return realSetTimeout(fn, ms, ...rest);
+	};
+	try {
+		await render(m, {
+			messages: [closing],
+			editContext: {
+				windowSeconds: WINDOW,
+				now: () => clock,
+				save: async () => {},
+			},
+		});
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
+	}
+	assert.equal(editButtons(m.host).length, 1);
+	assert.ok(timers.includes(30), `one timer at the deadline: ${timers}`);
+	// The clock passing the deadline alone re-renders nothing ...
+	clock = NOW + 31;
+	assert.equal(editButtons(m.host).length, 1, "no per-second re-render");
+	// ... the deadline timer does.
+	await act(() => new Promise((resolve) => realSetTimeout(resolve, 60)));
+	assert.equal(editButtons(m.host).length, 0, "gone at the deadline");
+	await m.close();
+});
+
+test("thread pane: Esc in an editor cancels the edit and leaves the pane open", async () => {
+	const m = mount();
+	let closes = 0;
+	const root = { ...own, created_at: new Date(NOW - 60_000).toISOString() };
+	const reply = {
+		...root,
+		id: "bcmsg_reply0001",
+		seq: 2,
+		body: "my reply",
+		thread_root_id: root.id,
+	};
+	await act(() =>
+		m.root.render(
+			h(TeamBridgeThreadPaneView, {
+				root: { ...root, reply_count: 1 },
+				replies: [reply],
+				state: "ready",
+				labelFor: (sender) => sender.display_label,
+				accountId: "a",
+				onClose: () => {
+					closes += 1;
+				},
+				onRetry() {},
+				onSend: async () => {},
+				editContext: {
+					windowSeconds: WINDOW,
+					now: () => NOW,
+					save: async () => {},
+					initialEditingId: reply.id,
+				},
+			}),
+		),
+	);
+	await act(settle);
+	const pane = m.host.querySelector("aside");
+	assert.ok(pane, "the real pane mounted");
+	const field = rowOf(pane, reply.id).querySelector(
+		"[data-message-editor] textarea",
+	);
+	assert.ok(field, "the reply's editor is open inside the pane");
+	await press(field, "Escape");
+	assert.equal(closes, 0, "the pane stays open");
+	assert.equal(
+		rowOf(pane, reply.id).querySelector("[data-message-editor]"),
+		null,
+		"the editor closed",
+	);
+	// Control: the pane's own Esc still closes it from anywhere else inside.
+	await press(pane.querySelector("[data-thread-close]") ?? pane, "Escape");
+	assert.equal(closes, 1, "a second Esc closes the pane");
 	await m.close();
 });
 
@@ -593,10 +807,14 @@ test("the edited label follows the clock with an edited_at tooltip", async () =>
 	const label = m.host.querySelector("[data-message-edited]");
 	assert.ok(label);
 	assert.equal(label.textContent, "ui.teamBridge.messageEdit.edited");
+	// A machine-readable time with an accessible name, not a hover-only title.
+	assert.equal(label.tagName, "TIME");
+	assert.equal(label.getAttribute("datetime"), "2026-12-08T11:30:00Z");
 	assert.equal(
-		label.getAttribute("title"),
+		label.getAttribute("aria-label"),
 		'ui.teamBridge.messageEdit.edited_tooltip {"time":"Monday"}',
 	);
+	assert.equal(label.getAttribute("title"), null);
 	assert.equal(
 		label.previousElementSibling?.tagName,
 		"TIME",

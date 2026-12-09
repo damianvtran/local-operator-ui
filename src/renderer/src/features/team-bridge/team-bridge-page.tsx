@@ -173,8 +173,8 @@ import {
 import { TeamBridgeMembersPanel } from "./team-bridge-members-panel";
 import {
 	type TeamBridgeMessageEditCapability,
+	type TeamBridgeMessageEditReceipt,
 	messageEditCapability,
-	teamBridgeEditExpectedRevision,
 } from "./team-bridge-message-edit-model";
 import {
 	type TeamBridgeMessageEditContext,
@@ -1019,6 +1019,7 @@ export type TeamBridgePageViewProps = {
 	onEditMessage?: (
 		message: TeamBridgeMessage,
 		body: string,
+		receipt: TeamBridgeMessageEditReceipt,
 	) => Promise<unknown>;
 	onUpdate?: (
 		conversation: TeamBridgeConversation,
@@ -8064,7 +8065,7 @@ const TeamBridgeOwnedPage: FC<{
 					"team_bridge_message_edit",
 				)}
 				messageEditCapability={messageEditCapability(status.data)}
-				onEditMessage={(message, body) => {
+				onEditMessage={(message, body, receipt) => {
 					/* The tenant rides with the selection, so a row from any other
 					   conversation (a stale pane) is refused rather than edited
 					   under the wrong organization. */
@@ -8082,7 +8083,11 @@ const TeamBridgeOwnedPage: FC<{
 						messageId: message.id,
 						threadRootId: message.thread_root_id,
 						body,
-						expectedRevision: teamBridgeEditExpectedRevision(message),
+						/* The editor's opened revision, never the row's current one:
+						   `message` here may already be a refresh the person never
+						   saw (review round 1, M1). */
+						expectedRevision: receipt.expectedRevision,
+						clientRef: receipt.clientRef,
 					});
 				}}
 				onUpdate={(conversation, patch) => {

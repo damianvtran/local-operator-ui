@@ -119,6 +119,7 @@ import {
  * the badge aggregate is one cache shared by the sidebar and the page.
  */
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
+import { holdsKey } from "./team-bridge-holds-keys";
 import { teamBridgeKeys } from "./team-bridge-keys";
 import {
 	bridgeOwnerCurrent,
@@ -2168,7 +2169,10 @@ export type TeamBridgeMessageEditVariables = {
 	/* The thread root of an edited REPLY, so its thread page is re-read too. */
 	threadRootId?: string;
 	body: string;
+	/* The revision the editor opened (or adopted after a conflict it drew). */
 	expectedRevision: number;
+	/* The editor's idempotency key for this text; reused on a retry of it. */
+	clientRef: string;
 };
 
 /**
@@ -2201,9 +2205,10 @@ export function messageEditMutationOptions(
 				messageId: input.messageId,
 				body: input.body,
 				expectedRevision: input.expectedRevision,
-				// One idempotency key per press: a retried request with its answer
-				// lost is deduplicated by the hub, as a send's is.
-				clientRef: crypto.randomUUID(),
+				// Minted by the editor once per attempted text and reused when the
+				// person saves the same text again (see the editor), so the hub can
+				// deduplicate a retry whose first answer was lost.
+				clientRef: input.clientRef,
 				tenantId: input.tenantId,
 				expectedAccountId: accountId,
 			});
@@ -2214,9 +2219,20 @@ export function messageEditMutationOptions(
 			{ conversationId, tenantId, threadRootId },
 		) => {
 			if (!current()) return;
-			await client.invalidateQueries({
-				queryKey: teamBridgeKeys.messages(conversationId, tenantId),
-			});
+			/* The hold LIST too (review m3): editing a held message files a new
+			   held revision and supersedes the original, which would otherwise
+			   show only on the next holds poll. The list alone, `exact`, as after
+			   a decision (`team-bridge-holds-keys.ts` says why the per-hold
+			   lookups are not re-read). */
+			await Promise.all([
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.messages(conversationId, tenantId),
+				}),
+				client.invalidateQueries({
+					queryKey: holdsKey(accountId),
+					exact: true,
+				}),
+			]);
 			if (!threadRootId || !current()) return;
 			await client.invalidateQueries({
 				queryKey: teamBridgeKeys.replies(
