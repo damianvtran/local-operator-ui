@@ -840,7 +840,8 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 							{t("ui.providers.provider_grid.default")}
 						</span>
 					) : null}
-					{confirmSignOut === provider.id ? (
+					{confirmSignOut === provider.id &&
+					provider.id !== "google-ai-ultra" ? (
 						<div className="flex items-center gap-2">
 							<span className="text-body-sm text-ink">
 								{t("ui.providers.provider_grid.sign_out_of")}
@@ -955,7 +956,11 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 												: t("ui.providers.provider_grid.sign_in_again")
 											: t("ui.providers.provider_grid.check_connection")}
 								</DropdownMenuItem>
-								{!provider.local && provider.stored_credentials > 0 ? (
+								{/* Ultra's detail panel signs out one named account. Never
+								    present a provider-wide removal under that same label. */}
+								{!provider.local &&
+								provider.stored_credentials > 0 &&
+								provider.id !== "google-ai-ultra" ? (
 									<>
 										<DropdownMenuSeparator />
 										<DropdownMenuItem

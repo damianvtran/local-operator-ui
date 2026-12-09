@@ -76,7 +76,7 @@ export type UsageReport = {
 	provider: string;
 	fetched_at: number;
 	limits: UsageLimit[];
-	/** Only the backend's fixed Muse provenance vocabulary is displayable. */
+	/** Only recognized provenance is displayable; Ultra uses structured fields instead. */
 	notes: string | null;
 	identity: string | null;
 	consecutive_failures: number;
@@ -118,6 +118,8 @@ export type UsagePayload = {
 	reports: UsageReport[];
 	source: "cached" | "live" | string;
 	fetched_at: number;
+	/** Core's credential-aware census; cached rows alone cannot see a cold login. */
+	probe_available?: boolean | null;
 };
 
 // Mirrors providers/usage.py: a passive allowance is evidence from an ordinary
@@ -137,11 +139,45 @@ export const hasMuseAllowanceNote = (
 ): report is UsageReport & { notes: MetaMuseUsageNote } =>
 	report.provider === "meta-muse" && isMetaMuseUsageNote(report.notes);
 
+export const GOOGLE_AI_ULTRA_PROVIDER = "google-ai-ultra";
+
+const hasUltraObservation = (report: UsageReport): boolean =>
+	Number.isFinite(report.fetched_at) && report.fetched_at > 0;
+
+const ultraMonthlyLimit = (
+	report: UsageReport,
+	nowMs: number,
+): (UsageLimit & { resets_at_ms: number }) | undefined =>
+	hasUltraObservation(report)
+		? report.limits.find(
+				(limit): limit is UsageLimit & { resets_at_ms: number } =>
+					limit.shared &&
+					limit.window === "monthly" &&
+					limit.status === "exhausted" &&
+					typeof limit.resets_at_ms === "number" &&
+					Number.isFinite(limit.resets_at_ms) &&
+					limit.resets_at_ms > nowMs,
+			)
+		: undefined;
+
 /** Age an open pane without mutating the shared query payload or buying inference. */
 export const currentUsageReport = (
 	report: UsageReport,
 	nowMs: number,
 ): UsageReport => {
+	if (report.provider === GOOGLE_AI_ULTRA_PROVIDER && report.limits.length) {
+		const monthly = ultraMonthlyLimit(report, nowMs);
+		if (monthly && report.limits.length === 1) return report;
+		if (monthly) return { ...report, limits: [monthly] };
+		// Match core after rollover: a timed observation stops being current.
+		// Clearing the stamp also keeps it from turning into a no-reset history.
+		return {
+			...report,
+			fetched_at: 0,
+			limits: [],
+			state: report.state === "reauth_required" ? report.state : "unavailable",
+		};
+	}
 	if (!hasMuseAllowanceNote(report) || report.state === "reauth_required")
 		return report;
 	const dated = Number.isFinite(report.fetched_at) && report.fetched_at > 0;
@@ -1135,9 +1171,40 @@ export const providerBlocks = (
 	nowMs: number,
 	headerMs: number,
 ): ProviderBlock[] =>
-	reports
-		.map((report) => currentUsageReport(report, nowMs))
-		.map((report) => ({
+	reports.map((input) => {
+		const report = currentUsageReport(input, nowMs);
+		if (report.provider === GOOGLE_AI_ULTRA_PROVIDER) {
+			// These are observations from inference, not a quantitative API. The
+			// timestamp and monthly window encode the verdict; ignore `notes`
+			// entirely rather than trusting or branching on provider prose.
+			const monthly = ultraMonthlyLimit(report, nowMs);
+			const observation = monthly
+				? t(
+						"ui.chat.pickers.usage_view_model.google_ai_ultra_exhausted_until_reset",
+						{
+							countdown: formatCountdown(monthly.resets_at_ms - nowMs),
+						},
+					)
+				: hasUltraObservation(report)
+					? t(
+							"ui.chat.pickers.usage_view_model.google_ai_ultra_exhaustion_observed",
+						)
+					: t(
+							"ui.chat.pickers.usage_view_model.google_ai_ultra_allowance_unknown",
+						);
+			return {
+				report,
+				binding: null,
+				rows: [],
+				degraded: false,
+				note:
+					report.state === "reauth_required"
+						? accountNote(report, nowMs, headerMs)
+						: "",
+				emptyNote: observation,
+			};
+		}
+		return {
 			report,
 			binding: report.limits.some(paidUsable)
 				? bindingSummary(
@@ -1181,7 +1248,8 @@ export const providerBlocks = (
 				(hasMuseAllowanceNote(report) && report.state !== "reauth_required")
 					? ""
 					: NO_WINDOWS(),
-		}));
+		};
+	});
 
 /**
  * `Cached report, 3m ago.` — the view's description line.
@@ -1241,6 +1309,7 @@ export type ResetAccount = { provider: string; credentialRef: string };
  * ever being sent.
  */
 export const resetAccountOf = (report: UsageReport): ResetAccount | null => {
+	if (report.provider === GOOGLE_AI_ULTRA_PROVIDER) return null;
 	const ref = report.credential_ref;
 	if (typeof ref !== "string" || ref.length === 0) return null;
 	return { provider: report.provider, credentialRef: ref };

@@ -54,6 +54,7 @@ export type {
 	DesktopCapabilities,
 	DesktopProvider,
 	ProviderMethod,
+	StoredAccount,
 	VoicePath,
 	VoicePathResolution,
 	VoicePathRung,

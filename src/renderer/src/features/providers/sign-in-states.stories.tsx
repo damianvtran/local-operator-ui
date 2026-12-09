@@ -47,7 +47,9 @@ import type {
 	AuthOperation,
 	DesktopProvider,
 	DesktopResponse,
+	StoredAccount,
 } from "../../../../shared/desktop-contract";
+import { ProviderDetail } from "./provider-detail";
 import { ProviderGrid } from "./provider-grid";
 
 /*
@@ -145,6 +147,7 @@ type BridgeOptions = {
 	 */
 	models?: { provider: string; id: string; name: string }[];
 	providers?: DesktopProvider[];
+	ultraAccounts?: StoredAccount[];
 	hosting?: string;
 	model?: string;
 	script?: Script;
@@ -218,6 +221,8 @@ const TERMINAL_SCRIPTS = new Set<Script>([
 const installBridge = (options: BridgeOptions) => {
 	let polls = 0;
 	let starts = 0;
+	let ultraAccounts = options.ultraAccounts;
+	let censusFailures = 0;
 	window.__openedAuth = [];
 	const script = options.script ?? "legacy-waiting";
 	const ok = (result: unknown): DesktopResponse => ({
@@ -350,6 +355,8 @@ const installBridge = (options: BridgeOptions) => {
 		request: async (request: {
 			op: string;
 			value?: unknown;
+			accountId?: number;
+			confirmed?: boolean;
 		}): Promise<DesktopResponse> => {
 			switch (request.op) {
 				case "tunnel.setup.read":
@@ -395,6 +402,13 @@ const installBridge = (options: BridgeOptions) => {
 				 * words rather than to a claim nobody made.
 				 */
 				case "accounts.list":
+					if (ultraAccounts) {
+						if (censusFailures > 0) {
+							censusFailures--;
+							return { status: 503, body: {} };
+						}
+						return ok({ accounts: ultraAccounts });
+					}
 					/*
 					 * ONLY when a story asks for a verdict, and it THROWS otherwise: an
 					 * answered `{accounts: []}` is an account read, which the Radient row's
@@ -439,6 +453,30 @@ const installBridge = (options: BridgeOptions) => {
 								}
 							: {}),
 					});
+				case "accounts.select":
+					if (!ultraAccounts?.some((row) => row.id === request.accountId))
+						return { status: 404, body: {} };
+					ultraAccounts = ultraAccounts.map((row) => ({
+						...row,
+						selected: row.id === request.accountId,
+					}));
+					return ok({ id: request.accountId, selected: true });
+				case "accounts.remove": {
+					if (!ultraAccounts || !request.confirmed)
+						return { status: 404, body: {} };
+					const target = ultraAccounts.find(
+						(row) => row.id === request.accountId,
+					);
+					if (!target) return { status: 404, body: {} };
+					ultraAccounts = ultraAccounts
+						.filter((row) => row.id !== target.id)
+						.map((row) =>
+							target.selected ? { ...row, selected: false } : row,
+						);
+					// Fail the initial read and its automatic retry so the app's Retry stays visible.
+					censusFailures = 2;
+					return ok({ id: target.id });
+				}
 				case "providers.list":
 					return ok({ providers: options.providers ?? CENSUS });
 				case "config.get":
@@ -695,6 +733,53 @@ export const ProvidersConnectedMenu: Story = {
 			await screen.findByRole("button", { name: "Manage DeepSeek" }),
 		);
 	},
+};
+
+const ultraId = "google-ai-ultra";
+const ultraProvider: DesktopProvider = {
+	id: ultraId,
+	storage_id: ultraId,
+	name: "Google AI Ultra",
+	brand: "Google AI Ultra",
+	search_aliases: [],
+	local: false,
+	configured: true,
+	credential_optional: false,
+	has_credential: true,
+	stored_credentials: 3,
+	base_url: null,
+	auth_methods: [
+		{
+			id: ultraId,
+			method_id: ultraId,
+			label: "Sign in with Google",
+			kind: "browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+	],
+};
+const ULTRA_ACCOUNTS: BridgeOptions = {
+	providers: [ultraProvider],
+	ultraAccounts: ["personal", "work", "expired"].map((identity, index) => ({
+		id: index + 41,
+		identity_label: `${identity}@example.test`,
+		provider: ultraId,
+		type: "oauth",
+		source: "oauth",
+		state: index === 2 ? "sign_in_required" : "configured",
+		selected: index === 0,
+	})),
+};
+
+export const UltraAccounts: Story = {
+	render: () => (
+		<Bridge options={ULTRA_ACCOUNTS}>
+			<SettingsFrame>
+				<ProviderDetail provider={ultraProvider} />
+			</SettingsFrame>
+		</Bridge>
+	),
 };
 
 /* ------------------------------------------------------ sign-in panel states */

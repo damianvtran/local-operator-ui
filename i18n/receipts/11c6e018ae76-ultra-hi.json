@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "session": "11c6e018ae76",
+  "instance": "11c6e018ae76-ultra-hi",
+  "model": "anthropic/claude-opus-5-5",
+  "locale": "hi",
+  "date": "2026-12-08",
+  "head": "2d2479a455a033098a7e90dd8e01054076327730",
+  "scope": "PR #2281 delta: 4 new keys in ui.providers, 3 new keys in ui.chat.pickers",
+  "status": "passed",
+  "result": "clean",
+  "namespaces": {
+    "ui.providers": {
+      "namespace": "ui.providers",
+      "status": "passed",
+      "result": "clean",
+      "sha256": {
+        "en": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+        "hi": "919af6aced8de277b6e8fc1daebfad64359c5d951815774699fd3f08376f1c49"
+      },
+      "findings": {
+        "blocker": [],
+        "major": [],
+        "minor": [],
+        "nit": []
+      },
+      "reviewed_keys": [
+        "ui.providers.google_ai_ultra.sign_in_with_google",
+        "ui.providers.google_ai_ultra.use_account",
+        "ui.providers.google_ai_ultra.selected_account",
+        "ui.providers.google_ai_ultra.switch_failed"
+      ]
+    },
+    "ui.chat.pickers": {
+      "namespace": "ui.chat.pickers",
+      "status": "passed",
+      "result": "clean",
+      "sha256": {
+        "en": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+        "hi": "7f710bb16a03790a94419dd762206046b9f003c861f20fc6575d8571ea38f6a2"
+      },
+      "findings": {
+        "blocker": [],
+        "major": [],
+        "minor": [],
+        "nit": []
+      },
+      "reviewed_keys": [
+        "ui.chat.pickers.usage_view_model.google_ai_ultra_allowance_unknown",
+        "ui.chat.pickers.usage_view_model.google_ai_ultra_exhaustion_observed",
+        "ui.chat.pickers.usage_view_model.google_ai_ultra_exhausted_until_reset"
+      ]
+    }
+  }
+}

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, afterEach, test } from "node:test";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -128,7 +127,7 @@ const bundle = await build({
 			 * renders to the empty string and every assertion below would pass
 			 * vacuously against `''`. The dialog chrome is replaced only for this
 			 * static fixture; query transitions are covered by the real query
-			 * observer below and the container wiring by a source assertion.
+			 * observer below and the container wiring by a DOM mount.
 			 *
 			 * The four replacements are the overlay FRAME only — an element that
 			 * renders its children inline. Everything under assertion stays the
@@ -506,43 +505,30 @@ async function mountUsage(client, args = "") {
 	};
 }
 
-test("UsageView enters on the automatic check and scopes the query to the slash argument", () => {
-	const source = readFileSync(
-		"src/renderer/src/features/chat/pickers/usage-view.tsx",
-		"utf8",
-	);
-	const container = source.slice(source.indexOf("export const UsageView"));
-	/*
-	 * The mode the view STARTS in is the whole finding (R1/Q1): subscribing on
-	 * `cached` and flipping to `auto` from a mount effect made `refetchOnMount`
-	 * inert, because react-query reads that option at subscribe time. So the entry
-	 * mode is asserted, and the flip is asserted ABSENT — a mount effect that sets
-	 * it back would restore the defect while leaving the entry mode intact.
-	 */
-	assert.match(
-		container,
-		/useState<UsageQueryMode>\("auto"\)/,
-		"the view must ENTER on the automatic check",
-	);
-	assert.ok(
-		!container.includes('setMode("auto")'),
-		"no mount effect may switch the mode into `auto`: that switch is what made refetchOnMount inert",
-	);
-	assert.ok(
-		container.includes('usageQueryOptions(provider, "cached")'),
-		"the cached snapshot must stay mounted as its own query, so a cold open can paint it",
-	);
-	const providerLine = container.indexOf(
-		"const provider = action.args.trim() || undefined;",
-	);
-	const queryLine = container.indexOf(
-		"const usage = useQuery(usageQueryOptions(provider, mode, askId));",
-	);
-	assert.ok(
-		providerLine >= 0 && queryLine > providerLine,
-		"the slash argument must reach the real usage query options",
-	);
-	assert.match(source, /setAskId\(nextUsageAskId\(\)\);/);
+test("UsageView opens with a scoped snapshot and automatic check, then sends a scoped ask", async () => {
+	const client = newClient();
+	const before = requests.length;
+	respond = async (request) => ({
+		status: 200,
+		body: { result: payload(request.live ? "live" : "cached") },
+	});
+	const view = await mountUsage(client, "  anthropic  ");
+	try {
+		await view.settle();
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 1,
+			auto: 1,
+			ask: 0,
+		});
+		await view.clickAction();
+		await view.settle();
+		const observed = requests.slice(before);
+		assertRequestModeCounts(observed, { cached: 1, auto: 1, ask: 1 });
+		assert.ok(observed.every(({ provider }) => provider === "anthropic"));
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
 });
 
 test("a fresh automatic entry is re-checked on both ways into the key", async () => {
@@ -630,6 +616,372 @@ test("slash provider argument reaches the usage bridge request", async () => {
 	client.clear();
 });
 
+test("scoped Ultra usage reads locally once and renders observations without a meter or an ask", async () => {
+	const client = newClient();
+	const before = requests.length;
+	const now = Date.now();
+	const provider = "google-ai-ultra";
+	const base = {
+		...payload().reports[0],
+		provider,
+		limits: [],
+		state: "unavailable",
+		notes: "raw provider error fixture",
+		resets_available: 3,
+		credential_ref: "fixture-unspendable",
+	};
+	const reports = [
+		{ ...base, identity: "unknown@example.test", fetched_at: 0 },
+		{ ...base, identity: "observed@example.test", fetched_at: now - 60_000 },
+		{
+			...base,
+			identity: "known-reset@example.test",
+			fetched_at: now - 60_000,
+			state: "available",
+			limits: [
+				{
+					...payload().reports[0].limits[0],
+					id: "google-ai-ultra:monthly",
+					label: "raw provider limit fixture",
+					window: "monthly",
+					status: "exhausted",
+					resets_at_ms: now + 7_230_000,
+					amount: {
+						used: null,
+						limit: null,
+						remaining: null,
+						used_fraction: 1,
+						unit: "percent",
+					},
+				},
+			],
+		},
+	];
+	respond = async () => ({
+		status: 200,
+		body: { result: { reports, source: "cached", fetched_at: now } },
+	});
+	const view = await mountUsage(client, provider);
+	try {
+		await view.settle();
+		assert.deepEqual(requests.slice(before), [
+			{ op: "usage.get", provider, live: false, refresh: false },
+		]);
+		assert.equal(view.actionLabel(), "");
+		assert.match(
+			view.text(),
+			/Google AI Ultra.*unknown@example\.test.*Monthly allowance unknown\./,
+		);
+		assert.match(
+			view.text(),
+			/observed@example\.test.*Monthly allowance was exhausted\. Reset time unknown\./,
+		);
+		assert.match(
+			view.text(),
+			/known-reset@example\.test.*Monthly allowance exhausted\. Resets in 2h\./,
+		);
+		assert.doesNotMatch(view.text(), /%|raw provider|Ask providers|Reset ·/);
+
+		const mixed = text(
+			renderDialog({
+				payload: {
+					reports: [payload().reports[0], ...reports],
+					source: "cached",
+					fetched_at: now,
+				},
+				now,
+			}),
+		);
+		assert.match(mixed, /62%/);
+		assert.match(mixed, /Ask providers now/);
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
+test("older core refusing scoped Ultra usage does not leak the response or offer a probe", async () => {
+	const client = newClient();
+	respond = async () => ({
+		status: 422,
+		body: { detail: "raw provider error fixture" },
+	});
+	const view = await mountUsage(client, "google-ai-ultra");
+	try {
+		await view.settle();
+		assert.match(view.text(), /Usage unavailable/);
+		assert.doesNotMatch(view.text(), /raw provider error|Ask providers/);
+		assert.equal(view.actionLabel(), "");
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
+test("unscoped Ultra-only use reads just the fresh census, even after a mixed mount", async () => {
+	for (const probe_available of [false, undefined]) {
+		const client = newClient();
+		const before = requests.length;
+		client.setQueryData(usageQueryOptions(undefined, "cached").queryKey, {
+			...payload(),
+			probe_available: true,
+		});
+		client.setQueryData(
+			usageQueryOptions(undefined, "auto").queryKey,
+			payload("live"),
+		);
+		const ultra = {
+			...payload().reports[0],
+			provider: "google-ai-ultra",
+			identity: "ultra@example.test",
+			fetched_at: 0,
+			limits: [],
+		};
+		const census = Promise.withResolvers();
+		respond = async (request) => {
+			assert.equal(request.live, false);
+			await census.promise;
+			return {
+				status: 200,
+				body: {
+					result: { ...emptyPayload(), probe_available, reports: [ultra] },
+				},
+			};
+		};
+		const view = await mountUsage(client);
+		try {
+			assert.equal(view.actionLabel(), "", "a stale cache cannot offer an ask");
+			census.resolve();
+			await view.settle();
+			assertRequestModeCounts(requests.slice(before), {
+				cached: 1,
+				auto: 0,
+				ask: 0,
+			});
+			assert.match(view.text(), /Google AI Ultra.*Monthly allowance unknown/);
+			assert.doesNotMatch(
+				view.text(),
+				/anthropic|Ask providers|Providers answered|Live report/i,
+			);
+			assert.equal(view.actionLabel(), "");
+		} finally {
+			census.resolve();
+			await view.unmount();
+			client.clear();
+		}
+	}
+});
+
+const passiveUltraReport = {
+	...payload().reports[0],
+	provider: "google-ai-ultra",
+	identity: "ultra@example.test",
+	fetched_at: 0,
+	limits: [],
+};
+
+const censusKey = () => usageQueryOptions(undefined, "cached").queryKey;
+const unavailableCensus = {
+	status: 503,
+	body: { detail: "Census unavailable" },
+};
+const ultraUnknown = /Google AI Ultra.*Monthly allowance unknown/;
+const falseProviderReceipt = /Ask providers|Providers answered|Live report/;
+
+test("an unscoped cached 503 never licenses a probe, with or without a stale mixed cache", async () => {
+	for (const warm of [false, true]) {
+		const client = newClient();
+		const before = requests.length;
+		if (warm) {
+			client.setQueryData(censusKey(), payload());
+			client.setQueryData(
+				usageQueryOptions(undefined, "auto").queryKey,
+				payload("live"),
+			);
+		}
+		respond = async (request) =>
+			request.live
+				? {
+						status: 200,
+						body: {
+							result: { ...payload("live"), reports: [passiveUltraReport] },
+						},
+					}
+				: unavailableCensus;
+		const view = await mountUsage(client);
+		try {
+			await view.settle();
+			assertRequestModeCounts(requests.slice(before), {
+				cached: 1,
+				auto: 0,
+				ask: 0,
+			});
+			assert.equal(view.actionLabel(), "");
+			assert.doesNotMatch(view.text(), falseProviderReceipt);
+			assert.doesNotMatch(view.text(), /No usage reports/);
+			if (warm) assert.match(view.text(), /anthropic/);
+		} finally {
+			await view.unmount();
+			client.clear();
+		}
+	}
+});
+
+test("a legacy Ultra-only probe after account removal revokes the mixed census until renewal", async () => {
+	const client = newClient();
+	const before = requests.length;
+	let mixed = true;
+	let failCensus = false;
+	respond = async (request) => {
+		if (!request.live && failCensus) return unavailableCensus;
+		return {
+			status: 200,
+			body: {
+				result: {
+					...payload(request.live ? "live" : "cached"),
+					reports: mixed
+						? [passiveUltraReport, ...payload().reports]
+						: [passiveUltraReport],
+				},
+			},
+		};
+	};
+	let view = await mountUsage(client);
+	try {
+		await view.settle();
+		await view.settle();
+		await view.clickAction();
+		await view.settle();
+		assert.match(view.text(), /Providers answered/);
+		mixed = false;
+		await view.clickAction();
+		await view.settle();
+		assert.match(view.text(), ultraUnknown);
+		assert.doesNotMatch(view.text(), falseProviderReceipt);
+		assert.doesNotMatch(view.text(), /anthropic/);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 1,
+			auto: 1,
+			ask: 2,
+		});
+
+		// Only a new successful census can lift the passive reply's veto. It
+		// must never replay the earlier ask or bring back that ask's receipt.
+		mixed = true;
+		await act(async () => client.refetchQueries({ queryKey: censusKey() }));
+		await view.settle();
+		assert.equal(view.actionLabel(), "Ask providers now");
+		assert.doesNotMatch(view.text(), /Providers answered/);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 2,
+			auto: 1,
+			ask: 2,
+		});
+
+		await view.unmount();
+		failCensus = true;
+		view = await mountUsage(client);
+		await view.settle();
+		assert.equal(view.actionLabel(), "");
+		assert.doesNotMatch(view.text(), falseProviderReceipt);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 3,
+			auto: 1,
+			ask: 2,
+		});
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
+test("a passive automatic reply blocks the ask for both current and legacy cores", async () => {
+	for (const probe_available of [false, undefined]) {
+		const client = newClient();
+		const before = requests.length;
+		const muse = { ...passiveUltraReport, provider: "meta-muse" };
+		respond = async (request) => ({
+			status: 200,
+			body: {
+				result: request.live
+					? {
+							...payload("live"),
+							probe_available,
+							reports:
+								probe_available === false
+									? [passiveUltraReport, ...payload().reports]
+									: [passiveUltraReport, muse],
+						}
+					: payload(),
+			},
+		});
+		const view = await mountUsage(client);
+		try {
+			await view.settle();
+			await view.settle();
+			assert.match(view.text(), ultraUnknown);
+			assert.equal(view.actionLabel(), "");
+			assert.doesNotMatch(view.text(), falseProviderReceipt);
+			assertRequestModeCounts(requests.slice(before), {
+				cached: 1,
+				auto: 1,
+				ask: 0,
+			});
+		} finally {
+			await view.unmount();
+			client.clear();
+		}
+	}
+});
+
+test("unscoped Ultra plus a cold queryable login retains automatic and forced probes", async () => {
+	const client = newClient();
+	const before = requests.length;
+	const ultra = {
+		...payload().reports[0],
+		provider: "google-ai-ultra",
+		identity: "ultra@example.test",
+		fetched_at: 0,
+		limits: [],
+	};
+	respond = async (request) => ({
+		status: 200,
+		body: {
+			result: {
+				source: request.live ? "live" : "cached",
+				fetched_at: Date.now(),
+				probe_available: true,
+				reports: request.live ? [ultra, ...payload().reports] : [ultra],
+			},
+		},
+	});
+	const view = await mountUsage(client);
+	try {
+		await view.settle();
+		await view.settle();
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 1,
+			auto: 1,
+			ask: 0,
+		});
+		assert.equal(requests[before].live, false);
+		assert.match(view.text(), /Google AI Ultra.*Monthly allowance unknown/);
+		assert.match(view.text(), /anthropic/);
+		assert.match(view.actionLabel(), /Ask providers/);
+		await view.clickAction();
+		await view.settle();
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 1,
+			auto: 1,
+			ask: 1,
+		});
+		assert.match(view.text(), /Providers answered/);
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
 test("ask identities survive observer remounts and force distinct bridge reads", async () => {
 	const client = newClient();
 	const observed = [];
@@ -714,7 +1066,7 @@ test("open paints cached rows, discovers Radient automatically, then forces each
 	client.clear();
 });
 
-test("the loading story photographs the frame every open paints first", async () => {
+test("the loading story photographs the first automatic read in a scoped open", async () => {
 	// The `loading` frame has been a picture of an unreachable toolbar TWICE.
 	// First it showed `Ask providers now`, ENABLED, while the action was disabled
 	// for every in-flight read; then it carried `Reading cached usage`, a third
@@ -738,7 +1090,7 @@ test("the loading story photographs the frame every open paints first", async ()
 			release = () =>
 				resolve({ status: 200, body: { result: payload("live") } });
 		});
-	const view = await mountUsage(client);
+	const view = await mountUsage(client, "anthropic");
 	try {
 		assert.match(
 			view.text(),
@@ -1008,7 +1360,10 @@ test("the checking story's args are the ones the container hands over, and the c
 	// `isLoading` is false, then let the re-check hang: that is the instant the
 	// story depicts.
 	await client.fetchQuery(usageQueryOptions(undefined, "auto"));
-	respond = async () => holdBridgeRequest();
+	respond = async (request) =>
+		request.live
+			? holdBridgeRequest()
+			: { status: 200, body: { result: payload("cached") } };
 	const view = await mountUsage(client);
 	await view.settle();
 	const observer = new QueryObserver(
@@ -1090,6 +1445,7 @@ test("a failed explicit ask keeps the live rows it discovered", async () => {
 	};
 	const view = await mountUsage(client);
 	try {
+		await view.settle(); // Commit the local census before the auto query can start.
 		await view.settle(60);
 		assert.match(
 			view.text(),
@@ -1190,6 +1546,7 @@ test("the polite region is mounted empty, and its sentence arrives as a change",
 	const CHECK_SENTENCE = "Checking for an updated usage report.";
 	const ASK_SENTENCE = "Getting fresh usage from providers.";
 	const client = newClient();
+	const census = Promise.withResolvers();
 
 	let release = () => undefined;
 	respond = async (request) =>
@@ -1198,7 +1555,10 @@ test("the polite region is mounted empty, and its sentence arrives as a change",
 					release = () =>
 						resolve({ status: 200, body: { result: payload("live") } });
 				})
-			: { status: 200, body: { result: payload("cached") } };
+			: census.promise.then(() => ({
+					status: 200,
+					body: { result: payload("cached") },
+				}));
 
 	const host = document.createElement("div");
 	document.body.appendChild(host);
@@ -1278,6 +1638,15 @@ test("the polite region is mounted empty, and its sentence arrives as a change",
 			ASK_SENTENCE,
 			"the check and the ask must not be the same sentence",
 		);
+		assert.equal(
+			actionLabelIn(host),
+			"",
+			"no live action until the census replies",
+		);
+		census.resolve();
+		await act(async () => {
+			await settle();
+		});
 		assert.equal(actionLabelIn(host), "Checking provider usage");
 		assert.notEqual(
 			CHECK_SENTENCE,
@@ -1324,6 +1693,7 @@ test("the polite region is mounted empty, and its sentence arrives as a change",
 			"the region must be silent once the read settles",
 		);
 	} finally {
+		census.resolve();
 		watcher.disconnect();
 		await act(async () => root.unmount());
 		host.remove();

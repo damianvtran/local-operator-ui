@@ -7819,6 +7819,11 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view_model.credits": undefined;
 	"ui.chat.pickers.usage_view_model.d_ago": { trunc: number };
 	"ui.chat.pickers.usage_view_model.exhausted": undefined;
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_allowance_unknown": undefined;
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhausted_until_reset": {
+		countdown: string;
+	};
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhaustion_observed": undefined;
 	"ui.chat.pickers.usage_view_model.h_ago": { hours: number };
 	"ui.chat.pickers.usage_view_model.just_now": undefined;
 	"ui.chat.pickers.usage_view_model.last_known": undefined;
@@ -12864,6 +12869,10 @@ export type MessageParams = {
 	"ui.providers.connect_provider_card.use_a_model_on_this_computer": undefined;
 	"ui.providers.connect_provider_dialog.connect_a_model_provider": undefined;
 	"ui.providers.connect_provider_dialog.your_agents_need_a_model_to_think": undefined;
+	"ui.providers.google_ai_ultra.selected_account": undefined;
+	"ui.providers.google_ai_ultra.sign_in_with_google": undefined;
+	"ui.providers.google_ai_ultra.switch_failed": undefined;
+	"ui.providers.google_ai_ultra.use_account": undefined;
 	"ui.providers.phone.account": { identity: string; id: string };
 	"ui.providers.phone.account_unlabeled": { id: string };
 	"ui.providers.phone.action.activate": { amount: string };
