@@ -561,6 +561,7 @@
 	"ui.chat.canonical.segment.group.mixed": "Сообщения",
 	"ui.chat.canonical.turn_summary.actions_at_least": "{count, plural, one {Как минимум {count, number, ::group-off} действие — более ранние строки этого хода не загружены} few {Как минимум {count, number, ::group-off} действия — более ранние строки этого хода не загружены} many {Как минимум {count, number, ::group-off} действий — более ранние строки этого хода не загружены} other {Как минимум {count, number, ::group-off} действия — более ранние строки этого хода не загружены}}",
 	"ui.chat.canonical.turn_summary.messages_at_least": "{count, plural, one {Как минимум {count, number, ::group-off} сообщение — более ранние строки не загружены} few {Как минимум {count, number, ::group-off} сообщения — более ранние строки не загружены} many {Как минимум {count, number, ::group-off} сообщений — более ранние строки не загружены} other {Как минимум {count, number, ::group-off} сообщения — более ранние строки не загружены}}",
+	"ui.chat.canonical.turn_summary.wakes_at_least": "{count, plural, one {Как минимум {count, number, ::group-off} пробуждение; более ранние строки этого хода не загружены} few {Как минимум {count, number, ::group-off} пробуждения; более ранние строки этого хода не загружены} many {Как минимум {count, number, ::group-off} пробуждений; более ранние строки этого хода не загружены} other {Как минимум {count, number, ::group-off} пробуждения; более ранние строки этого хода не загружены}}",
 	"ui.chat.canonical.condense.turn_condensed": "Ход свёрнут",
 	"ui.chat.canonical.condense.at_least": "как минимум {stated}",
 	"ui.chat.canonical.condense.sentence": "{lead}: {parts}.",
@@ -585,5 +586,8 @@
 	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} шаг} few {{count, number, ::group-off} шага} many {{count, number, ::group-off} шагов} other {{count, number, ::group-off} шага}}",
 	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ шаг} few {{count, number, ::group-off}+ шага} many {{count, number, ::group-off}+ шагов} other {{count, number, ::group-off}+ шага}}",
 	"ui.chat.canonical.tool_group.more_intents": "ещё {count, number, ::group-off}",
-	"ui.chat.canonical.tool_group.message_from": "Сообщение от {name}"
+	"ui.chat.canonical.tool_group.message_from": "Сообщение от {name}",
+	"ui.chat.canonical.tool_group.worked_clause": "время работы: {duration}",
+	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ пробуждение} few {{count, number, ::group-off}+ пробуждения} many {{count, number, ::group-off}+ пробуждений} other {{count, number, ::group-off}+ пробуждения}}",
+	"ui.chat.canonical.wake.fired_at": "Пробуждение {date}"
 }
