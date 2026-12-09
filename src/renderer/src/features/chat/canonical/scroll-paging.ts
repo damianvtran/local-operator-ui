@@ -927,9 +927,14 @@ export const slotClaimsLoad = (
 		if (growth === "none" || !geo.followingTail || !isUnderfilled(geo)) {
 			return false;
 		}
-		if (state.revealsThisAct >= MAX_CHAIN_REVEALS) return false;
-		if (growth === "widen") return state.chainWiden < MAX_CHAIN_WIDEN;
+		if (growth === "widen") {
+			return (
+				state.revealsThisAct < MAX_CHAIN_REVEALS &&
+				state.chainWiden < MAX_CHAIN_WIDEN
+			);
+		}
 		return (
+			state.revealsThisAct + 1 < MAX_CHAIN_REVEALS &&
 			state.actAsks < MAX_ACT_ASKS &&
 			state.chainFetch < MAX_BACKFILL_FETCH &&
 			state.failures < MAX_AUTO_ATTEMPTS
@@ -1062,12 +1067,14 @@ export const decide = (
 		}
 		const asksLeft = state.actAsks < MAX_ACT_ASKS;
 		const bound =
-			revealsLeft &&
-			(growth === "widen"
-				? state.chainWiden < MAX_CHAIN_WIDEN
-				: asksLeft &&
+			growth === "widen"
+				? revealsLeft && state.chainWiden < MAX_CHAIN_WIDEN
+				: // Reserve one reveal slot for the paired local widen so a fetched
+					// page never lands stranded behind `hiddenRows > 0`.
+					state.revealsThisAct + 1 < MAX_CHAIN_REVEALS &&
+					asksLeft &&
 					state.chainFetch < MAX_BACKFILL_FETCH &&
-					state.failures < MAX_AUTO_ATTEMPTS);
+					state.failures < MAX_AUTO_ATTEMPTS;
 		if (bound) {
 			return spend(
 				{ ...state, pageWidenOwed: false, continuation: false },

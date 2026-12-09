@@ -688,7 +688,7 @@ test("pagingNewSession backfills once older history exists while restoredScroll.
 	const restored = mount(SHORT, {
 		frontend: { session_id: "restored-session" },
 		pagingSessionId: "restored-session",
-		restoredScroll: { pinned: false, id: "user:1", offset: 40 },
+		restoredScroll: { pinned: false, id: "user:1", offsetPx: 40 },
 		hasMore: true,
 		onLoadOlder: async () => {
 			restoredLoads += 1;
@@ -707,5 +707,111 @@ test("pagingNewSession backfills once older history exists while restoredScroll.
 		restoredLoads,
 		0,
 		"restoredScroll.pinned === false skips automatic backfill",
+	);
+});
+
+test("M4: tail appends past WINDOW run collapsePlan once per append without a truncated Pass 1", (t) => {
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => window.localStorage.removeItem("canonicalTranscriptDomWindow"));
+
+	// Start at exactly WINDOW (60) rows so every subsequent 2-row turn grows the
+	// retained live-tail window synchronously during render.
+	let records = Array.from({ length: 30 }, (_, i) => [
+		userRecord(`m4-u:${i}`),
+		answerRecord(`m4-a:${i}`),
+	]).flat();
+	const { container, confirm, unmount } = mount(records, {
+		frontend: { session_id: "m4-session" },
+		pagingSessionId: "m4-session",
+	});
+	t.after(unmount);
+	assert.ok(container.querySelector('[data-record-id="m4-u:0"]'));
+
+	let planStarts = 0;
+	const origMark = globalThis.performance.mark.bind(globalThis.performance);
+	t.mock.method(globalThis.performance, "mark", (name, ...rest) => {
+		if (name === "lop:transcript:plan:start") planStarts += 1;
+		return origMark(name, ...rest);
+	});
+
+	for (let turn = 30; turn < 34; turn += 1) {
+		const before = planStarts;
+		records = [
+			...records,
+			userRecord(`m4-u:${turn}`),
+			answerRecord(`m4-a:${turn}`),
+		];
+		confirm({}, records);
+		assert.equal(
+			planStarts - before,
+			1,
+			`appending turn ${turn} past WINDOW must run collapsePlan once (no truncated Pass 1)`,
+		);
+		assert.ok(
+			container.querySelector('[data-record-id="m4-u:0"]'),
+			`oldest mounted row stays visible after appending turn ${turn}`,
+		);
+	}
+});
+
+test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps stay sticky", (t) => {
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => window.localStorage.removeItem("canonicalTranscriptDomWindow"));
+
+	const sessionA = withEarlierTurns(59);
+	const { container, containerRef, confirm, unmount } = mount(sessionA, {
+		frontend: { session_id: "session-a" },
+		pagingSessionId: "session-a",
+	});
+	t.after(unmount);
+	const scroller = containerRef.current;
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 800 },
+		scrollHeight: { configurable: true, value: 1600 },
+		scrollTop: { configurable: true, writable: true, value: -800 },
+	});
+	const loadButton = Array.from(container.querySelectorAll("button")).find(
+		(b) => LOAD_EARLIER.test(b.textContent ?? ""),
+	);
+	assert.ok(loadButton);
+	act(() => loadButton.click());
+	flushFrames(6);
+	assert.ok(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		"session A widened",
+	);
+
+	// Reconnect gap with non-null pagingSessionId keeps widened window.
+	confirm({
+		frontend: null,
+		pagingSessionId: "session-a",
+		status: "connecting",
+	});
+	assert.ok(container.querySelector('[data-record-id="old-user:0"]'));
+	// Reconnect gap when pagingSessionId is omitted (undefined) also stays sticky.
+	confirm({ frontend: null, pagingSessionId: undefined, status: "connecting" });
+	assert.ok(container.querySelector('[data-record-id="old-user:0"]'));
+	confirm({
+		frontend: { session_id: "session-a" },
+		pagingSessionId: "session-a",
+		status: "live",
+	});
+	assert.ok(container.querySelector('[data-record-id="old-user:0"]'));
+
+	// Explicit navigation to New chat (`pagingSessionId: null`, `frontend: null`)
+	// clears sticky identity so returning to session A starts fresh at WINDOW (60).
+	confirm({ frontend: null, pagingSessionId: null, status: "idle" }, []);
+	confirm(
+		{
+			frontend: { session_id: "session-a" },
+			pagingSessionId: "session-a",
+			status: "live",
+		},
+		sessionA,
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		null,
+		"A -> New chat -> A resets windowSize back to WINDOW (60)",
 	);
 });

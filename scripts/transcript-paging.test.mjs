@@ -2434,3 +2434,71 @@ test("backfilling is bounded by MAX_BACKFILL_FETCH and yields immediately to rea
 	assert.equal(offTail.action, "none");
 	assert.equal(offTail.state.backfilling, false);
 });
+
+test("m2: backfill reserves one reveal slot for the paired local widen before fetching", () => {
+	let state = { ...initialPagingState(), backfilling: true };
+	const hiddenGeo = geo({
+		scrollable: true,
+		underfilled: true,
+		followingTail: true,
+		distanceFromTopPx: 100,
+		hiddenRows: 30,
+		hasMore: true,
+	});
+	const fetchGeo = geo({
+		scrollable: true,
+		underfilled: true,
+		followingTail: true,
+		distanceFromTopPx: 100,
+		hiddenRows: 0,
+		hasMore: true,
+	});
+
+	// Start with 1 local widen (revealsThisAct = 1), then paired fetch+widen steps
+	// until MAX_CHAIN_REVEALS - 1 reveals have been spent.
+	let t = 0;
+	let step = decide(state, hiddenGeo, t);
+	assert.equal(step.action, "widen");
+	state = noteSettled(step.state, { network: false, paintedDelta: 5 });
+
+	let pairs = 0;
+	while (state.revealsThisAct + 1 < MAX_CHAIN_REVEALS) {
+		t += 10;
+		assert.equal(
+			slotClaimsLoad(state, fetchGeo, t),
+			true,
+			"slot claims fetch while a paired widen slot remains",
+		);
+		step = decide(state, fetchGeo, t);
+		assert.equal(step.action, "fetch");
+		state = noteSettled(step.state, {
+			network: true,
+			hiddenRowsAfter: 30,
+			paintedDelta: 0,
+		});
+		t += 10;
+		assert.equal(slotClaimsLoad(state, hiddenGeo, t), true);
+		step = decide(state, hiddenGeo, t);
+		assert.equal(step.action, "widen");
+		state = noteSettled(step.state, { network: false, paintedDelta: 5 });
+		pairs += 1;
+	}
+	assert.equal(state.revealsThisAct, MAX_CHAIN_REVEALS - 1);
+	assert.equal(pairs, Math.floor((MAX_CHAIN_REVEALS - 1) / 2));
+
+	// With only 1 reveal left, a local widen is still allowed, but a fetch that
+	// could not be paired with its widen is refused and slotClaimsLoad agrees.
+	assert.equal(slotClaimsLoad(state, hiddenGeo, t + 10), true);
+	assert.equal(
+		slotClaimsLoad(state, fetchGeo, t + 10),
+		false,
+		"slot must not claim a fetch when no reveal slot remains for its paired widen",
+	);
+	const refused = decide(state, fetchGeo, t + 10);
+	assert.equal(
+		refused.action,
+		"none",
+		"decide refuses a final backfill fetch with zero budget left for its widen",
+	);
+	assert.equal(refused.state.backfilling, false);
+});

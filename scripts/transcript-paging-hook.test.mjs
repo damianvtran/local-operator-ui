@@ -2214,3 +2214,148 @@ test("automatic backfill stops cleanly on exhaustion, failure recovery, and budg
 		bounded.close();
 	}
 });
+
+test("M1: leaving the tail without noteInput during backfill does not lock backfillStoppedAt on return", async () => {
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 30,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 20,
+			exhausted: false,
+		}),
+	});
+	try {
+		// Initial backfill widens the local window first.
+		assert.equal(hook.widenCalls, 1);
+		assert.equal(hook.asked, 0);
+
+		// Widen brings height to 1000 (still < 1600), and programmatic scroll
+		// (e.g. openBar / focus scrollIntoView, no noteInput) moves reader off-tail.
+		hook.setScrollHeight(1000);
+		hook.setHiddenRows(0);
+		hook.setScrollTop(-140);
+		hook.flushFrames(6);
+		assert.equal(hook.asked, 0, "off-tail reader is not auto-backfilled");
+
+		// Returning to the tail without changing geometry must resume backfill.
+		hook.setScrollTop(0);
+		hook.scrollEvent();
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			1,
+			"returning to the tail resumes backfill because off-tail exit did not lock backfillStoppedAt",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});
+
+test("M2: stale abort during background reconnect clears backfillStoppedAt when openingPresentation returns to ready", async () => {
+	const firstAsk = Promise.withResolvers();
+	let calls = 0;
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: () => {
+			calls += 1;
+			if (calls === 1) return firstAsk.promise;
+			return Promise.resolve({
+				kind: "applied",
+				newRecords: 20,
+				exhausted: false,
+			});
+		},
+	});
+	try {
+		assert.equal(hook.asked, 1, "initial backfill fetch started");
+
+		// Background reconnect flips openingPresentation to pending while the ask
+		// is in flight, and the in-flight ask aborts as stale.
+		hook.setOpeningPresentation("pending");
+		await act(async () => firstAsk.resolve({ kind: "stale" }));
+		hook.flushFrames(4);
+		assert.equal(hook.asked, 1, "no fetch while reconnect is pending");
+
+		// Reconnect settles: rising edge on backfillReady clears the transient stop.
+		hook.setOpeningPresentation("ready");
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			2,
+			"backfill recovers automatically when openingPresentation returns to ready",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});
+
+test("M3: scrollToTail landing with subpixel rounding to 0 on penultimate frame still triggers backfill on setFlight(false)", async () => {
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: -200,
+		scrollHeight: 1100,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 20,
+			exhausted: false,
+		}),
+	});
+	try {
+		assert.equal(hook.asked, 0, "off-tail start does not backfill");
+		const flight = startFlight(hook);
+		// Advance until just before the final landing frame.
+		let guard = 0;
+		while (flight.pending() && Math.abs(hook.scrollTop) > 8 && guard < 40) {
+			flight.step(16);
+			guard += 1;
+		}
+		assert.equal(
+			flight.pending(),
+			true,
+			"flight still active before final frame",
+		);
+		// Simulate browser subpixel rounding clamping scrollTop to 0 while flying
+		// is still true: the final landing write(0) produces no scroll event.
+		hook.setScrollTop(0);
+		hook.scrollEvent();
+		hook.flushFrames(2);
+		assert.equal(hook.asked, 0, "backfill waits until flight completes");
+
+		while (flight.pending()) {
+			flight.step(16);
+		}
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			1,
+			"setFlight(false) schedules backfill even when the final write emitted no scroll event",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});

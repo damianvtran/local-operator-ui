@@ -5562,7 +5562,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const rawIdentity =
 		pagingSessionId !== undefined ? (pagingSessionId ?? sessionId) : sessionId;
 	const conversationKey = useRef(rawIdentity);
-	if (rawIdentity !== null) conversationKey.current = rawIdentity;
+	if (rawIdentity !== null) {
+		conversationKey.current = rawIdentity;
+	} else if (pagingSessionId === null) {
+		// Explicit navigation to New chat (`pagingSessionId === null` with no live
+		// `sessionId`): clear sticky identity so `A -> New chat -> A` resets
+		// windowing and episode state instead of carrying session A's window.
+		// Callers omitting `pagingSessionId` (`undefined`) or keeping it non-null
+		// across a reconnect `frontend: null` gap stay sticky.
+		conversationKey.current = null;
+	}
 	const conversation = conversationKey.current;
 	const transcriptEpoch = useRef(transcript.viewEpoch);
 	transcriptEpoch.current = transcript.viewEpoch;
@@ -5966,6 +5975,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		viewEpoch: TranscriptState["viewEpoch"];
 		identity: InternalEpisodeIdentitySnapshot;
 	} | null>(null);
+	let activeWindowSize = windowSize;
 	let resetWindow = false;
 	if (
 		(windowSession !== null && windowSession !== conversation) ||
@@ -5974,6 +5984,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		setWindowSession(conversation);
 		setWindowEpoch(transcript.viewEpoch);
 		setWindowSize(WINDOW);
+		activeWindowSize = WINDOW;
 		alignWalk.current = initialAlignWalkState();
 		announcedPlan.current = null;
 		mountedAnchorRef.current = {
@@ -6006,10 +6017,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const retainedSize = rows.length - startIdx;
 				const cappedTarget = Math.min(
 					retainedSize,
-					Math.max(windowSize, MAX_LIVE_TAIL_WINDOW),
+					Math.max(activeWindowSize, MAX_LIVE_TAIL_WINDOW),
 				);
-				if (cappedTarget > windowSize) {
+				if (cappedTarget > activeWindowSize) {
 					setWindowSize(cappedTarget);
+					activeWindowSize = cappedTarget;
 				}
 			}
 		}
@@ -6583,14 +6595,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * per render they share, rather than one each.
 	 */
 	const storeTopRun = useMemo(
-		() => windowTopRun(rows, windowSize),
-		[rows, windowSize],
+		() => windowTopRun(rows, activeWindowSize),
+		[rows, activeWindowSize],
 	);
 	const alignSize = useMemo(
 		() =>
 			snapWindowToRunBoundary(
 				rows,
-				windowSize,
+				activeWindowSize,
 				WINDOW_ALIGN_MAX_EXTRA,
 				// The COMPLETED-RUN allowance (1b/A): a run whose own opening row is in the
 				// store may be snapped all the way to that row, so a settled turn states its
@@ -6604,7 +6616,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				paneIsLive,
 				storeTopRun,
 			),
-		[rows, windowSize, paneIsLive, storeTopRun],
+		[rows, activeWindowSize, paneIsLive, storeTopRun],
 	);
 	const visible = useMemo(
 		() => (total > alignSize ? rows.slice(total - alignSize) : rows),

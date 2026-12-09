@@ -989,6 +989,7 @@ export function useScrollPaging({
 				wasBackfilling &&
 				!next.backfilling &&
 				action === "none" &&
+				geo.followingTail &&
 				geo.underfilled === true &&
 				(geo.hiddenRows > 0 || geo.hasMore)
 			) {
@@ -1218,7 +1219,8 @@ export function useScrollPaging({
 				if (!currentEl) return;
 				const currentGeo = measure();
 				if (
-					currentGeo?.underfilled &&
+					currentGeo?.followingTail &&
+					currentGeo.underfilled &&
 					(currentGeo.hiddenRows > 0 || currentGeo.hasMore)
 				) {
 					backfillStoppedAt.current = {
@@ -1472,6 +1474,7 @@ export function useScrollPaging({
 	useLayoutEffect(() => {
 		// Publish the committed presentation, not a render that React might
 		// abandon. The frame measures geometry after the pane's restore effects.
+		const prevReady = backfillReady.current;
 		const ready =
 			openingPresentation === "ready" &&
 			hydrationProven &&
@@ -1479,6 +1482,12 @@ export function useScrollPaging({
 			!historyReadPending &&
 			!olderFailed;
 		backfillReady.current = ready;
+		if (!prevReady && ready) {
+			// Rising edge (e.g. reconnect or history read settled): clear any prior
+			// transient stop (such as a `{ kind: "stale" }` abort during reconnect)
+			// while steady `ready === true` preserves a budget-cap stop.
+			backfillStoppedAt.current = null;
+		}
 		if ((ready && !loadingOlder) || (!ready && state.current.backfilling)) {
 			schedule();
 		}
@@ -1547,9 +1556,13 @@ export function useScrollPaging({
 			},
 			setFlight: (active) => {
 				flying.current = active;
+				// Re-check backfill when scroll-to-tail finishes: a penultimate eased
+				// frame can round scrollTop to 0 while `flying` is still true, so the
+				// final write emits no scroll event after landing.
+				if (!active) schedule();
 			},
 		});
-	}, [containerRef, acknowledgeOwnWrite, layout]);
+	}, [containerRef, acknowledgeOwnWrite, layout, schedule]);
 
 	useEffect(() => {
 		const el = containerRef.current;
