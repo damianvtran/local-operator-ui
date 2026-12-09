@@ -34,9 +34,9 @@
 		"tone": "plain",
 		"length": "One or two words.",
 		"placeholders": {
-			"kind": "`login`, `api_key`, `token`, `note`, or `other`; selects the arm. Never shown."
+			"kind": "`login`, `api_key`, `token`, `note`, `payment_card`, or `other`; selects the arm. Never shown."
 		},
-		"note": "Closed set of Radient Vault item kinds."
+		"note": "Closed set of Radient Vault item kinds including virtual payment cards."
 	},
 	"ui.teamBridge.vault.pill.does_not_expire": {
 		"role": "expiry text inside an available vault credential pill or picker row",
@@ -144,6 +144,217 @@
 		"placeholders": {},
 		"note": "Opens the vault item page in Radient Console in the external browser."
 	},
+	"ui.teamBridge.vault.card.fallback_name": {
+		"role": "fallback title for an unnamed virtual payment card in pills, picker rows, and staged chips",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Use the unified glossary term 'Virtual card' (never 'issuing card' or 'token card')."
+	},
+	"ui.teamBridge.vault.card.pill_group_label": {
+		"role": "accessible group label on a virtual payment card pill in Team Bridge",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Screen-reader name for the role=group container of a shared virtual card pill."
+	},
+	"ui.teamBridge.vault.card.open_console_aria": {
+		"role": "accessible button label for opening an active or frozen virtual card in Radient Console",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Scoped by last4 so multiple virtual card pills in one message have distinct button names."
+	},
+	"ui.teamBridge.vault.card.open_history_aria": {
+		"role": "accessible button label for viewing a canceled virtual card's transaction history in Console",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Scoped by last4 on canceled virtual card pills."
+	},
+	"ui.teamBridge.vault.card.view_history": {
+		"role": "button label on a canceled virtual card pill opening history in Console",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Shown instead of Open in Console on permanently canceled virtual cards."
+	},
+	"ui.teamBridge.vault.card.status_active": {
+		"role": "status badge on an active virtual card pill or picker row",
+		"tone": "plain",
+		"length": "One word.",
+		"placeholders": {},
+		"note": "Short status badge indicating the virtual card can be used."
+	},
+	"ui.teamBridge.vault.card.status_frozen": {
+		"role": "status badge on a frozen virtual card pill",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Explicitly 'Card frozen' (this card only), distinct from organization-wide 'Vault frozen'."
+	},
+	"ui.teamBridge.vault.card.status_canceled": {
+		"role": "status badge on a permanently canceled virtual card pill",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Explicitly 'Card canceled' (this card permanently canceled)."
+	},
+	"ui.teamBridge.vault.card.spend_single_use": {
+		"role": "spend readout for a single-use virtual card without an explicit cap",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Displayed in the subtitle row of a single-use virtual card pill."
+	},
+	"ui.teamBridge.vault.card.spend_single_use_cap": {
+		"role": "spend readout for a single-use virtual card with a maximum cap",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"limit": "formatted currency limit including explicit ISO-4217 code (e.g. $49.00 USD)"
+		},
+		"note": "Displayed on single-use virtual card pills; keep concise for narrow panes."
+	},
+	"ui.teamBridge.vault.card.spend_per_authorization": {
+		"role": "spend readout for a reusable virtual card limited per transaction",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"limit": "formatted currency cap including explicit ISO-4217 code (e.g. $100.00 USD)"
+		},
+		"note": "Use plain-language 'per transaction' wording (never 'per authorization')."
+	},
+	"ui.teamBridge.vault.card.spend_remaining": {
+		"role": "spend readout showing remaining balance and total cap for a cumulative virtual card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"interval": "`daily`, `weekly`, `monthly`, `all_time`, or `other`; selects the arm. Never shown.",
+			"remaining": "formatted remaining amount with ISO-4217 currency code (e.g. $342.00 USD)",
+			"limit": "formatted spend cap amount (e.g. $500.00)"
+		},
+		"note": "Compact spend line inside a narrow Team Bridge card pill."
+	},
+	"ui.teamBridge.vault.card.spend_limit_only": {
+		"role": "spend readout when only the card spend limit is available without a remaining figure",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"interval": "`daily`, `weekly`, `monthly`, `all_time`, or `other`; selects the arm. Never shown.",
+			"limit": "formatted spend cap with ISO-4217 currency code (e.g. $500.00 USD)"
+		},
+		"note": "Shown when remaining spend is omitted from metadata."
+	},
+	"ui.teamBridge.vault.card.spend_remaining_tooltip": {
+		"role": "hover tooltip explaining that the remaining balance on a card pill is a best-effort estimate",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Clarifies that authoritative caps are enforced live on every transaction."
+	},
+	"ui.teamBridge.vault.card.freeze": {
+		"role": "action button label to start the inline 2-tap card freeze on an active virtual card pill",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "First tap swaps inline to Confirm freeze and Keep active without opening a modal."
+	},
+	"ui.teamBridge.vault.card.freeze_aria": {
+		"role": "accessible button label for freezing a specific virtual card pill",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Scoped by last4 so multiple Freeze buttons on screen are distinguishable."
+	},
+	"ui.teamBridge.vault.card.confirm_freeze": {
+		"role": "danger confirmation button label on the second tap of inline card freeze",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Paired inline with Keep active; auto-resets after 5 seconds if untouched."
+	},
+	"ui.teamBridge.vault.card.confirm_freeze_aria": {
+		"role": "accessible label on the Confirm freeze button",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Scoped by last4 for screen-reader clarity."
+	},
+	"ui.teamBridge.vault.card.keep_active": {
+		"role": "safe cancel button label during inline card freeze confirmation",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Cancels the pending inline freeze confirmation and returns to Freeze card."
+	},
+	"ui.teamBridge.vault.card.keep_active_aria": {
+		"role": "accessible label on the Keep active cancel button",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Scoped by last4 for screen-reader clarity."
+	},
+	"ui.teamBridge.vault.card.confirm_prompt_announced": {
+		"role": "polite screen-reader live announcement when inline freeze confirmation opens",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Announced in an aria-live=polite region on Tap 1."
+	},
+	"ui.teamBridge.vault.card.freezing": {
+		"role": "busy button label while the freeze-card request is in flight",
+		"tone": "plain",
+		"length": "One word with ellipsis.",
+		"placeholders": {},
+		"note": "Shown on the disabled button while freezing a virtual card."
+	},
+	"ui.teamBridge.vault.card.freezing_announced": {
+		"role": "polite screen-reader live announcement while freezing a virtual card",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Announced in an aria-live=polite region while the freeze request runs."
+	},
+	"ui.teamBridge.vault.card.frozen_announced": {
+		"role": "polite screen-reader live announcement once a virtual card is frozen",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {
+			"last4": "4-digit card suffix (e.g. 4242)"
+		},
+		"note": "Announced in an aria-live=polite region after freeze succeeds."
+	},
+	"ui.teamBridge.vault.card.freeze_failed": {
+		"role": "inline error text shown inside a virtual card pill when freezing fails",
+		"tone": "plain",
+		"length": "One or two short sentences.",
+		"placeholders": {},
+		"note": "Shown inline with retryable Freeze card and Open in Console buttons; never a modal."
+	},
+	"ui.teamBridge.vault.card.canceled_hint": {
+		"role": "secondary description on a permanently canceled virtual card pill",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Tells the reader the card is permanently canceled and history remains available in Console."
+	},
 	"ui.teamBridge.vault.picker.trigger": {
 		"role": "composer toolbar button accessible label and tooltip",
 		"tone": "plain",
@@ -222,6 +433,20 @@
 		"length": "One word.",
 		"placeholders": {},
 		"note": "Shown on disabled frozen items inside the picker."
+	},
+	"ui.teamBridge.vault.picker.item_card_frozen": {
+		"role": "status label for a frozen virtual card row in the Vault picker",
+		"tone": "plain",
+		"length": "Two words.",
+		"placeholders": {},
+		"note": "Distinguishes a frozen virtual card from a vault-level freeze; frozen cards remain shareable."
+	},
+	"ui.teamBridge.vault.picker.item_card_canceled": {
+		"role": "disabled explanation for a permanently canceled virtual card row in the Vault picker",
+		"tone": "plain",
+		"length": "Short; one phrase.",
+		"placeholders": {},
+		"note": "Explains why a canceled virtual card row is disabled and unselectable in the picker."
 	},
 	"ui.teamBridge.vault.picker.item_staged": {
 		"role": "status label for a vault item already added to the current message draft",

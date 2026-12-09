@@ -4,13 +4,14 @@ import {
 	type TeamBridgeVaultItemRef,
 	VAULT_ID_RE,
 	VAULT_ITEM_ID_RE,
+	VAULT_PAYMENT_CARD_LAST4_RE,
 	type VaultItemKind,
 } from "../../../../../shared/team-bridge-contract";
 import { cleanOptionalVaultName } from "./vault-pill-model";
 
 /**
  * One vault item staged in the composer (RAM only — never persisted to
- * localStorage, never holds any secret value or username).
+ * localStorage, never holds any secret value, username, PAN, or CVC).
  */
 export type StagedVaultItem = {
 	key: string;
@@ -18,6 +19,8 @@ export type StagedVaultItem = {
 	item_id: string;
 	name?: string | null;
 	kind?: VaultItemKind;
+	/** Non-secret 4-digit card suffix for `kind === "payment_card"` chips (D9). */
+	last4?: string;
 };
 
 /**
@@ -84,6 +87,7 @@ export function useTeamBridgeVaultItems(args: {
 			item_id: string;
 			name?: string | null;
 			kind?: VaultItemKind;
+			last4?: string | null;
 		}): boolean => {
 			if (live.current !== owner || !owner.active) return false;
 			if (
@@ -99,6 +103,11 @@ export function useTeamBridgeVaultItems(args: {
 			if (owner.items.length >= TEAM_BRIDGE_MAX_VAULT_ITEMS) {
 				return false;
 			}
+			const cleanLast4 =
+				typeof entry.last4 === "string" &&
+				VAULT_PAYMENT_CARD_LAST4_RE.test(entry.last4)
+					? entry.last4
+					: undefined;
 			owner.items = [
 				...owner.items,
 				{
@@ -107,6 +116,7 @@ export function useTeamBridgeVaultItems(args: {
 					item_id: entry.item_id,
 					name: cleanOptionalVaultName(entry.name) ?? undefined,
 					kind: entry.kind,
+					...(cleanLast4 ? { last4: cleanLast4 } : {}),
 				},
 			];
 			render();

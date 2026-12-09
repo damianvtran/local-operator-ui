@@ -69,6 +69,14 @@ const BIDI_CONTROL = /[\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 const LATIN_OR_KEYGLYPH = /[A-Za-z\u2318\u2303\u2325\u21E7]/;
 
 /**
+ * A currency symbol paired with digits (e.g. `$500.00`, `€49.00`, `£10.00`,
+ * `¥500`) without an ISO Latin code. After RTL text, UBA Rule W2 promotes EN
+ * digits to AN and breaks Rule W5 (ET+EN), flipping `$500.00` to `500.00$`
+ * unless isolated (UR-1 / D3 on PR #2283).
+ */
+const CURRENCY_AMOUNT = /\p{Sc}.*\p{Nd}|\p{Nd}.*\p{Sc}/u;
+
+/**
  * The argument names a message uses as a PLAIN `{name}` splice.
  *
  * Arguments that also drive `select`, `plural`, `number`, `date` or `time` are
@@ -113,11 +121,11 @@ export function plainArgumentNames(
 	return plain;
 }
 
-/** Whether a value is a Latin-led token that needs its own isolate in RTL copy. */
+/** Whether a value is a Latin-led token or symbol+digit currency amount needing isolation in RTL copy. */
 export function needsIsolation(value: string): boolean {
 	return (
 		value !== "" &&
-		LATIN_OR_KEYGLYPH.test(value) &&
+		(LATIN_OR_KEYGLYPH.test(value) || CURRENCY_AMOUNT.test(value)) &&
 		!RTL_CHAR.test(value) &&
 		!BIDI_CONTROL.test(value)
 	);

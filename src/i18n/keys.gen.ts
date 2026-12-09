@@ -15668,6 +15668,39 @@ export type MessageParams = {
 	};
 	"ui.teamBridge.threadRow.last": { when: string; time: string };
 	"ui.teamBridge.threadRow.unread_badge": { count: number; label: string };
+	"ui.teamBridge.vault.card.canceled_hint": undefined;
+	"ui.teamBridge.vault.card.confirm_freeze": undefined;
+	"ui.teamBridge.vault.card.confirm_freeze_aria": { last4: string };
+	"ui.teamBridge.vault.card.confirm_prompt_announced": { last4: string };
+	"ui.teamBridge.vault.card.fallback_name": undefined;
+	"ui.teamBridge.vault.card.freeze": undefined;
+	"ui.teamBridge.vault.card.freeze_aria": { last4: string };
+	"ui.teamBridge.vault.card.freeze_failed": undefined;
+	"ui.teamBridge.vault.card.freezing": undefined;
+	"ui.teamBridge.vault.card.freezing_announced": { last4: string };
+	"ui.teamBridge.vault.card.frozen_announced": { last4: string };
+	"ui.teamBridge.vault.card.keep_active": undefined;
+	"ui.teamBridge.vault.card.keep_active_aria": { last4: string };
+	"ui.teamBridge.vault.card.open_console_aria": { last4: string };
+	"ui.teamBridge.vault.card.open_history_aria": { last4: string };
+	"ui.teamBridge.vault.card.pill_group_label": { last4: string };
+	"ui.teamBridge.vault.card.spend_limit_only": {
+		interval: string;
+		limit: string;
+	};
+	"ui.teamBridge.vault.card.spend_per_authorization": { limit: string };
+	"ui.teamBridge.vault.card.spend_remaining": {
+		interval: string;
+		remaining: string;
+		limit: string;
+	};
+	"ui.teamBridge.vault.card.spend_remaining_tooltip": undefined;
+	"ui.teamBridge.vault.card.spend_single_use": undefined;
+	"ui.teamBridge.vault.card.spend_single_use_cap": { limit: string };
+	"ui.teamBridge.vault.card.status_active": undefined;
+	"ui.teamBridge.vault.card.status_canceled": undefined;
+	"ui.teamBridge.vault.card.status_frozen": undefined;
+	"ui.teamBridge.vault.card.view_history": undefined;
 	"ui.teamBridge.vault.picker.add_in_console": undefined;
 	"ui.teamBridge.vault.picker.back": undefined;
 	"ui.teamBridge.vault.picker.disabled_body": undefined;
@@ -15676,6 +15709,8 @@ export type MessageParams = {
 	"ui.teamBridge.vault.picker.empty_vaults": undefined;
 	"ui.teamBridge.vault.picker.error": undefined;
 	"ui.teamBridge.vault.picker.frozen_body": undefined;
+	"ui.teamBridge.vault.picker.item_card_canceled": undefined;
+	"ui.teamBridge.vault.picker.item_card_frozen": undefined;
 	"ui.teamBridge.vault.picker.item_expired": undefined;
 	"ui.teamBridge.vault.picker.item_frozen": undefined;
 	"ui.teamBridge.vault.picker.item_staged": undefined;
