@@ -97,12 +97,12 @@ export function readRouteFrame(document, main, box, roleGround) {
 					)
 				: null;
 	const browserChrome = frameOwner === "browser" ? chrome : null;
-	// The URL bar sits inside `<WorkspaceFrame variant="browser">` at the top of
-	// the inset frame so the 10px rounded corners enclose it natively while
-	// `[data-browser-route-chrome]` holds only the 40px outer shell pill tab strip.
+	// On `/browser`, `[data-browser-route-chrome]` holds both the 40px outer
+	// shell pill tab strip and the borderless 40px URL bar on `bg-surface` so
+	// `<WorkspaceFrame variant="browser">` clips directly around the webpage.
 	const browserAddress =
 		frameOwner === "browser"
-			? (frame?.querySelector("[data-browser-address-row]") ?? null)
+			? (browserChrome?.querySelector("[data-browser-address-row]") ?? null)
 			: null;
 	const browserPending =
 		browserChrome?.hasAttribute("data-browser-route-pending-chrome") ?? false;
@@ -210,7 +210,7 @@ export function readRouteFrame(document, main, box, roleGround) {
 			),
 			browserAddress: visibleBox(browserAddress),
 			browserAddressRule: browserAddress
-				? getComputedStyle(browserAddress).borderBottomColor
+				? getComputedStyle(browserAddress).borderBottomWidth
 				: null,
 			chromeTail,
 			chromePad: chrome
@@ -507,15 +507,16 @@ export function checkRouteFrame(
 					!!browserTablist &&
 					!!browserAddress &&
 					near(browserTrack.top, chrome.top) &&
-					near(end(browserTablist), end(chrome)) &&
+					near(browserAddress.top, end(browserTablist)) &&
+					near(end(browserAddress), end(chrome)) &&
+					browserAddressRule === "0px" &&
 					(!browserTab ||
 						(browserTab.top >= chrome.top - 0.5 &&
-							end(browserTab) <= end(chrome) + 0.5 &&
+							end(browserTab) <= end(browserTablist) + 0.5 &&
 							near(
 								browserTab.top - browserTrack.top,
 								end(browserTrack) - end(browserTab),
-							))) &&
-					near(browserAddress.top, frame.top)));
+							)))));
 		check(
 			`${path}: one clearance with route chrome outside and directly above its body frame`,
 			!!main &&

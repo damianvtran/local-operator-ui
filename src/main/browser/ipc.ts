@@ -1117,10 +1117,24 @@ function contentRectOrNull(value: unknown): ContentRect | null {
 			throw new Error("Content rect needs finite x, y, width and height.");
 		}
 	}
+	let borderRadius: number | undefined;
+	if (rect.borderRadius !== undefined) {
+		if (
+			typeof rect.borderRadius !== "number" ||
+			!Number.isFinite(rect.borderRadius) ||
+			rect.borderRadius < 0
+		) {
+			throw new Error(
+				"Content rect borderRadius must be a finite non-negative number.",
+			);
+		}
+		borderRadius = Math.round(rect.borderRadius) || 0;
+	}
 	return {
 		x: rect.x as number,
 		y: rect.y as number,
 		width: rect.width as number,
 		height: rect.height as number,
+		...(borderRadius !== undefined ? { borderRadius } : {}),
 	};
 }

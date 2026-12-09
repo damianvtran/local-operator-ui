@@ -23,7 +23,8 @@
  *    - `ChatContent` does not subscribe to `useBrowserChrome` directly.
  *    - `RunPanel` / `RunDetailsPanel` retired and removed.
  *    - Embedded `BrowserSurface` uses `trackBrowserRouteRect` + `measureBrowserRouteRect`
- *      and `BrowserWorkspaceBody` applies `0.3` radius bottom-end inset.
+ *      with native `--workspace-frame-radius` clipping (`WebContentsView.setBorderRadius`)
+ *      and zero DOM padding moat in `BrowserWorkspaceBody`.
  */
 
 import assert from "node:assert/strict";
@@ -429,10 +430,15 @@ test("structural invariants: single integrated BrowserSurface mount, memo isolat
 	assert.match(cssSrc, /\[data-right-canvas-tab-label\]/);
 	assert.match(cssSrc, /:dir\(rtl\)[\s\S]*?\[data-right-canvas-tab-label\]/);
 
-	// Step 0 WebContentsView corner inset & position-tracking invariant.
+	// Step 0 WebContentsView native borderRadius & position-tracking invariant.
 	assert.match(browserSurfaceSrc, /trackBrowserRouteRect/);
 	assert.match(browserSurfaceSrc, /measureBrowserRouteRect/);
-	assert.match(browserWorkspaceSrc, /--workspace-frame-radius/);
+	assert.match(browserSurfaceSrc, /--workspace-frame-radius/);
+	assert.doesNotMatch(
+		browserWorkspaceSrc,
+		/padding-block-end|padding-inline-end/,
+		"BrowserWorkspaceBody relies on native WebContentsView.setBorderRadius instead of a DOM padding moat",
+	);
 
 	// Narrow overlay floating hygiene in ChatContent (scrim, inert, solid ground, zero border).
 	assert.match(chatContentSrc, /data-right-canvas-scrim/);

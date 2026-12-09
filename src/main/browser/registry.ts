@@ -44,6 +44,10 @@ export interface ContentRect {
 	y: number;
 	width: number;
 	height: number;
+	/** Corner clip radius in DIPs applied via `WebContentsView.setBorderRadius`
+	 * while presented so the native view matches `--workspace-frame-radius`
+	 * without a DOM padding moat. */
+	borderRadius?: number;
 }
 
 /** The post-layout observation the fourth constructor callback receives.
@@ -1027,7 +1031,15 @@ export class TabRegistry {
 	get presentationContentRect(): ContentRect | null {
 		const rect = this.contentRect;
 		return rect
-			? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+			? {
+					x: rect.x,
+					y: rect.y,
+					width: rect.width,
+					height: rect.height,
+					...(rect.borderRadius !== undefined
+						? { borderRadius: rect.borderRadius }
+						: {}),
+				}
 			: null;
 	}
 
@@ -1050,8 +1062,20 @@ export class TabRegistry {
 			const isActive = record === active;
 			record.presented = isActive && this.visible && this.contentRect !== null;
 			record.view.setBounds(
-				isActive && this.contentRect ? this.contentRect : BACKGROUND_VIEWPORT,
+				isActive && this.contentRect
+					? {
+							x: this.contentRect.x,
+							y: this.contentRect.y,
+							width: this.contentRect.width,
+							height: this.contentRect.height,
+						}
+					: BACKGROUND_VIEWPORT,
 			);
+			const radius =
+				record.presented && this.contentRect
+					? Math.max(0, Math.round(this.contentRect.borderRadius ?? 0))
+					: 0;
+			record.view.setBorderRadius?.(radius);
 			record.view.setVisible(record.presented);
 			this.onPresentation(record.view, record.presented);
 		}
@@ -1068,6 +1092,9 @@ export class TabRegistry {
 							y: rect.y,
 							width: rect.width,
 							height: rect.height,
+							...(rect.borderRadius !== undefined
+								? { borderRadius: rect.borderRadius }
+								: {}),
 						}
 					: null,
 				revision: this.layoutRevision,

@@ -272,12 +272,20 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 				if (!stopped) frame = requestAnimationFrame(tick);
 				return;
 			}
-			const pageRect = lastDeliveredContentRect();
+			const delivered = lastDeliveredContentRect();
 			const anchor = current.anchor;
-			if (pageRect === null || anchor === null || anchor.width <= 0) {
+			if (delivered === null || anchor === null || anchor.width <= 0) {
 				if (!stopped) frame = requestAnimationFrame(tick);
 				return;
 			}
+			// Main's `sanitizeProjection` enforces exact `RECT_KEYS` (`x, y, width, height`)
+			// on `pageRect`; omit display-only fields such as `borderRadius`.
+			const pageRect = {
+				x: delivered.x,
+				y: delivered.y,
+				width: delivered.width,
+				height: delivered.height,
+			};
 			const view = viewOf(current);
 			const theme = resolveTheme();
 			const dir: "ltr" | "rtl" =

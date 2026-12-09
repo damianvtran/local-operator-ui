@@ -82,6 +82,7 @@ const PROBE = `
 	import { approvalsDockFullWidth, approvalsDockClasses, APPROVALS_DOCK_FULL_WIDTH_MAX } from "./src/renderer/src/features/browser/model/approvals-dock-layout";
 	import { BrowserTabStrip, captureBrowserTabWidthLock, stateChips, tabFloor } from "./src/renderer/src/features/browser/components/browser-tab-strip";
 	import { BrowserUrlBar, displayUrl, splitDisplayUrl } from "./src/renderer/src/features/browser/components/browser-url-bar";
+	import { BrowserFindRow } from "./src/renderer/src/features/browser/components/browser-find-row";
 	import { approvalRows, approvalScopeLabel, liveApprovalCount, liveRequests, originOfUrl, reconcileResolved, remainingLabel, requestsInScope, waitingOrdinals, RESOLVED_KEEP } from "./src/renderer/src/features/browser/model/approval-queue-model";
 	import { closeConversationIntent, closeFailedIntent, closeOthersIntent, closeToTheRightIntent, groupTabsBySession, pooledTabs, scopeFromKey, scopeKey, sessionDisplayName, summariseConversations, tabsBySession, tabsInScope } from "./src/renderer/src/features/browser/model/tab-index-model";
 	import { BrowserLoadFailure, loadFailureSentence } from "./src/renderer/src/features/browser/components/browser-load-failure";
@@ -115,6 +116,7 @@ const PROBE = `
 		BrowserApprovalsDock,
 		approvalsDockFullWidth,
 		BrowserUrlBar,
+		BrowserFindRow,
 		captureBrowserTabWidthLock,
 		displayUrl,
 		splitDisplayUrl,
@@ -4460,7 +4462,11 @@ const RTL_WHEEL_SIGN_RE =
 const OMNIBOX_INPUT_FOCUS_RE =
 	/has-\[\[data-lo-input\]:focus-visible\]:outline-2/;
 const GLASS_OMNIBOX_SCOPED_RE =
-	/html\[data-glass~="pane"\]\s*:is\(\[data-workspace-browser\],\s*\[data-glass-region="pane"\]\)\s*\[data-browser-omnibox\]:not\(\[data-disabled="true"\]\)/;
+	/html\[data-glass~="sidebar"\]\s*\[data-browser-route-chrome\]\s*:is\(\s*\[data-browser-omnibox\]:not\(\[data-disabled="true"\]\),\s*\[data-browser-find-input\]\s*\),\s*html\[data-glass~="pane"\]\s*:is\(\s*\[data-browser-route-chrome\],\s*\[data-workspace-browser\],\s*\[data-glass-region="pane"\]\s*\)\s*:is\(\s*\[data-browser-omnibox\]:not\(\[data-disabled="true"\]\),\s*\[data-browser-find-input\]\s*\)/;
+const GLASS_DISABLED_OMNIBOX_RE =
+	/html\[data-glass~="sidebar"\]\s*\[data-browser-route-chrome\]\s*\[data-browser-omnibox\]\[data-disabled="true"\],\s*html\[data-glass~="pane"\]\s*\[data-browser-route-chrome\]\s*\[data-browser-omnibox\]\[data-disabled="true"\]/;
+const GLASS_NESTED_CHROME_CLEAR_RE =
+	/html\[data-glass~="sidebar"\]\s*\[data-browser-route-chrome\]\s*\[data-glass-region="chrome"\],\s*html\[data-glass~="pane"\]\s*\[data-browser-route-chrome\]\s*\[data-glass-region="chrome"\]/;
 const GLASS_SIDEBAR_CHROME_HOVER_RE =
 	/html\[data-glass~="sidebar"\] \[data-browser-route-chrome\],\s*html\[data-glass~="sidebar"\] \[data-workspace-header\],/;
 const FORCED_COLORS_HIDE_DISPLAY_RE =
@@ -4469,9 +4475,35 @@ const FIND_INPUT_FOCUS_RE =
 	/html \[data-browser-find-input\]:focus-visible \{\s*outline-color: var\(--color-accent\);\s*outline-offset: -1px;\s*\}/;
 const OMNIBOX_OVERFLOW_MASK_RE =
 	/\[data-browser-omnibox-display\]\[data-overflow-end="true"\] \{\s*mask-image: linear-gradient\(/;
+const SURFACE_ROW_RE = /data-browser-address-row=""[^>]*bg-surface/;
+const SURFACE_ROW_BORDERLESS_RE = /data-browser-address-row=""[^>]*border-0/;
+const SURFACE_ROW_PX2_RE = /data-browser-address-row=""[^>]*px-2(?!\.5)/;
+const SURFACE_OMNIBOX_ELEVATED_RE =
+	/data-browser-omnibox=""[^>]*bg-elevated[^>]*hover:bg-row-hover/;
+const SURFACE_PROGRESS_INSET_RE =
+	/data-browser-load-progress="[^"]*"[^>]*inset-x-3/;
+const EMBEDDED_ROW_TRANSPARENT_RE =
+	/data-browser-address-row=""[^>]*bg-transparent/;
+const EMBEDDED_OMNIBOX_SURFACE_RE =
+	/data-browser-omnibox=""[^>]*bg-surface[^>]*hover:bg-elevated/;
+const OVERLAY_ROW_ELEVATED_RE = /data-browser-address-row=""[^>]*bg-elevated/;
+const FIND_ROW_SURFACE_RE =
+	/data-tour-tag="browser-find-row"[^>]*border-0[^>]*bg-surface/;
+const ROW_HAS_BORDER_RE =
+	/data-browser-address-row=""[^>]*\b(?:border-b|border-hairline)\b/;
+const FIND_ROW_HAS_BORDER_RE =
+	/data-tour-tag="browser-find-row"[^>]*\b(?:border-b|border-hairline)\b/;
+const FIND_INPUT_ELEVATED_RE =
+	/<input[^>]*bg-elevated[^>]*data-browser-find-input=""/;
+const SURFACE_GROUND_FALLBACK_RE =
+	/surfaceGround \?\? \(isRoutePage \|\| glassSurface \? "canvas" : "elevated"\)/;
+const RIGHT_CANVAS_GROUND_PROP_RE =
+	/surfaceGround=\{glassSurface \? "canvas" : "elevated"\}/;
+const MIRROR_STRIP_RECT_RE =
+	/const pageRect = \{\s*x: delivered\.x,\s*y: delivered\.y,\s*width: delivered\.width,\s*height: delivered\.height,\s*\};/;
 
-test("browser inset ground blends on bg-canvas for /browser and docked Side Canvas, and bg-elevated for narrow overlays", () => {
-	const { BrowserUrlBar } = mod;
+test("browser chrome blends seamlessly: unified bg-surface on /browser, bg-transparent on Side Canvas, bg-elevated on overlays, and border-0 everywhere", () => {
+	const { BrowserUrlBar, BrowserFindRow } = mod;
 	const baseProps = {
 		tabId: 1,
 		url: "https://docs.github.com/en/actions?foo=1",
@@ -4488,19 +4520,38 @@ test("browser inset ground blends on bg-canvas for /browser and docked Side Canv
 		overlayMode: "suspend",
 		anchor: null,
 	};
-	const canvasBar = render(
+	const routeBar = render(
 		el(BrowserUrlBar, {
 			...baseProps,
-			surfaceGround: "canvas",
+			surfaceGround: "surface",
 			centerField: true,
 		}),
 	);
-	assert.match(canvasBar, /data-browser-address-row=""[^>]*bg-canvas/);
-	assert.match(canvasBar, /data-browser-omnibox=""[^>]*max-w-\[740px\]/);
-	assert.match(canvasBar, /data-browser-omnibox-display=""/);
-	assert.match(canvasBar, /docs\.github\.com/);
-	assert.match(canvasBar, /\/en\/actions\?foo=1/);
-	assert.match(canvasBar, /data-tour-tag="browser-address-copy"/);
+	assert.match(routeBar, SURFACE_ROW_RE);
+	assert.match(routeBar, SURFACE_ROW_BORDERLESS_RE);
+	assert.match(routeBar, SURFACE_ROW_PX2_RE);
+	assert.doesNotMatch(routeBar, ROW_HAS_BORDER_RE);
+	assert.match(routeBar, /data-browser-omnibox=""[^>]*max-w-\[740px\]/);
+	assert.match(routeBar, SURFACE_OMNIBOX_ELEVATED_RE);
+	assert.match(routeBar, SURFACE_PROGRESS_INSET_RE);
+	assert.match(routeBar, /data-browser-omnibox-display=""/);
+	assert.match(routeBar, /docs\.github\.com/);
+	assert.match(routeBar, /\/en\/actions\?foo=1/);
+	assert.match(routeBar, /data-tour-tag="browser-address-copy"/);
+
+	const sideCanvasBar = render(
+		el(BrowserUrlBar, {
+			...baseProps,
+			embedded: true,
+			surfaceGround: "canvas",
+			centerField: false,
+		}),
+	);
+	assert.match(sideCanvasBar, EMBEDDED_ROW_TRANSPARENT_RE);
+	assert.match(sideCanvasBar, SURFACE_ROW_BORDERLESS_RE);
+	assert.doesNotMatch(sideCanvasBar, ROW_HAS_BORDER_RE);
+	assert.match(sideCanvasBar, EMBEDDED_OMNIBOX_SURFACE_RE);
+	assert.doesNotMatch(sideCanvasBar, /max-w-\[740px\]/);
 
 	const overlayBar = render(
 		el(BrowserUrlBar, {
@@ -4509,22 +4560,51 @@ test("browser inset ground blends on bg-canvas for /browser and docked Side Canv
 			centerField: false,
 		}),
 	);
-	assert.match(overlayBar, /data-browser-address-row=""[^>]*bg-elevated/);
+	assert.match(overlayBar, OVERLAY_ROW_ELEVATED_RE);
+	assert.match(overlayBar, SURFACE_ROW_BORDERLESS_RE);
+	assert.doesNotMatch(overlayBar, ROW_HAS_BORDER_RE);
 	assert.doesNotMatch(overlayBar, /max-w-\[740px\]/);
+
+	const routeFind = render(
+		el(BrowserFindRow, {
+			surfaceGround: "surface",
+			chrome: {
+				state: {
+					activeTabId: 1,
+					pageControls: {
+						find: {
+							tabId: 1,
+							query: "meta",
+							ordinal: 1,
+							matches: 3,
+							pending: false,
+							unreported: false,
+						},
+					},
+				},
+				pageControl: async () => {},
+			},
+		}),
+	);
+	assert.match(routeFind, FIND_ROW_SURFACE_RE);
+	assert.match(routeFind, FIND_INPUT_ELEVATED_RE);
+	assert.doesNotMatch(routeFind, FIND_ROW_HAS_BORDER_RE);
 
 	const surfaceSource = shippedSource(
 		"src/renderer/src/features/browser/components/browser-surface.tsx",
 	);
-	assert.match(
-		surfaceSource,
-		/surfaceGround \?\? \(isRoutePage \|\| glassSurface \? "canvas" : "elevated"\)/,
-	);
+	assert.match(surfaceSource, SURFACE_GROUND_FALLBACK_RE);
 	const rightCanvasSource = shippedSource(
 		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
 	);
+	assert.match(rightCanvasSource, RIGHT_CANVAS_GROUND_PROP_RE);
+	const mirrorSource = shippedSource(
+		"src/renderer/src/features/browser/overlay/use-address-overlay-mirror.ts",
+	);
 	assert.match(
-		rightCanvasSource,
-		/surfaceGround=\{glassSurface \? "canvas" : "elevated"\}/,
+		mirrorSource,
+		MIRROR_STRIP_RECT_RE,
+		"address overlay mirror strips borderRadius before sending pageRect to main's strict RECT_KEYS validator",
 	);
 });
 
@@ -4555,7 +4635,7 @@ test("Wave 1 remediation: omnibox focus scoping, glass/forced-colors scoping, RT
 	);
 	assert.ok(
 		urlBarSrc.includes('data-disabled={disabled ? "true" : undefined}'),
-		"omnibox publishes data-disabled so glass rules leave disabled inputs untouched",
+		"omnibox publishes data-disabled so glass rules distinguish disabled inputs",
 	);
 	assert.ok(
 		urlBarSrc.includes("pointer-events-none opacity-0"),
@@ -4578,6 +4658,8 @@ test("Wave 1 remediation: omnibox focus scoping, glass/forced-colors scoping, RT
 		"Start Page emblem uses engraved BrandMark inside the size-12 disc",
 	);
 	assert.match(cssSrc, GLASS_OMNIBOX_SCOPED_RE);
+	assert.match(cssSrc, GLASS_DISABLED_OMNIBOX_RE);
+	assert.match(cssSrc, GLASS_NESTED_CHROME_CLEAR_RE);
 	assert.match(cssSrc, GLASS_SIDEBAR_CHROME_HOVER_RE);
 	assert.match(cssSrc, FORCED_COLORS_HIDE_DISPLAY_RE);
 	assert.match(cssSrc, FIND_INPUT_FOCUS_RE);

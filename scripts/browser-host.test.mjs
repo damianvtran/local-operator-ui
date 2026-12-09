@@ -355,6 +355,7 @@ class FakeView {
 		this.webContents = new FakeWebContents(id);
 		this.bounds = [];
 		this.visibility = [];
+		this.borderRadii = [];
 	}
 
 	setBounds(rect) {
@@ -363,6 +364,10 @@ class FakeView {
 
 	setVisible(visible) {
 		this.visibility.push(visible);
+	}
+
+	setBorderRadius(radius) {
+		this.borderRadii.push(radius);
 	}
 
 	getBounds() {
@@ -16931,6 +16936,140 @@ test("take over and resume reach the host only from the app's own window, and on
 		assert.equal(presenceOf().control, "user");
 		resume(event, record.tabId);
 		assert.equal(presenceOf().control, "agent");
+	} finally {
+		unregisterBrowserIpc();
+		ipcMain.reset();
+	}
+});
+
+const INVALID_BORDER_RADIUS_RE = /borderRadius/;
+
+test("TabRegistry and browser-set-content-rect IPC validate borderRadius, apply it on presentation, and reset to 0 when unpresented", async () => {
+	const frame = { url: "http://localhost:5173/index.html" };
+	const webContents = { id: 1, mainFrame: frame };
+	const window = { isDestroyed: () => false, webContents };
+	const { host, registry } = await presenceRig();
+	const snapshots = [];
+	let nextId = 900;
+	const isolatedViews = new Map();
+	const isolatedRegistry = new TabRegistry(
+		(_options, tabId) => {
+			const view = new FakeView(nextId++);
+			isolatedViews.set(tabId, view);
+			return view;
+		},
+		() => {},
+		() => {},
+		(snapshot) => snapshots.push(snapshot),
+	);
+	const first = isolatedRegistry.create({ owner: "user" });
+	const second = isolatedRegistry.create({ owner: "user" });
+	const view1 = isolatedViews.get(first.tabId);
+	const view2 = isolatedViews.get(second.tabId);
+
+	// Active/presented tab receives rounded integer radius; background tab stays 0.
+	isolatedRegistry.setContentRect({
+		x: 8,
+		y: 80,
+		width: 900,
+		height: 700,
+		borderRadius: 9.6,
+	});
+	assert.deepEqual(view2.bounds.at(-1), {
+		x: 8,
+		y: 80,
+		width: 900,
+		height: 700,
+	});
+	assert.equal(view2.borderRadii.at(-1), 10);
+	assert.equal(view1.borderRadii.at(-1), 0);
+	assert.deepEqual(isolatedRegistry.presentationContentRect, {
+		x: 8,
+		y: 80,
+		width: 900,
+		height: 700,
+		borderRadius: 9.6,
+	});
+	assert.equal(snapshots.at(-1).contentRect.borderRadius, 9.6);
+
+	// Switching tabs moves radius to the newly presented tab and resets the old one.
+	isolatedRegistry.activate(first.tabId);
+	assert.equal(view1.borderRadii.at(-1), 10);
+	assert.equal(view2.borderRadii.at(-1), 0);
+
+	// Hiding the view (overlay / own-state) resets radius to 0; showing restores it.
+	isolatedRegistry.setViewVisible(false);
+	assert.equal(view1.borderRadii.at(-1), 0);
+	isolatedRegistry.setViewVisible(true);
+	assert.equal(view1.borderRadii.at(-1), 10);
+
+	// Route teardown (null rect) resets radius to 0.
+	isolatedRegistry.setContentRect(null);
+	assert.equal(view1.borderRadii.at(-1), 0);
+	assert.equal(isolatedRegistry.presentationContentRect, null);
+
+	// IPC boundary validates optional borderRadius cleanly.
+	await host.newTab(null);
+	const activeTab = registry.activeTab;
+	assert.ok(activeTab);
+	ipcMain.reset();
+	registerBrowserIpc({
+		window: () => window,
+		expectedUrl: "http://localhost:5173",
+		headless: false,
+		host: () => host,
+		availability: () => ({
+			status: "ready",
+			attempt: 1,
+			maxAttempts: 3,
+			message: null,
+		}),
+		clearData: async () => {},
+		log: () => {},
+	});
+	const event = { sender: webContents, senderFrame: frame };
+	const setRect = ipcMain.handlers.get("browser-set-content-rect");
+	try {
+		setRect(event, {
+			x: 8,
+			y: 80,
+			width: 800,
+			height: 600,
+			borderRadius: 10.4,
+		});
+		assert.deepEqual(registry.presentationContentRect, {
+			x: 8,
+			y: 80,
+			width: 800,
+			height: 600,
+			borderRadius: 10,
+		});
+		assert.equal(activeTab.view.borderRadii.at(-1), 10);
+
+		// Omitting borderRadius clears it back to 0 without error.
+		setRect(event, { x: 8, y: 80, width: 800, height: 600 });
+		assert.deepEqual(registry.presentationContentRect, {
+			x: 8,
+			y: 80,
+			width: 800,
+			height: 600,
+		});
+		assert.equal(activeTab.view.borderRadii.at(-1), 0);
+
+		for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "10", null]) {
+			assert.throws(
+				() =>
+					setRect(event, {
+						x: 8,
+						y: 80,
+						width: 800,
+						height: 600,
+						borderRadius: bad,
+					}),
+				INVALID_BORDER_RADIUS_RE,
+				`reject invalid borderRadius ${String(bad)}`,
+			);
+		}
 	} finally {
 		unregisterBrowserIpc();
 		ipcMain.reset();

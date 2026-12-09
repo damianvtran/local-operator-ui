@@ -104,7 +104,7 @@ export interface BrowserPageMenuProps {
 	/** "Manage extensions": opens lop://extensions in the current tab. */
 	onManageExtensions: () => void;
 	/** Toolbar ground behind the trigger so the folded badge halo blends cleanly. */
-	surfaceGround?: "canvas" | "elevated";
+	surfaceGround?: "canvas" | "surface" | "elevated";
 }
 
 export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
@@ -213,9 +213,11 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 										size="count"
 										className={cn(
 											"ring-2",
-											surfaceGround === "elevated"
-												? "ring-elevated"
-												: "ring-canvas",
+											surfaceGround === "surface"
+												? "ring-surface"
+												: surfaceGround === "elevated"
+													? "ring-elevated"
+													: "ring-canvas",
 										)}
 										aria-hidden="true"
 										data-tour-tag="browser-approvals-folded-badge"
