@@ -1,6 +1,6 @@
 import { Button } from "@shared/components/ui/button";
 import { Textarea } from "@shared/components/ui/textarea";
-import { t } from "@shared/i18n";
+import { t, userTextDir } from "@shared/i18n";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useEffect,
@@ -29,8 +29,10 @@ const MAX_ROWS = 8;
  * The inline editor that replaces a row's body while the author edits it.
  *
  * KEYS. Enter saves and Shift+Enter adds a newline, as the composer does; an
- * IME composition's Enter is the composition's, never a save. Esc cancels. The
- * thread pane's own Esc handler skips events from inside `[data-message-editor]`
+ * IME composition's Enter is the composition's, never a save. Esc cancels from
+ * anywhere inside the editor, Save and Cancel included (UX round 2, U13): the
+ * hint promises it, and the pane no longer closes on it there. The thread
+ * pane's own Esc handler skips events from inside `[data-message-editor]`
  * (`team-bridge-thread-focus.ts`), because it is a native listener on the pane
  * and runs before React's delegated `onKeyDown` could stop it.
  *
@@ -45,7 +47,10 @@ const MAX_ROWS = 8;
  * newer revision saved elsewhere is answered by the hub's `edit_conflict`
  * rather than overwritten unseen. Only on that conflict does the editor adopt
  * the newer revision, and only together with drawing its body under the alert
- * as the latest version: the person sees what their next save replaces.
+ * as the latest version: the person sees what their next save replaces. It
+ * adopts ONCE per conflict (review round 2, M3): a revision that arrives while
+ * the person merges is not swapped in, so their next save names the one on
+ * screen and meets its own conflict.
  *
  * A REFUSAL KEEPS THE DRAFT. Every refusal is worded and the typed words stay;
  * only Cancel or a landed save closes the editor. `edit_window_closed` and
@@ -75,6 +80,9 @@ export function TeamBridgeMessageEditor({
 	}));
 	/* The newer body adopted after a conflict, drawn under the alert. */
 	const [latest, setLatest] = useState<string | null>(null);
+	/* Armed by an `edit_conflict` until its re-read shows a newer revision,
+	   then spent: one adoption per conflict (M3). */
+	const [awaitingLatest, setAwaitingLatest] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [failure, setFailure] = useState<TeamBridgeMessageEditFailure | null>(
 		null,
@@ -134,18 +142,20 @@ export function TeamBridgeMessageEditor({
 		node.style.overflowY = wanted > cap ? "auto" : "hidden";
 	}, [draft]);
 	/*
-	 * ADOPT ON CONFLICT ONLY. After `edit_conflict` the owner re-reads history,
+	 * ADOPT ONCE PER CONFLICT. After `edit_conflict` the owner re-reads history,
 	 * so `message` arrives at the newer revision; that revision becomes the
-	 * next save's `expected_revision` in the same commit that draws its body.
-	 * Outside a conflict a moved `message` is ignored (see the docblock).
+	 * next save's `expected_revision` in the same commit that draws its body,
+	 * and the adoption is spent. Any other move of `message` (outside a
+	 * conflict, or after this one was adopted) is ignored (see the docblock).
 	 */
 	const shownRevision = teamBridgeEditExpectedRevision(message);
 	const shownBody = message.body ?? "";
 	useEffect(() => {
-		if (failure !== "conflict" || shownRevision === base.revision) return;
+		if (!awaitingLatest || shownRevision === base.revision) return;
+		setAwaitingLatest(false);
 		setBase({ revision: shownRevision, body: shownBody });
 		setLatest(shownBody);
-	}, [failure, shownRevision, shownBody, base.revision]);
+	}, [awaitingLatest, shownRevision, shownBody, base.revision]);
 
 	const saveable =
 		!pending &&
@@ -162,22 +172,28 @@ export function TeamBridgeMessageEditor({
 		receipt.current = { draft, revision: base.revision, clientRef };
 		setPending(true);
 		setFailure(null);
+		// A previous conflict's quote is not this attempt's latest version.
+		setLatest(null);
+		setAwaitingLatest(false);
 		try {
 			await onSave(draft, { expectedRevision: base.revision, clientRef });
 			if (mounted.current) onClose();
 		} catch (error) {
-			if (mounted.current) setFailure(messageEditFailure(error));
+			if (!mounted.current) return;
+			const next = messageEditFailure(error);
+			setFailure(next);
+			if (next === "conflict") setAwaitingLatest(true);
 		} finally {
 			if (mounted.current) setPending(false);
 		}
 	};
-	const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			event.stopPropagation();
-			if (!pending) onClose();
-			return;
-		}
+	const onEditorKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (!pending) onClose();
+	};
+	const onFieldKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
 		if (
 			event.key === "Enter" &&
 			!event.shiftKey &&
@@ -194,6 +210,13 @@ export function TeamBridgeMessageEditor({
 	]
 		.filter(Boolean)
 		.join(" ");
+	/* The conflict copy says the latest version is shown below; until a newer
+	   revision is actually drawn (a lagging re-read, or a row without a
+	   revision) that is untrue, so the generic save failure stands in (m4). */
+	const failureCopy =
+		failure === "conflict" && latest === null
+			? messageEditFailureCopy("failed")
+			: failure && messageEditFailureCopy(failure);
 
 	return (
 		/* `pb-5` clears the next row's hover toolbar, which overhangs 16px above
@@ -202,6 +225,7 @@ export function TeamBridgeMessageEditor({
 		<div
 			data-message-editor=""
 			aria-busy={pending || undefined}
+			onKeyDown={onEditorKeyDown}
 			className="flex min-w-0 flex-col gap-1.5 pt-1 pb-5"
 		>
 			<Textarea
@@ -212,7 +236,7 @@ export function TeamBridgeMessageEditor({
 					setDraft(event.target.value);
 					if (failure !== "conflict") setFailure(null);
 				}}
-				onKeyDown={onKeyDown}
+				onKeyDown={onFieldKeyDown}
 				readOnly={pending}
 				dir="auto"
 				aria-label={label}
@@ -222,30 +246,37 @@ export function TeamBridgeMessageEditor({
 			/>
 			{failure && (
 				<p id={errorId} role="alert" className="text-[12px] text-danger">
-					{messageEditFailureCopy(failure)}
+					{failureCopy}
 				</p>
 			)}
 			{failure === "conflict" && latest !== null && (
+				/* The whole figure takes the quoted text's direction (design round
+				   2, D10), so the bar and caption stay at the edge the text starts
+				   from, as a row body's blocks do. The caption sits in a `<bdi>`,
+				   which `dir=auto` skips, so the translated label never decides;
+				   an empty quote has no strong character and inherits the locale. */
 				<figure
 					id={latestId}
 					data-message-edit-latest=""
+					dir={userTextDir(latest)}
 					className="m-0 min-w-0 border-hairline border-s-2 ps-3"
 				>
 					<figcaption className="text-[12px] text-ink-dim">
-						{t("ui.teamBridge.messageEdit.latest_label")}
+						<bdi>{t("ui.teamBridge.messageEdit.latest_label")}</bdi>
 					</figcaption>
-					<blockquote
-						dir="auto"
-						className="m-0 whitespace-pre-wrap break-words text-[14px] text-ink-muted"
-					>
+					<blockquote className="m-0 whitespace-pre-wrap break-words text-[14px] text-ink-muted">
 						{latest}
 					</blockquote>
 				</figure>
 			)}
 			<div className="flex flex-wrap items-center gap-2">
+				{/* A 12rem floor (design round 2, D9): where the hint would drop
+				    below it beside the buttons (ru, ur in the 26rem pane) the
+				    buttons wrap to their own row, kept at the end by `ms-auto`,
+				    instead of squeezing the hint into a 5-6 line column. */}
 				<p
 					id={hintId}
-					className="min-w-0 flex-1 text-[12px] text-ink-dim leading-snug"
+					className="min-w-0 grow basis-48 text-[12px] text-ink-dim leading-snug"
 				>
 					<span>{t("ui.teamBridge.messageEdit.key_hint")}</span>{" "}
 					<span>{t("ui.teamBridge.messageEdit.no_notify_hint")}</span>
@@ -257,6 +288,7 @@ export function TeamBridgeMessageEditor({
 					onClick={onClose}
 					disabled={pending}
 					data-message-edit-cancel=""
+					className="ms-auto"
 				>
 					{t("ui.teamBridge.messageEdit.cancel")}
 				</Button>
@@ -267,6 +299,9 @@ export function TeamBridgeMessageEditor({
 					onClick={() => void save()}
 					disabled={!saveable}
 					data-message-edit-save=""
+					/* Wide enough for "Saving…" so Cancel does not shift when the
+					   label swaps (design round 2, D11). */
+					className="min-w-20"
 				>
 					{pending
 						? t("ui.teamBridge.messageEdit.saving")

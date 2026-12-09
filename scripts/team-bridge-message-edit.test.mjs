@@ -37,6 +37,9 @@ const ORIGINAL_BODY = /helo world/;
 const KEY_HINT = /ui\.teamBridge\.messageEdit\.key_hint/;
 const LATEST_LABEL = /ui\.teamBridge\.messageEdit\.latest_label/;
 const OTHER_WINDOW_TEXT = /OTHER WINDOW TEXT/;
+const REV2_TEXT = /REV2/;
+const REV3_TEXT = /REV3/;
+const LATER_REV2_TEXT = /LATER REV2/;
 const dom = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
 	pretendToBeVisual: true,
@@ -112,7 +115,7 @@ const bundle = await build({
 							? "export const TeamBridgeApi={}; export const requireBridgeWriteAccount=(a)=>a; export class TeamBridgeAttachmentError extends Error {};"
 							: args.path.includes("markdown")
 								? "export const TeamBridgeMarkdown=({children})=>children;"
-								: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const translateRaw=(key)=>key;',
+								: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const userTextDir=(value)=>value?"auto":undefined;export const translateRaw=(key)=>key;',
 					loader: "js",
 				}));
 			},
@@ -554,7 +557,50 @@ test("editor: Esc cancels without saving and Cancel does the same", async () => 
 		rowOf(m.host, own.id).querySelector("[data-message-edit-cancel]"),
 	);
 	assert.equal(rowOf(m.host, own.id).querySelector("textarea"), null);
+	// Esc with focus on Save or Cancel cancels too (UX U13): the hint says so.
+	for (const control of [
+		"[data-message-edit-save]",
+		"[data-message-edit-cancel]",
+	]) {
+		await click(editButtons(m.host)[0]);
+		await type(rowOf(m.host, own.id).querySelector("textarea"), "draft");
+		await press(rowOf(m.host, own.id).querySelector(control), "Escape");
+		assert.equal(
+			rowOf(m.host, own.id).querySelector("[data-message-editor]"),
+			null,
+			`Esc on ${control} cancels`,
+		);
+	}
 	assert.equal(saves.length, 0);
+	await m.close();
+});
+
+test("editor: Esc is ignored while a save is pending", async () => {
+	const m = mount();
+	let finish;
+	await render(m, {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: () =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		},
+	});
+	await click(editButtons(m.host)[0]);
+	const editor = () =>
+		rowOf(m.host, own.id).querySelector("[data-message-editor]");
+	await type(editor().querySelector("textarea"), "hello world");
+	await press(editor().querySelector("textarea"), "Enter");
+	await press(editor().querySelector("[data-message-edit-save]"), "Escape");
+	await press(editor().querySelector("textarea"), "Escape");
+	assert.ok(editor(), "a pending save is not cancelled by Esc");
+	await act(async () => {
+		finish();
+		await settle();
+	});
+	assert.equal(editor(), null);
 	await m.close();
 });
 
@@ -614,6 +660,109 @@ test("editor: a refresh while editing never moves expected_revision; the conflic
 	await press(field(), "Enter");
 	assert.deepEqual(saves.at(-1), [2, "my careful fix"]);
 	assert.equal(field(), null, "closes once the hub takes it");
+	await m.close();
+});
+
+test("editor: a conflict adopts once; a revision arriving while merging is not swapped in, and the next save meets its own conflict", async () => {
+	const m = mount();
+	let hubRevision = 1;
+	const saves = [];
+	const props = {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (_message, body, receipt) => {
+				saves.push([receipt.expectedRevision, body]);
+				if (receipt.expectedRevision !== hubRevision)
+					throw Object.assign(new Error("refused"), {
+						status: 409,
+						code: "edit_conflict",
+					});
+			},
+		},
+	};
+	const at = (revision, body) => [{ ...own, body, revision, edited: true }];
+	await render(m, props);
+	await click(editButtons(m.host)[0]);
+	const row = () => rowOf(m.host, own.id);
+	const field = () => row().querySelector("textarea");
+	const quote = () => row().querySelector("[data-message-edit-latest]");
+	await type(field(), "my fix");
+	hubRevision = 2;
+	await render(m, { ...props, messages: at(2, "REV2") });
+	await press(field(), "Enter");
+	assert.match(quote().textContent, REV2_TEXT);
+	// The person merges with what they see; meanwhile revision 3 lands.
+	await type(field(), "my fix, merged with REV2");
+	hubRevision = 3;
+	await render(m, { ...props, messages: at(3, "REV3") });
+	assert.match(quote().textContent, REV2_TEXT, "the quote is not swapped");
+	assert.doesNotMatch(quote().textContent, REV3_TEXT);
+	await press(field(), "Enter");
+	assert.deepEqual(
+		saves.at(-1),
+		[2, "my fix, merged with REV2"],
+		"the save names the revision on screen",
+	);
+	assert.equal(
+		row().querySelector('[role="alert"]').textContent,
+		"ui.teamBridge.messageEdit.error.conflict",
+	);
+	assert.match(quote().textContent, REV3_TEXT, "its own conflict draws rev 3");
+	assert.equal(field().value, "my fix, merged with REV2", "draft kept");
+	await press(field(), "Enter");
+	assert.deepEqual(saves.at(-1), [3, "my fix, merged with REV2"]);
+	assert.equal(field(), null, "lands once rev 3 was on screen");
+	assert.deepEqual(
+		saves.map(([revision]) => revision),
+		[1, 2, 3],
+	);
+	await m.close();
+});
+
+test("editor: a conflict whose re-read shows nothing newer does not claim a version is shown", async () => {
+	const m = mount();
+	const saves = [];
+	const props = {
+		editContext: {
+			windowSeconds: WINDOW,
+			now: () => NOW,
+			save: async (_message, body, receipt) => {
+				saves.push([receipt.expectedRevision, body]);
+				if (receipt.expectedRevision < 2)
+					throw Object.assign(new Error("refused"), {
+						status: 409,
+						code: "edit_conflict",
+					});
+			},
+		},
+	};
+	await render(m, props);
+	await click(editButtons(m.host)[0]);
+	const row = () => rowOf(m.host, own.id);
+	const field = () => row().querySelector("textarea");
+	const alert = () => row().querySelector('[role="alert"]')?.textContent;
+	await type(field(), "x fix");
+	// History lags: the re-read still says revision 1.
+	await press(field(), "Enter");
+	assert.equal(alert(), "ui.teamBridge.messageEdit.error.failed");
+	assert.equal(row().querySelector("[data-message-edit-latest]"), null);
+	assert.equal(saves.length, 1, "no automatic retry");
+	assert.equal(field().value, "x fix", "draft kept");
+	// When the newer revision does arrive, that conflict adopts it and the
+	// copy that says it is shown becomes true.
+	await render(m, {
+		...props,
+		messages: [{ ...own, body: "LATER REV2", revision: 2, edited: true }],
+	});
+	assert.equal(alert(), "ui.teamBridge.messageEdit.error.conflict");
+	assert.match(
+		row().querySelector("[data-message-edit-latest]").textContent,
+		LATER_REV2_TEXT,
+	);
+	await press(field(), "Enter");
+	assert.deepEqual(saves.at(-1), [2, "x fix"]);
+	assert.equal(field(), null);
 	await m.close();
 });
 
@@ -790,6 +939,20 @@ test("thread pane: Esc in an editor cancels the edit and leaves the pane open", 
 		rowOf(pane, reply.id).querySelector("[data-message-editor]"),
 		null,
 		"the editor closed",
+	);
+	// Esc on the editor's Cancel button: the editor closes, the pane stays.
+	await click(
+		rowOf(pane, reply.id).querySelector("[data-message-edit-action]"),
+	);
+	await press(
+		rowOf(pane, reply.id).querySelector("[data-message-edit-cancel]"),
+		"Escape",
+	);
+	assert.equal(closes, 0, "Esc on Cancel leaves the pane open");
+	assert.equal(
+		rowOf(pane, reply.id).querySelector("[data-message-editor]"),
+		null,
+		"Esc on Cancel closed the editor",
 	);
 	// Control: the pane's own Esc still closes it from anywhere else inside.
 	await press(pane.querySelector("[data-thread-close]") ?? pane, "Escape");
