@@ -8,10 +8,10 @@ const React = req("react");
 const { act } = React;
 
 const BOUNDARIES =
-	/use-system-prompt$|use-update-system-prompt$|shared\/components\/ui$|shared\/i18n$|use-locale$|date-utils$|common\/spinner$|base-dialog$|find-replace-widget$|text-selection-controls$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|text-style-dropdown$/;
+	/use-system-prompt$|use-update-system-prompt$|shared\/components\/ui$|shared\/i18n$|use-locale$|date-utils$|common\/spinner$|base-dialog$|find-replace-widget$|text-selection-controls$|selection-bubble-toolbar$|slash-command-menu$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|text-style-dropdown$/;
 const ANY_MODULE = /.*/;
 const PRESENTATION_HELPERS =
-	/find-replace-widget|text-selection-controls|inline-edit|insert-image-dialog|insert-link-dialog|insert-table-popover|text-style-dropdown/;
+	/find-replace-widget|text-selection-controls|selection-bubble-toolbar|slash-command-menu|inline-edit|insert-image-dialog|insert-link-dialog|insert-table-popover|text-style-dropdown/;
 
 // Reuse independent QA's discriminator: real settings host, editor, dialog,
 // codec and history; only transport/query and presentation helpers are adapted.
@@ -104,13 +104,20 @@ const bundle = await build({
 							const name = {
 								"find-replace-widget": "FindReplaceWidget",
 								"text-selection-controls": "TextSelectionControls",
+								"selection-bubble-toolbar": "SelectionBubbleToolbar",
+								"slash-command-menu": "SlashCommandMenu",
 								"inline-edit": "InlineEdit",
 								"insert-image-dialog": "InsertImageDialog",
 								"insert-link-dialog": "InsertLinkDialog",
 								"insert-table-popover": "InsertTablePopover",
 								"text-style-dropdown": "TextStyleDropdown",
 							}[path.split("/").pop()];
-							contents = `export const ${name}=()=>null;`;
+							if (path.endsWith("slash-command-menu")) {
+								contents =
+									"export const SlashCommandMenu = () => null; export const getSlashCommands = () => []; export const filterSlashCommands = () => [];";
+							} else {
+								contents = `export const ${name}=()=>null;`;
+							}
 						} else if (path.endsWith("use-locale"))
 							contents = 'export const useI18nLocale = () => "en";';
 						else if (path.endsWith("date-utils"))

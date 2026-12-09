@@ -5,7 +5,6 @@ import {
 import type { EditDiff } from "@shared/api/local-operator/types";
 import { BaseDialog } from "@shared/components/common/base-dialog";
 import { FindReplaceWidget } from "@shared/components/common/find-replace-widget";
-import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
 import {
 	Alert,
 	Button,
@@ -29,11 +28,13 @@ import {
 	Bold,
 	Code,
 	Ellipsis,
+	FileCode,
 	Image,
 	Italic,
 	Link,
 	List,
 	ListOrdered,
+	Minus,
 	Quote,
 	Redo,
 	SquareCheckBig,
@@ -41,7 +42,7 @@ import {
 	Table,
 	Undo,
 } from "lucide-react";
-import { type FC, memo } from "react";
+import { type FC, memo, useMemo } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasDocument } from "../../types/canvas";
 import { closeDocumentBuffer } from "./close-report";
@@ -60,7 +61,17 @@ import { InsertImageDialog } from "./wysiwyg/insert-image-dialog";
 import type { LinkDialogData } from "./wysiwyg/insert-link-dialog";
 import { InsertLinkDialog } from "./wysiwyg/insert-link-dialog";
 import { InsertTablePopover } from "./wysiwyg/insert-table-popover";
-import { TextStyleDropdown } from "./wysiwyg/text-style-dropdown";
+import { SelectionBubbleToolbar } from "./wysiwyg/selection-bubble-toolbar";
+import {
+	type SlashCommandId,
+	SlashCommandMenu,
+	filterSlashCommands,
+	getSlashCommands,
+} from "./wysiwyg/slash-command-menu";
+import {
+	TextStyleDropdown,
+	type TextType,
+} from "./wysiwyg/text-style-dropdown";
 
 /**
  * Calculates the cursor position within the markdown content by converting HTML position to markdown position
@@ -210,6 +221,18 @@ type WysiwygMarkdownEditorProps = {
 	 * would still narrow a `fill` editor (the double cap the Library had).
 	 */
 	measure?: "reading" | "fill";
+	/**
+	 * Ground surface policy. `"canvas"` (default) paints the standalone `bg-canvas`
+	 * outside Right Canvas; `"transparent"` lets blended inset hosts (Library detail,
+	 * Settings prompt plate) own the single continuous ground without box-in-box seams.
+	 */
+	surface?: "canvas" | "transparent";
+	/**
+	 * Top formatting bar visibility. `"toolbar"` (default) shows the slim borderless
+	 * strip; `"minimal"` hides it and relies on the floating selection bubble and `/`
+	 * slash menu.
+	 */
+	chrome?: "toolbar" | "minimal";
 };
 
 /**
@@ -218,10 +241,8 @@ type WysiwygMarkdownEditorProps = {
  * These have to reach elements the component never renders: the editable
  * markup is produced by `markdownToHtml` and written straight into the DOM, so
  * there is no React node to hang a class on. Every rule here is a single
- * descendant selector, which is exactly what an arbitrary variant expresses —
- * so they live on the scroll container as `[&_blockquote]:…` rather than in a
- * second stylesheet that would have to be kept in sync by hand. Values follow
- * `markdown.css`, so the editor and the rendered preview read the same.
+ * descendant selector, so they live on the scroll container rather than in a
+ * second stylesheet that would have to be kept in sync by hand.
  */
 const editorProseClasses = cn(
 	// The editable surface itself.
@@ -232,37 +253,44 @@ const editorProseClasses = cn(
 	// say nothing about where typing goes; the caret is the focus indicator, as
 	// it is in every text editor. The exception holds only because this is a
 	// full-pane editing surface - it does not extend to the fields around it.
-	"[&_[data-wysiwyg-editor-root]]:min-h-50 [&_[data-wysiwyg-editor-root]]:text-body [&_[data-wysiwyg-editor-root]]:leading-relaxed [&_[data-wysiwyg-editor-root]]:text-ink [&_[data-wysiwyg-editor-root]]:outline-none",
+	"[&_[data-wysiwyg-editor-root]]:min-h-50 [&_[data-wysiwyg-editor-root]]:text-body [&_[data-wysiwyg-editor-root]]:leading-[1.68] [&_[data-wysiwyg-editor-root]]:text-ink [&_[data-wysiwyg-editor-root]]:outline-none",
 	// Find/replace, painted through the CSS Custom Highlight API. Highlight
 	// pseudo-elements inherit down the tree, so declaring them on the container
 	// covers every match inside it.
 	"[&::highlight(find-highlight)]:bg-accent-wash [&::highlight(find-highlight)]:text-ink",
 	"[&::highlight(current-find-highlight)]:bg-accent [&::highlight(current-find-highlight)]:text-on-accent",
-	// Headings.
-	"[&_:is(h1,h2,h3,h4,h5,h6)]:mt-4 [&_:is(h1,h2,h3,h4,h5,h6)]:mb-2 [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold [&_:is(h1,h2,h3,h4,h5,h6):first-child]:mt-0",
-	"[&_h1]:text-title [&_h2]:text-heading [&_h3]:text-heading [&_h4]:text-body [&_h5]:text-body [&_h6]:text-body-sm",
-	// Paragraphs.
-	"[&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
-	// Lists. A task list drops its marker because the checkbox is the marker.
-	"[&_:is(ul,ol)]:my-2 [&_:is(ul,ol)]:pl-6 [&_ul_li]:list-disc [&_ol_li]:list-decimal [&_li]:my-1 [&_li.task-list-item]:list-none",
-	// Quotes: a left rule and a ground step, no card.
-	"[&_blockquote]:my-3 [&_blockquote]:rounded-r-xs [&_blockquote]:border-hairline [&_blockquote]:border-l-2 [&_blockquote]:bg-sunken [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:text-ink-muted",
-	// Code. The `pre` already carries the ground; a nested `code` keeping its
-	// own would paint a box inside a box.
-	"[&_code]:rounded-xs [&_code]:bg-sunken [&_code]:bg-none [&_code]:p-0.5 [&_code]:font-mono [&_code]:text-mono-sm",
-	"[&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-sm [&_pre]:bg-sunken [&_pre]:bg-none [&_pre]:p-3",
-	"[&_pre_code]:bg-transparent [&_pre_code]:p-0",
-	// Tables. Horizontal rules only: a full grid of cell borders turns a
-	// three-row table in a document into a spreadsheet embedded in prose, which
-	// is the wrong reading. The header earns a rule and semibold weight rather
-	// than a fill, so the table has no boxes at all.
-	"[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse",
-	"[&_:is(th,td)]:border-hairline [&_:is(th,td)]:border-b [&_:is(th,td)]:py-1.5 [&_:is(th,td)]:pe-4 [&_:is(th,td)]:text-start [&_:is(th,td):last-child]:pe-0",
-	"[&_th]:font-semibold [&_th]:text-ink-muted",
+	// Headings: distinct 6-level editorial hierarchy with tighter tracking on top levels.
+	"[&_:is(h1,h2,h3,h4,h5,h6)]:text-ink [&_:is(h1,h2,h3,h4,h5,h6):first-child]:mt-0",
+	"[&_h1]:mt-7 [&_h1]:mb-2.5 [&_h1]:text-[1.5em] [&_h1]:leading-[1.25] [&_h1]:font-semibold [&_h1]:tracking-tight",
+	"[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-[1.25em] [&_h2]:leading-[1.3] [&_h2]:font-semibold [&_h2]:tracking-tight",
+	"[&_h3]:mt-5 [&_h3]:mb-1.5 [&_h3]:text-[1.15em] [&_h3]:leading-[1.35] [&_h3]:font-semibold",
+	"[&_h4]:mt-4 [&_h4]:mb-1 [&_h4]:text-[1em] [&_h4]:leading-[1.4] [&_h4]:font-semibold",
+	"[&_h5]:mt-3 [&_h5]:mb-1 [&_h5]:text-[0.9375em] [&_h5]:leading-[1.45] [&_h5]:font-medium",
+	"[&_h6]:mt-3 [&_h6]:mb-1 [&_h6]:text-[0.875em] [&_h6]:leading-[1.45] [&_h6]:font-medium [&_h6]:text-ink-muted",
+	// Paragraphs: generous editorial block rhythm.
+	"[&_p]:my-2.5 [&_p]:leading-[1.68] [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
+	// Lists & custom 16px task checkboxes with subtle checked fade/strikethrough.
+	// Logical `ps-6` keeps markers inside the column in RTL locales.
+	"[&_:is(ul,ol)]:my-2.5 [&_:is(ul,ol)]:ps-6 [&_ul_li]:list-disc [&_ol_li]:list-decimal [&_li]:my-1 [&_li.task-list-item]:list-none [&_ul:has(>li.task-list-item)]:ps-1",
+	"[&_li.task-list-item>input[type='checkbox']]:me-2 [&_li.task-list-item>input[type='checkbox']]:size-4 [&_li.task-list-item>input[type='checkbox']]:cursor-pointer [&_li.task-list-item>input[type='checkbox']]:rounded-xs [&_li.task-list-item>input[type='checkbox']]:align-text-bottom [&_li.task-list-item>input[type='checkbox']]:accent-[var(--color-accent)]",
+	"[&_li.task-list-item:has(>input[type='checkbox']:checked)]:text-ink-muted [&_li.task-list-item:has(>input[type='checkbox']:checked)]:line-through",
+	// Quotes: crisp 2px start hairline with transparent fill so quotes blend on glass & opaque panes.
+	"[&_blockquote]:my-3.5 [&_blockquote]:border-s-2 [&_blockquote]:border-ink/25 [&_blockquote]:bg-transparent [&_blockquote]:ps-3.5 [&_blockquote]:py-0.5 [&_blockquote]:text-ink-muted",
+	// Code: glass-safe translucent ink wash for inline code and subtle recessed block for `<pre>`.
+	"[&_code]:rounded-xs [&_code]:bg-ink/6 [&_code]:bg-none [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em]",
+	"[&_pre]:my-3.5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-hairline/60 [&_pre]:bg-ink/4 [&_pre]:bg-none [&_pre]:p-3.5 [&_pre]:font-mono [&_pre]:text-mono-sm",
+	"[&_pre_code]:rounded-none [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-inherit",
+	// Horizontal rules.
+	"[&_hr]:my-6 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-hairline/70",
+	// Tables: vertical-borderless editorial tables with crisp header rule and logical inline-end padding.
+	// `[&_:is(th,td)]:pe-4` and `[&_:is(th,td):last-child]:pe-0` are pinned by scripts/rtl-layout.test.mjs.
+	"[&_table]:my-4 [&_table]:w-full [&_table]:border-collapse",
+	"[&_:is(th,td)]:border-hairline/70 [&_:is(th,td)]:border-b [&_:is(th,td)]:py-2 [&_:is(th,td)]:pe-4 [&_:is(th,td)]:text-start [&_:is(th,td):last-child]:pe-0",
+	"[&_thead_th]:border-hairline [&_thead_th]:border-b [&_th]:font-semibold [&_th]:text-ink-muted",
 	"[&_tbody_tr:last-child_td]:border-b-0",
-	// Links and images.
-	"[&_a]:text-accent [&_a]:underline [&_a:hover]:text-accent-hover",
-	"[&_img]:my-2 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-xs",
+	// Links: quiet dotted underline while editing so prose stays readable without loud color noise.
+	"[&_a]:text-ink [&_a]:underline [&_a]:decoration-dotted [&_a]:decoration-ink-dim [&_a]:underline-offset-3 [&_a:hover]:text-accent [&_a:hover]:decoration-accent",
+	"[&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-md",
 );
 
 /**
@@ -282,7 +310,7 @@ const editorProseClasses = cn(
  * than a second vocabulary for the same idea.
  */
 const DIFF_CONTAINER_CLASS = "my-3 overflow-hidden rounded-sm";
-const DIFF_SIDE_CLASS = "flex gap-2 border-l-2 px-3 py-2";
+const DIFF_SIDE_CLASS = "flex gap-2 border-s-2 px-3 py-2";
 const DIFF_REMOVED_CLASS = cn(
 	DIFF_SIDE_CLASS,
 	"border-danger-border bg-danger-wash",
@@ -407,6 +435,11 @@ const PRIMARY_TEXT_FORMATS = () =>
 			label: t("ui.canvas.wysiwyg_markdown_editor.italic_ctrl_i"),
 			Icon: Italic,
 		},
+		{
+			value: "code",
+			label: t("ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e"),
+			Icon: Code,
+		},
 	] as const;
 
 const OVERFLOW_TEXT_FORMATS = () =>
@@ -430,26 +463,17 @@ const OVERFLOW_TEXT_FORMATS = () =>
  * is the default.
  */
 
-type TextType = "paragraph" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+const SLASH_TRIGGER_REGEX = /(?:^|\s)\/([^\s/]{0,24})$/;
+const TRAILING_WHITESPACE_REGEX = /\s$/;
 
-/**
- * WYSIWYG Markdown Editor Component
- *
- * Features:
- * - Rich text editing with markdown output
- * - Toolbar with formatting options
- * - Real-time markdown synchronization
- * - Table editing support
- * - List management
- * - Link and image insertion
- * - Keyboard shortcuts
- */
 const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	document,
 	conversationId,
 	agentId,
 	initialFormatMenuOpen = false,
 	measure = "reading",
+	surface = "canvas",
+	chrome = "toolbar",
 	draft,
 }) => {
 	/*
@@ -507,6 +531,21 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	const editorContentRef = useRef<HTMLDivElement>(null);
 	const relativeContainerRef = useRef<HTMLDivElement>(null);
 	const scrollPositionRef = useRef<number | null>(null);
+	const [slashMenu, setSlashMenu] = useState<{
+		query: string;
+		position: { top: number; left: number; placement: "above" | "below" };
+		range: Range;
+	} | null>(null);
+	const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+	const allSlashCommands = useMemo(() => {
+		void locale;
+		return getSlashCommands();
+	}, [locale]);
+	const filteredSlashCommands = useMemo(
+		() =>
+			slashMenu ? filterSlashCommands(allSlashCommands, slashMenu.query) : [],
+		[allSlashCommands, slashMenu],
+	);
 
 	const debouncedContent = useDebouncedValue(content, 3000);
 	const editorRef = useRef<HTMLDivElement>(null);
@@ -680,6 +719,40 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		if (window.document.queryCommandState("italic")) formats.push("italic");
 		if (window.document.queryCommandState("strikeThrough"))
 			formats.push("strikethrough");
+
+		const selection = window.getSelection();
+		if (selection?.rangeCount && editorRef.current) {
+			const range = selection.getRangeAt(0);
+			let node: Node | null = range.startContainer;
+			if (node.nodeType === Node.TEXT_NODE) {
+				node = node.parentElement;
+			}
+			let inPre = false;
+			let inCode = false;
+			let inTask = false;
+			let listTag: "ul" | "ol" | null = null;
+			let inQuote = false;
+			let inLink = false;
+			while (node && node !== editorRef.current && node instanceof Element) {
+				const tag = node.tagName.toLowerCase();
+				if (tag === "pre") inPre = true;
+				else if (tag === "code") inCode = true;
+				else if (tag === "blockquote") inQuote = true;
+				else if (tag === "a") inLink = true;
+				else if (tag === "li" && node.classList.contains("task-list-item"))
+					inTask = true;
+				else if ((tag === "ul" || tag === "ol") && listTag === null)
+					listTag = tag;
+				node = node.parentElement;
+			}
+			if (inCode && !inPre) formats.push("code");
+			if (inPre) formats.push("pre");
+			if (inQuote) formats.push("blockquote");
+			if (inLink) formats.push("link");
+			if (inTask) formats.push("task");
+			else if (listTag === "ul") formats.push("ul");
+			else if (listTag === "ol") formats.push("ol");
+		}
 
 		setSelectedFormats(formats);
 	}, []);
@@ -1162,11 +1235,88 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		};
 	}, [debouncedSelectionChange]);
 
+	const captureSelection = useCallback((explicitRange?: Range | null) => {
+		if (explicitRange) {
+			selectionRef.current = explicitRange.cloneRange();
+			return;
+		}
+		const selection = window.getSelection();
+		if (
+			selection?.rangeCount &&
+			editorRef.current?.contains(selection.anchorNode)
+		) {
+			selectionRef.current = selection.getRangeAt(0).cloneRange();
+		}
+	}, []);
+
+	const restoreCapturedSelection = useCallback(() => {
+		const root = editorRef.current;
+		const saved = selectionRef.current;
+		if (!root || !saved) return;
+		if (!root.contains(saved.commonAncestorContainer)) {
+			selectionRef.current = null;
+			return;
+		}
+		root.focus();
+		const selection = window.getSelection();
+		if (selection) {
+			selection.removeAllRanges();
+			selection.addRange(saved);
+		}
+		selectionRef.current = null;
+	}, []);
+
 	const toggleList = useCallback(
 		(type: "ordered" | "unordered" | "task") => {
 			if (!editorRef.current) return;
 
+			const selectionBefore = window.getSelection();
+			const startNodeBefore = selectionBefore?.rangeCount
+				? selectionBefore.getRangeAt(0).startContainer
+				: null;
+			const startElBefore =
+				startNodeBefore?.nodeType === Node.TEXT_NODE
+					? startNodeBefore.parentElement
+					: (startNodeBefore as Element | null);
+			const activeListItem = startElBefore?.closest("li") ?? null;
+			const wasTaskItem = Boolean(
+				activeListItem?.classList.contains("task-list-item"),
+			);
+
+			if (type === "task" && wasTaskItem && activeListItem) {
+				// Toggling checklist off converts the task item back to a plain paragraph.
+				activeListItem.classList.remove("task-list-item");
+				activeListItem.querySelector('input[type="checkbox"]')?.remove();
+				window.document.execCommand("insertUnorderedList", false);
+				handleContentChange();
+				editorRef.current.focus();
+				return;
+			}
+
+			if (type === "unordered" && wasTaskItem && activeListItem) {
+				// Switching from checklist to bullet list strips checkboxes without exiting the list.
+				const parentList = activeListItem.closest("ul");
+				if (parentList) {
+					for (const li of parentList.querySelectorAll("li.task-list-item")) {
+						li.classList.remove("task-list-item");
+						li.querySelector('input[type="checkbox"]')?.remove();
+					}
+					handleContentChange();
+					editorRef.current.focus();
+					return;
+				}
+			}
+
 			if (type === "ordered") {
+				if (wasTaskItem && activeListItem) {
+					const parentList = activeListItem.closest("ul");
+					if (parentList) {
+						for (const li of parentList.querySelectorAll("li.task-list-item")) {
+							li.classList.remove("task-list-item");
+							li.querySelector('input[type="checkbox"]')?.remove();
+						}
+					}
+				}
 				window.document.execCommand("insertOrderedList", false);
 			} else {
 				window.document.execCommand("insertUnorderedList", false);
@@ -1177,9 +1327,11 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				if (!selection?.rangeCount) return;
 
 				const range = selection.getRangeAt(0);
-				const listElement = (range.startContainer as HTMLElement).closest(
-					"ul, ol",
-				);
+				const container =
+					range.startContainer.nodeType === Node.TEXT_NODE
+						? range.startContainer.parentElement
+						: (range.startContainer as Element | null);
+				const listElement = container?.closest("ul, ol") ?? null;
 
 				if (listElement) {
 					// If we're in an ordered list, convert it to an unordered one for tasks.
@@ -1215,9 +1367,10 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		[handleContentChange],
 	);
 
-	// Handle text type change
+	// Handle text type change (restores selection snapshotted when the Select menu opened)
 	const handleTextTypeChange = useCallback(
 		(type: TextType) => {
+			restoreCapturedSelection();
 			if (type === "paragraph") {
 				executeCommand("formatBlock", "p");
 			} else {
@@ -1225,8 +1378,191 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			}
 			setCurrentTextType(type);
 		},
-		[executeCommand],
+		[executeCommand, restoreCapturedSelection],
 	);
+
+	const toggleInlineCode = useCallback(() => {
+		const root = editorRef.current;
+		const selection = window.getSelection();
+		if (!root || !selection?.rangeCount) return;
+		const range = selection.getRangeAt(0);
+		if (!root.contains(range.commonAncestorContainer)) return;
+
+		const startEl =
+			range.startContainer.nodeType === Node.TEXT_NODE
+				? range.startContainer.parentElement
+				: (range.startContainer as Element | null);
+		if (startEl?.closest("pre")) return;
+
+		const unwrapCode = (codeNode: Element) => {
+			const parent = codeNode.parentNode;
+			if (!parent) return;
+			const firstChild = codeNode.firstChild;
+			const lastChild = codeNode.lastChild;
+			while (codeNode.firstChild) {
+				parent.insertBefore(codeNode.firstChild, codeNode);
+			}
+			parent.removeChild(codeNode);
+			if (firstChild && lastChild) {
+				const nextRange = window.document.createRange();
+				nextRange.setStartBefore(firstChild);
+				nextRange.setEndAfter(lastChild);
+				selection.removeAllRanges();
+				selection.addRange(nextRange);
+			}
+		};
+
+		let existingCode = startEl?.closest("code") ?? null;
+		// When a user drags right to the edge of `<code>...</code>`, browsers often
+		// anchor `startContainer` on the parent `<p>` or the end of the preceding
+		// text node. Detect a selection whose entire non-empty text sits inside a
+		// single `<code>` element so toggling unwraps instead of double-wrapping.
+		if (!existingCode && !range.collapsed) {
+			const endEl =
+				range.endContainer.nodeType === Node.TEXT_NODE
+					? range.endContainer.parentElement
+					: (range.endContainer as Element | null);
+			const endCode = endEl?.closest("code") ?? null;
+			if (endCode && root.contains(endCode)) {
+				existingCode = endCode;
+			} else {
+				const clone = range.cloneContents();
+				const directCodes = [...clone.childNodes].filter(
+					(node) =>
+						node.nodeType === Node.ELEMENT_NODE &&
+						(node as Element).tagName.toLowerCase() === "code",
+				);
+				const hasNonWhitespaceOutsideCode = [...clone.childNodes].some(
+					(node) =>
+						node.nodeType === Node.TEXT_NODE &&
+						(node.textContent ?? "").trim().length > 0,
+				);
+				if (directCodes.length === 1 && !hasNonWhitespaceOutsideCode) {
+					const containerEl =
+						range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+							? (range.commonAncestorContainer as Element)
+							: range.commonAncestorContainer.parentElement;
+					const matched = containerEl
+						? [...containerEl.querySelectorAll("code")].find((el) =>
+								range.intersectsNode(el),
+							)
+						: null;
+					if (matched && root.contains(matched)) {
+						existingCode = matched;
+					}
+				}
+			}
+		}
+
+		if (existingCode && root.contains(existingCode)) {
+			if (window.document.activeElement !== root) root.focus();
+			unwrapCode(existingCode);
+			handleContentChange();
+			undoManagerRef.current?.saveCurrentState();
+			return;
+		}
+
+		if (window.document.activeElement !== root) root.focus();
+		const codeEl = window.document.createElement("code");
+		if (range.collapsed) {
+			const placeholder = window.document.createTextNode("\u200B");
+			codeEl.appendChild(placeholder);
+			range.insertNode(codeEl);
+			const caret = window.document.createRange();
+			caret.setStart(placeholder, 1);
+			caret.collapse(true);
+			selection.removeAllRanges();
+			selection.addRange(caret);
+		} else {
+			const hostBlock = startEl?.closest(
+				"p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote",
+			);
+			const fragment = range.extractContents();
+			// Flatten nested `<code>` elements when wrapping across an existing code span.
+			for (const nested of fragment.querySelectorAll("code")) {
+				const nestedParent = nested.parentNode;
+				if (!nestedParent) continue;
+				while (nested.firstChild) {
+					nestedParent.insertBefore(nested.firstChild, nested);
+				}
+				nestedParent.removeChild(nested);
+			}
+			codeEl.appendChild(fragment);
+			range.insertNode(codeEl);
+			if (hostBlock) {
+				for (const empty of hostBlock.querySelectorAll("code")) {
+					if (!empty.textContent) empty.remove();
+				}
+			}
+			const nextRange = window.document.createRange();
+			if (
+				codeEl.firstChild &&
+				codeEl.firstChild === codeEl.lastChild &&
+				codeEl.firstChild.nodeType === Node.TEXT_NODE
+			) {
+				const textNode = codeEl.firstChild as Text;
+				nextRange.setStart(textNode, 0);
+				nextRange.setEnd(textNode, textNode.data.length);
+			} else {
+				nextRange.selectNodeContents(codeEl);
+			}
+			selection.removeAllRanges();
+			selection.addRange(nextRange);
+		}
+
+		handleContentChange();
+		undoManagerRef.current?.saveCurrentState();
+	}, [handleContentChange]);
+
+	const insertDivider = useCallback(() => {
+		const root = editorRef.current;
+		if (!root) return;
+		const selection = window.getSelection();
+		const hr = window.document.createElement("hr");
+		const nextParagraph = window.document.createElement("p");
+		nextParagraph.innerHTML = "<br>";
+
+		let inserted = false;
+		if (selection?.rangeCount) {
+			const range = selection.getRangeAt(0);
+			if (root.contains(range.startContainer)) {
+				let block: Node | null = range.startContainer;
+				while (block && block.parentNode !== root) {
+					block = block.parentNode;
+				}
+				if (block && block.parentNode === root) {
+					const isEmptyBlock =
+						block instanceof Element &&
+						block.textContent?.trim() === "" &&
+						!block.querySelector("img, table, input");
+					if (isEmptyBlock) {
+						root.insertBefore(hr, block);
+						root.insertBefore(nextParagraph, block);
+						root.removeChild(block);
+					} else {
+						const after = block.nextSibling;
+						root.insertBefore(hr, after);
+						root.insertBefore(nextParagraph, hr.nextSibling);
+					}
+					inserted = true;
+				}
+			}
+		}
+		if (!inserted) {
+			root.appendChild(hr);
+			root.appendChild(nextParagraph);
+		}
+
+		if (window.document.activeElement !== root) root.focus();
+		const nextRange = window.document.createRange();
+		nextRange.setStart(nextParagraph, 0);
+		nextRange.collapse(true);
+		selection?.removeAllRanges();
+		selection?.addRange(nextRange);
+
+		handleContentChange();
+		undoManagerRef.current?.saveCurrentState();
+	}, [handleContentChange]);
 
 	const toggleBlockFormat = useCallback(
 		(format: "blockquote" | "pre") => {
@@ -1269,12 +1605,15 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				case "italic":
 					executeCommand("italic");
 					break;
+				case "code":
+					toggleInlineCode();
+					break;
 				case "strikethrough":
 					executeCommand("strikeThrough");
 					break;
 			}
 		},
-		[executeCommand],
+		[executeCommand, toggleInlineCode],
 	);
 
 	// Insert link
@@ -1440,12 +1779,165 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				range.collapse(true);
 				selection.removeAllRanges();
 				selection.addRange(range);
+				selectionRef.current = null;
 
 				handleContentChange();
 			}
 		},
 		[handleContentChange],
 	);
+
+	const detectSlashCommand = useCallback(() => {
+		const root = editorRef.current;
+		const container = relativeContainerRef.current;
+		if (!root || !container || reviewState || draft?.disabled) {
+			setSlashMenu(null);
+			return;
+		}
+		const selection = window.getSelection();
+		if (
+			!selection?.rangeCount ||
+			!selection.isCollapsed ||
+			!root.contains(selection.anchorNode)
+		) {
+			setSlashMenu(null);
+			return;
+		}
+		const range = selection.getRangeAt(0);
+		if (range.startContainer.nodeType !== Node.TEXT_NODE) {
+			setSlashMenu(null);
+			return;
+		}
+		const textNode = range.startContainer as Text;
+		const parentEl = textNode.parentElement;
+		if (parentEl?.closest("pre, code, [data-prompt-opaque]")) {
+			setSlashMenu(null);
+			return;
+		}
+		const beforeCaret = textNode.data.slice(0, range.startOffset);
+		const match = SLASH_TRIGGER_REGEX.exec(beforeCaret);
+		if (!match) {
+			setSlashMenu(null);
+			return;
+		}
+		// Require `/` to sit at line start or immediately after whitespace, never mid-word (e.g. `foo/bar`).
+		const slashOffset = beforeCaret.lastIndexOf("/");
+		if (slashOffset === 0) {
+			const prevText = textNode.previousSibling?.textContent ?? "";
+			if (prevText.length > 0 && !TRAILING_WHITESPACE_REGEX.test(prevText)) {
+				setSlashMenu(null);
+				return;
+			}
+		}
+
+		const triggerRange = window.document.createRange();
+		triggerRange.setStart(textNode, slashOffset);
+		triggerRange.setEnd(textNode, range.startOffset);
+
+		const readRect = (candidate: Range | Element | null) =>
+			candidate && typeof candidate.getBoundingClientRect === "function"
+				? candidate.getBoundingClientRect()
+				: { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+
+		let rect = readRect(range);
+		if (rect.width === 0 && rect.height === 0) {
+			rect = readRect(triggerRange);
+		}
+		if (rect.width === 0 && rect.height === 0 && parentEl) {
+			rect = readRect(parentEl);
+		}
+		const containerRect = container.getBoundingClientRect();
+		const scrollerRect =
+			editorContentRef.current?.getBoundingClientRect() ?? containerRect;
+		const menuWidth = 224;
+		const rawLeft = rect.left - containerRect.left;
+		const maxLeft = Math.max(0, containerRect.width - menuWidth);
+		const left = Math.min(Math.max(0, rawLeft), maxLeft);
+		const spaceBelow = scrollerRect.bottom - rect.bottom;
+		const spaceAbove = rect.top - scrollerRect.top;
+		const placement: "above" | "below" =
+			spaceBelow < 240 && spaceAbove > spaceBelow ? "above" : "below";
+		const top =
+			(placement === "above" ? rect.top : rect.bottom) - containerRect.top;
+		const query = match[1] ?? "";
+
+		setSlashMenu((prev) => {
+			if (!prev || prev.query !== query) {
+				setSlashActiveIndex(0);
+			}
+			return {
+				query,
+				position: { top, left, placement },
+				range: triggerRange,
+			};
+		});
+	}, [reviewState, draft?.disabled]);
+
+	const executeSlashCommand = useCallback(
+		(id: SlashCommandId) => {
+			const root = editorRef.current;
+			if (!root || !slashMenu) return;
+
+			const selection = window.getSelection();
+			if (selection && root.contains(slashMenu.range.commonAncestorContainer)) {
+				const range = slashMenu.range.cloneRange();
+				range.deleteContents();
+				range.collapse(true);
+				selection.removeAllRanges();
+				selection.addRange(range);
+			}
+			selectionRef.current = null;
+			setSlashMenu(null);
+			setSlashActiveIndex(0);
+
+			switch (id) {
+				case "h1":
+				case "h2":
+				case "h3":
+					handleTextTypeChange(id);
+					break;
+				case "bullet":
+					toggleList("unordered");
+					break;
+				case "ordered":
+					toggleList("ordered");
+					break;
+				case "checklist":
+					toggleList("task");
+					break;
+				case "quote":
+					toggleBlockFormat("blockquote");
+					break;
+				case "code":
+					toggleBlockFormat("pre");
+					break;
+				case "table":
+					handleInsertTable(2, 3);
+					break;
+				case "divider":
+					insertDivider();
+					break;
+				case "image":
+					insertImage();
+					break;
+			}
+			undoManagerRef.current?.saveCurrentState();
+		},
+		[
+			slashMenu,
+			handleTextTypeChange,
+			toggleList,
+			toggleBlockFormat,
+			handleInsertTable,
+			insertDivider,
+			insertImage,
+		],
+	);
+
+	const handleEditorInput = useCallback(() => {
+		handleContentChange();
+		detectSlashCommand();
+	}, [handleContentChange, detectSlashCommand]);
 
 	// Handle double-click on links to open in new tab
 	const handleDoubleClick = useCallback(
@@ -1505,6 +1997,41 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	// Handle keyboard shortcuts
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
+			if (slashMenu) {
+				if (event.key === "Escape") {
+					event.preventDefault();
+					setSlashMenu(null);
+					return;
+				}
+				if (event.key === "ArrowDown" && filteredSlashCommands.length > 0) {
+					event.preventDefault();
+					setSlashActiveIndex(
+						(prev) => (prev + 1) % filteredSlashCommands.length,
+					);
+					return;
+				}
+				if (event.key === "ArrowUp" && filteredSlashCommands.length > 0) {
+					event.preventDefault();
+					setSlashActiveIndex(
+						(prev) =>
+							(prev - 1 + filteredSlashCommands.length) %
+							filteredSlashCommands.length,
+					);
+					return;
+				}
+				if (
+					(event.key === "Enter" || event.key === "Tab") &&
+					filteredSlashCommands.length > 0
+				) {
+					event.preventDefault();
+					const safeIndex = Math.min(
+						slashActiveIndex,
+						filteredSlashCommands.length - 1,
+					);
+					executeSlashCommand(filteredSlashCommands[safeIndex].id);
+					return;
+				}
+			}
 			if (
 				codec &&
 				["Enter", " "].includes(event.key) &&
@@ -1603,6 +2130,10 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 					case "i":
 						event.preventDefault();
 						handleFormatToggle("italic");
+						break;
+					case "e":
+						event.preventDefault();
+						handleFormatToggle("code");
 						break;
 					/* No `case "u"`: `execCommand("underline")` emits `<u>`, which
 					   the save path turns into `*text*` and reopens as italic. A
@@ -1778,6 +2309,10 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			}
 		},
 		[
+			slashMenu,
+			filteredSlashCommands,
+			slashActiveIndex,
+			executeSlashCommand,
 			handleFormatToggle,
 			executeCommand,
 			content,
@@ -2022,6 +2557,16 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		window.getSelection()?.removeAllRanges();
 	};
 
+	const baseSurfaceBg = inRightCanvas ? "bg-transparent" : "bg-canvas";
+	const surfaceBg =
+		surface === "transparent" ? "bg-transparent" : baseSurfaceBg;
+	const isUnorderedList = selectedFormats.includes("ul");
+	const isOrderedList = selectedFormats.includes("ol");
+	const isTaskList = selectedFormats.includes("task");
+	const isQuote = selectedFormats.includes("blockquote");
+	const isCodeBlock = selectedFormats.includes("pre");
+	const isLink = selectedFormats.includes("link");
+
 	return (
 		<div
 			/* A PLANE, NOT A GROUND: the pane owns the alpha; see the Files scroller's
@@ -2033,301 +2578,319 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				// viewport breakpoint is the wrong instrument inside a resizable
 				// dock: it reports 1440px while the panel is 400px.
 				"@container relative flex h-full w-full flex-col overflow-hidden",
-				inRightCanvas ? "bg-transparent" : "bg-canvas",
+				surfaceBg,
 			)}
 		>
 			{/*
-			 * The toolbar.
+			 * Slim borderless editorial toolbar.
 			 *
-			 * It used to be nineteen controls in six groups behind five dividers,
-			 * on `flex-wrap`, which meant it silently became two rows at 720px and
-			 * was two rows at every width the panel actually opens at. A toolbar
-			 * that reflows is the "2010 word processor" tell, and the fix is not a
-			 * smaller gap — it is deciding which controls are worth permanent
-			 * space.
-			 *
-			 * Eight are: block type, bold, italic, the three list kinds, link, and
-			 * the overflow. Undo and redo pin to the right, because they act on
-			 * the document rather than on the selection and every drawing app from
-			 * Figma to Sketch reads left-to-right as tools-then-history.
-			 *
-			 * The overflow holds eight: strikethrough, the three list kinds,
-			 * quote, code block, image and table. The lists appear in both
-			 * places deliberately - they are frequent enough to earn a permanent
-			 * button and structural enough that someone hunting for "make this a
-			 * list" opens the menu first. Everything else there is one click
-			 * away, which is what Craft, Dropbox Paper and Linear's editor all
-			 * do rather than showing every command at once.
-			 *
-			 * Underline and the three alignments are in neither place and on no
-			 * shortcut: neither survives a markdown round trip, so the editor no
-			 * longer offers a control whose effect the next save discards.
-			 * Indent and outdent are off the toolbar for the same reason as a
-			 * paragraph, but they keep Tab and Shift+Tab inside a list, where
-			 * the command nests an item and the round trip is clean.
-			 *
-			 * `flex-nowrap`: at the panel's 400px minimum the bar must clip or
-			 * stack, and it does neither, because the list group steps out at
-			 * 520px and everything left fits inside 400.
+			 * Spacing and the scroller's `data-lo-pane-edge-cues` separate the
+			 * quiet bar from the document body without a heavy full-bleed rule.
+			 * `chrome="minimal"` omits the top strip when a host relies purely on
+			 * the floating selection bubble and `/` slash command palette.
 			 */}
-			<div
-				/* A BAND: the document's toolbar masks nothing, so it takes the field
-				 * overlay rather than a second ground. */
-				data-glass-plane={glassSurface ? "band" : undefined}
-				className={cn(
-					// Groups are 8px apart and members 4px apart — both tier-one
-					// values from the 4px ramp, so the rhythm alone carries the
-					// grouping and the five vertical rules that used to are gone.
-					"flex h-10 shrink-0 flex-nowrap items-center gap-2",
-					// `surface`, the document's own ground: the toolbar acts on what
-					// is below it, so it belongs to the document rather than to the
-					// panel chrome above. The hairline is what stops it reading as
-					// content.
-					"border-hairline/50 border-b px-3",
-					inRightCanvas ? "bg-transparent" : "bg-canvas",
-				)}
-			>
-				<TextStyleDropdown
-					currentTextType={currentTextType}
-					onTextTypeChange={handleTextTypeChange}
-				/>
-
-				{/* Character formatting */}
-				<div className={cn("flex shrink-0 items-center gap-1")}>
-					{PRIMARY_TEXT_FORMATS().map(({ value, label, Icon }) => {
-						const isActive = selectedFormats.includes(value);
-						return (
-							<Tooltip key={value} content={label}>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									aria-label={label}
-									aria-pressed={isActive}
-									onClick={() => handleFormatToggle(value)}
-									className={cn(isActive && ACTIVE_TOGGLE_CLASS)}
-								>
-									<Icon />
-								</Button>
-							</Tooltip>
-						);
-					})}
-				</div>
-
-				{/*
-				 * Lists. Hidden below a 520px *panel* — a container query, not a
-				 * viewport one, because the canvas is a resizable dock and its
-				 * width has nothing to do with the size of the window. They stay
-				 * reachable in the overflow menu at every width, which is why the
-				 * menu lists them too.
-				 */}
+			{chrome !== "minimal" && (
 				<div
+					/* A BAND: the document's toolbar masks nothing, so it takes the field
+					 * overlay rather than a second ground. */
+					data-glass-plane={glassSurface ? "band" : undefined}
 					className={cn(
-						"flex shrink-0 items-center gap-1",
-						"@max-[520px]:hidden",
+						"flex h-9 shrink-0 flex-nowrap items-center gap-1.5 px-3",
+						surfaceBg,
 					)}
 				>
-					<Tooltip content={t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}
-							onClick={() => toggleList("unordered")}
-						>
-							<List />
-						</Button>
-					</Tooltip>
-					<Tooltip
-						content={t("ui.canvas.wysiwyg_markdown_editor.numbered_list")}
+					<TextStyleDropdown
+						currentTextType={currentTextType}
+						onOpenChange={(open) => {
+							if (open) captureSelection();
+						}}
+						onTextTypeChange={handleTextTypeChange}
+					/>
+
+					{/* Character formatting */}
+					<div className={cn("flex shrink-0 items-center gap-0.5")}>
+						{PRIMARY_TEXT_FORMATS().map(({ value, label, Icon }) => {
+							const isActive = selectedFormats.includes(value);
+							return (
+								<Tooltip key={value} content={label}>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={label}
+										aria-pressed={isActive}
+										onMouseDown={(event) => event.preventDefault()}
+										onClick={() => handleFormatToggle(value)}
+										className={cn(isActive && ACTIVE_TOGGLE_CLASS)}
+									>
+										<Icon />
+									</Button>
+								</Tooltip>
+							);
+						})}
+					</div>
+
+					{/*
+					 * Lists. Hidden below a 540px *panel* — a container query, not a
+					 * viewport one, because the canvas is a resizable dock and its
+					 * width has nothing to do with the size of the window. They stay
+					 * reachable in the overflow menu at every width.
+					 */}
+					<div
+						className={cn(
+							"flex shrink-0 items-center gap-0.5",
+							"@max-[540px]:hidden",
+						)}
 					>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.numbered_list")}
-							onClick={() => toggleList("ordered")}
-						>
-							<ListOrdered />
-						</Button>
-					</Tooltip>
-					<Tooltip content={t("ui.canvas.wysiwyg_markdown_editor.checklist")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.checklist")}
-							onClick={() => toggleList("task")}
-						>
-							<SquareCheckBig />
-						</Button>
-					</Tooltip>
-				</div>
-
-				<div className={cn("flex shrink-0 items-center gap-1")}>
-					<Tooltip content={t("ui.canvas.wysiwyg_markdown_editor.insert_link")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.insert_link")}
-							onClick={insertLink}
-						>
-							<Link />
-						</Button>
-					</Tooltip>
-
-					{/* Everything else, grouped the way the menu reads */}
-					<DropdownMenu defaultOpen={initialFormatMenuOpen}>
 						<Tooltip
-							content={t("ui.canvas.wysiwyg_markdown_editor.more_formatting")}
+							content={t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}
 						>
-							<DropdownMenuTrigger asChild>
-								<Button
-									ref={overflowTriggerRef}
-									variant="ghost"
-									size="icon-sm"
-									aria-label={t(
-										"ui.canvas.wysiwyg_markdown_editor.more_formatting",
-									)}
-								>
-									<Ellipsis />
-								</Button>
-							</DropdownMenuTrigger>
-						</Tooltip>
-						{/* w-44 (176px), not w-52: the old width was sized for
-						    "Underline (Ctrl+U)" and "Align center", and both are
-						    gone. The widest surviving label is "Numbered list" at
-						    106px, which with the icon column and padding needs
-						    176px and left 42% of a 208px menu empty. */}
-						<DropdownMenuContent align="start" className={cn("w-44")}>
-							{OVERFLOW_TEXT_FORMATS().map(({ value, label, Icon }) => (
-								<DropdownMenuItem
-									key={value}
-									onSelect={() => handleFormatToggle(value)}
-								>
-									<Icon aria-hidden="true" />
-									{label}
-								</DropdownMenuItem>
-							))}
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={() => toggleList("unordered")}>
-								<List aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}
-							</DropdownMenuItem>
-							<DropdownMenuItem onSelect={() => toggleList("ordered")}>
-								<ListOrdered aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.numbered_list")}
-							</DropdownMenuItem>
-							<DropdownMenuItem onSelect={() => toggleList("task")}>
-								<SquareCheckBig aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.checklist")}
-							</DropdownMenuItem>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem
-								onSelect={() => toggleBlockFormat("blockquote")}
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}
+								aria-pressed={isUnorderedList}
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={() => toggleList("unordered")}
+								className={cn(isUnorderedList && ACTIVE_TOGGLE_CLASS)}
 							>
-								<Quote aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.quote")}
-							</DropdownMenuItem>
-							<DropdownMenuItem onSelect={() => toggleBlockFormat("pre")}>
-								<Code aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.code_block")}
-							</DropdownMenuItem>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={insertImage}>
-								<Image aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.insert_image")}
-							</DropdownMenuItem>
-							<DropdownMenuItem
-								onSelect={() => {
-									// The menu item is gone by the time the popover mounts,
-									// so the table grid hangs off the trigger that opened
-									// the menu.
-									if (overflowTriggerRef.current) {
-										insertTable(overflowTriggerRef.current);
+								<List />
+							</Button>
+						</Tooltip>
+						<Tooltip
+							content={t("ui.canvas.wysiwyg_markdown_editor.numbered_list")}
+						>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t(
+									"ui.canvas.wysiwyg_markdown_editor.numbered_list",
+								)}
+								aria-pressed={isOrderedList}
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={() => toggleList("ordered")}
+								className={cn(isOrderedList && ACTIVE_TOGGLE_CLASS)}
+							>
+								<ListOrdered />
+							</Button>
+						</Tooltip>
+						<Tooltip content={t("ui.canvas.wysiwyg_markdown_editor.checklist")}>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.wysiwyg_markdown_editor.checklist")}
+								aria-pressed={isTaskList}
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={() => toggleList("task")}
+								className={cn(isTaskList && ACTIVE_TOGGLE_CLASS)}
+							>
+								<SquareCheckBig />
+							</Button>
+						</Tooltip>
+					</div>
+
+					<div className={cn("flex shrink-0 items-center gap-0.5")}>
+						<Tooltip
+							content={t("ui.canvas.wysiwyg_markdown_editor.insert_link")}
+						>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.wysiwyg_markdown_editor.insert_link")}
+								aria-pressed={isLink}
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={insertLink}
+								className={cn(isLink && ACTIVE_TOGGLE_CLASS)}
+							>
+								<Link />
+							</Button>
+						</Tooltip>
+
+						{/* Everything else, grouped the way the menu reads */}
+						<DropdownMenu defaultOpen={initialFormatMenuOpen}>
+							<Tooltip
+								content={t("ui.canvas.wysiwyg_markdown_editor.more_formatting")}
+							>
+								<DropdownMenuTrigger asChild>
+									<Button
+										ref={overflowTriggerRef}
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t(
+											"ui.canvas.wysiwyg_markdown_editor.more_formatting",
+										)}
+									>
+										<Ellipsis />
+									</Button>
+								</DropdownMenuTrigger>
+							</Tooltip>
+							<DropdownMenuContent align="start" className={cn("w-44")}>
+								{OVERFLOW_TEXT_FORMATS().map(({ value, label, Icon }) => {
+									const isActive = selectedFormats.includes(value);
+									return (
+										<DropdownMenuItem
+											key={value}
+											onSelect={() => handleFormatToggle(value)}
+											className={cn(isActive && ACTIVE_TOGGLE_CLASS)}
+										>
+											<Icon aria-hidden="true" />
+											{label}
+										</DropdownMenuItem>
+									);
+								})}
+								<DropdownMenuSeparator />
+								<DropdownMenuItem
+									onSelect={() => toggleList("unordered")}
+									className={cn(isUnorderedList && ACTIVE_TOGGLE_CLASS)}
+								>
+									<List aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.bullet_list")}
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									onSelect={() => toggleList("ordered")}
+									className={cn(isOrderedList && ACTIVE_TOGGLE_CLASS)}
+								>
+									<ListOrdered aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.numbered_list")}
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									onSelect={() => toggleList("task")}
+									className={cn(isTaskList && ACTIVE_TOGGLE_CLASS)}
+								>
+									<SquareCheckBig aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.checklist")}
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								<DropdownMenuItem
+									onSelect={() => toggleBlockFormat("blockquote")}
+									className={cn(isQuote && ACTIVE_TOGGLE_CLASS)}
+								>
+									<Quote aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.quote")}
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									onSelect={() => toggleBlockFormat("pre")}
+									className={cn(isCodeBlock && ACTIVE_TOGGLE_CLASS)}
+								>
+									<FileCode aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.code_block")}
+								</DropdownMenuItem>
+								<DropdownMenuItem onSelect={insertDivider}>
+									<Minus aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.divider")}
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								<DropdownMenuItem onSelect={insertImage}>
+									<Image aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.insert_image")}
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									onSelect={() => {
+										// The menu item is gone by the time the popover mounts,
+										// so the table grid hangs off the trigger that opened
+										// the menu.
+										if (overflowTriggerRef.current) {
+											insertTable(overflowTriggerRef.current);
+										}
+									}}
+								>
+									<Table aria-hidden="true" />
+									{t("ui.canvas.wysiwyg_markdown_editor.insert_table")}
+								</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</div>
+
+					{/* History: document-scoped, so it sits opposite the selection tools */}
+					<div className={cn("ms-auto flex shrink-0 items-center gap-0.5")}>
+						<Tooltip
+							content={t("ui.canvas.wysiwyg_markdown_editor.undo_ctrl_z")}
+						>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.wysiwyg_markdown_editor.undo")}
+								onClick={() => {
+									if (undoManagerRef.current?.canUndo()) {
+										undoManagerRef.current.undo();
+										// Update content state after undo
+										if (editorRef.current) {
+											handleContentChange();
+											setHasUserChanges(true);
+										}
+										setCanUndo(undoManagerRef.current.canUndo());
+										setCanRedo(undoManagerRef.current.canRedo());
 									}
 								}}
+								disabled={!canUndo}
 							>
-								<Table aria-hidden="true" />
-								{t("ui.canvas.wysiwyg_markdown_editor.insert_table")}
-							</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-				</div>
-
-				{/* History: document-scoped, so it sits opposite the selection tools */}
-				<div className={cn("ms-auto flex shrink-0 items-center gap-1")}>
-					<Tooltip content={t("ui.canvas.wysiwyg_markdown_editor.undo_ctrl_z")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.undo")}
-							onClick={() => {
-								if (undoManagerRef.current?.canUndo()) {
-									undoManagerRef.current.undo();
-									// Update content state after undo
-									if (editorRef.current) {
-										handleContentChange();
-										setHasUserChanges(true);
-									}
-									setCanUndo(undoManagerRef.current.canUndo());
-									setCanRedo(undoManagerRef.current.canRedo());
-								}
-							}}
-							disabled={!canUndo}
+								<Undo />
+							</Button>
+						</Tooltip>
+						<Tooltip
+							content={t("ui.canvas.wysiwyg_markdown_editor.redo_ctrl_shift_z")}
 						>
-							<Undo />
-						</Button>
-					</Tooltip>
-					<Tooltip
-						content={t("ui.canvas.wysiwyg_markdown_editor.redo_ctrl_shift_z")}
-					>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.wysiwyg_markdown_editor.redo")}
-							onClick={() => {
-								if (undoManagerRef.current?.canRedo()) {
-									undoManagerRef.current.redo();
-									// Update content state after redo
-									if (editorRef.current) {
-										handleContentChange();
-										setHasUserChanges(true);
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.wysiwyg_markdown_editor.redo")}
+								onClick={() => {
+									if (undoManagerRef.current?.canRedo()) {
+										undoManagerRef.current.redo();
+										// Update content state after redo
+										if (editorRef.current) {
+											handleContentChange();
+											setHasUserChanges(true);
+										}
+										setCanUndo(undoManagerRef.current.canUndo());
+										setCanRedo(undoManagerRef.current.canRedo());
 									}
-									setCanUndo(undoManagerRef.current.canUndo());
-									setCanRedo(undoManagerRef.current.canRedo());
-								}
-							}}
-							disabled={!canRedo}
-						>
-							<Redo />
-						</Button>
-					</Tooltip>
+								}}
+								disabled={!canRedo}
+							>
+								<Redo />
+							</Button>
+						</Tooltip>
+					</div>
 				</div>
-			</div>
+			)}
 
 			<div
 				ref={editorContentRef}
 				/* The document body is the pane's content plane: clear on glass, so the
-				 * pane's single ground shows through (styles/index.css, round 3). */
+				 * pane's single ground shows through (styles/index.css, round 3).
+				 * Scroll-driven edge cues separate the scrolling prose from the quiet
+				 * borderless toolbar above. Zero transition-* or animate-* utilities
+				 * belong on this scroller (scripts/scrollbar-activity.test.mjs). */
 				data-glass-plane={glassSurface ? "clear" : undefined}
+				data-lo-pane-edge-cues=""
+				onMouseDown={(event) => {
+					// Full-bleed clickable margins: clicking the horizontal gutter or below
+					// the last block focuses the editor cleanly without stealing clicks from
+					// text, checkboxes, links, or floating popovers.
+					if (
+						!reviewState &&
+						!draft?.disabled &&
+						(event.target === editorContentRef.current ||
+							event.target === relativeContainerRef.current)
+					) {
+						editorRef.current?.focus();
+					}
+				}}
 				className={cn(
-					// 24px at the panel's narrowest, 32px once there is room. The old
-					// flat 32px took 64px of a 400px panel.
-					"flex-1 overflow-y-auto px-6 py-6 @min-[560px]:px-8 @min-[560px]:py-8",
-					inRightCanvas ? "bg-transparent" : "bg-canvas",
+					"flex-1 overflow-y-auto",
+					measure === "fill"
+						? "px-6 py-5 @min-[560px]:px-8 @min-[560px]:py-6"
+						: "py-6 @min-[560px]:py-8 [padding-inline:max(1.5rem,calc((100%-720px)/2))]",
+					surfaceBg,
 					editorProseClasses,
 				)}
 			>
 				{/*
-				 * A measure, not a full-bleed column. Dragged wide the panel is
-				 * 1200px, and 14px body text set across 1136px is about 140
-				 * characters a line — unreadable in the way a document nobody
-				 * measured always is. 640px lands at roughly 80.
+				 * `padding-inline` on the scroller above owns the 720px reading column,
+				 * keeping the scrollbar pinned to the far trailing edge and making both
+				 * horizontal margins full-bleed clickable targets.
 				 */}
-				<div
-					className={cn(
-						"relative mx-auto w-full",
-						measure === "fill" ? "max-w-none" : "max-w-160",
-					)}
-					ref={relativeContainerRef}
-				>
+				<div className="relative w-full" ref={relativeContainerRef}>
 					<div
 						ref={editorRef}
 						data-wysiwyg-editor-root=""
@@ -2353,7 +2916,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 						aria-multiline="true"
 						aria-disabled={draft?.disabled}
 						contentEditable={!reviewState && !draft?.disabled}
-						onInput={handleContentChange}
+						onInput={handleEditorInput}
 						onPaste={
 							codec
 								? (event) => {
@@ -2381,10 +2944,26 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 								: undefined
 						}
 						onKeyDown={handleKeyDown}
-						onClick={handleClick}
+						onKeyUp={(event) => {
+							if (
+								event.key === "Escape" ||
+								event.key === "ArrowUp" ||
+								event.key === "ArrowDown" ||
+								event.key === "Enter" ||
+								event.key === "Tab"
+							) {
+								return;
+							}
+							detectSlashCommand();
+						}}
+						onClick={(event) => {
+							handleClick(event);
+							detectSlashCommand();
+						}}
 						onDoubleClick={handleDoubleClick}
 						suppressContentEditableWarning
 						onBlur={() => {
+							setSlashMenu(null);
 							if (codec) handleContentChange();
 							if (inlineEdit) {
 								selectionRef.current = inlineEdit.range;
@@ -2411,18 +2990,38 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 							}}
 						/>
 					)}
-					<TextSelectionControls
-						targetRef={editorRef}
-						scrollableContainerRef={editorContentRef}
-						showSpeech
-						showCopy
-						showEdit
-						showRefer={!!document.path}
-						onEdit={handleEdit}
-						agentId={agentId ?? undefined}
-						filePath={document.path}
-						conversationId={conversationId}
-					/>
+					{!reviewState && !draft?.disabled && (
+						<SelectionBubbleToolbar
+							targetRef={editorRef}
+							scrollableContainerRef={editorContentRef}
+							currentTextType={currentTextType}
+							selectedFormats={selectedFormats}
+							onCaptureSelection={captureSelection}
+							onTextTypeChange={handleTextTypeChange}
+							onFormatToggle={handleFormatToggle}
+							onInsertLink={insertLink}
+							showSpeech
+							showCopy
+							showEdit={Boolean(document.path)}
+							showRefer={Boolean(document.path)}
+							onEdit={handleEdit}
+							agentId={agentId ?? undefined}
+							filePath={document.path}
+							conversationId={conversationId}
+						/>
+					)}
+					{slashMenu && !reviewState && !draft?.disabled && (
+						<SlashCommandMenu
+							items={filteredSlashCommands}
+							activeIndex={Math.min(
+								slashActiveIndex,
+								Math.max(0, filteredSlashCommands.length - 1),
+							)}
+							position={slashMenu.position}
+							onActiveIndexChange={setSlashActiveIndex}
+							onSelect={executeSlashCommand}
+						/>
+					)}
 					{inlineEdit && document.path && insertionPositionReady && (
 						<InlineEdit
 							fileContent={content}
@@ -2627,7 +3226,10 @@ const arePropsEqual = (
 	if (
 		prevProps.conversationId !== nextProps.conversationId ||
 		prevProps.agentId !== nextProps.agentId ||
-		prevProps.measure !== nextProps.measure
+		prevProps.measure !== nextProps.measure ||
+		prevProps.surface !== nextProps.surface ||
+		prevProps.chrome !== nextProps.chrome ||
+		prevProps.initialFormatMenuOpen !== nextProps.initialFormatMenuOpen
 	) {
 		return false;
 	}

@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "Back to parent",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} child} other {{count, number, ::group-off} children}}",
 	"ui.canvas.right_strip.empty_title": "No workspace tabs open",
-	"ui.canvas.right_strip.empty_detail": "Open a file, terminal, browser tab, or subagent from the + menu or conversation."
+	"ui.canvas.right_strip.empty_detail": "Open a file, terminal, browser tab, or subagent from the + menu or conversation.",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "Inline code (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "Divider"
 }

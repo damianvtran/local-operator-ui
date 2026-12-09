@@ -5168,9 +5168,11 @@ export type MessageParams = {
 	"ui.canvas.wysiwyg_markdown_editor.cell": { i: number; j: number };
 	"ui.canvas.wysiwyg_markdown_editor.checklist": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.code_block": undefined;
+	"ui.canvas.wysiwyg_markdown_editor.divider": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved_replacing_the_change": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.header": { j: number };
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_image": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_link": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_table": undefined;

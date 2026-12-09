@@ -64,8 +64,70 @@ type PptxViewerProps = {
 
 type PptxState =
 	| { phase: "loading"; progress: number }
-	| { phase: "ready"; slideCount: number; thumbnails: string[] }
+	| { phase: "ready"; slideCount: number }
 	| { phase: "error"; detail: string };
+
+const THUMBNAIL_BATCH_SIZE = 3;
+
+function encodeThumbnail(canvas: HTMLCanvasElement): string {
+	const webp = canvas.toDataURL("image/webp", 0.75);
+	return webp.startsWith("data:image/webp")
+		? webp
+		: canvas.toDataURL("image/png");
+}
+
+function scheduleIdleSlice(callback: () => void): () => void {
+	const ric = (
+		window as Window & {
+			requestIdleCallback?: (
+				cb: () => void,
+				opts?: { timeout: number },
+			) => number;
+			cancelIdleCallback?: (id: number) => void;
+		}
+	).requestIdleCallback;
+	const cic = (window as Window & { cancelIdleCallback?: (id: number) => void })
+		.cancelIdleCallback;
+	if (typeof ric === "function") {
+		const id = ric(callback, { timeout: 120 });
+		return () => {
+			if (typeof cic === "function") cic(id);
+		};
+	}
+	const timer = window.setTimeout(callback, 16);
+	return () => window.clearTimeout(timer);
+}
+
+/**
+ * Priority slide indices radiating outward from the active slide so visible
+ * thumbnails around the reader's position populate first.
+ */
+export function buildThumbnailOrder(
+	slideCount: number,
+	activeSlide: number,
+): number[] {
+	const order: number[] = [];
+	const seen = new Set<number>();
+	const clamped = Math.min(
+		Math.max(activeSlide, 0),
+		Math.max(0, slideCount - 1),
+	);
+	for (let delta = 0; order.length < slideCount; delta++) {
+		const forward = clamped + delta;
+		if (forward < slideCount && !seen.has(forward)) {
+			seen.add(forward);
+			order.push(forward);
+		}
+		if (delta > 0) {
+			const backward = clamped - delta;
+			if (backward >= 0 && !seen.has(backward)) {
+				seen.add(backward);
+				order.push(backward);
+			}
+		}
+	}
+	return order;
+}
 
 export const PptxViewer: FC<PptxViewerProps> = ({
 	asset,
@@ -76,10 +138,12 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 }) => {
 	const rendererRef = useRef<PptxRenderer | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const renderedThumbsRef = useRef<Set<number>>(new Set());
 	const [state, setState] = useState<PptxState>({
 		phase: "loading",
 		progress: 0,
 	});
+	const [thumbnails, setThumbnails] = useState<(string | null)[]>([]);
 	const [slide, setSlide] = useState(0);
 	const [zoom, setZoom] = useState(1);
 	const [attempt, setAttempt] = useState(0);
@@ -113,6 +177,8 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 		let cancelled = false;
 		const renderer = new PptxRenderer();
 		rendererRef.current = renderer;
+		renderedThumbsRef.current.clear();
+		setThumbnails([]);
 		setState({ phase: "loading", progress: 0 });
 		setSlide(0);
 		setZoom(1);
@@ -120,21 +186,13 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 			.load(bytes, (progress) => {
 				if (!cancelled) setState({ phase: "loading", progress });
 			})
-			.then(async () => {
+			.then(() => {
 				if (cancelled) return;
 				const count = renderer.slideCount;
-				/*
-				 * Thumbnails are rendered once at 160px. A deck is usually a dozen
-				 * slides; a 200-slide export is bounded by the same one pass and its
-				 * canvases are held as data URLs rather than live canvases, so the
-				 * rail does not keep a second render tree alive.
-				 */
-				const canvases = await renderer.renderAllSlides(160);
-				const thumbnails = canvases.map((canvas) =>
-					canvas.toDataURL("image/png"),
-				);
-				if (cancelled) return;
-				setState({ phase: "ready", slideCount: count, thumbnails });
+				// Enter `ready` immediately so slide 1 paints without blocking on
+				// rasterizing every thumbnail in large decks.
+				setThumbnails(new Array<string | null>(count).fill(null));
+				setState({ phase: "ready", slideCount: count });
 			})
 			.catch((error: unknown) => {
 				if (cancelled) return;
@@ -152,6 +210,75 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 			rendererRef.current = null;
 		};
 	}, [bytes, attempt]);
+
+	// Progressive thumbnail rasterization: only runs when the thumbnail rail is
+	// actually shown, prioritizing slides around the active slide in small idle
+	// slices so the main canvas stays responsive.
+	useEffect(() => {
+		const renderer = rendererRef.current;
+		if (
+			!renderer ||
+			state.phase !== "ready" ||
+			state.slideCount === 0 ||
+			short ||
+			dense
+		) {
+			return;
+		}
+		const pending = buildThumbnailOrder(state.slideCount, slide).filter(
+			(index) => !renderedThumbsRef.current.has(index),
+		);
+		if (pending.length === 0) return;
+
+		let cancelled = false;
+		let cancelSlice: (() => void) | null = null;
+		const offscreen = window.document.createElement("canvas");
+		let cursor = 0;
+
+		const runNextBatch = () => {
+			if (cancelled) return;
+			const batch = pending.slice(cursor, cursor + THUMBNAIL_BATCH_SIZE);
+			cursor += batch.length;
+			if (batch.length === 0) return;
+
+			void (async () => {
+				const produced: Array<[number, string]> = [];
+				for (const index of batch) {
+					if (cancelled) return;
+					try {
+						await renderer.renderSlide(index, offscreen, 160);
+						if (cancelled) return;
+						const url = encodeThumbnail(offscreen);
+						renderedThumbsRef.current.add(index);
+						produced.push([index, url]);
+					} catch {
+						// Leave failed thumbnail slot as its slide number fallback rather
+						// than faulting the main slide viewer.
+						renderedThumbsRef.current.add(index);
+					}
+				}
+				if (cancelled) return;
+				if (produced.length > 0) {
+					setThumbnails((prev) => {
+						const next = [...prev];
+						for (const [index, url] of produced) {
+							if (index < next.length) next[index] = url;
+						}
+						return next;
+					});
+				}
+				if (cursor < pending.length) {
+					cancelSlice = scheduleIdleSlice(runNextBatch);
+				}
+			})();
+		};
+
+		cancelSlice = scheduleIdleSlice(runNextBatch);
+		return () => {
+			cancelled = true;
+			cancelSlice?.();
+		};
+	}, [state, short, dense, slide]);
 
 	const renderCanvas = useCallback(async () => {
 		const renderer = rendererRef.current;
@@ -303,7 +430,7 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 				</div>
 				{state.phase === "ready" && !short && !dense && (
 					<div className="flex h-[72px] shrink-0 flex-row gap-1 overflow-x-auto overflow-y-hidden">
-						{state.thumbnails.map((thumbnail, index) => (
+						{thumbnails.map((thumbnail, index) => (
 							<button
 								// biome-ignore lint/suspicious/noArrayIndexKey: a slide IS its index.
 								key={index}
@@ -314,18 +441,24 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 									index: String(index + 1),
 								})}
 								className={cn(
-									"h-16 w-24 shrink-0 rounded-xs border p-0.5",
+									"flex h-16 w-24 shrink-0 items-center justify-center rounded-xs border bg-canvas p-0.5",
 									index === slide
 										? "border-accent"
 										: "border-hairline hover:border-control",
 								)}
 							>
-								<img
-									src={thumbnail}
-									alt=""
-									loading="lazy"
-									className="h-full w-full rounded-xs object-contain"
-								/>
+								{thumbnail ? (
+									<img
+										src={thumbnail}
+										alt=""
+										loading="lazy"
+										className="h-full w-full rounded-xs object-contain"
+									/>
+								) : (
+									<span className="text-meta tabular-nums text-ink-dim">
+										{index + 1}
+									</span>
+								)}
 							</button>
 						))}
 					</div>
