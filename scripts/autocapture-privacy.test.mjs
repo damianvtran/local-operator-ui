@@ -392,6 +392,7 @@ test("user-content surfaces carry USER_CONTENT_CLASS", () => {
 		// delegated prompt already renders as the first user turn in the transcript.
 		"features/chat/components/run-details/run-child-reader.tsx": 1,
 		"features/chat/canonical/canonical-transcript.tsx": 1,
+		"features/chat/canonical/checkpoint-rail.tsx": 1,
 		"features/library/components/library-viewers.tsx": 1,
 		"features/projects/components/project-file-preview-dialog.tsx": 1,
 	};

@@ -1168,19 +1168,16 @@ const STRUCTURAL_CALL_SITES = [
 		/*
 		 * The checkpoint rail tick's fill, at its call site.
 		 *
-		 * The GRAPHICS row of the same name proves `inkDim` clears the floor on
-		 * `canvas`; only this pin can see the edit that repaints the rest mark in
-		 * a role nothing floors — `inkDisabled` (exempt from every floor by `§ 6`,
-		 * the role the usage mark above actually shipped in) or `hairline` (capped
-		 * below 2:1 by design). Either edit keeps every palette assertion green
-		 * while the rail's ticks stop being findable. The class string lives in
-		 * `checkpoint-model.ts`'s role map (the dsh rework extracted it from the
-		 * component); the pin follows the string, not the file it used to sit in.
+		 * The PERCEPTIBLE row of the same name proves `inkDisabled` stays
+		 * perceptible on `canvas` across every palette and preset; this pin holds
+		 * `checkpoint-model.ts`'s role map to `bg-ink-disabled` so a repaint to a
+		 * role indistinguishable from `canvas` fails the gate instead of silently
+		 * erasing the side ticks.
 		 */
 		what: "checkpoint rail tick fill",
 		file: "src/renderer/src/features/chat/canonical/checkpoint-model.ts",
-		must: "bg-ink-dim",
-		why: "the tick's fill is its whole visible affordance — a mark with no label and no edge — so repainting it to a floor-exempt role erases the rail's navigation with no palette assertion able to see it",
+		must: "bg-ink-disabled",
+		why: "the tick's fill is its whole visible affordance — a mark with no label and no edge — so pinning it to the PERCEPTIBLE-checked `inkDisabled` role prevents the rail's rest ticks from collapsing into `canvas`",
 	},
 	{
 		/*

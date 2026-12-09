@@ -1106,6 +1106,12 @@ export type CanonicalTranscriptProps = {
 	 * session handle to hand it, and a failure notice with no action is what
 	 * this surface is being fixed to stop showing.
 	 */
+	/**
+	 * When true, an expanded gutter `<OverviewCard>` occupies the trailing
+	 * `304px` (`end-2` + `w-[296px]`), so shift `<CheckpointRail>` inline-start
+	 * clear of it (`end-[308px]`).
+	 */
+	checkpointRailClearOverview?: boolean;
 	onReconnect: () => void;
 	/**
 	 * Where the missing notice's way out goes: the ROUTE move, owned by the page
@@ -5436,6 +5442,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	labelHoldLate,
 	labelMarked,
 	refusedAttachments = NO_REFUSALS,
+	checkpointRailClearOverview = false,
 	onReconnect,
 	onStartNewChat,
 }) => {
@@ -7544,17 +7551,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		settleVoiceReveal(voiceReveal.nonce);
 		void jumpTo(voiceReveal.messageId, THREAD_SEARCH_JUMP_MISS_COPY);
 	}, [voiceReveal, sessionId, jumpTo, settleVoiceReveal]);
-	/*
-	 * The rail's naming warm (D2): `onHover` already fires on the CARD's own
-	 * intent-delayed open, not on a fly-over, so each call here is one the
-	 * reader looked at — one id per gesture.
-	 */
-	const handleCheckpointHover = useCallback(
-		(id: string | null) => {
-			if (id) checkpoints.warm([id]);
-		},
-		[checkpoints.warm],
-	);
 
 	// Measurement hook: one mark per commit of this list. Read with
 	// performance.getEntriesByName("lop:transcript:render").
@@ -9996,6 +9992,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					building={checkpoints.building}
 					loadedIds={loadedCheckpointIds}
 					activeId={activeCheckpointId}
+					clearOverviewGutter={checkpointRailClearOverview}
 					/*
 					 * The callback itself, not an inline arrow (UI perf audit A6): the rail
 					 * is `memo`ised, and a fresh arrow each render would break the prop
@@ -10003,7 +10000,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					 * that returns void, so the wrapper bought nothing.
 					 */
 					onJump={jumpToCheckpoint}
-					onHover={handleCheckpointHover}
 				/>
 				<div
 					ref={containerRef}

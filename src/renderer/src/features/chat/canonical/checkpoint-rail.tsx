@@ -1,8 +1,8 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Popover, PopoverAnchor, PopoverContent } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Check, CircleAlert, CircleDot, CircleSlash } from "lucide-react";
 import type {
 	FC,
 	KeyboardEvent as ReactKeyboardEvent,
@@ -18,105 +18,61 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type {
-	Checkpoint,
-	CheckpointOutcome,
-} from "../../../../../shared/desktop-contract";
+import type { Checkpoint } from "../../../../../shared/desktop-contract";
 import {
 	CHECKPOINT_MARK_CLASS,
-	CHECKPOINT_OUTCOME_LABELS,
 	checkpointAriaLabel,
-	checkpointGeneratingName,
-	checkpointLeadLabel,
 	checkpointMarkState,
-	checkpointNamingPending,
-	checkpointSummary,
 	checkpointTurnCount,
-	checkpointTurnLabel,
 } from "./checkpoint-model";
 
 /**
- * The transcript's checkpoint rail: the inline-end overlay whose marks are the
- * conversation's material checkpoints, with a hover card naming each one and a
- * press that jumps to it (design D5, slice UI-A; reworked 2026-09-29 on the
- * operator's feedback, dsh study `dsh-rail-study.md`).
+ * The transcript's checkpoint rail: a subtle inline-end overlay whose marks are
+ * the conversation's user messages, with a direct message preview tooltip and a
+ * press that jumps to the turn.
  *
- * ## Geometry (dsh)
+ * ## Geometry
  *
- * One mark per checkpoint, drawn as a SHORT HORIZONTAL DASH (20x2px) in a
- * fixed 10px pitch, inline-end-aligned inside a 28px frame at `inset-inline-end: 12px`, the
- * frame vertically centred with `max-height: min(band - 64px, 420px)` and its
- * own scroll (24px mask fades, no chrome) when the conversation outgrows it.
- * The rail hides below a 900px chat column: the marks need the transcript's
- * gutter to sit in and a narrower column has none to give.
+ * One mark per user message, drawn as a compact horizontal dash (12x1.5px) in a
+ * fixed 8px pitch, inline-end-aligned inside a 24px frame at `inset-inline-end:
+ * 12px` (or `308px` when clearing an expanded gutter `<OverviewCard>`),
+ * vertically centred with `max-height: min(band - 64px, 420px)` and its own
+ * scroll (24px mask fades, no chrome) when the conversation outgrows it. The
+ * rail hides below a 900px chat column.
  *
- * The pitch is FIXED rather than seq-proportional (the pre-rework rule): a
- * proportional rail compresses a long conversation's early turns into marks
- * that overlap at the top and never resolve, and the dsh study's operator-
- * tested shape - even pitch, scroll for length - is the one a reader can aim
- * at. `seq` still orders the marks and is the wire's own ordinal.
+ * The pitch is FIXED rather than seq-proportional so long conversations never
+ * compress early turns into overlapping marks.
  *
  * ## The hover lane (perf)
  *
  * ONE rail-level `previewId` scalar and per-mark `onPointerMove`; each mark is
  * `memo`ised and its state derives from that scalar, so a fly-over re-renders
- * exactly the two marks whose state flips (the dsh rule). The hover path never
- * measures, never scrolls the rail or the transcript, and never touches the
- * naming warm - the warm rides the card's own 120ms intent below, so a fly-
- * over still costs one gesture rather than one request per mark.
+ * exactly the two marks whose state flips. Hovering triggers no background
+ * naming requests — user ticks preview the user's own message text directly.
  *
  * ## Virtualised (conversation-first-paint, lane P1)
  *
- * The first cut mounted every mark, on a measurement taken at N=267. Real
- * conversations reach thousands: a warm open of a 16,000-checkpoint session
- * mounted 16,000 buttons inside the transcript's own commit (3,409 ms wall,
- * 519 ms thread-CPU, 34k DOM nodes) and then forced a layout of all of them
- * to read `scrollHeight` for the port seed (RENDERER-PROFILE.md §3-§6).
+ * The fixed pitch makes virtualisation exact: mark `i` sits at
+ * `RAIL_TRACK_PAD_PX + i * RAIL_PITCH_PX` (plus the building mark when shown),
+ * so only marks inside the port plus one port either side are mounted. Three
+ * marks stay mounted even outside the window: the ROVING mark (the toolbar's
+ * only tab stop), the mark whose CARD is open (the popover's anchor) and the
+ * PREVIEWED mark (under the pointer).
  *
- * The fixed pitch is what makes the cure cheap and exact rather than
- * estimated: mark `i` sits at `RAIL_TRACK_PAD_PX + i * RAIL_PITCH_PX` (plus the
- * building mark when it is shown), so the track is a spacer of `N x pitch`
- * and only the marks inside the port plus one port either side are mounted,
- * each absolutely placed at its own offset - the geometry a reader sees is the
- * same pixels the full list produced, there is just less DOM behind them. No
- * second scroll model exists: the frame's native scroll is the only one, and
- * the window is a pure function of its `scrollTop` (`checkpointRailWindow`).
- * Positions are computed, never measured, so neither the seed nor the follow
- * needs a layout read of the track.
+ * ## States (quiet subtle ladder)
  *
- * Three marks are mounted even outside the window, because unmounting them
- * would be observable: the ROVING mark (it is the toolbar's only tab stop - an
- * unmounted one would drop the rail out of the tab order), the mark whose CARD
- * is open (the popover's anchor) and the PREVIEWED mark (the pointer is on it).
- * Unmounting a focused element also silently moves focus to `<body>`; the roving
- * pin is what keeps a focused mark alive while the port scrolls away from it.
- *
- * ## States (dsh ladder, our tokens)
- *
- * rest `scaleX(0.6)` in `ink-dim`; preview `scaleX(0.9)` in `ink-muted`;
- * active `scaleX(1)` in `ink` (the reading-position mark); unloaded
- * `scaleX(0.4)` at 75% - the turn is not in the resident window yet, so the
- * jump will have to load first. Transitions are the `duration-fast` token's
- * 120 ms (the rendered value, D3) on transform+colour and off under reduced
- * motion. The building state keeps its one pulsing mark at
- * the list's head (the index is refreshing), and the rail renders nothing for
- * loading/empty/error as before.
+ * rest `scaleX(0.5)` in `ink-disabled` (6px); preview `scaleX(0.85)` in
+ * `ink-dim` (10.2px); active `scaleX(1)` in `ink-muted` (12px, reading
+ * position); unloaded `scaleX(0.35)` in `ink-disabled` at 70% opacity (4.2px).
+ * Transitions use `duration-fast` on transform+colour and turn off under
+ * reduced motion. Keyboard `:focus-visible` uses the global `outline` rule
+ * (never `box-shadow`).
  *
  * ## The hover card
  *
  * One Radix popover re-anchored to the previewed mark, `side="left"`, at most
- * 300px wide and 100px tall, `role="tooltip"` and `pointer-events-none` (dsh):
- * it previews, it is not a surface to read in. The card is supplementary -
- * every fact a keyboard reader needs is in the mark's accessible name - and
- * the text is clamped rather than scrollable for the same reason.
- *
- * ## What this component owns, and what it does not
- *
- * It does not fetch (the hook does), it does not scroll the transcript (the
- * parent's `onJump` does), and it does not decide what a checkpoint IS (the
- * backend's derivation does). `loadedIds`/`activeId` are handed in by the
- * transcript once the shared history loader lands; absent, every mark reads
- * resident and no mark reads active, which is the pre-loader ladder.
+ * 300px wide, `role="tooltip"` and `pointer-events-none`: it previews the
+ * user's own message text (`line-clamp-3`, masked with `USER_CONTENT_CLASS`).
  */
 
 /** Hover intent (D5): ~120 ms to open, ~80 ms to close. Exported for tests. */
@@ -125,16 +81,14 @@ export const CHECKPOINT_CARD_CLOSE_DELAY_MS = 80;
 
 /**
  * The rail's fixed geometry, in CSS px. These restate the classes the marks and
- * the track carry (`h-2.5`, `py-6`, the building mark's `h-0.5`, the frame's
+ * the track carry (`h-2`, `py-6`, the building mark's `h-[1.5px]`, the frame's
  * `max-h-[...420px]`) because the virtualiser POSITIONS marks from them instead
  * of measuring: a class change that is not mirrored here would misplace every
- * mark, so the rendered test pins the pairs together. The app never rescales
- * the root font size (zoom scales CSS px and `scrollTop` alike), so rem-based
- * classes and these px constants stay in step.
+ * mark, so the rendered test pins the pairs together.
  */
-export const RAIL_PITCH_PX = 10;
+export const RAIL_PITCH_PX = 8;
 export const RAIL_TRACK_PAD_PX = 24;
-export const RAIL_BUILDING_MARK_PX = 2;
+export const RAIL_BUILDING_MARK_PX = 1.5;
 export const RAIL_PORT_MAX_PX = 420;
 /**
  * The window moves in blocks of this many marks, so a scroll inside one block
@@ -218,115 +172,41 @@ export function checkpointRailRevealScrollTop(
 export const checkpointRailLabel = (): string =>
 	t("ui.chat.canonical.checkpoint_rail.label");
 
-/** The tick's glyph per outcome (D5: ✓ / ! / ⊘ / dot). */
-const OUTCOME_ICONS: Record<CheckpointOutcome, typeof Check> = {
-	complete: Check,
-	error: CircleAlert,
-	interrupted: CircleSlash,
-	open: CircleDot,
-};
-
-/**
- * The outcome's ink. The glyph SHAPE carries the state and the word beside it
- * says it; this is the third channel, not the only one.
- */
-const OUTCOME_INK: Record<CheckpointOutcome, string> = {
-	complete: "text-success",
-	error: "text-danger",
-	interrupted: "text-warning",
-	open: "text-ink-dim",
-};
-
 export type CheckpointRailProps = {
 	/** The conversation this rail belongs to. Changing it drops any open card. */
 	sessionId: string;
+	/** User-message checkpoints (any non-user entries are ignored defensively). */
 	checkpoints: Checkpoint[];
 	/**
-	 * Activate a checkpoint's jump. The parent owns the jump itself (§D7's one
-	 * primitive, `reveal-record.ts` / the shared loader): ensure-loaded,
-	 * reveal, land, highlight - the rail only reports the press.
+	 * Activate a checkpoint's jump. The parent owns the jump itself (`reveal-record.ts`
+	 * / the shared loader): ensure-loaded, reveal, land, highlight — the rail
+	 * only reports the press.
 	 */
 	onJump: (id: string) => void;
 	/**
-	 * Which checkpoint is being inspected, or `null`. Fires on the CARD's own
-	 * identity (intent-gated), not on the raw pointer, so the naming warm costs
-	 * one call per gesture rather than one per mark crossed.
-	 */
-	onHover: (id: string | null) => void;
-	/**
-	 * §D5's building state: the backend is refreshing a stale index. The rail
-	 * keeps painting the checkpoints the previous answer carried and adds one
-	 * subtle pulsing mark at the list's head.
+	 * Building state: the backend is refreshing a stale index. The rail keeps
+	 * painting the checkpoints the previous answer carried and adds one subtle
+	 * pulsing mark at the list's head.
 	 */
 	building?: boolean;
 	/**
 	 * The resident-window answer, per checkpoint id: a mark whose id is absent
-	 * paints the unloaded state (dsh: `scaleX(0.4)` at 75%). Handed in by the
-	 * transcript's history loader; absent means "no window known", which reads
-	 * every mark resident rather than guessing.
+	 * paints the unloaded state. Handed in by the transcript's history loader;
+	 * absent means "no window known", which reads every mark resident.
 	 */
 	loadedIds?: ReadonlySet<string>;
 	/**
-	 * The reading position's checkpoint (dsh: the active turn), painted at
-	 * `scaleX(1)` in primary ink. The transcript derives it from its own
-	 * viewport; absent means no mark is active.
+	 * The reading position's user checkpoint, painted at `scaleX(1)` in calm
+	 * `ink-muted`. The transcript derives it from its own viewport; absent means
+	 * no mark is active.
 	 */
 	activeId?: string | null;
-};
-
-const CompletionCard: FC<{ checkpoint: Checkpoint; turnCount: number }> = ({
-	checkpoint,
-	turnCount,
-}) => {
-	const outcome = checkpoint.outcome;
-	const OutcomeIcon = outcome ? OUTCOME_ICONS[outcome] : null;
-	const summary = checkpointSummary(checkpoint);
-	const name =
-		checkpoint.naming?.state === "ready" ? checkpoint.naming.name?.trim() : "";
-	return (
-		<>
-			{/*
-			 * STRUCTURAL IDENTITY FIRST (issue #680's vocabulary item, design D3):
-			 * the lead line is the SAME "Turn N of M" builder the tick's accessible
-			 * name leads with, and a ready name rides ON that line after a dot
-			 * separator in muted ink (design round 1's D2: one line fewer keeps the
-			 * named, summarised card inside its height budget). The summary is
-			 * clamped to two lines for the same reason.
-			 */}
-			<p className={cn("text-body-sm font-medium text-ink")}>
-				{checkpointTurnLabel(checkpoint.turn, turnCount)}
-				{name && (
-					<>
-						<span aria-hidden="true">{" \u00b7 "}</span>
-						<span className={cn("font-normal text-ink-muted")}>{name}</span>
-					</>
-				)}
-			</p>
-			{checkpointNamingPending(checkpoint) && (
-				<p className={cn("text-ink-dim text-meta")}>
-					{checkpointGeneratingName()}
-				</p>
-			)}
-			{summary && (
-				<p
-					className={cn("line-clamp-2 break-words text-body-sm text-ink-muted")}
-				>
-					{summary}
-				</p>
-			)}
-			{outcome && OutcomeIcon && (
-				<div className={cn("flex items-center gap-1.5 text-ink-dim text-meta")}>
-					<span className={cn("flex items-center gap-1", OUTCOME_INK[outcome])}>
-						<OutcomeIcon
-							aria-hidden="true"
-							className={cn("size-3.5 shrink-0")}
-						/>
-						{CHECKPOINT_OUTCOME_LABELS[outcome]}
-					</span>
-				</div>
-			)}
-		</>
-	);
+	/**
+	 * When true, an expanded `<OverviewCard>` occupies the trailing `304px`
+	 * (`end-2` + `w-[296px]`) in `gutter` tier, so shift the rail inline-start
+	 * to `end-[308px]` for clean zero-overlap clearance.
+	 */
+	clearOverviewGutter?: boolean;
 };
 
 /**
@@ -386,12 +266,13 @@ const CheckpointMark = memo(function CheckpointMark({
 			aria-describedby={describedBy}
 			tabIndex={roving ? 0 : -1}
 			/*
-			 * The dsh hit row: the full 28x10 pitch is the target, the visible
-			 * dash is 20x2 inside it. One row per checkpoint at a fixed pitch,
-			 * so a dense manifest cannot overlap two rows' targets.
+			 * The compact hit row: 24x8px fixed pitch (`w-6 h-2`), vertically
+			 * centering the 12x1.5px dash (`w-3 h-[1.5px]`) so hover targets align
+			 * evenly above and below the thin tick without overlapping neighbours.
+			 * Focus uses the global `:focus-visible` outline (never `box-shadow`).
 			 */
 			className={cn(
-				"group pointer-events-auto absolute start-0 block h-2.5 w-7",
+				"group pointer-events-auto absolute start-0 flex h-2 w-6 items-center rounded-sm",
 			)}
 			style={{ top }}
 			onPointerMove={enter}
@@ -404,7 +285,7 @@ const CheckpointMark = memo(function CheckpointMark({
 			<span
 				aria-hidden="true"
 				className={cn(
-					"ms-auto me-1.5 block h-0.5 w-5 origin-right rtl:origin-left rounded-full",
+					"ms-auto me-1 block h-[1.5px] w-3 origin-right rtl:origin-left rounded-full",
 					"transition-[transform,background-color] duration-fast ease-out-quart",
 					"motion-reduce:transition-none",
 					CHECKPOINT_MARK_CLASS[state],
@@ -428,35 +309,37 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	sessionId,
 	checkpoints,
 	onJump,
-	onHover,
 	building = false,
 	loadedIds,
 	activeId = null,
+	clearOverviewGutter = false,
 }) => {
 	dbgRailRenders.count += 1;
 	/*
 	 * THE RAIL SUBSCRIBES TO THE LOCALE ITSELF (review round 1, M3). Every label
 	 * it paints is resolved at render time (`checkpointAriaLabel`,
-	 * `checkpointTurnLabel`, `checkpointLeadLabel`), so a language change must
-	 * re-render it — but the component is `memo`ised below and its props are
-	 * stable across a locale change, so the parent's own subscription (in
-	 * `CanonicalTranscriptPane`) stops at this boundary: without this line the
-	 * rail keeps the previous language until it remounts. The bare call is the
-	 * subscription; it returns a value this component does not otherwise need.
+	 * `checkpointRailLabel`), so a language change must re-render it — even
+	 * though the component is `memo`ised below and its props are stable across a
+	 * locale change.
 	 */
 	useI18nLocale();
+	/*
+	 * User-message checkpoints only. `useCheckpoints` already filters before
+	 * handing checkpoints to `useActiveCheckpoint` and this rail; this fast-path
+	 * guard guarantees direct callers cannot accidentally render completion ticks
+	 * while preserving reference identity on already-filtered lists.
+	 */
+	const userCheckpoints = useMemo(() => {
+		for (let i = 0; i < checkpoints.length; i += 1) {
+			if (checkpoints[i].kind !== "user") {
+				return checkpoints.filter((entry) => entry.kind === "user");
+			}
+		}
+		return checkpoints;
+	}, [checkpoints]);
 	const cardElementId = useId();
 	const [previewId, setPreviewId] = useState<string | null>(null);
 	const [openCardId, setOpenCardId] = useState<string | null>(null);
-	/*
-	 * THE CARD'S TEXT IS FROZEN AT OPEN (issue #680): the snapshot of the entry
-	 * the card was opened for, so the naming warm that fires on the same
-	 * gesture cannot swap the summary mid-hover. The warmed text is what the
-	 * NEXT hover shows.
-	 */
-	const [cardEntry, setCardEntry] = useState<Checkpoint | null>(null);
-	const checkpointsRef = useRef(checkpoints);
-	checkpointsRef.current = checkpoints;
 	const tickElements = useRef(new Map<string, HTMLButtonElement>());
 	const frameRef = useRef<HTMLDivElement | null>(null);
 	/*
@@ -465,28 +348,18 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	 * O(1) lookup keeps the keyboard walk and the follow off a 16k-entry scan.
 	 */
 	const indexById = useMemo(
-		() => new Map(checkpoints.map((entry, index) => [entry.id, index])),
-		[checkpoints],
+		() => new Map(userCheckpoints.map((entry, index) => [entry.id, index])),
+		[userCheckpoints],
 	);
 	/*
 	 * Read through a ref by the follow, whose trigger must stay `activeId` /
-	 * `sessionId` only: re-running it on every manifest answer (a naming warm
-	 * lands a new array) would yank a reader who scrolled the rail by hand.
+	 * `sessionId` only: re-running it on every manifest refresh would yank a
+	 * reader who scrolled the rail by hand.
 	 */
 	const indexByIdRef = useRef(indexById);
 	indexByIdRef.current = indexById;
 	const buildingRef = useRef(building);
 	buildingRef.current = building;
-	/*
-	 * THE WINDOW'S PORT, quantised to a block (see `checkpointRailWindow`), and
-	 * owned per session. Before this session's port has been positioned (the
-	 * first commit with marks, or a switch that does not remount), the window is
-	 * computed for the TAIL - where the seed below is about to put the port - so
-	 * the very first render already mounts the marks the first paint shows and
-	 * the seed's own sync is a no-op set. Without that, the first commit would
-	 * mount the head, the seed would scroll to the tail, and the window would
-	 * have to swap in the same commit for no reason.
-	 */
 	const [port, setPort] = useState<{ sessionId: string; top: number }>({
 		sessionId: "",
 		top: 0,
@@ -508,7 +381,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 			? port.top
 			: Math.max(
 					0,
-					checkpointRailContentHeight(checkpoints.length, building) -
+					checkpointRailContentHeight(userCheckpoints.length, building) -
 						RAIL_PORT_MAX_PX,
 				);
 	const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -528,25 +401,13 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	const openCard = useCallback(
 		(id: string, delayMs: number) => {
 			clearTimers();
-			const open = () => {
-				setOpenCardId(id);
-				/*
-				 * The snapshot is taken HERE, at the moment the card opens - the
-				 * `checkpoints` array may already hold the warmed text or may land
-				 * it a frame later, and only this capture decides what the card
-				 * says while it is open (issue #680's mid-hover swap).
-				 */
-				setCardEntry(
-					checkpointsRef.current.find((entry) => entry.id === id) ?? null,
-				);
-			};
 			if (delayMs <= 0) {
-				open();
+				setOpenCardId(id);
 				return;
 			}
 			openTimer.current = setTimeout(() => {
 				openTimer.current = null;
-				open();
+				setOpenCardId(id);
 			}, delayMs);
 		},
 		[clearTimers],
@@ -568,7 +429,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	);
 
 	/*
-	 * A session switch invalidates every id an open card could be naming. The
+	 * A session switch invalidates every id an open card could be showing. The
 	 * ref records which session the open state belongs to, so the reset runs on
 	 * the SWITCH only - a fresh mount has nothing to drop.
 	 */
@@ -580,7 +441,6 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 		previewRef.current = null;
 		setPreviewId(null);
 		setOpenCardId(null);
-		setCardEntry(null);
 	}, [sessionId, clearTimers]);
 
 	/*
@@ -644,28 +504,8 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 		 * answer, so the frame ref is null and there is nothing to place). Reading it
 		 * keeps the dependency honest and the guard says what it means.
 		 */
-		if (checkpoints.length === 0 || frame === null) return;
+		if (userCheckpoints.length === 0 || frame === null) return;
 		if (activeId !== null && markedFor.current === sessionId) {
-			/*
-			 * THIS session's mark is known, so the follow above owns the port and writes
-			 * before paint; the conversation counts as seeded, and a later moment with no
-			 * mark (a scroll, a reveal) must not pull the port back to the tail.
-			 *
-			 * A mark belonging to the OUTBOUND conversation does NOT count (it is the
-			 * stale state described at `markedFor`): the commit that paints the inbound
-			 * ticks has to seed, or those ticks are painted at the outbound port and the
-			 * follow later writes the uniform translate the design seat measured.
-			 *
-			 * SCOPE (agent review round 5, R12): this latch is what the ordering above is
-			 * about, and the ordering is real in a rig that re-renders the rail with new
-			 * props. The app mounts the rail's panel with `key={mountKey}`
-			 * (`panelMountKeyFor` in `features/chat/components/chat-page.tsx`, which
-			 * holds only through a draft's own admission), so a conversation SWITCH remounts
-			 * the rail - fresh refs, and this guard cannot be what positions or fails to
-			 * position the port there. A warm re-open that still moves the marks is
-			 * therefore NOT evidence this guard is wrong, and this guard being right is not
-			 * evidence the app's warm write is gone.
-			 */
 			seededFor.current = sessionId;
 			/* The follow may have found the mark inside the port and written nothing. */
 			syncPort(frame.scrollTop);
@@ -674,40 +514,15 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 		if (seededFor.current === sessionId) return;
 		seededFor.current = sessionId;
 		/*
-		 * THE TAIL IS COMPUTED, NOT READ (conversation-first-paint P1): this used
-		 * to write `frame.scrollHeight`, which forced a layout of every mounted mark
-		 * inside the transcript's own commit (the 16k-mark profile's forced layout).
-		 * The fixed pitch makes the track's height a closed form, so the seed reads
-		 * no geometry at all.
+		 * The FULL content height is written and the browser clamps it, without
+		 * reading `scrollHeight` (avoiding forced layout on large manifests).
 		 */
-		/*
-		 * The FULL content height is written and the browser clamps it, exactly as
-		 * the `scrollHeight` write did - NOT `height - clientHeight`: the port is
-		 * fractional (measured 345.5 px at 1440x900) while `clientHeight` rounds to
-		 * an integer, so the subtraction landed half a pixel short of the true tail
-		 * and the end marks rendered 0.5 px off the pre-virtualisation frames.
-		 */
-		frame.scrollTop = checkpointRailContentHeight(checkpoints.length, building);
-		/*
-		 * The window follows in the SAME commit: a state update inside a layout
-		 * effect re-renders synchronously before paint, so the first painted
-		 * frame already holds the marks at the port it is showing. (The render
-		 * that preceded this already windowed at the tail - `portTopFor` - so in
-		 * practice this is a no-op set; it is here so the window is never a guess.)
-		 */
+		frame.scrollTop = checkpointRailContentHeight(
+			userCheckpoints.length,
+			building,
+		);
 		syncPort(frame.scrollTop);
-		/*
-		 * KEYED ON THE SESSION, NOT ONCE PER MOUNT (design round 3, D2's warm half):
-		 * a switch to a conversation that does not remount the rail kept the old
-		 * port offset, so a warm re-open still wrote the translation the cold open no
-		 * longer writes - measured at -1868 px (1440) and -1889 px (1280) on all 224
-		 * ticks, 17-244 ms after the first marks. `sessionId` in the deps is what
-		 * re-seeds the port for the conversation being opened; `checkpoints.length`
-		 * is there because the commit with the first marks need not be the mount's
-		 * own; and the ref keeps a reader who has scrolled the port by hand from
-		 * being yanked back on every tick arrival.
-		 */
-	}, [activeId, building, checkpoints.length, sessionId, syncPort]);
+	}, [activeId, building, userCheckpoints.length, sessionId, syncPort]);
 	/*
 	 * WHICH SESSION'S PORT HAS BEEN POSITIONED, as opposed to which session is
 	 * mounted. `useActiveCheckpoint` keeps its id in STATE, so after a switch it
@@ -750,35 +565,20 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	// Timers outliving the component would setState into nothing. One cleanup.
 	useEffect(() => () => clearTimers(), [clearTimers]);
 
-	/*
-	 * The hover notification, tied to the card's identity rather than to the
-	 * pointer's. Held in a ref because call sites legitimately pass an inline
-	 * lambda, and an effect keyed on the callback's identity would re-fire on
-	 * every parent render.
-	 */
-	const onHoverRef = useRef(onHover);
-	useEffect(() => {
-		onHoverRef.current = onHover;
-	});
 	const turnCount = useMemo(
-		() => checkpointTurnCount(checkpoints),
-		[checkpoints],
+		() => checkpointTurnCount(userCheckpoints),
+		[userCheckpoints],
 	);
 
-	/*
-	 * The card renders the OPEN-TIME snapshot (`cardEntry`), not a live lookup:
-	 * a live read is what swapped the summary mid-hover when the naming warm
-	 * landed (issue #680). The anchor and the open id stay live - a tick's
-	 * remount is not a text swap.
-	 */
+	const openCardIndex =
+		openCardId !== null ? indexById.get(openCardId) : undefined;
 	const activeCheckpoint =
-		openCardId && cardEntry?.id === openCardId ? cardEntry : null;
+		openCardIndex !== undefined
+			? (userCheckpoints[openCardIndex] ?? null)
+			: null;
 	const anchorEl = (openCardId && tickElements.current.get(openCardId)) || null;
 	const anchorRef = useMemo(() => ({ current: anchorEl }), [anchorEl]);
 	const cardOpen = activeCheckpoint !== null && anchorEl !== null;
-	useEffect(() => {
-		onHoverRef.current(cardOpen && openCardId ? openCardId : null);
-	}, [cardOpen, openCardId]);
 
 	const registerTick = useCallback(
 		(id: string, element: HTMLButtonElement | null) => {
@@ -799,24 +599,12 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	const rovingTickId =
 		rovingId && indexById.has(rovingId)
 			? rovingId
-			: (checkpoints[0]?.id ?? null);
-	/*
-	 * THE WALK CAN LAND ON A MARK THAT IS NOT MOUNTED (conversation-first-paint
-	 * P1): End on a 16k rail, or Home from the tail. A MOUNTED target is focused
-	 * exactly as before - Chromium's own focus scroll (centre-if-needed) is what
-	 * the pre-virtualisation rail used, and keeping it keeps the pixels. An
-	 * UNMOUNTED one gets that same centre-if-needed position written first,
-	 * arithmetically (the browser clamps it, which is what puts End at the true
-	 * tail), then the roving id moves - the roving mark is always mounted (see
-	 * `mountedIndices`), so the commit that follows has the element and the
-	 * layout effect below focuses it before paint, already inside the port, so
-	 * the native focus scroll then has nothing to do.
-	 */
+			: (userCheckpoints[0]?.id ?? null);
 	const pendingFocus = useRef<string | null>(null);
 	const focusTickAt = useCallback(
 		(index: number) => {
-			const bounded = Math.max(0, Math.min(checkpoints.length - 1, index));
-			const target = checkpoints[bounded];
+			const bounded = Math.max(0, Math.min(userCheckpoints.length - 1, index));
+			const target = userCheckpoints[bounded];
 			if (!target) return;
 			setRovingId(target.id);
 			const element = tickElements.current.get(target.id);
@@ -836,7 +624,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 			}
 			pendingFocus.current = target.id;
 		},
-		[building, checkpoints, syncPort],
+		[building, userCheckpoints, syncPort],
 	);
 	useLayoutEffect(() => {
 		const id = pendingFocus.current;
@@ -931,21 +719,20 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 			if (event.key === "End") {
 				event.preventDefault();
 				event.stopPropagation();
-				focusTickAt(checkpoints.length - 1);
+				focusTickAt(userCheckpoints.length - 1);
 			}
 		},
-		[checkpoints.length, closeCard, focusTickAt, indexById],
+		[userCheckpoints.length, closeCard, focusTickAt, indexById],
 	);
 
 	/*
 	 * The marks to mount: the port's window, plus the three pinned marks the
 	 * module doc names (roving, open card, preview) wherever they are. Ascending
-	 * index, so mounted DOM order stays manifest order - the order the existing
-	 * driver scenes and the keyboard walk read.
+	 * index, so mounted DOM order stays manifest order.
 	 */
 	const railWindow = checkpointRailWindow(
 		portTop,
-		checkpoints.length,
+		userCheckpoints.length,
 		building,
 	);
 	const mountedIndices: number[] = [];
@@ -964,42 +751,33 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	}
 	mountedIndices.sort((a, b) => a - b);
 
-	if (checkpoints.length === 0 && !building) return null;
+	if (userCheckpoints.length === 0 && !building) return null;
 
 	return (
 		/*
 		 * `role="toolbar"` is the roving group's own semantics (U1): one tab
 		 * stop, arrow keys inside. The frame is centred in the column and hidden
 		 * below 900px of chat column (`@container/chatcol`, the shared measure).
+		 *
+		 * In `gutter` tier with an expanded `<OverviewCard>` (`end-2` + `296px` =
+		 * `304px`), `clearOverviewGutter` shifts the rail to `end-[308px]` so the
+		 * 24px hit box sits 4px clear of the card (visible dashes 8px clear) with
+		 * zero overlap at every width.
 		 */
 		<div
 			data-lo-checkpoint-rail=""
+			data-rail-clear-overview={clearOverviewGutter ? "" : undefined}
 			role="toolbar"
 			aria-orientation="vertical"
 			aria-label={checkpointRailLabel()}
-			/*
-			 * `z-10` IS THE ORDER THE COLUMN CANNOT GIVE (round-1 remediation,
-			 * measured): the rail moved FIRST in the column for the tab order (UX
-			 * round 1, U3), and the scroller it used to follow is a positioned
-			 * sibling (`relative` + `[transform:translateZ(0)]`) - so tree order
-			 * alone paints the scroller's box OVER this band and swallows every
-			 * pointer aimed at a tick. The scene's hover and press legs died there:
-			 * no card ever opened, and `elementFromPoint` along the rail column
-			 * resolved to the scroller. 10 is the gap the column already has:
-			 * above the scroller (z-auto), below the in-thread search overlay's 20.
-			 */
 			className={cn(
-				"pointer-events-none absolute inset-y-0 end-3 z-10 hidden w-7 select-none",
+				"pointer-events-none absolute inset-y-0 z-10 hidden w-6 select-none",
 				"flex-col justify-center",
+				"transition-[inset-inline-end] duration-base ease-out-quart motion-reduce:transition-none",
+				clearOverviewGutter ? "end-[308px]" : "end-3",
 				"@[900px]/chatcol:flex",
 			)}
 		>
-			{/*
-			 * The frame: fixed pitch marks in a scroller that only appears when
-			 * the conversation outgrows `min(column - 64px, 420px)`. The mask's
-			 * 24px fades stand in for chrome - a mark dissolving at the edge
-			 * says "more above/below" without an affordance to click.
-			 */}
 			<div
 				data-rail-frame=""
 				/*
@@ -1007,32 +785,18 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 				 * windowed, counting `[data-checkpoint-id]` reads the mounted window,
 				 * not the manifest.
 				 */
-				data-checkpoint-count={checkpoints.length}
+				data-checkpoint-count={userCheckpoints.length}
 				ref={frameRef}
-				/*
-				 * The only scroll model is the frame's native one; this just moves
-				 * the window with it. Quantised, so a scroll within one block of
-				 * marks is a bail-out set, not a render.
-				 */
 				onScroll={(event) => syncPort(event.currentTarget.scrollTop)}
 				className={cn(
-					"max-h-[min(calc(100%-4rem),420px)] w-7 overflow-y-auto overscroll-contain",
-					/*
-					 * THE FRAME'S OWN SCROLLBAR IS CHROME INSIDE THE BAND (design
-					 * round 1, D1, measured): the app's 8px overlay thumb rendered
-					 * inside this 28px frame - its strip crossing the dash ends and
-					 * the mask dimming the last marks - so the frame keeps the
-					 * scroll but reads as a bare track; the mask's 24px fades
-					 * already say "more above/below".
-					 */
+					"max-h-[min(calc(100%-4rem),420px)] w-6 overflow-y-auto overscroll-contain",
 					"[&::-webkit-scrollbar]:hidden",
 					"[mask-image:linear-gradient(to_bottom,transparent_0,#000_24px,#000_calc(100%-24px),transparent_100%)]",
 				)}
 			>
 				{building && (
 					/*
-					 * The building state's one liveness mark: an opacity pulse, which
-					 * the motion contract allows to run indefinitely and whose end
+					 * The building state's one liveness mark: an opacity pulse whose end
 					 * keyframe is visible, so a reduced-motion user lands on a static
 					 * mark rather than an invisible one.
 					 */
@@ -1040,35 +804,20 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 						aria-hidden="true"
 						data-rail-building=""
 						className={cn(
-							"ms-auto me-1.5 block h-0.5 w-5 animate-pulse-visible rounded-full bg-ink-dim",
+							"ms-auto me-1 block h-[1.5px] w-3 animate-pulse-visible rounded-full bg-ink-disabled",
 						)}
 					/>
 				)}
-				{/*
-				 * Block padding INSIDE the masked frame (design round 2, D1): the
-				 * mask's 24px fades sit over this padding rather than over the end
-				 * marks, so an end tick is not dimmed by the fade - measured on the
-				 * committed frames, the end-active dash read luma 77 against 238
-				 * for an interior active mark, and at scroll maximum no follow pad
-				 * alone can move the last tick off the edge (scrollTop is already
-				 * clamped), which is what makes the padding the fix for both ends.
-				 */}
 				<div
 					data-rail-track=""
-					/*
-					 * THE SPACER (conversation-first-paint P1): the track keeps the
-					 * full list's height - `py-6` plus `N x pitch`, border-box as the
-					 * preflight sets it - so the frame scrolls exactly as far as it did
-					 * with every mark mounted, and each mounted mark is placed at the
-					 * offset its in-flow row had. Identical geometry, windowed DOM.
-					 */
 					className="relative py-6"
 					style={{
-						height: checkpoints.length * RAIL_PITCH_PX + 2 * RAIL_TRACK_PAD_PX,
+						height:
+							userCheckpoints.length * RAIL_PITCH_PX + 2 * RAIL_TRACK_PAD_PX,
 					}}
 				>
 					{mountedIndices.map((index) => {
-						const checkpoint = checkpoints[index];
+						const checkpoint = userCheckpoints[index];
 						return (
 							<CheckpointMark
 								key={checkpoint.id}
@@ -1080,10 +829,6 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 									activeId,
 									loaded: loadedIds ? loadedIds.has(checkpoint.id) : true,
 								})}
-								/*
-								 * Built per MOUNTED mark rather than for the whole manifest:
-								 * a string, so `memo` still compares it by value.
-								 */
 								label={checkpointAriaLabel(checkpoint, turnCount)}
 								roving={checkpoint.id === rovingTickId}
 								registerTick={registerTick}
@@ -1113,43 +858,15 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 				{activeCheckpoint && (
 					<PopoverContent
 						id={cardElementId}
-						/*
-						 * A stable handle for the driven scene: `role` is a
-						 * semantic that may change with the design, and the
-						 * scene should photograph the card, not a role name.
-						 */
 						data-checkpoint-card=""
 						side="left"
 						align="center"
 						sideOffset={10}
 						collisionPadding={8}
-						/*
-						 * dsh's card is a TOOLTIP: it previews, it is not a surface
-						 * to read or click in. Its text is clamped rather than
-						 * scrollable for the same reason, and the pointer must be
-						 * able to travel to and past it without the card capturing
-						 * anything.
-						 */
 						role="tooltip"
-						aria-label={
-							activeCheckpoint.kind === "user"
-								? t("ui.chat.transcript_copy.row.your_message")
-								: checkpointLeadLabel(activeCheckpoint, turnCount)
-						}
-						// Radix's focus-scope defaults assume a press-opened popover.
-						// This one opens from a hover/focus gesture on a mark whose own
-						// label already says everything, so neither opening nor closing
-						// may move the reader's focus.
+						aria-label={t("ui.chat.transcript_copy.row.your_message")}
 						onOpenAutoFocus={(event) => event.preventDefault()}
 						onCloseAutoFocus={(event) => event.preventDefault()}
-						/*
-						 * Radix dismisses a non-modal popover when focus moves outside
-						 * its layer - but the marks ARE this popover's trigger surface
-						 * (there is no Radix trigger; the anchor is virtual), so tabbing
-						 * from one mark to the next is not "leaving". Without this the
-						 * dismissal fires AFTER the next mark's focus handler opened its
-						 * card and closes it again.
-						 */
 						onFocusOutside={(event) => {
 							const target = (
 								event.detail as { originalEvent?: FocusEvent } | undefined
@@ -1162,40 +879,25 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 							}
 						}}
 						className={cn(
-							/*
-							 * THE CAP FITS THE WORST STACK (design round 1's D2): the merged
-							 * identity line plus a two-line summary plus the outcome row is
-							 * ~139px of content against 34px of padding, and the design's
-							 * measured direction is that 100px clipped the outcome row - the
-							 * card's only colour and its state cue - silently. 176px is the
-							 * design's own number for the stack.
-							 */
-							"pointer-events-none max-h-[176px] w-[300px] max-w-[300px] overflow-hidden",
+							"pointer-events-none max-h-[120px] w-[300px] max-w-[300px] overflow-hidden",
 							"flex flex-col gap-2",
 						)}
 					>
-						{activeCheckpoint.kind === "user" ? (
-							<div
-								/*
-								 * `data-checkpoint-card-text` is the driven scene's measurement
-								 * hook for the clamp itself: the long-message frame asserts the
-								 * text is CLIPPED to its budget rather than trusting that
-								 * `line-clamp-3` is doing what it says.
-								 */
-								data-checkpoint-card-text=""
-								className={cn(
-									"line-clamp-3 break-words whitespace-pre-wrap",
-									"text-body-sm text-ink",
-								)}
-							>
-								{activeCheckpoint.text}
-							</div>
-						) : (
-							<CompletionCard
-								checkpoint={activeCheckpoint}
-								turnCount={turnCount}
-							/>
-						)}
+						<div
+							/*
+							 * `data-checkpoint-card-text` is the measurement hook for the
+							 * 3-line clamp; `USER_CONTENT_CLASS` masks user text in analytics
+							 * and session replay.
+							 */
+							data-checkpoint-card-text=""
+							className={cn(
+								USER_CONTENT_CLASS,
+								"line-clamp-3 break-words whitespace-pre-wrap",
+								"text-body-sm text-ink",
+							)}
+						>
+							{activeCheckpoint.text}
+						</div>
 					</PopoverContent>
 				)}
 			</Popover>

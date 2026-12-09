@@ -54,6 +54,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export {
+				CHECKPOINT_RAIL_GUTTER_END_PX,
 				OVERVIEW_CUSTOMIZE_GROUPS,
 				OVERVIEW_GUTTER_ENTER_PX,
 				OVERVIEW_GUTTER_EXIT_PX,
@@ -81,6 +82,7 @@ const bundle = await build({
 				resolveOverviewCardTier,
 				resolveOverviewDisplayMode,
 				retirePendingGoalUndos,
+				shouldCheckpointRailClearOverview,
 				useGoalStallObserver,
 				useWireGoalUndoGuard,
 			} from "./src/renderer/src/features/chat/components/overview";
@@ -522,6 +524,19 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		}),
 		"expanded",
 	);
+
+	// Checkpoint rail gutter clearance: only `gutter` + `expanded` overlays the
+	// trailing 304px over the transcript column.
+	assert.equal(mod.CHECKPOINT_RAIL_GUTTER_END_PX, 308);
+	for (const tier of ["gutter", "sibling", "overlay"]) {
+		for (const displayMode of ["hidden", "minimized", "expanded"]) {
+			assert.equal(
+				mod.shouldCheckpointRailClearOverview({ tier, displayMode }),
+				tier === "gutter" && displayMode === "expanded",
+				`tier=${tier}, displayMode=${displayMode}`,
+			);
+		}
+	}
 	// User who explicitly closed Overview stays hidden once yield clears.
 	assert.equal(
 		mod.resolveOverviewDisplayMode({

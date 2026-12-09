@@ -41,6 +41,7 @@ export {
 } from "./overview-attention";
 export { OverviewCard, type OverviewCardProps } from "./overview-card";
 export {
+	CHECKPOINT_RAIL_GUTTER_END_PX,
 	OVERVIEW_CARD_WIDTH_PX,
 	OVERVIEW_CUSTOMIZE_GROUPS,
 	OVERVIEW_GUTTER_ENTER_PX,
@@ -58,4 +59,5 @@ export {
 	isOverviewYieldedToCanvas,
 	resolveOverviewCardTier,
 	resolveOverviewDisplayMode,
+	shouldCheckpointRailClearOverview,
 } from "./overview-card-layout";

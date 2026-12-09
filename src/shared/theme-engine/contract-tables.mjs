@@ -3126,33 +3126,12 @@ export const GRAPHICS = [
 	},
 	{
 		/*
-		 * The checkpoint rail's marks (`checkpoint-model.ts` holds the role
-		 * map the rail paints; design D5, dsh rework 2026-09-29).
-		 *
-		 * A mark that is ALSO a control: each tick is a 3px bar inside a 24x12
-		 * invisible hit target, and it has to be findable at a glance — the rail
-		 * is the transcript's whole checkpoint navigation — while carrying no
-		 * label of its own, so there is no ink-on-fill pair for a `CONTROLS` row
-		 * and no edge to assert either. `inkDim` clears the graphic floor on
-		 * `canvas`, and the hover/focus step to `ink` needs no second row: it is a
-		 * role on a ground, one of the INKS x GROUNDS pairs asserted above. The
-		 * row is here because the role a mark PAINTS is the thing no palette
-		 * assertion can see — the "usage unmeasured mark" precedent directly
-		 * above: that mark shipped in the floor-exempt `inkDisabled` while sitting
-		 * under a green run.
+		 * The panel share meter's fill, drawn inside the same `border-control` track
+		 * `/usage` uses (its geometry is a port of that meter, one primitive instead
+		 * of one per panel). It is a fill that carries meaning — the length IS the
+		 * datum — so it sits on the graphic-object floor rather than being read as
+		 * decoration.
 		 */
-		name: "checkpoint rail tick",
-		on: ["canvas"],
-		fg: "inkDim",
-	},
-	/*
-	 * The panel share meter's fill, drawn inside the same `border-control` track
-	 * `/usage` uses (its geometry is a port of that meter, one primitive instead
-	 * of one per panel). It is a fill that carries meaning — the length IS the
-	 * datum — so it sits on the graphic-object floor rather than being read as
-	 * decoration.
-	 */
-	{
 		name: "panel proportion fill (accent)",
 		on: ["sunken"],
 		fg: "accent",
@@ -3503,6 +3482,25 @@ export const PERCEPTIBLE = [
 		 */
 		name: "turn answer rail",
 		role: "hairline",
+		on: ["canvas"],
+		minDeltaE: 4.0,
+	},
+	{
+		/*
+		 * The checkpoint rail's marks (`checkpoint-model.ts` holds the role map
+		 * the rail paints).
+		 *
+		 * Quiet user-turn navigation dashes (12x1.5px, scaled down at rest)
+		 * tucked into the transcript's inline-end gutter. The operator asked for
+		 * darker, smaller, more subtle side ticks so the rail stays out of the
+		 * way of prose, using `inkDisabled` at rest and stepping up to `inkDim`
+		 * on hover and `inkMuted` for the active turn. Held on the `PERCEPTIBLE`
+		 * floor (ΔE00 >= 4.0 on `canvas`, matching `turn answer rail` above;
+		 * fleet minimum authored is 12.56 ΔE00 on `linen`) so no theme can
+		 * collapse the ticks into `canvas` while keeping them genuinely subtle.
+		 */
+		name: "checkpoint rail tick",
+		role: "inkDisabled",
 		on: ["canvas"],
 		minDeltaE: 4.0,
 	},

@@ -15,6 +15,11 @@ export type OverviewCardTier = "gutter" | "sibling" | "overlay";
 export const OVERVIEW_CARD_WIDTH_PX = 296;
 /** Sibling slot width (`296px` card + `8px` inline-end inset). */
 export const OVERVIEW_SIBLING_SLOT_WIDTH_PX = 304;
+/**
+ * Inline-end clearance for `<CheckpointRail>` when `<OverviewCard>` is expanded
+ * in `gutter` tier: `304px` (`end-2` + `296px` card) + `4px` buffer (`308px`).
+ */
+export const CHECKPOINT_RAIL_GUTTER_END_PX = OVERVIEW_SIBLING_SLOT_WIDTH_PX + 4;
 
 /**
  * Three-tier breakpoints with 12px hysteresis on `chatColumnRef` (the OUTER
@@ -138,6 +143,27 @@ export function resolveOverviewDisplayMode(input: {
 	}
 	if (!input.overviewCardOpen) return "hidden";
 	return input.overviewCardMinimized ? "minimized" : "expanded";
+}
+
+/**
+ * Whether `<CheckpointRail>` must shift inline-start (`end-[308px]`) to stay
+ * clear of an expanded `<OverviewCard>`:
+ *
+ * - `gutter` + `expanded`: `<OverviewCard>` sits `absolute top-2 end-2 w-[296px]`
+ *   (`8..304px` from inline-end) over the same container as `<CheckpointRail>`,
+ *   so shifting the rail to `end-[308px]` keeps its `24px` hit box `4px` clear
+ *   of the card (visible dashes `8px` clear) with zero overlap.
+ * - `sibling`: expanded `<OverviewCard>` occupies its own `304px` flex sibling
+ *   outside the transcript subcolumn, so default `end-3` is already clear.
+ * - `overlay`: chat column is `< 820px < 900px`, where the rail is hidden.
+ * - `minimized` / `hidden`: the minimized pill is `32px` tall at `top-2`, clear
+ *   of the vertically centred rail.
+ */
+export function shouldCheckpointRailClearOverview(input: {
+	tier: OverviewCardTier;
+	displayMode: OverviewDisplayMode;
+}): boolean {
+	return input.tier === "gutter" && input.displayMode === "expanded";
 }
 
 export type OverviewCustomizeGroup = {

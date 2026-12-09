@@ -203,6 +203,7 @@ import {
 	isOverviewYieldedToCanvas,
 	resolveOverviewCardTier,
 	resolveOverviewDisplayMode,
+	shouldCheckpointRailClearOverview,
 	useGoalStallObserver,
 	useWireGoalUndoGuard,
 } from "./overview";
@@ -1911,13 +1912,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const overviewCardSections = useUiPreferencesStore(
 			(s) => s.overviewCardSections,
 		);
-		const overviewVisible =
-			resolveOverviewDisplayMode({
-				overviewCardOpen,
-				overviewCardMinimized,
-				yieldedToCanvas: overviewYielded,
-				overlayPeek: effectiveOverviewOverlayPeek,
-			}) === "expanded";
+		const overviewDisplayMode = resolveOverviewDisplayMode({
+			overviewCardOpen,
+			overviewCardMinimized,
+			yieldedToCanvas: overviewYielded,
+			overlayPeek: effectiveOverviewOverlayPeek,
+		});
+		const overviewVisible = overviewDisplayMode === "expanded";
+		const checkpointRailClearOverview = shouldCheckpointRailClearOverview({
+			tier: overviewTier,
+			displayMode: overviewDisplayMode,
+		});
 		const overviewFilesEnabled = isOverviewSectionEnabled(
 			overviewCardSections,
 			"files",
@@ -2978,6 +2983,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 													 * A cached fragment keeps its anchor until usable history arrives.
 													 */
 													paintComplete={canonical.view.paintComplete}
+													checkpointRailClearOverview={
+														checkpointRailClearOverview
+													}
 												/>
 												<JobCancelPopover {...musicJobCancel.popover} />
 											</MusicJobsLiveContext.Provider>,

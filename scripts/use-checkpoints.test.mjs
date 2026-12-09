@@ -26,7 +26,7 @@ const bundle = await build({
 		contents: `
 			import { createElement } from "react";
 			import { useCheckpoints } from "./src/renderer/src/features/chat/canonical/use-checkpoints";
-			export { CHECKPOINT_POLL_INTERVAL_MS, CHECKPOINT_POLL_CEILING_MS, CHECKPOINT_BUILD_POLL_MIN_MS, CHECKPOINT_BUILD_POLL_MAX_MS } from "./src/renderer/src/features/chat/canonical/use-checkpoints";
+			export { CHECKPOINT_BUILD_POLL_MIN_MS, CHECKPOINT_BUILD_POLL_MAX_MS } from "./src/renderer/src/features/chat/canonical/use-checkpoints";
 			/*
 			 * The manifest MEMORY is window state, and it survives a mount -
 			 * which is exactly what most of the arms here must not inherit: each
@@ -146,7 +146,6 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	Harness,
 	PrefetchHarness,
-	CHECKPOINT_POLL_INTERVAL_MS,
 	CHECKPOINT_BUILD_POLL_MIN_MS,
 	CHECKPOINT_BUILD_POLL_MAX_MS,
 	__resetCheckpointManifestCache,
@@ -320,18 +319,47 @@ async function mountHook(
 	};
 }
 
-test("the manifest is read once per conversation and its checkpoints surface", async () => {
+test("the manifest is read once per conversation and exposes only user checkpoints", async () => {
 	freshWindow();
-	const checkpoints = [user(), completion()];
-	const requests = backend([manifest(checkpoints)]);
+	const u1 = user({ id: "u1", turn: 1 });
+	const u2 = user({ id: "u2", turn: 2, seq: 60 });
+	const requests = backend([
+		manifest([
+			u1,
+			completion({ id: "c1", turn: 1 }),
+			u2,
+			completion({ id: "c2", turn: 2 }),
+		]),
+	]);
 	const rail = await mountHook("s1");
 	try {
 		assert.equal(rail.latest().state, "ready");
 		assert.equal(rail.latest().building, false);
-		assert.deepEqual(rail.latest().checkpoints, checkpoints);
+		assert.deepEqual(
+			rail.latest().checkpoints,
+			[u1, u2],
+			"agent completion rows are filtered out before reaching useActiveCheckpoint or CheckpointRail",
+		);
+		assert.equal(
+			"warm" in rail.latest(),
+			false,
+			"turn naming warm is removed from useCheckpoints",
+		);
 		assert.deepEqual(requests, [
 			{ op: "sessions.checkpoints", sessionId: "s1" },
 		]);
+	} finally {
+		await rail.close();
+	}
+});
+
+test("a completion-only manifest exposes an empty user checkpoint list", async () => {
+	freshWindow();
+	backend([manifest([completion()])]);
+	const rail = await mountHook("s1");
+	try {
+		assert.equal(rail.latest().state, "ready");
+		assert.deepEqual(rail.latest().checkpoints, []);
 	} finally {
 		await rail.close();
 	}
@@ -355,31 +383,10 @@ test("a missing op degrades without spamming: one warn per failure per conversat
 		await rail.flush();
 		assert.equal(rail.latest().state, "error");
 		assert.equal(capture.warns.length, 1, "the sentence is latched");
-		/*
-		 * A warm failure is dropped the same way: decoration lost, no crash —
-		 * and it speaks ONCE in its own words, because a naming failure and a
-		 * hidden rail are different facts. Repeats stay silent either way.
-		 */
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-		});
-		await rail.flush();
-		assert.equal(
-			rail.latest().state,
-			"error",
-			"a warm cannot un-hide the rail",
-		);
-		assert.equal(capture.warns.length, 2);
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-			rail.latest().refresh();
-		});
-		await rail.flush();
-		assert.equal(capture.warns.length, 2, "neither sentence repeats");
-		/* A new conversation earns its own latches. */
+		/* A new conversation earns its own latch. */
 		await rail.switchTo("s2");
 		assert.equal(rail.latest().state, "error");
-		assert.equal(capture.warns.length, 3);
+		assert.equal(capture.warns.length, 2);
 		assert.equal(requests.at(-1).sessionId, "s2");
 	} finally {
 		capture.restore();
@@ -390,8 +397,8 @@ test("a missing op degrades without spamming: one warn per failure per conversat
 test("a refresh failure keeps the last manifest in view", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	freshWindow();
-	const checkpoints = [user(), completion()];
-	const requests = backend([manifest(checkpoints), new Error("blip")]);
+	const u1 = user();
+	const requests = backend([manifest([u1, completion()]), new Error("blip")]);
 	const capture = captureWarnings();
 	const rail = await mountHook("s1");
 	try {
@@ -400,7 +407,7 @@ test("a refresh failure keeps the last manifest in view", async (t) => {
 		});
 		await rail.flush();
 		assert.equal(rail.latest().state, "ready", "the viewer keeps what it had");
-		assert.deepEqual(rail.latest().checkpoints, checkpoints);
+		assert.deepEqual(rail.latest().checkpoints, [u1]);
 		assert.equal(capture.warns.length, 1);
 		assert.equal(requests.length, 2);
 	} finally {
@@ -409,198 +416,36 @@ test("a refresh failure keeps the last manifest in view", async (t) => {
 	}
 });
 
-test("warm is bounded, and the poll stops when the pending set empties", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-	freshWindow();
-	const many = Array.from({ length: 20 }, (_, i) => `id-${i}`);
-	/*
-	 * A per-op backend rather than a script: the FIRST manifest read shows the
-	 * naming pending, every read after it is settled, and both warm arms answer
-	 * with a proper accepted/pending pair — a script that ran out would feed a
-	 * warm request a manifest and the shape error would drown the assertions
-	 * (it did, before this comment).
-	 */
-	let reads = 0;
-	const requests = backend((request) => {
-		if (request.op === "sessions.checkpoints.warm") {
-			return { accepted: ["c1"], pending: ["c1"] };
-		}
-		reads += 1;
-		return manifest([
-			user(),
-			completion(
-				reads === 1
-					? {}
-					: { naming: { state: "ready", name: "Named", summary: "" } },
-			),
-		]);
-	});
-	const rail = await mountHook("s1");
-	try {
-		await act(async () => {
-			rail.latest().warm(many);
-		});
-		await rail.flush();
-		assert.equal(requests.length, 2, "warm answered before any poll");
-		assert.equal(requests[1].op, "sessions.checkpoints.warm");
-		assert.equal(
-			requests[1].ids.length,
-			16,
-			"the hover/open arm is clamped to the wire bound",
-		);
-		/* One interval later the poll carries the settled name. */
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS);
-		await rail.flush();
-		assert.equal(requests.length, 3);
-		assert.equal(requests[2].op, "sessions.checkpoints");
-		/* The set is empty now: further intervals arm no further reads. */
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS * 3);
-		await rail.flush();
-		assert.equal(requests.length, 3, "the poll stops when the set empties");
-		/* The no-ids arm omits both fields, so the backend's default applies. */
-		await act(async () => {
-			rail.latest().warm();
-		});
-		await rail.flush();
-		assert.equal(requests.length, 4);
-		assert.deepEqual(requests[3], {
-			op: "sessions.checkpoints.warm",
-			sessionId: "s1",
-		});
-	} finally {
-		await rail.close();
-	}
-});
-
-test("the poll stops at its 45s ceiling, and a later gesture may ask again", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-	freshWindow();
-	const pendingManifest = manifest([completion()]);
-	const requests = backend((request) =>
-		request.op === "sessions.checkpoints.warm"
-			? { accepted: ["c1"], pending: ["c1"] }
-			: pendingManifest,
-	);
-	const rail = await mountHook("s1");
-	try {
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-		});
-		await rail.flush();
-		assert.equal(requests.length, 2, "mount read plus the warm");
-		/*
-		 * 45 s at 1.5 s intervals: the 30th tick lands exactly on the deadline
-		 * and stops, so ticks 1..29 poll — 29 reads after the first two calls.
-		 */
-		for (let i = 0; i < 30; i++) {
-			t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS);
-			await rail.flush();
-		}
-		assert.equal(requests.length, 31, "29 polls, then the ceiling");
-		/* Nothing more is owed: further time changes nothing. */
-		for (let i = 0; i < 5; i++) {
-			t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS);
-			await rail.flush();
-		}
-		assert.equal(requests.length, 31);
-		/* A fresh gesture opens a fresh episode, ceiling and all. */
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-		});
-		await rail.flush();
-		assert.equal(requests.length, 32);
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS);
-		await rail.flush();
-		assert.equal(requests.length, 33, "the new episode polls again");
-	} finally {
-		await rail.close();
-	}
-});
-
-test("switching conversations drops the previous poll with the session", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-	freshWindow();
-	const requests = backend((request) =>
-		request.op === "sessions.checkpoints.warm"
-			? { accepted: ["c1"], pending: ["c1"] }
-			: manifest([completion()], { state: "building" }),
-	);
-	const rail = await mountHook("s1");
-	try {
-		assert.equal(rail.latest().building, true, "a building index shows");
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-		});
-		await rail.flush();
-		const before = requests.length;
-		await rail.switchTo("s2");
-		const afterSwitch = requests.length;
-		assert.ok(afterSwitch > before, "the new conversation reads its own");
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS * 4);
-		await rail.flush();
-		assert.deepEqual(
-			requests.slice(afterSwitch).map((request) => request.sessionId),
-			Array(requests.length - afterSwitch).fill("s2"),
-			"nothing after the switch addresses the old conversation",
-		);
-	} finally {
-		await rail.close();
-	}
-});
-
-test("a read resolving after unmount neither applies nor re-arms a poll", async (t) => {
-	/*
-	 * Review round 1, M1: the cleanup stopped the loop but never invalidated the
-	 * epoch, so an in-flight read resolving after unmount fell through its
-	 * guard unchanged, applied its answer, and the re-arm started a fresh poll
-	 * episode for a conversation no longer on screen (up to the 45 s ceiling).
-	 *
-	 * The held promise is the reproduction: the SECOND manifest read — the
-	 * poll's — stays pending while the component unmounts, and is then resolved
-	 * with an answer that still names `c1` pending. With the latch in place the
-	 * continuation must drop at its guard; without it, requests grow again
-	 * within two intervals. The count is the assertion because it is the only
-	 * observable the defect has.
-	 */
+test("a building read resolving after unmount neither applies nor re-arms a build follow", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	freshWindow();
 	let releaseHeld = null;
 	let reads = 0;
-	const requests = backend((request) => {
-		if (request.op === "sessions.checkpoints.warm") {
-			return { accepted: ["c1"], pending: ["c1"] };
-		}
+	const requests = backend(() => {
 		reads += 1;
-		if (reads === 1) return manifest([completion()]);
+		if (reads === 1) return manifest([], { state: "building" });
 		return new Promise((resolve) => {
 			releaseHeld = () => {
-				resolve(manifest([completion()]));
+				resolve(manifest([], { state: "building" }));
 			};
 		});
 	});
 	const rail = await mountHook("s1");
 	try {
-		await act(async () => {
-			rail.latest().warm(["c1"]);
-		});
+		t.mock.timers.tick(CHECKPOINT_BUILD_POLL_MIN_MS);
 		await rail.flush();
-		/* One interval in, the poll's read goes out and is held. */
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS);
-		await rail.flush();
-		assert.ok(releaseHeld, "the poll's read is in flight");
-		/* The pane unmounts while that read is still pending... */
+		assert.ok(releaseHeld, "the build follow's read is in flight");
 		await rail.close();
-		/* ...and the read lands anyway. */
 		await act(async () => {
 			releaseHeld();
 		});
 		const settled = requests.length;
-		t.mock.timers.tick(CHECKPOINT_POLL_INTERVAL_MS * 3);
+		t.mock.timers.tick(CHECKPOINT_BUILD_POLL_MAX_MS * 5);
 		await rail.flush();
 		assert.equal(
 			requests.length,
 			settled,
-			"a post-unmount read must not re-arm a poll episode",
+			"a post-unmount read must not re-arm a build follow episode",
 		);
 	} finally {
 		await rail.close().catch(() => {});
@@ -608,23 +453,9 @@ test("a read resolving after unmount neither applies nor re-arms a poll", async 
 });
 
 test("a manifest this window already holds: the rail paints from it, and a failed re-read cannot blank it", async (t) => {
-	/*
-	 * THE MEMORY, and the two claims it makes (first-paint audit, F10's sibling:
-	 * the rail used to be drawn one round trip after the rows, on every open).
-	 *
-	 * 1. A conversation this window has read paints its ticks from the first
-	 *    render — the mount below is measured with NO answer scripted yet, so a
-	 *    "ready" state and a non-empty tick list can only have come from the
-	 *    memory. That is what puts the rail in the same commit as the rows.
-	 * 2. The re-read still runs (the manifest stays the authority), and when it
-	 *    FAILS the rail keeps what it was painting. That is the same rule the
-	 *    "refresh failure" arm above pins, and it matters more here: blanking on
-	 *    a failed re-read would take the rail away from a reader who was already
-	 *    looking at it, one frame after it appeared.
-	 */
 	freshWindow();
-	const checkpoints = [user(), completion()];
-	const first = backend([manifest(checkpoints)]);
+	const u1 = user();
+	const first = backend([manifest([u1, completion()])]);
 	/* The window's first read of this conversation. */
 	const before = await mountHook("s1");
 	assert.equal(before.latest().state, "ready");
@@ -642,7 +473,7 @@ test("a manifest this window already holds: the rail paints from it, and a faile
 			"ready",
 			"the ticks are there in the first render, before any answer",
 		);
-		assert.deepEqual(after.latest().checkpoints, checkpoints);
+		assert.deepEqual(after.latest().checkpoints, [u1]);
 		assert.equal(after.latest().building, false);
 		await after.flush();
 		assert.equal(requests.length, 1, "the read still went out");
@@ -651,7 +482,7 @@ test("a manifest this window already holds: the rail paints from it, and a faile
 			"ready",
 			"a failed re-read keeps the manifest this window holds",
 		);
-		assert.deepEqual(after.latest().checkpoints, checkpoints);
+		assert.deepEqual(after.latest().checkpoints, [u1]);
 	} finally {
 		capture.restore();
 		await after.close();
@@ -659,32 +490,16 @@ test("a manifest this window already holds: the rail paints from it, and a faile
 });
 
 test("one request serves the open-time prefetch and the hook's own mount", async (t) => {
-	/*
-	 * WHY THIS IS PINNED. The open-time prefetch (`use-open-prefetch.ts`) and
-	 * the transcript's mount ask for the same manifest a few tens of
-	 * milliseconds apart, and the whole reason the prefetch is free is that they
-	 * share one request (`checkpoint-manifest-cache.ts`'s in-flight map). Two
-	 * requests would mean the rail's read is paid for twice on every open — the
-	 * opposite of what moving it earlier was for.
-	 *
-	 * The held promise is the instrument: while the first load is in flight, the
-	 * second caller must join it rather than open its own.
-	 */
 	freshWindow();
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	let release = null;
 	let reads = 0;
-	const requests = backend(() => {
+	backend(() => {
 		reads += 1;
 		return new Promise((resolve) => {
-			release = () => resolve(manifest([completion()]));
+			release = () => resolve(manifest([user()]));
 		});
 	});
-	/*
-	 * The loader is bundled with the hook (one module registry), so what the
-	 * prefetch under test calls is the shipped function rather than a
-	 * restatement of it.
-	 */
 	const prefetched = loadCheckpointManifest("s1");
 	const rail = await mountHook("s1");
 	try {
@@ -703,21 +518,13 @@ test("one request serves the open-time prefetch and the hook's own mount", async
 	}
 });
 
-test("a manifest this open already read is SERVED, not re-read (QA round 1, Q-2)", async (t) => {
-	/*
-	 * The measured regression: the open spent TWO `/checkpoints` reads on 29/36
-	 * opens against base's one, because the cache deduped only while the first
-	 * read was still IN FLIGHT - once the open's own read settled, the mount's ask
-	 * started a second request for a fact this window had read milliseconds
-	 * earlier. The memory it seeds from is that answer, so the first load of the
-	 * epoch serves from it instead.
-	 */
+test("a manifest this open already read is SERVED, not re-read (QA round 1, Q-2)", async () => {
+	freshWindow();
 	let reads = 0;
-	const requests = backend(() => {
+	backend(() => {
 		reads += 1;
-		return Promise.resolve(manifest([completion()]));
+		return Promise.resolve(manifest([user()]));
 	});
-	/* The open's own read, settled BEFORE the mount - the 29/36 shape. */
 	await warmCheckpointManifest("s1");
 	assert.equal(reads, 1, "the open read the manifest");
 
@@ -740,18 +547,9 @@ test("a manifest this open already read is SERVED, not re-read (QA round 1, Q-2)
 	}
 });
 
-test("a served memory is CORRECTABLE: a later read's answer is what the rail paints (R6)", async (t) => {
-	/*
-	 * R6, exactly as the round measured it: `paintedTicks=["c1"]` while the journal
-	 * already held `c1,c2` — a memory that was not the journal's, a mount that asked
-	 * before the pane's own prefetch ran, and the fresh read paid for and DROPPED
-	 * because nothing applied it to the hook's state. Two things fix that: the
-	 * serve's marker is spent at every mount (a previous open's read cannot serve
-	 * this one), and the pane SUBSCRIBES, so the read that follows lands in what it
-	 * paints.
-	 */
+test("a served memory is CORRECTABLE: a later read's answer is what the rail paints (R6)", async () => {
 	freshWindow();
-	const first = backend([manifest([user()])]);
+	backend([manifest([user({ id: "u1", turn: 1 })])]);
 	const opener = await mountHook("s1", { prefetch: true });
 	try {
 		await opener.flush();
@@ -764,7 +562,13 @@ test("a served memory is CORRECTABLE: a later read's answer is what the rail pai
 		await opener.close();
 	}
 
-	const second = backend([manifest([user(), completion()])]);
+	const second = backend([
+		manifest([
+			user({ id: "u1", turn: 1 }),
+			completion({ id: "c1", turn: 1 }),
+			user({ id: "u2", turn: 2, seq: 60 }),
+		]),
+	]);
 	const next = await mountHook("s1", { prefetch: true });
 	try {
 		await next.flush();
@@ -784,18 +588,9 @@ test("a served memory is CORRECTABLE: a later read's answer is what the rail pai
 	}
 });
 
-test("a warm read that only JOINS the hook's own read leaves no marker behind (R9)", async (t) => {
-	/*
-	 * The app's effect order, which the earlier harness could not express: the
-	 * child's hook starts the read, the parent's prefetch joins it in flight. The
-	 * marker used to be added when the READ SETTLED, whoever started it - so a joined
-	 * read left a marker nobody consumed, and a later hook-only mount (same panel, no
-	 * new prefetch: the dev chat/raw tab) served a memory with no read left to
-	 * correct it: `reads=0`, `painted=["c1"]` while the journal held `c1,c2` (round 3,
-	 * R9). Only a request the warm itself started can leave that marker.
-	 */
+test("a warm read that only JOINS the hook's own read leaves no marker behind (R9)", async () => {
 	freshWindow();
-	const first = backend([manifest([user()])]);
+	const first = backend([manifest([user({ id: "u1", turn: 1 })])]);
 	const opener = await mountHook("s1", { prefetch: true });
 	try {
 		await opener.flush();
@@ -804,7 +599,12 @@ test("a warm read that only JOINS the hook's own read leaves no marker behind (R
 		await opener.close();
 	}
 
-	const second = backend([manifest([user(), completion()])]);
+	const second = backend([
+		manifest([
+			user({ id: "u1", turn: 1 }),
+			user({ id: "u2", turn: 2, seq: 60 }),
+		]),
+	]);
 	const again = await mountHook("s1", { prefetch: true, withPrefetch: false });
 	try {
 		await again.flush();
@@ -873,11 +673,15 @@ test("the pane's two reads are separate: the capability answer cannot re-ask the
 const building = (checkpoints = []) =>
 	manifest(checkpoints, { state: "building" });
 
-test("building -> building -> ready re-reads on the ladder, renders the ticks once, then stops", async (t) => {
+test("building -> building -> ready re-reads on the ladder, renders the user ticks once, then stops", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	freshWindow();
-	const ticks = [user(), completion()];
-	const requests = backend([building(), building(), manifest(ticks)]);
+	const u1 = user();
+	const requests = backend([
+		building(),
+		building(),
+		manifest([u1, completion()]),
+	]);
 	const rail = await mountHook("s1");
 	try {
 		assert.equal(requests.length, 1, "the mount read");
@@ -891,12 +695,6 @@ test("building -> building -> ready re-reads on the ladder, renders the ticks on
 		t.mock.timers.tick(1);
 		await rail.flush();
 		assert.equal(requests.length, 2, "re-read at 250 ms");
-		/*
-		 * React may run the body once before bailing out of an identical state
-		 * (its eager bail-out is not guaranteed), so the claim is about VALUES: no
-		 * render after the re-read carried a new checkpoints array or a changed
-		 * building flag, so the memoised rail beneath it had nothing to re-render.
-		 */
 		const sinceReread = rail.history.slice(rendersBefore - 1);
 		assert.ok(
 			sinceReread.every(
@@ -914,7 +712,7 @@ test("building -> building -> ready re-reads on the ladder, renders the ticks on
 		await rail.flush();
 		assert.equal(requests.length, 3, "re-read at 500 ms");
 		assert.equal(rail.latest().building, false);
-		assert.deepEqual(rail.latest().checkpoints, ticks);
+		assert.deepEqual(rail.latest().checkpoints, [u1]);
 		const distinct = new Set(rail.history.map((result) => result.checkpoints));
 		assert.equal(
 			distinct.size,
