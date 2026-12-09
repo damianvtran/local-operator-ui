@@ -150,12 +150,14 @@ const bundle = await build({
  export {OwnerAuditPanelView} from "./src/renderer/src/features/team-bridge/team-bridge-owner-audit";
  export {BridgeAttachmentGroup, BridgeFileGroup} from "./src/renderer/src/features/team-bridge/attachments/bridge-attachment-group";
  export {AuditAttachmentGroup} from "./src/renderer/src/features/team-bridge/attachments/audit-attachment-group";
- export {fileSaveFailure, fileSaveName, fileView, middleTruncateFileName, splitFileNameTail, toBridgeFileDescriptor} from "./src/renderer/src/features/team-bridge/attachments/attachment-model";
+ export {filePreviewKind, memberImageGallery, fileSaveFailure, fileSaveName, fileView, middleTruncateFileName, splitFileNameTail, toBridgeFileDescriptor} from "./src/renderer/src/features/team-bridge/attachments/attachment-model";
+ export {acceptsBridgeRaster} from "./src/renderer/src/features/team-bridge/attachments/bridge-file-preview-model";
+ export {decodePreviewText} from "./src/renderer/src/features/chat/utils/decode-preview-text";
  export {ownerAuditMessageSchema} from "./src/shared/team-bridge-owner-audit-contract";
  export {attachmentBox, attachmentFit} from "./src/renderer/src/features/team-bridge/attachments/attachment-model";
  export {TeamBridgeMessageList} from "./src/renderer/src/features/team-bridge/team-bridge-message-list";
  export {TeamBridgeMarkdown} from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
- export {TeamBridgeScheduledAttachments} from "./src/renderer/src/features/team-bridge/team-bridge-attachments";
+ export {TeamBridgeMessageAttachments, TeamBridgeScheduledAttachments} from "./src/renderer/src/features/team-bridge/team-bridge-attachments";
  export {desktopEndpoint, desktopRequestSchema} from "./src/shared/desktop-contract";
  export {teamBridgeMessageSchema, teamBridgeScheduledMessageSchema} from "./src/shared/team-bridge-contract";
  export {reconcileDraftAccount} from "./src/renderer/src/shared/store/team-bridge-draft-account";
@@ -1017,7 +1019,7 @@ const message = (overrides) => ({
 	...overrides,
 });
 
-async function renderList(messages, tenantId = "tnt_1") {
+async function renderList(messages, tenantId = "tnt_1", accountId = "acct_a") {
 	const element = document.createElement("div");
 	document.body.append(element);
 	const root = createRoot(element);
@@ -1027,9 +1029,8 @@ async function renderList(messages, tenantId = "tnt_1") {
 				messages,
 				labelFor: (sender) => sender.display_label,
 				tenantId,
-				// The byte route carries the captured-owner receipt, so the list
-				// is rendered with the account it is authorized under.
-				accountId: "acct_a",
+				// The byte route carries the captured-owner receipt, never ambient identity.
+				accountId,
 			}),
 		),
 	);
@@ -3468,7 +3469,7 @@ function attributeText(element) {
 		.join("\n");
 }
 
-test("S3b files: member thread renders one card per descriptor; Save is the only control and moves no bytes until pressed", async () => {
+test("S3b files: a list with no Canvas host offers text Save without an orphan Preview action", async () => {
 	mediaCalls = [];
 	const logged = [];
 	const original = {
@@ -3506,9 +3507,8 @@ test("S3b files: member thread renders one card per descriptor; Save is the only
 	assert.ok(
 		expired.textContent.includes(m.t("ui.teamBridge.fileCard.expired")),
 	);
-	/* Decision a-fdf0: an available card offers exactly ONE control, Save, named
-	   by position (never by the file's name) with the image tile's tooltip; a
-	   terminal card offers none. Nothing opens, previews or links. */
+	/* PDF is download-only; text in a viewer without a scoped Canvas still
+	   offers the same positional Save. A terminal card offers neither. */
 	for (const [index, card] of [...cards].entries()) {
 		const buttons = card.querySelectorAll("button");
 		assert.equal(card.querySelectorAll("a,img,input").length, 0);
@@ -4312,6 +4312,11 @@ test("file Save: an owner-audit card saves through the OWNER relay in file mode,
 			),
 		);
 		assert.equal(mediaCalls.length, 0, "nothing is read before a press");
+		assert.equal(
+			element.querySelector("[data-bridge-file-preview]"),
+			null,
+			"even a supported CSV stays Save-only in owner audit",
+		);
 		const card = element.querySelector('[data-bridge-file-card="available"]');
 		await press(saveButton(card));
 		assert.deepEqual(
@@ -4337,6 +4342,499 @@ test("file Save: an owner-audit card saves through the OWNER relay in file mode,
 		mediaAnswer = () => ({ status: 404, kind: "error", detail: "no" });
 		await act(async () => root.unmount());
 		element.remove();
+	}
+});
+
+const MEMBER_PREVIEW = "[data-bridge-file-preview]";
+const ATTACHMENT_CANVAS = "[data-bridge-attachment-canvas]";
+const LIGHTBOX = '[role="dialog"]';
+const filePreviewButton = (scope, fileName) =>
+	[...scope.querySelectorAll(MEMBER_PREVIEW)].find((button) =>
+		button.textContent.includes(fileName),
+	);
+const control = (scope, label) =>
+	[...scope.querySelectorAll("button")].find(
+		(button) => button.getAttribute("aria-label") === label,
+	);
+const previewFile = (id, display_name, fileClass = "text", other = {}) =>
+	s3bFile({ id, display_name, class: fileClass, size: 128, ...other });
+const nativePreview = (id, extras = {}) => ({
+	id,
+	mime: "image/png",
+	size: PNG.length,
+	width: 1,
+	height: 1,
+	...extras,
+});
+const previewBytes = (data, mimeType = "application/octet-stream") => ({
+	status: 200,
+	kind: "bytes",
+	mimeType,
+	data,
+});
+const pressPreviewKey = (target, key) =>
+	act(async () => {
+		target.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await tick();
+	});
+const fileReads = () =>
+	mediaCalls
+		.map((call) => call.request)
+		.filter((request) => request.mode === "file");
+
+test("member preview: only supported, bound raster rows join the same ordered message gallery", () => {
+	const files = [
+		previewFile("f_png", "Plot.PNG", "other"),
+		previewFile("f_text", "notes.md"),
+		previewFile("f_svg", "plot.svg"),
+		previewFile("f_html", "report.html"),
+		previewFile("f_webp", "picture.webp", "other"),
+		previewFile("f_zip", "forged.png", "container"),
+		previewFile("f_jpg", "Photo.JPEG", "other"),
+		previewFile("f_exp", "expired.png", "other", {
+			expires_at: "2000-01-01T00:00:00Z",
+		}),
+		previewFile("f_unbound", "reserved.png", "other", { state: "reserved" }),
+	].map(m.toBridgeFileDescriptor);
+	const native = [
+		nativePreview("n_1"),
+		nativePreview("n_2", { state: "deleted" }),
+		nativePreview("n_3", { mime: "image/svg+xml" }),
+		nativePreview("n_4"),
+	];
+	assert.deepEqual(
+		files.map((file) => m.filePreviewKind(file)),
+		["image/png", "markdown", null, null, null, null, "image/jpeg", null, null],
+	);
+	assert.deepEqual(
+		m.memberImageGallery(native, files).map((image) => image.key),
+		["attachment:n_1", "attachment:n_4", "file:f_png", "file:f_jpg"],
+	);
+});
+
+test("member preview: bytes must be bounded PNG/JPEG or strict UTF-8 without NULs", () => {
+	// A frame header (before scan data); the browser, not this header gate,
+	// performs the full pixel decode. The APP1 segment tests skipping EXIF.
+	const jpegFrame = Uint8Array.of(
+		0xff,
+		0xd8,
+		0xff,
+		0xe1,
+		0,
+		4,
+		0xff,
+		0xc0,
+		0xff,
+		0xc2,
+		0,
+		11,
+		8,
+		0,
+		9,
+		0,
+		12,
+		1,
+		1,
+		0x11,
+		0,
+	);
+	assert.equal(m.acceptsBridgeRaster(PNG, "image/png"), true);
+	assert.equal(m.acceptsBridgeRaster(jpegFrame, "image/jpeg"), true);
+	assert.equal(m.acceptsBridgeRaster(PNG, "image/jpeg"), false);
+	assert.equal(m.acceptsBridgeRaster(jpegFrame, "image/png"), false);
+	assert.equal(m.acceptsBridgeRaster(SVG, "image/png"), false);
+	assert.equal(
+		m.acceptsBridgeRaster(jpegFrame.subarray(0, 14), "image/jpeg"),
+		false,
+	);
+	const tooManyPixels = PNG.slice();
+	new DataView(tooManyPixels.buffer).setUint32(16, 40_000_001);
+	assert.equal(m.acceptsBridgeRaster(tooManyPixels, "image/png"), false);
+	assert.equal(
+		m.decodePreviewText(new TextEncoder().encode("✓ prêt")),
+		"✓ prêt",
+	);
+	for (const bytes of [Uint8Array.of(0xc3, 0x28), Uint8Array.of(65, 0, 66)])
+		assert.equal(m.decodePreviewText(bytes), null);
+});
+
+test("member preview: mixed carousel starts on the pressed file, wraps through missing images, and ignores neighbors", async () => {
+	mediaCalls = [];
+	let resolvePlot;
+	mediaAnswer = (request) => {
+		if (request.attachmentId === "n_missing")
+			return { status: 404, kind: "error" };
+		if (request.attachmentId === "f_plot")
+			return new Promise((resolve) => {
+				resolvePlot = resolve;
+			});
+		if (request.attachmentId === "f_wrong") return previewBytes(SVG);
+		return previewBytes(
+			PNG,
+			request.mode === "file" ? "application/octet-stream" : "image/png",
+		);
+	};
+	const view = await renderList([
+		message({
+			id: "bmsg_mixed",
+			attachments: [
+				nativePreview("n_ok"),
+				nativePreview("n_missing"),
+				nativePreview("n_unavailable", { state: "expired" }),
+			],
+			files: [
+				previewFile("f_plot", "plot.png", "other"),
+				previewFile("f_notes", "notes.md"),
+				previewFile("f_wrong", "wrong.png", "other"),
+			],
+		}),
+		message({
+			id: "bmsg_neighbor",
+			seq: 2,
+			files: [previewFile("f_neighbor", "solo.png", "other")],
+		}),
+	]);
+	try {
+		assert.deepEqual(
+			fileReads(),
+			[],
+			"nothing in the transcript eagerly reads generic files",
+		);
+		const plot = filePreviewButton(view.element, "plot");
+		const dialog = () => document.querySelector(LIGHTBOX);
+		plot.focus();
+		await press(plot);
+		assert.equal(dialog().querySelector("h2").textContent, "Image 3 of 4");
+		assert.ok(dialog().textContent.includes(m.t("ui.common.viewer.opening")));
+		assert.deepEqual(fileReads(), [
+			{
+				op: "team_bridge.attachment",
+				mode: "file",
+				tenantId: "tnt_1",
+				expectedAccountId: "acct_a",
+				conversationId: "bcv_1",
+				messageId: "bmsg_mixed",
+				attachmentId: "f_plot",
+			},
+		]);
+		await act(async () => resolvePlot(previewBytes(PNG)));
+		const plotUrl = dialog().querySelector("img").getAttribute("src");
+		assert.ok(liveUrls.has(plotUrl));
+		await pressPreviewKey(dialog(), "ArrowLeft");
+		assert.equal(dialog().querySelector("h2").textContent, "Image 2 of 4");
+		assert.ok(
+			dialog().querySelector('[data-attachment-placeholder="unavailable"]'),
+		);
+		assert.equal(
+			liveUrls.has(plotUrl),
+			false,
+			"leaving a local preview revokes its URL",
+		);
+		await press(control(dialog(), "Previous image"));
+		assert.equal(dialog().querySelector("h2").textContent, "Image 1 of 4");
+		await press(control(dialog(), "Previous image"));
+		assert.equal(dialog().querySelector("h2").textContent, "Image 4 of 4");
+		assert.ok(dialog().textContent.includes(m.t("ui.canvas.files.unreadable")));
+		assert.equal(
+			dialog().querySelector("img"),
+			null,
+			"SVG bytes cannot become a raster blob",
+		);
+		assert.deepEqual(
+			fileReads().map((request) => request.attachmentId),
+			["f_plot", "f_wrong"],
+		);
+		await pressPreviewKey(dialog(), "Escape");
+		await settle();
+		assert.equal(dialog(), null);
+		assert.equal(document.activeElement, plot);
+		await press(filePreviewButton(view.element, "solo"));
+		assert.equal(dialog().querySelector("h2").textContent, "Image 1 of 1");
+		assert.ok(dialog().querySelector("img"));
+		assert.equal(control(dialog(), "Previous image"), undefined);
+		assert.equal(control(dialog(), "Next image"), undefined);
+		assert.equal(fileReads().at(-1).messageId, "bmsg_neighbor");
+	} finally {
+		await view.close();
+	}
+});
+
+test("member preview: reusing a mounted row with the same file ID cannot move a selection to another binding", async () => {
+	const row = message({
+		files: [previewFile("f_same", "same-id.png", "other")],
+	});
+	const first = { message: row, accountId: "acct_a", tenantId: "tnt_1" };
+	const changes = [
+		{ ...first, accountId: "acct_b" },
+		{ ...first, tenantId: "tnt_2" },
+		{ ...first, message: { ...row, conversation_id: "bcv_2" } },
+		{ ...first, message: { ...row, id: "bmsg_2" } },
+	];
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const draw = (props) =>
+		act(async () =>
+			root.render(React.createElement(m.TeamBridgeMessageAttachments, props)),
+		);
+	let release;
+	mediaCalls = [];
+	mediaAnswer = () =>
+		new Promise((resolve) => {
+			release = resolve;
+		});
+	const initialUrls = new Set(liveUrls);
+	try {
+		for (const next of changes) {
+			await draw(first);
+			await press(filePreviewButton(host, "same-id"));
+			assert.ok(document.querySelector(LIGHTBOX));
+			await draw(next);
+			await act(async () => release(previewBytes(PNG)));
+			assert.equal(document.querySelector(LIGHTBOX), null);
+			assert.deepEqual(
+				liveUrls,
+				initialUrls,
+				"late, formerly authorized bytes never get a URL",
+			);
+		}
+		const reads = fileReads();
+		assert.equal(
+			reads.length,
+			changes.length,
+			"following bindings did not re-read the old selection",
+		);
+		assert.ok(
+			reads.every(
+				(receipt) =>
+					receipt.expectedAccountId === first.accountId &&
+					receipt.tenantId === first.tenantId &&
+					receipt.conversationId === row.conversation_id &&
+					receipt.messageId === row.id,
+			),
+		);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
+});
+
+const memberPage = (files) =>
+	pageProps({
+		target: { type: "conversation", id: dmRow.id },
+		messages: [
+			message({ id: "bmsg_member_canvas", conversation_id: dmRow.id, files }),
+		],
+	});
+
+test("member preview: Markdown uses one passive Canvas, restores focus and keeps a sibling Save", async () => {
+	const name = "ملاحظات سرية.md";
+	const input = memberPage([
+		previewFile("f_markdown", name),
+		previewFile("f_download_only", "guide.html"),
+		previewFile("f_expired", "expired.txt", "text", { state: "expired" }),
+	]);
+	const contents = new TextEncoder().encode(
+		'# Readable heading\n\n![inert image](https://example.invalid/pixel) [inert link](https://example.invalid/link)\n\n<iframe src="https://example.invalid/embed"></iframe>',
+	);
+	mediaCalls = [];
+	mediaAnswer = () => previewBytes(contents);
+	const save = captureSaves();
+	const view = await mountPage(input);
+	try {
+		const preview = filePreviewButton(view.element, "ملاحظات");
+		assert.ok(preview);
+		assert.equal(view.element.querySelectorAll(MEMBER_PREVIEW).length, 1);
+		assert.ok(
+			control(view.element, "Save file 2 of 3"),
+			"HTML remains download-only",
+		);
+		assert.equal(fileReads().length, 0);
+		await press(preview);
+		const canvas = view.element.querySelector(ATTACHMENT_CANVAS);
+		assert.equal(view.element.querySelectorAll(ATTACHMENT_CANVAS).length, 1);
+		assert.ok(canvas.textContent.includes("Readable heading"));
+		assert.equal(
+			canvas.querySelector(".lo-markdown").getAttribute("dir"),
+			"auto",
+		);
+		assert.ok(canvas.textContent.includes("inert image"));
+		assert.ok(canvas.textContent.includes("inert link"));
+		assert.equal(
+			canvas.querySelector("a[href],img,iframe,script,object,embed"),
+			null,
+		);
+		assert.ok(!attributeText(view.element).includes("ملاحظات"));
+		const close = control(canvas, "Close canvas");
+		assert.equal(document.activeElement, close);
+		assert.equal(save.saved.length, 0);
+		assert.deepEqual(fileReads(), [
+			{
+				op: "team_bridge.attachment",
+				mode: "file",
+				tenantId: dmRow.tenant_id,
+				expectedAccountId: "acct_a",
+				conversationId: dmRow.id,
+				messageId: "bmsg_member_canvas",
+				attachmentId: "f_markdown",
+			},
+		]);
+		await pressPreviewKey(close, "Escape");
+		assert.equal(view.element.querySelector(ATTACHMENT_CANVAS), null);
+		assert.equal(document.activeElement, preview);
+		await press(control(view.element, "Save file 1 of 3"));
+		assert.deepEqual(
+			save.saved.map((row) => row.download),
+			[name],
+		);
+		assert.equal(
+			fileReads().length,
+			2,
+			"Save separately authorizes a new bound read",
+		);
+	} finally {
+		save.restore();
+		await view.close();
+	}
+});
+
+test("member preview: local size/format errors can Save; opaque refusals cannot", async () => {
+	mediaCalls = [];
+	mediaAnswer = (request) => {
+		if (request.attachmentId === "f_nul")
+			return previewBytes(Uint8Array.of(65, 0, 66));
+		if (request.attachmentId === "f_bytes")
+			return previewBytes(new Uint8Array(1024 * 1024 + 1));
+		return {
+			kind: "error",
+			status: Number(request.attachmentId.slice(2)),
+			detail: "private refusal detail",
+		};
+	};
+	const fixtures = [
+		["declared", "f_declared", "ui.canvas.files.tooLarge", true, 0],
+		["returned", "f_bytes", "ui.canvas.files.tooLarge", true, 1],
+		["invalid", "f_nul", "ui.canvas.files.unreadable", true, 1],
+		[
+			"missing",
+			"f_404",
+			"ui.teamBridge.attachments.preview_unavailable",
+			false,
+			1,
+		],
+		[
+			"forbidden",
+			"f_403",
+			"ui.teamBridge.attachments.preview_unavailable",
+			false,
+			1,
+		],
+		[
+			"switched",
+			"f_409",
+			"ui.teamBridge.attachments.preview_unavailable",
+			false,
+			1,
+		],
+		["body-cap", "f_413", "ui.canvas.files.tooLarge", false, 1],
+	];
+	const view = await mountPage(
+		memberPage(
+			fixtures.map(([name, id]) =>
+				previewFile(
+					id,
+					`${name}.txt`,
+					"text",
+					name === "declared" ? { size: 1024 * 1024 + 1 } : {},
+				),
+			),
+		),
+	);
+	try {
+		for (const [name, , copy, canSave, reads] of fixtures) {
+			const before = fileReads().length;
+			await press(filePreviewButton(view.element, name));
+			const canvas = view.element.querySelector(ATTACHMENT_CANVAS);
+			assert.ok(canvas.textContent.includes(m.t(copy)), name);
+			assert.ok(!canvas.textContent.includes("private refusal detail"));
+			assert.equal(
+				[...canvas.querySelectorAll("button")].some(
+					(button) =>
+						button.textContent === m.t("ui.chat.image_actions.save_as"),
+				),
+				canSave,
+				name,
+			);
+			assert.equal(fileReads().length - before, reads, name);
+			await press(control(canvas, "Close canvas"));
+		}
+	} finally {
+		await view.close();
+	}
+});
+
+test("member preview: no actor/tenant means no request; a scope change or revoked descriptor drops a late reply", async () => {
+	mediaCalls = [];
+	const files = [
+		previewFile("f_pending", "pending.md"),
+		previewFile("f_png", "no-scope.png", "other"),
+	];
+	for (const args of [
+		[null, "acct_a"],
+		["tnt_1", ""],
+	]) {
+		const noScope = await renderList([message({ files })], ...args);
+		try {
+			assert.equal(noScope.element.querySelector(MEMBER_PREVIEW), null);
+		} finally {
+			await noScope.close();
+		}
+	}
+	assert.equal(fileReads().length, 0);
+	let release;
+	mediaAnswer = () =>
+		new Promise((resolve) => {
+			release = resolve;
+		});
+	const input = memberPage(files);
+	const view = await mountPage(input);
+	try {
+		const invalidations = [
+			{ ...input, selfAccountId: "acct_other" },
+			memberPage([{ ...files[0], state: "withheld" }, files[1]]),
+			{ ...input, target: null },
+		];
+		for (const next of invalidations) {
+			await press(filePreviewButton(view.element, "pending"));
+			assert.ok(
+				view.element
+					.querySelector(ATTACHMENT_CANVAS)
+					.textContent.includes(m.t("ui.common.viewer.opening")),
+			);
+			await view.render(next);
+			await act(async () =>
+				release(
+					previewBytes(new TextEncoder().encode("# stale private payload")),
+				),
+			);
+			assert.equal(view.element.querySelector(ATTACHMENT_CANVAS), null);
+			assert.ok(!view.element.textContent.includes("stale private payload"));
+			await view.render(input);
+			assert.equal(
+				view.element.querySelector(ATTACHMENT_CANVAS),
+				null,
+				"returning does not restore a previous reader's selection",
+			);
+		}
+		assert.equal(fileReads().length, invalidations.length);
+	} finally {
+		await view.close();
 	}
 });
 

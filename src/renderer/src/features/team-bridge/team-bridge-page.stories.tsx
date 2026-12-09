@@ -1,4 +1,5 @@
 import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
+import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import { SIDEBAR_INSET } from "@shared/components/navigation/sidebar-inset";
 import {
 	beginRadientAuthorityTransition,
@@ -64,6 +65,11 @@ import profileImage from "../../assets/radient-icon-1024x1024.png";
 import { ChatLayout } from "../../shared/components/common/chat-layout";
 import { useUiPreferencesStore } from "../../shared/store/ui-preferences-store";
 import { TeamBridgeRequestsView } from "./team-bridge-approvals";
+import {
+	SHOT_GREEN_B64,
+	SHOT_RED_B64,
+	SHOT_WIDE_B64,
+} from "./team-bridge-attachments.fixtures";
 import { draftStorageKey, draftTargetKey } from "./team-bridge-drafts";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
@@ -2487,6 +2493,182 @@ const threadTarget = {
 	tenantId: channel.tenant_id,
 	conversationId: channel.id,
 	rootId: threadRoot.id,
+};
+
+const previewFile = (
+	id: string,
+	display_name: string,
+	fileClass: string,
+	size = 1024,
+) => ({
+	id,
+	display_name,
+	class: fileClass,
+	size,
+	state: "bound",
+	download_only: true,
+	mime: "application/octet-stream",
+});
+const previewRoot = {
+	...messages[1],
+	body: "Here are the launch screenshots and notes.",
+	reply_count: 1,
+	attachments: [
+		{
+			id: "batt_launch_native",
+			mime: "image/png",
+			width: 400,
+			height: 240,
+			size: 1024,
+		},
+	],
+	files: [
+		previewFile("bf_launch_plot", "launch-plot.png", "other"),
+		previewFile("bf_launch_notes", "launch-notes.md", "text"),
+		previewFile("bf_launch_log", "build-log.txt", "text"),
+		previewFile("bf_launch_missing", "missing.png", "other"),
+		previewFile("bf_launch_invalid", "invalid-utf8.txt", "text"),
+		previewFile("bf_launch_large", "large-log.txt", "text", 2 * 1024 * 1024),
+		previewFile("bf_launch_svg", "vector.svg", "text"),
+		{
+			...previewFile("bf_launch_expired", "expired.txt", "text"),
+			state: "expired",
+		},
+	],
+} satisfies TeamBridgeMessage;
+const previewNeighbor = {
+	...messages[3],
+	body: "One more screenshot from the separate verification run.",
+	files: [previewFile("bf_launch_single", "verification.png", "other")],
+} satisfies TeamBridgeMessage;
+const previewReply = {
+	...messages[3],
+	id: "bcmsg_launch_reply",
+	thread_root_id: previewRoot.id,
+	body: "This is the archived build receipt for the thread.",
+	files: [previewFile("bf_launch_reply", "thread-receipt.txt", "text")],
+} satisfies TeamBridgeMessage;
+
+function AttachmentPreviewStory({
+	narrow = false,
+	withoutAccount = false,
+	...args
+}: TeamBridgePageViewProps & { narrow?: boolean; withoutAccount?: boolean }) {
+	const [target, setTarget] = useState(args.target);
+	useLayoutEffect(() => {
+		const previous = window.api;
+		const media = async (
+			input: DesktopMediaRequest,
+		): Promise<DesktopMediaResponse> => {
+			const missing = {
+				status: 404,
+				kind: "error",
+				detail: "Not a bound fixture attachment.",
+			} as const;
+			if (
+				input.op !== "team_bridge.attachment" ||
+				input.expectedAccountId !== self ||
+				input.tenantId !== dm.tenant_id ||
+				input.conversationId !== dm.id
+			)
+				return missing;
+			const row = [previewRoot, previewNeighbor, previewReply].find(
+				(message) => message.id === input.messageId,
+			);
+			const id = input.attachmentId;
+			const modeFile = input.mode === "file";
+			if (
+				!(modeFile
+					? row?.files.some((file) => file.id === id && file.state === "bound")
+					: row === previewRoot && id === "batt_launch_native")
+			)
+				return missing;
+			const png =
+				id === "batt_launch_native"
+					? SHOT_WIDE_B64
+					: id === "bf_launch_plot"
+						? SHOT_GREEN_B64
+						: id === "bf_launch_single"
+							? SHOT_RED_B64
+							: null;
+			const text =
+				id === "bf_launch_notes"
+					? '# Launch checklist\n\nThe build passed verification.\n\n- [x] Confirm the release branch\n- [x] Review the rendered screens\n\n| Check | Result |\n| --- | --- |\n| Desktop | Passed |\n\n![Tracking image blocked](https://invalid.example/pixel.png)\n\n[Reference link stays text](https://invalid.example/reference)\n\n<iframe src="https://invalid.example/embed"></iframe>'
+					: id === "bf_launch_log"
+						? "START verification\n✓ Launch build is ready.\nEND verification\n"
+						: id === "bf_launch_reply"
+							? "Thread receipt: checksum verified.\n"
+							: null;
+			const data = png
+				? Uint8Array.from(atob(png), (char) => char.charCodeAt(0))
+				: text
+					? new TextEncoder().encode(text)
+					: id === "bf_launch_invalid"
+						? Uint8Array.of(0xc3, 0x28)
+						: null;
+			return data
+				? {
+						status: 200,
+						kind: "bytes",
+						mimeType: modeFile ? "application/octet-stream" : "image/png",
+						data,
+					}
+				: missing;
+		};
+		window.api = {
+			...previous,
+			desktop: { ...previous?.desktop, media },
+		} as typeof window.api;
+		return () => {
+			window.api = previous;
+		};
+	}, []);
+	return (
+		<div className={narrow ? "max-w-[800px]" : undefined}>
+			<InTheShell>
+				<WorkspaceFrame>
+					<TeamBridgePageView
+						{...args}
+						selfAccountId={withoutAccount ? undefined : args.selfAccountId}
+						target={target}
+						onTarget={setTarget}
+						messages={
+							target?.type === "conversation" && target.id === dm.id
+								? [messages[0], previewRoot, previewNeighbor]
+								: []
+						}
+						threadsCapabilityState="enabled"
+						renderThreadPane={(thread, close) => (
+							<TeamBridgeThreadPaneView
+								root={previewRoot}
+								replies={[previewReply]}
+								state="ready"
+								labelFor={(sender) => sender.display_label}
+								onClose={close}
+								tenantId={thread.tenantId}
+								conversationId={thread.conversationId}
+								accountId={withoutAccount ? undefined : args.selfAccountId}
+								onRetry={() => {}}
+								onSend={async () => {}}
+							/>
+						)}
+					/>
+				</WorkspaceFrame>
+			</InTheShell>
+		</div>
+	);
+}
+
+/** Real timeline, attachment cards, thread, composer and inset. The only
+ * attachment substitute is the scoped, synthetic preload byte relay above. */
+export const AttachmentPreviews: Story = {
+	render: (args) => <AttachmentPreviewStory {...args} />,
+};
+export const AttachmentPreviewsNarrow: Story = {
+	render: (args) => <AttachmentPreviewStory {...args} narrow />,
+};
+export const AttachmentPreviewsNoAccount: Story = {
+	render: (args) => <AttachmentPreviewStory {...args} withoutAccount />,
 };
 
 export const ThreadSummaryRow: Story = {

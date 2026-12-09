@@ -99,6 +99,13 @@ import {
 	TeamBridgeTrialEndedPanel,
 	useTeamBridgeTrialNote,
 } from "../team-bridge-trial/team-bridge-trial-paused";
+import {
+	BridgeAttachmentCanvas,
+	BridgeAttachmentCanvasContext,
+	bridgeAttachmentCanvasLayout,
+	bridgePreviewScope,
+	useBridgeAttachmentCanvas,
+} from "./attachments/bridge-attachment-canvas";
 import { TeamBridgeMentionProvider } from "./mentions";
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
 import { TeamBridgeAddMembersView } from "./team-bridge-add-members";
@@ -3990,6 +3997,22 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		</>
 	);
 
+	const attachmentCanvas = useBridgeAttachmentCanvas(
+		!ownerAudit?.active &&
+			!quickView &&
+			!metadataOnlySelected &&
+			!selectedOrganizationUnknown
+			? bridgePreviewScope(selfAccountId, shown?.tenant_id, shown?.id)
+			: null,
+	);
+	const attachmentSelection = attachmentCanvas.controls.selection;
+	const attachmentLayout = bridgeAttachmentCanvasLayout(
+		!railHosted,
+		threadIsOpen || membersPanelShown,
+	);
+	const occludedByAttachment = attachmentSelection
+		? attachmentLayout.covered
+		: undefined;
 	const pageBody = (
 		<div
 			data-glass-split=""
@@ -4055,6 +4078,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					!clearanceReserved && "panel-top-pad",
 					(threadIsOpen || membersPanelShown) &&
 						"@max-[1024px]/bridge:invisible",
+					occludedByAttachment,
 				)}
 			>
 				{notice}
@@ -5099,7 +5123,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				threadSelection.tenantId === shown.tenant_id &&
 				!metadataOnlySelected &&
 				!selectedOrganizationUnknown && (
-					<TeamBridgeThreadDock inlineRail={!railHosted}>
+					<TeamBridgeThreadDock
+						inlineRail={!railHosted}
+						className={occludedByAttachment}
+					>
 						{renderThreadPane ? (
 							renderThreadPane(threadSelection, () => {
 								setThreadSelection(null);
@@ -5149,6 +5176,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					className={cn(
 						"absolute inset-y-0 end-0 z-20 min-w-0 @min-[1024px]/bridge:static @min-[1024px]/bridge:w-[min(26rem,45%)] @min-[1024px]/bridge:min-w-72 @min-[1024px]/bridge:shrink-0",
 						railHosted ? "start-0" : "start-72",
+						occludedByAttachment,
 					)}
 				>
 					<TeamBridgeMembersPanel
@@ -5213,6 +5241,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						onClose={() => setMembersPanelOpen(false)}
 					/>
 				</div>
+			)}
+			{attachmentSelection && (
+				<BridgeAttachmentCanvas
+					selection={attachmentSelection}
+					onClose={attachmentCanvas.close}
+					inlineRail={!railHosted}
+					dock={attachmentLayout.dock}
+				/>
 			)}
 			{(() => {
 				/* The conversation menu's confirm, for the conversation it was opened on
@@ -5547,7 +5583,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				threadRootId={threadIsOpen ? (threadSelection?.rootId ?? null) : null}
 				labelFor={typingLabelFor}
 			>
-				{pageBody}
+				<BridgeAttachmentCanvasContext.Provider
+					value={attachmentCanvas.controls}
+				>
+					{pageBody}
+				</BridgeAttachmentCanvasContext.Provider>
 			</TeamBridgeTypingProvider>
 		</TeamBridgeMentionProvider>
 	);

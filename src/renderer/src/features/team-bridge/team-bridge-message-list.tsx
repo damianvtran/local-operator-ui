@@ -1712,12 +1712,6 @@ const MessageRowView: FC<MessageRowProps> = ({
 					(message.files?.length ?? 0) > 0 ||
 					(message.file_count ?? 0) > 0) && (
 					<TeamBridgeMessageAttachments
-						key={JSON.stringify([
-							accountId,
-							tenantId,
-							message.conversation_id,
-							message.id,
-						])}
 						message={message}
 						tenantId={tenantId ?? null}
 						density={density}

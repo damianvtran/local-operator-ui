@@ -110,17 +110,14 @@ export function attachmentBox(
 
 /**
  * A generic FILE on a message (agent-server S3b `files[]`), kept apart from
- * `BridgeAttachmentDescriptor` because the server keeps the two apart: images
- * may be previewed through the byte relay, files never are (the hub marks them
- * `download_only`). Files were metadata only after #1634; the operator's
- * decision a-fdf0 added ONE action, Save, which the CALLER commissions through
- * its own authority (member relay in a thread, owner-audit relay in the audit).
- * Nothing here grants or implies byte access: a descriptor is still only what
- * the card draws and which Save it may offer.
+ * `BridgeAttachmentDescriptor`: the hub ships opaque download bytes, not a
+ * media URL or trusted render type. A member can explicitly preview a safe
+ * subset in memory after validation; the shared card grants no byte access.
+ * Save is still commissioned by the caller (member or owner-audit relay).
  *
  * `displayName` is message content shown to the authorized human as visible
- * text. It must never reach an aria-label, a DOM id, a data attribute or a log
- * (the D9 rule in `team-bridge-attachments.tsx`).
+ * text. It must never reach an aria-label, title, DOM id, data attribute or
+ * log (the D9 rule in `team-bridge-attachments.tsx`).
  */
 export type BridgeFileDescriptor = {
 	id: string;
@@ -184,6 +181,91 @@ export function fileView(
 	 * deadline after the Unix epoch is read as one. */
 	if (!(deadline > 0)) return "available";
 	return deadline <= now ? "expired" : "available";
+}
+
+export type BridgeRasterMime = "image/png" | "image/jpeg";
+export type BridgeFilePreviewKind = BridgeRasterMime | "markdown" | "text";
+
+export function isBridgeRaster(
+	kind: BridgeFilePreviewKind,
+): kind is BridgeRasterMime {
+	return kind === "image/png" || kind === "image/jpeg";
+}
+
+// This is an affordance list, not content sniffing. In particular, don't offer
+// an inline view for active documents, executables, archives or arbitrary
+// unknown extensions just because their initial bytes might look like text.
+const FILE_NAME_SUFFIX = /\.([^.]+)$/;
+const PREVIEW_TEXT_SUFFIX =
+	/^(?:txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|[cm]?js|jsx|tsx?|py|sh|rb|go|rs|sql|css)$/;
+
+export function filePreviewKind(
+	file: BridgeFileDescriptor,
+	now: number = Date.now(),
+): BridgeFilePreviewKind | null {
+	if (!file.id || fileView(file, now) !== "available") return null;
+	const suffix = file.displayName?.toLowerCase().match(FILE_NAME_SUFFIX)?.[1];
+	// S3b delivers both formats as octet-stream with class `other`. Only the
+	// bytes (not this extension or the class) can establish a raster MIME.
+	if (file.fileClass === "other" || file.fileClass === "") {
+		if (suffix === "png") return "image/png";
+		if (suffix === "jpg" || suffix === "jpeg") return "image/jpeg";
+	}
+	if (file.fileClass !== "text") return null;
+	if (
+		suffix === "md" ||
+		suffix === "markdown" ||
+		suffix === "mdown" ||
+		suffix === "mkd"
+	)
+		return "markdown";
+	return !suffix || PREVIEW_TEXT_SUFFIX.test(suffix) ? "text" : null;
+}
+
+export type BridgeGalleryImage =
+	| { key: string; source: "attachment"; id: string }
+	| {
+			key: string;
+			source: "file";
+			file: BridgeFileDescriptor;
+			index: number;
+			kind: BridgeRasterMime;
+	  };
+
+export function bridgeGalleryKey(
+	source: BridgeGalleryImage["source"],
+	id: string,
+): string {
+	return `${source}:${id}`;
+}
+
+/** Native tiles are shown before file cards. Preserve each list's wire order,
+ * and don't count metadata-only, expired, or non-image rows as slides. */
+export function memberImageGallery(
+	attachments: readonly BridgeAttachmentDescriptor[],
+	files: readonly BridgeFileDescriptor[],
+): BridgeGalleryImage[] {
+	const gallery: BridgeGalleryImage[] = [];
+	for (const attachment of attachments) {
+		if (isAvailableAttachment(attachment) && isAttachmentImage(attachment))
+			gallery.push({
+				key: bridgeGalleryKey("attachment", attachment.id),
+				source: "attachment",
+				id: attachment.id,
+			});
+	}
+	files.forEach((file, index) => {
+		const kind = filePreviewKind(file);
+		if (kind && isBridgeRaster(kind))
+			gallery.push({
+				key: bridgeGalleryKey("file", file.id),
+				source: "file",
+				file,
+				index,
+				kind,
+			});
+	});
+	return gallery;
 }
 
 /*
