@@ -38,9 +38,9 @@ scope/allocation and review convergence; it does not relax validation.
 it before changing any visual surface, and read § 7 before touching anything
 that renders agent output. See also the [workspace checklist](docs/AGENTS.md)
 and the blended-inset surface specs:
-[Library](docs/design/library.md),
-[Markdown WYSIWYG editor](docs/design/wysiwyg-editor.md), and
-[Notifications](docs/design/notifications.md).
+[Notifications](docs/design/notifications.md) (shipped),
+[Library](docs/design/library.md) (target spec, incoming), and
+[Markdown WYSIWYG editor](docs/design/wysiwyg-editor.md) (target spec, incoming).
 
 - **Name roles, never colours.** Use semantic tokens (`bg-surface`,
   `text-ink-muted`, `border-control`) — never hex values or `theme.palette.*` in
@@ -74,9 +74,10 @@ and the blended-inset surface specs:
   must not alter Window glass coverage.
 - **Use one [Shared inset](docs/branding.md#shared-inset-for-primary-pages)**
   for the primary workspace, not a card per column. Keep edge-to-edge rails,
-  title-bar controls, and inner scroll cues distinct. Primary pages
-  (Notifications, Library) stay borderless on `bg-canvas` with `ghost`/`tonal`
-  controls, zero horizontal divider walls, and no empty placeholder docks.
+  title-bar controls, and inner scroll cues distinct. Primary pages keep
+  borderless `bg-canvas` surfaces with `ghost`/`tonal` controls and zero
+  horizontal divider walls (shipped in Notifications; incoming target contract
+  for Library's rail/dock removal).
 - **Window glass is off by default** (`defaultEnabled: false`, opt-in on macOS;
   [Window glass](docs/branding.md#window-glass-translucency-off-by-default-opt-in-where-supported)).
   In-flow glass panels use `data-glass-panel="subtle"` (palette-derived recessed
@@ -115,14 +116,16 @@ to nested content. Trim redundant route headings, not selected-item or
 conversation context, instructions, or feedback.
 
 Share the frame, not the page layout: keep pane grounds, sticky bands, focus,
-and local scroll ownership. Keep Notifications and Library borderless on
-`bg-canvas` (no permanent Library left filter rail, no empty right placeholder
-dock, spacing + `data-lo-pane-edge-cues` instead of toolbar `border-b` rules).
-Chat's outer 40px header (`[data-workspace-header]`, plus docked Right Canvas
-pill tabs) and Browser's tab/address rails stay outside their own body frame;
-the outlet never wraps those bodies again. Team Bridge mounts its left rail in
-the shell and takes the outlet frame on the right. Browser clips its live
-`WebContentsView` directly via native `setBorderRadius` matching
+and local scroll ownership. Keep Notifications borderless on `bg-canvas`
+(spacing + `data-lo-pane-edge-cues` instead of toolbar `border-b` rules);
+Library follows the same borderless inset direction in its incoming target spec
+([`docs/design/library.md`](docs/design/library.md) — `main` still ships
+Library's route-local left filter rail and resting right dock until that PR
+lands). Chat's outer 40px header (`[data-workspace-header]`, plus docked Right
+Canvas pill tabs) and Browser's tab/address rails stay outside their own body
+frame; the outlet never wraps those bodies again. Team Bridge mounts its left
+rail in the shell and takes the outlet frame on the right. Browser clips its
+live `WebContentsView` directly via native `setBorderRadius` matching
 `--workspace-frame-radius`. Keep the embedded Chat Browser inside Chat's
 `<WorkspaceFrame>`. Source checks are not rendered or native verification.
 

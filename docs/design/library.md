@@ -1,18 +1,28 @@
 # Library — Blended-Inset Editorial Gallery, Detail Viewer, and Performance Contract
 
+Status: **Target design spec** (incoming — not yet shipped on `main`). On
+`main`, Library still mounts its `192px` left `LibraryFilterRail`
+(`data-library-rail=""` / `data-library-filter-rail=""`), mobile filter
+`<Sheet>` (`data-library-filter-sheet=""`), resting `448px` right dock, and
+unconditional `data-glass-split=""`. Shipped pins preserved across this redesign
+(such as `data-library-header=""` on the gallery top header, `bg-surface`
+`rowCurrent` grounding, `data-lo-pane-edge-cues=""`, and `USER_CONTENT_CLASS`)
+are called out explicitly below.
+
 Read with: [`docs/branding.md`](../branding.md) (design contract),
 [`docs/AGENTS.md`](../AGENTS.md) (workspace checklist), and
 [`docs/design/wysiwyg-editor.md`](./wysiwyg-editor.md) (shared Markdown editor
-contract used inside Library Detail).
+target contract used inside Library Detail).
 
-Library renders artifacts, documents, images, code, spreadsheets, presentations,
-HTML pages, audio, and video collected across conversations inside one full-width
-blended inset. It replaces the legacy `192px` left filter rail, mobile filter
-sheet, empty `448px` right placeholder dock, uniform `16:10` glyph cards, and
-oversized `128x96` list thumbnails with a quiet two-layer borderless header,
-content-first editorial cards, a compact list view, a spacious blended detail
-viewer with a collapsible Info drawer, and an end-to-end sub-30 ms query and
-instant-load caching architecture.
+This spec defines the incoming blended-inset Library redesign, which renders
+artifacts, documents, images, code, spreadsheets, presentations, HTML pages,
+audio, and video collected across conversations inside one full-width blended
+inset. It retires the current `192px` left filter rail, mobile filter sheet,
+empty `448px` right placeholder dock, uniform `16:10` glyph cards, and
+oversized `128x96` list thumbnails in favor of a quiet two-layer borderless
+header, content-first editorial cards, a compact list view, a spacious blended
+detail viewer with a collapsible Info drawer, and an end-to-end sub-30 ms query
+and instant-load caching architecture.
 
 ---
 
@@ -20,8 +30,8 @@ instant-load caching architecture.
 
 - **Single full-width inset (`<WorkspaceFrame>`).** The route root carries
   `data-library-page=""` and `data-glass-region="canvas"` directly on the
-  seamless `bg-canvas` ground. No permanent left filter rail and no mobile
-  filter `<Sheet>` exist.
+  seamless `bg-canvas` ground. The target shell removes the permanent left
+  filter rail and mobile filter `<Sheet>`.
 - **No empty right placeholder dock.** When no asset is selected, the gallery
   occupies 100% of the inset width (reclaiming `640px` over the retired
   `192px` rail + `448px` empty dock).
@@ -51,6 +61,18 @@ Modeled on the borderless Notifications toolbar
 ([`notifications.md`](./notifications.md)), separated from scrolling cards by
 spacing and `data-lo-pane-edge-cues` with zero `border-b` wall:
 
+- **Gallery top header wrapper (`<header data-library-header="">`):** keeps the
+  shipped `data-library-header=""` hook on the gallery route's top header
+  container (mounted even when no asset is selected), directly containing
+  `<PageHeader variant="compact" />`, the primary toolbar row, and the
+  conditional status/chip row (including `data-library-building=""` as a direct
+  child) immediately preceding the sibling container that wraps
+  `[data-library-results]`. This preserves the shipped DOM contracts
+  (`building.parentElement === header`,
+  `header.nextElementSibling?.contains(results)`, and `[data-library-page]
+  [data-library-header]` in
+  [`scripts/library-page.cases.mjs`](../../scripts/library-page.cases.mjs) and
+  [`scripts/mac-proof-capture.test.mjs`](../../scripts/mac-proof-capture.test.mjs)).
 - **Accessible route identity.** `<PageHeader variant="compact" />` emits an
   `sr-only` `<h1>` with zero visual height so the first visible band in the
   inset is the functional toolbar.
@@ -201,7 +223,7 @@ on `bg-surface`:
 stacked metadata/description/tag header wall in favor of a single slim header
 and a collapsible Info drawer:
 
-- **Slim `44px` (`h-11`) borderless 3-column header (`data-library-header=""`):**
+- **Slim `44px` (`h-11`) borderless 3-column detail header:**
   - **Start:** Back (`ChevronLeft` standalone) or Close (`X` docked) +
     `KindGlyph` + single-line inline-editable title (click to edit; Enter or
     blur commits).
@@ -210,6 +232,8 @@ and a collapsible Info drawer:
   - **End:** Compact `ghost` icon actions — Open externally, Reveal in file
     manager, Download, Favorite heart, **Info** drawer toggle (`Info` icon),
     Expand (when docked), and `LibraryAssetMenu`.
+  (Note: `data-library-header=""` belongs strictly to § 2's gallery top header,
+  not to `<LibraryPreview>`'s detail header.)
 - **Seamless blended `<LibraryViewer>` body:** fills remaining height directly
   on the inset ground with zero `bg-sunken` wrapper box and strictly one scroll
   container:
@@ -301,14 +325,17 @@ migration in `< 500 ms`):
 
 ## 7. Invariants & Verification
 
-- **Preserved hooks:** `data-library-page`, `data-library-building`,
-  `data-library-results`, `data-library-toolbar`, `data-library-search`,
-  `data-library-card-id`, `data-library-favorite-mark`, `data-library-skeleton`,
-  `data-library-dock`, `data-library-preview`, `data-library-header`,
-  `data-library-file-live`, `data-library-librarian`,
+- **Preserved vs retired hooks (shipped pins kept across the incoming
+  redesign):** `data-library-page`, `data-library-header` (on § 2's gallery top
+  header wrapper, directly parenting `data-library-building` and preceding the
+  results container), `data-library-building`, `data-library-results`,
+  `data-library-toolbar`, `data-library-search`, `data-library-card-id`,
+  `data-library-favorite-mark`, `data-library-skeleton`, `data-library-dock`,
+  `data-library-preview`, `data-library-file-live`, `data-library-librarian`,
   `data-library-librarian-track`, `data-library-partial-error`, and
-  `data-library-trajectory` (only retired `data-library-rail` and
-  `data-library-filter-sheet` are removed).
+  `data-library-trajectory`. Only the filter-rail hooks (`data-library-rail`,
+  `data-library-filter-rail`, and `data-library-filter-sheet`) are retired when
+  the target redesign lands.
 - **Logical RTL & privacy:** all directional padding, margin, and hover fade
   masks use logical properties (`ms-`/`me-`/`ps-`/`pe-`/`start-`/`end-` +
   `rtl:` gradient flip); all user-authored text previews carry

@@ -1,7 +1,8 @@
-# Notifications — Borderless Blended-Inset Layout (`v0.72.0`)
+# Notifications — Borderless Blended-Inset Layout
 
-Status: **Shipped** in `v0.72.0` (`#2303`, commit `468a193427`) and follow-up
-polish (`#2306`, commit `5b9457adfd`).
+Status: **Shipped** — borderless layout shipped in `v0.72.0` (`#2303`, commit
+`468a193427`), with follow-up text-only `Esc` hint polish (`#2306`, commit
+`5b9457adfd`) landed on `main` after `v0.72.0`.
 
 Read with: [`docs/branding.md`](../branding.md) (design contract) and
 [`docs/AGENTS.md`](../AGENTS.md) (workspace checklist).

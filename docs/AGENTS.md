@@ -4,13 +4,15 @@ Use this checklist alongside the [branding contract](branding.md), which owns
 geometry, material and interaction rationale, and the surface specs under
 `docs/design/`:
 
-- [Library](design/library.md) — blended-inset gallery shell, editorial masonry
-  cards, rich preview tiers, compact list view, detail viewer, Info drawer, and
-  caching/query budgets.
-- [Markdown WYSIWYG editor](design/wysiwyg-editor.md) — shared full-bleed
-  editor across Library Detail, Right Canvas, and Settings System Prompt.
-- [Notifications](design/notifications.md) — shipped v0.72.0 borderless
-  Notifications layout (`#2303`, `#2306`).
+- [Library](design/library.md) *(target design spec, incoming)* —
+  blended-inset gallery shell, editorial masonry cards, rich preview tiers,
+  compact list view, detail viewer, Info drawer, and caching/query budgets.
+- [Markdown WYSIWYG editor](design/wysiwyg-editor.md) *(target design spec,
+  incoming)* — shared full-bleed editor across Library Detail, Right Canvas,
+  and Settings System Prompt.
+- [Notifications](design/notifications.md) *(shipped)* — borderless
+  Notifications layout shipped in `v0.72.0` (`#2303`), with follow-up `#2306`
+  on `main`.
 
 ## Primary workspace and rails
 
@@ -21,13 +23,16 @@ geometry, material and interaction rationale, and the surface specs under
   secondary rails. Do not nest frames, add canvas backing, outline layout
   regions, add arbitrary horizontal divider walls (`border-b`) under toolbars,
   or turn layout columns into a card grid.
-- **Borderless inset primary pages.** Notifications and Library paint directly
-  on seamless `bg-canvas` inside `WorkspaceFrame` with `PageHeader
-  variant="compact"` (`sr-only` h1) and quiet `ghost` / `tonal` toolbar
-  controls. Do not add a permanent left filter rail on Library (filters live in
-  a compact top toolbar popover), hide empty right docks until an asset is
-  selected, and never stack metadata walls underneath Library grid cards (keep
-  metadata in compact list rows and collapsible Info drawers).
+- **Borderless inset primary pages.** Notifications ships this pattern on
+  `main`: seamless `bg-canvas` inside `WorkspaceFrame`, `PageHeader
+  variant="compact"` (`sr-only` h1), quiet `ghost` / `tonal` toolbar controls,
+  and spacing + `data-lo-pane-edge-cues` instead of toolbar `border-b` rules.
+  For Library (incoming target contract in [design/library.md](design/library.md);
+  `main` still ships the route-local left filter rail and resting right dock
+  until that PR lands), target a compact top toolbar filter popover instead of
+  a permanent left rail, hide empty right docks until an asset is selected, and
+  do not stack metadata walls underneath grid cards (keep metadata in compact
+  list rows and collapsible Info drawers).
 - **Keep the app sidebar full height and visually calm.** At an edge-to-edge
   rail, the box that paints the ground also owns title-bar clearance, outside
   the scroller. Use the shared rail top cue (`data-lo-sidebar-edge-cues` in the
@@ -69,12 +74,15 @@ geometry, material and interaction rationale, and the surface specs under
   chevrons, single-line subagent/PR rows with hover cards, and collapsed
   secondary sections (`monitors`, `wakes`, `mcp`). Keep `CheckpointRail` user
   ticks on the inline-start edge (`start-3`), user turns only.
-- **Shared Markdown WYSIWYG.** Blend the editor seamlessly (`surface="transparent"`
-  in Library Detail and docked Right Canvas; single plate in Settings System
-  Prompt) with zero double-boxed scrollers, clickable full-bleed inline gutters,
-  a slim borderless toolbar (`ghost` `TextStyleDropdown`), one unified
-  borderless floating `SelectionBubbleToolbar` (`data-lo-floating` +
-  `shadow-overlay`), and a `/` `SlashCommandMenu`.
+- **Shared Markdown WYSIWYG (incoming target contract in
+  [design/wysiwyg-editor.md](design/wysiwyg-editor.md)).** Preserve the shipped
+  `inRightCanvas` / gated `data-glass-plane` / `data-undo-scope` / table
+  padding pins; target seamless `surface="transparent"` blending in Library
+  Detail and docked Right Canvas (single plate in Settings System Prompt) with
+  zero double-boxed scrollers, clickable full-bleed inline gutters, a slim
+  borderless toolbar (`ghost` `TextStyleDropdown`), one unified borderless
+  floating `SelectionBubbleToolbar` (`data-lo-floating` + `shadow-overlay`),
+  and a `/` `SlashCommandMenu`.
 - **Quiet, visible states and opt-in Window glass.** Workspace chrome controls
   rest without paper or stroke; keep hover and `:focus-visible` outlines clear
   without moving rows or controls, and suppress `:active` flashes on

@@ -744,46 +744,52 @@ scroll-driven `[data-lo-pane-edge-cues]` fades rather than a `border-b` rule.
 Route-local toolbar controls, filters, and secondary actions default to quiet
 borderless `ghost` or `tonal` buttons rather than bordered `secondary` plates,
 reserving `primary` for the single main action and `bg-row-selected` / ink steps
-for active filter state. See
-[Notifications design spec](./design/notifications.md) and
-[Library design spec](./design/library.md).
+for active filter state. Notifications ships this pattern on `main`
+([Notifications design spec](./design/notifications.md)); Library's rail/dock
+retirement is an incoming target contract
+([Library design spec](./design/library.md)).
 
-**Editorial cards and content-first previews.** Media and artifact galleries
-(Library) present content-first cards with content-aware aspect ratios rather
-than uniform placeholder icon tiles: portrait (`4:5`) for documents, Markdown,
-PDF, code, and plain text; landscape (`16:9`) for spreadsheets, presentations,
-HTML, and video; clamped natural aspect (`0.65..1.8`) headerless full-bleed for
-images; and compact (`16:7`) tactile waveform cards for audio. Do not stack
-metadata walls underneath grid cards — tuck full metadata, descriptions, tags,
-file paths, and provenance into compact list rows and collapsible info drawers.
-Single-line card headers reveal floating hover actions via a logical right-edge
-CSS gradient fade mask (flipped in RTL) so action buttons never shift or jump
-card titles.
+**Editorial cards and content-first previews (target design contract, incoming
+for Library).** Media and artifact galleries target content-first cards with
+content-aware aspect ratios rather than uniform placeholder icon tiles: portrait
+(`4:5`) for documents, Markdown, PDF, code, and plain text; landscape (`16:9`)
+for spreadsheets, presentations, HTML, and video; clamped natural aspect
+(`0.65..1.8`) headerless full-bleed for images; and compact (`16:7`) tactile
+waveform cards for audio. Do not stack metadata walls underneath grid cards —
+tuck full metadata, descriptions, tags, file paths, and provenance into compact
+list rows and collapsible info drawers. Single-line card headers reveal floating
+hover actions via a logical right-edge CSS gradient fade mask (flipped in RTL)
+so action buttons never shift or jump card titles.
 
-**Blended Markdown WYSIWYG surfaces.** Shared rich-text Markdown editing across
-Library Detail, docked Right Canvas, and Settings System Prompt renders on one
-seamless surface (`surface="transparent"` when blended into an inset canvas or
-docked pane, `surface="canvas"` standalone) with zero `bg-canvas`-in-`bg-sunken`
-double boxes and strictly one scroller. Inline gutters belong to the clickable
-writing surface (`padding-inline: max(24px, calc((100% - 720px) / 2))` in
-reading measure), pinning the scrollbar to the far trailing edge while clicks in
-either margin focus the document. Chrome stays quiet: a slim borderless inline
-toolbar with a ghost text-style trigger, one unified borderless floating
-`SelectionBubbleToolbar` (`data-lo-floating` + `shadow-overlay`) combining
-formatting and AI/action tools, and a `/` `SlashCommandMenu`. Prose uses a
-distinct 6-level heading scale, dotted muted editing links, vertical-borderless
-horizontal-hairline tables (logical `pe-4` / `:last-child:pe-0`), hairline
-start-border blockquotes, and glass-safe translucent ink washes for inline code
-and code blocks. See [WYSIWYG editor design spec](./design/wysiwyg-editor.md).
+**Blended Markdown WYSIWYG surfaces (target design contract, incoming).** Shared
+rich-text Markdown editing across Library Detail, docked Right Canvas, and
+Settings System Prompt builds on the shipped `inRightCanvas` / gated
+`data-glass-plane` / `data-undo-scope` / logical table padding pins and targets
+one seamless surface (`surface="transparent"` when blended into an inset canvas
+or docked pane, `surface="canvas"` standalone) with zero `bg-canvas`-in-`bg-sunken`
+double boxes and strictly one scroller. Target geometry makes inline gutters
+part of the clickable writing surface (`padding-inline: max(24px, calc((100% -
+720px) / 2))` in reading measure), pinning the scrollbar to the far trailing
+edge while clicks in either margin focus the document. Target chrome stays
+quiet: a slim borderless inline toolbar with a ghost text-style trigger, one
+unified borderless floating `SelectionBubbleToolbar` (`data-lo-floating` +
+`shadow-overlay`) combining formatting and AI/action tools, and a `/`
+`SlashCommandMenu`. Target prose adopts a distinct 6-level heading scale, dotted
+muted editing links, vertical-borderless horizontal-hairline tables (preserving
+logical `pe-4` / `:last-child:pe-0`), hairline start-border blockquotes, and
+glass-safe translucent ink washes for inline code and code blocks. See
+[WYSIWYG editor design spec](./design/wysiwyg-editor.md).
 
 **Share geometry, not an alpha layer.** Off stays solid. Sidebars only keeps
 its sidebar coverage and solid page/pane grounds. Full app keeps the existing
 page/pane coverage. Ordinary pages use the frame's `canvas-backing`; full-height
 split routes (Settings, Agents) paint the full-height sidebar with
 `page-sidebar` and the evenly padded content `WorkspaceFrame` itself with
-`canvas-content` so there is strictly one alpha-owning canvas layer. Library
-paints `data-glass-region="canvas"` directly across its full-width blended inset
-and applies `data-glass-split` only while a docked detail pane is mounted beside
+`canvas-content` so there is strictly one alpha-owning canvas layer. On `main`,
+Library currently uses `data-glass-split` for its nested left filter rail and
+detail dock inside the ordinary outlet frame; the incoming Library redesign
+targets `data-glass-region="canvas"` across its full-width blended inset and
+conditional `data-glass-split` only while a docked detail pane is mounted beside
 the gallery. No new paint behind those regions and no opaque sticky band as a
 fix for double alpha.
 
@@ -913,10 +919,11 @@ native clearance inside its panes rather than above the frame.
   sidebar still reachable - and it is the case the one drawer
   shadow is for.
 
-Library renders its gallery and conditional docked detail pane inside one
-blended Shared inset (with its filter controls inside a compact top toolbar
-popover rather than a permanent left rail, and no empty placeholder dock when
-nothing is selected), with local scroll and narrow detail replacement.
+Library currently mounts its route-local filter rail and asset dock inside one
+Shared inset, with local scroll and narrow detail replacement, not at the window
+edge; the incoming [Library target spec](./design/library.md) retires the left
+filter rail into a compact top toolbar popover and hides the right dock until an
+asset is selected.
 `scripts/lane-leading.test.mjs` keeps the edge-to-edge clearance and the inset
 split rules distinct; `scripts/panel-top-inset.test.mjs` forbids private
 clearance calculations, and `scripts/workspace-frame.test.mjs` checks the
@@ -1614,17 +1621,22 @@ and exterior drop halo so neither bleeds muddy grey or over-brightens the dock.
 establish `isolation: isolate` so backdrop blurs and scroll-driven edge masks
 never bleed past rounded corners or tear against macOS vibrancy.
 
-**Blended inset coverage for Library, Notifications, Right Canvas, and WYSIWYG.**
-Notifications (`data-glass-region="canvas"`) and Library (`data-glass-region="canvas"`,
-adding `data-glass-split` only while a docked `data-glass-region="pane"` detail
-is open) share one alpha-owning layer per region. Docked Right Canvas blends on
-`bg-canvas` when opaque and `data-glass-region="pane"` when glass is active,
-with its outer-bar active tab pill using the translucent selected-row ink veil
-rather than an opaque slab; narrow Right Canvas overlays render solid
-`bg-elevated`. The shared Markdown WYSIWYG gates `data-glass-plane="clear"`
-strictly on active glass (`data-glass-plane={glassSurface ? "clear" : undefined}`)
-and renders inline code (`bg-ink/[0.06]`) and code blocks (`bg-ink/[0.04]`) with
-translucent ink washes so they remain calm on light, dark, and glass grounds.
+**Blended inset coverage for Notifications, Right Canvas, Library, and WYSIWYG.**
+On `main`, Notifications paints `data-glass-region="canvas"` directly, docked
+Right Canvas blends on `bg-canvas` when opaque and `data-glass-region="pane"`
+when glass is active (with its outer-bar active tab pill using the translucent
+selected-row ink veil rather than an opaque slab, and narrow Right Canvas
+overlays rendering solid `bg-elevated`), and the shared Markdown WYSIWYG gates
+`data-glass-plane="clear"` strictly on active glass
+(`data-glass-plane={glassSurface ? "clear" : undefined}`). On `main`, Library
+currently wears unconditional `data-glass-split` while its left `page-sidebar`
+filter rail remains shipped (see below); once the incoming
+[Library](./design/library.md) and
+[WYSIWYG editor](./design/wysiwyg-editor.md) target specs land, Library will
+paint `data-glass-region="canvas"` across its full-width blended inset and apply
+`data-glass-split` only while a docked `data-glass-region="pane"` detail is
+open, and WYSIWYG inline code (`bg-ink/[0.06]`) and code blocks (`bg-ink/[0.04]`)
+will render with translucent ink washes across light, dark, and glass grounds.
 
 **Two coverages, and what each one is.** *Sidebars only* makes the navigation columns
 glass (the app sidebar, the right-hand panel rail, the collapsed strip, the status band
@@ -1645,8 +1657,10 @@ region nested inside one of the same kind is cleared, so the alpha is painted on
 Grounds of the same role stacked each carrying alpha COMPOUND (0.82 over 0.82 is
 0.97), which is the seam between a sidebar's nav block and its list pane.
 
-**Pages that own separate regional grounds** (Settings, Agents, Library and the
-legacy Browser route) must not paint the route backing under those regions
+**Pages that own separate regional grounds** (Settings, Agents, Library on
+`main` while its `page-sidebar` filter rail remains shipped — conditional on
+docked detail in the incoming [Library target spec](./design/library.md) — and
+the legacy Browser route) must not paint the route backing under those regions
 (measured in review: a 0.67 column over a 0.59 backing read 0.86). Such a page marks
 its root `data-glass-split`; under glass, the backing and root paint nothing, and the column
 paints the RAW alpha over the desktop (so it equals the app sidebar beside it), and only
@@ -2240,17 +2254,18 @@ A short checklist, in the order that catches problems earliest.
 Read the matching surface contract before modifying these blended-inset routes
 or shared editors:
 
-- [Library](./design/library.md) — blended-inset gallery shell, editorial
-  `@container` masonry cards, rich additive preview tiers, compact list view,
-  blended detail viewer, collapsible Info drawer, and LRU/query performance
-  budget.
-- [Markdown WYSIWYG editor](./design/wysiwyg-editor.md) — shared full-bleed
-  editor contract across Library Detail, Right Canvas, and Settings System
-  Prompt, including clickable inline gutters, unified floating
-  `SelectionBubbleToolbar`, `/` `SlashCommandMenu`, editorial typography, and
-  source-guard invariants.
-- [Notifications](./design/notifications.md) — shipped v0.72.0 borderless
-  Notifications layout (`#2303`, `#2306`), locked `40px` toolbar, `0px` LTR/RTL
+- [Library](./design/library.md) *(target design spec, incoming)* —
+  blended-inset gallery shell, editorial `@container` masonry cards, rich
+  additive preview tiers, compact list view, blended detail viewer, collapsible
+  Info drawer, and LRU/query performance budget.
+- [Markdown WYSIWYG editor](./design/wysiwyg-editor.md) *(target design spec,
+  incoming)* — shared full-bleed editor contract across Library Detail, Right
+  Canvas, and Settings System Prompt, including clickable inline gutters,
+  unified floating `SelectionBubbleToolbar`, `/` `SlashCommandMenu`, editorial
+  typography, and preserved source-guard invariants.
+- [Notifications](./design/notifications.md) *(shipped)* — borderless
+  Notifications layout shipped in `v0.72.0` (`#2303`) with follow-up text-only
+  `Esc` hint polish (`#2306`) on `main`, locked `40px` toolbar, `0px` LTR/RTL
   spine alignment, recessed `From` metadata card, narrow sticky header geometry,
   and inert `aria-disabled` `:active` suppression.
 

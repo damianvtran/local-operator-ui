@@ -1,8 +1,20 @@
 # Shared Markdown WYSIWYG Editor — Blended Surface & Controls Contract
 
+Status: **Target design spec** (incoming — not yet shipped on `main`).
+Already-shipped pins on `main` (`inRightCanvas ? "bg-transparent" : "bg-canvas"`,
+gated `data-glass-plane={glassSurface ? "clear" : undefined}`,
+`data-undo-scope="true"`, zero `transition-*`/`animate-*` on scrollers, logical
+table cell padding `[&_:is(th,td)]:pe-4` / `:last-child:pe-0`, accessible
+toolbar `aria-label`s, and borderless `data-lo-floating` + `shadow-overlay`
+surfaces) are preserved verbatim; the new `surface`/`chrome` props, full-bleed
+clickable inline margins, ghost `TextStyleDropdown`, unified
+`SelectionBubbleToolbar`, `/` `SlashCommandMenu`, 6-level heading scale, dotted
+editing links, translucent code washes, and hairline blockquotes are the
+incoming target contract.
+
 Read with: [`docs/branding.md`](../branding.md) (design contract),
 [`docs/AGENTS.md`](../AGENTS.md) (workspace checklist), and
-[`docs/design/library.md`](./library.md) (Library Detail host).
+[`docs/design/library.md`](./library.md) (Library Detail host target spec).
 
 [`WysiwygMarkdownEditor`](../../src/renderer/src/features/chat/components/canvas/wysiwyg-markdown-editor.tsx)
 is the single shared rich-text Markdown editor mounted across three hosts:
@@ -141,7 +153,7 @@ contrast presets) and Window Glass:
 |---|---|---|
 | **Headings `H1`–`H6`** | Distinct 6-level scale: `H1 1.5em` (`font-semibold tracking-tight mt-7 mb-2.5`), `H2 1.25em` (`font-semibold tracking-tight mt-6 mb-2`), `H3 1.15em` (`font-semibold mt-5 mb-1.5`), `H4 1em` (`font-semibold mt-4 mb-1`), `H5 0.9375em` (`font-medium mt-3 mb-1`), `H6 0.875em` (`font-medium text-ink-muted mt-3 mb-1`); `:first-child { mt-0 }` | Eliminates flat `H2 == H3` / `H4 == H5` steps and establishes clear editorial hierarchy |
 | **Body & paragraphs** | `my-2.5 leading-[1.68]` | Generous arm's-length reading rhythm matching desktop prose |
-| **Lists & checklists** | `my-2.5 ps-6` (logical start padding); checkboxes use `accent-[var(--lo-accent)] rounded-xs` | Clean LTR/RTL mirroring without custom heavy widget chrome |
+| **Lists & checklists** | `my-2.5 ps-6` (logical start padding); checkboxes use `accent-accent rounded-xs` | Clean LTR/RTL mirroring using the semantic accent role token without custom heavy widget chrome |
 | **Links (while editing)** | `underline decoration-dotted decoration-ink-dim underline-offset-3 text-ink hover:text-accent hover:decoration-accent` | Distinguishes links cleanly from body prose without loud neon-accent clutter while drafting |
 | **Inline `<code>`** | `bg-ink/[0.06] px-1 py-0.5 rounded-xs font-mono text-[0.875em]` | Translucent palette-ink wash stays legible on solid light, solid dark, and Window Glass without opaque slabs |
 | **Code blocks (`<pre>`)** | `rounded-lg border border-hairline/60 bg-ink/[0.04] p-3.5 font-mono text-mono-sm` | Calm, glass-safe machine-voice surface |
