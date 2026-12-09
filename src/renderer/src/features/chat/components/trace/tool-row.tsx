@@ -283,6 +283,18 @@ export type ToolRowProps = {
 	 * `deliverySettledVerb` applies to `send`). `null` keeps the tool's verb.
 	 */
 	settledVerb?: string | null;
+	/**
+	 * Named receipt label (e.g. `"Wake"`) used strictly when `outcome === "receipt"`
+	 * so a receipt row renders `<receiptVerb> <summary>` without falling through
+	 * to `"Called <toolName> <summary>"` or altering `TOOL_VERBS` for real calls.
+	 */
+	receiptVerb?: string | null;
+	/**
+	 * Quiet right-aligned metadata (e.g. local firing clock on expanded `WakeRow`)
+	 * rendered in `StatusCluster` strictly when `outcome === "receipt"` in place
+	 * of the empty duration slot.
+	 */
+	trailingMeta?: ReactNode;
 	/** A failed row's own trailing word; see `StatusCluster`'s copy. */
 	failureWord?: string | null;
 	/**
@@ -616,6 +628,7 @@ const StatusCluster = ({
 	failureWord = null,
 	durationS,
 	startedAt,
+	trailingMeta,
 	settledFresh = false,
 	settledDurationFresh = false,
 }: {
@@ -636,6 +649,8 @@ const StatusCluster = ({
 	deliveryState?: SendDeliveryState | null;
 	durationS: number | null;
 	startedAt?: number | null;
+	/** Optional right-aligned metadata rendered strictly on `outcome === "receipt"`. */
+	trailingMeta?: ReactNode;
 	/** True only after a live `running -> settled` transition on this mounted row. */
 	settledFresh?: boolean;
 	/**
@@ -899,14 +914,18 @@ const StatusCluster = ({
 				    above so the two do not both announce. */}
 				{spoken ? <span className={cn("sr-only")}>{spoken}</span> : null}
 			</span>
-			<span
-				className={cn(
-					"hidden w-[5ch] text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
-					settledDurationFresh && Boolean(text) && "lo-tool-state-fade",
-				)}
-			>
-				{text}
-			</span>
+			{outcome === "receipt" && trailingMeta ? (
+				trailingMeta
+			) : (
+				<span
+					className={cn(
+						"hidden w-[5ch] text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
+						settledDurationFresh && Boolean(text) && "lo-tool-state-fade",
+					)}
+				>
+					{text}
+				</span>
+			)}
 		</span>
 	);
 };
@@ -938,6 +957,8 @@ export const ToolRow = memo(function ToolRow({
 	outcome,
 	deliveryState = null,
 	settledVerb = null,
+	receiptVerb = null,
+	trailingMeta,
 	failureWord = null,
 	durationS,
 	startedAt = null,
@@ -1043,6 +1064,8 @@ export const ToolRow = memo(function ToolRow({
 	 * (`summaryHold ? undefined : summaryText`), and those are wiring, not
 	 * naming.
 	 */
+	const effectiveReceiptVerb =
+		outcome === "receipt" ? (receiptVerb ?? null) : null;
 	const { verb: verbText, object: summaryText } = toolRowLabel(
 		toolName,
 		summary,
@@ -1052,8 +1075,11 @@ export const ToolRow = memo(function ToolRow({
 		/*
 		 * The one row whose settled verb its own result overrides (UX round 1, U8):
 		 * a `send` that provably delivered nothing must not open with `Sent`.
+		 * Receipt rows with `receiptVerb` (e.g. `"Wake"`) bypass the generic
+		 * `"Called <name>"` fallback cleanly without touching `TOOL_VERBS`.
 		 */
-		settledVerb ?? deliverySettledVerb(deliveryState),
+		effectiveReceiptVerb ?? settledVerb ?? deliverySettledVerb(deliveryState),
+		effectiveReceiptVerb !== null,
 	);
 
 	const row = (
@@ -1106,9 +1132,9 @@ export const ToolRow = memo(function ToolRow({
 						"min-w-0 truncate text-body-sm transition-colors duration-fast ease-out-quart",
 						nameInk(outcome),
 					)}
-					// The tool's wire name stays on the hover (it always did); the verb
-					// is added so a truncated translation can be read in full (D1).
-					title={`${verbText} (${name})`}
+					// The tool's wire name stays on the hover for tool calls; suppress
+					// the redundant `(<name>)` suffix on receipts (e.g. never `"Wake (wake)"`).
+					title={outcome === "receipt" ? verbText : `${verbText} (${name})`}
 				>
 					{verbText}
 				</span>
@@ -1243,6 +1269,7 @@ export const ToolRow = memo(function ToolRow({
 				failureWord={failureWord}
 				durationS={durationS}
 				startedAt={startedAt}
+				trailingMeta={outcome === "receipt" ? trailingMeta : undefined}
 				settledFresh={settledFresh}
 				settledDurationFresh={settledDurationFresh}
 			/>

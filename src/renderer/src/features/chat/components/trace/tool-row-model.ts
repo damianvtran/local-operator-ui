@@ -2067,14 +2067,23 @@ export function toolRowLabel(
 	 * contradict the trailing word beside it.
 	 */
 	settledVerb: string | null = null,
+	/**
+	 * When true, `settledVerb` is a receipt's own named label (e.g. `"Wake"`),
+	 * so `summary` renders directly as the object without prepending the wire
+	 * tool name (`"wake"`). Real tool calls leave this false so unknown/op-less
+	 * calls keep `displayName(toolName)` ahead of their summary.
+	 */
+	receiptLabel = false,
 ): ToolRowLabel {
 	const verb = toolVerb(toolName, op);
 	const bare = isBareToolName(summary, toolName)
 		? (summaryFallback ?? "")
 		: summary;
+	const suppressWireName =
+		verb.named || (receiptLabel && settledVerb !== null && !running);
 	return {
 		verb: running ? verb.running : (settledVerb ?? verb.settled),
-		object: verb.named
+		object: suppressWireName
 			? bare
 			: [displayName(toolName), bare].filter(Boolean).join(" "),
 	};

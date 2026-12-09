@@ -41,6 +41,10 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type {
+	QuietGroupFamily,
+	SegmentLabelKind,
+} from "../../canonical/turn-segments";
 import {
 	ACTIVITY_ROW_HEIGHT,
 	ACTIVITY_ROW_MEASURE,
@@ -76,6 +80,8 @@ export type TurnSummaryProps = {
 	title: string | null;
 	/** Segment kind label (`Wake`, `Peer message`, `Peer messages`, `Job result`, ...). */
 	label?: string | null;
+	/** Structural segment label kind (`"wake"`, `"peer"`, `"job"`, `"group"`, ...). */
+	labelKind?: SegmentLabelKind["kind"] | null;
 	/** Settled follow-up completion fact (screen-reader only when settled). */
 	completed?: boolean;
 	/**
@@ -94,6 +100,16 @@ export type TurnSummaryProps = {
 	 * `null` when settled, head-cut, or no timestamp is known.
 	 */
 	activeStartedAtMs?: number | null;
+	/**
+	 * Prior worked seconds from earlier close invocations lumped into this active
+	 * bar. Added to elapsed seconds since `activeStartedAtMs` so the live clock
+	 * ticks honest cumulative worked time without counting inter-wake idle gaps.
+	 */
+	activeElapsedBaseS?: number;
+	/** Honest earliest epoch-ms timestamp in the span when head-loaded. */
+	firstTs?: number | null;
+	/** Honest latest end epoch-ms timestamp in the span when head-loaded. */
+	lastTs?: number | null;
 	/** Ordered, deduplicated model intent phrases for the span's tool rows. */
 	intents?: readonly string[];
 	latestIntent?: string | null;
@@ -115,8 +131,14 @@ export type TurnSummaryProps = {
 			"activity" | "phase" | "startedAt" | "clock"
 		> | null;
 	} | null;
-	/** Quiet group receipt count and span when the span is a multi-receipt group. */
-	group?: { count: number; spanS: number | null } | null;
+	/** Quiet group receipt count, span, family, and bounds when the span is a multi-receipt group. */
+	group?: {
+		count: number;
+		spanS: number | null;
+		family?: QuietGroupFamily;
+		firstTs?: number | null;
+		lastTs?: number | null;
+	} | null;
 	/** Controlled open state — the transcript owns the reader's expansion. */
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -151,7 +173,13 @@ const groupEqual = (
 	b: TurnSummaryProps["group"],
 ): boolean =>
 	a === b ||
-	(a != null && b != null && a.count === b.count && a.spanS === b.spanS);
+	(a != null &&
+		b != null &&
+		a.count === b.count &&
+		a.spanS === b.spanS &&
+		a.family === b.family &&
+		a.firstTs === b.firstTs &&
+		a.lastTs === b.lastTs);
 
 const episodeEqual = (
 	a: TurnSummaryProps["episode"],
@@ -222,10 +250,14 @@ const turnSummaryPropsEqual = (
 		prev.partial !== next.partial ||
 		prev.title !== next.title ||
 		prev.label !== next.label ||
+		prev.labelKind !== next.labelKind ||
 		prev.completed !== next.completed ||
 		prev.active !== next.active ||
 		prev.turnActive !== next.turnActive ||
 		prev.activeStartedAtMs !== next.activeStartedAtMs ||
+		prev.activeElapsedBaseS !== next.activeElapsedBaseS ||
+		prev.firstTs !== next.firstTs ||
+		prev.lastTs !== next.lastTs ||
 		prev.inFlightComposingCount !== next.inFlightComposingCount ||
 		prev.latestIntent !== next.latestIntent ||
 		prev.activePhaseLabel !== next.activePhaseLabel ||
@@ -260,10 +292,14 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	partial = false,
 	title,
 	label = null,
+	labelKind = null,
 	completed = false,
 	active,
 	turnActive = false,
 	activeStartedAtMs = null,
+	activeElapsedBaseS,
+	firstTs = null,
+	lastTs = null,
 	intents = EMPTY_INTENTS,
 	latestIntent,
 	activePhaseLabel,
@@ -299,7 +335,13 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 
 	const elapsedS =
 		shouldTickElapsed && activeStartedAtMs != null
-			? Math.max(0, Math.floor((nowMs - activeStartedAtMs) / 1000))
+			? Math.max(
+					0,
+					Math.floor(
+						(activeElapsedBaseS ?? 0) +
+							Math.max(0, (nowMs - activeStartedAtMs) / 1000),
+					),
+				)
 			: null;
 	const showActiveElapsed =
 		elapsedS !== null && elapsedS >= ACTIVE_ELAPSED_REVEAL_S;
@@ -317,7 +359,10 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 		durationS,
 		proseSummary,
 		label,
+		labelKind,
 		group,
+		firstTs,
+		lastTs,
 		receiptCount: episode?.receipts ?? group?.count ?? null,
 		receiptSender,
 		mediaCount,
@@ -434,12 +479,20 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 		if (!partial || isActive || header.kind === "intent") return undefined;
 		const parts: string[] = [];
 		if (group != null) {
-			parts.push(label ?? t("ui.chat.canonical.segment.group.mixed"));
-			parts.push(
-				t("ui.chat.canonical.turn_summary.messages_at_least", {
-					count: episode?.receipts ?? group.count,
-				}),
-			);
+			if (group.family === "wake") {
+				parts.push(
+					t("ui.chat.canonical.turn_summary.wakes_at_least", {
+						count: episode?.receipts ?? group.count,
+					}),
+				);
+			} else {
+				parts.push(label ?? t("ui.chat.canonical.segment.group.mixed"));
+				parts.push(
+					t("ui.chat.canonical.turn_summary.messages_at_least", {
+						count: episode?.receipts ?? group.count,
+					}),
+				);
+			}
 		} else if (actionCount > 0) {
 			parts.push(
 				t("ui.chat.canonical.turn_summary.actions_at_least", {

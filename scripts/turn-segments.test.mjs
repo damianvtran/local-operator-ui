@@ -2402,7 +2402,7 @@ test("segmentIsCompleted: a bar governed by a quiet close carries the mark, labe
 test("labelOfSegment states the group's family word; below the minimum the opener's label survives", () => {
 	const cases = [
 		["U P P", "Peer messages"],
-		["U W W", "Wake messages"],
+		["U W W", "Wakes"],
 		["U X X", "Monitor messages"],
 		["U P W", "Messages"],
 		["U J J", "Job results"],
@@ -2433,7 +2433,7 @@ test("bar labels follow the active locale, every kind and family", () => {
 	};
 	const families = {
 		peer: "Peer messages",
-		wake: "Wake messages",
+		wake: "Wakes",
 		monitor: "Monitor messages",
 		job: "Job results",
 		mixed: "Messages",

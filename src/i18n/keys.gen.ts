@@ -5823,6 +5823,8 @@ export type MessageParams = {
 	"ui.chat.canonical.tool_group.steps": { count: number };
 	"ui.chat.canonical.tool_group.steps_partial": { count: number };
 	"ui.chat.canonical.tool_group.thinking": undefined;
+	"ui.chat.canonical.tool_group.wakes_partial": { count: number };
+	"ui.chat.canonical.tool_group.worked_clause": { duration: string };
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.label": undefined;
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.note": undefined;
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.short": undefined;
@@ -6179,7 +6181,9 @@ export type MessageParams = {
 	"ui.chat.canonical.turn_summary.completed": undefined;
 	"ui.chat.canonical.turn_summary.messages_at_least": { count: number };
 	"ui.chat.canonical.turn_summary.took": { duration: string };
+	"ui.chat.canonical.turn_summary.wakes_at_least": { count: number };
 	"ui.chat.canonical.untitled": undefined;
+	"ui.chat.canonical.wake.fired_at": { date: string };
 	"ui.chat.canonical.working_line.compacting": undefined;
 	"ui.chat.canonical.working_line.composing": {
 		count: number;
