@@ -139786,8 +139786,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "62e7f91201098e291bf9534ca20b099ed5e3e57e822f35387aa042d8b70e7db1",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "b6f28b0a211071ec5c728ad3631b62ca6f15aae2ef1d2dfc11068008b2d7eec5",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -139797,19 +139797,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-es",
+					"instance": "09234d3551da-vault-p1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-es.json",
-					"receipt_sha256": "da74b1399888cea356fb70429161715dbcc1371a23b33a2d9cc0326b2e0a9a68",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
-					"note": "4 changed keys verified clean: neutral es, tú/infinitive, matches bóvedas compartidas, plan Team, la consola, secret."
+					"receipt": "i18n/receipts/09234d3551da-vault-p1-es.json",
+					"receipt_sha256": "aaa50c5a86ef38ca31389c7a578e19ea79350acc6644b464af472db3c70b588d"
 				}
 			],
 			"status": "audited",
@@ -139859,14 +139857,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "62e7f91201098e291bf9534ca20b099ed5e3e57e822f35387aa042d8b70e7db1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-es.json",
+							"receipt_sha256": "da74b1399888cea356fb70429161715dbcc1371a23b33a2d9cc0326b2e0a9a68",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
+							"note": "4 changed keys verified clean: neutral es, tú/infinitive, matches bóvedas compartidas, plan Team, la consola, secret."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "67e9b9cea17028a91064445152d3f1dfa7955319f6ce18998928d1d07949c2c5",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "1913122cc26086a19024966bce7bd83f7d80169422133520ef1c1652246017bb",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -139876,19 +139898,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-fr",
+					"instance": "09234d3551da-vault-p1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-fr.json",
-					"receipt_sha256": "cfe4019193ab122dbd0cb19cafae5e3be1e93aac420481c1fd9ac80b5cb730bc",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
-					"note": "4 changed keys verified clean: vous/infinitive, U+2019 apostrophes, matches coffres partagés, offre Team, la console, secret."
+					"receipt": "i18n/receipts/09234d3551da-vault-p1-fr.json",
+					"receipt_sha256": "8c4e293b8db9007374b5d9df05e4e04e02ef374f4d91c0c8bff090bc55a86dde"
 				}
 			],
 			"status": "audited",
@@ -139938,14 +139958,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "67e9b9cea17028a91064445152d3f1dfa7955319f6ce18998928d1d07949c2c5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-fr.json",
+							"receipt_sha256": "cfe4019193ab122dbd0cb19cafae5e3be1e93aac420481c1fd9ac80b5cb730bc",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
+							"note": "4 changed keys verified clean: vous/infinitive, U+2019 apostrophes, matches coffres partagés, offre Team, la console, secret."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "2b33452b59194655cee91bbf0da0abf59adb3122ba9c38be7a6855e181fb2ebd",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "47dc9b1f5e714125fe4a214d48de74cf1a86d6e55dc13bac431cb13b8083fcac",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -139955,19 +139999,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-hi",
+					"instance": "93e5f14c7d58-vault-p1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-hi.json",
-					"receipt_sha256": "8ae5b6bec0b18851512a9e16d73eb877285e7450167f644de4a95021d327581b",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
-					"note": "4 changed keys verified clean: polite आप imperative, nuktas & danda preserved, matches साझा Vault, Team प्लान, Radient Console, secret."
+					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-hi.json",
+					"receipt_sha256": "a8d8e6ee374a810019899f121b03a9d7a7d1a33678def03f3eb9069b44e6b68e"
 				}
 			],
 			"status": "audited",
@@ -140017,14 +140059,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "2b33452b59194655cee91bbf0da0abf59adb3122ba9c38be7a6855e181fb2ebd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-hi.json",
+							"receipt_sha256": "8ae5b6bec0b18851512a9e16d73eb877285e7450167f644de4a95021d327581b",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
+							"note": "4 changed keys verified clean: polite आप imperative, nuktas & danda preserved, matches साझा Vault, Team प्लान, Radient Console, secret."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "56a00e15be4937de866d7122dd9659d2cfaca108d57f371f6f6d4e435ac0cb0d",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "622673d4ffbb8903dd0f664b5c44b1f5ed552700ef2ceb458f870bdf59017d56",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140034,19 +140100,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-r2-ru",
+					"instance": "09234d3551da-vault-p1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-r2-ru.json",
-					"receipt_sha256": "9f786fd2cf61f379afecffbb66fd63d185410b065945f44572ad15b7a54f63e5",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
-					"note": "Wave 2 clean: RU-1 fixed (\"повысить тариф\" in plan_required_body); all 4 changed keys in ui.teamBridge.vault verified idiomatic, вы/infinitive, matches тариф Team, консоль, secret."
+					"receipt": "i18n/receipts/09234d3551da-vault-p1-ru.json",
+					"receipt_sha256": "30ad6a6439540f07cc2ba1afc2957a1f174c0485298d301d3d384092f4028850"
 				}
 			],
 			"status": "audited",
@@ -140096,14 +140160,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "56a00e15be4937de866d7122dd9659d2cfaca108d57f371f6f6d4e435ac0cb0d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-r2-ru.json",
+							"receipt_sha256": "9f786fd2cf61f379afecffbb66fd63d185410b065945f44572ad15b7a54f63e5",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
+							"note": "Wave 2 clean: RU-1 fixed (\"повысить тариф\" in plan_required_body); all 4 changed keys in ui.teamBridge.vault verified idiomatic, вы/infinitive, matches тариф Team, консоль, secret."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "e8e142019e845e69d64b073ae6e8b556926feb3e4ab7e74cda0db989b6d20192",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "52b665c2fe77e3e340113174c726f25c69ee4f9514c9c6f453e308150d936283",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140113,19 +140201,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-r2-ur",
+					"instance": "09234d3551da-vault-p1-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-r2-ur.json",
-					"receipt_sha256": "5f1295c25dea16a6a8b1aea12b53da3d3b8186e1de46f96caeb6a6af13b1f24c",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
-					"note": "Wave 2 clean: UR-1 fixed (Radient Team and Vault separated by Urdu text; fribidi --rtl verified clean alternating runs & mirrored parens); all 4 changed keys clean, آپ register, zero manual bidi."
+					"receipt": "i18n/receipts/09234d3551da-vault-p1-ur.json",
+					"receipt_sha256": "193497df61ec91ce646c766661e01bfd28d3f50b486a72b46445744450e2dc5d"
 				}
 			],
 			"status": "audited",
@@ -140175,14 +140261,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "e8e142019e845e69d64b073ae6e8b556926feb3e4ab7e74cda0db989b6d20192",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-r2-ur.json",
+							"receipt_sha256": "5f1295c25dea16a6a8b1aea12b53da3d3b8186e1de46f96caeb6a6af13b1f24c",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
+							"note": "Wave 2 clean: UR-1 fixed (Radient Team and Vault separated by Urdu text; fribidi --rtl verified clean alternating runs & mirrored parens); all 4 changed keys clean, آپ register, zero manual bidi."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "d1547e0e726e459084d730f7529fcfeb8e71fba5ab19864a3dad8965115373c3",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "d1a39110a37bc11ba3e78c8b4aff07980389e0ed53c73421062c66e4e23d3634",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140192,19 +140302,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-vi",
+					"instance": "93e5f14c7d58-vault-p1-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-vi.json",
-					"receipt_sha256": "018634ec945dd9f4547431729784b25e0f8151a2a7b4fb1c2e908b94352626ac",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
-					"note": "4 changed keys verified clean: NFC, direct verb-led copy, matches kho dùng chung, gói Team, Radient Console, thông tin xác thực, secret."
+					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-vi.json",
+					"receipt_sha256": "ccc46c96743b766c4e7b669b8b62e84a1d215f99df4dcb533b0107bc4bdcc15a"
 				}
 			],
 			"status": "audited",
@@ -140254,14 +140362,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "d1547e0e726e459084d730f7529fcfeb8e71fba5ab19864a3dad8965115373c3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-vi.json",
+							"receipt_sha256": "018634ec945dd9f4547431729784b25e0f8151a2a7b4fb1c2e908b94352626ac",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
+							"note": "4 changed keys verified clean: NFC, direct verb-led copy, matches kho dùng chung, gói Team, Radient Console, thông tin xác thực, secret."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
-			"target_sha256": "e3f097c589043fefe708c154eabc586da8abe95e7189acaf3d0cee109e6583c2",
+			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+			"target_sha256": "e828b26aef2fe0056e166b1e26ecdb41aec440892755f97278585942973c802c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -140271,19 +140403,17 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-12-08",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e2422870682e-vault-zh-CN",
+					"instance": "93e5f14c7d58-vault-p1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e2422870682e-vault-zh-CN.json",
-					"receipt_sha256": "ddaa4da3fa7571887ddfea7b54fe9ccec6738ba69f8f4436c005c1a6281e2c80",
-					"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
-					"note": "4 changed keys verified clean: 你 register, no CJK-Latin spaces, —— and full-width punctuation, matches 共享保险库, Team套餐, Radient Console, secret."
+					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-zh-CN.json",
+					"receipt_sha256": "f20d63983763c344bc17989e07faa60d08be9ce17dd5a051e5a36ef476c12d74"
 				}
 			],
 			"status": "audited",
@@ -140330,6 +140460,30 @@
 							"receipt_sha256": "a0cc237523d8f0936b9f18f58799f491262b589c259b723970780a667bfb073d",
 							"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
 							"note": "3 keys (2 changed + item_staged unchanged) verified clean: no CJK-Latin spaces, full-width 。, matches 共享保险库 and Radient Console."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+					"target_sha256": "e3f097c589043fefe708c154eabc586da8abe95e7189acaf3d0cee109e6583c2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "e2422870682e-vault-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e2422870682e-vault-zh-CN.json",
+							"receipt_sha256": "ddaa4da3fa7571887ddfea7b54fe9ccec6738ba69f8f4436c005c1a6281e2c80",
+							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
+							"note": "4 changed keys verified clean: 你 register, no CJK-Latin spaces, —— and full-width punctuation, matches 共享保险库, Team套餐, Radient Console, secret."
 						}
 					],
 					"status": "audited"
