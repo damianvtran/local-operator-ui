@@ -61,7 +61,7 @@ const PdfPreviewAttempt: FC<{
 	return (
 		<div
 			data-glass-plane="clear"
-			className={cn("flex h-full w-full flex-col bg-elevated")}
+			className={cn("flex h-full w-full flex-col bg-canvas")}
 		>
 			{/* Our chrome, and the only name on this surface: see the note above. */}
 			<ViewerChrome path={document.path} />
@@ -82,7 +82,7 @@ const PdfPreviewAttempt: FC<{
 						/>
 						{viewer === "loading" ? (
 							<div
-								className={cn("absolute inset-0 bg-elevated")}
+								className={cn("absolute inset-0 bg-canvas")}
 								aria-live="polite"
 							>
 								<FileViewerState

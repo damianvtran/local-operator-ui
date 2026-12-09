@@ -172,7 +172,7 @@ const HtmlPreviewComponent: FC<HtmlPreviewProps> = ({
 				data-glass-plane="band"
 				className={cn(
 					"flex min-h-8 items-center justify-end gap-1",
-					"border-hairline border-b bg-surface px-2 py-1.5",
+					"border-hairline/50 border-b bg-canvas px-2 py-1.5",
 				)}
 			>
 				<Button

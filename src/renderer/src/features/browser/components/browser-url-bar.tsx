@@ -138,6 +138,10 @@ export interface AddressFocusRequest {
 export type AddressDismissIntent = "escape" | "cancel";
 
 export interface BrowserUrlBarProps {
+	/** True when hosted inside the docked Right Canvas (`chromeMode="canvas-integrated"`):
+	 * blends the 37px address row into `bg-canvas` with a recessed pill field while keeping
+	 * standalone `/browser` chrome unchanged. */
+	embedded?: boolean;
 	/** The row root, for the surface's anchor measurement (the native suggestion
 	 * child hangs from this box). Its own element rather than a wrapper so the
 	 * "exactly one element between strip and page" predicate is literally true. */
@@ -253,6 +257,7 @@ const ExtensionDetailsSource: FC<{
 };
 
 export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
+	embedded = false,
 	rootRef,
 	inputRef,
 	tabId,
@@ -1646,7 +1651,14 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			   instead and keeps the rule's space, not its paint. */
 			data-browser-address-row=""
 			data-glass-region="chrome"
-			className="flex h-(--browser-address-row-h) w-full items-center gap-1 border-control border-b bg-elevated px-2 py-1"
+			className={
+				embedded
+					? cn(
+							"flex h-(--browser-address-row-h) w-full items-center gap-1 border-b bg-canvas px-2.5 py-1",
+							startPage ? "border-transparent" : "border-hairline/40",
+						)
+					: "flex h-(--browser-address-row-h) w-full items-center gap-1 border-control border-b bg-elevated px-2 py-1"
+			}
 			data-tour-tag="browser-url-bar"
 		>
 			{detailsWanted && (
@@ -1662,6 +1674,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 				<Button
 					variant="ghost"
 					size="icon-sm"
+					className={embedded ? "text-ink-muted hover:text-ink" : undefined}
 					aria-label={pageBackLabel}
 					aria-keyshortcuts={back.aria}
 					disabled={disabled || !canGoBack}
@@ -1682,6 +1695,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
 						aria-label={pageForwardLabel}
 						aria-keyshortcuts={forward.aria}
 						disabled={disabled || !canGoForward}
@@ -1697,6 +1711,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
 						aria-label={t("ui.browser.browser_url_bar.stop_loading")}
 						disabled={disabled || startPage}
 						onClick={onStop}
@@ -1718,6 +1733,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
 						aria-label={t("ui.browser.browser_url_bar.reload")}
 						aria-keyshortcuts={reload.aria}
 						disabled={disabled || startPage}
@@ -1814,6 +1830,8 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 					data-address-rows={String(suggestions.rows.length)}
 					className={cn(
 						"pr-7 pl-8 focus-visible:outline-offset-1!",
+						embedded &&
+							"rounded-full border-transparent bg-surface hover:bg-surface/90 focus-visible:border-accent/60 focus-visible:bg-surface",
 						editing ? "font-mono text-mono-sm" : "text-ellipsis",
 						/* A LONG ADDRESS MUST NOT RUN UNDER THE HINT (Q5-1): the pill
 						   reserves its own trailing run in the field's CONTENT box, so

@@ -45,7 +45,7 @@ export const FileViewerState: FC<FileViewerStateProps> = ({
 	<div
 		data-glass-region="pane-leaf"
 		className={cn(
-			"flex h-full flex-col items-center justify-center gap-2 bg-elevated p-6 text-center",
+			"flex h-full flex-col items-center justify-center gap-2 bg-transparent p-6 text-center",
 		)}
 	>
 		<p
@@ -148,7 +148,7 @@ export const ViewerChrome: FC<{
 			data-glass-plane="band"
 			className={cn(
 				"flex min-h-8 shrink-0 items-center justify-end gap-2",
-				"border-hairline border-b bg-surface px-6 py-1.5",
+				"border-hairline/50 border-b bg-canvas px-4 py-1.5",
 			)}
 		>
 			{children}

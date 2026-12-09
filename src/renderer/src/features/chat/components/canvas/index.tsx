@@ -852,8 +852,10 @@ const CanvasComponent: FC<CanvasProps> = ({
 			data-tour-tag="canvas-container"
 			data-canvas-shortcuts
 			data-glass-region={embedded ? undefined : "pane"}
+			data-glass-plane={embedded ? "clear" : undefined}
 			className={cn(
-				"flex min-h-0 flex-1 flex-col bg-elevated",
+				"flex min-h-0 flex-1 flex-col",
+				embedded ? "bg-transparent" : "bg-elevated",
 				!embedded && "panel-top-pad h-full",
 			)}
 		>

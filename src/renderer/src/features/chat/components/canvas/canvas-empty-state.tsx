@@ -34,7 +34,7 @@ export const EmptyState: FC<{
 	<div
 		data-glass-region="pane-leaf"
 		className={cn(
-			"flex h-full flex-col items-center justify-center gap-2 bg-elevated p-6 text-center",
+			"flex h-full flex-col items-center justify-center gap-2 bg-transparent p-6 text-center",
 		)}
 	>
 		<h3 className={cn("text-heading text-ink")}>{title}</h3>

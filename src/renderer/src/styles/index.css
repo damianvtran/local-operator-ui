@@ -3110,7 +3110,10 @@ html[data-glass~="canvas"]
 	:is(input, textarea, select, button)[class~="bg-surface"],
 html[data-glass~="pane"]
 	[data-glass-region="pane"]
-	:is(input, textarea, select, button)[class~="bg-surface"],
+	:is(input, textarea, select, button):is(
+		[class~="bg-surface"],
+		[class~="bg-surface/75"]
+	),
 /*
  * A SEGMENTED CONTROL'S TRACK (`TabsList`, or any group marked `data-glass-well`
  * - an explicit opt-in, because matching every `bg-sunken` div would also catch
@@ -4853,6 +4856,16 @@ html[data-glass~="pane"]
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
 		transparent
 	);
+}
+html[data-glass~="pane"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
+	[data-glass-region="pane"]
+	[data-tour-tag="files-scroller"]
+	[data-glass-selected],
+html[data-glass~="canvas"]
+	[data-tour-tag="files-scroller"]
+	[data-glass-selected] {
+	background-color: var(--color-row-selected);
 }
 /* Active docked Right Canvas tab pill in the outer 40px top bar on Window glass
  * uses the same translucent selected-row ink veil so it blends over shell glass

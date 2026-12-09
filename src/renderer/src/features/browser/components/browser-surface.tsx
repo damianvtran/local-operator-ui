@@ -1102,11 +1102,15 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	if (waitingForBrowser) {
 		const status = (
 			<output
-				className="flex h-full flex-col items-center justify-center gap-3 bg-elevated p-6 text-center"
+				className={cn(
+					"flex h-full flex-col items-center justify-center gap-3 p-6 text-center",
+					isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+				)}
 				aria-live="polite"
 				aria-busy={availability.status !== "unavailable"}
 				data-tour-tag="browser-availability"
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
+				data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
 				data-browser-status={availability.status}
 			>
 				{availability.status === "unavailable" ? (
@@ -1156,8 +1160,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	if (!chrome.available) {
 		const status = (
 			<div
-				className="flex h-full items-center justify-center bg-elevated p-6"
+				className={cn(
+					"flex h-full items-center justify-center p-6",
+					isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+				)}
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
+				data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
 			>
 				<p className="text-body text-ink-muted">
 					{t("ui.browser.browser_surface.the_browser_is_only_available_in_the")}
@@ -1204,7 +1212,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			className={
 				isRoutePage
 					? "panel-flush relative flex min-h-0 flex-1 flex-col outline-none!"
-					: "relative flex h-full min-h-0 flex-col bg-elevated outline-none!"
+					: cn(
+							"relative flex h-full min-h-0 flex-col outline-none!",
+							isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+						)
 			}
 			/* The pane ground of the Browser ROUTE (inside the pane slot the enclosing
 			   `pane` region already owns the alpha and this one is cleared as nested).
@@ -1270,6 +1281,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    from and the width that decides which controls fold; it replaces
 			    `stripRef` because the row is what the list is attached to now. */}
 				<BrowserUrlBar
+					embedded={isCanvasIntegrated}
 					rootRef={rowRef}
 					inputRef={addressRef}
 					tabId={state?.activeTabId ?? null}
@@ -1447,7 +1459,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			{state?.pageControls?.notice && (
 				<output
 					aria-live="polite"
-					className="shrink-0 border-control border-b bg-elevated px-2 py-1 text-body-sm text-ink-muted"
+					data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
+					className={cn(
+						"shrink-0 border-b px-2 py-1 text-body-sm text-ink-muted",
+						isCanvasIntegrated
+							? "border-hairline/40 bg-canvas"
+							: "border-control bg-elevated",
+					)}
 				>
 					{state.pageControls.notice}
 				</output>
@@ -1617,7 +1635,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					   ground is cleared and the pane above owns the alpha. */
 					data-glass-region="pane-leaf"
 					className={cn(
-						"relative min-h-0 min-w-0 grow bg-elevated",
+						"relative min-h-0 min-w-0 grow",
+						isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.

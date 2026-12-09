@@ -357,7 +357,10 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 				data-right-canvas=""
 				data-active-tab-kind={activeTab?.kind ?? "none"}
 				data-glass-region={ground === "glass" ? "pane" : undefined}
-				className={cn("flex h-full min-h-0 flex-col bg-elevated")}
+				className={cn(
+					"flex h-full min-h-0 flex-col",
+					showTabStrip ? "bg-elevated" : "bg-canvas",
+				)}
 			>
 				{showTabStrip && (
 					<RightCanvasTabStrip
@@ -441,7 +444,11 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 						(codeReviewNotice !== null ? (
 							<div
 								data-slot-pane-notice={codeReviewNotice.kind}
-								className="flex min-h-0 flex-1 flex-col bg-elevated"
+								data-glass-plane="clear"
+								className={cn(
+									"flex min-h-0 flex-1 flex-col",
+									showTabStrip ? "bg-elevated" : "bg-canvas",
+								)}
 							>
 								<EmptyState
 									title={codeReviewNotice.title}

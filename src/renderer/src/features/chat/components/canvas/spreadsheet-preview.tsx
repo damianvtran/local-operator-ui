@@ -1081,7 +1081,7 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 				 * ground inside the pane. The grid above paints its own. */
 				data-glass-plane="band"
 				className={cn(
-					"flex h-10 shrink-0 items-center overflow-x-auto border-hairline border-t bg-surface px-2",
+					"flex h-10 shrink-0 items-center overflow-x-auto border-hairline/50 border-t bg-canvas px-2",
 				)}
 			>
 				<div

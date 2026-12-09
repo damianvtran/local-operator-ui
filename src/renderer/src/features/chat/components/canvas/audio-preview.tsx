@@ -10,7 +10,7 @@ const AudioPreviewComponent: FC<{ document: CanvasDocument }> = ({
 }) => (
 	<div
 		data-glass-plane="clear"
-		className="flex h-full w-full flex-col bg-elevated"
+		className="flex h-full w-full flex-col bg-canvas"
 	>
 		<ViewerChrome path={document.artifact ? null : document.path} />
 		{/* The player body is a PLANE: the viewer root already owns the region's

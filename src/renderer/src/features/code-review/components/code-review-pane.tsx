@@ -162,16 +162,20 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 			ref={rootRef}
 			data-code-review-pane=""
 			data-glass-region={embedded ? undefined : "pane"}
+			data-glass-plane={embedded ? "clear" : undefined}
 			aria-label={t("ui.code_review.code_review_pane.code_review")}
 			tabIndex={-1}
-			className={cn("flex h-full flex-col bg-elevated")}
+			className={cn(
+				"flex h-full flex-col",
+				embedded ? "bg-canvas" : "bg-elevated",
+			)}
 		>
 			<div
 				className={cn(
-					"flex shrink-0 items-center justify-between gap-2 px-2",
+					"flex shrink-0 items-center justify-between gap-2",
 					embedded
-						? "h-8"
-						: "h-10 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+						? "h-8 px-3"
+						: "h-10 px-2 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
 				)}
 				data-code-review-bar=""
 			>
@@ -240,7 +244,10 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 					<span className={cn("text-meta text-ink-dim")}>{refreshFailed}</span>
 				)}
 			</output>
-			<div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto")}>
+			<div
+				data-lo-pane-edge-cues=""
+				className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto")}
+			>
 				{phase === "loading" && (
 					<div className={cn("flex flex-col gap-2 px-3 py-3")}>
 						{[0, 1, 2].map((row) => (

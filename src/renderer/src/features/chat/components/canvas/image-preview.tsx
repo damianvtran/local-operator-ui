@@ -100,7 +100,7 @@ const ArtifactImagePreview: FC<{ document: CanvasDocument }> = ({
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
 			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-elevated")}
+			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-canvas")}
 		>
 			<ViewerChrome>
 				{artifact ? (
@@ -216,7 +216,7 @@ const PathImagePreview: FC<{ document: CanvasDocument }> = ({ document }) => {
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
 			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-elevated")}
+			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-canvas")}
 		>
 			<ViewerChrome path={document.path}>
 				{/*

@@ -1160,7 +1160,12 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 			return <ConsoleEmpty onCreate={createFromPress} />;
 		}
 		return (
-			<div className={cn("flex min-h-0 grow flex-col")}>
+			<div
+				className={cn(
+					"flex min-h-0 grow flex-col",
+					embedded && "mx-2 mb-2 overflow-hidden rounded-md",
+				)}
+			>
 				{/* The ended banner is ABOVE the history rather than instead of it (§7.3):
 				    a replayed surface shows what it printed and says that nothing is
 				    running. `live: false` is the relaunch case and gets its own sentence. */}
@@ -1327,10 +1332,12 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				 * summary switches to a compact spelling and the title yields below
 				 * 420px rather than overprinting or spilling the Close control.
 				 */
-				"relative flex h-full flex-col bg-elevated @container/consolepane",
+				"relative flex h-full flex-col @container/consolepane",
+				embedded ? "bg-canvas" : "bg-elevated",
 				!embedded && "panel-top-pad",
 			)}
 			data-glass-region={embedded ? undefined : "pane"}
+			data-glass-plane={embedded ? "clear" : undefined}
 			data-tour-tag="console-pane"
 		>
 			{/*
@@ -1339,10 +1346,10 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 			 */}
 			<div
 				className={cn(
-					"flex shrink-0 items-center justify-between gap-2 px-2",
+					"flex shrink-0 items-center justify-between gap-2",
 					embedded
-						? "h-8"
-						: "h-10 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+						? "h-8 px-3"
+						: "h-10 px-2 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
 				)}
 				data-tour-tag="console-pane-header"
 			>

@@ -2030,7 +2030,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				// canvas panel has been dragged rather than to the window. A
 				// viewport breakpoint is the wrong instrument inside a resizable
 				// dock: it reports 1440px while the panel is 400px.
-				"@container relative flex h-full w-full flex-col overflow-hidden bg-surface",
+				"@container relative flex h-full w-full flex-col overflow-hidden bg-canvas",
 			)}
 		>
 			{/*
@@ -2080,7 +2080,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 					// is below it, so it belongs to the document rather than to the
 					// panel chrome above. The hairline is what stops it reading as
 					// content.
-					"border-hairline border-b bg-surface px-2",
+					"border-hairline/50 border-b bg-canvas px-3",
 				)}
 			>
 				<TextStyleDropdown
@@ -2306,7 +2306,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				className={cn(
 					// 24px at the panel's narrowest, 32px once there is room. The old
 					// flat 32px took 64px of a 400px panel.
-					"flex-1 overflow-y-auto bg-surface px-6 py-6 @min-[560px]:px-8 @min-[560px]:py-8",
+					"flex-1 overflow-y-auto bg-canvas px-6 py-6 @min-[560px]:px-8 @min-[560px]:py-8",
 					editorProseClasses,
 				)}
 			>
