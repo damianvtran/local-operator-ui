@@ -1,8 +1,8 @@
 /**
- * Whether the transcript column keeps its TOP anchor for the pane it is about
- * to paint.
+ * Whether the cached paint allows the transcript column to keep its top anchor.
+ * The column also checks current history and render-window coverage.
  *
- * THE RULE, in one place because two files have to agree about it: a pane
+ * The cache rule: a pane
  * showing a CACHED FRAGMENT (`PaintedConversation.complete` false) must not
  * top-anchor until it has applied history. The owner can answer with live
  * metadata before that; the connection's freshness doesn't place the rows. The
@@ -15,8 +15,8 @@
  * last row +212.6 px, 26/26 and 16/16 runs at 500/700 KB tool results, 0 px on
  * 120-350 KB results and on genuinely short conversations.
  *
- * A complete paint or a pane with no cached coverage claim keeps the normal
- * short-conversation anchor. The stream clears the claim with applied history.
+ * A complete paint or no cached coverage claim leaves the choice to the pane.
+ * The stream clears the claim with applied history.
  */
 export function paintKeepsTopAnchor(complete?: boolean | null): boolean {
 	return complete !== false;

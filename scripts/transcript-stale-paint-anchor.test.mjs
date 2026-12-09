@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { act, createElement as h } from "react";
 
 /*
- * THE TRANSCRIPT COLUMN DOES NOT TOP-ANCHOR A CACHED FRAGMENT.
+ * THE TRANSCRIPT COLUMN DOES NOT TOP-ANCHOR A PARTIAL HISTORY TAIL.
  *
  * THE DEFECT (P2 of the session-switch plan; probe `short-cache-probe.md`,
  * reproduced on a built renderer). A cached return paints the newest suffix the
@@ -27,9 +27,9 @@ import { act, createElement as h } from "react";
  * assertion is the CLASS LIST that decides the layout - the anchor token is
  * present or absent - and the pixels are the probe's, cited above.
  *
- * The last test is the one that would have caught the regression this file
- * exists for: it walks the stale mount to the snapshot's commit and asserts
- * that the only token that changes is the anchor itself.
+ * Coverage can be partial even after a live read: the cursor may owe older
+ * pages or the local render window may hold rows back. Assert the same column
+ * across those transitions as well as across cache replacement.
  */
 
 const bootstrapDOM = new JSDOM("<!doctype html>", {
@@ -92,7 +92,7 @@ after(() => {
 });
 
 const queryClient = new QueryClient({
-	defaultOptions: { queries: { retry: false } },
+	defaultOptions: { queries: { retry: false, gcTime: 0 } },
 });
 
 const bundle = await build({
@@ -141,12 +141,12 @@ await unlink(bundlePath);
 
 const TS = 1_760_000_000_000;
 
-const transcriptOf = (records) => ({
+const transcriptOf = (records, hasMore = false) => ({
 	records,
 	index: new Map(records.map((record, position) => [record.id, position])),
 	generation: 1,
 	oldestId: null,
-	hasMore: false,
+	hasMore,
 	argsByCall: new Map(),
 });
 
@@ -170,16 +170,26 @@ const answerRecord = (id) => ({
 
 /* Two rows: shorter than any pane, which is the shape the anchor is about. */
 const SHORT = [userRecord("user:1"), answerRecord("answer:1")];
+const withEarlierTurns = (turns) => [
+	...Array.from({ length: turns }, (_, i) => [
+		userRecord(`old-user:${i}`),
+		answerRecord(`old-answer:${i}`),
+	]).flat(),
+	...SHORT,
+];
 
 const element = (records, over = {}) =>
 	h(
 		QueryClientProvider,
 		{ client: queryClient },
 		h(CanonicalTranscript, {
-			transcript: transcriptOf(records),
+			transcript: transcriptOf(records, over.hasMore),
 			gate: null,
 			waiting: false,
-			loadingOlder: false,
+			loadingOlder: over.loadingOlder ?? false,
+			olderFailed: over.olderFailed ?? false,
+			olderTransportDown: over.olderTransportDown,
+			hydrationProven: over.hydrationProven ?? true,
 			onLoadOlder: async () => true,
 			containerRef: { current: null },
 			isSmallView: false,
@@ -207,8 +217,8 @@ const mount = (records, over = {}) => {
 		container,
 		// The snapshot's commit: same pane, the rows now the owner's and the paint's
 		// own claim withdrawn.
-		confirm: (next = {}) => {
-			act(() => root.render(element(records, { ...over, ...next })));
+		confirm: (next = {}, nextRecords = records) => {
+			act(() => root.render(element(nextRecords, { ...over, ...next })));
 		},
 		unmount: () => {
 			act(() => root.unmount());
@@ -226,6 +236,9 @@ const column = (container) =>
  * and this one runs per assertion.
  */
 const WHITESPACE = /\s+/;
+const LOAD_EARLIER = /Load earlier messages/;
+const TRY_AGAIN = /Try again/;
+const HISTORY_START = /Start of conversation/;
 
 const tokensOf = (container) => {
 	const node = column(container);
@@ -254,25 +267,92 @@ test("a stale pane holding an incomplete paint does not top-anchor", () => {
 	unmount();
 });
 
-test("a stale pane holding the whole conversation keeps the top anchor", () => {
-	const { container, unmount } = mount(SHORT, {
+test("a complete paint keeps the top anchor while durable proof is pending", (t) => {
+	const { container, confirm, unmount } = mount(SHORT, {
 		stale: true,
 		paintComplete: true,
+		hydrationProven: false,
 	});
+	t.after(unmount);
 	assert.ok(
 		tokensOf(container).has("mb-auto"),
 		"a genuinely short conversation is top-aligned today and a complete paint has no taller page to land",
 	);
-	unmount();
-});
-
-test("a live pane keeps the top anchor", () => {
-	const { container, unmount } = mount(SHORT);
+	confirm({ stale: false });
 	assert.ok(
 		tokensOf(container).has("mb-auto"),
-		"the ordinary short conversation is unchanged: nothing is stale, so nothing is a fragment",
+		"metadata did not replace the complete paint",
 	);
-	unmount();
+});
+
+test("a complete short conversation keeps the top anchor even while the paging slot settles", (t) => {
+	const { container, confirm, unmount } = mount(SHORT);
+	t.after(unmount);
+	assert.ok(
+		tokensOf(container).has("mb-auto"),
+		"the ordinary short conversation has neither a cache claim nor missing history",
+	);
+	confirm({ loadingOlder: true });
+	assert.ok(
+		tokensOf(container).has("mb-auto"),
+		"loading chrome does not change coverage",
+	);
+});
+
+test("a hydrated transcript stays bottom-packed when it shrinks to a paged tail", (t) => {
+	const full = withEarlierTurns(20);
+	const { container, confirm, unmount } = mount(full);
+	t.after(unmount);
+	assert.ok(
+		tokensOf(container).has("mb-auto"),
+		"full history has the ordinary anchor",
+	);
+	assert.ok(container.querySelector('[data-record-id="old-user:0"]'));
+	confirm({ hasMore: true }, SHORT);
+	assert.equal(container.querySelector('[data-record-id="old-user:0"]'), null);
+	assert.match(column(container).textContent, LOAD_EARLIER);
+	assert.equal(
+		tokensOf(container).has("mb-auto"),
+		false,
+		"a fresh page with older durable history is a tail, not a short conversation",
+	);
+});
+
+test("a local render window is still a tail even when the durable cursor is exhausted", (t) => {
+	const { container, unmount } = mount(withEarlierTurns(40));
+	t.after(unmount);
+	assert.equal(container.querySelector('[data-record-id="old-user:0"]'), null);
+	assert.match(column(container).textContent, LOAD_EARLIER);
+	assert.equal(tokensOf(container).has("mb-auto"), false);
+});
+
+test("a failed earlier-page read stays bottom-packed even if transport hides its action", (t) => {
+	const { container, confirm, unmount } = mount(SHORT, {
+		hasMore: true,
+		olderFailed: true,
+	});
+	t.after(unmount);
+	assert.match(column(container).textContent, TRY_AGAIN);
+	const before = tokensOf(container);
+	confirm({ olderTransportDown: true });
+	assert.doesNotMatch(column(container).textContent, TRY_AGAIN);
+	assert.equal(tokensOf(container).has("mb-auto"), false);
+	assert.deepEqual(tokensOf(container), before);
+});
+
+test("a default false cursor cannot top-anchor an unproven live tail", (t) => {
+	const { container, confirm, unmount } = mount(SHORT, {
+		hydrationProven: false,
+	});
+	t.after(unmount);
+	assert.doesNotMatch(column(container).textContent, HISTORY_START);
+	assert.equal(tokensOf(container).has("mb-auto"), false);
+	confirm({ hydrationProven: true });
+	assert.match(column(container).textContent, HISTORY_START);
+	assert.ok(
+		tokensOf(container).has("mb-auto"),
+		"the proven complete conversation can top-anchor",
+	);
 });
 
 test("a stale caller with no cached paint behind it keeps the top anchor", () => {
@@ -284,14 +364,21 @@ test("a stale caller with no cached paint behind it keeps the top anchor", () =>
 	unmount();
 });
 
-test("the snapshot's commit adds the anchor and changes nothing else", () => {
+test("hydration only adds the anchor when it proves there is no older history", (t) => {
 	const { container, unmount, confirm } = mount(SHORT, {
 		stale: true,
 		paintComplete: false,
 	});
+	t.after(unmount);
 	const before = tokensOf(container);
 	assert.equal(before.has("mb-auto"), false, "fragment: bottom-packed");
-	confirm({ stale: false, paintComplete: null });
+	confirm({ stale: false, paintComplete: null, hasMore: true });
+	assert.deepEqual(
+		tokensOf(container),
+		before,
+		"the first usable page is still a tail",
+	);
+	confirm({ stale: false, paintComplete: null, hasMore: false });
 	const after = tokensOf(container);
 	assert.ok(
 		after.has("mb-auto"),
@@ -304,7 +391,6 @@ test("the snapshot's commit adds the anchor and changes nothing else", () => {
 		{ added: ["mb-auto"], removed: [] },
 		"the ONE token that moves between the stale frame and the reconciled one is the anchor - any other difference would be a second layout change riding along",
 	);
-	unmount();
 });
 
 /*

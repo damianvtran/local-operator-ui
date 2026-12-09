@@ -6869,11 +6869,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		transcript.viewEpoch,
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
-	/*
-	 * The column's anchor depends on the rows' coverage, even if their owner's
-	 * live metadata has already arrived (see `paint-top-anchor.ts`).
-	 */
-	const topAnchor = paintKeepsTopAnchor(paintComplete);
 
 	/*
 	 * The END of the click-to-visible trace: the first commit that paints a
@@ -7080,6 +7075,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const showOlderHistory =
 		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	// A fresh page or local render window can still be only the tail. Read
+	// coverage, not the slot's transient loading/failure state or action visibility.
+	// Without a cache claim, a visible, unproven history cannot claim the start
+	// either. Leave the placeholder and the cache's own coverage rule alone.
+	const partialHistory =
+		!holdPlaceholder &&
+		(transcript.hasMore ||
+			hidden > 0 ||
+			(showOlderHistory && !hydrationProven && paintComplete === null));
+	const topAnchor = !partialHistory && paintKeepsTopAnchor(paintComplete);
 	const transportDown = olderTransportDown ?? status !== "live";
 	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
 	// pager to the selected pane, and let only its own authoritative rows start
@@ -10189,13 +10194,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * `scrollable`-conditioned `justify-end`, which would need a threshold to
 						 * tune and could oscillate around the fill point.
 						 *
-						 * AND IT IS WITHDRAWN WHILE THE ROWS ARE A STALE CACHED FRAGMENT
-						 * (`topAnchor`, from `paint-top-anchor.ts`). "Only while it fits" is the
-						 * defect on that path: a cached suffix often fits the pane, and the page
-						 * that replaces it usually does not, so the margin would resolve to zero
-						 * at the moment the page lands and every row would jump by the leftover
-						 * height. Bottom-packing the fragment from its first frame is the same
-						 * layout the page will leave behind, so the landing moves nothing.
+						 * WITHDRAW IT FOR A PARTIAL TAIL, cached or fresh (`topAnchor` above).
+						 * Otherwise a shrinking or newly opened suffix that fits is packed at
+						 * the top, leaving the unused space next to the composer. A taller page
+						 * can then return the rows to the bottom in one jump. This changes only
+						 * where spare space goes; the scroll origin and reader's offset are
+						 * still owned by the existing scroll layout.
 						 *
 						 * The empty state is untouched by it: a collapsed pane is `h-0` (see
 						 * `collapsed` above), so there is no free space for a margin to absorb

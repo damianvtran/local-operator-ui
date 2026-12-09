@@ -1051,9 +1051,19 @@ test("a sparse destination snapshot does not re-anchor a warm fragment before hi
 		"metadata without history cannot move the same rows",
 	);
 
-	await act(async () => tail.resolve({ ...page, has_more: false }));
+	// A tail read only advances the stored paging cursor if it reaches further
+	// back. Flipping has_more on the same seed rows would leave the pager open.
+	const first = entry("u0", S - 10, {
+		kind: "message",
+		role: "user",
+		content: [{ text: "Please review the invoice ledger." }],
+	});
+	await act(async () =>
+		tail.resolve({ ...page, entries: [first, ...entries], has_more: false }),
+	);
 	await record("durable tail");
 	assert.equal(records.at(-1).diag.hydrated, true);
+	assert.equal(records.at(-1).diag.hasMore, false);
 	assert.equal(
 		topAnchored(),
 		true,
