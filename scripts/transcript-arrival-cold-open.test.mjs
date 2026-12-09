@@ -485,6 +485,56 @@ test("an existing conversation paints a sent row before and through the owner's 
 		[...entries, durable].map(({ id }) => id),
 	);
 	assert.equal(sentRows().length, 1);
+
+	await t.test(
+		"a local note cannot hold a later send ahead of queued catch-up",
+		async () => {
+			const sent = {
+				...user("Sent after the local note."),
+				id: "00000000-0000-4000-8000-000000000002",
+				journal_seq: durable.journal_seq + 2,
+			};
+			const queued = {
+				...user("Earlier queued delivery."),
+				id: "00000000-0000-4000-8000-000000000003",
+				journal_seq: durable.journal_seq + 1,
+			};
+			await act(async () => view.addNote("Synthetic move receipt."));
+			await flush();
+			assert.ok(rowWith(container, "Synthetic move receipt."));
+			await act(async () =>
+				paintPendingSend(FRONTEND.session_id, {
+					id: sent.id,
+					text: "Sent after the local note.",
+					images: [],
+				}),
+			);
+			await flush();
+			await deliver(
+				frame(8, "open", { subscription_id: "sent-only", gap: true }),
+				snapshot(9, [sent], true),
+			);
+			await deliver(
+				frame(10, "open", { subscription_id: "incl-queued", gap: true }),
+				snapshot(11, [queued, sent], true),
+				frame(12, "event", {
+					type: "journal_order_ready",
+					journal_generation: generation,
+					rows: [queued, sent].map(({ id, journal_seq }) => ({
+						id,
+						journal_seq,
+					})),
+				}),
+			);
+			const painted = container.querySelectorAll(
+				`[data-record-id="${sent.id}"], [data-record-id="${queued.id}"]`,
+			);
+			assert.deepEqual(
+				Array.from(painted, (node) => node.dataset.recordId),
+				[queued.id, sent.id],
+			);
+		},
+	);
 });
 
 test("a cold-opened mid-turn conversation's history does not arrive when its id lands with it", async (t) => {

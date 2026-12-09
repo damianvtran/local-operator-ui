@@ -95,6 +95,125 @@ test("quiet off-page echo heals from metadata only, survives seal/RPC failure, i
 	assert.equal(R.sealDisjointBlock(state, { id: "newer", ts: 50000 }), state);
 });
 
+const startWithUnplacedRow = () =>
+	R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		page([row("before", undefined, 0)], "scope-A", {
+			journal_order_state: "building",
+		}),
+		{ authoritative: true },
+	);
+
+for (const noteFirst of [false, true]) {
+	test(`a renderer-only note ${noteFirst ? "behind a source row" : "at the tail"} cannot hold a confirmed send`, () => {
+		let state = startWithUnplacedRow();
+		const note = (next) =>
+			R.appendLocalNote(next, "Local move receipt", "info");
+		if (noteFirst) state = note(state);
+		state = R.applyEvent(state, {
+			type: "message_end",
+			message: msg("live", "assistant"),
+		});
+		if (!noteFirst) state = note(state);
+		state = R.appendPendingUser(state, "sent", "Just sent", []);
+		state = R.applyHistoryPage(state, page([row("sent", 102)]));
+		assert.deepEqual(
+			ids(state).filter((id) => id === "live" || id === "sent"),
+			["live", "sent"],
+			"the real row is still unresolved; its position must not be abandoned",
+		);
+
+		state = R.applyEvent(state, {
+			type: "journal_order_ready",
+			journal_generation: "scope-A",
+			rows: [{ id: "live", journal_seq: 100 }],
+		});
+		assert.deepEqual(
+			ids(state).filter((id) => id === "before" || id === "sent"),
+			["before", "sent"],
+			"walking past the note still waits for a real row behind it",
+		);
+		state = R.applyHistoryPage(
+			state,
+			page([row("queued", 101), row("sent", 102)]),
+			{ authoritative: true },
+		);
+		state = R.applyEvent(state, {
+			type: "journal_order_ready",
+			journal_generation: "scope-A",
+			rows: [{ id: "before", journal_seq: 99 }],
+		});
+		assert.deepEqual(
+			state.records.filter(({ kind }) => kind !== "notice").map(({ id }) => id),
+			["before", "live", "queued", "sent"],
+			"owner order wins once all real predecessors have coordinates",
+		);
+	});
+}
+
+for (const throughSourceRow of [false, true]) {
+	test(`reusing a compose slot cannot move a confirmed send ${throughSourceRow ? "behind a stable row" : "that followed the old compose"}`, () => {
+		const compose = (tool_call_id, supersedes_tool_call_id) => ({
+			type: "tool_call_compose",
+			tool_call_id,
+			tool_name: "read",
+			argument_bytes: 12,
+			supersedes_tool_call_id,
+		});
+		let state = R.applyEvent(startWithUnplacedRow(), compose("compose:0"));
+		if (throughSourceRow) {
+			state = R.applyEvent(state, {
+				type: "message_start",
+				message: msg("live", "assistant", ""),
+			});
+			state = R.applyEvent(state, {
+				type: "message_end",
+				message: msg("live", "assistant", "Earlier live message"),
+			});
+		}
+		state = R.appendPendingUser(state, "sent", "Just sent", []);
+		if (throughSourceRow) {
+			// Learn the stable row's fact while it still follows the first call.
+			// A subsequent page cannot restamp a row that already has an ordinal.
+			state = R.applyEvent(state, {
+				type: "journal_order_ready",
+				journal_generation: "scope-A",
+				rows: [{ id: "live", journal_seq: 7 }],
+			});
+		}
+		state = R.applyEvent(state, compose("real-0", "compose:0"));
+		assert.equal(state.index.has("tool:compose:0"), false);
+		assert.ok(state.index.has("tool:real-0"));
+		state = R.applyHistoryPage(
+			state,
+			page([row("sent", 8), row("answer", 9, 0, msg("answer", "assistant"))]),
+		);
+		const whileUnresolved = ids(state).filter(
+			(id) => id === "before" || id === "sent",
+		);
+		state = R.applyEvent(state, {
+			type: "journal_order_ready",
+			journal_generation: "scope-A",
+			rows: [{ id: "before", journal_seq: 6 }],
+		});
+		const exchange = () =>
+			ids(state).filter((id) => id === "sent" || id === "answer");
+		assert.deepEqual(exchange(), ["sent", "answer"]);
+		state = R.applyEvent(state, compose("compose:0"));
+		assert.ok(state.index.has("tool:compose:0"));
+		assert.deepEqual(
+			exchange(),
+			["sent", "answer"],
+			"a different call cannot revoke known order",
+		);
+		assert.deepEqual(
+			whileUnresolved,
+			["before", "sent"],
+			"bypassing the slot must not abandon a real unresolved predecessor",
+		);
+	});
+}
+
 test("same-id live payload update cannot erase proven position or move sender/body to another row", () => {
 	let state = start([
 		row("a", 0, 3, msg("a", "assistant", "old")),
