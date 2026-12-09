@@ -140,7 +140,8 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 			return (
 				<div
 					data-right-canvas-subagent="unavailable"
-					className="flex min-h-0 flex-1 flex-col bg-elevated"
+					data-glass-plane={glassSurface ? "clear" : undefined}
+					className="flex min-h-0 flex-1 flex-col bg-transparent"
 				>
 					<EmptyState
 						title={t("ui.canvas.right_strip.subagent_unavailable")}
@@ -183,7 +184,7 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 				{showLineageBar && (
 					<div
 						data-right-canvas-subagent-lineage=""
-						className="flex h-8 shrink-0 items-center justify-between gap-2 border-hairline/60 border-b px-2"
+						className="flex h-8 shrink-0 items-center justify-between gap-2 border-hairline/40 border-b px-3"
 					>
 						<nav
 							aria-label={t("ui.chat.run_details.pane_label")}

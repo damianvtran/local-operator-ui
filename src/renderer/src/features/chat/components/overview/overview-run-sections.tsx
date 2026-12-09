@@ -3,9 +3,11 @@
  * `todos`, `subagents`, `jobs`, `monitors`, `wakes`, and `mcp`.
  *
  * Isolation & hoisting invariants (`redesign-spec.md` §3.4, §6.1):
- * - `useRunDetailsClock` lives strictly inside `OverviewSubagentsSection` and
- *   `OverviewJobsSection` so untimed sections (`todos`, `monitors`, `wakes`)
- *   and `ChatContent` NEVER re-render on elapsed ticks.
+ * - `useRunDetailsClock` lives strictly inside `OverviewJobsList`, and Overview
+ *   subagent elapsed ticks live strictly inside the mounted
+ *   `<SubagentHoverCardBody>` via `useChildRowClock` (zero 1Hz ticks while
+ *   unhovered), so untimed sections (`todos`, `monitors`, `wakes`) and
+ *   `ChatContent` NEVER re-render on elapsed ticks.
  * - `useJobCancel` + `<JobCancelPopover>`, `useMonitorCancel` +
  *   `<MonitorCancelDialog>`, and `useWakeCancel` + `<WakeCancelPopover>` are
  *   hoisted ABOVE each section's `length > 0` gate so cancel confirmations and
@@ -13,23 +15,35 @@
  */
 
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
-import { Button } from "@shared/components/ui";
-import { t } from "@shared/i18n";
+import {
+	Button,
+	HoverCard,
+	HoverCardContent,
+	type HoverCardContentProps,
+	HoverCardTrigger,
+} from "@shared/components/ui";
+import { t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
-	Check,
-	ChevronDown,
-	ChevronRight,
 	CircleAlert,
-	CircleDashed,
 	type LucideIcon,
 	Square,
 	SquareCheck,
 	SquareDashed,
 	SquareSlash,
 } from "lucide-react";
-import { type FC, memo, useMemo, useState } from "react";
+import {
+	type FC,
+	type ReactElement,
+	type KeyboardEvent as ReactKeyboardEvent,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { MusicJobMotif } from "../../canonical/music-job-motif";
 import { JobCancelPopover } from "../run-details/job-cancel-popover";
 import {
@@ -45,17 +59,21 @@ import {
 	type TodoItemStatus,
 	type TodoItemView,
 	childOpenable,
+	childStateLabel,
 	isOpenRow,
 	mcpProblemNames,
-	mcpServersAreCold,
 } from "../run-details/run-detail-model";
 import { MonitorRowView } from "../run-details/run-detail-monitors";
 import {
-	DetailLine,
+	NumberRun,
 	SubagentRowBody,
+	SubagentStateIcon,
 } from "../run-details/run-detail-row-parts";
 import { RunDetailWakes } from "../run-details/run-detail-wakes";
-import { useRunDetailsClock } from "../run-details/run-details-clock";
+import {
+	useChildRowClock,
+	useRunDetailsClock,
+} from "../run-details/run-details-clock";
 import { useJobCancel } from "../run-details/use-job-cancel";
 import type { McpRemedyControls } from "../run-details/use-mcp-remedy";
 import { useMonitorCancel } from "../run-details/use-monitor-cancel";
@@ -69,11 +87,23 @@ import {
 	OVERVIEW_SECTION_ROW_CAP,
 } from "./overview-card-layout";
 import {
+	OVERVIEW_ROW_CLASS,
 	OverviewDisclosureButton,
 	OverviewSectionHeader,
 	OverviewSectionShell,
 	useSectionAutoExpand,
+	useSectionCollapsedByDefault,
 } from "./overview-section-shell";
+
+type SubagentCardOpenedListener = (openedId: number) => void;
+let nextSubagentCardId = 1;
+const activeSubagentCardListeners = new Set<SubagentCardOpenedListener>();
+
+function notifySubagentCardOpened(openedId: number): void {
+	for (const listener of activeSubagentCardListeners) {
+		listener(openedId);
+	}
+}
 
 const TODO_MARK: Record<TodoItemStatus, LucideIcon> = {
 	pending: Square,
@@ -141,6 +171,14 @@ export const OverviewTodosSection: FC<OverviewTodosSectionProps> = memo(
 		useI18nLocale();
 		const [showCompleted, setShowCompleted] = useState(false);
 		const [showAllActive, setShowAllActive] = useState(false);
+		const [showAllSettled, setShowAllSettled] = useState(false);
+		const [prevSessionId, setPrevSessionId] = useState(sessionId);
+		if (prevSessionId !== sessionId) {
+			setPrevSessionId(sessionId);
+			setShowCompleted(false);
+			setShowAllActive(false);
+			setShowAllSettled(false);
+		}
 		const openTodos = details?.openTodos ?? 0;
 		const { expanded, toggle } = useSectionAutoExpand(openTodos, sessionId);
 
@@ -178,6 +216,9 @@ export const OverviewTodosSection: FC<OverviewTodosSectionProps> = memo(
 		const visibleActive = showAllActive
 			? activeItems
 			: activeItems.slice(0, OVERVIEW_SECTION_ROW_CAP);
+		const visibleSettled = showAllSettled
+			? settledItems
+			: settledItems.slice(0, OVERVIEW_SECTION_ROW_CAP);
 
 		return (
 			<OverviewSectionShell sectionId="todos">
@@ -186,48 +227,70 @@ export const OverviewTodosSection: FC<OverviewTodosSectionProps> = memo(
 					count={`${doneCount}/${details.totalTodos}`}
 					collapsible
 					expanded={expanded}
+					resetKey={sessionId}
 					onToggle={toggle}
 				/>
 				{expanded && (
 					<div className="flex flex-col">
-						{visibleActive.length > 0 && (
-							<ul className="flex flex-col">
-								{visibleActive.map((entry) => (
-									<OverviewTodoRow key={entry.key} item={entry.item} />
-								))}
-							</ul>
-						)}
-						{activeItems.length > OVERVIEW_SECTION_ROW_CAP && (
-							<OverviewDisclosureButton
-								label={
-									showAllActive
-										? t("ui.chat.overview.show_less")
-										: t("ui.chat.overview.see_all")
-								}
-								ariaExpanded={showAllActive}
-								onClick={() => setShowAllActive((prev) => !prev)}
-							/>
-						)}
-						{settledItems.length > 0 && (
+						{activeItems.length > 0 ? (
 							<>
-								{showCompleted && (
-									<ul className="flex flex-col">
-										{settledItems.map((entry) => (
-											<OverviewTodoRow key={entry.key} item={entry.item} />
-										))}
-									</ul>
+								<ul className="flex flex-col">
+									{visibleActive.map((entry) => (
+										<OverviewTodoRow key={entry.key} item={entry.item} />
+									))}
+								</ul>
+								{activeItems.length > OVERVIEW_SECTION_ROW_CAP && (
+									<OverviewDisclosureButton
+										label={
+											showAllActive
+												? t("ui.chat.overview.show_less")
+												: t("ui.chat.overview.see_all")
+										}
+										ariaExpanded={showAllActive}
+										onClick={() => setShowAllActive((prev) => !prev)}
+									/>
 								)}
-								<OverviewDisclosureButton
-									label={
-										showCompleted
-											? t("ui.chat.overview.show_less")
-											: t("ui.chat.overview.show_completed", {
-													count: settledItems.length,
-												})
-									}
-									ariaExpanded={showCompleted}
-									onClick={() => setShowCompleted((prev) => !prev)}
-								/>
+								{settledItems.length > 0 && (
+									<>
+										{showCompleted && (
+											<ul className="flex flex-col">
+												{settledItems.map((entry) => (
+													<OverviewTodoRow key={entry.key} item={entry.item} />
+												))}
+											</ul>
+										)}
+										<OverviewDisclosureButton
+											label={
+												showCompleted
+													? t("ui.chat.overview.show_less")
+													: t("ui.chat.overview.show_completed", {
+															count: settledItems.length,
+														})
+											}
+											ariaExpanded={showCompleted}
+											onClick={() => setShowCompleted((prev) => !prev)}
+										/>
+									</>
+								)}
+							</>
+						) : (
+							<>
+								<ul className="flex flex-col">
+									{visibleSettled.map((entry) => (
+										<OverviewTodoRow key={entry.key} item={entry.item} />
+									))}
+								</ul>
+								{settledItems.length > OVERVIEW_SECTION_ROW_CAP && (
+									<OverviewDisclosureButton
+										label={
+											showAllSettled
+												? t("ui.chat.overview.show_less")
+												: t("ui.chat.overview.see_all")
+										}
+										ariaExpanded={showAllSettled}
+										onClick={() => setShowAllSettled((prev) => !prev)}
+									/>
+								)}
 							</>
 						)}
 					</div>
@@ -238,47 +301,218 @@ export const OverviewTodosSection: FC<OverviewTodosSectionProps> = memo(
 );
 OverviewTodosSection.displayName = "OverviewTodosSection";
 
+/**
+ * Hover card body mounted strictly while the subagent hover card is open.
+ * Owns `useChildRowClock` so running elapsed time ticks smoothly at 1Hz ONLY
+ * while hovered and never runs an interval for idle/unhovered Overview rows.
+ */
+const SubagentHoverCardBody: FC<{
+	row: SubagentRow;
+	measuredAtMs: number;
+	measuredAtRealMs: number;
+}> = ({ row, measuredAtMs, measuredAtRealMs }) => {
+	const live = useChildRowClock(row, { measuredAtMs, measuredAtRealMs });
+	const stateLabel = childStateLabel(live, "subagent");
+
+	return (
+		<>
+			<div className="flex items-start gap-2">
+				<span className="mt-0.5 shrink-0">
+					<SubagentStateIcon status={live.status} />
+				</span>
+				<span
+					dir="auto"
+					className={cn(
+						"line-clamp-2 min-w-0 flex-1 font-medium text-body-sm text-ink",
+						USER_CONTENT_CLASS,
+					)}
+				>
+					{live.label}
+				</span>
+				<span
+					data-overview-subagent-status={live.status}
+					className={cn(
+						"inline-flex h-5 shrink-0 items-center rounded-sm px-1.5 text-meta",
+						live.status === "failed"
+							? "bg-danger-wash text-danger"
+							: "bg-row-hover text-ink-muted",
+					)}
+				>
+					{stateLabel}
+				</span>
+			</div>
+			<NumberRun row={live} includeModel wrap className="mt-2" />
+			{(live.errorLine || live.activity) && (
+				<div className="mt-2 border-hairline/60 border-t pt-2">
+					{live.errorLine ? (
+						<p
+							dir="auto"
+							className={cn(
+								"line-clamp-4 break-words font-mono text-ink-muted text-mono-sm leading-4",
+								USER_CONTENT_CLASS,
+							)}
+						>
+							{live.errorLine}
+						</p>
+					) : (
+						<p
+							dir="auto"
+							className={cn(
+								"line-clamp-3 break-words text-ink-muted text-meta leading-4",
+								USER_CONTENT_CLASS,
+							)}
+						>
+							{live.activity}
+						</p>
+					)}
+				</div>
+			)}
+		</>
+	);
+};
+
+const SubagentRowHoverCard: FC<{
+	row: SubagentRow;
+	measuredAtMs: number;
+	measuredAtRealMs: number;
+	side: HoverCardContentProps["side"];
+	children: ReactElement;
+}> = ({ row, measuredAtMs, measuredAtRealMs, side, children }) => {
+	const [open, setOpen] = useState(false);
+	const cardIdRef = useRef<number | null>(null);
+	if (cardIdRef.current === null) {
+		cardIdRef.current = nextSubagentCardId++;
+	}
+
+	const handleOpenChange = useCallback((next: boolean) => {
+		setOpen(next);
+		if (next && cardIdRef.current !== null) {
+			notifySubagentCardOpened(cardIdRef.current);
+		}
+	}, []);
+
+	// Keep at most one Overview subagent hover card open across mixed pointer +
+	// keyboard focus interactions.
+	useEffect(() => {
+		if (!open) return;
+		const myId = cardIdRef.current;
+		const onOtherOpened: SubagentCardOpenedListener = (openedId) => {
+			if (openedId !== myId) setOpen(false);
+		};
+		activeSubagentCardListeners.add(onOtherOpened);
+		return () => {
+			activeSubagentCardListeners.delete(onOtherOpened);
+		};
+	}, [open]);
+
+	// Close immediately whenever any ancestor scroller (window or Overview body)
+	// moves so the floating preview never drifts from its trigger row.
+	useEffect(() => {
+		if (!open) return;
+		const dismissOnScroll = () => setOpen(false);
+		window.addEventListener("scroll", dismissOnScroll, {
+			capture: true,
+			passive: true,
+		});
+		return () => {
+			window.removeEventListener("scroll", dismissOnScroll, { capture: true });
+		};
+	}, [open]);
+
+	const handleTriggerClick = useCallback(() => {
+		setOpen(false);
+	}, []);
+
+	const handleKeyDown = useCallback(
+		(event: ReactKeyboardEvent<HTMLElement>) => {
+			if (open && event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				setOpen(false);
+			}
+		},
+		[open],
+	);
+
+	return (
+		<HoverCard
+			open={open}
+			onOpenChange={handleOpenChange}
+			openDelay={220}
+			closeDelay={120}
+		>
+			<HoverCardTrigger
+				asChild
+				onClick={handleTriggerClick}
+				onKeyDown={handleKeyDown}
+			>
+				{children}
+			</HoverCardTrigger>
+			<HoverCardContent
+				side={side}
+				align="start"
+				sideOffset={10}
+				onKeyDown={handleKeyDown}
+				data-overview-subagent-hover-card={row.id}
+				className="w-[320px] max-w-[min(340px,calc(100vw-2rem))] p-3"
+			>
+				{open ? (
+					<SubagentHoverCardBody
+						row={row}
+						measuredAtMs={measuredAtMs}
+						measuredAtRealMs={measuredAtRealMs}
+					/>
+				) : null}
+			</HoverCardContent>
+		</HoverCard>
+	);
+};
+
 const OverviewSubagentRow: FC<{
 	row: SubagentRow;
+	measuredAtMs: number;
+	measuredAtRealMs: number;
+	side: HoverCardContentProps["side"];
 	interactive: boolean;
 	onOpen: (id: string) => void;
-}> = ({ row, interactive, onOpen }) => {
-	const body = (
-		<SubagentRowBody
-			row={row}
-			kind="subagent"
-			detail={<DetailLine row={row} />}
-			mutedLabel
-		/>
+}> = ({ row, measuredAtMs, measuredAtRealMs, side, interactive, onOpen }) => {
+	const content = (
+		<>
+			<SubagentStateIcon status={row.status} />
+			<span dir="auto" className="min-w-0 flex-1 truncate">
+				{row.label}
+			</span>
+			<span className="sr-only">{childStateLabel(row, "subagent")}</span>
+		</>
 	);
-	if (!interactive || !childOpenable(row)) {
-		return (
-			<li
-				data-overview-subagent-row={row.id}
-				className={cn(
-					"flex items-start gap-2 rounded-sm px-2 py-1.5",
-					USER_CONTENT_CLASS,
-				)}
-			>
-				{body}
-			</li>
-		);
-	}
+	const canOpen = interactive && childOpenable(row);
 	return (
-		<li
-			data-overview-subagent-row={row.id}
-			className={cn("flex flex-col", USER_CONTENT_CLASS)}
-		>
-			<button
-				type="button"
-				onClick={() => onOpen(row.id)}
-				className={cn(
-					"group flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 text-start",
-					"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
-				)}
+		<li data-overview-subagent-row={row.id}>
+			<SubagentRowHoverCard
+				row={row}
+				measuredAtMs={measuredAtMs}
+				measuredAtRealMs={measuredAtRealMs}
+				side={side}
 			>
-				{body}
-			</button>
+				{canOpen ? (
+					<button
+						type="button"
+						onClick={() => onOpen(row.id)}
+						className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
+					>
+						{content}
+					</button>
+				) : (
+					<div
+						className={cn(
+							"flex h-7 w-full min-w-0 items-center gap-2 rounded-sm px-2 text-start text-body-sm text-ink-muted",
+							USER_CONTENT_CLASS,
+						)}
+					>
+						{content}
+					</div>
+				)}
+			</SubagentRowHoverCard>
 		</li>
 	);
 };
@@ -291,8 +525,10 @@ export type OverviewSubagentsSectionProps = {
 };
 
 /**
- * Live subagent rows. Owns `useRunDetailsClock` strictly at this leaf so ticks
- * never bubble to sibling sections or `ChatContent`.
+ * Calm single-line Overview subagent rows with an on-demand hover card carrying
+ * full live facts and activity. Elapsed time ticks ONLY inside the mounted
+ * hover card (`useChildRowClock`), keeping the unhovered list completely free
+ * of 1Hz interval churn.
  */
 const OverviewSubagentsBody: FC<{
 	details: RunDetails;
@@ -300,15 +536,24 @@ const OverviewSubagentsBody: FC<{
 	childrenOpenable: boolean;
 	onOpenSubagent: (childId: string) => void;
 }> = ({ details, sessionId, childrenOpenable, onOpenSubagent }) => {
-	useI18nLocale();
-	const measured = useRunDetailsClock(details);
+	const locale = useI18nLocale();
+	const hoverSide: HoverCardContentProps["side"] =
+		textDirectionFor(locale) === "rtl" ? "right" : "left";
 	const [showFinished, setShowFinished] = useState(false);
 	const [showAllActive, setShowAllActive] = useState(false);
+	const [showAllSettled, setShowAllSettled] = useState(false);
+	const [prevSessionId, setPrevSessionId] = useState(sessionId);
+	if (prevSessionId !== sessionId) {
+		setPrevSessionId(sessionId);
+		setShowFinished(false);
+		setShowAllActive(false);
+		setShowAllSettled(false);
+	}
 
 	const { activeRows, settledRows } = useMemo(() => {
 		const active: SubagentRow[] = [];
 		const settled: SubagentRow[] = [];
-		for (const row of measured.subagents) {
+		for (const row of details.subagents) {
 			if (isOpenRow(row) || row.status === "failed") {
 				active.push(row);
 			} else {
@@ -316,74 +561,118 @@ const OverviewSubagentsBody: FC<{
 			}
 		}
 		return { activeRows: active, settledRows: settled };
-	}, [measured.subagents]);
+	}, [details.subagents]);
 
-	const activeSignal = measured.openChildren + measured.failedChildIds.length;
-	const { expanded, toggle } = useSectionAutoExpand(activeSignal, sessionId);
+	// Auto-expand ONLY while subagents are actively running; settled runs
+	// (including settled failures, still signaled via `countTone="danger"`)
+	// collapse to one compact header row.
+	const { expanded, toggle } = useSectionAutoExpand(
+		details.openChildren,
+		sessionId,
+	);
 	const visibleActive = showAllActive
 		? activeRows
 		: activeRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
+	const visibleSettled = showAllSettled
+		? settledRows
+		: settledRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
 
 	return (
 		<OverviewSectionShell sectionId="subagents">
 			<OverviewSectionHeader
 				title={t("ui.chat.overview.section.subagents")}
-				count={measured.subagents.length}
-				countTone={measured.failedChildIds.length > 0 ? "danger" : "neutral"}
+				count={details.subagents.length}
+				countTone={details.failedChildIds.length > 0 ? "danger" : "neutral"}
 				collapsible
 				expanded={expanded}
+				resetKey={sessionId}
 				onToggle={toggle}
 			/>
 			{expanded && (
 				<div className="flex flex-col">
-					{visibleActive.length > 0 && (
-						<ul className="flex flex-col">
-							{visibleActive.map((row) => (
-								<OverviewSubagentRow
-									key={row.id}
-									row={row}
-									interactive={childrenOpenable}
-									onOpen={onOpenSubagent}
-								/>
-							))}
-						</ul>
-					)}
-					{activeRows.length > OVERVIEW_SECTION_ROW_CAP && (
-						<OverviewDisclosureButton
-							label={
-								showAllActive
-									? t("ui.chat.overview.show_less")
-									: t("ui.chat.overview.see_all")
-							}
-							ariaExpanded={showAllActive}
-							onClick={() => setShowAllActive((prev) => !prev)}
-						/>
-					)}
-					{settledRows.length > 0 && (
+					{activeRows.length > 0 ? (
 						<>
-							{showFinished && (
-								<ul className="flex flex-col">
-									{settledRows.map((row) => (
-										<OverviewSubagentRow
-											key={row.id}
-											row={row}
-											interactive={childrenOpenable}
-											onOpen={onOpenSubagent}
-										/>
-									))}
-								</ul>
+							<ul className="flex flex-col gap-0.5">
+								{visibleActive.map((row) => (
+									<OverviewSubagentRow
+										key={row.id}
+										row={row}
+										measuredAtMs={details.measuredAtMs}
+										measuredAtRealMs={details.measuredAtRealMs}
+										side={hoverSide}
+										interactive={childrenOpenable}
+										onOpen={onOpenSubagent}
+									/>
+								))}
+							</ul>
+							{activeRows.length > OVERVIEW_SECTION_ROW_CAP && (
+								<OverviewDisclosureButton
+									label={
+										showAllActive
+											? t("ui.chat.overview.show_less")
+											: t("ui.chat.overview.see_all")
+									}
+									ariaExpanded={showAllActive}
+									onClick={() => setShowAllActive((prev) => !prev)}
+								/>
 							)}
-							<OverviewDisclosureButton
-								label={
-									showFinished
-										? t("ui.chat.overview.show_less")
-										: t("ui.chat.overview.show_finished", {
-												count: settledRows.length,
-											})
-								}
-								ariaExpanded={showFinished}
-								onClick={() => setShowFinished((prev) => !prev)}
-							/>
+							{settledRows.length > 0 && (
+								<>
+									{showFinished && (
+										<ul className="flex flex-col gap-0.5">
+											{settledRows.map((row) => (
+												<OverviewSubagentRow
+													key={row.id}
+													row={row}
+													measuredAtMs={details.measuredAtMs}
+													measuredAtRealMs={details.measuredAtRealMs}
+													side={hoverSide}
+													interactive={childrenOpenable}
+													onOpen={onOpenSubagent}
+												/>
+											))}
+										</ul>
+									)}
+									<OverviewDisclosureButton
+										label={
+											showFinished
+												? t("ui.chat.overview.show_less")
+												: t("ui.chat.overview.show_finished", {
+														count: settledRows.length,
+													})
+										}
+										ariaExpanded={showFinished}
+										onClick={() => setShowFinished((prev) => !prev)}
+									/>
+								</>
+							)}
+						</>
+					) : (
+						<>
+							<ul className="flex flex-col gap-0.5">
+								{visibleSettled.map((row) => (
+									<OverviewSubagentRow
+										key={row.id}
+										row={row}
+										measuredAtMs={details.measuredAtMs}
+										measuredAtRealMs={details.measuredAtRealMs}
+										side={hoverSide}
+										interactive={childrenOpenable}
+										onOpen={onOpenSubagent}
+									/>
+								))}
+							</ul>
+							{settledRows.length > OVERVIEW_SECTION_ROW_CAP && (
+								<OverviewDisclosureButton
+									label={
+										showAllSettled
+											? t("ui.chat.overview.show_less")
+											: t("ui.chat.overview.see_all")
+									}
+									ariaExpanded={showAllSettled}
+									onClick={() => setShowAllSettled((prev) => !prev)}
+								/>
+							)}
 						</>
 					)}
 				</div>
@@ -433,6 +722,7 @@ const OverviewJobsList: FC<{
 				count={openJobs.length}
 				collapsible
 				expanded={expanded}
+				resetKey={sessionId}
 				onToggle={toggle}
 			/>
 			{expanded && (
@@ -552,11 +842,13 @@ export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
 			controls: monitorControls,
 		});
 		const [showAll, setShowAll] = useState(false);
+		const [prevSessionId, setPrevSessionId] = useState(sessionId);
+		if (prevSessionId !== sessionId) {
+			setPrevSessionId(sessionId);
+			setShowAll(false);
+		}
 		const monitors = details?.monitors ?? [];
-		const { expanded, toggle } = useSectionAutoExpand(
-			monitors.length,
-			sessionId,
-		);
+		const { expanded, toggle } = useSectionCollapsedByDefault(sessionId);
 		const visible = showAll
 			? monitors
 			: monitors.slice(0, OVERVIEW_SECTION_ROW_CAP);
@@ -571,6 +863,7 @@ export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
 								count={monitors.length}
 								collapsible
 								expanded={expanded}
+								resetKey={sessionId}
 								onToggle={toggle}
 							/>
 						</div>
@@ -628,7 +921,7 @@ export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
 			name: wakeAida.name,
 		});
 		const wakes = details?.wakes ?? [];
-		const { expanded, toggle } = useSectionAutoExpand(wakes.length, sessionId);
+		const { expanded, toggle } = useSectionCollapsedByDefault(sessionId);
 
 		return (
 			<>
@@ -639,6 +932,7 @@ export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
 							count={wakes.length}
 							collapsible
 							expanded={expanded}
+							resetKey={sessionId}
 							onToggle={toggle}
 						/>
 						{expanded && (
@@ -662,22 +956,32 @@ export const OverviewWakesSection: FC<OverviewWakesSectionProps> = memo(
 OverviewWakesSection.displayName = "OverviewWakesSection";
 
 export type OverviewMcpSectionProps = {
+	sessionId: string | null;
 	servers: readonly McpServerRow[];
 	grantRunning: boolean;
 	remedy: McpRemedyControls;
 };
 
 /**
- * Quiet-when-healthy MCP section (`redesign-spec.md` §3.4):
- * - Broken/auth-required/connecting servers expand immediately with full
- *   `RunDetailMcp` remedy controls (`McpAuthDialog`, `McpKeyDialog`, Settings).
- * - When all servers are healthy (or cold), renders a quiet 1-line summary
- *   (`"MCP · N connected"`) expandable on click.
+ * Compact MCP servers section inside `<OverviewCard>`:
+ * - Always starts collapsed by default (even when issues exist) so MCP never
+ *   dominates default vertical height; issues are signaled inline via a danger
+ *   count badge on the unified collapsible header.
+ * - Expanding renders full `RunDetailMcp` remedy controls (Grant access,
+ *   `/mcp reauth`, Settings), with a disclosure to reveal healthy servers
+ *   alongside problem servers when both exist.
  */
 export const OverviewMcpSection: FC<OverviewMcpSectionProps> = memo(
-	({ servers, grantRunning, remedy }) => {
+	({ sessionId, servers, grantRunning, remedy }) => {
 		useI18nLocale();
-		const [expandedHealthy, setExpandedHealthy] = useState(false);
+		const { expanded, toggle } = useSectionCollapsedByDefault(sessionId);
+		const [showHealthy, setShowHealthy] = useState(false);
+		const [prevSessionId, setPrevSessionId] = useState(sessionId);
+		if (prevSessionId !== sessionId) {
+			setPrevSessionId(sessionId);
+			setShowHealthy(false);
+		}
+
 		if (servers.length === 0) return null;
 
 		const problemNameSet = new Set(mcpProblemNames(servers));
@@ -689,117 +993,71 @@ export const OverviewMcpSection: FC<OverviewMcpSectionProps> = memo(
 		);
 		const problemCount = problemNameSet.size;
 		const hasAttention = attentionServers.length > 0;
-		const cold = mcpServersAreCold(servers);
 		const connectedCount = servers.filter(
 			(row) => row.status === "connected",
 		).length;
-
-		if (!hasAttention && !expandedHealthy) {
-			const summaryText = cold
-				? t("ui.chat.overview.mcp_cold", { count: servers.length })
-				: t("ui.chat.overview.mcp_connected", {
-						count: connectedCount || servers.length,
-					});
-			return (
-				<OverviewSectionShell sectionId="mcp">
-					<button
-						type="button"
-						data-overview-mcp-summary=""
-						aria-expanded={false}
-						onClick={() => setExpandedHealthy(true)}
-						className={cn(
-							"flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-start",
-							"text-ink-dim text-meta transition-colors duration-fast ease-out-quart",
-							"hover:bg-row-hover hover:text-ink",
-						)}
-					>
-						{cold ? (
-							<CircleDashed
-								aria-hidden="true"
-								className="size-3.5 shrink-0 text-ink-dim"
-							/>
-						) : (
-							<Check
-								aria-hidden="true"
-								className="size-3.5 shrink-0 text-ink-dim"
-							/>
-						)}
-						<span className="min-w-0 flex-1 truncate">{summaryText}</span>
-						<ChevronRight
-							aria-hidden="true"
-							className="size-3 shrink-0 text-ink-dim rtl:-scale-x-100"
-						/>
-					</button>
-				</OverviewSectionShell>
-			);
-		}
-
+		const issueSummary =
+			problemCount > 0
+				? t("ui.chat.overview.mcp_issues", { count: problemCount })
+				: null;
 		const renderedServers =
-			hasAttention && !expandedHealthy ? attentionServers : servers;
+			hasAttention && !showHealthy ? attentionServers : servers;
 
 		return (
 			<OverviewSectionShell sectionId="mcp">
-				{!hasAttention ? (
-					<button
-						type="button"
-						data-overview-mcp-summary=""
-						aria-expanded={true}
-						onClick={() => setExpandedHealthy(false)}
-						className={cn(
-							"flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-start",
-							"text-ink-muted text-meta transition-colors duration-fast ease-out-quart",
-							"hover:bg-row-hover hover:text-ink",
-						)}
-					>
-						<ChevronDown
-							aria-hidden="true"
-							className="size-3 shrink-0 text-ink-dim"
-						/>
-						<span className="min-w-0 flex-1 truncate">
-							{cold
-								? t("ui.chat.overview.mcp_cold", { count: servers.length })
-								: t("ui.chat.overview.mcp_connected", {
-										count: connectedCount || servers.length,
-									})}
-						</span>
-					</button>
-				) : (
-					<OverviewSectionHeader
-						title={t("ui.chat.overview.section.mcp")}
-						count={
-							problemCount > 0 ? (
-								<span className="inline-flex items-center gap-1">
-									<CircleAlert aria-hidden="true" className="size-3" />
+				<OverviewSectionHeader
+					title={t("ui.chat.overview.section.mcp")}
+					count={
+						problemCount > 0 ? (
+							<>
+								<span
+									aria-hidden="true"
+									title={issueSummary ?? undefined}
+									className="inline-flex items-center gap-1"
+								>
+									<CircleAlert className="size-3" />
 									{problemCount}
 								</span>
-							) : (
-								servers.length
-							)
-						}
-						countTone={problemCount > 0 ? "danger" : "neutral"}
-					/>
-				)}
-				<div className="-mx-1">
-					<RunDetailMcp
-						servers={renderedServers}
-						grantRunning={grantRunning}
-						paneWidth={OVERVIEW_CARD_WIDTH_PX}
-						remedy={remedy}
-						hideHeader
-					/>
-				</div>
-				{hasAttention && healthyServers.length > 0 && (
-					<OverviewDisclosureButton
-						label={
-							expandedHealthy
-								? t("ui.chat.overview.show_less")
-								: t("ui.chat.overview.mcp_connected", {
-										count: healthyServers.length,
-									})
-						}
-						ariaExpanded={expandedHealthy}
-						onClick={() => setExpandedHealthy((prev) => !prev)}
-					/>
+								{issueSummary && (
+									<span className="sr-only">{issueSummary}</span>
+								)}
+							</>
+						) : (
+							connectedCount || servers.length
+						)
+					}
+					countTone={problemCount > 0 ? "danger" : "neutral"}
+					collapsible
+					expanded={expanded}
+					resetKey={sessionId}
+					onToggle={toggle}
+					data-overview-mcp-summary=""
+				/>
+				{expanded && (
+					<>
+						<div className="-mx-1">
+							<RunDetailMcp
+								servers={renderedServers}
+								grantRunning={grantRunning}
+								paneWidth={OVERVIEW_CARD_WIDTH_PX}
+								remedy={remedy}
+								hideHeader
+							/>
+						</div>
+						{hasAttention && healthyServers.length > 0 && (
+							<OverviewDisclosureButton
+								label={
+									showHealthy
+										? t("ui.chat.overview.show_less")
+										: t("ui.chat.overview.mcp_connected", {
+												count: healthyServers.length,
+											})
+								}
+								ariaExpanded={showHealthy}
+								onClick={() => setShowHealthy((prev) => !prev)}
+							/>
+						)}
+					</>
 				)}
 			</OverviewSectionShell>
 		);

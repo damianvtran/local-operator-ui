@@ -10,7 +10,7 @@
  *   - Atomic per-ask FIFO `"Submit all (K)"` / `"Submit N answered"` with partial failure
  *     retaining failed ask draft + ephemeral secret + error and jumping to failed step.
  *   - `features.ask_dismiss` gating, `!remoteApproval` confirm gating, external
- *     `AskCommandRow`, borderless `bg-surface` / `data-glass-block` surface contract.
+ *     `AskCommandRow`, borderless `bg-surface` / `data-glass-panel="subtle"` surface contract.
  *   - 180ms CSS Grid minimize (`grid-template-rows: 1fr` -> `0fr`) & minimized 1-line strip.
  * - `useAskOpenPolicy` auto-expand on new ask ID set + stay minimized for same set
  *   (including across remount) without stealing composer focus.
@@ -386,7 +386,8 @@ test("AskBar navigates across 2+ asks preserving drafts and keeping secrets stri
 		const bar = view.host.querySelector("[data-lo-ask-bar]");
 		assert.ok(bar, "AskBar mounts");
 		assert.equal(bar.getAttribute("data-lo-ask-bar"), "expanded");
-		assert.equal(bar.getAttribute("data-glass-block"), "");
+		assert.equal(bar.getAttribute("data-glass-panel"), "subtle");
+		assert.equal(bar.getAttribute("data-glass-block"), null);
 		assert.ok(bar.className.includes("bg-surface"), "uses bg-surface ground");
 		assert.ok(bar.className.includes("rounded-md"), "uses rounded-md");
 		assert.equal(

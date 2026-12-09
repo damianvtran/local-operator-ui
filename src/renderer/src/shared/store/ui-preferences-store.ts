@@ -76,6 +76,11 @@ import {
 import { sanitizeCustomAccentNames } from "../../../../shared/theme-engine/picker.mjs";
 import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
 import { registerRightCanvasOpenHandler } from "./canvas-store";
+import {
+	type OverviewSectionId,
+	defaultOverviewSectionEnabled,
+	sanitizeOverviewCardSections,
+} from "./overview-sections";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
 	LEGACY_MEMORY_FLAGS,
@@ -99,61 +104,12 @@ import {
  */
 export type ProfileRecencyKind = "agent" | "team";
 
-/**
- * Configurable sections inside the top-right Overview card.
- *
- * Sparse user overrides are persisted in `overviewCardSections` (absent key =
- * default `true`, i.e. enabled; `false` = explicitly hidden by the user).
- */
-export type OverviewSectionId =
-	| "quickLinks"
-	| "projects"
-	| "asks"
-	| "goals"
-	| "loop"
-	| "todos"
-	| "subagents"
-	| "prs"
-	| "jobs"
-	| "monitors"
-	| "wakes"
-	| "files"
-	| "mcp";
-
-export const OVERVIEW_SECTION_IDS: readonly OverviewSectionId[] = [
-	"quickLinks",
-	"projects",
-	"asks",
-	"goals",
-	"loop",
-	"todos",
-	"subagents",
-	"prs",
-	"jobs",
-	"monitors",
-	"wakes",
-	"files",
-	"mcp",
-] as const;
-
-const OVERVIEW_SECTION_SET: ReadonlySet<string> = new Set(OVERVIEW_SECTION_IDS);
-
-/**
- * Re-validate persisted sparse Overview section visibility overrides so unknown
- * keys or non-boolean values from hand-edited or older blobs are dropped.
- */
-export function sanitizeOverviewCardSections(
-	value: unknown,
-): Partial<Record<OverviewSectionId, boolean>> {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-	const next: Partial<Record<OverviewSectionId, boolean>> = {};
-	for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-		if (OVERVIEW_SECTION_SET.has(key) && typeof entry === "boolean") {
-			next[key as OverviewSectionId] = entry;
-		}
-	}
-	return next;
-}
+export {
+	OVERVIEW_SECTION_IDS,
+	type OverviewSectionId,
+	defaultOverviewSectionEnabled,
+	sanitizeOverviewCardSections,
+} from "./overview-sections";
 
 /**
  * WHICH KIND OF CLOSE a `setAskDrawerOpen(false, ...)` is (#1079).
@@ -253,7 +209,7 @@ type UiPreferencesState = {
 	overviewCardOpen: boolean;
 	/** Whether the Overview card is collapsed to its compact 1-line pill. */
 	overviewCardMinimized: boolean;
-	/** Sparse user overrides for Overview sections (absent key = enabled). */
+	/** Sparse user overrides for Overview sections (absent key = section default). */
 	overviewCardSections: Partial<Record<OverviewSectionId, boolean>>;
 	setOverviewCardOpen: (open: boolean) => void;
 	setOverviewCardMinimized: (minimized: boolean) => void;
@@ -2070,18 +2026,18 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				}),
 			setOverviewCardSection: (id, enabled) => {
 				const sections = get().overviewCardSections;
-				if (enabled) {
+				if (enabled === defaultOverviewSectionEnabled(id)) {
 					if (!(id in sections)) return;
 					const next = { ...sections };
 					delete next[id];
 					set({ overviewCardSections: next });
 					return;
 				}
-				if (sections[id] === false) return;
+				if (sections[id] === enabled) return;
 				set({
 					overviewCardSections: {
 						...sections,
-						[id]: false,
+						[id]: enabled,
 					},
 				});
 			},

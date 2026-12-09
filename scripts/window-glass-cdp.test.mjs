@@ -78,6 +78,8 @@ const skip = !built
 const TOLERANCE = 0.006;
 /** A backdrop filter that actually blurs: the band's isolating half. */
 const HAS_BLUR = /blur/;
+/** An opaque rgb(...) background string (alpha = 1). */
+const OPAQUE_RGB = /^rgb\(/;
 
 /**
  * Opaque, deliberate grounds that may sit inside a glass region. Each is a
@@ -100,7 +102,7 @@ const AUDIT = `(() => {
   /* THE REGIONS, by selector. pageSidebar is matched by its own marker, not by tag: nav[data-glass-region="sidebar"] also matched the CHAT sidebar's nested nav (QA Q1) and so audited the wrong element. */
   const regions = {
     sidebar: '[data-sidebar-shell]',
-    rail: '[data-panel-rail-host]',
+    header: '[data-workspace-header]',
     pageSidebar: 'main [data-glass-region="page-sidebar"]',
     content: 'main [data-glass-region="canvas-content"]',
     /* The round-2 surfaces: the Browser route's chrome band, the composer (a
@@ -296,13 +298,10 @@ before(async () => {
 	userData = join(root, "ud");
 	mkdirSync(userData, { recursive: true });
 	/*
-	 * AN EXPLICIT OFF, because the product default is now ON on a capable Mac.
-	 * The suite's first phase is the shipped OPAQUE look ("no attribute, every
-	 * point opaque"), which is now what a user who chose OFF gets; seeding the
-	 * choice keeps that phase measuring the look it names instead of silently
-	 * auditing a default-on window. The later phases enable glass through the
-	 * real IPC row, so the default path itself is covered by the unit suites and
-	 * a fresh-profile boot is left to QA's real-path pass.
+	 * Pin an explicit OFF baseline before phase 1 ("no attribute, every point
+	 * opaque"). Window glass defaults to OFF on fresh profiles, and seeding
+	 * `enabled: false` keeps phase 1 deterministic before later phases toggle
+	 * glass on through the real IPC path.
 	 */
 	writeFileSync(
 		join(userData, "window-glass.json"),
@@ -412,6 +411,22 @@ test(
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			const dir = join(root, `race-ud-${attempt}`);
 			mkdirSync(dir, { recursive: true });
+			/* Seed explicit opt-in so the optimistic translucency launch path is
+			 * still exercised now that fresh installs default window glass OFF. */
+			writeFileSync(
+				join(dir, "window-glass.json"),
+				JSON.stringify({
+					version: 2,
+					settings: {
+						enabled: true,
+						coverage: "full",
+						intensity: 80,
+						material: "window",
+					},
+					explicit: ["enabled"],
+					scheme: "dark",
+				}),
+			);
 			const port = await free();
 			const proc = spawn(
 				electronPath,
@@ -500,7 +515,7 @@ const ROUTES = [
 	{
 		hash: "#/chat",
 		frameRole: "canvas-content",
-		must: ["sidebar", "rail", "content", "composer"],
+		must: ["sidebar", "header", "content", "composer"],
 	},
 	{
 		hash: "#/settings",
@@ -600,7 +615,7 @@ const OVERLAYS = {
 const EXPECT = {
 	full: {
 		sidebar: "surface",
-		rail: "surface",
+		header: "surface",
 		pageSidebar: "surface",
 		canvas: "canvas",
 		content: "canvas",
@@ -609,7 +624,7 @@ const EXPECT = {
 	},
 	sidebars: {
 		sidebar: "surface",
-		rail: "surface",
+		header: "surface",
 		pageSidebar: "surface",
 		canvas: null,
 		content: null,
@@ -939,80 +954,170 @@ for (const [themeName, label] of [
 				0,
 				`${label}: main cannot back the inset with another alpha`,
 			);
-			for (const [trigger, paneSel] of [
+			const cdpClick = async (selector) => {
+				const box = await cdp.ev(`(() => {
+					const el = document.querySelector(${JSON.stringify(selector)});
+					if (!el) return null;
+					const r = el.getBoundingClientRect();
+					return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+				})()`);
+				if (!box || box.w === 0 || box.h === 0) return false;
+				await cdp.send("Input.dispatchMouseEvent", {
+					type: "mousePressed",
+					x: box.x,
+					y: box.y,
+					button: "left",
+					clickCount: 1,
+				});
+				await cdp.send("Input.dispatchMouseEvent", {
+					type: "mouseReleased",
+					x: box.x,
+					y: box.y,
+					button: "left",
+					clickCount: 1,
+				});
+				return true;
+			};
+			for (const [launcherItem, paneSel] of [
 				[
-					"browser-pane-trigger",
-					'[data-tour-tag="browser-pane"], [data-tour-tag="browser-pane-surface"]',
+					"browser",
+					'[data-tour-tag="browser-canvas-surface"], [data-tour-tag="browser-availability"]',
 				],
-				[
-					"code-pane-trigger",
-					"[data-slot-pane-notice], [data-code-review-pane]",
-				],
+				["code-review", "[data-slot-pane-notice], [data-code-review-pane]"],
+				["files", '[data-tour-tag="files-scroller"]'],
 			]) {
 				/*
-				 * READINESS IS POLLED, not slept through once (QA round 1, Q1): the
-				 * rail mounts after the route's own paint, and a loaded host made the
-				 * single query land one frame early - the route loop above already
-				 * polls for the same reason.
+				 * Open each docked Right Canvas tab via the outer header's
+				 * `open-canvas-button` (which either opens the launcher DropdownMenu
+				 * when 0 tabs exist or reopens saved tabs directly) and the strip's
+				 * `+` menu (`[data-right-canvas-new-tab]`), using real CDP mouse
+				 * events so Radix DropdownMenu opens reliably.
 				 */
-				let clicked = false;
-				for (let waited = 0; waited < 6000; waited += 300) {
-					clicked = await cdp.ev(
-						`(() => { const b = document.querySelector('[data-tour-tag="${trigger}"]'); if (!b) return false; b.click(); return true; })()`,
+				const alreadyOpen = await cdp.ev(
+					`!!document.querySelector('[data-right-canvas]')`,
+				);
+				if (!alreadyOpen) {
+					let action = null;
+					for (let waited = 0; waited < 6000; waited += 300) {
+						action = await cdp.ev(
+							`document.querySelector('[data-tour-tag="open-canvas-button"]')?.getAttribute("data-workspace-canvas-action") ?? null`,
+						);
+						if (action) break;
+						await wait(300);
+					}
+					assert.ok(
+						await cdpClick('[data-tour-tag="open-canvas-button"]'),
+						`${label}: open-canvas-button is present for ${launcherItem}`,
 					);
-					if (clicked) break;
-					await wait(300);
+					if (action === "launcher") {
+						await until(
+							() =>
+								cdp.ev(
+									`!!document.querySelector('[data-canvas-launcher-item="${launcherItem}"]')`,
+								),
+							6000,
+							`${label}: launcher item ${launcherItem}`,
+						);
+						assert.ok(
+							await cdpClick(`[data-canvas-launcher-item="${launcherItem}"]`),
+							`${label}: launcher menu item ${launcherItem} clicked`,
+						);
+					} else {
+						await until(
+							() =>
+								cdp.ev(
+									`!!document.querySelector('[data-right-canvas-new-tab]')`,
+								),
+							6000,
+							`${label}: right canvas reopened`,
+						);
+						assert.ok(
+							await cdpClick("[data-right-canvas-new-tab]"),
+							`${label}: strip new-tab trigger clicked`,
+						);
+						await until(
+							() =>
+								cdp.ev(
+									`!!document.querySelector('[data-right-canvas-launcher="${launcherItem}"]')`,
+								),
+							6000,
+							`${label}: strip launcher ${launcherItem}`,
+						);
+						assert.ok(
+							await cdpClick(`[data-right-canvas-launcher="${launcherItem}"]`),
+							`${label}: strip launcher item ${launcherItem} clicked`,
+						);
+					}
+				} else {
+					assert.ok(
+						await cdpClick("[data-right-canvas-new-tab]"),
+						`${label}: strip new-tab trigger clicked`,
+					);
+					await until(
+						() =>
+							cdp.ev(
+								`!!document.querySelector('[data-right-canvas-launcher="${launcherItem}"]')`,
+							),
+						6000,
+						`${label}: strip launcher ${launcherItem}`,
+					);
+					assert.ok(
+						await cdpClick(`[data-right-canvas-launcher="${launcherItem}"]`),
+						`${label}: strip launcher item ${launcherItem} clicked`,
+					);
 				}
-				assert.ok(clicked, `${label}: the ${trigger} rail control exists`);
 				let opened = false;
 				for (let waited = 0; waited < 6000; waited += 300) {
 					opened = await cdp.ev(
-						`!!document.querySelector(${JSON.stringify(paneSel)})`,
+						`!!document.querySelector('[data-right-canvas]') && !!document.querySelector(${JSON.stringify(paneSel)})`,
 					);
 					if (opened) break;
 					await wait(300);
 				}
 				assert.ok(
 					opened,
-					`${label}: ${trigger} opened a pane (so the reading below is taken with it open)`,
+					`${label}: ${launcherItem} opened a docked Right Canvas tab`,
 				);
 				const open = await cdp.ev(INSET);
 				assert.ok(
 					open && Math.abs(open.inset - closed.inset) <= TOLERANCE,
-					`${label}: opening ${trigger} moved the inset's ground from ${closed.inset} to ${open?.inset}`,
+					`${label}: opening ${launcherItem} moved the inset's ground from ${closed.inset} to ${open?.inset}`,
 				);
 				assert.equal(
 					open.backing,
 					0,
-					`${label}: main stays clear when ${trigger} opens`,
+					`${label}: main stays clear when ${launcherItem} opens`,
 				);
 				/*
-				 * The pane ITSELF must own a glass region and paint glass, not an opaque
-				 * slab (Q2-2). It reads the element's OWN marker and background: the first
-				 * version used closest('[data-glass-region]'), which starts at the element
-				 * and so climbs to <main> (legitimately glass) the moment the pane loses its
-				 * marker, passing on exactly the regression it names (review R3-1; proved by
-				 * stripping the marker from the built bundle, which still passed).
+				 * The docked Right Canvas host and its active body must paint
+				 * transparent/glass over the inset (zero opaque `rgb(...)` slab).
 				 */
 				const own = await cdp.ev(`(() => {
-          const el = document.querySelector(${JSON.stringify(paneSel)});
-          if (!el) return null;
-          return { marked: el.matches("[data-glass-region]"), bg: getComputedStyle(el).backgroundColor };
-        })()`);
-				assert.ok(own, `${label}: the ${trigger} pane element is present`);
+					const host = document.querySelector('[data-right-canvas]');
+					const body = document.querySelector('[data-right-canvas-body]');
+					const el = document.querySelector(${JSON.stringify(paneSel)});
+					if (!host || !body || !el) return null;
+					return {
+						marked: host.matches('[data-glass-region="pane"]'),
+						hostBg: getComputedStyle(host).backgroundColor,
+						bodyBg: getComputedStyle(body).backgroundColor,
+						bg: getComputedStyle(el).backgroundColor,
+					};
+				})()`);
+				assert.ok(own, `${label}: the ${launcherItem} pane element is present`);
 				assert.ok(
 					own.marked,
-					`${label}: the ${trigger} pane carries no data-glass-region of its own, so nothing owns its alpha`,
+					`${label}: the docked Right Canvas carries data-glass-region="pane"`,
 				);
 				assert.ok(
-					!/^rgb\(/.test(own.bg),
-					`${label}: the ${trigger} pane paints an opaque ground inside Full app glass (${own.bg})`,
+					!OPAQUE_RGB.test(own.hostBg) &&
+						!OPAQUE_RGB.test(own.bodyBg) &&
+						!OPAQUE_RGB.test(own.bg),
+					`${label}: ${launcherItem} painted an opaque ground inside Full app glass (${JSON.stringify(own)})`,
 				);
-				await cdp.ev(
-					`document.querySelector('[data-tour-tag="${trigger}"]')?.click()`,
-				);
-				await wait(600);
 			}
+			await cdpClick('[data-tour-tag="open-canvas-button"]');
+			await wait(400);
 		},
 	);
 

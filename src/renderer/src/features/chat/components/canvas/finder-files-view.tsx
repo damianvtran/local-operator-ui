@@ -1,4 +1,3 @@
-import { rowCurrent } from "@features/chat/components/chat-sidebar";
 import { ImageLightbox } from "@shared/components/common/image-lightbox";
 import {
 	Button,
@@ -28,6 +27,7 @@ import {
 	FolderOpen,
 	Funnel,
 	Maximize2,
+	Search,
 	X,
 } from "lucide-react";
 import {
@@ -79,6 +79,7 @@ import {
 	finderOriginal,
 	useFinderThumbnail,
 } from "./finder-thumbnails";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 const sortLabels = {
 	recent: () => t("ui.canvas.files.recent"),
@@ -197,6 +198,7 @@ export function FinderFilesView({
 	attachments = NO_ATTACHMENTS,
 }: Props) {
 	const locale = useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const selectedId = useCanvasStore(
 		(state) => state.conversations[conversationId]?.selectedTabId,
 	);
@@ -565,40 +567,66 @@ export function FinderFilesView({
 			className={cn("@container/fileslist flex min-h-0 flex-1 flex-col")}
 		>
 			<div
-				className={cn("shrink-0 space-y-1 px-2 py-2")}
+				className={cn("shrink-0 space-y-1.5 px-3 pt-2.5 pb-1.5")}
 				data-tour-tag="files-scanner-head"
 			>
-				<div className={cn("flex items-center gap-2")}>
-					<Input
-						ref={search}
-						value={query}
-						placeholder={t(
-							"ui.canvas.finder_files_view.ui_canvas_files_searchplaceholder",
+				<div className={cn("flex items-center gap-1.5")}>
+					<div className={cn("relative flex min-w-0 flex-1 items-center")}>
+						<Search
+							aria-hidden="true"
+							className="pointer-events-none absolute start-2.5 size-3.5 text-ink-dim"
+						/>
+						<Input
+							ref={search}
+							inputSize="sm"
+							value={query}
+							placeholder={t(
+								"ui.canvas.finder_files_view.ui_canvas_files_searchplaceholder",
+							)}
+							aria-label={t("ui.canvas.files.search")}
+							className={cn(
+								"h-8 w-full min-w-0 rounded-md border-transparent bg-surface ps-8 text-body-sm placeholder:text-ink-dim hover:bg-surface/90 focus-visible:border-accent/60 focus-visible:bg-surface",
+								query ? "pe-8" : "pe-2.5",
+							)}
+							onChange={(event) => setQuery(event.target.value)}
+							onKeyDown={(event) => {
+								if (
+									event.key === "ArrowDown" ||
+									(event.key === "Escape" && !query && !prefs.kinds.length)
+								) {
+									event.preventDefault();
+									event.stopPropagation();
+									if (first) focusItem(first);
+								} else if (event.key === "Escape") {
+									event.preventDefault();
+									event.stopPropagation();
+									setQuery("");
+									setPrefs({ kinds: [] });
+								}
+							}}
+						/>
+						{query && (
+							<button
+								type="button"
+								aria-label={t("ui.canvas.files.clear")}
+								onClick={() => {
+									setQuery("");
+									search.current?.focus();
+								}}
+								className="absolute end-1 inline-flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors hover:text-ink"
+							>
+								<X aria-hidden="true" className="size-3.5" />
+							</button>
 						)}
-						aria-label={t("ui.canvas.files.search")}
-						className={cn("min-w-0 flex-1")}
-						onChange={(event) => setQuery(event.target.value)}
-						onKeyDown={(event) => {
-							if (
-								event.key === "ArrowDown" ||
-								(event.key === "Escape" && !query && !prefs.kinds.length)
-							) {
-								event.preventDefault();
-								event.stopPropagation();
-								if (first) focusItem(first);
-							} else if (event.key === "Escape") {
-								event.preventDefault();
-								event.stopPropagation();
-								setQuery("");
-								setPrefs({ kinds: [] });
-							}
-						}}
-					/>
+					</div>
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								variant="outline"
-								size="md"
+								variant="ghost"
+								size="sm"
+								className={cn(
+									"h-8 rounded-md bg-surface/75 px-2.5 font-normal text-ink-muted text-meta hover:bg-surface hover:text-ink",
+								)}
 								aria-label={`${t("ui.canvas.files.sort")}: ${sortLabels[prefs.sort]()}, ${prefs.order === "asc" ? t("ui.canvas.files.asc") : t("ui.canvas.files.desc")}`}
 							>
 								<ArrowUpDown aria-hidden="true" />
@@ -654,9 +682,13 @@ export function FinderFilesView({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								variant="outline"
-								size="md"
-								className={cn(prefs.kinds.length > 0 && "bg-accent-wash")}
+								variant="ghost"
+								size="sm"
+								className={cn(
+									"h-8 rounded-md bg-surface/75 px-2.5 font-normal text-ink-muted text-meta hover:bg-surface hover:text-ink",
+									prefs.kinds.length > 0 &&
+										"bg-accent-wash text-accent hover:bg-accent-wash",
+								)}
 								aria-label={`${t("ui.canvas.files.filter")}: ${formatList(prefs.kinds.map(kindLabel)) || t("ui.canvas.files.files")}`}
 							>
 								<Funnel aria-hidden="true" />
@@ -690,7 +722,7 @@ export function FinderFilesView({
 				</div>
 				<div
 					className={cn(
-						"flex min-h-7 items-center justify-between gap-2 text-meta text-ink-dim",
+						"flex min-h-6 items-center justify-between gap-2 px-0.5 text-meta text-ink-dim",
 					)}
 				>
 					<span className="flex min-w-0 items-center whitespace-pre">
@@ -744,6 +776,7 @@ export function FinderFilesView({
 						<Button
 							variant="ghost"
 							size="sm"
+							className="h-6 px-1.5 text-ink-dim text-meta hover:text-ink"
 							onClick={() => void revealLocalTarget(cwd)}
 						>
 							<FolderOpen aria-hidden="true" />
@@ -821,8 +854,9 @@ export function FinderFilesView({
 				 * rows' state overlays are rebound to ink inside a covered pane, so the
 				 * list needs no fill of its own (styles/index.css, window glass round 3).
 				 */
-				data-glass-plane="clear"
-				className={cn("min-h-0 flex-1 overflow-auto bg-surface px-2 pb-2")}
+				data-glass-plane={glassSurface ? "clear" : undefined}
+				data-lo-pane-edge-cues="bottom"
+				className={cn("min-h-0 flex-1 overflow-auto bg-transparent px-3 pb-3")}
 				onScroll={readScroll}
 				onKeyDown={(event) => {
 					if (
@@ -943,8 +977,10 @@ export function FinderFilesView({
 									 * the scroller's content never reached this header in the first
 									 * place.
 									 */
-									data-glass-plane="band-backdrop"
-									className={cn("sticky top-0 z-10 h-8 bg-surface")}
+									data-glass-plane={glassSurface ? "band-backdrop" : undefined}
+									className={cn(
+										"sticky top-0 z-10 h-8 bg-[var(--lo-right-canvas-ground,var(--lo-canvas))]",
+									)}
 								>
 									<button
 										type="button"
@@ -1436,8 +1472,9 @@ function FinderEntry({
 				ref={nearRef}
 				className={cn(
 					"group relative min-w-0 rounded-sm px-1 py-0.5",
-					current ? rowCurrent : "hover:bg-row-hover",
+					current ? "bg-surface font-medium text-ink" : "hover:bg-surface",
 				)}
+				data-glass-selected={current ? "" : undefined}
 				data-tour-tag="file-row"
 				data-file-id={doc.id}
 				onContextMenu={(event) => {
@@ -1532,8 +1569,9 @@ function FinderEntry({
 			ref={nearRef}
 			className={cn(
 				"group relative min-w-0 rounded-sm",
-				current ? rowCurrent : "hover:bg-row-hover",
+				current ? "bg-surface font-medium text-ink" : "hover:bg-surface",
 			)}
+			data-glass-selected={current ? "" : undefined}
 			data-tour-tag="file-row"
 			data-file-id={doc.id}
 			onContextMenu={(event) => {

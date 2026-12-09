@@ -9,14 +9,11 @@
  */
 
 import { cn } from "@shared/lib/utils";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import {
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { ChevronRight } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+
+/** Linger duration before a just-closed section chevron fades back to idle. */
+export const OVERVIEW_CHEVRON_CLOSE_LINGER_MS = 450;
 
 /** Shared interactive row classes matching Quick-Open, Context, and list rows. */
 export const OVERVIEW_ROW_CLASS = cn(
@@ -70,76 +67,122 @@ export const OverviewSectionShell = ({
 	>
 		<div
 			aria-hidden="true"
-			className="mx-1 my-1.5 h-px bg-hairline/60 group-first/sec:hidden"
+			className="mx-1 my-1 h-px bg-hairline/60 group-first/sec:hidden"
 		/>
 		{children}
 	</section>
 );
 
-/** Compact section header with optional collapse toggle and right count pill. */
+/**
+ * Unified section header with left title + count cluster and an optional
+ * hover-only right chevron for collapsible sections.
+ *
+ * Collapsible headers render as a single full-width `<button>` with NO leading
+ * chevron; the right chevron stays hidden while closed & idle, reveals on
+ * hover/focus (or stays visible while open), and lingers for
+ * `OVERVIEW_CHEVRON_CLOSE_LINGER_MS` after a `true -> false` collapse so the
+ * rotation completes before fading out. Non-collapsible headers render as a
+ * `<div>` so interactive `trailing` buttons (e.g. Loop Stop/Dismiss) never
+ * nest inside a `<button>`.
+ */
 export const OverviewSectionHeader = ({
 	title,
 	count,
 	countTone = "neutral",
 	collapsible = false,
 	expanded = true,
+	resetKey,
 	onToggle,
 	trailing,
+	"data-overview-mcp-summary": mcpSummary,
 }: {
 	title: string;
 	count?: ReactNode;
 	countTone?: "neutral" | "accent" | "danger";
 	collapsible?: boolean;
 	expanded?: boolean;
+	/** Reset chevron transition tracking when switching sessions so an automatic
+	 * `true -> false` collapse on navigation never triggers the 450ms close-linger animation. */
+	resetKey?: string | null;
 	onToggle?: () => void;
 	trailing?: ReactNode;
+	"data-overview-mcp-summary"?: "";
 }) => {
-	if (collapsible && onToggle) {
-		return (
-			<div className="flex h-6 min-w-0 items-center justify-between gap-1.5 px-1">
-				<button
-					type="button"
-					aria-expanded={expanded}
-					onClick={onToggle}
-					className={cn(
-						"flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm px-1 text-start",
-						"font-medium text-ink-dim text-meta transition-colors duration-fast ease-out-quart",
-						"hover:bg-row-hover hover:text-ink",
-					)}
-				>
-					{expanded ? (
-						<ChevronDown
-							aria-hidden="true"
-							className="size-3 shrink-0 text-ink-dim"
-						/>
-					) : (
-						<ChevronRight
-							aria-hidden="true"
-							className="size-3 shrink-0 text-ink-dim rtl:-scale-x-100"
-						/>
-					)}
-					<span className="min-w-0 truncate">{title}</span>
-				</button>
-				<div className="flex shrink-0 items-center gap-1">
-					{trailing}
-					{count !== undefined && count !== null && (
-						<OverviewCountBadge tone={countTone}>{count}</OverviewCountBadge>
-					)}
-				</div>
-			</div>
-		);
+	const isCollapsible = Boolean(collapsible && onToggle);
+	const [prevResetKey, setPrevResetKey] = useState(resetKey);
+	const [prevExpanded, setPrevExpanded] = useState(expanded);
+	const [justClosed, setJustClosed] = useState(false);
+
+	if (prevResetKey !== resetKey) {
+		setPrevResetKey(resetKey);
+		setPrevExpanded(expanded);
+		setJustClosed(false);
+	} else if (prevExpanded !== expanded) {
+		setPrevExpanded(expanded);
+		setJustClosed(isCollapsible && prevExpanded && !expanded);
 	}
-	return (
-		<div className="flex h-6 min-w-0 items-center justify-between gap-1.5 px-2">
-			<span className="min-w-0 truncate font-medium text-ink-dim text-meta">
-				{title}
-			</span>
-			<div className="flex shrink-0 items-center gap-1">
-				{trailing}
+
+	useEffect(() => {
+		if (!justClosed) return;
+		const timer = setTimeout(() => {
+			setJustClosed(false);
+		}, OVERVIEW_CHEVRON_CLOSE_LINGER_MS);
+		return () => clearTimeout(timer);
+	}, [justClosed]);
+
+	if (isCollapsible && onToggle) {
+		const chevronState = expanded ? "open" : justClosed ? "closing" : "idle";
+		return (
+			<button
+				type="button"
+				aria-expanded={expanded}
+				data-overview-mcp-summary={mcpSummary}
+				onClick={onToggle}
+				className={cn(
+					"group/sechdr flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 text-start",
+					"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
+				)}
+			>
+				<span className="min-w-0 truncate font-medium text-ink-dim text-meta transition-colors duration-fast ease-out-quart group-hover/sechdr:text-ink-muted">
+					{title}
+				</span>
 				{count !== undefined && count !== null && (
 					<OverviewCountBadge tone={countTone}>{count}</OverviewCountBadge>
 				)}
-			</div>
+				<span className="ms-auto flex shrink-0 items-center gap-1">
+					{trailing}
+					<ChevronRight
+						aria-hidden="true"
+						data-overview-section-chevron={chevronState}
+						className={cn(
+							"size-3 shrink-0 text-ink-dim transition-[opacity,transform,rotate] duration-fast ease-out-quart motion-reduce:transition-none rtl:-scale-x-100",
+							expanded
+								? "rotate-90 opacity-100 rtl:-rotate-90"
+								: justClosed
+									? "opacity-100"
+									: "opacity-0 group-hover/sechdr:opacity-100 group-focus-visible/sechdr:opacity-100 [@media(hover:none)]:opacity-70",
+						)}
+					/>
+				</span>
+			</button>
+		);
+	}
+	return (
+		<div
+			data-overview-mcp-summary={mcpSummary}
+			className="flex h-7 min-w-0 items-center gap-1.5 px-2"
+		>
+			<span className="min-w-0 truncate font-medium text-ink-dim text-meta">
+				{title}
+			</span>
+			{count !== undefined && count !== null && (
+				<OverviewCountBadge tone={countTone}>{count}</OverviewCountBadge>
+			)}
+			{trailing ? (
+				<div className="ms-auto flex shrink-0 items-center gap-1">
+					{trailing}
+				</div>
+			) : null}
 		</div>
 	);
 };
@@ -179,14 +222,12 @@ export function useSectionAutoExpand(
 	resetKey?: string | null,
 ): { expanded: boolean; toggle: () => void } {
 	const [override, setOverride] = useState<boolean | null>(null);
-	const prevKeyRef = useRef(resetKey);
+	const [prevKey, setPrevKey] = useState(resetKey);
 
-	useEffect(() => {
-		if (prevKeyRef.current !== resetKey) {
-			prevKeyRef.current = resetKey;
-			setOverride(null);
-		}
-	}, [resetKey]);
+	if (prevKey !== resetKey) {
+		setPrevKey(resetKey);
+		setOverride(null);
+	}
 
 	const expanded = override !== null ? override : activeCount > 0;
 	const toggle = useCallback(() => {
@@ -197,4 +238,15 @@ export function useSectionAutoExpand(
 	}, [activeCount]);
 
 	return { expanded, toggle };
+}
+
+/**
+ * Start collapsed by default and reset to collapsed whenever `resetKey`
+ * (typically `sessionId`) changes; user clicks expand/collapse locally.
+ */
+export function useSectionCollapsedByDefault(resetKey?: string | null): {
+	expanded: boolean;
+	toggle: () => void;
+} {
+	return useSectionAutoExpand(0, resetKey);
 }

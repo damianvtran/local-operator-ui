@@ -1112,13 +1112,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<output
 				className={cn(
 					"flex h-full flex-col items-center justify-center gap-3 p-6 text-center",
-					insetBgClass,
+					isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 				)}
 				aria-live="polite"
 				aria-busy={availability.status !== "unavailable"}
 				data-tour-tag="browser-availability"
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane="clear"
+				data-glass-plane={glassSurface ? "clear" : undefined}
 				data-browser-status={availability.status}
 			>
 				{availability.status === "unavailable" ? (
@@ -1174,10 +1174,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<div
 				className={cn(
 					"flex h-full items-center justify-center p-6",
-					insetBgClass,
+					isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 				)}
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane="clear"
+				data-glass-plane={glassSurface ? "clear" : undefined}
 			>
 				<p className="text-body-sm text-ink-muted">
 					{t("ui.browser.browser_surface.the_browser_is_only_available_in_the")}
@@ -1197,6 +1197,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    so `/browser` and Side Canvas share the exact same hierarchy:
 			    40px pill tabs in outer shell bar -> rounded inset -> sleek URL bar -> viewport. */}
 			<BrowserUrlBar
+				embedded={isCanvasIntegrated}
+				glassSurface={glassSurface}
 				rootRef={rowRef}
 				inputRef={addressRef}
 				tabId={state?.activeTabId ?? null}
@@ -1367,14 +1369,16 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				chrome={chrome}
 				returnToPage={findReturnToPage}
 				surfaceGround={insetGround}
+				embedded={isCanvasIntegrated}
+				glassSurface={glassSurface}
 			/>
 			{state?.pageControls?.notice && (
 				<output
 					aria-live="polite"
-					data-glass-plane="clear"
+					data-glass-plane={glassSurface ? "clear" : undefined}
 					className={cn(
 						"shrink-0 border-hairline border-b px-3 py-1 text-body-sm text-ink-muted",
-						insetBgClass,
+						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 					)}
 				>
 					{state.pageControls.notice}
@@ -1488,10 +1492,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					? "panel-flush relative flex min-h-0 flex-1 flex-col outline-none!"
 					: cn(
 							"relative flex h-full min-h-0 flex-col outline-none!",
-							insetBgClass,
+							isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 						),
 			)}
 			data-glass-region={glassSurface ? "pane" : undefined}
+			data-glass-plane={
+				isCanvasIntegrated && glassSurface ? "clear" : undefined
+			}
 			data-glass-split={isRoutePage ? "" : undefined}
 			data-browser-route-shell={isRoutePage ? "" : undefined}
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
@@ -1552,10 +1559,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			>
 				<div
 					ref={contentRef}
-					data-glass-region="pane-leaf"
+					data-glass-region={
+						isRoutePage || glassSurface ? "pane-leaf" : undefined
+					}
 					className={cn(
 						"relative min-h-0 min-w-0 grow",
-						insetBgClass,
+						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.

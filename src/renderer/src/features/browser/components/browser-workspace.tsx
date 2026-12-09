@@ -35,14 +35,14 @@ export function BrowserWorkspaceBody({
 		<div
 			data-browser-viewport-inset={isRoutePage ? "route" : "canvas"}
 			data-glass-region={glassSurface ? "pane-leaf" : undefined}
-			data-glass-plane={
-				!isRoutePage && insetGround === "canvas" ? "clear" : undefined
-			}
+			data-glass-plane={!isRoutePage && glassSurface ? "clear" : undefined}
 			className={cn(
 				"flex min-h-0 grow",
-				insetGround === "elevated" ? "bg-elevated" : "bg-canvas",
-				!isRoutePage &&
-					"[padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
+				isRoutePage
+					? insetGround === "elevated"
+						? "bg-elevated"
+						: "bg-canvas"
+					: "bg-transparent [padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
 			)}
 			ref={dockRowRef}
 		>

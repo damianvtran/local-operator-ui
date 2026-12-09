@@ -54,6 +54,7 @@ export {
 	type OverviewCardTier,
 	type OverviewCustomizeGroup,
 	type OverviewDisplayMode,
+	defaultOverviewSectionEnabled,
 	hasOverviewSectionOverrides,
 	isOverviewSectionEnabled,
 	isOverviewYieldedToCanvas,

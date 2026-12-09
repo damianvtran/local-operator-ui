@@ -24,6 +24,7 @@ import {
 	OpenInOsButton,
 	ViewerChrome,
 } from "./file-viewer-state";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 import { useSignedStaticUrl } from "./use-signed-static-url";
 
 /**
@@ -88,6 +89,7 @@ const ArtifactVideoPreview: FC<{ document: CanvasDocument }> = ({
 	document,
 }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const artifact = document.artifact;
 	const source = useAttachmentSource(
 		{
@@ -103,8 +105,10 @@ const ArtifactVideoPreview: FC<{ document: CanvasDocument }> = ({
 	return (
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
-			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-elevated")}
+			data-glass-plane={glassSurface ? "clear" : undefined}
+			className={cn(
+				"flex h-full min-h-0 w-full flex-1 flex-col bg-transparent",
+			)}
 		>
 			<ViewerChrome>
 				{artifact ? (
@@ -176,6 +180,7 @@ const ArtifactVideoPreview: FC<{ document: CanvasDocument }> = ({
 };
 
 const PathVideoPreview: FC<{ document: CanvasDocument }> = ({ document }) => {
+	const { glassSurface } = useRightCanvasSurface();
 	/*
 	 * One switch, one direction. A route failure is permanent for this mount — a
 	 * 403 will not un-refuse itself, and a stopped backend coming back is worth
@@ -211,8 +216,10 @@ const PathVideoPreview: FC<{ document: CanvasDocument }> = ({ document }) => {
 	return (
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
-			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-elevated")}
+			data-glass-plane={glassSurface ? "clear" : undefined}
+			className={cn(
+				"flex h-full min-h-0 w-full flex-1 flex-col bg-transparent",
+			)}
 		>
 			<ViewerChrome path={document.path} />
 			{source === "route" ? (

@@ -1,5 +1,6 @@
 import { cn } from "@shared/lib/utils";
 import type { FC, ReactNode } from "react";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 /**
  * Empty state panel for the canvas.
@@ -27,39 +28,43 @@ export const EmptyState: FC<{
 	title: string;
 	description: string;
 	children?: ReactNode;
-}> = ({ title, description, children }) => (
-	/* The state is the pane's own body, so it wears the PANE's ground
-	   (`canvas/index.tsx`) — the drawer's rung — rather than the conversation's
-	   `canvas`. */
-	<div
-		data-glass-region="pane-leaf"
-		className={cn(
-			"flex h-full flex-col items-center justify-center gap-2 bg-elevated p-6 text-center",
-		)}
-	>
-		<h3 className={cn("text-heading text-ink")}>{title}</h3>
-		<p className={cn("max-w-80 text-body-sm text-ink-muted")}>{description}</p>
-		{children ? (
-			/*
-			 * `w-full flex-wrap justify-center`: the actions WRAP rather than paint into
-			 * this box's own `p-6`.
-			 *
-			 * At the dock's 400px floor the canvas empty states' three buttons measure
-			 * 374px in a 351px content box, so the row was 13px and 12px from the pane's
-			 * edges where the padding asks for 24 and 24 - the labels sitting on the
-			 * padding, inside a `nowrap` row in an `overflow: hidden` pane, with 9px a
-			 * side left at `Browse files (341)` and 4px at `Browse files (1,204)`. Full
-			 * width and wrapping means the row gives something up (a second line) before
-			 * the padding does, which is what every other panel in this dock does (UX
-			 * round 1, U3).
-			 */
-			<div
-				className={cn(
-					"mt-2 flex w-full flex-wrap items-center justify-center gap-2",
-				)}
-			>
-				{children}
-			</div>
-		) : null}
-	</div>
-);
+}> = ({ title, description, children }) => {
+	const { glassSurface } = useRightCanvasSurface();
+	return (
+		/* The state is the pane's own body, so it inherits the host sheet ground
+		   (`canvas` docked or `elevated` overlay) cleanly. */
+		<div
+			data-glass-region={glassSurface ? "pane-leaf" : undefined}
+			className={cn(
+				"flex h-full flex-col items-center justify-center gap-2 bg-transparent p-6 text-center",
+			)}
+		>
+			<h3 className={cn("text-heading text-ink")}>{title}</h3>
+			<p className={cn("max-w-80 text-body-sm text-ink-muted")}>
+				{description}
+			</p>
+			{children ? (
+				/*
+				 * `w-full flex-wrap justify-center`: the actions WRAP rather than paint into
+				 * this box's own `p-6`.
+				 *
+				 * At the dock's 400px floor the canvas empty states' three buttons measure
+				 * 374px in a 351px content box, so the row was 13px and 12px from the pane's
+				 * edges where the padding asks for 24 and 24 - the labels sitting on the
+				 * padding, inside a `nowrap` row in an `overflow: hidden` pane, with 9px a
+				 * side left at `Browse files (341)` and 4px at `Browse files (1,204)`. Full
+				 * width and wrapping means the row gives something up (a second line) before
+				 * the padding does, which is what every other panel in this dock does (UX
+				 * round 1, U3).
+				 */
+				<div
+					className={cn(
+						"mt-2 flex w-full flex-wrap items-center justify-center gap-2",
+					)}
+				>
+					{children}
+				</div>
+			) : null}
+		</div>
+	);
+};

@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "Fenêtre translucide",
-	"ui.settings.appearance.window_glass.description": "Laisse votre bureau apparaître à travers la fenêtre de l’application, flouté par le système. Activé par défaut sur macOS lorsque le système le prend en charge, désactivé ailleurs. Le texte reste lisible sur tous les thèmes : le curseur s’arrête avant que le texte d’un thème ne devienne difficile à lire.",
+	"ui.settings.appearance.window_glass.description": "Laisse votre bureau apparaître à travers la fenêtre de l’application, flouté par le système. Désactivé par défaut ; activez-le lorsque votre système le prend en charge. Le texte reste lisible sur tous les thèmes : le curseur s’arrête avant que le texte d’un thème ne devienne difficile à lire.",
 	"ui.settings.appearance.window_glass.restart_needed": "Redémarrez Local Operator pour appliquer ce changement. La fenêtre conserve son apparence actuelle jusque-là.",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "La fenêtre translucide est indisponible car Réduire la transparence est activé dans les réglages d’accessibilité de votre système. Désactivez-le là-bas pour activer ce contrôle.",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "La fenêtre translucide nécessite Windows 11 version 22H2 ou ultérieure.",

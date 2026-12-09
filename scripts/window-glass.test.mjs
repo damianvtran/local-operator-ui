@@ -384,8 +384,8 @@ test("G-1 capability: one decision per platform, with a reason where it says no"
 	);
 	assert.equal(
 		mac.defaultEnabled,
-		true,
-		"macOS is the one platform whose effect is measured, so it is the default",
+		false,
+		"window glass defaults OFF for new installs; users on macOS can opt in live",
 	);
 	assert.equal(
 		mac.liquid,
@@ -532,7 +532,7 @@ test("G-2 Reduce transparency wins on every platform it could otherwise support"
 	assert.deepEqual(glass.glassWindowOptions(ON, win, "win32"), {});
 });
 
-test("G-3 THE DEFAULT FLIP: capability-aware, unset-only, and inert where refused", () => {
+test("G-3 THE DEFAULT: off by default everywhere, opt-in on macOS, and inert where refused", () => {
 	const LINUX = {
 		platform: "linux",
 		osVersion: "6.8.0",
@@ -542,24 +542,24 @@ test("G-3 THE DEFAULT FLIP: capability-aware, unset-only, and inert where refuse
 	const capWin = glass.glassCapabilityFor(WIN11);
 	const capLinux = glass.glassCapabilityFor(LINUX);
 
-	/* 1. A launch with no stored choice: on at 80 where the machine is capable. */
+	/* 1. A launch with no stored choice: OFF everywhere, carrying 80% default intensity. */
 	assert.deepEqual(glass.defaultGlassSettings(capMac), {
-		enabled: true,
+		enabled: false,
 		coverage: "full",
 		intensity: 80,
 		material: "window",
 	});
 	assert.equal(glass.DEFAULT_GLASS_INTENSITY, 80);
-	for (const cap of [capWin, capLinux]) {
+	for (const cap of [capMac, capWin, capLinux]) {
 		const settings = glass.defaultGlassSettings(cap);
 		assert.equal(
 			settings.enabled,
 			false,
-			`${cap.reason}: an unverified/unsupported platform never defaults on`,
+			`${cap.reason}: fresh profiles start opaque by default`,
 		);
 		assert.equal(settings.intensity, 80, "the chosen intensity still travels");
 	}
-	/* The unset baseline is the opaque floor, never itself a launch default. */
+	/* The unset baseline is the opaque floor. */
 	assert.equal(glass.DEFAULT_GLASS_SETTINGS.enabled, false);
 
 	/* 2. Where refused, an ENABLED value in a stale profile is inert at render time. */
@@ -603,34 +603,25 @@ test("G-3 THE DEFAULT FLIP: capability-aware, unset-only, and inert where refuse
 		"unsupported + stale enabled: the palette ground, byte for byte",
 	);
 
-	/* 3. An explicit OFF on a capable Mac keeps the shipped window. */
-	const explicitOff = { ...glass.defaultGlassSettings(capMac), enabled: false };
+	/* 3. Fresh launch default on a capable Mac keeps the shipped opaque window. */
+	const defaultMac = glass.defaultGlassSettings(capMac);
+	assert.equal(glass.glassIsActive(defaultMac, capMac), false);
 	assert.deepEqual(
-		glass.glassWindowOptions(explicitOff, capMac, "darwin"),
+		glass.glassWindowOptions(defaultMac, capMac, "darwin"),
 		{ visualEffectState: "active" },
 		"the one inert darwin exception, and nothing else",
 	);
 	assert.equal(
-		JSON.stringify(
-			glass.groundWithGlass(ground, explicitOff, capMac, "darwin"),
-		),
+		JSON.stringify(glass.groundWithGlass(ground, defaultMac, capMac, "darwin")),
 		JSON.stringify({ backgroundColor: ground, visualEffectState: "active" }),
 	);
 
-	/* 4. The launch default on a capable Mac IS the active glass. */
+	/* 4. Explicit opt-in on a capable Mac activates glass and paints transparent ground. */
+	assert.equal(glass.glassIsActive(ON, capMac), true);
 	assert.equal(
-		glass.glassIsActive(glass.defaultGlassSettings(capMac), capMac),
-		true,
-	);
-	assert.equal(
-		glass.groundWithGlass(
-			ground,
-			glass.defaultGlassSettings(capMac),
-			capMac,
-			"darwin",
-		).backgroundColor,
+		glass.groundWithGlass(ground, ON, capMac, "darwin").backgroundColor,
 		"#00000000",
-		"no stored choice on macOS: the default paints the transparent ground",
+		"explicit opt-in on macOS: paints the transparent ground",
 	);
 
 	/* 5. Reduce transparency is still the shipped ground, even for a stored ON. */
@@ -1641,7 +1632,7 @@ test("G-12 unset vs explicit: a default change never overturns a recorded choice
 		intensityOnly,
 		{
 			settings: {
-				enabled: true,
+				enabled: false,
 				coverage: "full",
 				intensity: 50,
 				material: "window",
@@ -1649,7 +1640,22 @@ test("G-12 unset vs explicit: a default change never overturns a recorded choice
 			explicit: ["intensity"],
 			scheme: "dark",
 		},
-		"a stored 50 is kept; enabled comes from today's default",
+		"a stored 50 is kept; enabled comes from today's default (false)",
+	);
+
+	const explicitOn = glass.resolveStoredGlass(
+		{ version: 2, settings: { enabled: true }, explicit: ["enabled"] },
+		cap,
+	);
+	assert.equal(
+		explicitOn.settings.enabled,
+		true,
+		"an explicit ON stays on even when the default is OFF",
+	);
+	assert.equal(
+		explicitOn.settings.intensity,
+		80,
+		"its untouched intensity is the default",
 	);
 
 	const explicitOff = glass.resolveStoredGlass(
@@ -1809,13 +1815,17 @@ test("G-13 the launch gate line names platform, support, default, value and reas
 	for (const part of [
 		"platform=darwin",
 		"supported=true",
-		"default=true",
-		"enabled=true",
+		"default=false",
+		"enabled=false",
 		"intensity=80",
 		"reason=ok",
 		"mechanism=vibrancy",
 	])
 		assert.ok(line.includes(part), `gate line names ${part}`);
+
+	const optedIn = glass.glassGateLine(mac, ON, "darwin");
+	assert.ok(optedIn.includes("default=false"));
+	assert.ok(optedIn.includes("enabled=true"));
 
 	const win = glass.glassCapabilityFor(WIN11);
 	const refused = glass.glassGateLine(

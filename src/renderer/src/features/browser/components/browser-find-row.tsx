@@ -17,10 +17,14 @@ export function BrowserFindRow({
 	chrome,
 	returnToPage,
 	surfaceGround = "canvas",
+	embedded = false,
+	glassSurface = true,
 }: {
 	chrome: BrowserChrome;
 	returnToPage?: RefObject<boolean>;
 	surfaceGround?: "canvas" | "elevated";
+	embedded?: boolean;
+	glassSurface?: boolean;
 }) {
 	useI18nLocale();
 	const find = chrome.state?.pageControls?.find;
@@ -72,10 +76,17 @@ export function BrowserFindRow({
 	return (
 		<div
 			data-tour-tag="browser-find-row"
-			data-glass-region="chrome"
+			data-glass-region={
+				embedded ? (glassSurface ? "chrome" : undefined) : "chrome"
+			}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			className={cn(
 				"@container/bfind flex shrink-0 flex-wrap items-center gap-2 border-hairline border-b px-2.5 py-1",
-				surfaceGround === "elevated" ? "bg-elevated" : "bg-canvas",
+				embedded
+					? "bg-transparent"
+					: surfaceGround === "elevated"
+						? "bg-elevated"
+						: "bg-canvas",
 			)}
 			onKeyDown={(event) => {
 				if (event.nativeEvent.isComposing || event.key !== "Escape") return;

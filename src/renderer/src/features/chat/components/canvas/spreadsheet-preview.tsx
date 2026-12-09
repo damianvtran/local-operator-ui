@@ -28,6 +28,7 @@ import {
 	proposeBuffer,
 	saveBuffer,
 } from "./document-buffers";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 type SpreadsheetPreviewProps = {
 	document: CanvasDocument;
@@ -605,6 +606,7 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 	document,
 	conversationId,
 }) => {
+	const { glassSurface } = useRightCanvasSurface();
 	const gridRef = useRef<AgGridReact>(null);
 	/*
 	 * A PEER-held workbook (review round 2, R2-1) has no file here to write: its
@@ -1079,9 +1081,9 @@ const SpreadsheetPreviewComponent: FC<SpreadsheetPreviewProps> = ({
 			<div
 				/* A BAND: the sheet's foot bar takes the field overlay, not a second
 				 * ground inside the pane. The grid above paints its own. */
-				data-glass-plane="band"
+				data-glass-plane={glassSurface ? "band" : undefined}
 				className={cn(
-					"flex h-10 shrink-0 items-center overflow-x-auto border-hairline border-t bg-surface px-2",
+					"flex h-10 shrink-0 items-center overflow-x-auto border-hairline/50 border-t bg-transparent px-2",
 				)}
 			>
 				<div

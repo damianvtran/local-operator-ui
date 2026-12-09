@@ -7,13 +7,16 @@
  *   `sessionLive: false`) and only upgrades from `summaryOnly` when `total > 0`
  *   and summary omitted row details.
  * - `OverviewFilesSection` reads `indexedFiles` (already gated in `ChatContent`
- *   on `isRightCanvasOpen || (overviewVisible && filesEnabled)`) and
- *   `userAttachments`, NEVER triggering `useMentionedFiles` transcript paging.
+ *   on `isRightCanvasOpen || (overviewVisible && filesEnabled)`) and renders
+ *   strictly highlighted session files (`row.highlighted === true`), NEVER
+ *   backfilling unhighlighted mentions or user attachments.
  */
 
+import { forgeSigil } from "@features/code-review/code-review-model";
+import { CodeRequestRowHoverCard } from "@features/code-review/components/code-request-pill";
 import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
-import { t } from "@shared/i18n";
+import { t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -24,21 +27,19 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
-	Paperclip,
 	XCircle,
 } from "lucide-react";
 import { type FC, memo, useMemo } from "react";
 import type { DesktopCodeRequestRow } from "../../../../../../shared/desktop-contract";
 import type { SessionFile } from "../../canonical/session-files";
 import type { FileIndexState } from "../../canonical/use-session-files";
-import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
-import type { UserAttachment } from "../../canonical/user-attachments";
 import { OVERVIEW_SECTION_ROW_CAP } from "./overview-card-layout";
 import {
 	OVERVIEW_ROW_CLASS,
 	OverviewDisclosureButton,
 	OverviewSectionHeader,
 	OverviewSectionShell,
+	useSectionAutoExpand,
 } from "./overview-section-shell";
 
 const PR_CI_TONE: Record<string, string> = {
@@ -122,7 +123,8 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 		codeNeedsAttention,
 		onOpenCodeReview,
 	}) => {
-		useI18nLocale();
+		const locale = useI18nLocale();
+		const isRtl = textDirectionFor(locale) === "rtl";
 		// Only fetch full rows when overview PRs section is visible, total > 0, and
 		// the lightweight summary response omitted rows. Never starts a 60s poll.
 		const needsFullRows =
@@ -135,18 +137,33 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 		});
 
 		const rows = codeRows.length > 0 ? codeRows : (fullQuery.data?.rows ?? []);
-		const openRows = useMemo(() => {
-			const active = rows.filter((row) => {
+		const { activeOpenRows, settledRows } = useMemo(() => {
+			const active: DesktopCodeRequestRow[] = [];
+			const settled: DesktopCodeRequestRow[] = [];
+			for (const row of rows) {
 				const state = row.summary?.state?.toLowerCase();
-				return state !== "merged" && state !== "closed";
-			});
-			return active.length > 0 ? active : rows;
+				if (state === "merged" || state === "closed") {
+					settled.push(row);
+				} else {
+					active.push(row);
+				}
+			}
+			return { activeOpenRows: active, settledRows: settled };
 		}, [rows]);
+
+		// Auto-expand only while open PRs exist; when all PRs are merged/closed,
+		// collapse to one compact row and reveal settled PRs immediately on expand.
+		const { expanded, toggle } = useSectionAutoExpand(
+			activeOpenRows.length,
+			sessionId ?? null,
+		);
 
 		if (!enabled || (codeTotal === 0 && rows.length === 0)) return null;
 
 		const displayTotal = Math.max(codeTotal, rows.length);
-		const visible = openRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
+		const displayedRows =
+			activeOpenRows.length > 0 ? activeOpenRows : settledRows;
+		const visible = displayedRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
 
 		// `codeNeedsAttention` is reflected via the CI status indicator on each PR
 		// row while the Overview section header keeps a calm neutral count pill.
@@ -157,60 +174,64 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.prs")}
 					count={displayTotal}
+					collapsible
+					expanded={expanded}
+					resetKey={sessionId ?? null}
+					onToggle={toggle}
 				/>
-				{visible.length > 0 && (
-					<ul className="flex flex-col gap-0.5">
-						{visible.map((row) => {
-							const label = row.summary?.title?.trim() || `#${row.number}`;
-							return (
-								<li key={row.key}>
-									<button
-										type="button"
-										data-overview-pr-row={row.key}
-										aria-label={t("ui.chat.overview.open_pr", { title: label })}
-										title={label}
-										onClick={onOpenCodeReview}
-										className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
-									>
-										<PrStateIcon row={row} />
-										<span className="min-w-0 flex-1 truncate">{label}</span>
-										<span className="shrink-0 text-ink-dim text-meta tabular-nums">
-											{`#${row.number}`}
-										</span>
-										<PrCiMark row={row} />
-									</button>
-								</li>
-							);
-						})}
-					</ul>
-				)}
-				{(displayTotal > visible.length || visible.length === 0) && (
-					<OverviewDisclosureButton
-						label={t("ui.chat.overview.see_all")}
-						onClick={onOpenCodeReview}
-					/>
+				{expanded && (
+					<>
+						{visible.length > 0 && (
+							<ul className="flex flex-col gap-0.5">
+								{visible.map((row) => {
+									const sigil = forgeSigil(row);
+									const label =
+										row.summary?.title?.trim() || `${sigil}${row.number}`;
+									return (
+										<li key={row.key}>
+											<CodeRequestRowHoverCard
+												row={row}
+												side={isRtl ? "right" : "left"}
+												align="start"
+												sideOffset={10}
+											>
+												<button
+													type="button"
+													data-overview-pr-row={row.key}
+													aria-label={t("ui.chat.overview.open_pr", {
+														title: label,
+													})}
+													onClick={onOpenCodeReview}
+													className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
+												>
+													<PrStateIcon row={row} />
+													<span dir="auto" className="min-w-0 flex-1 truncate">
+														{label}
+													</span>
+													<span className="shrink-0 text-ink-dim text-meta tabular-nums">
+														{`${sigil}${row.number}`}
+													</span>
+													<PrCiMark row={row} />
+												</button>
+											</CodeRequestRowHoverCard>
+										</li>
+									);
+								})}
+							</ul>
+						)}
+						{(displayTotal > visible.length || visible.length === 0) && (
+							<OverviewDisclosureButton
+								label={t("ui.chat.overview.see_all")}
+								onClick={onOpenCodeReview}
+							/>
+						)}
+					</>
 				)}
 			</OverviewSectionShell>
 		);
 	},
 );
 OverviewPrsSection.displayName = "OverviewPrsSection";
-
-type OverviewFileEntry =
-	| {
-			key: string;
-			name: string;
-			subtitle: string | null;
-			source: "indexed";
-			row: SessionFile;
-	  }
-	| {
-			key: string;
-			name: string;
-			subtitle: string | null;
-			source: "attachment";
-			attachment: UserAttachment;
-	  };
 
 function parentDirectoryLabel(path: string): string | null {
 	const normalized = path.replace(/\\/g, "/");
@@ -222,128 +243,88 @@ function parentDirectoryLabel(path: string): string | null {
 }
 
 export type OverviewFilesSectionProps = {
+	sessionId?: string;
 	indexedFiles: FileIndexState;
-	userAttachments: UserAttachmentsState;
-	totalCount: number | null;
 	onOpenIndexedFile: (row: SessionFile) => void;
 	onOpenFilesView: () => void;
 };
 
 export const OverviewFilesSection: FC<OverviewFilesSectionProps> = memo(
-	({
-		indexedFiles,
-		userAttachments,
-		totalCount,
-		onOpenIndexedFile,
-		onOpenFilesView,
-	}) => {
+	({ sessionId, indexedFiles, onOpenIndexedFile, onOpenFilesView }) => {
 		useI18nLocale();
 
-		const recentEntries = useMemo<OverviewFileEntry[]>(() => {
-			const entries: OverviewFileEntry[] = [];
-			const seenDigests = new Set<string>();
+		// Highlights only: unhighlighted mentioned files and user attachments stay
+		// in the Files canvas tab (reachable from the top Files quick link).
+		const highlightedRows = useMemo(
+			() =>
+				indexedFiles.rows
+					.filter((row) => row.highlighted === true)
+					.sort((a, b) => b.last_ts - a.last_ts),
+			[indexedFiles.rows],
+		);
+		const { expanded, toggle } = useSectionAutoExpand(
+			highlightedRows.length,
+			sessionId ?? null,
+		);
 
-			// Highlighted & most recently touched indexed session files first.
-			const sortedRows = [...indexedFiles.rows].sort((a, b) => {
-				if (a.highlighted !== b.highlighted) return a.highlighted ? -1 : 1;
-				return b.last_ts - a.last_ts;
-			});
+		if (highlightedRows.length === 0) return null;
 
-			for (const row of sortedRows) {
-				if (entries.length >= OVERVIEW_SECTION_ROW_CAP) break;
-				if (row.ref.type === "artifact") seenDigests.add(row.ref.digest);
-				entries.push({
-					key: `file:${row.id}`,
-					name: row.name,
-					subtitle:
-						row.ref.type === "path" ? parentDirectoryLabel(row.ref.path) : null,
-					source: "indexed",
-					row,
-				});
-			}
-
-			// Backfill remaining slots with recent user attachments.
-			if (entries.length < OVERVIEW_SECTION_ROW_CAP) {
-				const sortedAttachments = [...userAttachments.items].sort(
-					(a, b) => (b.ts ?? 0) - (a.ts ?? 0),
-				);
-				for (const item of sortedAttachments) {
-					if (entries.length >= OVERVIEW_SECTION_ROW_CAP) break;
-					if (item.digest && seenDigests.has(item.digest)) continue;
-					const name =
-						item.filename ||
-						(item.kind === "image"
-							? t("ui.canvas.files.attachmentImage")
-							: t("ui.chat.attachments.file_unnamed"));
-					entries.push({
-						key: `att:${item.key}`,
-						name,
-						subtitle: item.path ? parentDirectoryLabel(item.path) : null,
-						source: "attachment",
-						attachment: item,
-					});
-				}
-			}
-
-			return entries;
-		}, [indexedFiles.rows, userAttachments.items]);
-
-		const count = totalCount ?? recentEntries.length;
-		if (count === 0 && recentEntries.length === 0) return null;
+		const visibleRows = highlightedRows.slice(0, OVERVIEW_SECTION_ROW_CAP);
 
 		return (
 			<OverviewSectionShell sectionId="files">
 				<OverviewSectionHeader
 					title={t("ui.chat.overview.section.files")}
-					count={count > 0 ? count : undefined}
+					count={highlightedRows.length}
+					collapsible
+					expanded={expanded}
+					resetKey={sessionId ?? null}
+					onToggle={toggle}
 				/>
-				{recentEntries.length > 0 && (
-					<ul className="flex flex-col gap-0.5">
-						{recentEntries.map((entry) => (
-							<li key={entry.key}>
-								<button
-									type="button"
-									data-overview-file-row={entry.key}
-									aria-label={t("ui.chat.overview.open_file", {
-										name: entry.name,
-									})}
-									title={entry.name}
-									onClick={() => {
-										if (entry.source === "indexed") {
-											onOpenIndexedFile(entry.row);
-										} else {
-											onOpenFilesView();
-										}
-									}}
-									className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
-								>
-									{entry.source === "attachment" ? (
-										<Paperclip
-											aria-hidden="true"
-											className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-										/>
-									) : (
-										<FileText
-											aria-hidden="true"
-											className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
-										/>
-									)}
-									<span className="min-w-0 flex-1 truncate">{entry.name}</span>
-									{entry.subtitle && (
-										<span className="max-w-20 shrink-0 truncate text-ink-dim text-meta">
-											{entry.subtitle}
-										</span>
-									)}
-								</button>
-							</li>
-						))}
-					</ul>
-				)}
-				{count > 0 && (
-					<OverviewDisclosureButton
-						label={t("ui.chat.overview.all_files", { count })}
-						onClick={onOpenFilesView}
-					/>
+				{expanded && (
+					<>
+						<ul className="flex flex-col gap-0.5">
+							{visibleRows.map((row) => {
+								const subtitle =
+									row.ref.type === "path"
+										? parentDirectoryLabel(row.ref.path)
+										: null;
+								return (
+									<li key={row.id}>
+										<button
+											type="button"
+											data-overview-file-row={`file:${row.id}`}
+											aria-label={t("ui.chat.overview.open_file", {
+												name: row.name,
+											})}
+											title={row.name}
+											onClick={() => onOpenIndexedFile(row)}
+											className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
+										>
+											<FileText
+												aria-hidden="true"
+												className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+											/>
+											<span dir="auto" className="min-w-0 flex-1 truncate">
+												{row.name}
+											</span>
+											{subtitle && (
+												<span className="max-w-20 shrink-0 truncate text-ink-dim text-meta">
+													{subtitle}
+												</span>
+											)}
+										</button>
+									</li>
+								);
+							})}
+						</ul>
+						{highlightedRows.length > OVERVIEW_SECTION_ROW_CAP && (
+							<OverviewDisclosureButton
+								label={t("ui.chat.overview.see_all")}
+								onClick={onOpenFilesView}
+							/>
+						)}
+					</>
 				)}
 			</OverviewSectionShell>
 		);

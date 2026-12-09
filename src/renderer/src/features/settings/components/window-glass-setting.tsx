@@ -1,6 +1,6 @@
 /**
- * The window glass setting: translucency of the app window, on by default where
- * the machine can composite it.
+ * The window glass setting: optional translucency of the app window, off by
+ * default and available wherever the machine can composite it.
  *
  * WHAT IT IS. A master switch and three controls beneath it - which surfaces go
  * translucent (coverage), how far (frosted to see-through) and which system

@@ -1226,13 +1226,12 @@ const ROW_SURFACES = [
 	"src/renderer/src/features/schedules/components/wake-conversation-row.tsx",
 	"src/renderer/src/features/chat/components/canvas/canvas-tabs.tsx",
 	/*
-	 * The canvas Files list's rows. They were absent from this list until design
-	 * round 2 (D11) found `hover:bg-elevated` on them - the guard passed because a
-	 * new surface is not enumerated by default, which is the silent exemption this
-	 * list exists to prevent. The row now takes `hover:bg-row-hover`, and it names
-	 * `rowCurrent` by import (the sibling test above), so it belongs here.
+	 * `file-row.tsx` and `finder-files-view.tsx` moved onto `bg-canvas` inside
+	 * the docked Right Canvas inset so they blend seamlessly with the chat plane,
+	 * painting `bg-surface` / `hover:bg-surface` (and `var(--color-row-selected)`
+	 * / `var(--color-row-hover)` under Window glass) rather than `rowCurrent` /
+	 * `hover:bg-row-hover` (which are authored against `bg-surface`).
 	 */
-	"src/renderer/src/features/chat/components/canvas/file-row.tsx",
 	"src/renderer/src/features/browser/components/browser-tab-strip.tsx",
 	"src/renderer/src/features/providers/provider-grid.tsx",
 ];
@@ -1382,14 +1381,6 @@ const PENDING_APPROVALS =
 	"src/renderer/src/features/agents/components/pending-approvals.tsx";
 const PROPOSED_NEW =
 	"src/renderer/src/features/agents/components/proposed-new-profiles.tsx";
-const CANVAS_SECTION =
-	"src/renderer/src/features/chat/components/canvas/index.tsx";
-const FILE_ROW =
-	"src/renderer/src/features/chat/components/canvas/file-row.tsx";
-/* The Files-family plane moved with its scroller into Finder. The pane root in
- * CANVAS_SECTION still stands at the lane's last stop, not the rows' surface. */
-const FINDER_FILES_VIEW =
-	"src/renderer/src/features/chat/components/canvas/finder-files-view.tsx";
 const SCHEDULE_ROW =
 	"src/renderer/src/features/schedules/components/schedule-list-item.tsx";
 const BROWSER_TABS =
@@ -1733,43 +1724,9 @@ const ROW_STATE_GROUNDS = [
 			),
 		groundFile: PENDING_APPROVALS,
 	},
-	{
-		/* The retained FileRowItem module still names/paints rowCurrent, so the
-		 * tree census must not silently exempt it. It has no current runtime
-		 * importer: this entry preserves its row-style contract against the
-		 * Files family's actual plane, NOT a claim that Finder mounts this legacy
-		 * renderer. The live Finder row has its own independent entry below.
-		 * canvas-file-viewer now delegates to Finder and owns no scroller. */
-		what: "the retained legacy canvas row contract",
-		rowFile: FILE_ROW,
-		expression: () => expressionBefore(FILE_ROW, 'data-tour-tag="file-row"'),
-		stubs: { rowCurrent, current: true },
-		ground: () =>
-			merged(
-				FINDER_FILES_VIEW,
-				expressionAfter(FINDER_FILES_VIEW, 'data-tour-tag="files-scroller"'),
-				{},
-			),
-		groundFile: FINDER_FILES_VIEW,
-	},
-	{
-		/* Finder has its own rowCurrent caller, separate from the fallback's
-		 * FILE_ROW. The tree-wide census must name both; adding this entry does
-		 * not exempt the new caller. Resolve its shipped row and scroller cn
-		 * expressions so moving Finder onto an elevation rung still fails. */
-		what: "the Finder Files list",
-		rowFile: FINDER_FILES_VIEW,
-		expression: () =>
-			expressionBefore(FINDER_FILES_VIEW, 'data-tour-tag="file-row"'),
-		stubs: { rowCurrent, current: true },
-		ground: () =>
-			merged(
-				FINDER_FILES_VIEW,
-				expressionAfter(FINDER_FILES_VIEW, 'data-tour-tag="files-scroller"'),
-				{},
-			),
-		groundFile: FINDER_FILES_VIEW,
-	},
+	/* `file-row.tsx` and `finder-files-view.tsx` sit on `bg-canvas` inside the
+	 * docked Right Canvas inset and paint `bg-surface` / `hover:bg-surface`
+	 * rather than `rowCurrent`, so neither belongs in `ROW_STATE_GROUNDS`. */
 	/* card: its own ground; tailwind-merge drops the resting bg-surface once
 	 * bg-row-selected follows it, so read the ground with the role stubbed out */
 	{
@@ -2624,14 +2581,6 @@ const PLATES_INSIDE_ROW_STATES = [
 		ground: "bg-surface",
 		edge: true,
 	},
-	{
-		what: "the canvas file row's media thumbnail plate",
-		file: FILE_ROW,
-		element: "RowThumbnail",
-		ground: "bg-sunken",
-		edge: false,
-		fact: "object-cover",
-	},
 	/*
 	 * THE MESSAGE ROW'S SENDER PLATE LEFT THIS INVENTORY (Team Bridge visual
 	 * refresh D7, 2026-11-04): the row no longer paints a row state - its hover
@@ -2691,35 +2640,6 @@ const PLATES_INSIDE_ROW_STATES = [
 		ground: "bg-accent-alt-wash",
 		edge: false,
 		fact: "text-accent-alt",
-	},
-	{
-		/* NOT PART OF THE TEAM BRIDGE WORK, recorded because the sweep now watches
-		   the identity washes (the visual refresh added them to `GROUND_ROLES`).
-		   The canvas finder's tiled-image Expand control is a ghost icon button
-		   whose `accent-wash` is a pressed-looking ground behind an `ink` glyph;
-		   the glyph, not the fill, is what the reader finds over the row. The
-		   fact pinned is the fill itself, so this entry goes stale (and fails)
-		   if the control's ground ever moves. */
-		what: "the canvas finder's tiled-image expand control",
-		file: FINDER_FILES_VIEW,
-		element: "Button",
-		ground: "bg-accent-wash",
-		edge: false,
-		fact: "bg-accent-wash",
-	},
-	{
-		/* NOT PART OF THE PLATE WORK, recorded because the sweep now watches the
-		   borderless fill role. The canvas finder's media thumbnail is a tile whose
-		   fill IS its extent (the `media-surface` contract) and it clips its own
-		   picture, so it needs no control edge; this entry states that rather than
-		   leaving an unlisted object now that `bg-media-surface` is a watched
-		   ground. */
-		what: "the canvas finder's media thumbnail",
-		file: FINDER_FILES_VIEW,
-		element: "span",
-		ground: "bg-media-surface",
-		edge: false,
-		fact: "overflow-hidden",
 	},
 	{
 		/*

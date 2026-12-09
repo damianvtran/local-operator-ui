@@ -122,7 +122,7 @@ const uiBundle = await build({
 	stdin: {
 		contents: [
 			'export { CodeRequestsProvider, indexCodeRequestRows } from "./src/renderer/src/features/code-review/code-requests-context";',
-			'export { CodeRequestPill, resolveCodeRequestPill, codeRequestPillState } from "./src/renderer/src/features/code-review/components/code-request-pill";',
+			'export { CodeRequestPill, CodeRequestRowHoverCard, resolveCodeRequestHoverIdentity, resolveCodeRequestPill, codeRequestPillState } from "./src/renderer/src/features/code-review/components/code-request-pill";',
 			'export { MarkdownRenderer, StreamingMarkdown } from "./src/renderer/src/features/chat/components/markdown-renderer";',
 			'export { TeamBridgeMarkdown } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";',
 			'export { ProjectMarkdown } from "./src/renderer/src/features/projects/project-markdown";',
@@ -172,6 +172,8 @@ const uiMod = await import(pathToFileURL(uiOutfile).href);
 const {
 	CodeRequestsProvider,
 	CodeRequestPill,
+	CodeRequestRowHoverCard,
+	resolveCodeRequestHoverIdentity,
 	MarkdownRenderer,
 	StreamingMarkdown,
 	TeamBridgeMarkdown,
@@ -1118,5 +1120,106 @@ test("Keyboard copy shortcut, live-region announcement, ArrowDown/Escape focus, 
 		if (origNavigator) {
 			Object.defineProperty(globalThis, "navigator", origNavigator);
 		}
+	}
+});
+
+test("CodeRequestRowHoverCard resolves custom self-hosted identities, marks user content, and preserves trigger click", () => {
+	const customRow = makeRow({
+		key: "git.internal.example/team/svc!88",
+		url: "https://git.internal.example/custom/prefix/team/svc/mr/88",
+		forge: "gitlab",
+		host: "",
+		project: "team/svc",
+		number: 88,
+	});
+	assert.deepEqual(resolveCodeRequestHoverIdentity(customRow), {
+		forge: "gitlab",
+		host: "git.internal.example",
+		project: "team/svc",
+		number: 88,
+	});
+
+	let clicks = 0;
+	const container = renderInto(
+		React.createElement(
+			CodeRequestRowHoverCard,
+			{
+				row: customRow,
+				side: "left",
+				align: "start",
+				sideOffset: 10,
+				open: true,
+			},
+			React.createElement(
+				"button",
+				{
+					type: "button",
+					onClick: () => {
+						clicks += 1;
+					},
+				},
+				"Open PR",
+			),
+		),
+	);
+
+	const btn = container.querySelector("button");
+	assert.ok(btn);
+	act(() => {
+		btn.click();
+	});
+	assert.equal(clicks, 1);
+
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card);
+	assert.equal(card.getAttribute("data-side"), "left");
+	assert.ok(
+		(card.textContent ?? "").includes("git.internal.example/team/svc!88"),
+	);
+	assert.ok(
+		card.querySelectorAll(".ph-sensitive.ph-mask").length >= 4,
+		"user-content fields inside PR hover card must carry USER_CONTENT_CLASS",
+	);
+});
+
+test("CodeRequestRowHoverCard refuses non-http(s) URLs by rendering plain text without anchor or copy control", async () => {
+	for (const unsafeUrl of [
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"data:text/html,<script>alert(1)</script>",
+	]) {
+		const unsafeRow = makeRow({
+			url: unsafeUrl,
+			link_only: true,
+			summary: null,
+			fetch_state: "ready",
+		});
+		renderInto(
+			React.createElement(
+				CodeRequestRowHoverCard,
+				{
+					row: unsafeRow,
+					open: true,
+				},
+				React.createElement("button", { type: "button" }, "Unsafe PR"),
+			),
+		);
+		const card = document.querySelector("[data-lo-floating]");
+		assert.ok(card, `hover card must still mount for ${unsafeUrl}`);
+		assert.equal(
+			card.querySelectorAll("a").length,
+			0,
+			`must render zero <a> elements for unsafe scheme: ${unsafeUrl}`,
+		);
+		assert.equal(
+			card.querySelectorAll("button").length,
+			0,
+			`must omit copy button for unsafe scheme: ${unsafeUrl}`,
+		);
+		assert.ok(
+			(card.textContent ?? "").includes("damianvtran/local-operator-ui#2176"),
+			"must still display plain-text identity for unsafe URL rows",
+		);
+		await unmountAll();
 	}
 });

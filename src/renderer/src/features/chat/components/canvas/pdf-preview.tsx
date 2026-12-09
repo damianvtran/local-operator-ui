@@ -12,6 +12,7 @@ import {
 	ViewerChrome,
 } from "./file-viewer-state";
 import { watchPdfViewer } from "./pdf-viewer-poll";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 /**
  * Chromium owns the document; the app owns byte access and failure recovery.
@@ -26,6 +27,7 @@ const PdfPreviewAttempt: FC<{
 	reload: boolean;
 }> = ({ document, onRetry, reload }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const state = useFileBlobUrl(document.path, {
 		remoteDevice: document.remote?.deviceName,
 		mtimeMs: document.lastAgentModified,
@@ -60,8 +62,8 @@ const PdfPreviewAttempt: FC<{
 	   bar. */
 	return (
 		<div
-			data-glass-plane="clear"
-			className={cn("flex h-full w-full flex-col bg-elevated")}
+			data-glass-plane={glassSurface ? "clear" : undefined}
+			className={cn("flex h-full w-full flex-col bg-transparent")}
 		>
 			{/* Our chrome, and the only name on this surface: see the note above. */}
 			<ViewerChrome path={document.path} />
@@ -82,7 +84,9 @@ const PdfPreviewAttempt: FC<{
 						/>
 						{viewer === "loading" ? (
 							<div
-								className={cn("absolute inset-0 bg-elevated")}
+								className={cn(
+									"absolute inset-0 bg-[var(--lo-right-canvas-ground,var(--lo-canvas))]",
+								)}
 								aria-live="polite"
 							>
 								<FileViewerState

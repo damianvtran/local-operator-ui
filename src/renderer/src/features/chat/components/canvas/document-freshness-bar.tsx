@@ -6,6 +6,7 @@ import { cn } from "@shared/lib/utils";
 import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { RefreshCw } from "lucide-react";
 import { type FC, useId } from "react";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 import { useFileFreshness } from "./use-file-freshness";
 
 /**
@@ -83,6 +84,7 @@ export const DocumentFreshnessBar: FC<{
 	conversationId?: string;
 }> = ({ document, conversationId }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const {
 		lastModifiedMs,
 		refreshing,
@@ -166,7 +168,7 @@ export const DocumentFreshnessBar: FC<{
 			/* A BAND: the document's freshness strip masks nothing, but it is a
 			 * chrome row inside the pane, so it takes the field overlay rather
 			 * than a second ground (styles/index.css, window glass round 3). */
-			data-glass-plane="band"
+			data-glass-plane={glassSurface ? "band" : undefined}
 			className={cn(
 				"flex h-8 shrink-0 items-center gap-2 border-hairline border-b bg-sunken px-2",
 			)}

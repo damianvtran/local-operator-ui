@@ -141,6 +141,12 @@ export interface AddressFocusRequest {
 export type AddressDismissIntent = "escape" | "cancel";
 
 export interface BrowserUrlBarProps {
+	/** True when hosted inside the Right Canvas (`chromeMode="canvas-integrated"`):
+	 * blends the 40px address row onto the host sheet ground (`canvas` docked or
+	 * `elevated` overlay) while keeping standalone `/browser` chrome unchanged. */
+	embedded?: boolean;
+	/** True when window-glass plane attributes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 	/** The row root, for the surface's anchor measurement (the native suggestion
 	 * child hangs from this box). Its own element rather than a wrapper so the
 	 * "exactly one element between strip and page" predicate is literally true. */
@@ -287,6 +293,8 @@ const ExtensionDetailsSource: FC<{
 };
 
 export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
+	embedded = false,
+	glassSurface = true,
 	rootRef,
 	inputRef,
 	tabId,
@@ -1800,10 +1808,17 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			   The bottom edge stays transparent on own-state/empty surfaces so the
 			   bar blends smoothly into the inset, stepping to hairline over live web pages. */
 			data-browser-address-row=""
-			data-glass-region="chrome"
+			data-glass-region={
+				embedded ? (glassSurface ? "chrome" : undefined) : "chrome"
+			}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			className={cn(
 				"relative flex h-(--browser-address-row-h) w-full items-center gap-1.5 border-b px-2.5 py-1",
-				surfaceGround === "elevated" ? "bg-elevated" : "bg-canvas",
+				embedded
+					? "bg-transparent"
+					: surfaceGround === "elevated"
+						? "bg-elevated"
+						: "bg-canvas",
 				ownState || disabled ? "border-transparent" : "border-hairline",
 			)}
 			data-tour-tag="browser-url-bar"

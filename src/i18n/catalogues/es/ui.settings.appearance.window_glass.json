@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "Ventana translúcida",
-	"ui.settings.appearance.window_glass.description": "Deja que tu escritorio se vea a través de la ventana de la app, difuminado por el sistema. Activado de forma predeterminada en macOS cuando el sistema lo admite, y desactivado en el resto de plataformas. El texto se mantiene legible en todos los temas: el control deslizante se detiene antes de que el texto de cualquier tema resulte difícil de leer.",
+	"ui.settings.appearance.window_glass.description": "Deja que tu escritorio se vea a través de la ventana de la app, difuminado por el sistema. Desactivado de forma predeterminada; actívalo siempre que tu sistema lo admita. El texto se mantiene legible en todos los temas: el control deslizante se detiene antes de que el texto de cualquier tema resulte difícil de leer.",
 	"ui.settings.appearance.window_glass.restart_needed": "Reinicia Local Operator para aplicar este cambio. La ventana mantiene su aspecto actual hasta entonces.",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "La ventana translúcida no está disponible porque Reducir transparencia está activado en los ajustes de accesibilidad de tu sistema. Desactívalo allí para habilitar este control.",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "La ventana translúcida requiere Windows 11 versión 22H2 o posterior.",

@@ -10,8 +10,8 @@ import {
 import { glassPaletteFor } from "../themes/glass-palette";
 
 /**
- * The renderer's half of the window glass (translucency, on by default where the
- * machine supports it).
+ * The renderer's half of the window glass (optional translucency, off by
+ * default; opt-in where the machine supports it).
  *
  * MAIN OWNS THE SETTING (it must know it before a window exists); this file turns
  * what main says into the two things CSS can read: `data-glass` on the document

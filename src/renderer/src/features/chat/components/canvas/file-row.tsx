@@ -2,7 +2,6 @@ import {
 	fetchAttachmentBlob,
 	useAttachmentSource,
 } from "@features/chat/canonical/use-attachment-url";
-import { rowCurrent } from "@features/chat/components/chat-sidebar";
 import type {
 	CanvasDocument,
 	CanvasDocumentType,
@@ -403,9 +402,10 @@ const FileRowItemComponent = ({
 		<li
 			className={cn(
 				"group relative rounded-sm",
-				"transition-colors duration-fast ease-out-quart hover:bg-row-hover",
-				current && rowCurrent,
+				"transition-colors duration-fast ease-out-quart",
+				current ? "bg-surface font-medium text-ink" : "hover:bg-surface",
 			)}
+			data-glass-selected={current ? "" : undefined}
 			data-tour-tag="file-row"
 		>
 			<Tooltip content={tooltip}>

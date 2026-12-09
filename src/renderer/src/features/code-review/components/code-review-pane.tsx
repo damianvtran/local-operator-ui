@@ -55,6 +55,8 @@ export type CodeReviewPaneProps = {
 	nowMs?: number;
 	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
 	embedded?: boolean;
+	/** True when window-glass planes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 };
 
 /**
@@ -110,6 +112,8 @@ export type CodeReviewPaneBodyProps = {
 	rootRef?: Ref<HTMLDivElement>;
 	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
 	embedded?: boolean;
+	/** True when window-glass planes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 };
 
 /** One group of rows under its header (§4): `Opened`, `Mentioned`. */
@@ -152,6 +156,7 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 	pendingRevealMs,
 	rootRef,
 	embedded = false,
+	glassSurface = true,
 }) => {
 	useI18nLocale();
 	const cooling = coolingClauses(data?.cooling, nowMs);
@@ -162,16 +167,20 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 			ref={rootRef}
 			data-code-review-pane=""
 			data-glass-region={embedded ? undefined : "pane"}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			aria-label={t("ui.code_review.code_review_pane.code_review")}
 			tabIndex={-1}
-			className={cn("flex h-full flex-col bg-elevated")}
+			className={cn(
+				"flex h-full flex-col",
+				embedded ? "bg-transparent" : "bg-elevated",
+			)}
 		>
 			<div
 				className={cn(
-					"flex shrink-0 items-center justify-between gap-2 px-2",
+					"flex shrink-0 items-center justify-between gap-2",
 					embedded
-						? "h-8"
-						: "h-10 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+						? "h-8 px-3"
+						: "h-10 px-2 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
 				)}
 				data-code-review-bar=""
 			>
@@ -240,7 +249,10 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 					<span className={cn("text-meta text-ink-dim")}>{refreshFailed}</span>
 				)}
 			</output>
-			<div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto")}>
+			<div
+				data-lo-pane-edge-cues=""
+				className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto")}
+			>
 				{phase === "loading" && (
 					<div className={cn("flex flex-col gap-2 px-3 py-3")}>
 						{[0, 1, 2].map((row) => (
@@ -354,6 +366,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 	onClose,
 	nowMs,
 	embedded = false,
+	glassSurface = true,
 }) => {
 	const query = useCodeRequests(sessionId, { visible: true, sessionLive });
 	const refresh = useRefreshCodeRequests(sessionId);
@@ -547,6 +560,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 			nowMs={clock}
 			rootRef={rootRef}
 			embedded={embedded}
+			glassSurface={glassSurface}
 		/>
 	);
 };

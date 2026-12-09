@@ -1,7 +1,9 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import {
 	Badge,
 	HoverCard,
 	HoverCardContent,
+	type HoverCardContentProps,
 	HoverCardTrigger,
 } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -20,9 +22,11 @@ import {
 } from "lucide-react";
 import type {
 	FC,
+	ReactElement,
 	FocusEvent as ReactFocusEvent,
 	KeyboardEvent as ReactKeyboardEvent,
 	ReactNode,
+	RefObject,
 } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
@@ -45,6 +49,7 @@ import {
 
 const COPY_FEEDBACK_MS = 1500;
 const LEADING_AT = /^@+/;
+const SAFE_HTTP_HREF = /^https?:\/\//i;
 const STANDARD_HOSTS = new Set([
 	"github.com",
 	"www.github.com",
@@ -238,44 +243,84 @@ function ForgeGlyph({ forge }: { forge: string }) {
 	}
 }
 
-export type CodeRequestPillProps = {
-	href: string;
-	parsed: ParsedCodeRequestUrl;
-	row: DesktopCodeRequestRow | null;
-	/**
-	 * Optional controlled open state for stories/tests that capture the preview
-	 * card directly; omitted in production so Radix manages hover + focus and
-	 * scroll dismissal closes any open card.
-	 */
-	open?: boolean;
-	onOpenChange?: (open: boolean) => void;
+export type CodeRequestHoverIdentity = {
+	forge: string;
+	host: string;
+	project: string;
+	number: number;
 };
 
 /**
- * Inline PR/MR pill with a hover preview card.
- *
- * GEOMETRY. Total outer height is 18px (`12px text-meta leading-none` +
- * `2px` top/bottom padding + `1px` top/bottom border) with zero outer margin
- * and `align-baseline`, which fits inside both the 19.5px compact and 22.4px
- * wide markdown line boxes without inflating line height.
- *
- * NO `data-lo-kind` / `data-lo-target`. Omitting those attributes keeps the
- * pill out of `LinkToolkit`'s `[data-lo-kind]` selector so the hover preview
- * card and the link action toolbar never collide on the same anchor.
+ * Derive forge/host/project/number identity for a `DesktopCodeRequestRow` by
+ * parsing `row.url` first and falling back to the row's wire fields (plus URL
+ * hostname if `row.host` is empty) so custom/self-hosted URLs render cleanly.
  */
-export const CodeRequestPill: FC<CodeRequestPillProps> = ({
+export function resolveCodeRequestHoverIdentity(
+	row: DesktopCodeRequestRow,
+): CodeRequestHoverIdentity {
+	const parsed = parseCodeRequestUrl(row.url);
+	if (parsed) {
+		return {
+			forge: parsed.forge,
+			host: parsed.host,
+			project: parsed.project,
+			number: parsed.number,
+		};
+	}
+	let host = row.host?.trim().toLowerCase() ?? "";
+	if (!host && row.url) {
+		try {
+			host = new URL(row.url).hostname.toLowerCase();
+		} catch {
+			host = "";
+		}
+	}
+	return {
+		forge: row.forge,
+		host,
+		project: row.project,
+		number: row.number,
+	};
+}
+
+type CodeRequestHoverCardBaseProps = {
+	href: string;
+	identity: CodeRequestHoverIdentity;
+	row: DesktopCodeRequestRow | null;
+	side?: HoverCardContentProps["side"];
+	align?: HoverCardContentProps["align"];
+	sideOffset?: number;
+	closeOnTriggerClick?: boolean;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	children: ReactElement;
+};
+
+/**
+ * Shared PR/MR hover detail card wrapper used by both inline `CodeRequestPill`
+ * anchors and Overview sidebar PR rows (`CodeRequestRowHoverCard`). Owns the
+ * Radix HoverCard lifecycle, single-open-card coordination, capture-phase
+ * scroll dismissal, keyboard copy (`Cmd/Ctrl+C`), ArrowDown/Escape focus
+ * transfer, and rich PR/MR metadata rendering.
+ */
+const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 	href,
-	parsed,
+	identity,
 	row,
+	side = "top",
+	align = "start",
+	sideOffset = 6,
+	closeOnTriggerClick = false,
 	open: controlledOpen,
 	onOpenChange,
+	children,
 }) => {
 	useI18nLocale();
 	const [internalOpen, setInternalOpen] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const mountedRef = useRef(true);
-	const triggerRef = useRef<HTMLAnchorElement | null>(null);
+	const triggerRef = useRef<HTMLElement | null>(null);
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const copyButtonRef = useRef<HTMLButtonElement | null>(null);
 	const suppressNextFocusOpenRef = useRef(false);
@@ -298,8 +343,8 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		[controlledOpen, onOpenChange],
 	);
 
-	// Close this uncontrolled hover card whenever another pill opens its own
-	// card so mixed pointer + focus interactions never leave two cards open.
+	// Close this uncontrolled hover card whenever another pill or row opens its
+	// own card so mixed pointer + focus interactions never leave two cards open.
 	useEffect(() => {
 		if (!isOpen || controlledOpen !== undefined) return;
 		const myId = pillIdRef.current;
@@ -314,8 +359,9 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		};
 	}, [isOpen, controlledOpen, handleOpenChange]);
 
-	// Close an uncontrolled hover card whenever any ancestor scroller moves so
-	// no floating preview can ever be stranded mid-transcript during scrolling.
+	// Close an uncontrolled hover card whenever any ancestor scroller (window,
+	// transcript, or `[data-overview-body]`) moves so no floating preview can
+	// ever be stranded during scrolling.
 	useEffect(() => {
 		if (!isOpen || controlledOpen !== undefined) return;
 		const dismissOnScroll = () => handleOpenChange(false);
@@ -339,8 +385,11 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		};
 	}, []);
 
+	const trimmedHref = href.trim();
+	const hasSafeHref = SAFE_HTTP_HREF.test(trimmedHref);
 	const handleCopy = useCallback(() => {
-		void copyUrlToClipboard(href).then((ok) => {
+		if (!hasSafeHref) return;
+		void copyUrlToClipboard(trimmedHref).then((ok) => {
 			if (!ok || !mountedRef.current) return;
 			setCopied(true);
 			if (copyTimerRef.current !== null) {
@@ -352,11 +401,18 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 				copyTimerRef.current = null;
 			}, COPY_FEEDBACK_MS);
 		});
-	}, [href]);
+	}, [hasSafeHref, trimmedHref]);
+
+	const handleTriggerClick = useCallback(() => {
+		if (closeOnTriggerClick && controlledOpen === undefined && isOpen) {
+			handleOpenChange(false);
+		}
+	}, [closeOnTriggerClick, controlledOpen, isOpen, handleOpenChange]);
 
 	const handleTriggerKeyDown = useCallback(
-		(event: ReactKeyboardEvent<HTMLAnchorElement>) => {
+		(event: ReactKeyboardEvent<HTMLElement>) => {
 			if (
+				hasSafeHref &&
 				(event.metaKey || event.ctrlKey) &&
 				!event.altKey &&
 				!event.shiftKey &&
@@ -372,11 +428,11 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 				copyButtonRef.current?.focus();
 			}
 		},
-		[handleCopy, isOpen],
+		[hasSafeHref, handleCopy, isOpen],
 	);
 
 	const handleTriggerFocus = useCallback(
-		(event: ReactFocusEvent<HTMLAnchorElement>) => {
+		(event: ReactFocusEvent<HTMLElement>) => {
 			if (suppressNextFocusOpenRef.current) {
 				suppressNextFocusOpenRef.current = false;
 				event.preventDefault();
@@ -389,7 +445,7 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 	// trigger into the card (e.g. ArrowDown -> Copy button), bypassing Radix's
 	// trigger-blur close timer.
 	const handleTriggerBlur = useCallback(
-		(event: ReactFocusEvent<HTMLAnchorElement>) => {
+		(event: ReactFocusEvent<HTMLElement>) => {
 			const nextTarget = event.relatedTarget as Node | null;
 			if (nextTarget && contentRef.current?.contains(nextTarget)) {
 				event.preventDefault();
@@ -425,6 +481,325 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		},
 		[handleOpenChange],
 	);
+
+	const summary = row && !row.link_only ? (row.summary ?? null) : null;
+	const pillBadge = row && !row.link_only && summary ? statePill(row) : null;
+	const numberDisplay = `${forgeSigil(identity)}${identity.number}`;
+	const hasHost = identity.host.length > 0;
+	const isStandardHost = hasHost && STANDARD_HOSTS.has(identity.host);
+	const headerProject =
+		!hasHost || isStandardHost
+			? identity.project
+			: `${identity.host}/${identity.project}`;
+	const fullIdentity = `${headerProject}${numberDisplay}`;
+
+	const loading = row ? rowIsLoading(row) : false;
+	const notice = row ? rowNotice(row) : null;
+
+	const headRef = summary?.head_ref?.trim() ?? "";
+	const baseRef = summary?.base_ref?.trim() ?? "";
+	const branchText =
+		headRef && baseRef
+			? `${headRef} \u2192 ${baseRef}`
+			: headRef || baseRef || null;
+
+	const normalizedAuthor =
+		summary?.author?.trim().replace(LEADING_AT, "") ?? "";
+	const authorText = normalizedAuthor ? `@${normalizedAuthor}` : null;
+
+	const ci = summary ? ciClause(summary.ci) : null;
+	const hasMeta = Boolean(branchText || authorText || ci);
+
+	const excerpt = summary?.body_excerpt?.trim() || null;
+	const copyLabel = copied
+		? t("ui.common.actions.copied")
+		: t("ui.chat.canonical.link_actions.copy_link");
+	const fallbackOpenLabel =
+		!hasHost || isStandardHost
+			? t("ui.chat.canonical.link_actions.open_in_browser")
+			: t("ui.code_review.pill.open_on_host", { host: identity.host });
+
+	return (
+		<>
+			<HoverCard open={isOpen} onOpenChange={handleOpenChange}>
+				<HoverCardTrigger
+					asChild
+					ref={triggerRef as RefObject<HTMLAnchorElement>}
+					onClick={closeOnTriggerClick ? handleTriggerClick : undefined}
+					onKeyDown={handleTriggerKeyDown}
+					onFocus={handleTriggerFocus}
+					onBlur={handleTriggerBlur}
+				>
+					{children}
+				</HoverCardTrigger>
+				<HoverCardContent
+					ref={contentRef}
+					side={side}
+					align={align}
+					sideOffset={sideOffset}
+					onBlur={handleContentBlur}
+					onKeyDown={handleContentKeyDown}
+				>
+					<div className={cn("flex items-center gap-1.5")}>
+						<ForgeGlyph forge={identity.forge} />
+						{hasSafeHref ? (
+							<a
+								href={trimmedHref}
+								target="_blank"
+								rel="noopener noreferrer"
+								dir="ltr"
+								className={cn(
+									"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted no-underline hover:text-ink",
+								)}
+								title={fullIdentity}
+							>
+								<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
+									{headerProject}
+								</span>
+								<span className={cn("shrink-0 tabular-nums")}>
+									{numberDisplay}
+								</span>
+							</a>
+						) : (
+							<span
+								dir="ltr"
+								className={cn(
+									"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted",
+								)}
+								title={fullIdentity}
+							>
+								<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
+									{headerProject}
+								</span>
+								<span className={cn("shrink-0 tabular-nums")}>
+									{numberDisplay}
+								</span>
+							</span>
+						)}
+						{hasSafeHref && (
+							<button
+								ref={copyButtonRef}
+								type="button"
+								onClick={handleCopy}
+								aria-label={copyLabel}
+								title={copyLabel}
+								className={cn(
+									"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
+								)}
+							>
+								{copied ? (
+									<Check
+										className={cn("size-3.5 text-success")}
+										aria-hidden={true}
+									/>
+								) : (
+									<Copy className={cn("size-3.5")} aria-hidden={true} />
+								)}
+							</button>
+						)}
+						{pillBadge && (
+							<Badge
+								variant={pillBadge.variant}
+								shape="rounded"
+								className={cn("shrink-0")}
+							>
+								{pillBadge.label}
+							</Badge>
+						)}
+					</div>
+
+					{summary?.title && (
+						<p
+							className={cn(
+								"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
+								USER_CONTENT_CLASS,
+							)}
+						>
+							{summary.title}
+						</p>
+					)}
+
+					{hasMeta && (
+						<dl
+							className={cn(
+								"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
+							)}
+						>
+							{branchText && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.branch")}
+									</dt>
+									<dd
+										dir="ltr"
+										className={cn(
+											"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
+											USER_CONTENT_CLASS,
+										)}
+										title={branchText}
+									>
+										{branchText}
+									</dd>
+								</>
+							)}
+							{authorText && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.author")}
+									</dt>
+									<dd
+										dir="ltr"
+										className={cn(
+											"min-w-0 truncate text-ink-muted",
+											USER_CONTENT_CLASS,
+										)}
+										title={authorText}
+									>
+										{authorText}
+									</dd>
+								</>
+							)}
+							{ci && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.checks")}
+									</dt>
+									<dd
+										className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
+										title={ci.text}
+									>
+										{ci.text}
+									</dd>
+								</>
+							)}
+						</dl>
+					)}
+
+					{excerpt && (
+						<>
+							<div
+								className={cn("my-2 h-px divider-inset")}
+								aria-hidden="true"
+							/>
+							<p
+								className={cn(
+									"line-clamp-3 text-meta text-ink-muted",
+									USER_CONTENT_CLASS,
+								)}
+							>
+								{excerpt}
+							</p>
+						</>
+					)}
+
+					{!summary &&
+						(loading ? (
+							<p className={cn("mt-1.5 text-meta text-ink-dim")}>
+								{t("ui.code_review.code_review_row.fetching_current_state")}
+							</p>
+						) : notice ? (
+							<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
+						) : hasSafeHref ? (
+							<a
+								href={trimmedHref}
+								target="_blank"
+								rel="noopener noreferrer"
+								className={cn(
+									"mt-2 inline-flex max-w-full items-center gap-1 text-meta text-ink-muted no-underline transition-colors duration-fast hover:text-ink focus-visible:outline-offset-2!",
+								)}
+							>
+								<ExternalLink
+									className={cn("size-3 shrink-0")}
+									aria-hidden={true}
+								/>
+								<span className={cn("truncate")}>{fallbackOpenLabel}</span>
+							</a>
+						) : null)}
+				</HoverCardContent>
+			</HoverCard>
+			<span className={cn("sr-only")} aria-live="polite">
+				{copied ? t("ui.common.actions.copied") : ""}
+			</span>
+		</>
+	);
+};
+
+export type CodeRequestRowHoverCardProps = {
+	row: DesktopCodeRequestRow;
+	side?: HoverCardContentProps["side"];
+	align?: HoverCardContentProps["align"];
+	sideOffset?: number;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	children: ReactElement;
+};
+
+/**
+ * Reusable PR/MR detail hover card for any `DesktopCodeRequestRow` trigger
+ * (such as Overview sidebar PR rows). Wraps its single child via Radix
+ * `HoverCardTrigger asChild` without altering click navigation.
+ */
+export const CodeRequestRowHoverCard: FC<CodeRequestRowHoverCardProps> = ({
+	row,
+	side = "left",
+	align = "start",
+	sideOffset = 10,
+	open,
+	onOpenChange,
+	children,
+}) => {
+	const identity = resolveCodeRequestHoverIdentity(row);
+	return (
+		<CodeRequestHoverCardBase
+			href={row.url}
+			identity={identity}
+			row={row}
+			side={side}
+			align={align}
+			sideOffset={sideOffset}
+			closeOnTriggerClick
+			open={open}
+			onOpenChange={onOpenChange}
+		>
+			{children}
+		</CodeRequestHoverCardBase>
+	);
+};
+CodeRequestRowHoverCard.displayName = "CodeRequestRowHoverCard";
+
+export type CodeRequestPillProps = {
+	href: string;
+	parsed: ParsedCodeRequestUrl;
+	row: DesktopCodeRequestRow | null;
+	/**
+	 * Optional controlled open state for stories/tests that capture the preview
+	 * card directly; omitted in production so Radix manages hover + focus and
+	 * scroll dismissal closes any open card.
+	 */
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+};
+
+/**
+ * Inline PR/MR pill with a hover preview card.
+ *
+ * GEOMETRY. Total outer height is 18px (`12px text-meta leading-none` +
+ * `2px` top/bottom padding + `1px` top/bottom border) with zero outer margin
+ * and `align-baseline`, which fits inside both the 19.5px compact and 22.4px
+ * wide markdown line boxes without inflating line height.
+ *
+ * NO `data-lo-kind` / `data-lo-target`. Omitting those attributes keeps the
+ * pill out of `LinkToolkit`'s `[data-lo-kind]` selector so the hover preview
+ * card and the link action toolbar never collide on the same anchor.
+ */
+export const CodeRequestPill: FC<CodeRequestPillProps> = ({
+	href,
+	parsed,
+	row,
+	open,
+	onOpenChange,
+}) => {
+	useI18nLocale();
 
 	const state = codeRequestPillState(row);
 	const summary = row && !row.link_only ? (row.summary ?? null) : null;
@@ -462,208 +837,34 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 					})
 				: t("ui.code_review.pill.aria_fallback", { identity: fullIdentity });
 
-	const headRef = summary?.head_ref?.trim() ?? "";
-	const baseRef = summary?.base_ref?.trim() ?? "";
-	const branchText =
-		headRef && baseRef
-			? `${headRef} \u2192 ${baseRef}`
-			: headRef || baseRef || null;
-
-	const normalizedAuthor =
-		summary?.author?.trim().replace(LEADING_AT, "") ?? "";
-	const authorText = normalizedAuthor ? `@${normalizedAuthor}` : null;
-
-	const ci = summary ? ciClause(summary.ci) : null;
-	const hasMeta = Boolean(branchText || authorText || ci);
-
-	const excerpt = summary?.body_excerpt?.trim() || null;
-	const copyLabel = copied
-		? t("ui.common.actions.copied")
-		: t("ui.chat.canonical.link_actions.copy_link");
-	const fallbackOpenLabel = STANDARD_HOSTS.has(parsed.host)
-		? t("ui.chat.canonical.link_actions.open_in_browser")
-		: t("ui.code_review.pill.open_on_host", { host: parsed.host });
-
 	return (
-		<>
-			<HoverCard open={isOpen} onOpenChange={handleOpenChange}>
-				<HoverCardTrigger asChild>
-					<a
-						ref={triggerRef}
-						href={href}
-						target="_blank"
-						rel="noopener noreferrer"
-						draggable={false}
-						dir="ltr"
-						data-lo-code-request-pill=""
-						data-code-request-state={state}
-						aria-label={ariaLabel}
-						onKeyDown={handleTriggerKeyDown}
-						onFocus={handleTriggerFocus}
-						onBlur={handleTriggerBlur}
-						className={cn(
-							"lo-code-request-pill mx-0 inline-flex items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-hairline bg-elevated px-1.5 py-[2px] text-meta font-medium leading-none tabular-nums text-ink transition-colors duration-fast hover:border-hairline-strong hover:bg-row-hover forced-colors:outline forced-colors:outline-1 focus-visible:outline-offset-1!",
-						)}
-					>
-						<PillStateIcon state={state} />
-						<span>{shortLabel}</span>
-					</a>
-				</HoverCardTrigger>
-				<HoverCardContent
-					ref={contentRef}
-					onBlur={handleContentBlur}
-					onKeyDown={handleContentKeyDown}
-				>
-					<div className={cn("flex items-center gap-1.5")}>
-						<ForgeGlyph forge={parsed.forge} />
-						<a
-							href={href}
-							target="_blank"
-							rel="noopener noreferrer"
-							dir="ltr"
-							className={cn(
-								"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted no-underline hover:text-ink",
-							)}
-							title={fullIdentity}
-						>
-							<span className={cn("min-w-0 truncate")}>{headerProject}</span>
-							<span className={cn("shrink-0 tabular-nums")}>
-								{numberDisplay}
-							</span>
-						</a>
-						<button
-							ref={copyButtonRef}
-							type="button"
-							onClick={handleCopy}
-							aria-label={copyLabel}
-							title={copyLabel}
-							className={cn(
-								"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
-							)}
-						>
-							{copied ? (
-								<Check
-									className={cn("size-3.5 text-success")}
-									aria-hidden={true}
-								/>
-							) : (
-								<Copy className={cn("size-3.5")} aria-hidden={true} />
-							)}
-						</button>
-						{pillBadge && (
-							<Badge
-								variant={pillBadge.variant}
-								shape="rounded"
-								className={cn("shrink-0")}
-							>
-								{pillBadge.label}
-							</Badge>
-						)}
-					</div>
-
-					{summary?.title && (
-						<p
-							className={cn(
-								"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
-							)}
-						>
-							{summary.title}
-						</p>
-					)}
-
-					{hasMeta && (
-						<dl
-							className={cn(
-								"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
-							)}
-						>
-							{branchText && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.branch")}
-									</dt>
-									<dd
-										dir="ltr"
-										className={cn(
-											"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
-										)}
-										title={branchText}
-									>
-										{branchText}
-									</dd>
-								</>
-							)}
-							{authorText && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.author")}
-									</dt>
-									<dd
-										dir="ltr"
-										className={cn("min-w-0 truncate text-ink-muted")}
-										title={authorText}
-									>
-										{authorText}
-									</dd>
-								</>
-							)}
-							{ci && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.checks")}
-									</dt>
-									<dd
-										className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
-										title={ci.text}
-									>
-										{ci.text}
-									</dd>
-								</>
-							)}
-						</dl>
-					)}
-
-					{excerpt && (
-						<>
-							<div
-								className={cn("my-2 h-px divider-inset")}
-								aria-hidden="true"
-							/>
-							<p className={cn("line-clamp-3 text-meta text-ink-muted")}>
-								{excerpt}
-							</p>
-						</>
-					)}
-
-					{!summary &&
-						(loading ? (
-							<p className={cn("mt-1.5 text-meta text-ink-dim")}>
-								{t("ui.code_review.code_review_row.fetching_current_state")}
-							</p>
-						) : notice ? (
-							<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
-						) : (
-							<a
-								href={href}
-								target="_blank"
-								rel="noopener noreferrer"
-								className={cn(
-									"mt-2 inline-flex max-w-full items-center gap-1 text-meta text-ink-muted no-underline transition-colors duration-fast hover:text-ink focus-visible:outline-offset-2!",
-								)}
-							>
-								<ExternalLink
-									className={cn("size-3 shrink-0")}
-									aria-hidden={true}
-								/>
-								<span className={cn("truncate")}>{fallbackOpenLabel}</span>
-							</a>
-						))}
-				</HoverCardContent>
-			</HoverCard>
-			<span className={cn("sr-only")} aria-live="polite">
-				{copied ? t("ui.common.actions.copied") : ""}
-			</span>
-		</>
+		<CodeRequestHoverCardBase
+			href={href}
+			identity={parsed}
+			row={row}
+			side="top"
+			align="start"
+			sideOffset={6}
+			open={open}
+			onOpenChange={onOpenChange}
+		>
+			<a
+				href={href}
+				target="_blank"
+				rel="noopener noreferrer"
+				draggable={false}
+				dir="ltr"
+				data-lo-code-request-pill=""
+				data-code-request-state={state}
+				aria-label={ariaLabel}
+				className={cn(
+					"lo-code-request-pill mx-0 inline-flex items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-hairline bg-elevated px-1.5 py-[2px] text-meta font-medium leading-none tabular-nums text-ink transition-colors duration-fast hover:border-hairline-strong hover:bg-row-hover forced-colors:outline forced-colors:outline-1 focus-visible:outline-offset-1!",
+				)}
+			>
+				<PillStateIcon state={state} />
+				<span>{shortLabel}</span>
+			</a>
+		</CodeRequestHoverCardBase>
 	);
 };
 CodeRequestPill.displayName = "CodeRequestPill";

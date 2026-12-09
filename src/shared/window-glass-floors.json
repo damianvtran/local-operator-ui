@@ -38,8 +38,8 @@
 		}
 	},
 	"blockVeil": {
-		"dark": 0.09,
-		"light": 0.12
+		"dark": 0.06,
+		"light": 0.08
 	},
 	"laneWash": {
 		"dark": {
