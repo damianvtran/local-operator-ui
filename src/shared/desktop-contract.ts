@@ -4885,6 +4885,31 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			topic: z.string().optional(),
 		})
 		.strict(),
+	/*
+	 * EDIT ONE OF YOUR OWN MESSAGES (Team Bridge human message edit; hub
+	 * contract `docs/proposals/team-bridge-message-edit-hub.md` in
+	 * local-operator). Core's PATCH route relays the hub's PATCH; the hub alone
+	 * decides authorship (human sender, no endpoint actor), the window and the
+	 * revision, and refuses with 403 `edit_not_permitted` / 409
+	 * `edit_window_closed` / `edit_conflict`, passed through unchanged. The
+	 * owner receipt rides IN THE BODY, as on update and rename: the route carries
+	 * a value. `expected_revision` is required so an A->B->A edit can never land
+	 * on a revision the editor did not see; `client_ref` makes a retried save
+	 * idempotent on the hub, as on send. Offered only when the daemon advertises
+	 * `team_bridge_message_edit` AND the hub's `message_edit` block reads as on.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.messages.edit"),
+			expected_account_id: id,
+			tenant_id: id,
+			conversation_id: id,
+			message_id: id,
+			body: z.string(),
+			expected_revision: z.number().int().positive(),
+			client_ref: id,
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("team_bridge.conversations.rename"),
@@ -13488,6 +13513,19 @@ export function desktopEndpoint(request: DesktopRequest): {
 					expected_account_id: request.expected_account_id,
 					...(request.name !== undefined ? { name: request.name } : {}),
 					...(request.topic !== undefined ? { topic: request.topic } : {}),
+				},
+			};
+		case "team_bridge.messages.edit":
+			return {
+				// No query receipt: the daemon reads the owner only from the body.
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/messages/${encodeURIComponent(request.message_id)}`,
+				method: "PATCH",
+				body: {
+					tenant_id: request.tenant_id,
+					expected_account_id: request.expected_account_id,
+					body: request.body,
+					expected_revision: request.expected_revision,
+					client_ref: request.client_ref,
 				},
 			};
 		case "team_bridge.conversations.rename":

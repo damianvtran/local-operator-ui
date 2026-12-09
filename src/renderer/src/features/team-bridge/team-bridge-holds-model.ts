@@ -71,6 +71,15 @@ export type HoldItem = {
 	 * older core, or a top-level message) means "read the timeline".
 	 */
 	thread_root_id?: string | null;
+	/**
+	 * Human message edit: this hold is a REVISION of an edited message. Its
+	 * `message_id` is the revision's own id, `edit_of` the original's, and
+	 * `revision` the revision number. Core screened the edited body like a new
+	 * message; the row says "Edited" so the owner knows what they are
+	 * releasing. Null or absent means an original message or an older core.
+	 */
+	edit_of?: string | null;
+	revision?: number | null;
 	/** Renderer-only fingerprint; never supplied by the holds API. */
 	localHideRevision?: string;
 };
@@ -383,6 +392,10 @@ export function holdRefusalLabel(
 			return t("ui.teamBridge.holds.refusal.deliver_expired");
 		case "release_signing_unavailable":
 			return t("ui.teamBridge.holds.refusal.signing_unavailable");
+		/* The sender edited this message after it was held: the original can no
+		   longer be released, and the edited version waits as its own hold. */
+		case "hold_superseded":
+			return t("ui.teamBridge.messageEdit.holds.superseded");
 		default:
 			return t("ui.teamBridge.holds.refusal.generic");
 	}

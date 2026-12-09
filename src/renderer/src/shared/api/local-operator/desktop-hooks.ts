@@ -415,6 +415,13 @@ export type DesktopFeature =
 	/** Atomic name/topic PATCH; deploy the upstream route before this capability. */
 	| "team_bridge_conversation_update"
 	/**
+	 * Human message edit: core's `PATCH .../conversations/{id}/messages/{mid}`
+	 * route over the hub's edit. ONE OF TWO GATES: the hub's own
+	 * `status.message_edit` block (`messageEditCapability`) must also read as
+	 * on. Absent: no row draws an Edit action.
+	 */
+	| "team_bridge_message_edit"
+	/**
 	 * An agent's OWN published picture through core's closed endpoint relay
 	 * (local-operator #3228). Absent: agent plates keep the glyph and send no
 	 * `team_bridge.endpoint_avatar` read. Main gates the banner composite on the

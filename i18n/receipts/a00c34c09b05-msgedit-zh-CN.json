@@ -1,0 +1,62 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "a00c34c09b05",
+	"team": "lopdev (task: independent i18n auditor)",
+	"instance": "a00c34c09b05-msgedit-zh-CN",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-77090e5978c0",
+		"job": "77090e5978c0",
+		"label": "UI message edit",
+		"model": "anthropic/claude-opus-5-5"
+	},
+	"locale": "zh-CN",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "c12dff756f70530f8e477608d675223a8c39df07",
+	"sha256": {
+		"en": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+		"zh-CN": "a1acfca76b3591f95ab0217d11e0fcf7ff08a88f82fbe27d310b5fe4b5c65732"
+	},
+	"context_sha256": "9f38e5473d09f55247819572ce891c1b23b28d90d42449ff4f8cc3aa2e676918",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52",
+	"scope": "Full audit of all 12 keys of the new namespace ui.teamBridge.messageEdit against en + context sidecar, the core glossary and the zh-CN style guide, and terminology in neighbouring ui.teamBridge.* (holds, edit, notify) and ui.community.message. Placeholders/ICU checked byte-exactly, zero manual bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"tooltip_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [
+		{
+			"id": "ZH-1",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.edited_tooltip",
+			"en": "Edited {time}",
+			"was": "编辑于 {time}",
+			"now": "编辑于{time}",
+			"problem": "{time} renders as a CJK date that starts with digits (编辑于 2026年12月8日星期二 10:02); the zh-CN guide forbids a space between Chinese text and a Latin/digit run, and neighbouring values join placeholders without spaces ({max, number}个字符).",
+			"commit": "this commit"
+		},
+		{
+			"id": "ZH-2",
+			"severity": "NIT",
+			"key": "ui.teamBridge.messageEdit.error.failed",
+			"en": "Couldn’t save your edit. Try again.",
+			"was": "无法保存你的编辑。请重试。",
+			"now": "无法保存编辑内容。请重试。",
+			"problem": "The zh-CN guide prefers dropping the pronoun (verb-forward phrasing); 你的编辑 reads translated.",
+			"commit": "this commit"
+		}
+	],
+	"notes": "12 keys vs en+context: 你, 暂扣 matches ui.teamBridge.holds, 编辑消息/（已编辑） match ui.community.message, full-width punctuation, 请 on directives; ZH-1 placeholder spacing and ZH-2 pronoun fixed."
+}
