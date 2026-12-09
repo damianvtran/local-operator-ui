@@ -2560,6 +2560,37 @@ const galleryPreviewRoot = {
 		previewFile("bf_launch_plot", "launch-plot.png", "other"),
 	],
 };
+const mediaPreviewRoot = {
+	...previewRoot,
+	body: "I’ve attached the launch image, a short audio cue, and a motion study.",
+	files: [
+		previewFile("bf_launch_plot", "launch-plot.png", "other"),
+		previewFile("bf_cue", "launch-audio.wav", "other", 38444),
+		previewFile("bf_motion", "launch-motion.webm", "other", 24030),
+	],
+};
+const mediaNegativeRoot = {
+	...previewRoot,
+	body: "Here are the unavailable and unsupported media samples.",
+	files: [
+		previewFile("bf_corrupt_image", "unreadable.png", "other"),
+		previewFile("bf_forged_audio", "not-a-sound.wav", "other"),
+		previewFile("bf_denied_motion", "missing-video.webm", "other"),
+		previewFile("bf_launch_svg", "vector.svg", "text"),
+	],
+};
+// Local, deterministic ffmpeg samples (8 kHz/mono PCM and 256×144 VP9).
+// The fixture assets are fetched by the mock only after the scoped relay call.
+const playbackAssets = new Map([
+	[
+		"bf_cue",
+		new URL("./attachments/fixtures/bridge-tone.wav", import.meta.url).href,
+	],
+	[
+		"bf_motion",
+		new URL("./attachments/fixtures/bridge-motion.webm", import.meta.url).href,
+	],
+]);
 type GalleryRead = Extract<
 	DesktopMediaRequest,
 	{ op: "team_bridge.attachment" }
@@ -2569,24 +2600,34 @@ function AttachmentPreviewStory({
 	narrow = false,
 	withoutAccount = false,
 	galleryReads,
+	variant,
 	...args
 }: TeamBridgePageViewProps & {
 	narrow?: boolean;
 	withoutAccount?: boolean;
 	galleryReads?: GalleryRead[];
+	variant?: "media" | "media-negative";
 }) {
 	const [target, setTarget] = useState(args.target);
-	const root = galleryReads ? galleryPreviewRoot : previewRoot;
+	const root =
+		variant === "media"
+			? mediaPreviewRoot
+			: variant === "media-negative"
+				? mediaNegativeRoot
+				: galleryReads
+					? galleryPreviewRoot
+					: previewRoot;
 	useLayoutEffect(() => {
 		const previous = window.api;
 		// A held reply leaves a deterministic loading frame in the interaction
 		// story and is released on teardown; normal fixtures still settle at once.
 		let releasePlot: (() => void) | undefined;
-		const plotReady = galleryReads
-			? new Promise<void>((resolve) => {
-					releasePlot = resolve;
-				})
-			: undefined;
+		const plotReady =
+			root === galleryPreviewRoot
+				? new Promise<void>((resolve) => {
+						releasePlot = resolve;
+					})
+				: undefined;
 		const media = async (
 			input: DesktopMediaRequest,
 		): Promise<DesktopMediaResponse> => {
@@ -2615,12 +2656,24 @@ function AttachmentPreviewStory({
 			)
 				return missing;
 			if (id === "bf_launch_plot") await plotReady;
+			const mediaAsset = playbackAssets.get(id);
+			if (mediaAsset) {
+				const answer = await fetch(mediaAsset);
+				if (!answer.ok) return missing;
+				return {
+					status: 200,
+					kind: "bytes",
+					mimeType: "application/octet-stream",
+					data: new Uint8Array(await answer.arrayBuffer()),
+				};
+			}
 			const png =
 				id === "batt_launch_native"
 					? SHOT_WIDE_B64
 					: id === "bf_launch_plot"
 						? SHOT_GREEN_B64
 						: id === "bf_launch_single" ||
+								id === "bf_corrupt_image" ||
 								galleryNeighbors.some((file) => file.id === id)
 							? SHOT_RED_B64
 							: null;
@@ -2631,9 +2684,14 @@ function AttachmentPreviewStory({
 						? "START verification\n✓ Launch build is ready.\nEND verification\n"
 						: id === "bf_launch_reply"
 							? "Thread receipt: checksum verified.\n"
-							: null;
+							: id === "bf_forged_audio"
+								? "<!doctype html><p>Not an audio file.</p>"
+								: null;
 			const data = png
-				? Uint8Array.from(atob(png), (char) => char.charCodeAt(0))
+				? Uint8Array.from(atob(png), (char) => char.charCodeAt(0)).subarray(
+						0,
+						id === "bf_corrupt_image" ? 33 : undefined,
+					)
 				: text
 					? new TextEncoder().encode(text)
 					: id === "bf_launch_invalid" || id === "bf_gallery_unreadable"
@@ -2668,7 +2726,9 @@ function AttachmentPreviewStory({
 						onTarget={setTarget}
 						messages={
 							target?.type === "conversation" && target.id === dm.id
-								? [messages[0], root, previewNeighbor]
+								? variant
+									? [messages[0], root]
+									: [messages[0], root, previewNeighbor]
 								: []
 						}
 						threadsCapabilityState="enabled"
@@ -2720,12 +2780,22 @@ export const AttachmentGalleryNavigation: Story = {
 			messageId: galleryPreviewRoot.id,
 			attachmentId,
 		});
-		await expect(reads).toEqual([]);
-		await userEvent.click(
-			within(canvasElement).getByRole("button", {
-				name: (label) => label.includes("unreadable"),
-			}),
+		const rootReads = () =>
+			reads.filter((read) => read.messageId === galleryPreviewRoot.id);
+		const open = within(canvasElement).getByRole("button", {
+			name: t("ui.teamBridge.attachments.open", { index: "2", count: "11" }),
+		});
+		open.closest("ul")?.scrollIntoView({ block: "center" });
+		const visible = [
+			receipt("bf_gallery_unreadable"),
+			receipt("bf_gallery_1"),
+			receipt("bf_gallery_2"),
+		];
+		await waitFor(() =>
+			expect(rootReads()).toEqual(expect.arrayContaining(visible)),
 		);
+		await expect(rootReads()).toHaveLength(visible.length);
+		await userEvent.click(open);
 		const gallery = within(await within(document.body).findByRole("dialog"));
 		const failure = await gallery.findByText(t("ui.canvas.files.unreadable"));
 		await expect(failure.closest("[data-bridge-gallery-feedback]")).toHaveClass(
@@ -2737,7 +2807,7 @@ export const AttachmentGalleryNavigation: Story = {
 		const slots = within(gallery.getByRole("list")).getAllByRole("button");
 		await expect(slots).toHaveLength(11);
 		await expect(slots[1]).toHaveAttribute("aria-current", "true");
-		await expect(reads).toEqual([receipt("bf_gallery_unreadable")]);
+		await expect(rootReads()).toHaveLength(visible.length);
 
 		await userEvent.click(slots[10]);
 		const loading = await gallery.findByText(t("ui.common.viewer.opening"));
@@ -2746,10 +2816,119 @@ export const AttachmentGalleryNavigation: Story = {
 		);
 		await expect(slots[10]).toHaveAttribute("aria-current", "true");
 		await expect(slots[1]).not.toHaveAttribute("aria-current");
-		await expect(reads).toEqual([
-			receipt("bf_gallery_unreadable"),
-			receipt("bf_launch_plot"),
-		]);
+		await expect(rootReads()).toHaveLength(visible.length + 1);
+		await expect(rootReads().at(-1)).toEqual(receipt("bf_launch_plot"));
+	},
+};
+
+export const InlineAgentMedia: Story = {
+	render: (args) => <AttachmentPreviewStory {...args} variant="media" />,
+};
+
+export const InlineAgentMediaPlayback: Story = {
+	loaders: [() => ({ galleryReads: [] as GalleryRead[] })],
+	render: (args, { loaded }) => (
+		<AttachmentPreviewStory
+			{...args}
+			variant="media"
+			galleryReads={loaded.galleryReads}
+		/>
+	),
+	play: async ({ canvasElement, loaded }) => {
+		const canvas = within(canvasElement);
+		const reads = loaded.galleryReads as GalleryRead[];
+		const commissioned = () =>
+			reads.filter(({ attachmentId }) => playbackAssets.has(attachmentId));
+		await expect(commissioned()).toHaveLength(0);
+		for (const [tag, attachmentId, label] of [
+			["audio", "bf_cue", t("ui.library.kind.audio")],
+			["video", "bf_motion", t("ui.library.kind.video")],
+		] as const) {
+			const trigger = canvas.getByRole("button", {
+				name: t("ui.chat.audio.play_label", { label }),
+			});
+			const frame = trigger.closest("[data-bridge-playback]");
+			await expect(frame?.querySelector(tag)).toBeNull();
+			await userEvent.click(trigger);
+			const player = await waitFor(() => {
+				const node = frame?.querySelector<HTMLMediaElement>(tag);
+				if (!node || node.readyState < 1) throw new Error(`No ${tag} metadata`);
+				return node;
+			});
+			await expect(player.controls).toBe(true);
+			await expect(player.autoplay).toBe(false);
+			await expect(player.duration).toBeGreaterThan(0);
+			if (player instanceof HTMLVideoElement)
+				await expect(player.videoWidth).toBe(256);
+			// Real native decoder and media clock; mute only this synthetic probe.
+			player.muted = true;
+			await player.play();
+			await waitFor(() => {
+				expect(player.readyState).toBeGreaterThanOrEqual(2);
+				expect(player.currentTime).toBeGreaterThan(0);
+			});
+			player.pause();
+			await expect(player.paused).toBe(true);
+			player.currentTime = player.duration / 2;
+			await waitFor(() => {
+				expect(player.seeking).toBe(false);
+				expect(player.currentTime).toBeCloseTo(player.duration / 2);
+			});
+			await expect(
+				commissioned().filter((read) => read.attachmentId === attachmentId),
+			).toEqual([
+				{
+					op: "team_bridge.attachment",
+					mode: "file",
+					expectedAccountId: self,
+					tenantId: dm.tenant_id,
+					conversationId: dm.id,
+					messageId: mediaPreviewRoot.id,
+					attachmentId,
+				},
+			]);
+		}
+		canvasElement.dataset.storyPlaybackProof = "played-paused-seeked";
+	},
+};
+
+export const InlineAgentMediaNegative: Story = {
+	render: (args) => (
+		<AttachmentPreviewStory {...args} variant="media-negative" />
+	),
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		for (const [label, key, canSave] of [
+			[t("ui.library.kind.audio"), "ui.canvas.files.unreadable", true],
+			[
+				t("ui.library.kind.video"),
+				"ui.teamBridge.attachments.preview_unavailable",
+				false,
+			],
+		] as const) {
+			const trigger = canvas.getByRole("button", {
+				name: t("ui.chat.audio.play_label", { label }),
+			});
+			const frame = trigger.closest<HTMLElement>("[data-bridge-playback]");
+			if (!frame) throw new Error("No media frame");
+			await userEvent.click(trigger);
+			await expect(await within(frame).findByText(t(key))).toBeVisible();
+			await expect(frame.querySelector("audio,video")).toBeNull();
+			await expect(Boolean(frame.querySelector("button"))).toBe(canSave);
+		}
+		const image = canvas.getByRole("button", {
+			name: t("ui.teamBridge.attachments.open", { index: "2", count: "2" }),
+		});
+		await waitFor(() =>
+			expect(image).toHaveAccessibleDescription(
+				t("ui.canvas.files.unreadable"),
+			),
+		);
+		await expect(image.querySelector("img")).toBeNull();
+		const svg = canvasElement.querySelector("[data-bridge-file-card]");
+		await expect(svg).toBeVisible();
+		await expect(svg).toHaveTextContent("vector.svg");
+		canvasElement.dataset.storyPlaybackProof = "mismatch-and-refusal-closed";
 	},
 };
 

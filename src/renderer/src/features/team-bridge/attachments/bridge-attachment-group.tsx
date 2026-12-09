@@ -74,7 +74,18 @@ export type BridgeImageSlot = {
 	overflow: number;
 };
 
-type Visual<T> = { attachment: T; index: number; preview: boolean };
+type InlineFileImage = {
+	key: string;
+	render: (slot: BridgeImageSlot) => ReactNode;
+};
+type Visual<T> =
+	| { attachment: T; index: number; preview: boolean }
+	| { fileImage: InlineFileImage; preview: true };
+type RenderFile = (
+	file: BridgeFileDescriptor,
+	index: number,
+	count: number,
+) => ReactNode | undefined;
 
 /*
  * GRID CELLS (SPEC §3.1 "Multiple images"). Two columns, 4px gutter, square
@@ -98,6 +109,8 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	fileCount = files.length,
 	readFile,
 	getFilePreview,
+	inlineFileImages = [],
+	renderFile,
 	inlineReview = false,
 }: {
 	attachments: readonly T[];
@@ -108,13 +121,17 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 		index: number,
 		slot: BridgeImageSlot,
 	) => ReactNode;
-	/** S3b generic files, rendered after the images as cards. */
+	/** S3b generic files, normally rendered after the images as cards. */
 	files?: readonly BridgeFileDescriptor[];
 	fileCount?: number;
 	/** The caller's byte authority for a file's Save; absent offers no Save. */
 	readFile?: ReadBridgeFile;
 	/** Only the member renderer opts in, never audit, holds or scheduled rows. */
 	getFilePreview?: GetFilePreview;
+	/** An authorized member can add raster files to the same picture grid. */
+	inlineFileImages?: readonly InlineFileImage[];
+	/** `null` skips a file already shown in the grid; `undefined` keeps the card. */
+	renderFile?: RenderFile;
 	/** Approval must not count a cropped or hidden grid slot as reviewed. */
 	inlineReview?: boolean;
 }) {
@@ -126,11 +143,12 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 			compact={compact}
 			readFile={readFile}
 			getFilePreview={getFilePreview}
+			renderFile={renderFile}
 		/>
 	);
 	// A count-only audit response confirms presence, not descriptor authority.
 	// One opaque receipt represents it; never manufacture ids or fetch targets.
-	if (attachments.length === 0 && !(count > 0))
+	if (attachments.length === 0 && !(count > 0) && !inlineFileImages.length)
 		return files.length > 0 || fileCount > 0 ? fileGroup : null;
 	/*
 	 * Pictures go inline; everything that cannot be a picture here goes to a
@@ -150,7 +168,10 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 			visuals.push({ attachment, index, preview });
 		else chips.push({ attachment, index });
 	});
-	if (attachments.length === 0) chips.push({ attachment: null, index: 0 });
+	for (const fileImage of inlineFileImages)
+		visuals.push({ fileImage, preview: true });
+	if (attachments.length === 0 && count > 0)
+		chips.push({ attachment: null, index: 0 });
 	const density = compact ? "compact" : "regular";
 	const single = visuals.length === 1;
 	const visible = inlineReview
@@ -158,12 +179,10 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 		: Math.min(visuals.length, ATTACHMENT_GRID_VISIBLE);
 	const overflow = visuals.length - visible;
 	const listLabel = t("ui.teamBridge.attachmentCard.list", {
-		count: attachments.length || count,
+		count: (attachments.length || count) + inlineFileImages.length,
 	});
-	const renderVisual = (
-		{ attachment, index, preview }: Visual<T>,
-		position: number,
-	) => {
+	const renderVisual = (visual: Visual<T>, position: number) => {
+		const attachment = "attachment" in visual ? visual.attachment : null;
 		const slot: BridgeImageSlot = {
 			box:
 				single || inlineReview
@@ -179,29 +198,40 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 		const hidden = position >= visible;
 		return (
 			<li
-				key={attachment.id}
-				/* Images past the fourth stay mounted but hidden: the lightbox walks
-				   the whole set, so their tiles must still publish their bytes. */
+				key={
+					"fileImage" in visual
+						? visual.fileImage.key
+						: `attachment:${visual.attachment.id}`
+				}
 				hidden={hidden || undefined}
-				data-bridge-attachment-card={preview ? "preview" : "unavailable"}
+				data-bridge-attachment-card={visual.preview ? "preview" : "unavailable"}
 				className={cn(
 					"group/slot relative min-w-0",
 					!inlineReview && !single && !hidden && cellClass(position, visible),
 				)}
 			>
-				{preview && renderPreview ? (
-					renderPreview(attachment, index, slot)
+				{/* Native tiles still publish hidden sources. A hidden generic file
+				    never mounts an observer; only its gallery selection can read it. */}
+				{"fileImage" in visual ? (
+					!hidden && visual.fileImage.render(slot)
+				) : visual.preview && renderPreview ? (
+					renderPreview(visual.attachment, visual.index, slot)
 				) : (
 					<InlineImageFailure
 						box={slot.box}
 						label={t("ui.teamBridge.attachments.position", {
-							index: String(index + 1),
+							index: String(visual.index + 1),
 							count: String(attachments.length),
 						})}
 						copy={t("ui.teamBridge.attachments.unavailable")}
 					/>
 				)}
-				{slot.overflow > 0 && <InlineImageOverflow count={slot.overflow} />}
+				{slot.overflow > 0 && (
+					<InlineImageOverflow
+						count={slot.overflow}
+						file={"fileImage" in visual}
+					/>
+				)}
 			</li>
 		);
 	};
@@ -667,35 +697,45 @@ export function BridgeFileGroup({
 	compact = false,
 	readFile,
 	getFilePreview,
+	renderFile,
 }: {
 	files: readonly BridgeFileDescriptor[];
 	count?: number;
 	compact?: boolean;
 	readFile?: ReadBridgeFile;
 	getFilePreview?: GetFilePreview;
+	renderFile?: RenderFile;
 }) {
 	useI18nLocale();
-	if (files.length === 0 && !(count > 0)) return null;
 	const width = fileCardWidth(compact);
+	const cards = files.flatMap((file, index) => {
+		const alternate = renderFile?.(file, index, files.length);
+		if (alternate === null) return [];
+		return [
+			alternate ?? (
+				<BridgeFileCard
+					key={file.id}
+					file={file}
+					index={index}
+					count={files.length}
+					width={width}
+					readFile={readFile}
+					getFilePreview={getFilePreview}
+				/>
+			),
+		];
+	});
+	const unseen = count - files.length;
+	if (!cards.length && unseen <= 0) return null;
 	return (
 		<ul
 			aria-label={t("ui.teamBridge.fileCard.list", {
-				count: files.length || count,
+				count: cards.length || unseen,
 			})}
 			className="mt-1.5 flex min-w-0 flex-wrap items-start gap-2"
 		>
-			{files.length ? (
-				files.map((file, index) => (
-					<BridgeFileCard
-						key={file.id}
-						file={file}
-						index={index}
-						count={files.length}
-						width={width}
-						readFile={readFile}
-						getFilePreview={getFilePreview}
-					/>
-				))
+			{cards.length ? (
+				cards
 			) : (
 				<li
 					style={{ width }}
@@ -707,7 +747,7 @@ export function BridgeFileGroup({
 					</span>
 					<span className="min-w-0 flex-1 text-[13px]">
 						<span dir="auto" className="block truncate font-medium text-ink">
-							{t("ui.teamBridge.fileCard.list", { count })}
+							{t("ui.teamBridge.fileCard.list", { count: unseen })}
 						</span>
 					</span>
 				</li>

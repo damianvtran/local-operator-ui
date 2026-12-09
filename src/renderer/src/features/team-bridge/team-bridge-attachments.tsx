@@ -6,15 +6,11 @@ import {
 /**
  * Team Bridge image attachments: the composer strip and the message's images.
  *
- * TWO SURFACES, ONE RULE. Inline pictures come only from structured native
- * `message.attachments[]`, through main's bearer relay into the shared
- * refcounted `blob-url-cache`. Supported `files[]` can also be previewed on
- * demand through the bound member file relay, never through that cache.
- * Nothing here reads the body, and the Markdown
- * `img` renderer stays alt-only (`team-bridge-markdown.tsx`): a teammate's text
- * can never make the reader's app fetch an address, while an image the author
- * attached is still shown - because it was screened into the message, not
- * pointed at by it.
+ * TWO LANES, ONE RULE. Native `message.attachments[]` use main's image relay
+ * and the refcounted `blob-url-cache`. The exact member file relay serves
+ * `files[]`; supported formats are validated and rendered in row-local memory.
+ * Nothing here reads the body. The Markdown `img` renderer stays alt-only so
+ * a teammate's text can never make the reader's app fetch an address.
  *
  * Fail closed: only an absent/`bound` state is fetched (`attachmentView`).
  * Terminal descriptors share a generic unavailable card and make no request.
@@ -73,8 +69,13 @@ import type {
 import { AttachmentFrame } from "../chat/components/message-item/attachment-frame";
 import { downloadBlob } from "../chat/utils/image-actions";
 import {
+	type BridgeGalleryImage,
+	bridgeFileBinding,
 	bridgeGalleryKey,
+	canAutoReadRaster,
+	filePlaybackKind,
 	filePreviewKind,
+	fileView,
 	isBridgeRaster,
 	memberImageGallery,
 	toBridgeFileDescriptor,
@@ -89,15 +90,21 @@ import {
 	type PreviewBridgeFile,
 } from "./attachments/bridge-attachment-group";
 import {
+	BridgeFileImageSource,
+	BridgeFileImageTile,
+} from "./attachments/bridge-file-image";
+import {
 	BridgeFilePreviewFeedback,
-	useBridgeFilePreview,
+	type BridgeFilePreviewState,
 } from "./attachments/bridge-file-preview";
 import { BridgeImageFilmstrip } from "./attachments/bridge-image-filmstrip";
+import { BridgePlayableFile } from "./attachments/bridge-playable-file";
 import {
 	type InlineImageBox,
 	InlineImageFailure,
 	InlineImageTile,
 } from "./attachments/inline-image-tile";
+import type { ReadBridgeFile } from "./attachments/use-bridge-file-save";
 import {
 	type AttachmentFailure,
 	attachmentView,
@@ -646,7 +653,9 @@ const MessageImage: FC<{
 }) => {
 	const button = useRef<HTMLButtonElement>(null);
 	const view =
-		!tenantId || !accountId ? "unavailable" : attachmentView(attachment);
+		!tenantId || !accountId || !message.conversation_id || !message.id
+			? "unavailable"
+			: attachmentView(attachment);
 	const [attempt, setAttempt] = useState(0);
 	// Member and owner-audit resources never share an authority/cache key.
 	const key = JSON.stringify([
@@ -747,6 +756,12 @@ export function TeamBridgeMessageAttachments(props: MemberAttachmentProps) {
 	);
 }
 
+/** A position can retain its file ID across a descriptor replacement. An
+ * explicit click is for the file binding that was on screen, not its successor. */
+function gallerySelection(image: BridgeGalleryImage): string {
+	return image.source === "file" ? bridgeFileBinding(image.file) : image.key;
+}
+
 const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	message,
 	tenantId,
@@ -756,27 +771,34 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	useI18nLocale();
 	const attachments = message.attachments ?? [];
 	const { conversation_id: conversationId, id: messageId } = message;
-	const scope = bridgePreviewScope(accountId, tenantId, conversationId);
+	const scope = messageId
+		? bridgePreviewScope(accountId, tenantId, conversationId)
+		: null;
+	const compact = density === "compact";
 	const files = useMemo(
 		() => (message.files ?? []).map(toBridgeFileDescriptor),
 		[message.files],
 	);
-	// Both buttons commission the exact same bound byte route, once pressed.
-	// Keep the captured account and tenant; never substitute an ambient viewer.
-	const readFile = useMemo(
-		() =>
-			tenantId && accountId && conversationId
-				? (file: { id: string }) =>
-						TeamBridgeApi.fileBytes({
-							tenantId,
-							conversationId,
-							messageId,
-							attachmentId: file.id,
-							expectedAccountId: accountId,
-						})
-				: undefined,
-		[tenantId, accountId, conversationId, messageId],
-	);
+	// All member actions use the same bound byte route. Never substitute an
+	// ambient viewer or dispatch a stale descriptor just because it was painted.
+	const readFile = useMemo<ReadBridgeFile | undefined>(() => {
+		if (!tenantId || !accountId || !conversationId || !messageId)
+			return undefined;
+		return async (file) => {
+			if (!file.id || fileView(file) !== "available")
+				throw new TeamBridgeAttachmentError(404);
+			const bytes = await TeamBridgeApi.fileBytes({
+				tenantId,
+				conversationId,
+				messageId,
+				attachmentId: file.id,
+				expectedAccountId: accountId,
+			});
+			if (fileView(file) !== "available")
+				throw new TeamBridgeAttachmentError(404);
+			return bytes;
+		};
+	}, [tenantId, accountId, conversationId, messageId]);
 	const canvas = useContext(BridgeAttachmentCanvasContext);
 	// The root may also appear in an open thread. The exact invoking row (not
 	// whichever instance looks it up first) owns the scoped text selection.
@@ -804,32 +826,76 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	const [nativeSources, setNativeSources] = useState(
 		() => new Map<string, FetchState>(),
 	);
+	const [fileSources, setFileSources] = useState(
+		() => new Map<string, BridgeFilePreviewState>(),
+	);
+	const [admission, setAdmission] = useState(
+		() => new Map<string, "visible" | "refused">(),
+	);
+	useLayoutEffect(() => {
+		const current = new Set(files.map(bridgeFileBinding));
+		setAdmission((previous) => {
+			const kept = new Map(
+				[...previous].filter(([binding]) => current.has(binding)),
+			);
+			return kept.size === previous.size ? previous : kept;
+		});
+	}, [files]);
+	const admit = useCallback((binding: string) => {
+		setAdmission((previous) =>
+			previous.has(binding)
+				? previous
+				: new Map(previous).set(binding, "visible"),
+		);
+	}, []);
+	const refuse = useCallback((binding: string) => {
+		// A terminal Save response is newer than the in-memory display receipt.
+		setAdmission((previous) => new Map(previous).set(binding, "refused"));
+	}, []);
+	const viewFor = (binding: string): BridgeFilePreviewState | undefined =>
+		admission.get(binding) === "refused"
+			? { status: "unavailable", canSave: false }
+			: fileSources.get(binding);
+	const publishFile = useCallback(
+		(binding: string, view?: BridgeFilePreviewState) => {
+			setFileSources((previous) => {
+				if (previous.get(binding) === view) return previous;
+				const next = new Map(previous);
+				if (view) next.set(binding, view);
+				else next.delete(binding);
+				return next;
+			});
+		},
+		[],
+	);
 	const restore = useRef<HTMLElement | null>(null);
-	const gallery = scope ? memberImageGallery(attachments, files) : [];
+	const gallery = readFile ? memberImageGallery(attachments, files) : [];
+	const stills = gallery.flatMap((image, position) =>
+		image.source === "file"
+			? [{ image, position, binding: bridgeFileBinding(image.file) }]
+			: [],
+	);
+	const inlineIndices = new Set(stills.map(({ image }) => image.index));
 	const count = gallery.length;
-	const activeIndex = gallery.findIndex((image) => image.key === open);
+	const activeIndex = gallery.findIndex(
+		(image) => gallerySelection(image) === open,
+	);
 	const active = gallery[activeIndex];
 	// If the descriptor vanishes or is revoked, unmount the active source and
 	// forget the selection instead of resurrecting it on a later refetch.
 	useLayoutEffect(() => {
 		if (open !== null && !active) setOpen(null);
 	}, [open, active]);
-	const activeFile = active?.source === "file" ? active.file : null;
-	const activeFileIndex = active?.source === "file" ? active.index : 0;
-	const activeFileKind = active?.source === "file" ? active.kind : null;
-	const rasterRequest = useMemo(
-		() =>
-			activeFile && activeFileKind && readFile
-				? {
-						file: activeFile,
-						index: activeFileIndex,
-						kind: activeFileKind,
-						readFile,
-					}
-				: null,
-		[activeFile, activeFileIndex, activeFileKind, readFile],
-	);
-	const raster = useBridgeFilePreview(rasterRequest);
+	const rasterRequest =
+		active?.source === "file" && readFile
+			? { file: active.file, index: active.index, kind: active.kind, readFile }
+			: null;
+	const activeBinding = rasterRequest
+		? bridgeFileBinding(rasterRequest.file)
+		: null;
+	const raster = (activeBinding && viewFor(activeBinding)) || {
+		status: "opening" as const,
+	};
 	const native =
 		active?.source === "attachment" ? nativeSources.get(active.id) : undefined;
 	const src =
@@ -848,15 +914,24 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 		});
 	}, []);
 	const openImage = (key: string, button: HTMLButtonElement) => {
-		if (!gallery.some((image) => image.key === key)) return;
+		const image = gallery.find((image) => image.key === key);
+		if (
+			!image ||
+			(image.source === "file" && filePreviewKind(image.file) !== image.kind)
+		)
+			return;
 		restore.current = button;
-		setOpen(key);
+		setOpen(gallerySelection(image));
 	};
 	const previewFile: PreviewBridgeFile = (file, index, kind, button) => {
-		if (!readFile || !scope || filePreviewKind(file) !== kind) return;
-		if (isBridgeRaster(kind))
-			openImage(bridgeGalleryKey("file", file.id), button);
-		else if (canvas?.scope === scope)
+		if (
+			!readFile ||
+			!scope ||
+			isBridgeRaster(kind) ||
+			filePreviewKind(file) !== kind
+		)
+			return;
+		if (canvas?.scope === scope)
 			canvas.show({
 				file,
 				index,
@@ -869,8 +944,12 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	};
 	const walk = (step: number) =>
 		setOpen((previous) => {
-			const index = gallery.findIndex((image) => image.key === previous);
-			return index < 0 ? null : gallery[wrapGroupIndex(index, count, step)].key;
+			const index = gallery.findIndex(
+				(image) => gallerySelection(image) === previous,
+			);
+			return index < 0
+				? null
+				: gallerySelection(gallery[wrapGroupIndex(index, count, step)]);
 		});
 	const fileCount = Math.max(files.length, message.file_count ?? 0);
 	if (attachments.length === 0 && fileCount === 0) return null;
@@ -882,20 +961,75 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 		: "";
 	return (
 		<>
+			{readFile &&
+				stills.map(({ image, binding }) => {
+					const state = admission.get(binding);
+					if (state === "refused") return null;
+					const automatic =
+						state === "visible" && canAutoReadRaster(image.file);
+					// Keep inline reads alive for this row, but release an overflow or
+					// out-of-budget file as soon as its explicit selection ends.
+					if (!automatic && image.key !== active?.key) return null;
+					return (
+						<BridgeFileImageSource
+							key={binding}
+							image={image}
+							binding={binding}
+							readFile={readFile}
+							automatic={automatic}
+							publish={publishFile}
+						/>
+					);
+				})}
 			<BridgeAttachmentGroup
 				attachments={attachments}
-				compact={density === "compact"}
+				compact={compact}
 				files={files}
 				fileCount={fileCount}
 				readFile={readFile}
 				getFilePreview={
-					readFile
-						? (kind) =>
-								isBridgeRaster(kind) || canvas?.scope === scope
-									? previewFile
-									: undefined
+					readFile && canvas?.scope === scope
+						? (kind) => (!isBridgeRaster(kind) ? previewFile : undefined)
 						: undefined
 				}
+				inlineFileImages={
+					readFile
+						? stills.map(({ image, position, binding }) => ({
+								key: image.key,
+								render: (slot) => (
+									<BridgeFileImageTile
+										key={binding}
+										image={image}
+										binding={binding}
+										position={position}
+										count={count}
+										slot={slot}
+										readFile={readFile}
+										view={viewFor(binding)}
+										admit={admit}
+										refuse={refuse}
+										onOpen={openImage}
+									/>
+								),
+							}))
+						: undefined
+				}
+				renderFile={(file, index, count) => {
+					if (!readFile) return undefined;
+					if (inlineIndices.has(index)) return null;
+					const mime = filePlaybackKind(file);
+					return mime ? (
+						<BridgePlayableFile
+							key={bridgeFileBinding(file)}
+							file={file}
+							index={index}
+							count={count}
+							mime={mime}
+							readFile={readFile}
+							compact={compact}
+						/>
+					) : undefined;
+				}}
 				renderPreview={(attachment, index, slot) => {
 					const key = bridgeGalleryKey("attachment", attachment.id);
 					const position = gallery.findIndex((row) => row.key === key);
@@ -931,6 +1065,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 						// Unlike the Canvas, the lightbox reserves space but paints no
 						// ground for feedback. Keep its copy and actions off the scrim.
 						<AttachmentFrame
+							key={activeBinding}
 							data-bridge-gallery-feedback=""
 							className="min-h-40 w-60"
 						>
@@ -958,12 +1093,19 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 									<BridgeImageFilmstrip
 										images={gallery}
 										index={activeIndex}
-										onSelect={setOpen}
+										onSelect={(key) => {
+											const next = gallery.find((entry) => entry.key === key);
+											if (next) setOpen(gallerySelection(next));
+										}}
 										sourceFor={(entry) => {
-											// The strip never commissions a read: native bytes are
-											// already inline, and only the selected file owns a URL.
-											if (entry.source === "file")
-												return entry.key === active.key ? src : undefined;
+											// The strip never commissions a read; it borrows a source
+											// from the visible tile or the one explicitly open slide.
+											if (entry.source === "file") {
+												const source = viewFor(bridgeFileBinding(entry.file));
+												return source?.status === "image"
+													? source.url
+													: undefined;
+											}
 											const source = nativeSources.get(entry.id);
 											return source?.state === "ready" ? source.url : undefined;
 										}}

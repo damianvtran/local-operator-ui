@@ -41,8 +41,8 @@ function jpegDimensions(bytes: DataView): [number, number] | null {
 	return null;
 }
 
-/** An extension is only a hint. Bytes must match it and fit the decode budget.
- * ImageLightbox's normal image decoder remains the final corruption check. */
+/** An extension is only a hint. Bytes must match it and fit the decode budget
+ * before Chromium's image decoder does the final corruption check. */
 export function acceptsBridgeRaster(
 	bytes: Uint8Array,
 	kind: BridgeRasterMime,
