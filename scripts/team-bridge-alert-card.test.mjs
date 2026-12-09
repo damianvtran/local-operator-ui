@@ -20,6 +20,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 export { TeamBridgeMessageList } from './src/renderer/src/features/team-bridge/team-bridge-message-list';
+export { TeamBridgeThreadPaneView } from './src/renderer/src/features/team-bridge/team-bridge-thread-pane';
 export { TeamBridgeAlertCard, TeamBridgeAlertCardContainer, TeamBridgeAlertActionsContext } from './src/renderer/src/features/team-bridge/team-bridge-alert-card';
 export { TeamBridgeResponderDialog } from './src/renderer/src/features/team-bridge/team-bridge-responder-dialog';
 export * from './src/renderer/src/features/team-bridge/team-bridge-alert-model';
@@ -95,6 +96,17 @@ const alertRow = (extra = {}, metaExtra = {}) => ({
 	alert_meta: meta(metaExtra),
 	...extra,
 });
+const recoveryBody = "[RESOLVED] [Recovered] scraper-api p99 is below 2s";
+const recoveryRow = (extra = {}) =>
+	alertRow({
+		id: "bcmsg_recovery",
+		seq: 2,
+		thread_root_id: "bcmsg_alert",
+		body: recoveryBody,
+		created_at: "2026-11-21T14:24:00Z",
+		alert_meta: undefined,
+		...extra,
+	});
 const parse = (row) => m.teamBridgeMessageSchema.parse(row);
 const card = (row) => m.teamBridgeAlertCard(parse(row));
 
@@ -147,6 +159,81 @@ test("only an integration ROOT with alert_meta is a card", () => {
 		),
 		null,
 	);
+});
+
+test("a legacy hook recovery projects its own clock and payload without changing stored text", () => {
+	const row = parse(
+		recoveryRow({ body: `${recoveryBody}\n[RESOLVED] in vendor copy` }),
+	);
+	assert.deepEqual(m.teamBridgeAlertResolution(row, parse(alertRow())), {
+		variant: "resolution",
+		postedAt: row.created_at,
+		body: "[Recovered] scraper-api p99 is below 2s\n[RESOLVED] in vendor copy",
+	});
+	assert.equal(row.body, `${recoveryBody}\n[RESOLVED] in vendor copy`);
+	assert.equal(m.teamBridgeAlertCard(row), null);
+});
+
+test("a recovery needs the open alert root and matching integration provenance on both sides", () => {
+	const root = parse(alertRow());
+	const row = parse(recoveryRow());
+	const projection = m.teamBridgeAlertResolution;
+	assert.equal(projection(row, null), null);
+	for (const [reason, extra] of Object.entries({
+		"another root": { id: "bcmsg_elsewhere" },
+		"different conversation": { conversation_id: "bcv_elsewhere" },
+		"nested reply masquerading as root": { thread_root_id: "bcmsg_elsewhere" },
+		"ordinary integration root": { alert_meta: undefined },
+		"malformed alert metadata": { alert_meta: "invalid" },
+		"empty alert metadata": { alert_meta: {} },
+		"withheld root": { body: null },
+		"non-integration root origin": { origin: "human" },
+		"non-integration root sender": {
+			sender: { ...root.sender, kind: "human" },
+		},
+	})) {
+		assert.equal(projection(row, parse(alertRow(extra))), null, reason);
+	}
+	for (const [reason, extra] of Object.entries({
+		"root row": { thread_root_id: undefined },
+		"self thread": { id: root.id },
+		"another integration": { sender: { ...row.sender, account_id: "iap_2" } },
+		"human reply": {
+			origin: "human",
+			sender: { ...row.sender, kind: "human" },
+		},
+		"agent reply": {
+			origin: "agent",
+			sender: { ...row.sender, kind: "agent" },
+		},
+		"integration sender only": { origin: "agent" },
+		"integration origin only": { sender: { ...row.sender, kind: "agent" } },
+	})) {
+		assert.equal(projection(parse(recoveryRow(extra)), root), null, reason);
+	}
+});
+
+test("only the anchored canonical recovery prefix with nonblank content qualifies", () => {
+	const root = parse(alertRow());
+	for (const body of [
+		null,
+		"",
+		"Regular post from the same integration",
+		"[resolved] Not the canonical marker",
+		"[RESOLVED]",
+		"[RESOLVED]No space",
+		"[RESOLVED]\tNot the canonical delimiter",
+		"[RESOLVED] \t\n",
+		` ${recoveryBody}`,
+		`> ${recoveryBody}`,
+		`Earlier note\n${recoveryBody}`,
+	]) {
+		assert.equal(
+			m.teamBridgeAlertResolution(parse(recoveryRow({ body })), root),
+			null,
+			JSON.stringify(body),
+		);
+	}
 });
 
 test("severity and status are normalised; unknown never guesses a hue", () => {
@@ -461,6 +548,104 @@ test("the message list draws an alert root as a card with no link preview", () =
 	assert.match(html, /data-alert-card=""/);
 	assert.match(html, /scraper-api p99 latency above 2s/);
 	assert.doesNotMatch(html, /data-link-preview/);
+});
+
+function renderThread(root, replies, conversationId = root?.conversation_id) {
+	return m.renderToStaticMarkup(
+		m.createElement(
+			m.TeamBridgeAlertActionsContext.Provider,
+			{ value: { onResponders() {}, onReviewAsk() {} } },
+			m.createElement(m.TeamBridgeThreadPaneView, {
+				root,
+				replies,
+				conversationId,
+				state: "ready",
+				labelFor: (sender) => sender.display_label,
+				onClose() {},
+				onRetry() {},
+				onSend: async () => {},
+			}),
+		),
+	);
+}
+
+test("the shipped thread pane renders a full, safe recovery card without borrowing root state", () => {
+	const root = parse(
+		alertRow({}, { storm: true, grouped_count: 6, group_resolved_count: 2 }),
+	);
+	const row = parse(
+		recoveryRow({
+			body: `${recoveryBody}\n\n- **Follow-up**\n- ![Inert image](https://example.com/pixel)\n- [Unsafe destination](javascript:alert%281%29)\n\nThe complete vendor summary ends here.`,
+		}),
+	);
+	const html = renderThread(root, [row]);
+	const [rootHtml, repliesHtml] = html.split("data-thread-replies");
+	assert.match(rootHtml, /data-alert-status="firing"/);
+	assert.match(rootHtml, /data-alert-actions=""/);
+	assert.match(rootHtml, /line-clamp-5/);
+	assert.match(
+		repliesHtml,
+		/data-alert-variant="resolution" data-alert-status="resolved"/,
+	);
+	assert.match(repliesHtml, /data-alert-rail="success"/);
+	assert.match(repliesHtml, /data-alert-clock="resolved"/);
+	assert.match(repliesHtml, /data-sender-badge="app"/);
+	assert.match(repliesHtml, />Resolved</);
+	assert.match(repliesHtml, /\[Recovered\] scraper-api p99 is below 2s/);
+	assert.match(repliesHtml, /<strong>Follow-up<\/strong>/);
+	assert.match(repliesHtml, /Inert image/);
+	assert.match(repliesHtml, /Unsafe destination/);
+	assert.match(repliesHtml, /The complete vendor summary ends here/);
+	assert.doesNotMatch(
+		repliesHtml,
+		/\[RESOLVED\]|line-clamp-5|data-alert-(severity|count|claim|group|actions|fingerprint)|data-link-preview|<img\b|href="javascript:/,
+	);
+});
+
+test("the shipped thread pane leaves unmatched replies, including withheld rows, as ordinary messages", () => {
+	const root = parse(alertRow());
+	const row = parse(recoveryRow());
+	for (const [currentRoot, candidate, conversationId, expected] of [
+		[null, row, root.conversation_id, "[RESOLVED]"],
+		[root, row, "bcv_elsewhere", "[RESOLVED]"],
+		[
+			root,
+			parse(recoveryRow({ thread_root_id: "bcmsg_elsewhere" })),
+			root.conversation_id,
+			"[RESOLVED]",
+		],
+		[
+			root,
+			parse(recoveryRow({ body: `> ${recoveryBody}` })),
+			root.conversation_id,
+			"[RESOLVED]",
+		],
+		[
+			root,
+			parse(
+				recoveryRow({
+					origin: "human",
+					sender: { kind: "human", account_id: "acct_a", display_label: "Ada" },
+				}),
+			),
+			root.conversation_id,
+			"[RESOLVED]",
+		],
+		[
+			root,
+			parse(recoveryRow({ body: null })),
+			root.conversation_id,
+			"Waiting for the agent",
+		],
+	]) {
+		const repliesHtml = renderThread(
+			currentRoot,
+			[candidate],
+			conversationId,
+		).split("data-thread-replies")[1];
+		assert.ok(repliesHtml.includes(expected));
+		assert.equal(repliesHtml.includes("data-alert-card"), false);
+	}
 });
 
 test("the responder dialog is read-only and says the agent is not responding", () => {

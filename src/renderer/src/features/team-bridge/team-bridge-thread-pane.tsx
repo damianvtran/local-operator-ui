@@ -495,6 +495,11 @@ function TeamBridgeThreadPaneBody({
 					) : (
 						<TeamBridgeMessageList
 							messages={replies}
+							threadRoot={
+								conversationId && root?.conversation_id !== conversationId
+									? null
+									: root
+							}
 							arrivalKey={teamBridgeArrivalStreamKey(
 								tenantId,
 								conversationId,

@@ -170,9 +170,8 @@ function claimView(meta: TeamBridgeAlertMeta): TeamBridgeAlertClaimView {
 }
 
 /**
- * The card for a message, or null when the row is not an alert card: only an
- * integration-origin ROOT carrying `alert_meta` is one. A thread reply, or an
- * app's `chat:write` post (no `alert_meta`, S2), stays an ordinary app message.
+ * The authoritative alert summary is only on an integration-origin ROOT with
+ * `alert_meta`. A reply never supplies this view, even in an alert thread.
  */
 export function teamBridgeAlertCard(
 	message: Pick<TeamBridgeMessage, "origin" | "alert_meta" | "thread_root_id">,
@@ -218,6 +217,50 @@ export function teamBridgeAlertCard(
 		fingerprint: key ? key : null,
 		claim: claimView(meta),
 	};
+}
+
+export type TeamBridgeAlertResolutionView = {
+	variant: "resolution";
+	postedAt: string;
+	body: string;
+};
+
+const RESOLUTION_PREFIX = "[RESOLVED] ";
+
+/**
+ * Legacy hook recovery replies have no wire discriminator (`RenderResolved`
+ * in agent-server integrationhooks/render.go). Require the open thread's
+ * actual alert root and matching integration sender before styling its marker.
+ * The same app could post matching text itself: this is presentation only,
+ * never authoritative incident status, severity or available actions.
+ */
+export function teamBridgeAlertResolution(
+	message: TeamBridgeMessage,
+	root: TeamBridgeMessage | null | undefined,
+): TeamBridgeAlertResolutionView | null {
+	if (
+		!root ||
+		root.body === null ||
+		root.thread_root_id ||
+		root.origin !== "integration" ||
+		root.sender.kind !== "integration" ||
+		// All hook alert roots carry an incident key. The fail-soft contract
+		// can also parse an empty `alert_meta` object; that is not evidence.
+		!root.alert_meta?.incident_key?.trim() ||
+		message.id === root.id ||
+		message.thread_root_id !== root.id ||
+		message.conversation_id !== root.conversation_id ||
+		message.origin !== "integration" ||
+		message.sender.kind !== "integration" ||
+		message.sender.account_id !== root.sender.account_id ||
+		!message.body?.startsWith(RESOLUTION_PREFIX)
+	) {
+		return null;
+	}
+	const body = message.body.slice(RESOLUTION_PREFIX.length);
+	return body.trim()
+		? { variant: "resolution", postedAt: message.created_at, body }
+		: null;
 }
 
 /** `7a3c9f…e1d2`: enough to match a vendor's id by eye, short enough for line D. */

@@ -7,6 +7,7 @@ import { type FC, type ReactNode, createContext, useContext } from "react";
 import {
 	type TeamBridgeAlertCardView,
 	type TeamBridgeAlertClaimView,
+	type TeamBridgeAlertResolutionView,
 	type TeamBridgeAlertTone,
 	shortFingerprint,
 } from "./team-bridge-alert-model";
@@ -37,7 +38,7 @@ export const TeamBridgeAlertActionsContext =
  * appears on the live path.
  */
 export const TeamBridgeAlertCardContainer: FC<{
-	card: TeamBridgeAlertCardView;
+	card: TeamBridgeAlertCardView | TeamBridgeAlertResolutionView;
 	body: ReactNode;
 	locale?: string;
 }> = ({ card, body, locale }) => {
@@ -64,6 +65,9 @@ export const TeamBridgeAlertCardContainer: FC<{
  *   D  label chips with a +N overflow, and the incident fingerprint (one line)
  *   E  the claim strip                                          (min 36px)
  *   F  verified host links and the responder entry              (28px)
+ *
+ * A recovery reply uses the same frame, with only a status, its own posted
+ * time and body. It is an event in the thread, not another incident summary.
  *
  * ZERO REFLOW ON CLAIM CHANGES (D1). A claim is the field that moves while a
  * reader is looking at the card - a responder takes it, waits on an ask, is
@@ -108,7 +112,7 @@ const SEVERITY_BADGE = {
 export const ALERT_CARD_VISIBLE_LABELS = 3;
 
 export type TeamBridgeAlertCardProps = {
-	card: TeamBridgeAlertCardView;
+	card: TeamBridgeAlertCardView | TeamBridgeAlertResolutionView;
 	/** The message body, already rendered by the row's prose renderer. */
 	body: ReactNode;
 	locale?: string;
@@ -127,12 +131,16 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 	onReviewAsk,
 	onResponders,
 }) => {
-	const last = card.lastFiredAt ? new Date(card.lastFiredAt) : null;
+	const root = "variant" in card ? null : card;
+	const status = root?.status ?? "resolved";
+	const tone = root?.tone ?? "success";
+	const last = root?.lastFiredAt ? new Date(root.lastFiredAt) : null;
 	const lastClock =
 		last && !Number.isNaN(last.getTime())
 			? formatTime(last, { hour: "numeric", minute: "2-digit" }, locale)
 			: null;
-	const resolved = card.resolvedAt ? new Date(card.resolvedAt) : null;
+	const resolvedAt = "variant" in card ? card.postedAt : card.resolvedAt;
+	const resolved = resolvedAt ? new Date(resolvedAt) : null;
 	const resolvedClock =
 		resolved && !Number.isNaN(resolved.getTime())
 			? formatTime(resolved, { hour: "numeric", minute: "2-digit" }, locale)
@@ -144,37 +152,39 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 		: lastClock
 			? t("ui.teamBridge.alerts.last_fired", { time: lastClock })
 			: null;
-	const countText = card.group
+	const countText = root?.group
 		? t("ui.teamBridge.alerts.group_count", {
-				total: card.group.total,
-				resolved: card.group.resolved,
+				total: root.group.total,
+				resolved: root.group.resolved,
 			})
-		: card.fireCount > 1
-			? t("ui.teamBridge.alerts.fire_count", { count: card.fireCount })
+		: root && root.fireCount > 1
+			? t("ui.teamBridge.alerts.fire_count", { count: root.fireCount })
 			: null;
-	const hasActions = card.links.length > 0 || Boolean(onResponders);
+	const hasActions = root && (root.links.length > 0 || Boolean(onResponders));
 	const severityLabel =
-		card.severity === "unknown"
+		root &&
+		(root.severity === "unknown"
 			? t("ui.teamBridge.alerts.severity_unknown")
 			: t("ui.teamBridge.alerts.severity", {
-					level: card.severity.slice(3),
-					worst: card.group ? "yes" : "no",
-				});
-	const visible = card.labels.slice(0, ALERT_CARD_VISIBLE_LABELS);
-	const hidden = card.labels.length - visible.length;
+					level: root.severity.slice(3),
+					worst: root.group ? "yes" : "no",
+				}));
+	const visible = root?.labels.slice(0, ALERT_CARD_VISIBLE_LABELS) ?? [];
+	const hidden = root ? root.labels.length - visible.length : 0;
 	return (
 		<div
 			data-alert-card=""
-			data-alert-severity={card.severity}
-			data-alert-status={card.status}
-			data-alert-claim={card.claim.kind}
-			data-alert-group={card.group ? "" : undefined}
+			data-alert-variant={"variant" in card ? card.variant : undefined}
+			data-alert-severity={root?.severity}
+			data-alert-status={status}
+			data-alert-claim={root?.claim.kind}
+			data-alert-group={root?.group ? "" : undefined}
 			className="relative mt-1 flex min-w-0 max-w-[640px] overflow-hidden rounded-md border border-hairline bg-surface"
 		>
 			<span
 				aria-hidden="true"
-				data-alert-rail={card.tone}
-				className={cn("w-[3px] shrink-0", RAIL[card.tone])}
+				data-alert-rail={tone}
+				className={cn("w-[3px] shrink-0", RAIL[tone])}
 			/>
 			<div className="flex min-w-0 flex-1 flex-col gap-1.5 px-3 py-2">
 				{/* Line A */}
@@ -185,23 +195,25 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					{/* Resolved: the SEV badge drops to neutral (design D4) - its text
 					    keeps the history, the rail and Resolved badge carry the state,
 					    and a column of recovered SEV1s stops reading as live ones. */}
+					{root && (
+						<Badge
+							variant={
+								status === "resolved"
+									? "neutral"
+									: SEVERITY_BADGE[root.severity]
+							}
+							className="py-0 leading-4"
+						>
+							{severityLabel}
+						</Badge>
+					)}
 					<Badge
-						variant={
-							card.status === "resolved"
-								? "neutral"
-								: SEVERITY_BADGE[card.severity]
-						}
+						variant={status === "resolved" ? "success" : "outline"}
 						className="py-0 leading-4"
 					>
-						{severityLabel}
+						{t("ui.teamBridge.alerts.status", { status })}
 					</Badge>
-					<Badge
-						variant={card.status === "resolved" ? "success" : "outline"}
-						className="py-0 leading-4"
-					>
-						{t("ui.teamBridge.alerts.status", { status: card.status })}
-					</Badge>
-					{card.isTest && (
+					{root?.isTest && (
 						<Badge variant="neutral" className="py-0 leading-4">
 							{t("ui.teamBridge.alerts.test_badge")}
 						</Badge>
@@ -222,11 +234,11 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 						</span>
 					)}
 				</div>
-				{/* Line B: the hub's body. Clamped so a long summary cannot push
-				    the claim strip; the thread holds the rest. */}
-				<div className="line-clamp-5 min-w-0">{body}</div>
+				{/* The root's preview keeps its claim strip close. A recovery
+				    reply has no deeper view, so never clamp its body here. */}
+				<div className={cn("min-w-0", root && "line-clamp-5")}>{body}</div>
 				{/* Line D */}
-				{(visible.length > 0 || card.fingerprint) && (
+				{root && (visible.length > 0 || root.fingerprint) && (
 					<div
 						data-alert-line="D"
 						className="flex min-h-5 min-w-0 flex-wrap items-center gap-1"
@@ -249,7 +261,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							<Badge
 								variant="neutral"
 								className="py-0 leading-4"
-								title={card.labels
+								title={root.labels
 									.slice(ALERT_CARD_VISIBLE_LABELS)
 									.map((label) => `${label.key}: ${label.value}`)
 									.join("\n")}
@@ -261,20 +273,20 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 						    name rather than a visible "id" prefix: the prefix was an
 						    untranslatable English stub in every locale (review R2) and
 						    cost width at 320px (design D2). */}
-						{card.fingerprint && (
+						{root.fingerprint && (
 							<span
 								data-alert-fingerprint=""
 								className="ms-auto shrink-0 whitespace-nowrap font-mono text-meta-sm text-ink-dim"
 								title={t("ui.teamBridge.alerts.fingerprint_title", {
-									id: card.fingerprint,
+									id: root.fingerprint,
 								})}
 							>
 								<span aria-hidden="true">
-									{shortFingerprint(card.fingerprint)}
+									{shortFingerprint(root.fingerprint)}
 								</span>
 								<span className="sr-only">
 									{t("ui.teamBridge.alerts.fingerprint_title", {
-										id: card.fingerprint,
+										id: root.fingerprint,
 									})}
 								</span>
 							</span>
@@ -282,19 +294,21 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					</div>
 				)}
 				{/* Line E */}
-				<ClaimStrip
-					claim={card.claim}
-					status={card.status}
-					ask={ask}
-					onReviewAsk={onReviewAsk}
-				/>
+				{root && (
+					<ClaimStrip
+						claim={root.claim}
+						status={status}
+						ask={ask}
+						onReviewAsk={onReviewAsk}
+					/>
+				)}
 				{/* Line F: only when it holds something (D3); wraps by width (D2). */}
 				{hasActions && (
 					<div
 						data-alert-actions=""
 						className="flex min-h-7 min-w-0 flex-wrap items-center gap-1"
 					>
-						{card.links.map((link) => (
+						{root.links.map((link) => (
 							<Button
 								key={link.url}
 								asChild
