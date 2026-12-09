@@ -817,11 +817,12 @@ export const RunChildReader = ({
 		lineageNav != null &&
 		lineageNav.childrenCount > 0 &&
 		lineageNav.onOpenFirstChild !== null;
-	// Guard on `siblingIndex >= 0` so a cached settled row swept off live lineage
-	// never prints a bogus `0/N` ratio.
+	// Guard both lower and upper bounds so a swept cached row (`-1`) or an
+	// out-of-bounds standalone `lineageNav` never prints `0/N` or `N+1/N`.
 	const showSiblingStepper =
 		lineageNav != null &&
 		lineageNav.siblingIndex >= 0 &&
+		lineageNav.siblingIndex < lineageNav.siblingCount &&
 		lineageNav.siblingCount > 1;
 	const hasLineageControls =
 		showAncestors || showChildrenJump || showSiblingStepper;
@@ -892,7 +893,7 @@ export const RunChildReader = ({
 										}
 										title={ancestor.label}
 										className={cn(
-											"inline-flex h-6 min-w-0 max-w-32 items-center rounded-xs px-1 text-ink-dim transition-colors hover:bg-row-hover hover:text-ink",
+											"inline-flex h-6 min-w-0 max-w-32 items-center rounded-xs px-1 text-ink-dim transition-colors hover:bg-row-hover hover:text-ink focus-visible:outline-offset-1!",
 											USER_CONTENT_CLASS,
 										)}
 									>
@@ -977,9 +978,16 @@ export const RunChildReader = ({
 					)}
 				</div>
 
-				<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 ps-6">
+				<div
+					data-run-child-reader-telemetry=""
+					className="flex min-w-0 items-baseline gap-2 ps-6"
+				>
 					<span className="shrink-0 text-ink-muted text-meta">{stateWord}</span>
-					<NumberRun row={headerRow} includeModel={true} wrap={true} />
+					<NumberRun
+						row={headerRow}
+						includeModel={true}
+						className="min-w-0 shrink"
+					/>
 				</div>
 			</div>
 

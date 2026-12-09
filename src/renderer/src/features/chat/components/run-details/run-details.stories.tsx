@@ -3770,7 +3770,7 @@ const canvasHeaderFixtureInput = (): RunDetailsInput => {
 		error_text: "",
 		result_text: "",
 		session_id: `sess-${id}`,
-		model_label: "claude-sonnet-4-5",
+		model_label: "anthropic/claude-sonnet-4-5",
 		context_window: 200_000,
 		usage: { context_tokens: 92_000 },
 		direct_cost: 0.31,

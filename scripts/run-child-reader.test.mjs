@@ -881,46 +881,112 @@ test("lineageNav folds breadcrumbs and sibling stepper into the single reader he
 		);
 		assert.ok(header.textContent?.includes("10/228"));
 		assert.ok(header.textContent?.includes("2 children"));
+		const ancestorBtn = nav.querySelector("ol button");
+		assert.ok(
+			ancestorBtn?.classList.contains("focus-visible:outline-offset-1!"),
+			"ancestor crumb button uses dense-control 1px focus ring offset matching sibling buttons",
+		);
 	} finally {
 		lineageDom.window.close();
 	}
 
-	// Edge case: siblingIndex === -1 (swept cached row) must not print a bogus 0/N stepper.
-	const sweptHtml = renderToStaticMarkup(
-		h(
-			QueryClientProvider,
-			{ client: queryClient },
-			h(RunChildReader, {
-				row,
-				childRows: [],
-				childrenOpenable: true,
-				onOpenChild: () => {},
-				paneWidth: 420,
-				sessionId: "parent-session",
-				pulse: 0,
-				live: false,
-				olderTransportDown: false,
-				previewPage: fixtures.childPage(),
-				attachmentScope: null,
-				onUnopenable: () => {},
-				measuredAtMs: fixtures.FIXTURE_NOW_MS,
-				measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
-				lineageNav: {
-					ancestors: [],
+	// Edge cases: siblingIndex === -1 (swept cached row) or siblingIndex >= siblingCount
+	// (out-of-bounds standalone caller) must not render `0/N` or `N+1/N`.
+	for (const [label, siblingIndex, forbidden] of [
+		["swept cached row (-1)", -1, "0/4"],
+		["upper bound equal to count", 4, "5/4"],
+		["upper bound exceeding count", 5, "6/4"],
+	]) {
+		const outOfBoundsHtml = renderToStaticMarkup(
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(RunChildReader, {
+					row,
+					childRows: [],
+					childrenOpenable: true,
 					onOpenChild: () => {},
-					siblingIndex: -1,
-					siblingCount: 4,
-					onPrevSibling: null,
-					onNextSibling: null,
-					childrenCount: 0,
-					onOpenFirstChild: null,
-				},
-			}),
-		),
-	);
-	assert.equal(
-		sweptHtml.includes("0/4"),
-		false,
-		"swept cached row with siblingIndex -1 must not render 0/4",
-	);
+					paneWidth: 420,
+					sessionId: "parent-session",
+					pulse: 0,
+					live: false,
+					olderTransportDown: false,
+					previewPage: fixtures.childPage(),
+					attachmentScope: null,
+					onUnopenable: () => {},
+					measuredAtMs: fixtures.FIXTURE_NOW_MS,
+					measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+					lineageNav: {
+						ancestors: [],
+						onOpenChild: () => {},
+						siblingIndex,
+						siblingCount: 4,
+						onPrevSibling: null,
+						onNextSibling: null,
+						childrenCount: 0,
+						onOpenFirstChild: null,
+					},
+				}),
+			),
+		);
+		assert.equal(
+			outOfBoundsHtml.includes(forbidden),
+			false,
+			`${label}: must not render ${forbidden}`,
+		);
+	}
+
+	// D1 regression: telemetry row stays strictly single-line (no outer flex-wrap)
+	// and lets provider-prefixed model strings shrink/truncate with full title tooltip.
+	const longModelHtml = renderReader({
+		job: { ...SETTLED, model: "anthropic/claude-sonnet-4-5" },
+	});
+	const telemetryDom = new JSDOM(longModelHtml);
+	try {
+		const { document } = telemetryDom.window;
+		const telemetryRow = document.querySelector(
+			"[data-run-child-reader-telemetry]",
+		);
+		assert.ok(telemetryRow, "telemetry row rendered");
+		assert.equal(
+			telemetryRow.classList.contains("flex-wrap"),
+			false,
+			"telemetry row must not wrap stateWord onto an orphaned line",
+		);
+		const numberRun = telemetryRow.children[1];
+		assert.ok(numberRun, "NumberRun rendered beside stateWord");
+		assert.equal(
+			numberRun.classList.contains("flex-wrap"),
+			false,
+			"header NumberRun stays single-line",
+		);
+		assert.equal(
+			numberRun.classList.contains("shrink-0"),
+			false,
+			"header NumberRun overrides shrink-0 so it fits narrow panes",
+		);
+		assert.equal(
+			numberRun.classList.contains("min-w-0") &&
+				numberRun.classList.contains("shrink"),
+			true,
+			"header NumberRun carries min-w-0 shrink",
+		);
+		const modelText = telemetryRow.querySelector(
+			'span[title="anthropic/claude-sonnet-4-5"]',
+		);
+		assert.ok(modelText, "model text carries full title tooltip");
+		assert.equal(
+			modelText.classList.contains("min-w-0") &&
+				modelText.classList.contains("truncate"),
+			true,
+			"model text shrinks and truncates with ellipsis on single-line headers",
+		);
+		assert.equal(
+			modelText.parentElement?.classList.contains("min-w-0"),
+			true,
+			"model figure wrapper carries min-w-0 so flex shrinkage reaches the truncated text",
+		);
+	} finally {
+		telemetryDom.window.close();
+	}
 });
