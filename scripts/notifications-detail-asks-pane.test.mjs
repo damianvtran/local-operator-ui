@@ -1985,15 +1985,16 @@ for (const surface of ["pane", "fleet"]) {
  * last child, decorative - plus the one rule this fix must not regress, that the
  * scroller itself carries no bottom padding.
  */
-test("the detail pane ends in a 16 px tail, and the scroller keeps no bottom padding", async () => {
-	const view = await mount({ openId: NOTE.id, notes: [NOTE] });
+test("the detail pane ends in a 16 px tail, keeps no bottom padding, and avoids negative top margins on narrow sticky headers", async () => {
+	const wideView = await mount({ wide: true, openId: NOTE.id, notes: [NOTE] });
 	try {
-		const present = await view.settle(
+		const present = await wideView.settle(
 			() =>
-				view.pane()?.querySelector("[data-notification-detail-tail]") != null,
+				wideView.pane()?.querySelector("[data-notification-detail-tail]") !=
+				null,
 		);
-		assert(present, "the detail pane must render its tail block");
-		const pane = view.pane();
+		assert(present, "the wide detail pane must render its tail block");
+		const pane = wideView.pane();
 		const tail = pane.querySelector("[data-notification-detail-tail]");
 		assert.equal(
 			pane.lastElementChild,
@@ -2016,8 +2017,47 @@ test("the detail pane ends in a 16 px tail, and the scroller keeps no bottom pad
 			/(^|\s)pb-[0-9]/,
 			"bottom padding on the scroller is the strip the pinned band cannot paint",
 		);
-		assert.match(pane.className, /(^|\s)pt-4(\s|$)/, "the top padding stays");
+		assert.match(
+			pane.className,
+			/(^|\s)pt-5(\s|$)/,
+			"wide detail keeps top padding",
+		);
 	} finally {
-		await view.unmount();
+		await wideView.unmount();
+	}
+
+	const narrowView = await mount({
+		wide: false,
+		openId: NOTE.id,
+		notes: [NOTE],
+	});
+	try {
+		const present = await narrowView.settle(
+			() =>
+				narrowView.pane()?.querySelector("[data-notification-detail-back]") !=
+				null,
+		);
+		assert(present, "the narrow detail pane must render its sticky Back bar");
+		const pane = narrowView.pane();
+		const stickyBar = pane.querySelector(
+			"[data-notification-detail-back]",
+		)?.parentElement;
+		assert.doesNotMatch(
+			pane.className,
+			/(^|\s)pb-[0-9]/,
+			"narrow scroller keeps no bottom padding",
+		);
+		assert.match(
+			pane.className,
+			/(^|\s)pt-0(\s|$)/,
+			"narrow scroller omits top padding so sticky top-0 sits flush at y=0",
+		);
+		assert.doesNotMatch(
+			stickyBar?.className ?? "",
+			/(^|\s)-mt-/,
+			"sticky header must not carry a negative top margin that shifts it over the title",
+		);
+	} finally {
+		await narrowView.unmount();
 	}
 });

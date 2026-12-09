@@ -1201,13 +1201,17 @@ test("model: the ticked label is a fixed height, its name cut rather than grown"
 		assert.ok(rowCheckbox, "real notification-row Checkbox must exist");
 		assert.match(rowCheckbox, /hitArea="comfortable"/);
 		assert.doesNotMatch(rowCheckbox, /className="size-6"/);
-		assert.match(row, /relative flex w-4 shrink-0 justify-center/);
+		assert.match(row, /relative flex w-5 shrink-0 justify-center/);
 	});
 
 	test("notification select-all opts into the same invisible target", () => {
 		assert.ok(selectAll, "real select-all Checkbox must exist");
 		assert.match(selectAll, /hitArea="comfortable"/);
 		assert.doesNotMatch(selectAll, /className="size-6"/);
+		assert.match(
+			page,
+			/inline-flex size-5 shrink-0 items-center justify-center pointer-coarse:size-11/,
+		);
 	});
 
 	test("checkbox target opt-in preserves shared painted and semantic defaults", () => {
