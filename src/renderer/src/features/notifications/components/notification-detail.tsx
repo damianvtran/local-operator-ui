@@ -452,7 +452,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 					className={cn(
 						"font-normal",
 						actionsDisabled
-							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled"
 							: "text-ink-muted hover:bg-row-hover hover:text-ink",
 					)}
 					title={
@@ -482,7 +482,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						className={cn(
 							"font-normal",
 							actionsDisabled
-								? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+								? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled"
 								: "text-ink-muted hover:bg-row-hover hover:text-ink",
 						)}
 						title={
@@ -671,7 +671,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="min-w-[6.5rem] shrink-0 font-normal text-ink-muted tabular-nums hover:bg-row-hover hover:text-ink aria-disabled:text-ink-disabled aria-disabled:hover:bg-transparent aria-disabled:hover:text-ink-disabled"
+							className="min-w-[6.5rem] shrink-0 font-normal text-ink-muted tabular-nums hover:bg-row-hover hover:text-ink aria-disabled:text-ink-disabled aria-disabled:active:bg-transparent aria-disabled:active:text-ink-disabled aria-disabled:hover:bg-transparent aria-disabled:hover:text-ink-disabled"
 							data-detail-dismiss-all={
 								sessionDismissCount === null ? "counting" : "ready"
 							}
@@ -1056,7 +1056,7 @@ const OrphanAskActions: FC<{
 					className={cn(
 						"font-normal",
 						busy
-							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled"
+							? "text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled"
 							: "text-ink-muted hover:bg-row-hover hover:text-ink",
 					)}
 					data-orphan-ask-dismiss=""

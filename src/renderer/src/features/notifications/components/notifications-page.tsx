@@ -2810,7 +2810,7 @@ type ToolbarProps = {
 };
 
 /**
- * The 44px band at the top of the page (the first row in the inset since the
+ * The 40px band at the top of the page (the first row in the inset since the
  * header row went). While anything is selected, the selection bar REPLACES the
  * toolbar in the same band so nothing reflows (design § 7.1); `trailing` closes
  * the band in both modes.
@@ -2865,7 +2865,7 @@ const Toolbar: FC<ToolbarProps> = ({
 
 	return (
 		<div
-			className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 py-1"
+			className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 py-1"
 			data-notifications-toolbar={selecting ? "selection" : "filters"}
 		>
 			{/* Always present: selection must be discoverable without hovering a row.
@@ -2908,7 +2908,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						className={cn(
 							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
 							writesPaused &&
-								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
 						)}
 						title={t("ui.notifications.bulk.read_hint")}
 						data-notifications-bulk-read="read"
@@ -2932,7 +2932,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						className={cn(
 							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
 							writesPaused &&
-								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
 						)}
 						data-notifications-bulk-read="unread"
 						onClick={() => !writesPaused && onBulkRead("unread")}
@@ -2951,7 +2951,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						className={cn(
 							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
 							(writesPaused || dismissableCount === 0) &&
-								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
 						)}
 						onClick={() =>
 							!writesPaused && dismissableCount > 0 && onBulkDismiss()
@@ -3107,10 +3107,10 @@ const Toolbar: FC<ToolbarProps> = ({
 									size="sm"
 									disabled={!loaded}
 									className={cn(
-										"disabled:[&_span]:text-ink-disabled",
+										"disabled:[&_span]:text-ink-disabled disabled:[&_svg]:text-ink-disabled",
 										isDefault
 											? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
-											: "bg-row-selected font-medium text-ink hover:bg-row-selected hover:text-ink",
+											: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
 									)}
 								>
 									<FilterChipText
@@ -3143,10 +3143,10 @@ const Toolbar: FC<ToolbarProps> = ({
 									size="sm"
 									disabled={!loaded}
 									className={cn(
-										"disabled:[&_span]:text-ink-disabled",
+										"disabled:[&_span]:text-ink-disabled disabled:[&_svg]:text-ink-disabled",
 										filters.from === null
 											? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
-											: "bg-row-selected font-medium text-ink hover:bg-row-selected hover:text-ink",
+											: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
 									)}
 								>
 									<FilterChipText
@@ -3209,7 +3209,7 @@ const Toolbar: FC<ToolbarProps> = ({
 								className={cn(
 									grouping === "time"
 										? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
-										: "bg-row-selected font-medium text-ink hover:bg-row-selected hover:text-ink",
+										: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
 								)}
 							>
 								<FilterChipText
@@ -3268,7 +3268,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						className={cn(
 							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled",
 							writesPaused &&
-								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
 						)}
 						title={
 							writesPaused ? t("ui.notifications.writes_paused_tip") : undefined
@@ -3299,11 +3299,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						disabled={
 							!bulkEnabled || !loaded || writesPaused || nothingToDismiss
 						}
-						className={cn(
-							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled",
-							writesPaused &&
-								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled",
-						)}
+						className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
 						onClick={onDismissAll}
 						title={t(
 							bulkEnabled
