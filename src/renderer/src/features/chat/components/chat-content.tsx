@@ -202,9 +202,9 @@ import {
 	type OverviewCardTier,
 	isOverviewSectionEnabled,
 	isOverviewYieldedToCanvas,
+	resolveOverviewBalancedMeasure,
 	resolveOverviewCardTier,
 	resolveOverviewDisplayMode,
-	shouldCheckpointRailClearOverview,
 	useGoalStallObserver,
 	useWireGoalUndoGuard,
 } from "./overview";
@@ -1865,10 +1865,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const paneRowWidthRef = useRef(initialPaneRowWidth);
 		const canvasDocked =
 			canvasPaneMode(paneRowWidth || Number.MAX_SAFE_INTEGER) === "docked";
+		const rightPaneDocked = isRightCanvasOpen && canvasDocked;
 		const [overviewTier, setOverviewTier] = useState<OverviewCardTier>(() =>
 			initialPaneRowWidth > 0
 				? resolveOverviewCardTier(initialPaneRowWidth, null)
-				: "sibling",
+				: "balanced",
 		);
 		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
 		overviewTierRef.current = overviewTier;
@@ -1881,8 +1882,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const emptyNewChatDraft = !sessionId && !hasTranscriptContent;
 		// Ephemeral Overview yield: keep Overview hidden without mutating persisted
 		// preferences on narrow `overlay` windows, when Right Canvas overlays on
-		// narrow panes (`paneRowWidth ∈ [820, 879]`), or on empty New Chat drafts
-		// so the greeting splash stays centered unless explicitly peeked.
+		// narrow panes, or on empty New Chat drafts so the greeting splash stays
+		// dead-center unless explicitly peeked.
 		const overviewYielded = isOverviewYieldedToCanvas({
 			rightCanvasOpen: isRightCanvasOpen,
 			tier: overviewTier,
@@ -1922,10 +1923,30 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			overlayPeek: effectiveOverviewOverlayPeek,
 		});
 		const overviewVisible = overviewDisplayMode === "expanded";
-		const checkpointRailClearOverview = shouldCheckpointRailClearOverview({
-			tier: overviewTier,
-			displayMode: overviewDisplayMode,
-		});
+		const overviewBalancedActive =
+			overviewTier === "balanced" && overviewDisplayMode === "expanded";
+		const overviewHostRef = useRef<HTMLDivElement | null>(null);
+		const chatColWidthRef = useRef(0);
+		const overviewBalancedActiveRef = useRef(overviewBalancedActive);
+		overviewBalancedActiveRef.current = overviewBalancedActive;
+		const rightPaneDockedRef = useRef(rightPaneDocked);
+		rightPaneDockedRef.current = rightPaneDocked;
+		const syncBalancedMeasure = useCallback(() => {
+			const host = overviewHostRef.current;
+			if (!host) return;
+			const colWidth = chatColWidthRef.current;
+			if (overviewBalancedActiveRef.current && colWidth > 0) {
+				const effectiveWidth = rightPaneDockedRef.current
+					? Math.max(0, colWidth - CHAT_SEAM_INSET_PX)
+					: colWidth;
+				host.style.setProperty(
+					"--lo-chat-measure",
+					`${resolveOverviewBalancedMeasure(effectiveWidth)}px`,
+				);
+			} else {
+				host.style.removeProperty("--lo-chat-measure");
+			}
+		}, []);
 		const overviewFilesEnabled = isOverviewSectionEnabled(
 			overviewCardSections,
 			"files",
@@ -2078,21 +2099,27 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			}
 			if (column) {
 				// Observe `chatColumnRef` (the OUTER column container — NEVER the
-				// inner transcript subcolumn) so entering `sibling` never shrinks
-				// the observed element and cannot oscillate with `overlay`.
+				// inner transcript subcolumn) to resolve Overview tier and keep
+				// `--lo-chat-measure` symmetrically balanced during drags with zero
+				// React re-renders.
 				const colWidth = column.getBoundingClientRect().width;
 				if (colWidth > 0) {
+					chatColWidthRef.current = colWidth;
+					const effectiveWidth = rightPaneDockedRef.current
+						? Math.max(0, colWidth - CHAT_SEAM_INSET_PX)
+						: colWidth;
 					const nextTier = resolveOverviewCardTier(
-						colWidth,
+						effectiveWidth,
 						overviewTierRef.current,
 					);
 					if (nextTier !== overviewTierRef.current) {
 						overviewTierRef.current = nextTier;
 						setOverviewTier(nextTier);
 					}
+					syncBalancedMeasure();
 				}
 			}
-		}, [paneLayoutRef]);
+		}, [paneLayoutRef, syncBalancedMeasure]);
 		useLayoutEffect(() => {
 			const row = runPanelRowRef.current;
 			const column = chatColumnRef.current;
@@ -2109,6 +2136,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			void isRightCanvasOpen;
 			measurePaneAndOverview();
 		}, [isRightCanvasOpen, measurePaneAndOverview]);
+		// Keep `--lo-chat-measure` in sync synchronously before paint whenever
+		// Overview toggles open/minimized/closed or docked Right Canvas changes.
+		useLayoutEffect(() => {
+			void overviewBalancedActive;
+			void rightPaneDocked;
+			syncBalancedMeasure();
+		}, [overviewBalancedActive, rightPaneDocked, syncBalancedMeasure]);
 
 		/*
 		 * THE QUEUED SECRET ASK'S COMPOSER HOOKUP (`redesign-spec.md` §5.5).
@@ -2282,7 +2316,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			if (!column) return;
 			column.inert = isRightCanvasOpen && !canvasDocked;
 		}, [isRightCanvasOpen, canvasDocked]);
-		const rightPaneDocked = isRightCanvasOpen && canvasDocked;
 		const canvasSlotCapacity =
 			paneRowWidth > 0 ? canvasDockWidth(paneRowWidth) : canvasWidth;
 		const canvasDivider = rightSlotDividerContract({
@@ -2800,740 +2833,738 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						<ChatStatusStrip />
 						<BackendCompatibilityBanner />
 						<DelegatedCleanupNoticeBand />
-						<div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
-							<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-								{/* Chat header */}
-								{/*
-								 * The conversation's own actions, offered only where they can act: a draft
-								 * (`sessionId` undefined) has no conversation to archive and no route to
-								 * delete with, so the menu and the pill are absent rather than disabled.
-								 * `onSetArchived` is the row's own act reached from the header's door - one
-								 * store path for both (see `archiveFromHeader`), so the header and the row
-								 * cannot drift about what a press means - and since 2026-09-30 that path
-								 * ASKS first for the archive half and writes straight through for the
-								 * restore.
-								 */}
+						<div
+							ref={overviewHostRef}
+							data-overview-balanced={
+								overviewBalancedActive ? "true" : undefined
+							}
+							className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+						>
+							{/* Chat header */}
+							{/*
+							 * The conversation's own actions, offered only where they can act: a draft
+							 * (`sessionId` undefined) has no conversation to archive and no route to
+							 * delete with, so the menu and the pill are absent rather than disabled.
+							 * `onSetArchived` is the row's own act reached from the header's door - one
+							 * store path for both (see `archiveFromHeader`), so the header and the row
+							 * cannot drift about what a press means - and since 2026-09-30 that path
+							 * ASKS first for the archive half and writes straight through for the
+							 * restore.
+							 */}
 
-								{temporaryEnabled && sessionId && (
-									<MakeTemporaryDialog
-										open={makeTemporaryOpen}
-										onCancel={() => setMakeTemporaryOpen(false)}
-										onConfirm={() => {
-											setMakeTemporaryOpen(false);
-											void writeTemporary(true);
-										}}
+							{temporaryEnabled && sessionId && (
+								<MakeTemporaryDialog
+									open={makeTemporaryOpen}
+									onCancel={() => setMakeTemporaryOpen(false)}
+									onConfirm={() => {
+										setMakeTemporaryOpen(false);
+										void writeTemporary(true);
+									}}
+								/>
+							)}
+							{/*
+							 * The one delete confirmation, rendered here because this component owns
+							 * the conversation it asks about (`title`) and the run details whose
+							 * children the copy has to mention. It renders nothing at all while no
+							 * candidate is staged in the store, and BOTH callers - the header's menu
+							 * and a typed `/delete` - reach it by staging one.
+							 */}
+							{deleteEnabled && (
+								<DeleteConversationDialog
+									title={agentName}
+									hasSubagentRuns={(runDetails?.lineage.length ?? 0) > 0}
+								/>
+							)}
+							{/*
+							 * THE ARCHIVE CONFIRMATION IS NOT RENDERED HERE (UX round 1, U1). The
+							 * row's control and `⌘⇧A` work on every route - the sidebar is on all of
+							 * them - and this component exists only on `/chat`, so a dialog mounted
+							 * here left a press from Settings staged with no host and then asked the
+							 * question on the next visit to the chat. It is mounted once in
+							 * `app.tsx`, beside the other app-wide dialogs; the two doors that start
+							 * from this pane pass the pane's title on the candidate instead of as a
+							 * prop.
+							 */}
+							{/* Chat Options Sidebar */}
+							{!canonical && (
+								<ChatOptionsSidebar
+									open={isOptionsSidebarOpen}
+									onClose={onCloseOptions}
+									agentId={agentId}
+								/>
+							)}
+							{/* Tabs for chat and raw - only shown in development mode */}
+							{showTabs && (
+								<ChatTabs activeTab={activeTab} onChange={onTabChange} />
+							)}
+							{/* In production, always show chat view. In development, respect the active tab */}
+							{!showTabs || activeTab === "chat"
+								? asTabPanel(
+										"chat",
+										/* Messages container: the canonical transcript is the only
+										 * one there is. The legacy job/message list was reachable only
+										 * through the socket transport, and the transport is gone. */
+										<MusicJobsLiveContext.Provider value={musicJobsLive}>
+											<CanonicalTranscript
+												pagingSessionId={sessionId ?? null}
+												pagingNewSession={createdHere}
+												frontend={canonical.view.frontend}
+												transcript={canonical.view.transcript}
+												inlineAskFeed={inlineAskFeed}
+												openFrame={openFrameForPane}
+												cachedOlderRowsExist={canonical.view.cachedHasMore}
+												agentMark={agentAvatar}
+												agentName={agentSpeakerName}
+												undelivered={undeliveredOnScreen}
+												/*
+												 * THE ONE DERIVATION, here too (agent review
+												 * round 2, N-1). This feeds the transcript's OWN
+												 * working line and its liveness term, so reading
+												 * the raw field left the one surface that DRAWS
+												 * "the agent is parked on you" answering from the
+												 * mirrored ask while the composer's term
+												 * answered from `gate`.
+												 */
+												gate={gate}
+												/*
+												 * THE IN-FLIGHT CLAIM SURVIVES A RECEIPT GAP (operator
+												 * incident, 2026-10-07): read through the pair, so the
+												 * reconnects a busy session answers with do not blank the
+												 * line - the same pair the controls and the send mode now
+												 * read (round 1's D2; the prop's own note carries the
+												 * decision).
+												 */
+												waiting={canonical.turnAlive}
+												starting={canonical.starting === true}
+												startingAfterId={canonical.startingAfterId ?? null}
+												startingSession={canonical.startingSession === true}
+												startingSince={canonical.startingSince ?? null}
+												stopping={stoppingTurn}
+												/*
+												 * The image-gen card's Cancel, offered on the SAME two
+												 * terms the composer's Stop is: `canonicalStop`
+												 * exists only when the backend advertises
+												 * `session_interrupt` and the pane is not terminal, so
+												 * the card never draws a control whose press could
+												 * only 401 or answer "nothing was running". One
+												 * callback (`canonical.onStop`, stable since the
+												 * page's own useCallback fix), so the transcript's
+												 * memoised rows compare one reference and a press
+												 * takes the same write path as the composer's.
+												 */
+												/*
+												 * `onConfirmedStop` ALONE, never a fallback to `onStop`.
+												 * The card asks its own identical question before
+												 * dispatching, so handing it the pane's gated `onStop`
+												 * would ask twice (card, then gate) for an embedder
+												 * that supplied only that prop. Absent
+												 * `onConfirmedStop` therefore draws no cancel control,
+												 * which is the fail-closed reading: a card that cannot
+												 * skip the ask does not offer the press.
+												 */
+												onInterruptTurn={canonicalStop?.onConfirmedStop}
+												/*
+												 * The disputed idle withholds the rung's clock (U9): the
+												 * label stands - the work may be real - but the ticking
+												 * number asserts a duration the pane just admitted it
+												 * cannot vouch for. One fact with the sentence; see
+												 * `idleDisputed` on the handle type.
+												 */
+												idleDisputed={canonical.idleDisputed === true}
+												loadingOlder={canonical.view.loadingOlder}
+												onLoadOlder={canonical.view.loadOlder}
+												onLoadOlderOutcome={canonical.view.loadOlderDetailed}
+												onExpandSpan={canonical.view.expandSpan}
+												onLoadAround={canonical.view.loadAround}
+												olderFailed={canonical.view.olderFailed}
+												containerRef={messagesContainerRef}
+												isSmallView={isSmallView}
+												status={canonical.view.status}
+												failure={canonical.view.failure}
+												/*
+												 * The reader's own question, and the same value the band
+												 * below reads as `isHydrating`: the pane's hold and the
+												 * band's claim are one decision with two readers, so
+												 * they are handed one value rather than deriving it
+												 * twice. `hydrated` is deliberately NOT that value: it
+												 * answers "has a page been applied", which is false
+												 * forever for a session-less draft - the pane held
+												 * `Loading conversation…` over the splash that way.
+												 */
+												awaitingHydration={canonical.view.awaitingHydration}
+												/*
+												 * The end claim's PROOF, the sibling fact to the one above and
+												 * needed beside it (remote-load-hydration): `awaitingHydration`
+												 * ends the pane's wait, but `has_more: false` still needs a read
+												 * that could SEE the conversation before "Start of conversation"
+												 * is honest — a stored remote session's cold open answers from
+												 * a facade with no owner, and the session hook refuses to count
+												 * that answer as proof. `hydrated` is exactly that proof (a page
+												 * has been applied) and stays false until one is; without it
+												 * the slot renders "not loaded" and the retry below instead
+												 * of the end copy.
+												 */
+												hydrationProven={canonical.view.hydrated || createdHere}
+												/*
+												 * And whether a read is OUT right now (remote-load-hydration, UX
+												 * round 1 U1): the retry arm's press must be acknowledged, so
+												 * while the walk it fired is in flight the slot paints the
+												 * pending row instead of repainting the identical "not loaded"
+												 * row — and the session hook refuses a second walk while one
+												 * is out, so a held press cannot stack reads either.
+												 */
+												historyReadPending={canonical.view.historyReadPending}
+												/*
+												 * And the retry that arm offers: the same history read the cold
+												 * open fires, re-asked on the session handle — deliberately
+												 * NOT the stream's `retry`, a heavier repair than this
+												 * question needs (see `CanonicalSessionHandle.rehydrate`).
+												 */
+												onRetryHydration={canonical.view.rehydrate}
+												/*
+												 * The identity the composer BELOW is given as its
+												 * `conversationId`, and deliberately the same local
+												 * const rather than a second spelling of it: the
+												 * conversation input store files a staged quote under
+												 * this key and the composer reads its replies back out
+												 * of it, so two derivations of "which conversation is
+												 * this" is how a Quote press becomes a no-op that looks
+												 * like a broken button (see the transcript's own note).
+												 * That is why the composer's own `conversationId` and
+												 * this one are both this const and not `agentId`
+												 * written twice - they are equal today, and the point
+												 * is that they cannot drift apart.
+												 */
+												conversationId={conversationId}
+												labelPending={canonical.view.labelPending}
+												labelHoldLate={canonical.view.labelHoldLate}
+												labelMarked={canonical.view.labelMarked}
+												refusedAttachments={refusedAttachments}
+												onReconnect={canonical.view.retry}
+												onStartNewChat={onStartNewChat}
+												// The two states a notification click paints before the
+												// owner answers: the rows may be this window's memory of
+												// the conversation rather than the owner's, or the
+												// conversation may not be on this machine at all.
+												stale={canonical.view.stale}
+												/*
+												 * A peer's conversation: the pane's loading indicator says
+												 * it is syncing from the other device rather than loading
+												 * (operator 2026-11-11). The same `remoteOwnedId` answer the
+												 * files lane already reads above, so the two cannot disagree
+												 * about whose conversation this is.
+												 */
+												remote={remoteFiles}
+												missing={gone}
+												missingTemporary={
+													temporaryEnabled &&
+													canonical.view.temporaryDeleted === true
+												}
+												/*
+												 * The cached paint's own THREE facts, beside the rows it seeded: where
+												 * the reader was, whether a turn was running when this window
+												 * last showed the conversation, and whether those rows were all of it.
+												 * These are not live state. The snapshot retires scroll and liveness;
+												 * only usable history can take over the cached rows' coverage.
+												 */
+												restoredScroll={canonical.view.paintScroll}
+												paintRunning={canonical.view.paintBusy}
+												/*
+												 * A cached fragment keeps its anchor until usable history arrives.
+												 */
+												paintComplete={canonical.view.paintComplete}
+											/>
+											<JobCancelPopover {...musicJobCancel.popover} />
+										</MusicJobsLiveContext.Provider>,
+									)
+								: asTabPanel(
+										"raw",
+										/* Raw information tab - only accessible in development mode */
+										<RawInfoView content={rawInfoContent} />,
+									)}
+							{/*
+							 * THE AGENT'S QUESTION, DOCKED at the composer's top edge (§F1).
+							 * Outside the transcript's scroller on purpose: a card at the end of
+							 * a long turn is off-screen, and the question is the one thing the
+							 * agent is blocked on. It sits on the composer band's own inset and
+							 * measure, so its edges are the composer's edges.
+							 */}
+							{/*
+							 * THE QUEUED ASKS ARE NO LONGER MOUNTED HERE (design note §2: the side
+							 * canvas). They used to be a column on this band, above the composer, with
+							 * no chrome, no dismiss and no scroller of its own (D1/D2) - the panel is
+							 * now the right slot's fifth occupant, below, where it shares the canvas
+							 * family's chrome bar, scroller and width arithmetic. The BLOCKING dock
+							 * stays on the band: it is a gate, not a queue, and §F1's argument for
+							 * docking it at the composer's top edge still holds for it alone.
+							 */}
+							{/*
+							 * THE PAUSED LIVE STREAM, directly above the composer (agent report:
+							 * a long-lived session froze with no affordance after a frame over
+							 * the backend's socket cap was replaced by a passive notice). It
+							 * sits on the composer band rather than inside the transcript's
+							 * scroller because it must stay visible while the reader scrolls:
+							 * the claim is about the view as a whole, and the control repaints
+							 * the view as a whole. `canonical` gates it exactly as it gates the
+							 * box below - a legacy path has no live stream to be paused.
+							 */}
+							{/*
+							 * THE SAME COLUMN CONTRACT AS THE DOCK AND THE COMPOSER, and the
+							 * SAME NESTING the dock uses: the host carries the 24px gutter, the
+							 * BAND carries the 810px measure. Putting both on one element made
+							 * the measure pay for the inset (810 - 48 = 762px), so the band sat
+							 * 24px inside the composer on each side at every wide column (design
+							 * round 2, D1; code M5 residual). The root carries no horizontal
+							 * padding of its own.
+							 *
+							 * HIDDEN FOR A MISSING SESSION: the transcript replaces itself with
+							 * "this conversation is no longer on this machine", and a paused
+							 * warning over a conversation that does not exist would be a claim
+							 * about nothing.
+							 */}
+							{canonical?.view.liveUpdatesPaused && !canonical.view.missing && (
+								<div
+									className={cn(
+										CHAT_COLUMN_CONTAINER,
+										CHAT_COLUMN_INSET,
+										"w-full shrink-0 pt-2",
+									)}
+								>
+									<LiveUpdatesPausedBanner
+										className={CHAT_MEASURE}
+										paused={canonical.view.liveUpdatesPaused}
+										reloading={canonical.view.liveUpdatesReloading}
+										reloadFailed={canonical.view.liveUpdatesReloadFailed}
+										onReload={canonical.view.reloadFromHistory}
 									/>
-								)}
-								{/*
-								 * The one delete confirmation, rendered here because this component owns
-								 * the conversation it asks about (`title`) and the run details whose
-								 * children the copy has to mention. It renders nothing at all while no
-								 * candidate is staged in the store, and BOTH callers - the header's menu
-								 * and a typed `/delete` - reach it by staging one.
-								 */}
-								{deleteEnabled && (
-									<DeleteConversationDialog
-										title={agentName}
-										hasSubagentRuns={(runDetails?.lineage.length ?? 0) > 0}
+								</div>
+							)}
+							{guardWork.bar ? (
+								<div
+									className={cn(
+										CHAT_COLUMN_CONTAINER,
+										CHAT_COLUMN_INSET,
+										guardWork.readOnly
+											? "w-full shrink-0 py-3"
+											: "w-full shrink-0 pt-2",
+									)}
+								>
+									<div className={CHAT_MEASURE}>{guardWork.bar}</div>
+								</div>
+							) : null}
+							{/*
+							 * THE BLOCKING DOCK, and the one rule a reader of both must know: once the
+							 * queue is on the wire, an ask-shaped `pending_gate` is the backend's
+							 * LEGACY MIRROR of an ask already in `asks[]`, so drawing it would show the
+							 * same question twice (design §4, client rule N3). Approvals keep the
+							 * single slot untouched - they have no queue to appear in.
+							 */}
+							{gate !== null && !guardWork.readOnly && (
+								<div
+									/*
+									 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
+									 * a fixed-height sibling capped at 70vh, so at 1024x600 it took
+									 * 420 px and pushed the composer (`shrink-0`) past the column's
+									 * `overflow-hidden` bottom, send row and all. As a `min-h-0`
+									 * flex item it takes only what the column has left after the
+									 * composer, and `max-h-[70%]` (of the column) is its upper
+									 * bound. Round 2 used 50%, which at 1024x600 gave a 208 px card
+									 * beside 120 px of transcript - too short for a proposal's pair,
+									 * so Deny fell out of the card (QA round 2, Q1). The answer
+									 * outranks the transcript while the agent is blocked on it, so
+									 * the cap is 70% and the transcript keeps only its own floor
+									 * (`min-h-16` on the transcript root, `canonical-transcript.tsx`),
+									 * which is what stops the dock taking the column whole. If the
+									 * percentage cannot resolve the shrink alone still keeps the
+									 * composer on screen. The card inside shrinks with it.
+									 */
+									className={cn(
+										CHAT_COLUMN_CONTAINER,
+										CHAT_COLUMN_INSET,
+										"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
+									)}
+								>
+									<QuestionDock
+										key={gate.request_id}
+										className={CHAT_MEASURE}
+										gate={gate}
+										sessionId={sessionId}
+										onAnswer={canonical.onAnswer}
+										/*
+										 * The secret field's own door, forwarded untouched like `onAnswer`:
+										 * the dock decides WHEN a secret is answered from its field, and the
+										 * panel owns the lock, the request and the report behind it.
+										 */
+										onAnswerSecret={canonical.onAnswerSecret}
+										// The composer's own in-flight flag, reused: one answer per
+										// question, whichever surface starts it.
+										answering={Boolean(canonical.admitting)}
+										// This panel's own record of the gate it pressed, so the card
+										// holds itself disabled after an answer instead of coming back
+										// live against a gate the owner already took.
+										answer={canonical.answer ?? null}
 									/>
-								)}
-								{/*
-								 * THE ARCHIVE CONFIRMATION IS NOT RENDERED HERE (UX round 1, U1). The
-								 * row's control and `⌘⇧A` work on every route - the sidebar is on all of
-								 * them - and this component exists only on `/chat`, so a dialog mounted
-								 * here left a press from Settings staged with no host and then asked the
-								 * question on the next visit to the chat. It is mounted once in
-								 * `app.tsx`, beside the other app-wide dialogs; the two doors that start
-								 * from this pane pass the pane's title on the candidate instead of as a
-								 * prop.
-								 */}
-								{/* Chat Options Sidebar */}
-								{!canonical && (
-									<ChatOptionsSidebar
-										open={isOptionsSidebarOpen}
-										onClose={onCloseOptions}
-										agentId={agentId}
-									/>
-								)}
-								{/* Tabs for chat and raw - only shown in development mode */}
-								{showTabs && (
-									<ChatTabs activeTab={activeTab} onChange={onTabChange} />
-								)}
-								{/* In production, always show chat view. In development, respect the active tab */}
-								{!showTabs || activeTab === "chat"
-									? asTabPanel(
-											"chat",
-											/* Messages container: the canonical transcript is the only
-											 * one there is. The legacy job/message list was reachable only
-											 * through the socket transport, and the transport is gone. */
-											<MusicJobsLiveContext.Provider value={musicJobsLive}>
-												<CanonicalTranscript
-													pagingSessionId={sessionId ?? null}
-													pagingNewSession={createdHere}
-													frontend={canonical.view.frontend}
-													transcript={canonical.view.transcript}
-													inlineAskFeed={inlineAskFeed}
-													openFrame={openFrameForPane}
-													cachedOlderRowsExist={canonical.view.cachedHasMore}
-													agentMark={agentAvatar}
-													agentName={agentSpeakerName}
-													undelivered={undeliveredOnScreen}
-													/*
-													 * THE ONE DERIVATION, here too (agent review
-													 * round 2, N-1). This feeds the transcript's OWN
-													 * working line and its liveness term, so reading
-													 * the raw field left the one surface that DRAWS
-													 * "the agent is parked on you" answering from the
-													 * mirrored ask while the composer's term
-													 * answered from `gate`.
-													 */
-													gate={gate}
-													/*
-													 * THE IN-FLIGHT CLAIM SURVIVES A RECEIPT GAP (operator
-													 * incident, 2026-10-07): read through the pair, so the
-													 * reconnects a busy session answers with do not blank the
-													 * line - the same pair the controls and the send mode now
-													 * read (round 1's D2; the prop's own note carries the
-													 * decision).
-													 */
-													waiting={canonical.turnAlive}
-													starting={canonical.starting === true}
-													startingAfterId={canonical.startingAfterId ?? null}
-													startingSession={canonical.startingSession === true}
-													startingSince={canonical.startingSince ?? null}
-													stopping={stoppingTurn}
-													/*
-													 * The image-gen card's Cancel, offered on the SAME two
-													 * terms the composer's Stop is: `canonicalStop`
-													 * exists only when the backend advertises
-													 * `session_interrupt` and the pane is not terminal, so
-													 * the card never draws a control whose press could
-													 * only 401 or answer "nothing was running". One
-													 * callback (`canonical.onStop`, stable since the
-													 * page's own useCallback fix), so the transcript's
-													 * memoised rows compare one reference and a press
-													 * takes the same write path as the composer's.
-													 */
-													/*
-													 * `onConfirmedStop` ALONE, never a fallback to `onStop`.
-													 * The card asks its own identical question before
-													 * dispatching, so handing it the pane's gated `onStop`
-													 * would ask twice (card, then gate) for an embedder
-													 * that supplied only that prop. Absent
-													 * `onConfirmedStop` therefore draws no cancel control,
-													 * which is the fail-closed reading: a card that cannot
-													 * skip the ask does not offer the press.
-													 */
-													onInterruptTurn={canonicalStop?.onConfirmedStop}
-													/*
-													 * The disputed idle withholds the rung's clock (U9): the
-													 * label stands - the work may be real - but the ticking
-													 * number asserts a duration the pane just admitted it
-													 * cannot vouch for. One fact with the sentence; see
-													 * `idleDisputed` on the handle type.
-													 */
-													idleDisputed={canonical.idleDisputed === true}
-													loadingOlder={canonical.view.loadingOlder}
-													onLoadOlder={canonical.view.loadOlder}
-													onLoadOlderOutcome={canonical.view.loadOlderDetailed}
-													onExpandSpan={canonical.view.expandSpan}
-													onLoadAround={canonical.view.loadAround}
-													olderFailed={canonical.view.olderFailed}
-													containerRef={messagesContainerRef}
-													isSmallView={isSmallView}
-													status={canonical.view.status}
-													failure={canonical.view.failure}
-													/*
-													 * The reader's own question, and the same value the band
-													 * below reads as `isHydrating`: the pane's hold and the
-													 * band's claim are one decision with two readers, so
-													 * they are handed one value rather than deriving it
-													 * twice. `hydrated` is deliberately NOT that value: it
-													 * answers "has a page been applied", which is false
-													 * forever for a session-less draft - the pane held
-													 * `Loading conversation…` over the splash that way.
-													 */
-													awaitingHydration={canonical.view.awaitingHydration}
-													/*
-													 * The end claim's PROOF, the sibling fact to the one above and
-													 * needed beside it (remote-load-hydration): `awaitingHydration`
-													 * ends the pane's wait, but `has_more: false` still needs a read
-													 * that could SEE the conversation before "Start of conversation"
-													 * is honest — a stored remote session's cold open answers from
-													 * a facade with no owner, and the session hook refuses to count
-													 * that answer as proof. `hydrated` is exactly that proof (a page
-													 * has been applied) and stays false until one is; without it
-													 * the slot renders "not loaded" and the retry below instead
-													 * of the end copy.
-													 */
-													hydrationProven={
-														canonical.view.hydrated || createdHere
-													}
-													/*
-													 * And whether a read is OUT right now (remote-load-hydration, UX
-													 * round 1 U1): the retry arm's press must be acknowledged, so
-													 * while the walk it fired is in flight the slot paints the
-													 * pending row instead of repainting the identical "not loaded"
-													 * row — and the session hook refuses a second walk while one
-													 * is out, so a held press cannot stack reads either.
-													 */
-													historyReadPending={canonical.view.historyReadPending}
-													/*
-													 * And the retry that arm offers: the same history read the cold
-													 * open fires, re-asked on the session handle — deliberately
-													 * NOT the stream's `retry`, a heavier repair than this
-													 * question needs (see `CanonicalSessionHandle.rehydrate`).
-													 */
-													onRetryHydration={canonical.view.rehydrate}
-													/*
-													 * The identity the composer BELOW is given as its
-													 * `conversationId`, and deliberately the same local
-													 * const rather than a second spelling of it: the
-													 * conversation input store files a staged quote under
-													 * this key and the composer reads its replies back out
-													 * of it, so two derivations of "which conversation is
-													 * this" is how a Quote press becomes a no-op that looks
-													 * like a broken button (see the transcript's own note).
-													 * That is why the composer's own `conversationId` and
-													 * this one are both this const and not `agentId`
-													 * written twice - they are equal today, and the point
-													 * is that they cannot drift apart.
-													 */
-													conversationId={conversationId}
-													labelPending={canonical.view.labelPending}
-													labelHoldLate={canonical.view.labelHoldLate}
-													labelMarked={canonical.view.labelMarked}
-													refusedAttachments={refusedAttachments}
-													onReconnect={canonical.view.retry}
-													onStartNewChat={onStartNewChat}
-													// The two states a notification click paints before the
-													// owner answers: the rows may be this window's memory of
-													// the conversation rather than the owner's, or the
-													// conversation may not be on this machine at all.
-													stale={canonical.view.stale}
-													/*
-													 * A peer's conversation: the pane's loading indicator says
-													 * it is syncing from the other device rather than loading
-													 * (operator 2026-11-11). The same `remoteOwnedId` answer the
-													 * files lane already reads above, so the two cannot disagree
-													 * about whose conversation this is.
-													 */
-													remote={remoteFiles}
-													missing={gone}
-													missingTemporary={
-														temporaryEnabled &&
-														canonical.view.temporaryDeleted === true
-													}
-													/*
-													 * The cached paint's own THREE facts, beside the rows it seeded: where
-													 * the reader was, whether a turn was running when this window
-													 * last showed the conversation, and whether those rows were all of it.
-													 * These are not live state. The snapshot retires scroll and liveness;
-													 * only usable history can take over the cached rows' coverage.
-													 */
-													restoredScroll={canonical.view.paintScroll}
-													paintRunning={canonical.view.paintBusy}
-													/*
-													 * A cached fragment keeps its anchor until usable history arrives.
-													 */
-													paintComplete={canonical.view.paintComplete}
-													checkpointRailClearOverview={
-														checkpointRailClearOverview
-													}
-												/>
-												<JobCancelPopover {...musicJobCancel.popover} />
-											</MusicJobsLiveContext.Provider>,
-										)
-									: asTabPanel(
-											"raw",
-											/* Raw information tab - only accessible in development mode */
-											<RawInfoView content={rawInfoContent} />,
+								</div>
+							)}
+							{/*
+							 * THE STOPPED TURN'S OWN LINE (§G3). Above the composer and below the transcript's
+							 * own dock, which is where a turn that has ENDED can say so without being part of
+							 * the conversation it ended: the transcript is the record of what was said, and
+							 * this is the pane's statement about the run.
+							 *
+							 * IT TAKES THE CONVERSATION'S SHARED MEASURE, and the wrapper is what declares
+							 * it: `CHAT_MEASURE`'s cap and centring are keyed to the named chatcol container
+							 * (`@min-[750px]/chatcol`), so a row with no named container anywhere above it
+							 * matches NEITHER variant - the line keeps `w-full` and paints at the column's
+							 * 24px inset while every surface that does declare one centres into the measure.
+							 * That is the operator's report of 2026-09-27: at a 1120px column the line sat at
+							 * x=284 (column + inset) against the composer box's x=370 (column + 110), 86px
+							 * apart. The dock above and the composer band below already declare the container
+							 * for the same reason; this row is a third consumer and declares it the same way.
+							 *
+							 * The retry RE-SENDS THE TURN through the same door the composer uses
+							 * (`onSendMessage` is the page's own `send`), so it carries the same admission,
+							 * the same echo and the same failure handling as a press on Enter — a second send
+							 * path would be the defect, not the fix.
+							 */}
+							{/*
+							 * WHAT THE BAND IS GATED ON, and why each term is here (operator
+							 * incident, 2026-10-07; the sibling trace's fix 1):
+							 *
+							 * - `stoppedTurnAt !== null` is the fact the press wrote, which
+							 *   survives until the next turn so the reducer can classify a killed
+							 *   call's end event (see `stoppedTurns`).
+							 * - `!canonical.turnAlive` is the guarantee this band exists for:
+							 *   "Stopped · Retry" says a turn ENDED, so it must not render while
+							 *   the turn is still running. It reads the SAME pair the working
+							 *   line reads, because during a receipt gap the raw reading is false
+							 *   while the last reading still says "streaming" - the live-turn
+							 *   case, not the ended one.
+							 * - `canonical.stopOutcome !== "unconfirmed"` is the answer's own
+							 *   end: a press whose response was lost leaves the fact standing
+							 *   for classification but must not PAINT a stopped turn - nothing
+							 *   ever confirmed this turn stopped, and the composer carries the
+							 *   sentence saying so.
+							 */}
+							{stoppedTurnAt !== null &&
+								!canonical.turnAlive &&
+								canonical.stopOutcome !== "unconfirmed" && (
+									<div
+										className={cn(
+											CHAT_COLUMN_CONTAINER,
+											CHAT_COLUMN_INSET,
+											"w-full shrink-0 pt-2",
 										)}
-								{/*
-								 * THE AGENT'S QUESTION, DOCKED at the composer's top edge (§F1).
-								 * Outside the transcript's scroller on purpose: a card at the end of
-								 * a long turn is off-screen, and the question is the one thing the
-								 * agent is blocked on. It sits on the composer band's own inset and
-								 * measure, so its edges are the composer's edges.
-								 */}
-								{/*
-								 * THE QUEUED ASKS ARE NO LONGER MOUNTED HERE (design note §2: the side
-								 * canvas). They used to be a column on this band, above the composer, with
-								 * no chrome, no dismiss and no scroller of its own (D1/D2) - the panel is
-								 * now the right slot's fifth occupant, below, where it shares the canvas
-								 * family's chrome bar, scroller and width arithmetic. The BLOCKING dock
-								 * stays on the band: it is a gate, not a queue, and §F1's argument for
-								 * docking it at the composer's top edge still holds for it alone.
-								 */}
-								{/*
-								 * THE PAUSED LIVE STREAM, directly above the composer (agent report:
-								 * a long-lived session froze with no affordance after a frame over
-								 * the backend's socket cap was replaced by a passive notice). It
-								 * sits on the composer band rather than inside the transcript's
-								 * scroller because it must stay visible while the reader scrolls:
-								 * the claim is about the view as a whole, and the control repaints
-								 * the view as a whole. `canonical` gates it exactly as it gates the
-								 * box below - a legacy path has no live stream to be paused.
-								 */}
-								{/*
-								 * THE SAME COLUMN CONTRACT AS THE DOCK AND THE COMPOSER, and the
-								 * SAME NESTING the dock uses: the host carries the 24px gutter, the
-								 * BAND carries the 810px measure. Putting both on one element made
-								 * the measure pay for the inset (810 - 48 = 762px), so the band sat
-								 * 24px inside the composer on each side at every wide column (design
-								 * round 2, D1; code M5 residual). The root carries no horizontal
-								 * padding of its own.
-								 *
-								 * HIDDEN FOR A MISSING SESSION: the transcript replaces itself with
-								 * "this conversation is no longer on this machine", and a paused
-								 * warning over a conversation that does not exist would be a claim
-								 * about nothing.
-								 */}
-								{canonical?.view.liveUpdatesPaused &&
-									!canonical.view.missing && (
-										<div
+									>
+										<p
+											data-stopped-turn
 											className={cn(
-												CHAT_COLUMN_CONTAINER,
-												CHAT_COLUMN_INSET,
-												"w-full shrink-0 pt-2",
+												"flex items-center gap-2 text-ink-dim text-meta",
+												CHAT_MEASURE,
 											)}
 										>
-											<LiveUpdatesPausedBanner
-												className={CHAT_MEASURE}
-												paused={canonical.view.liveUpdatesPaused}
-												reloading={canonical.view.liveUpdatesReloading}
-												reloadFailed={canonical.view.liveUpdatesReloadFailed}
-												onReload={canonical.view.reloadFromHistory}
-											/>
-										</div>
-									)}
-								{guardWork.bar ? (
-									<div
-										className={cn(
-											CHAT_COLUMN_CONTAINER,
-											CHAT_COLUMN_INSET,
-											guardWork.readOnly
-												? "w-full shrink-0 py-3"
-												: "w-full shrink-0 pt-2",
-										)}
-									>
-										<div className={CHAT_MEASURE}>{guardWork.bar}</div>
+											<span>{t("ui.chat.action.stopped")}</span>
+											{stoppedRetryText !== null && (
+												<>
+													<span aria-hidden="true">·</span>
+													<button
+														type="button"
+														data-stopped-retry
+														onClick={() =>
+															void onSendMessage(stoppedRetryText, [])
+														}
+														className="rounded-sm text-ink-muted underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+													>
+														{t("ui.common.actions.retry")}
+													</button>
+												</>
+											)}
+										</p>
 									</div>
-								) : null}
-								{/*
-								 * THE BLOCKING DOCK, and the one rule a reader of both must know: once the
-								 * queue is on the wire, an ask-shaped `pending_gate` is the backend's
-								 * LEGACY MIRROR of an ask already in `asks[]`, so drawing it would show the
-								 * same question twice (design §4, client rule N3). Approvals keep the
-								 * single slot untouched - they have no queue to appear in.
-								 */}
-								{gate !== null && !guardWork.readOnly && (
+								)}
+							{/* Above-composer Sequential Ask Bar (strictly below QuestionDock & StoppedTurn) */}
+							{sessionId &&
+								!guardWork.readOnly &&
+								sessionAsksView.published &&
+								openAskStepsCount > 0 && (
 									<div
-										/*
-										 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
-										 * a fixed-height sibling capped at 70vh, so at 1024x600 it took
-										 * 420 px and pushed the composer (`shrink-0`) past the column's
-										 * `overflow-hidden` bottom, send row and all. As a `min-h-0`
-										 * flex item it takes only what the column has left after the
-										 * composer, and `max-h-[70%]` (of the column) is its upper
-										 * bound. Round 2 used 50%, which at 1024x600 gave a 208 px card
-										 * beside 120 px of transcript - too short for a proposal's pair,
-										 * so Deny fell out of the card (QA round 2, Q1). The answer
-										 * outranks the transcript while the agent is blocked on it, so
-										 * the cap is 70% and the transcript keeps only its own floor
-										 * (`min-h-16` on the transcript root, `canonical-transcript.tsx`),
-										 * which is what stops the dock taking the column whole. If the
-										 * percentage cannot resolve the shrink alone still keeps the
-										 * composer on screen. The card inside shrinks with it.
-										 */
 										className={cn(
 											CHAT_COLUMN_CONTAINER,
 											CHAT_COLUMN_INSET,
-											"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
+											"w-full shrink-0 pt-2",
 										)}
 									>
-										<QuestionDock
-											key={gate.request_id}
+										<AskBar
+											key={sessionId}
 											className={CHAT_MEASURE}
-											gate={gate}
 											sessionId={sessionId}
-											onAnswer={canonical.onAnswer}
-											/*
-											 * The secret field's own door, forwarded untouched like `onAnswer`:
-											 * the dock decides WHEN a secret is answered from its field, and the
-											 * panel owns the lock, the request and the report behind it.
-											 */
-											onAnswerSecret={canonical.onAnswerSecret}
-											// The composer's own in-flight flag, reused: one answer per
-											// question, whichever surface starts it.
-											answering={Boolean(canonical.admitting)}
-											// This panel's own record of the gate it pressed, so the card
-											// holds itself disabled after an answer instead of coming back
-											// live against a gate the owner already took.
-											answer={canonical.answer ?? null}
+											openRows={openAskRows}
+											expanded={askBarExpanded}
+											onSetExpanded={handleSetAskBarExpanded}
+											drafts={canonical?.askDrafts ?? EMPTY_ASK_DRAFTS}
+											onDraftChange={
+												canonical?.onAskDraftChange ?? NOOP_ASK_DRAFT_CHANGE
+											}
+											onAnswer={canonical?.onAnswerAsk}
+											onDecline={canonical?.onDeclineAsk}
+											onDismiss={canonical?.onDismissAsk}
+											onConfirm={canonical?.onConfirmAsk}
+											answering={Boolean(canonical?.admitting)}
+											outcomes={canonical?.askOutcomes}
+											onCommand={handleAskCommand}
+											commandPlacementOf={readAskCommandPlacement}
+											approvalSessionIdOf={readAskApprovalSessionId}
+											approvalPlacement={askApprovalPlacement}
+											focusIntent={askBarFocusIntent}
+											onConsumeFocusIntent={clearAskBarFocusIntent}
 										/>
 									</div>
 								)}
-								{/*
-								 * THE STOPPED TURN'S OWN LINE (§G3). Above the composer and below the transcript's
-								 * own dock, which is where a turn that has ENDED can say so without being part of
-								 * the conversation it ended: the transcript is the record of what was said, and
-								 * this is the pane's statement about the run.
-								 *
-								 * IT TAKES THE CONVERSATION'S SHARED MEASURE, and the wrapper is what declares
-								 * it: `CHAT_MEASURE`'s cap and centring are keyed to the named chatcol container
-								 * (`@min-[750px]/chatcol`), so a row with no named container anywhere above it
-								 * matches NEITHER variant - the line keeps `w-full` and paints at the column's
-								 * 24px inset while every surface that does declare one centres into the measure.
-								 * That is the operator's report of 2026-09-27: at a 1120px column the line sat at
-								 * x=284 (column + inset) against the composer box's x=370 (column + 110), 86px
-								 * apart. The dock above and the composer band below already declare the container
-								 * for the same reason; this row is a third consumer and declares it the same way.
-								 *
-								 * The retry RE-SENDS THE TURN through the same door the composer uses
-								 * (`onSendMessage` is the page's own `send`), so it carries the same admission,
-								 * the same echo and the same failure handling as a press on Enter — a second send
-								 * path would be the defect, not the fix.
-								 */}
-								{/*
-								 * WHAT THE BAND IS GATED ON, and why each term is here (operator
-								 * incident, 2026-10-07; the sibling trace's fix 1):
-								 *
-								 * - `stoppedTurnAt !== null` is the fact the press wrote, which
-								 *   survives until the next turn so the reducer can classify a killed
-								 *   call's end event (see `stoppedTurns`).
-								 * - `!canonical.turnAlive` is the guarantee this band exists for:
-								 *   "Stopped · Retry" says a turn ENDED, so it must not render while
-								 *   the turn is still running. It reads the SAME pair the working
-								 *   line reads, because during a receipt gap the raw reading is false
-								 *   while the last reading still says "streaming" - the live-turn
-								 *   case, not the ended one.
-								 * - `canonical.stopOutcome !== "unconfirmed"` is the answer's own
-								 *   end: a press whose response was lost leaves the fact standing
-								 *   for classification but must not PAINT a stopped turn - nothing
-								 *   ever confirmed this turn stopped, and the composer carries the
-								 *   sentence saying so.
-								 */}
-								{stoppedTurnAt !== null &&
-									!canonical.turnAlive &&
-									canonical.stopOutcome !== "unconfirmed" && (
-										<div
-											className={cn(
-												CHAT_COLUMN_CONTAINER,
-												CHAT_COLUMN_INSET,
-												"w-full shrink-0 pt-2",
-											)}
-										>
-											<p
-												data-stopped-turn
-												className={cn(
-													"flex items-center gap-2 text-ink-dim text-meta",
-													CHAT_MEASURE,
-												)}
-											>
-												<span>{t("ui.chat.action.stopped")}</span>
-												{stoppedRetryText !== null && (
-													<>
-														<span aria-hidden="true">·</span>
-														<button
-															type="button"
-															data-stopped-retry
-															onClick={() =>
-																void onSendMessage(stoppedRetryText, [])
-															}
-															className="rounded-sm text-ink-muted underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
-														>
-															{t("ui.common.actions.retry")}
-														</button>
-													</>
-												)}
-											</p>
-										</div>
+							{/* Message input */}
+							{showComposer && (
+								<MessageInput
+									ref={messageInputRef}
+									onSendMessage={onSendMessage}
+									admissionSeamHonoured={admissionSeamHonoured}
+									dictatedAwayDelivery={dictatedAwayDelivery}
+									onComposerInput={onComposerInput}
+									initialSuggestions={DEFAULT_MESSAGE_SUGGESTIONS}
+									noProvider={needsProvider}
+									noModel={needsModel}
+									serverOffline={serverOffline}
+									deviceHold={deviceHold}
+									/*
+									 * A TEMPORARY DRAFT SAYS SO IN THE BOX (design round 1, D1): the
+									 * invitation slot only, so every state sentence still outranks it.
+									 * This is the mini view's seam, not the retired ask-mode routing the
+									 * note below forbids.
+									 */
+									placeholderOverride={
+										temporaryPlaceholderKey
+											? t(temporaryPlaceholderKey)
+											: undefined
+									}
+									/*
+									 * THE WAY BACK TO THE FAILED ROW'S CONTROLS (UX round 1, U3): the
+									 * line is on screen in this transcript, and the composer names it for
+									 * the reader whose focus is in the box. Read from the SAME
+									 * `undeliveredOnScreen` the transcript and the composer's own
+									 * stand-down read, so the hint cannot outlive the line.
+									 */
+									deliveryRemediesReachable={undeliveredOnScreen !== null}
+									/*
+									 * The two host seams, straight from the reads above: the
+									 * credential probe's answer and the callback that invalidates
+									 * the credentials key the picker reads after a store. See
+									 * `MessageInputProps.onCredentialsStored`/`recordingProbe`
+									 * for why they live out here now.
+									 */
+									onCredentialsStored={invalidateStoredCredentials}
+									recordingProbe={recordingProbe}
+									isLoading={
+										canonical
+											? Boolean(canonical.admitting || canonical.starting)
+											: isLoading
+									}
+									/*
+									 * `isLoading` IS THE ONLY SEND FACT THIS COMPONENT PASSES. Whether a
+									 * send for this conversation is still going out is NOT threaded from
+									 * here: the composer derives it from the STORE's own row
+									 * (`sendUnsettledForSession`), and review round 2's R2-1 is why. This
+									 * component is mounted BY the panel the New-chat identity flip
+									 * replaces, so a value it had to hand down would be as absent on the
+									 * replacement as the panel's own state was - while the row is state of
+									 * the conversation and every mount reads it.
+									 */
+									/*
+									 * Derived from the same expression the transcript's own line is, so
+									 * the two surfaces cannot disagree about whether work is being
+									 * claimed: a pending question and a TERMINAL transport statement
+									 * both retire this hint with the line (review round 2, R2-3;
+									 * design round 2, D5) - and, like the transcript's rung, NOT a
+									 * reconnect (operator incident, 2026-10-07: read raw, the hint
+									 * went dark on every ~1.5-4 s gap while the turn ran). Reading
+									 * the latch directly is what let the composer keep saying
+									 * "Waiting for the agent" 46px below a pane that had withdrawn
+									 * exactly that claim.
+									 */
+									awaitingReply={Boolean(
+										canonical &&
+											workingLineClaimed(
+												workingLineInputFor({
+													waiting: canonical.turnAlive,
+													// The compacting pass is claimed from the same transcript the line
+													// below reads, so the hint and the rung cannot disagree.
+													compacting:
+														canonical.view.transcript.compacting === true,
+													compactingSince:
+														canonical.view.transcript.compactingSince,
+													starting: canonical.starting === true,
+													startingAfterId: canonical.startingAfterId ?? null,
+													startingSession: canonical.startingSession === true,
+													startingSince: canonical.startingSince ?? null,
+													// The same press window the rung reads (one expression, see
+													// `stoppingTurn`), so a Stop press turns the hint into the
+													// cancel statement (and never a restarting clock - the
+													// rung's own test carries that rule).
+													stopping: stoppingTurn,
+													gate,
+													unavailable: canonicalTerminal(canonical, gone),
+													records: canonical.view.transcript.records,
+												}),
+											),
 									)}
-								{/* Above-composer Sequential Ask Bar (strictly below QuestionDock & StoppedTurn) */}
-								{sessionId &&
-									!guardWork.readOnly &&
-									sessionAsksView.published &&
-									openAskStepsCount > 0 && (
-										<div
-											className={cn(
-												CHAT_COLUMN_CONTAINER,
-												CHAT_COLUMN_INSET,
-												"w-full shrink-0 pt-2",
-											)}
-										>
-											<AskBar
-												key={sessionId}
-												className={CHAT_MEASURE}
-												sessionId={sessionId}
-												openRows={openAskRows}
-												expanded={askBarExpanded}
-												onSetExpanded={handleSetAskBarExpanded}
-												drafts={canonical?.askDrafts ?? EMPTY_ASK_DRAFTS}
-												onDraftChange={
-													canonical?.onAskDraftChange ?? NOOP_ASK_DRAFT_CHANGE
-												}
-												onAnswer={canonical?.onAnswerAsk}
-												onDecline={canonical?.onDeclineAsk}
-												onDismiss={canonical?.onDismissAsk}
-												onConfirm={canonical?.onConfirmAsk}
-												answering={Boolean(canonical?.admitting)}
-												outcomes={canonical?.askOutcomes}
-												onCommand={handleAskCommand}
-												commandPlacementOf={readAskCommandPlacement}
-												approvalSessionIdOf={readAskApprovalSessionId}
-												approvalPlacement={askApprovalPlacement}
-												focusIntent={askBarFocusIntent}
-												onConsumeFocusIntent={clearAskBarFocusIntent}
-											/>
-										</div>
-									)}
-								{/* Message input */}
-								{showComposer && (
-									<MessageInput
-										ref={messageInputRef}
-										onSendMessage={onSendMessage}
-										admissionSeamHonoured={admissionSeamHonoured}
-										dictatedAwayDelivery={dictatedAwayDelivery}
-										onComposerInput={onComposerInput}
-										initialSuggestions={DEFAULT_MESSAGE_SUGGESTIONS}
-										noProvider={needsProvider}
-										noModel={needsModel}
-										serverOffline={serverOffline}
-										deviceHold={deviceHold}
-										/*
-										 * A TEMPORARY DRAFT SAYS SO IN THE BOX (design round 1, D1): the
-										 * invitation slot only, so every state sentence still outranks it.
-										 * This is the mini view's seam, not the retired ask-mode routing the
-										 * note below forbids.
-										 */
-										placeholderOverride={
-											temporaryPlaceholderKey
-												? t(temporaryPlaceholderKey)
-												: undefined
-										}
-										/*
-										 * THE WAY BACK TO THE FAILED ROW'S CONTROLS (UX round 1, U3): the
-										 * line is on screen in this transcript, and the composer names it for
-										 * the reader whose focus is in the box. Read from the SAME
-										 * `undeliveredOnScreen` the transcript and the composer's own
-										 * stand-down read, so the hint cannot outlive the line.
-										 */
-										deliveryRemediesReachable={undeliveredOnScreen !== null}
-										/*
-										 * The two host seams, straight from the reads above: the
-										 * credential probe's answer and the callback that invalidates
-										 * the credentials key the picker reads after a store. See
-										 * `MessageInputProps.onCredentialsStored`/`recordingProbe`
-										 * for why they live out here now.
-										 */
-										onCredentialsStored={invalidateStoredCredentials}
-										recordingProbe={recordingProbe}
-										isLoading={
-											canonical
-												? Boolean(canonical.admitting || canonical.starting)
-												: isLoading
-										}
-										/*
-										 * `isLoading` IS THE ONLY SEND FACT THIS COMPONENT PASSES. Whether a
-										 * send for this conversation is still going out is NOT threaded from
-										 * here: the composer derives it from the STORE's own row
-										 * (`sendUnsettledForSession`), and review round 2's R2-1 is why. This
-										 * component is mounted BY the panel the New-chat identity flip
-										 * replaces, so a value it had to hand down would be as absent on the
-										 * replacement as the panel's own state was - while the row is state of
-										 * the conversation and every mount reads it.
-										 */
-										/*
-										 * Derived from the same expression the transcript's own line is, so
-										 * the two surfaces cannot disagree about whether work is being
-										 * claimed: a pending question and a TERMINAL transport statement
-										 * both retire this hint with the line (review round 2, R2-3;
-										 * design round 2, D5) - and, like the transcript's rung, NOT a
-										 * reconnect (operator incident, 2026-10-07: read raw, the hint
-										 * went dark on every ~1.5-4 s gap while the turn ran). Reading
-										 * the latch directly is what let the composer keep saying
-										 * "Waiting for the agent" 46px below a pane that had withdrawn
-										 * exactly that claim.
-										 */
-										awaitingReply={Boolean(
-											canonical &&
-												workingLineClaimed(
-													workingLineInputFor({
-														waiting: canonical.turnAlive,
-														// The compacting pass is claimed from the same transcript the line
-														// below reads, so the hint and the rung cannot disagree.
-														compacting:
-															canonical.view.transcript.compacting === true,
-														compactingSince:
-															canonical.view.transcript.compactingSince,
-														starting: canonical.starting === true,
-														startingAfterId: canonical.startingAfterId ?? null,
-														startingSession: canonical.startingSession === true,
-														startingSince: canonical.startingSince ?? null,
-														// The same press window the rung reads (one expression, see
-														// `stoppingTurn`), so a Stop press turns the hint into the
-														// cancel statement (and never a restarting clock - the
-														// rung's own test carries that rule).
-														stopping: stoppingTurn,
-														gate,
-														unavailable: canonicalTerminal(canonical, gone),
-														records: canonical.view.transcript.records,
-													}),
-												),
-										)}
-										busyDefaultMode={canonical?.busyDefaultMode}
-										conversationId={conversationId}
-										messages={
-											canonical
-												? /*
-													 * A send this pane has admitted counts as content here, and that is
-													 * a correction rather than a nicety: with zero records the
-													 * greeting's branch renders into the column and the transcript is
-													 * left no height at all (`canonical-transcript.tsx`'s `collapsed`),
-													 * so the rung existed in the DOM through the whole cold engage and
-													 * never painted a pixel — the operator's dead-air window, unchanged
-													 * (QA round 1, Q1). The pane is not empty once a message is on its
-													 * way: "What can I help you with today?" and the suggestion chips
-													 * are claims about a conversation that has already started.
-													 *
-													 * `canonicalSpeaking` is the other half of the same question, for
-													 * the states where the pane speaks for itself (a failure notice, a
-													 * reconnect) rather than answering anybody.
-													 */
-													canonical.view.transcript.records.length > 0 ||
-													canonicalSpeaking(canonical, gone) ||
-													canonical.starting
-													? CANONICAL_NONEMPTY
-													: messages.length > 0
-														? messages
-														: EMPTY_MESSAGES
-												: messages
-										}
-										// A cold session's history is still being fetched while the
-										// canonical stream is "connecting", and an empty record
-										// list is indistinguishable from a settled empty
-										// conversation -- so the app asserted "no messages yet"
-										// before it knew, then repainted when history arrived
-										// (design D7's hydration note). Passing the real state
-										// lets the composer wait instead of guessing.
-										//
-										// The rule is NOT "the stream is connecting" any more. That
-										// asked the transport a question the reader was asking about
-										// the CONVERSATION: a stream that failed, or one whose
-										// history read did, is not "connecting", so the composer
-										// asserted the empty-conversation greeting over rows that
-										// had existed the whole time.
-										//
-										// `awaitingHydration` is the reader's actual question -- is a
-										// page for THIS session still owed -- so the loading state
-										// holds until the app genuinely knows, whether that takes a
-										// retry or not. It is composed by the canonical session
-										// handle (see its docstring) rather than from `hydrated`
-										// alone, because "no page has been applied" is equally true
-										// of a New chat's draft, which has no session and therefore
-										// no page to wait for -- the stuck skeleton this band showed
-										// instead of the greeting and its suggestion chips.
-										//
-										// The statement term the pane's own hold grew alongside this
-										// one (a pane already saying what went wrong is not "still
-										// hydrating") is deliberately not repeated: it guards a state
-										// this band cannot reach, because a speaking pane is handed
-										// `CANONICAL_NONEMPTY` above, so the greeting is withheld
-										// before this prop is read - and the refusal it stands down
-										// for is a state in which a page IS owed, which is exactly
-										// the claim this band makes.
-										isHydrating={
-											canonical ? canonical.view.awaitingHydration : false
-										}
-										/*
-										 * U8: a pending question is answered in this box, so the box
-										 * says so instead of inviting a message. The card above owns the
-										 * question and the reply it expects; this only stops the
-										 * composer reading "Ask me for help" over a turn that is waiting
-										 * on the user (UX round 2, U8).
-										 */
-										awaitingAnswer={gate !== null}
-										/*
-										 * AND WHETHER THAT QUESTION TAKES A SECRET: the composer refuses
-										 * input while one waits (`message-input.tsx` reads this as
-										 * `secretAnswer`), because a credential must never be typed into a
-										 * surface that cannot mask it — the answer belongs to the dock's own
-										 * field. Through `gateIsSecret`, the ONE predicate every consumer of
-										 * that reading shares (agent review round 1, NIT-1): the field arm,
-										 * the page's send refusal and the answer door read it too, so a
-										 * value the wire means as secret cannot be masked on one surface
-										 * while this one stays open — the mix that re-opened the exposure.
-										 */
-										/*
-										 * BLOCKING GATES ONLY. A queued ask no longer closes this box
-										 * (the operator's ask, `a-9e0c`); it gets the notice and the
-										 * send confirm through `secretAsk` below. The refusal stays for
-										 * the blocking gate because there a send becomes a steer the
-										 * parked turn cannot read (backend `session/session.py`), which
-										 * no confirm can make safe.
-										 *
-										 * THE SECRET-ONLY-ASK HALF THAT USED TO SIT HERE IS GONE, not
-										 * hidden: it said a secret-only ask "simply must not leave an
-										 * open box beside it", and the operator overruled exactly that
-										 * for the queued lane (agent review round 1, m4). What replaces
-										 * it is `secretAsk` — a sentence, a door, and a confirm before a
-										 * password-shaped line leaves as a chat message.
-										 */
-										secretAnswer={gateIsSecret(gate)}
-										secretAsk={secretAsk}
-										// A conversation the backend says is gone is a KNOWN
-										// answer, so the composer refuses input rather than
-										// accepting a message that can only 404. The pane above
-										// carries the sentence and the way out (M6); this only
-										// refuses the keystroke.
-										unavailable={conversationUnavailable}
-										currentJobId={canonical ? null : currentJobId}
-										onCancelJob={onCancelJob}
-										canonicalStop={canonicalStop}
-										/*
-										 * The aside panel's two reads, handed down as the two facts they are rather
-										 * than as a handle to re-derive them from: the SESSION the panel is keyed by
-										 * (`sessionId` is the identity a backend route resolves, which is what
-										 * `sessions.aside` addresses) and whether that session is mid-turn — the
-										 * second term of the adopt gate, read from the same `canonical.turnAlive` the
-										 * Stop control beside it uses so the two cannot disagree (both read the pair
-										 * since round 1's D2). Undefined on a pane with no session, where no aside
-										 * can be attached at all.
-										 */
-										asideSessionId={sessionId}
-										asideStreaming={canonical.turnAlive}
-										asideAdoptQueue={asideAdoptQueue}
-										interruptNotice={canonical?.stopNotice ?? null}
-										isFarFromBottom={isFarFromBottom}
-										hasNewActivity={hasNewActivity}
-										scrollToBottom={scrollToBottom}
-										agentData={agentData}
-										cwd={cwd}
-										mentionsEnabled={mentionsEnabled}
-										mentionsUnsupported={mentionsUnsupported}
-										cwdWritePath={cwdWritePath}
-										cwdPending={cwdPending}
-										cwdPendingAccepted={cwdPendingAccepted}
-										cwdReadOnlyReason={cwdReadOnlyReason}
-										sendError={sendError}
-										stopConfirmation={soundStopConfirmation}
-										sessionStatus={sessionStatus}
-										onSlashCommand={onSlashCommand}
-										onSlashNote={onSlashNote}
-										/*
-										 * The pane's own answer, forwarded untouched: whether a command can address
-										 * a session here is the dispatcher's question and only the page that built
-										 * it can answer — the composer's `sessionStatus` and `conversationId` are
-										 * both present on a draft pane (UX U1).
-										 */
-										paneHasSession={paneHasSession}
-										reserveConversationChrome={reserveConversationChrome}
-										isSmallView={isSmallView}
-										draftTargetSlot={draftTargetSlot}
-									/>
-								)}
-							</div>
+									busyDefaultMode={canonical?.busyDefaultMode}
+									conversationId={conversationId}
+									messages={
+										canonical
+											? /*
+												 * A send this pane has admitted counts as content here, and that is
+												 * a correction rather than a nicety: with zero records the
+												 * greeting's branch renders into the column and the transcript is
+												 * left no height at all (`canonical-transcript.tsx`'s `collapsed`),
+												 * so the rung existed in the DOM through the whole cold engage and
+												 * never painted a pixel — the operator's dead-air window, unchanged
+												 * (QA round 1, Q1). The pane is not empty once a message is on its
+												 * way: "What can I help you with today?" and the suggestion chips
+												 * are claims about a conversation that has already started.
+												 *
+												 * `canonicalSpeaking` is the other half of the same question, for
+												 * the states where the pane speaks for itself (a failure notice, a
+												 * reconnect) rather than answering anybody.
+												 */
+												canonical.view.transcript.records.length > 0 ||
+												canonicalSpeaking(canonical, gone) ||
+												canonical.starting
+												? CANONICAL_NONEMPTY
+												: messages.length > 0
+													? messages
+													: EMPTY_MESSAGES
+											: messages
+									}
+									// A cold session's history is still being fetched while the
+									// canonical stream is "connecting", and an empty record
+									// list is indistinguishable from a settled empty
+									// conversation -- so the app asserted "no messages yet"
+									// before it knew, then repainted when history arrived
+									// (design D7's hydration note). Passing the real state
+									// lets the composer wait instead of guessing.
+									//
+									// The rule is NOT "the stream is connecting" any more. That
+									// asked the transport a question the reader was asking about
+									// the CONVERSATION: a stream that failed, or one whose
+									// history read did, is not "connecting", so the composer
+									// asserted the empty-conversation greeting over rows that
+									// had existed the whole time.
+									//
+									// `awaitingHydration` is the reader's actual question -- is a
+									// page for THIS session still owed -- so the loading state
+									// holds until the app genuinely knows, whether that takes a
+									// retry or not. It is composed by the canonical session
+									// handle (see its docstring) rather than from `hydrated`
+									// alone, because "no page has been applied" is equally true
+									// of a New chat's draft, which has no session and therefore
+									// no page to wait for -- the stuck skeleton this band showed
+									// instead of the greeting and its suggestion chips.
+									//
+									// The statement term the pane's own hold grew alongside this
+									// one (a pane already saying what went wrong is not "still
+									// hydrating") is deliberately not repeated: it guards a state
+									// this band cannot reach, because a speaking pane is handed
+									// `CANONICAL_NONEMPTY` above, so the greeting is withheld
+									// before this prop is read - and the refusal it stands down
+									// for is a state in which a page IS owed, which is exactly
+									// the claim this band makes.
+									isHydrating={
+										canonical ? canonical.view.awaitingHydration : false
+									}
+									/*
+									 * U8: a pending question is answered in this box, so the box
+									 * says so instead of inviting a message. The card above owns the
+									 * question and the reply it expects; this only stops the
+									 * composer reading "Ask me for help" over a turn that is waiting
+									 * on the user (UX round 2, U8).
+									 */
+									awaitingAnswer={gate !== null}
+									/*
+									 * AND WHETHER THAT QUESTION TAKES A SECRET: the composer refuses
+									 * input while one waits (`message-input.tsx` reads this as
+									 * `secretAnswer`), because a credential must never be typed into a
+									 * surface that cannot mask it — the answer belongs to the dock's own
+									 * field. Through `gateIsSecret`, the ONE predicate every consumer of
+									 * that reading shares (agent review round 1, NIT-1): the field arm,
+									 * the page's send refusal and the answer door read it too, so a
+									 * value the wire means as secret cannot be masked on one surface
+									 * while this one stays open — the mix that re-opened the exposure.
+									 */
+									/*
+									 * BLOCKING GATES ONLY. A queued ask no longer closes this box
+									 * (the operator's ask, `a-9e0c`); it gets the notice and the
+									 * send confirm through `secretAsk` below. The refusal stays for
+									 * the blocking gate because there a send becomes a steer the
+									 * parked turn cannot read (backend `session/session.py`), which
+									 * no confirm can make safe.
+									 *
+									 * THE SECRET-ONLY-ASK HALF THAT USED TO SIT HERE IS GONE, not
+									 * hidden: it said a secret-only ask "simply must not leave an
+									 * open box beside it", and the operator overruled exactly that
+									 * for the queued lane (agent review round 1, m4). What replaces
+									 * it is `secretAsk` — a sentence, a door, and a confirm before a
+									 * password-shaped line leaves as a chat message.
+									 */
+									secretAnswer={gateIsSecret(gate)}
+									secretAsk={secretAsk}
+									// A conversation the backend says is gone is a KNOWN
+									// answer, so the composer refuses input rather than
+									// accepting a message that can only 404. The pane above
+									// carries the sentence and the way out (M6); this only
+									// refuses the keystroke.
+									unavailable={conversationUnavailable}
+									currentJobId={canonical ? null : currentJobId}
+									onCancelJob={onCancelJob}
+									canonicalStop={canonicalStop}
+									/*
+									 * The aside panel's two reads, handed down as the two facts they are rather
+									 * than as a handle to re-derive them from: the SESSION the panel is keyed by
+									 * (`sessionId` is the identity a backend route resolves, which is what
+									 * `sessions.aside` addresses) and whether that session is mid-turn — the
+									 * second term of the adopt gate, read from the same `canonical.turnAlive` the
+									 * Stop control beside it uses so the two cannot disagree (both read the pair
+									 * since round 1's D2). Undefined on a pane with no session, where no aside
+									 * can be attached at all.
+									 */
+									asideSessionId={sessionId}
+									asideStreaming={canonical.turnAlive}
+									asideAdoptQueue={asideAdoptQueue}
+									interruptNotice={canonical?.stopNotice ?? null}
+									isFarFromBottom={isFarFromBottom}
+									hasNewActivity={hasNewActivity}
+									scrollToBottom={scrollToBottom}
+									agentData={agentData}
+									cwd={cwd}
+									mentionsEnabled={mentionsEnabled}
+									mentionsUnsupported={mentionsUnsupported}
+									cwdWritePath={cwdWritePath}
+									cwdPending={cwdPending}
+									cwdPendingAccepted={cwdPendingAccepted}
+									cwdReadOnlyReason={cwdReadOnlyReason}
+									sendError={sendError}
+									stopConfirmation={soundStopConfirmation}
+									sessionStatus={sessionStatus}
+									onSlashCommand={onSlashCommand}
+									onSlashNote={onSlashNote}
+									/*
+									 * The pane's own answer, forwarded untouched: whether a command can address
+									 * a session here is the dispatcher's question and only the page that built
+									 * it can answer — the composer's `sessionStatus` and `conversationId` are
+									 * both present on a draft pane (UX U1).
+									 */
+									paneHasSession={paneHasSession}
+									reserveConversationChrome={reserveConversationChrome}
+									isSmallView={isSmallView}
+									draftTargetSlot={draftTargetSlot}
+								/>
+							)}
 							<OverviewCard
 								tier={overviewTier}
 								yieldedToCanvas={overviewYielded}

@@ -1,13 +1,19 @@
 /**
  * Top-right minimizable & configurable `<OverviewCard>` (`redesign-spec.md` §3).
  *
- * Three-tier layout driven by `ChatContent`'s `ResizeObserver` on `chatColumnRef`:
- * - `gutter`  (`>= 1456px`): absolute top-right over natural empty margin
+ * Three-tier always-floating layout driven by `ChatContent`'s `ResizeObserver`
+ * on `chatColumnRef` (`<CanonicalTranscript>` always spans 100% of the inset so
+ * the far-right scrollbar stays at the trailing edge and the composer &
+ * transcript remain dead-center):
+ * - `gutter`   (`>= 1390px`): `absolute top-2 end-3.5` (`264px` wide, clearing
+ *   the `8px` classic scrollbar by `6px`) over the natural right margin
  *   (`bg-surface rounded-md`, `data-glass-panel="subtle"`, zero border, zero shadow).
- * - `sibling` (`820–1455px`): in-flow 304px rail beside the transcript column
- *   (`bg-surface rounded-md`, `data-glass-panel="subtle"`, zero border, zero shadow).
- * - `overlay` (`< 820px`): floating top-right sheet (`data-lo-floating=""`,
- *   `bg-elevated shadow-overlay rounded-md`, zero border, zero second shadow).
+ * - `balanced` (`1180–1389px`): same `absolute top-2 end-3.5` `264px` surface
+ *   while `ChatContent` narrows `--lo-chat-measure` symmetrically (`600–809px`)
+ *   so transcript & composer stay dead-center with `12px` clearance.
+ * - `overlay`  (`< 1180px`): yielded by default; when peeked, floating top-right
+ *   sheet (`data-lo-floating=""`, `bg-elevated shadow-overlay rounded-md`, zero
+ *   border, zero second shadow) at `absolute top-2 end-3.5`.
  *
  * Floating-surface contract (`scripts/floating-surface-no-border.test.mjs`):
  * - Every element wearing `shadow-overlay` carries conditional/explicit
@@ -417,7 +423,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 				aria-label={t("ui.chat.overview.expand")}
 				onClick={() => setOverviewCardMinimized(false)}
 				className={cn(
-					"absolute top-2 end-2 z-20 inline-flex h-8 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-md px-2.5",
+					"absolute top-2 end-3.5 z-20 inline-flex h-8 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-md px-2.5",
 					"text-body-sm text-ink-muted transition-colors duration-base ease-out-quart hover:bg-row-hover hover:text-ink motion-reduce:transition-none",
 					pillFloating ? "bg-elevated shadow-overlay" : "bg-surface",
 				)}
@@ -483,11 +489,10 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 			className={cn(
 				"group/overview flex flex-col overflow-hidden rounded-md",
 				"transition-[opacity] duration-base ease-out-quart motion-reduce:transition-none",
-				isGutter &&
-					"absolute top-2 end-2 z-20 max-h-[calc(100%-16px)] w-[296px] bg-surface",
-				tier === "sibling" && "max-h-full w-[296px] bg-surface",
+				!isOverlay &&
+					"absolute top-2 end-3.5 z-20 max-h-[calc(100%-16px)] w-[264px] bg-surface",
 				isOverlay &&
-					"absolute top-2 end-2 z-25 max-h-[calc(100%-16px)] w-[min(296px,calc(100%-16px))] bg-elevated shadow-overlay",
+					"absolute top-2 end-3.5 z-25 max-h-[calc(100%-16px)] w-[min(264px,calc(100%-28px))] bg-elevated shadow-overlay",
 			)}
 		>
 			<div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
@@ -647,17 +652,6 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 			</div>
 		</aside>
 	);
-
-	if (tier === "sibling") {
-		return (
-			<div
-				data-overview-sibling-slot=""
-				className="flex h-full w-[304px] shrink-0 flex-col items-end pt-2 pe-2 pb-2"
-			>
-				{cardSurface}
-			</div>
-		);
-	}
 
 	return cardSurface;
 };

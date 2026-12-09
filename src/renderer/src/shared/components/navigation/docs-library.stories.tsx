@@ -75,6 +75,7 @@ import { ChatWorkspace } from "@features/chat/components/chat-workspace";
 import {
 	OverviewCard,
 	isOverviewYieldedToCanvas,
+	resolveOverviewBalancedMeasure,
 	resolveOverviewCardTier,
 } from "@features/chat/components/overview";
 import type { JobControls } from "@features/chat/components/run-details/job-controls-model";
@@ -1884,16 +1885,30 @@ const AppShell: FC<{
 	const rightPaneDocked = rightPane !== null;
 	// Before the first ResizeObserver pass, pick the honest resting tier so
 	// OverviewCard never flashes hidden on frame 1 at 1280px.
-	const overviewTier =
+	const effectiveChatColWidth =
 		chatColWidth > 0
-			? resolveOverviewCardTier(chatColWidth, null)
+			? rightPaneDocked
+				? Math.max(0, chatColWidth - CHAT_SEAM_INSET_PX)
+				: chatColWidth
+			: 0;
+	const overviewTier =
+		effectiveChatColWidth > 0
+			? resolveOverviewCardTier(effectiveChatColWidth, null)
 			: rightPaneDocked
 				? "overlay"
-				: "sibling";
+				: "balanced";
 	const overviewYielded = isOverviewYieldedToCanvas({
 		rightCanvasOpen: rightPaneDocked,
 		tier: overviewTier,
 	});
+	const overviewBalancedActive =
+		overviewTier === "balanced" && overviewOpen && !overviewYielded;
+	const overviewHostStyle =
+		overviewBalancedActive && effectiveChatColWidth > 0
+			? ({
+					"--lo-chat-measure": `${resolveOverviewBalancedMeasure(effectiveChatColWidth)}px`,
+				} as React.CSSProperties)
+			: undefined;
 
 	const subagentRowsById = useMemo(() => {
 		const map = new Map<string, SubagentRow>();
@@ -1999,63 +2014,67 @@ const AppShell: FC<{
 												}
 												className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
 											>
-												<div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
-													<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-														<CanonicalTranscript
-															transcript={transcriptOf(records ?? [])}
-															frontend={effectiveFrontend}
-															gate={null}
-															waiting={false}
-															starting={false}
-															loadingOlder={false}
-															onLoadOlder={async () => true}
-															containerRef={containerRef}
-															isSmallView={false}
-															status="live"
-															failure={null}
-															awaitingHydration={false}
-															hydrationProven={true}
-															conversationId={conversationId}
-															onReconnect={() => {}}
-														/>
-														{openAskRows.length > 0 && (
-															<div
-																className={cn(
-																	CHAT_COLUMN_CONTAINER,
-																	CHAT_COLUMN_INSET,
-																	"w-full shrink-0 pt-2",
-																)}
-															>
-																<AskBar
-																	className={CHAT_MEASURE}
-																	sessionId={sessionId}
-																	openRows={openAskRows}
-																	expanded={true}
-																	onSetExpanded={() => {}}
-																	drafts={askDrafts}
-																	onDraftChange={(askId, next) =>
-																		setAskDrafts((prev) => ({
-																			...prev,
-																			[askId]: next,
-																		}))
-																	}
-																	onAnswer={() => {}}
-																	onDecline={() => {}}
-																	onDismiss={() => {}}
-																/>
-															</div>
-														)}
-														<MessageInput
-															isLoading={false}
-															messages={NONEMPTY}
-															conversationId={conversationId}
-															cwd={cwd}
-															paneHasSession={true}
-															sessionStatus={{ frontend: effectiveFrontend }}
-															onSendMessage={async () => true}
-															autoFocus={false}
-														/>
-													</div>
+												<div
+													data-overview-balanced={
+														overviewBalancedActive ? "true" : undefined
+													}
+													style={overviewHostStyle}
+													className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+												>
+													<CanonicalTranscript
+														transcript={transcriptOf(records ?? [])}
+														frontend={effectiveFrontend}
+														gate={null}
+														waiting={false}
+														starting={false}
+														loadingOlder={false}
+														onLoadOlder={async () => true}
+														containerRef={containerRef}
+														isSmallView={false}
+														status="live"
+														failure={null}
+														awaitingHydration={false}
+														hydrationProven={true}
+														conversationId={conversationId}
+														onReconnect={() => {}}
+													/>
+													{openAskRows.length > 0 && (
+														<div
+															className={cn(
+																CHAT_COLUMN_CONTAINER,
+																CHAT_COLUMN_INSET,
+																"w-full shrink-0 pt-2",
+															)}
+														>
+															<AskBar
+																className={CHAT_MEASURE}
+																sessionId={sessionId}
+																openRows={openAskRows}
+																expanded={true}
+																onSetExpanded={() => {}}
+																drafts={askDrafts}
+																onDraftChange={(askId, next) =>
+																	setAskDrafts((prev) => ({
+																		...prev,
+																		[askId]: next,
+																	}))
+																}
+																onAnswer={() => {}}
+																onDecline={() => {}}
+																onDismiss={() => {}}
+															/>
+														</div>
+													)}
+													<MessageInput
+														isLoading={false}
+														messages={NONEMPTY}
+														conversationId={conversationId}
+														cwd={cwd}
+														paneHasSession={true}
+														sessionStatus={{ frontend: effectiveFrontend }}
+														onSendMessage={async () => true}
+														autoFocus={false}
+													/>
 													<OverviewCard
 														tier={overviewTier}
 														yieldedToCanvas={overviewYielded}
