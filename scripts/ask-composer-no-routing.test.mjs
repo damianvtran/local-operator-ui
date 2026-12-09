@@ -61,8 +61,9 @@ const RE_ESCAPE_CLAIM =
 	/useEffect\(\(\) => \{\s*if \(!askExpanded\) return;[\s\S]{0,600}askClaimsEscape\(event\)[\s\S]{0,200}toggleAskExpanded\(false\)/;
 const RE_ASK_MODE_ATTR = /askMode\s*=/;
 const RE_PLACEHOLDER_FROM_CANONICAL = /placeholderOverride=\{canonical/;
-const RE_EXPANDED_FORWARD = /askExpanded=\{canonical\?\.askExpanded\}/;
-const RE_TOGGLE_FORWARD = /onAskToggle=\{canonical\?\.onAskToggle\}/;
+const RE_ASK_BAR_MOUNT = /<AskBar\b[\s\S]{0,600}expanded=\{askBarExpanded\}/;
+const RE_OVERVIEW_ASKS_FORWARD =
+	/askView=\{sessionAsksView\}[\s\S]{0,1400}onToggleAsks=\{handleOverviewToggleAsks\}/;
 const RE_ASK_MODE_WORD = /\baskMode\b/;
 const RE_PLACEHOLDER_OVERRIDE_PROP = /placeholderOverride\?: string;/;
 const RE_SOURCE_FILE = /\.(tsx?|mdx)$/;
@@ -301,9 +302,9 @@ test("nothing threads an answer-mode sentence or flag down to the composer", () 
 		!RE_PLACEHOLDER_FROM_CANONICAL.test(content),
 		"the main composer's invitation is the app's own, whatever the drawer is doing",
 	);
-	// The chip and the drawer's door are the status row's, and stay.
-	assert.match(content, RE_EXPANDED_FORWARD);
-	assert.match(content, RE_TOGGLE_FORWARD);
+	// Session asks mount in the above-composer AskBar and surface summary controls in OverviewCard.
+	assert.match(content, RE_ASK_BAR_MOUNT);
+	assert.match(content, RE_OVERVIEW_ASKS_FORWARD);
 
 	assert.ok(
 		!RE_ASK_MODE_WORD.test(code(INPUT)),

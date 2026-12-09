@@ -1,8 +1,6 @@
 import { ChatHeader } from "@features/chat/components/chat-header";
-import { deriveRunDetails } from "@features/chat/components/run-details/run-detail-model";
 import { PaneSlot } from "@shared/components/common/pane-slot";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
-import { PanelRailFrame } from "@shared/components/navigation/panel-rail-frame";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
@@ -347,12 +345,9 @@ const CompositionGround: FC<{
 	 * state - measured, with `reported content rect: none` under the caption.
 	 */
 	installBridge(state);
-	const details = deriveRunDetails({ jobs: [], todos: [] });
 	useEffect(() => {
 		useUiPreferencesStore.setState({
-			isBrowserPaneOpen: paneOpen,
-			isCanvasOpen: false,
-			isRunPanelOpen: false,
+			isRightCanvasOpen: paneOpen,
 			rightSlotWidth: panelWidth,
 		});
 	}, [paneOpen, panelWidth]);
@@ -365,6 +360,7 @@ const CompositionGround: FC<{
 						description="Quarterly reporting · on this machine"
 						onOpenOptions={() => undefined}
 						onToggleBrowser={() => undefined}
+						openAsksCount={count}
 					/>
 					<div className="flex min-h-0 grow flex-col gap-3 p-4">
 						<div className="h-16 rounded-frame bg-surface" />
@@ -390,12 +386,6 @@ const CompositionGround: FC<{
 						</PaneSlot>
 					</>
 				)}
-				{/* The rail (#872): the browser trigger and its badge live here now. */}
-				<PanelRailFrame
-					runDetails={details}
-					browserAttentionCount={count}
-					sessionId={THIS_CONVERSATION}
-				/>
 			</div>
 		</SessionTitles>
 	);
@@ -574,10 +564,12 @@ export const RouteForComparison: Story = {
  * rail's own ground (the header's `canvas` is no longer behind it).
  */
 const HeaderStory: FC<{ count: number }> = ({ count }) => (
-	<div className="flex h-56 w-[560px] shrink-0 items-stretch justify-end bg-canvas">
-		<PanelRailFrame
-			browserAttentionCount={count}
-			sessionId={THIS_CONVERSATION}
+	<div className="flex h-56 w-[560px] shrink-0 flex-col bg-canvas">
+		<ChatHeader
+			agentName="Reports agent"
+			openAsksCount={count}
+			onOpenOptions={() => undefined}
+			onToggleBrowser={() => undefined}
 		/>
 	</div>
 );

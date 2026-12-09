@@ -53,6 +53,8 @@ export type CodeReviewPaneProps = {
 	onClose: () => void;
 	/** A pinned clock, for story frames that must be reproducible. */
 	nowMs?: number;
+	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
+	embedded?: boolean;
 };
 
 /**
@@ -106,6 +108,8 @@ export type CodeReviewPaneBodyProps = {
 	pendingRevealMs?: number;
 	/** The pane's own root, for a reveal request to focus (UX round 1, U11). */
 	rootRef?: Ref<HTMLDivElement>;
+	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
+	embedded?: boolean;
 };
 
 /** One group of rows under its header (§4): `Opened`, `Mentioned`. */
@@ -147,6 +151,7 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 	nowMs,
 	pendingRevealMs,
 	rootRef,
+	embedded = false,
 }) => {
 	useI18nLocale();
 	const cooling = coolingClauses(data?.cooling, nowMs);
@@ -156,36 +161,26 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 		<div
 			ref={rootRef}
 			data-code-review-pane=""
-			data-glass-region="pane"
+			data-glass-region={embedded ? undefined : "pane"}
 			aria-label={t("ui.code_review.code_review_pane.code_review")}
 			tabIndex={-1}
 			className={cn("flex h-full flex-col bg-elevated")}
 		>
-			{/*
-			 * The bar: title on the left, the two controls on the right, the OS
-			 * caption corner reserved by padding (the console pane's own note says
-			 * why padding and not a spacer here: this row's last child IS the
-			 * control that must clear the buttons).
-			 */}
 			<div
 				className={cn(
-					"flex h-10 shrink-0 items-center justify-between gap-2 px-2",
-					"[padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+					"flex shrink-0 items-center justify-between gap-2 px-2",
+					embedded
+						? "h-8"
+						: "h-10 [padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
 				)}
 				data-code-review-bar=""
 			>
 				<span className={cn("flex min-w-0 items-baseline gap-2")}>
-					<span className={cn("min-w-0 truncate text-meta text-ink-muted")}>
-						{t("ui.code_review.code_review_pane.code_review")}
-					</span>
-					{/*
-					 * ALWAYS RENDERED, EMPTY WHEN IDLE (UX round 2, U21): a live
-					 * region that only exists while it has something to say is
-					 * not reliably announced when it appears; the element stays
-					 * in the tree and its content flips instead. `<output>` is
-					 * the platform's own status region - the same one the
-					 * loading caption uses - rather than a `role` on a span.
-					 */}
+					{!embedded && (
+						<span className={cn("min-w-0 truncate text-meta text-ink-muted")}>
+							{t("ui.code_review.code_review_pane.code_review")}
+						</span>
+					)}
 					<output className={cn("shrink-0 text-meta text-ink-dim")}>
 						{checked
 							? t("ui.code_review.code_review_pane.checked_just_now")
@@ -201,12 +196,6 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 								? t("ui.code_review.code_review_pane.refreshing_code_reviews")
 								: t("ui.code_review.code_review_pane.refresh_code_reviews")
 						}
-						/*
-						 * `aria-disabled`, NOT `disabled` (UX round 1, U3): a disabled
-						 * button drops focus to `<body>` the moment Enter is pressed, so the
-						 * keyboard user loses their place; the handler guards the busy case
-						 * instead and the control keeps focus through the refetch.
-						 */
 						aria-disabled={refreshing}
 						onClick={onRefresh}
 					>
@@ -215,14 +204,18 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 							className={cn(refreshing && "motion-safe:animate-spin")}
 						/>
 					</Button>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						aria-label={t("ui.code_review.code_review_pane.close_code_review")}
-						onClick={onClose}
-					>
-						<PanelRightClose aria-hidden="true" />
-					</Button>
+					{!embedded && (
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							aria-label={t(
+								"ui.code_review.code_review_pane.close_code_review",
+							)}
+							onClick={onClose}
+						>
+							<PanelRightClose aria-hidden="true" />
+						</Button>
+					)}
 				</span>
 			</div>
 			{/*
@@ -360,6 +353,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 	sessionLive,
 	onClose,
 	nowMs,
+	embedded = false,
 }) => {
 	const query = useCodeRequests(sessionId, { visible: true, sessionLive });
 	const refresh = useRefreshCodeRequests(sessionId);
@@ -552,6 +546,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 			onClose={onClose}
 			nowMs={clock}
 			rootRef={rootRef}
+			embedded={embedded}
 		/>
 	);
 };

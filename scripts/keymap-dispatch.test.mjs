@@ -48,7 +48,13 @@ const bundle = await build({
 			export { useKeymapShortcuts, keymapEventAction } from "./src/renderer/src/shared/keymap/use-keymap-shortcuts";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
+			export {
+				useCanvasStore,
+				resolveActiveRightCanvasTab,
+				VARIABLES_CANVAS_TAB,
+				FILES_CANVAS_TAB,
+				createProjectCanvasTab,
+			} from "./src/renderer/src/shared/store/canvas-store";
 			export { DRAFT_CONSOLE_OWNER } from "./src/shared/console-owner";
 		`,
 		resolveDir: ROOT,
@@ -90,6 +96,10 @@ const {
 	keymapEventAction,
 	useCanonicalSessionsStore,
 	useCanvasStore,
+	resolveActiveRightCanvasTab,
+	VARIABLES_CANVAS_TAB,
+	FILES_CANVAS_TAB,
+	createProjectCanvasTab,
 	useKeymapShortcuts,
 	useUiPreferencesStore,
 } = await import(pathToFileURL(bundlePath).href);
@@ -226,6 +236,7 @@ test("a door-absent action is a no-op: only a route with no chat surface has no 
 		null,
 	);
 	assert.equal(keymapEventAction(press(), source({ route: unmounted })), null);
+	// M7: Fleet Asks lives in the shell, so panel.ask stays active on non-chat routes.
 	assert.equal(
 		keymapEventAction(
 			press({ key: "u" }),
@@ -234,7 +245,7 @@ test("a door-absent action is a no-op: only a route with no chat surface has no 
 				route: unmounted,
 			}),
 		),
-		null,
+		"panel.ask",
 	);
 	assert.equal(
 		keymapEventAction(
@@ -375,16 +386,23 @@ test("the router is registered in the BUBBLE phase: a descendant's stopPropagati
 		   listener and the console's default chord runs its toggle. */
 		api.dispatch(child, { key: "j" });
 		assert.equal(
-			useUiPreferencesStore.getState().isConsolePaneOpen,
+			useUiPreferencesStore.getState().isRightCanvasOpen,
 			true,
 			"the plain descendant press must reach the router",
+		);
+		assert.equal(
+			resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations["session-1"],
+			)?.kind,
+			"console",
+			"console chord activates the unified console tab",
 		);
 		/* Reset, then 2. the terminal's property: the descendant consumes the
 		   press with `stopPropagation()`, and the router must never see it. A
 		   CAPTURE-phase registration on `document` would have run BEFORE this
 		   listener and fired anyway - which is exactly what this cell refuses. */
 		act(() => {
-			useUiPreferencesStore.setState({ isConsolePaneOpen: false });
+			useUiPreferencesStore.setState({ isRightCanvasOpen: false });
 		});
 		const stopper = (event) => event.stopPropagation();
 		child.addEventListener("keydown", stopper);
@@ -394,7 +412,7 @@ test("the router is registered in the BUBBLE phase: a descendant's stopPropagati
 			child.removeEventListener("keydown", stopper);
 		}
 		assert.equal(
-			useUiPreferencesStore.getState().isConsolePaneOpen,
+			useUiPreferencesStore.getState().isRightCanvasOpen,
 			false,
 			"a descendant that consumed the press must keep the router from firing",
 		);
@@ -415,7 +433,7 @@ test("the router is registered in the BUBBLE phase: a descendant's stopPropagati
 			});
 		});
 		api.dispatch(child, { key: "j" });
-		assert.equal(useUiPreferencesStore.getState().isConsolePaneOpen, true);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
 		assert.equal(
 			useUiPreferencesStore.getState().consoleOpenIntent,
 			DRAFT_CONSOLE_OWNER,
@@ -453,7 +471,7 @@ test("the console chord opens the PENDING console while a draft's first send is 
 				});
 				useUiPreferencesStore.setState({
 					rightSlotRoute: { mounted: true, session: false },
-					isConsolePaneOpen: false,
+					isRightCanvasOpen: false,
 					consoleOpenIntent: null,
 					consoleLiveSurface: liveConsole
 						? { sessionId: DRAFT_CONSOLE_OWNER, count: 1 }
@@ -465,7 +483,7 @@ test("the console chord opens the PENDING console while a draft's first send is 
 		   pane starts the shell the user asked for. */
 		unadmittedDraft(false);
 		api.dispatch(child, { key: "j" });
-		assert.equal(state().isConsolePaneOpen, true, "the chord opens the pane");
+		assert.equal(state().isRightCanvasOpen, true, "the chord opens the pane");
 		assert.equal(
 			state().consoleOpenIntent,
 			DRAFT_CONSOLE_OWNER,
@@ -478,7 +496,7 @@ test("the console chord opens the PENDING console while a draft's first send is 
 		   until an accepted send moves the surfaces. */
 		unadmittedDraft(true);
 		api.dispatch(child, { key: "j" });
-		assert.equal(state().isConsolePaneOpen, true);
+		assert.equal(state().isRightCanvasOpen, true);
 		assert.equal(
 			state().consoleOpenIntent,
 			DRAFT_CONSOLE_OWNER,
@@ -494,7 +512,7 @@ test("the console chord opens the PENDING console while a draft's first send is 
 			});
 			useUiPreferencesStore.setState({
 				rightSlotRoute: { mounted: true, session: true },
-				isConsolePaneOpen: false,
+				isRightCanvasOpen: false,
 				consoleOpenIntent: null,
 				consoleLiveSurface: null,
 			});
@@ -522,52 +540,47 @@ test("the panel.ask chord closes the slot the way the lit item does (#1079)", as
 		act(() => {
 			useUiPreferencesStore.setState({
 				shortcutBindings: { "panel.ask": "primary+u" },
-				isBrowserPaneOpen: true,
+				isRightCanvasOpen: true,
 			});
 		});
 		/* The press is the chord's own: meta on this host, which `primary` collapses. */
 		api.dispatch(child, { key: "u" });
 		assert.equal(state().isAskDrawerOpen, true, "the chord opens the drawer");
 		assert.equal(
-			state().isBrowserPaneOpen,
+			state().isRightCanvasOpen,
 			false,
-			"borrowing the slot from the browser",
+			"borrowing the slot from the unified right canvas",
 		);
 		api.dispatch(child, { key: "u" });
 		assert.equal(state().isAskDrawerOpen, false);
 		assert.equal(
-			state().isBrowserPaneOpen,
+			state().isRightCanvasOpen,
 			false,
-			"and its close asks for an empty slot rather than handing the browser back",
+			"and its close asks for an empty slot rather than handing the right canvas back",
 		);
 		/*
-		 * AND THE SAME PRESS IN BOUND MODE (#1079, agent review round 1 R3). The chord is one
-		 * path through `togglePanelRailItem`, so a chord that passed a different context - or
-		 * stopped passing `dismissSlot` - would fail as the conversation's MEMORY entry
-		 * surviving the close, which the unbound leg above cannot see: with no `rightSlotKey`
-		 * there is no entry to retract and the reading would look right either way. This is the
-		 * panel-rail bound cell's setup (Browser open, in the slot and in the memory).
+		 * AND THE SAME PRESS IN BOUND MODE (#1079, agent review round 1 R3).
 		 */
 		act(() => {
 			useUiPreferencesStore.setState({
 				rightSlotKey: "session-1",
-				rightSlotMemory: [["session-1", "browser"]],
-				isBrowserPaneOpen: true,
+				rightSlotMemory: [["session-1", "canvas"]],
+				isRightCanvasOpen: true,
 			});
 		});
 		api.dispatch(child, { key: "u" });
 		assert.equal(
 			state().isAskDrawerOpen,
 			true,
-			"the chord opens the drawer over the conversation's remembered browser",
+			"the chord opens the drawer over the conversation's remembered canvas",
 		);
-		assert.equal(state().isBrowserPaneOpen, false, "taking the slot from it");
+		assert.equal(state().isRightCanvasOpen, false, "taking the slot from it");
 		api.dispatch(child, { key: "u" });
 		assert.equal(state().isAskDrawerOpen, false, "the second press closes");
 		assert.equal(
-			state().isBrowserPaneOpen,
+			state().isRightCanvasOpen,
 			false,
-			"and the browser still does not come back",
+			"and the canvas still does not come back",
 		);
 		assert.deepEqual(
 			state().rightSlotMemory,
@@ -577,34 +590,31 @@ test("the panel.ask chord closes the slot the way the lit item does (#1079)", as
 	});
 });
 
-/*
- * CANVAS-PROJECTS ROUND-1 U1: the chord passed no canvas key, so ⌘⇧C was a plain
- * toggle - after the Projects door closed the pane it reopened ON Projects and
- * the next press closed it, so the shipped canvas chord could never reach the
- * canvas's own views. It now derives the key the chat page renders the pane
- * under (`panelIdentityFor`: the session id here) and opens the last
- * non-projects view, exactly as the rail's canvas door does.
- */
-test("the canvas chord after Projects closed the pane opens the last canvas view", async () => {
+test("the canvas chord toggles the unified Right Canvas and preserves existing tabs", async () => {
 	await mount(async (api) => {
 		const child = api.$('[data-testid="child"]');
 		act(() => {
-			useCanvasStore.getState().setViewMode("session-1", "variables");
-			useCanvasStore.getState().setViewMode("session-1", "projects");
-			useUiPreferencesStore.setState({ isCanvasOpen: false });
+			useCanvasStore
+				.getState()
+				.openCanvasTab("session-1", VARIABLES_CANVAS_TAB, {
+					openCanvas: false,
+				});
+			useUiPreferencesStore.setState({ isRightCanvasOpen: false });
 		});
 		api.dispatch(child, { key: "c", shiftKey: true });
-		const view = () =>
-			useCanvasStore.getState().conversations["session-1"]?.viewMode;
-		assert.equal(useUiPreferencesStore.getState().isCanvasOpen, true);
-		assert.equal(view(), "variables", "not Projects");
+		const activeKind = () =>
+			resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations["session-1"],
+			)?.kind;
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+		assert.equal(activeKind(), "variables", "resumes preserved active tab");
 		api.dispatch(child, { key: "c", shiftKey: true });
 		assert.equal(
-			useUiPreferencesStore.getState().isCanvasOpen,
+			useUiPreferencesStore.getState().isRightCanvasOpen,
 			false,
-			"on a canvas view the chord is the plain toggle again",
+			"pressing the canvas chord again collapses the Right Canvas",
 		);
-		assert.equal(view(), "variables");
+		assert.equal(activeKind(), "variables", "tabs stay preserved for resume");
 	});
 });
 
@@ -612,18 +622,73 @@ test("panel.projects (unbound by default) acts once bound: opens and closes the 
 	await mount(async (api) => {
 		const child = api.$('[data-testid="child"]');
 		act(() => {
-			useCanvasStore.getState().setViewMode("session-1", "files");
+			useCanvasStore.getState().openCanvasTab("session-1", FILES_CANVAS_TAB, {
+				openCanvas: false,
+			});
 			useUiPreferencesStore.setState({
-				isCanvasOpen: false,
+				isRightCanvasOpen: false,
 				shortcutBindings: { "panel.projects": "primary+u" },
 			});
 		});
-		const view = () =>
-			useCanvasStore.getState().conversations["session-1"]?.viewMode;
+		const activeKind = () =>
+			resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations["session-1"],
+			)?.kind;
 		api.dispatch(child, { key: "u" });
-		assert.equal(useUiPreferencesStore.getState().isCanvasOpen, true);
-		assert.equal(view(), "projects");
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
+		assert.equal(activeKind(), "project");
 		api.dispatch(child, { key: "u" });
-		assert.equal(useUiPreferencesStore.getState().isCanvasOpen, false);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+		assert.ok(createProjectCanvasTab(null).kind === "project");
+	});
+});
+
+test("panel.run toggles the Overview card and expands it when minimized", async () => {
+	await mount(async (api) => {
+		const child = api.$('[data-testid="child"]');
+		act(() => {
+			useUiPreferencesStore.setState({
+				overviewCardOpen: true,
+				overviewCardMinimized: false,
+				shortcutBindings: { "panel.run": "primary+u" },
+			});
+		});
+		// Open + expanded -> closes Overview card.
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, false);
+		// Closed -> opens Overview card unminimized.
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+		// Open + minimized -> expands instead of closing.
+		act(() => {
+			useUiPreferencesStore.setState({ overviewCardMinimized: true });
+		});
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
+		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+	});
+});
+
+test("M7: panel.ask toggles the shell Fleet Asks drawer directly on non-chat routes", async () => {
+	await mount(async (api) => {
+		const child = api.$('[data-testid="child"]');
+		act(() => {
+			useCanonicalSessionsStore.setState({
+				activeSessionId: "session-1",
+				activeDraftKey: null,
+			});
+			useUiPreferencesStore.setState({
+				rightSlotRoute: { mounted: false, session: false, sessionOpenAsks: 2 },
+				isAskDrawerOpen: false,
+				askDrawerScope: "fleet",
+				shortcutBindings: { "panel.ask": "primary+u" },
+			});
+		});
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, true);
+		assert.equal(useUiPreferencesStore.getState().askDrawerScope, "fleet");
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, false);
 	});
 });

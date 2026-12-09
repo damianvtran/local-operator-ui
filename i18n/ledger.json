@@ -2014,8 +2014,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "aae4ef036374d1ea77e6636f3eef20d50999a99c40d7a4b13572e7c827ecdbb5",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "e1aaa6d6e73ccc36f9292bf756a576a76c93270ff5797a2f6e810c4cab6c1a9f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -2025,18 +2025,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a9ee8572dff0",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a9ee8572dff0.json",
-					"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -2249,6 +2250,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-es.json",
 							"receipt_sha256": "5ff781b218b2b0acce588d1b5d72da1ab307428eaabc6982e45068a9ecd8e3d2",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "aae4ef036374d1ea77e6636f3eef20d50999a99c40d7a4b13572e7c827ecdbb5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "a9ee8572dff0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9ee8572dff0.json",
+							"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
 						}
 					],
 					"status": "audited"
@@ -4498,8 +4521,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "824acf8c72efb3936d3e183f5b95104ff57bdd3e16048f088b68fcbc87b1f58a",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "e82a70861c5ffae06f942b8344f6b925613bf1f9fd06905c93840a394ede2501",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -4508,19 +4531,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "voice-history-full-text-es",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/voice-history-full-text-es.json",
-					"receipt_sha256": "db70310a16657ee8adfc2e00b9d3c49e9975c064fab37af27aa5070c2e161e48"
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -4895,6 +4919,28 @@
 							"receipt_sha256": "293cdd845e7384ddf8025283cc3326e6ec3f968a6813bd45f91c5dfa1600f03a",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "824acf8c72efb3936d3e183f5b95104ff57bdd3e16048f088b68fcbc87b1f58a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "voice-history-full-text-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/voice-history-full-text-es.json",
+							"receipt_sha256": "db70310a16657ee8adfc2e00b9d3c49e9975c064fab37af27aa5070c2e161e48"
 						}
 					],
 					"status": "audited"
@@ -5289,8 +5335,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "7bd04fa374c8e0cd4f81879d42cafc4b4a5c2a47ce6077dfa30c05c1fdb81762",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "7bfe18660187d089b8eef7fb10e6ad3bdfc7a9547ad6224a62a73180b83ba4f6",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -5299,20 +5345,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-es",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-es.json",
-					"receipt_sha256": "31e3a4743cee88993aa96108d721c853bda7f994ef2e8b02d8a8c0ccdc4c1e57",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -5476,6 +5522,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-es.json",
 							"receipt_sha256": "ac44a03975a077eba3ab59355711f18c8da913bda4a504e6885df4118ff1f60f"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "7bd04fa374c8e0cd4f81879d42cafc4b4a5c2a47ce6077dfa30c05c1fdb81762",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-es.json",
+							"receipt_sha256": "31e3a4743cee88993aa96108d721c853bda7f994ef2e8b02d8a8c0ccdc4c1e57",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -6217,8 +6286,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "9d7a6a862a99ef8240ae207f4a6b985c87fbac41d2371557f348b12bd2ccd3b3",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "103d32981dce9dc8371faea4581adf8fc50f4d8633063dc306dc21c0f2d3bd61",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -6228,18 +6297,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "1d24610435d4",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1d24610435d4.json",
-					"receipt_sha256": "86bfd3c1342d76ccf504bfd421f1cfde44bb369ca68efbcaa5ff15cde70e9e7a"
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -6558,6 +6628,28 @@
 							"receipt_sha256": "f2faaca887451685bd222944f680c9e2af07f26b89d18ea39b1a02039de24bfe",
 							"scope": "es/ui.chat.sidebar at 89d74581e8e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (1 nit (ES2-N1); first-round ES1-F1 major verified fixed). Delta audit of the v2 values after first-round major. i18n/receipts/528148ddea8c.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "9d7a6a862a99ef8240ae207f4a6b985c87fbac41d2371557f348b12bd2ccd3b3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "1d24610435d4",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1d24610435d4.json",
+							"receipt_sha256": "86bfd3c1342d76ccf504bfd421f1cfde44bb369ca68efbcaa5ff15cde70e9e7a"
 						}
 					],
 					"status": "audited"
@@ -11954,8 +12046,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "81cb32b7c33ea4ac77376f5872a8f55f97af6502c0e407aeb6b1cf1cbceed84e",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "c2ffe4cee12a74630cb19b8b3ff081cbcb2e7cffca9e019175411e1a616800f6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -11964,21 +12056,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "8cca634d2d29-fold3-es",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-es.json",
-					"receipt_sha256": "293cdd845e7384ddf8025283cc3326e6ec3f968a6813bd45f91c5dfa1600f03a",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -12297,6 +12388,30 @@
 					"target_sha256": "97f900b73660d7ac5bb6434f2ab9de22b982ac78113cce4b337ebae41c9eb442",
 					"auditors": [],
 					"status": "pending"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "81cb32b7c33ea4ac77376f5872a8f55f97af6502c0e407aeb6b1cf1cbceed84e",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "8cca634d2d29-fold3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-es.json",
+							"receipt_sha256": "293cdd845e7384ddf8025283cc3326e6ec3f968a6813bd45f91c5dfa1600f03a",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -16807,8 +16922,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "6fd4953945378e5950e524e9bf43e89792ae1ff6f6824038b97327e2d87c67db",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "829d178cdfa303fd0ed69bbf96a4211b80d1032197aaf0151dc44fce8bd5f962",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -16819,18 +16934,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "16655c1d1913",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/16655c1d1913.json",
-					"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"superseded": [
@@ -17042,6 +17158,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-fr.json",
 							"receipt_sha256": "1fbb029a2399ae3ee1fa481d12992e90327cd09fe045ef389b17e9fe5b32a0a0",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "6fd4953945378e5950e524e9bf43e89792ae1ff6f6824038b97327e2d87c67db",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "16655c1d1913",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/16655c1d1913.json",
+							"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
 						}
 					],
 					"status": "audited"
@@ -19407,8 +19545,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "d3f1db88cf844c4db5a3e42a9c283d94908fe0b90e0fc7fed7eb82516586d99e",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "fdd3f348ccd1f27ce5a890ee23741f940ee86847f3b548506e8fd1c0cc6603d6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -19417,19 +19555,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "audit-i18n-fr-voice-history-full-text-r2",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/audit-i18n-fr-voice-history-full-text-r2.json",
-					"receipt_sha256": "2357c81efc7b8b3d1321f0172419cdd7484b832a30c9aa10f50545c91406e980"
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -19832,6 +19971,28 @@
 							"receipt_sha256": "5f0cdea7e8c378b5fcf5b671fa59cd3b2a2d1923b0d3b6e10e8d5e76c750b98b",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "d3f1db88cf844c4db5a3e42a9c283d94908fe0b90e0fc7fed7eb82516586d99e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "audit-i18n-fr-voice-history-full-text-r2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/audit-i18n-fr-voice-history-full-text-r2.json",
+							"receipt_sha256": "2357c81efc7b8b3d1321f0172419cdd7484b832a30c9aa10f50545c91406e980"
 						}
 					],
 					"status": "audited"
@@ -20253,8 +20414,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "bf807dff8a188693cf91ad8a474e6caa4be0356b7ec564448303e2170e9abae9",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "ed0a6f8190183f592d59f489ab0bb0db18435411441301eecad959c6bd3863a6",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -20263,20 +20424,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-fr",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-fr.json",
-					"receipt_sha256": "7f010fa069801224ff5c2646022335a135abd4e2959c577c3890c0a5ae380124",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -20440,6 +20601,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-fr.json",
 							"receipt_sha256": "ab98d918d7427f44799cdd37f316b661df2c81b545cbefc3728d8a6b8fd468e3"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "bf807dff8a188693cf91ad8a474e6caa4be0356b7ec564448303e2170e9abae9",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-fr.json",
+							"receipt_sha256": "7f010fa069801224ff5c2646022335a135abd4e2959c577c3890c0a5ae380124",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -21276,8 +21460,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "4e2493326bcdf53807e053f47cf45969d17bb2b603a49694bedb7c87d190aadf",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "34c0c8a04cf037b47b2b20f2676d69b46093c91f75334986b0a263371f99ce22",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -21287,18 +21471,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "dbb5dc1b3c45",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dbb5dc1b3c45.json",
-					"receipt_sha256": "4b0baf02929792370b066e948481231565ac9ff3f8ebf4835813904f5fef5b3c"
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -21675,6 +21860,28 @@
 							"receipt_sha256": "27c5de62eab7f42a8e9e1ad51fb182482e87aa7bbbab003bd011b9b1deb4dd9f",
 							"scope": "fr/ui.chat.sidebar at fd09d8f (PR #1837): the one changed key agents.builtin_offer audited in full (added many arm), the other 85 keys read for term consistency only",
 							"note": "PR #1837 independent one-key delta audit (no findings). i18n/audits/evidence/fr/ui.chat.sidebar/70b31b87bdd3/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "4e2493326bcdf53807e053f47cf45969d17bb2b603a49694bedb7c87d190aadf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "dbb5dc1b3c45",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dbb5dc1b3c45.json",
+							"receipt_sha256": "4b0baf02929792370b066e948481231565ac9ff3f8ebf4835813904f5fef5b3c"
 						}
 					],
 					"status": "audited"
@@ -27253,8 +27460,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "76aac8bfcdb45394eeb3d59150ee906425522bf007d3e72c6cbd47f810dab83b",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "6ea81ac20030a7ce21592c691debd4ee796fbc5122504872e81b187efbbfb156",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -27263,21 +27470,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "8cca634d2d29-fold3-fr",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-fr.json",
-					"receipt_sha256": "5f0cdea7e8c378b5fcf5b671fa59cd3b2a2d1923b0d3b6e10e8d5e76c750b98b",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -27611,6 +27817,30 @@
 							"receipt_sha256": "f5c155bbc7881acf55b947a4088ad6d45e8e664567225a9a73a9984b0c3e0920",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "76aac8bfcdb45394eeb3d59150ee906425522bf007d3e72c6cbd47f810dab83b",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "8cca634d2d29-fold3-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-fr.json",
+							"receipt_sha256": "5f0cdea7e8c378b5fcf5b671fa59cd3b2a2d1923b0d3b6e10e8d5e76c750b98b",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -32223,8 +32453,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "bd8b6f8b80da06e118704d4a666a830f4b67d4452e7378e628eb28689bbd1212",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "47af8de3a13d6bf6ff7a00794b907c052b0959cab62865785d4de9a605cc6716",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -32234,18 +32464,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "6c6609d4af4d",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/6c6609d4af4d.json",
-					"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -32435,6 +32666,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-hi.json",
 							"receipt_sha256": "b7b20fe4d57b1d311069a5eeb821daae081bf1c88e74353445ab4c2a265fd8c2",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "bd8b6f8b80da06e118704d4a666a830f4b67d4452e7378e628eb28689bbd1212",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "6c6609d4af4d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c6609d4af4d.json",
+							"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
 						}
 					],
 					"status": "audited"
@@ -34755,8 +35008,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "2c08cbb4bda1cb6822cc620a956e25d64886da6cb3f61ce3e127f392b3bf7d42",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "7b1aa1a86899ac1a137ef71abe47aa450bac0089b6ab3ebe5a87e88365d6a328",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -34765,19 +35018,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "voice-history-full-text-hi",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/voice-history-full-text-hi.json",
-					"receipt_sha256": "464c15d2da3420e809f153af6d178c6a32bfad8de8836b64837944318cd24c8c"
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -35146,6 +35400,28 @@
 							"receipt_sha256": "1002d796d37cfe410498cd62c683bbf90f325307bac34f1d56cfabe5ca068206",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "2c08cbb4bda1cb6822cc620a956e25d64886da6cb3f61ce3e127f392b3bf7d42",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "voice-history-full-text-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/voice-history-full-text-hi.json",
+							"receipt_sha256": "464c15d2da3420e809f153af6d178c6a32bfad8de8836b64837944318cd24c8c"
 						}
 					],
 					"status": "audited"
@@ -35543,8 +35819,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "596c19c24e6515a07752c5650c2614f2ca11cdfacde551db563f9c8f63068ea2",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "a5f1a3f9d430248cbe0b080e83d82942110967f8fccf5716f3ae5a2ac7a038d6",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -35553,20 +35829,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-hi",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-hi.json",
-					"receipt_sha256": "2700439f346c7eb31d93f77aef912d3f270d8aef018c96df73e24b743402fae3",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -35753,6 +36029,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-hi.json",
 							"receipt_sha256": "77f84acfb2571e8016f983894c856a3fefbc315673e1e7636e8c0cda6614364f"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "596c19c24e6515a07752c5650c2614f2ca11cdfacde551db563f9c8f63068ea2",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-hi.json",
+							"receipt_sha256": "2700439f346c7eb31d93f77aef912d3f270d8aef018c96df73e24b743402fae3",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -36565,8 +36864,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "1d3f0031423002a2befcd0ada50c44c8b9d46503a037f3ea5d6e37f2c43240ca",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "feb100869b46b46f1a7b2fd5806dfff4f30efb4a8fcdee7a25fb0295ddcc016b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -36576,18 +36875,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "1c86c986d440",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1c86c986d440.json",
-					"receipt_sha256": "2261f3ac96352686a9314beae0c662278e4d400ad03a930bad4ad2b5796b7912"
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -36905,6 +37205,28 @@
 							"receipt_sha256": "affa4e7b68f5fc759f40f485331b3e25d55189f30ae04bd43316f6f9bc2bbeb5",
 							"scope": "hi/ui.chat.sidebar at 28a6127617e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (2 minors, 1 nit (HI-S10-F1..F3)). Bytes unchanged at 89d74581e8e. i18n/receipts/12fd2bd14927.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "1d3f0031423002a2befcd0ada50c44c8b9d46503a037f3ea5d6e37f2c43240ca",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "1c86c986d440",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1c86c986d440.json",
+							"receipt_sha256": "2261f3ac96352686a9314beae0c662278e4d400ad03a930bad4ad2b5796b7912"
 						}
 					],
 					"status": "audited"
@@ -42464,8 +42786,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "6cf96772fd1f557dc2acf01dfd7ecfc05524af0bdbbd14709b279938db940def",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "67a58c023cf7c567f719152c95cab0a1eb0843c6395a51a30f6a0fe28f21a75f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -42474,21 +42796,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "8cca634d2d29-fold3-hi",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-hi.json",
-					"receipt_sha256": "1002d796d37cfe410498cd62c683bbf90f325307bac34f1d56cfabe5ca068206",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -42793,6 +43114,30 @@
 							"receipt_sha256": "d7586ee415faa9debe6eb6bab97b1a833131d9b2868ae8348656c49c120277ec",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "6cf96772fd1f557dc2acf01dfd7ecfc05524af0bdbbd14709b279938db940def",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "8cca634d2d29-fold3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-hi.json",
+							"receipt_sha256": "1002d796d37cfe410498cd62c683bbf90f325307bac34f1d56cfabe5ca068206",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -47195,8 +47540,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "ace5ff95b84748229f5fec6a757f96bfbaedd044f130cc37ed1fe73e3a40f7e2",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "a5922bd478e84f0a2d938a08ad3068b5eae13ae8ae5d86a93d8c72e4bc401a68",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -47206,18 +47551,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "2c6807f03acd",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2c6807f03acd.json",
-					"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -47407,6 +47753,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-ru.json",
 							"receipt_sha256": "5c6b3d9f5a0c08bcb17393eeeaf603b4c769c0cb38de93fda2525b2e4bd88f7c",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "ace5ff95b84748229f5fec6a757f96bfbaedd044f130cc37ed1fe73e3a40f7e2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "2c6807f03acd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2c6807f03acd.json",
+							"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
 						}
 					],
 					"status": "audited"
@@ -49637,8 +50005,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "b5df0cef1e9d5835f63dfea055bc4a4eb22426d575cc7c3c878dabd75c4fbe09",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "d95bec23d80bf79988dc74f901856ad56e1b1a4385829781995fe6b96bdab6c1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -49647,19 +50015,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "voice-history-full-text-ru",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/voice-history-full-text-ru.json",
-					"receipt_sha256": "fd88f401d8f3d83b0378a1fa0d72d30b08f3aa68ca6a9d56f20532294a5d5067"
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -50060,6 +50429,28 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "b5df0cef1e9d5835f63dfea055bc4a4eb22426d575cc7c3c878dabd75c4fbe09",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "voice-history-full-text-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/voice-history-full-text-ru.json",
+							"receipt_sha256": "fd88f401d8f3d83b0378a1fa0d72d30b08f3aa68ca6a9d56f20532294a5d5067"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -50455,8 +50846,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "8b28619e56ac95f002f955739cc047a9f502078a16a9cbfdb3c2429f566f0cef",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "0ac1816317c6fac2f163b5ef3980b601539d9e71a4b013a0e7a3bc83662921bc",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -50465,20 +50856,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-ru",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ru.json",
-					"receipt_sha256": "a9a1a62935250b2638830ce4df8b591eb49d751857eff2d9f13bd976134e1802",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -50642,6 +51033,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-ru.json",
 							"receipt_sha256": "4b589d836246925492cfb15979f8a2009c1b56bdfd4ec5d06cfdce43a8e926e0"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "8b28619e56ac95f002f955739cc047a9f502078a16a9cbfdb3c2429f566f0cef",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ru.json",
+							"receipt_sha256": "a9a1a62935250b2638830ce4df8b591eb49d751857eff2d9f13bd976134e1802",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -51456,8 +51870,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "b51f7e23c610ad02924739c87837ebf23d696a0ba2fc05bec0a0537abca4cb14",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "a99fda4f9418729625e8b1d7db7240f568f249f7f75ac79c8e1fc2ce3cc9bd18",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -51467,18 +51881,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "a97e051676ee",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a97e051676ee.json",
-					"receipt_sha256": "deaebd6d03add9d8b8f6bc5656fe116a01abd53e344a84a895f8e6c887aacebc"
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -51797,6 +52212,28 @@
 							"receipt_sha256": "0c949a4fafdb6e09cb6c516cdcad30218fc4e27c941f90f043f57ceb7e1772ca",
 							"scope": "ru/ui.chat.sidebar at 28a6127617e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (1 minor, 1 nit (RU1-F1, RU1-F2)). Bytes unchanged at 89d74581e8e. i18n/receipts/7c4a1e93b2d5.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "b51f7e23c610ad02924739c87837ebf23d696a0ba2fc05bec0a0537abca4cb14",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "a97e051676ee",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a97e051676ee.json",
+							"receipt_sha256": "deaebd6d03add9d8b8f6bc5656fe116a01abd53e344a84a895f8e6c887aacebc"
 						}
 					],
 					"status": "audited"
@@ -57182,8 +57619,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "4dc3655f77a90051e9044708267e320d1a4ea0f197b93ce389bba4877bdbce9c",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "6f45b0f37873db9e898d766b9194e83954c9927d0fea55be44b7b958c712d05b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -57192,21 +57629,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "8cca634d2d29-fold3-ru",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-ru.json",
-					"receipt_sha256": "061b598ebe9724ec23b240238535c73af75047e7701cc1ddcd975560e70f02a5",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -57518,6 +57954,30 @@
 							"receipt_sha256": "dd10d3028b9a0dcef7d6ef75ad2a1cc00a329648ff4cab38ea0bc6a832f48c21",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "4dc3655f77a90051e9044708267e320d1a4ea0f197b93ce389bba4877bdbce9c",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "8cca634d2d29-fold3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-ru.json",
+							"receipt_sha256": "061b598ebe9724ec23b240238535c73af75047e7701cc1ddcd975560e70f02a5",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -62034,8 +62494,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "addd1897eaa02d48d9fe2e853a1e745daf97f668953726f68d45edf0d5f8c647",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "3884f9b7e2509ce9cfeefb06d3e81836e713f9ce4724d8a549ebc3b8ce7774d3",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -62045,18 +62505,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "13b8374041bd",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13b8374041bd.json",
-					"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -62247,6 +62708,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-ur.json",
 							"receipt_sha256": "9abe4e4d1697be37f0cf97a18a2e1f95a31f4fc4943d1d387c1d69c8eebd7059",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "addd1897eaa02d48d9fe2e853a1e745daf97f668953726f68d45edf0d5f8c647",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "13b8374041bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13b8374041bd.json",
+							"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
 						}
 					],
 					"status": "audited"
@@ -64640,8 +65123,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "ef7c373e87b9630d3fd9dc5406acc7d11793950b06ff5acf79bb92d1a96b2b15",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "f66cef3d7f7b9612f90c5046cad143a844d9bbabd98e348569f1ae41d3e3b9e6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -64650,19 +65133,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "af7d88bde4bf",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/af7d88bde4bf.json",
-					"receipt_sha256": "1f7a70143f4bb2cb017c15ec4ae25954157d5f3164838877d312f35f973d0ddf"
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -65064,6 +65548,28 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "ef7c373e87b9630d3fd9dc5406acc7d11793950b06ff5acf79bb92d1a96b2b15",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "af7d88bde4bf",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/af7d88bde4bf.json",
+							"receipt_sha256": "1f7a70143f4bb2cb017c15ec4ae25954157d5f3164838877d312f35f973d0ddf"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -65458,8 +65964,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "8c6026664d15e8c64e8df54b013695ce521be326aafee82a72412b1625b14c60",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "a3442f50adeccb4ce6072d37f644ee0471d4c192fcb2fa0b3d8afc6a9aecbbd0",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -65468,20 +65974,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-ur",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ur.json",
-					"receipt_sha256": "2509de5875cc27413827a3bbe4cc128840d1b8447dc253f3dc335fc819b5112f",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -65644,6 +66150,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-ur.json",
 							"receipt_sha256": "7acf15dd9d69dd9c3734eb5e0c6724b5d8aa7ea20b109ae61465eb141a726724"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "8c6026664d15e8c64e8df54b013695ce521be326aafee82a72412b1625b14c60",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ur.json",
+							"receipt_sha256": "2509de5875cc27413827a3bbe4cc128840d1b8447dc253f3dc335fc819b5112f",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -66458,8 +66987,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "6811601faff12d7d8f1eae1f071bb452ccbaaaa87a9905744490e8bdac1e1837",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "fedf6a757ce7c8f3f9aa22486a6c1057a75585cc209526a3ad1c20ffcdf1a35f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -66469,18 +66998,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
-					"result": "clean-with-findings",
-					"instance": "ec4e9986d352",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/ec4e9986d352.json",
-					"receipt_sha256": "099c119a16fcf5a78950f2da903976881b21b064b0e5345ed09077920ded5114"
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -66798,6 +67328,28 @@
 							"receipt_sha256": "2e0ca7709b7a06a8943a9ddf35b0b66fd0ea194df25ff7ce328d389618fdbc30",
 							"scope": "ur/ui.chat.sidebar at 28a6127617e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (1 minor, 1 nit (UR-S10-01, UR-S10-02)). Bytes unchanged at 89d74581e8e. i18n/receipts/c2f848438dc2.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "6811601faff12d7d8f1eae1f071bb452ccbaaaa87a9905744490e8bdac1e1837",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean-with-findings",
+							"instance": "ec4e9986d352",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/ec4e9986d352.json",
+							"receipt_sha256": "099c119a16fcf5a78950f2da903976881b21b064b0e5345ed09077920ded5114"
 						}
 					],
 					"status": "audited"
@@ -72185,8 +72737,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "12c9051a2b2aa465e2daae63cc77d72ccb5cd1a9aa2124efd45a25c6bc1afa84",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "1346ca6c60378738fcf518e47de7c1f9b995412be12b3d7840a9aeeb819a84c4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -72195,21 +72747,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "8cca634d2d29-fold3-ur",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-ur.json",
-					"receipt_sha256": "3ef57371a671bacb4d4ec0b2e1bec8e87c069b47360655a86bd36a72a06610c5",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -72520,6 +73071,30 @@
 							"receipt_sha256": "9bf155602eddd9977b995fbd638eab489574baa88b9e4b5c70dd89bd0364683d",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "12c9051a2b2aa465e2daae63cc77d72ccb5cd1a9aa2124efd45a25c6bc1afa84",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "8cca634d2d29-fold3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-ur.json",
+							"receipt_sha256": "3ef57371a671bacb4d4ec0b2e1bec8e87c069b47360655a86bd36a72a06610c5",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -76944,8 +77519,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "42a430dc7d27ee5e966b3710ca8bc81bd0e98d108237a904befc83312890f802",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "d68291f454aa3ddb7bf0c36a84216bf61fa6bf64de167a116c8413da2bb50bc6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -76955,18 +77530,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean-with-findings",
-					"instance": "38831ad85d10",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 3
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/38831ad85d10.json",
-					"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -77156,6 +77732,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-vi.json",
 							"receipt_sha256": "59f9b6c1604d243fcefa5e16f8f3c65d985e62a33d968435c2e2582e949d956a",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "42a430dc7d27ee5e966b3710ca8bc81bd0e98d108237a904befc83312890f802",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean-with-findings",
+							"instance": "38831ad85d10",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 3
+							},
+							"receipt": "i18n/receipts/38831ad85d10.json",
+							"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
 						}
 					],
 					"status": "audited"
@@ -79456,8 +80054,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "6e5941798e3adb916e51af9d01a9cad96dcf105a365c1b76f0f6b1e003e465b3",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "9bfa14b5d96bb282fd222575fbd78bd9c3903622de435b3da27d5c7f2e70dd60",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -79466,19 +80064,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "voice-history-full-text-vi",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/voice-history-full-text-vi.json",
-					"receipt_sha256": "f79693fa15679291b97d06b7b03e6b5a5ba8eb23d35668a7e327ac318d076a72"
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -79853,6 +80452,28 @@
 							"receipt_sha256": "5138c282e4926fa9fbb3f0c522109fcb3795c1456b6f05fe8a22849fca1ef851",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "6e5941798e3adb916e51af9d01a9cad96dcf105a365c1b76f0f6b1e003e465b3",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "voice-history-full-text-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/voice-history-full-text-vi.json",
+							"receipt_sha256": "f79693fa15679291b97d06b7b03e6b5a5ba8eb23d35668a7e327ac318d076a72"
 						}
 					],
 					"status": "audited"
@@ -80291,8 +80912,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "75eacde42ecf2a0c7e03d66359224b18c1c3df7fe52ae90c4605a6b1f9d83573",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "a3e10c9994da665e8774c71be2006140b134aeacfa7d7ff4bc7f86c3f85fbe67",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -80301,20 +80922,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-vi",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-vi.json",
-					"receipt_sha256": "7fced2dcd57c36c1eb2bc32b0cb73e3806b105ae63eed61bf275b3a4b7e36a70",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -80495,6 +81116,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-vi.json",
 							"receipt_sha256": "30b00f95eff3f972ee243028406d83c1f5d3407e5d56c339d79e3bcfe8aefb02"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "75eacde42ecf2a0c7e03d66359224b18c1c3df7fe52ae90c4605a6b1f9d83573",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-vi.json",
+							"receipt_sha256": "7fced2dcd57c36c1eb2bc32b0cb73e3806b105ae63eed61bf275b3a4b7e36a70",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -81343,8 +81987,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "4a89a57713dfa0bfeea56e0756abf84af2fff8b043205bdce533a89d997cfc31",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "ef31ccfa5cfd70642d5df86773f0f090a91eca5fb769caf043b2ec5c3078568a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -81354,18 +81998,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2433453b7caf",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2433453b7caf.json",
-					"receipt_sha256": "a15526cf8dc24c2c325cc479fb93f759249a63b6c9a55e71b99d780b9ac35c84"
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -81701,6 +82346,28 @@
 							"receipt_sha256": "aaefbec56beeaf82d20d0dee1ad6ca12f4a7f3333f30bf90350894cabdba07cc",
 							"scope": "vi/ui.chat.sidebar at 89d74581e8e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (1 nit (VI-R2-N1); first-round VI-S10-F1 major verified fixed). Delta audit of the v2 values after first-round major. i18n/receipts/a46e325f9845.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "4a89a57713dfa0bfeea56e0756abf84af2fff8b043205bdce533a89d997cfc31",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "2433453b7caf",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2433453b7caf.json",
+							"receipt_sha256": "a15526cf8dc24c2c325cc479fb93f759249a63b6c9a55e71b99d780b9ac35c84"
 						}
 					],
 					"status": "audited"
@@ -87495,8 +88162,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "559bd058780892e0f362b59c3da63d612815e2078038a6ef62793e96fd4b4bb8",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "9bd2763a24e29df71a8d5927bbd9441fc8279058ad6116a1f5ed79f730557ecd",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -87505,21 +88172,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "8cca634d2d29-fold3-vi",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-vi.json",
-					"receipt_sha256": "5138c282e4926fa9fbb3f0c522109fcb3795c1456b6f05fe8a22849fca1ef851",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -87830,6 +88496,30 @@
 							"receipt_sha256": "90f1637c865ce77515430b9af32cf036c379896dc95111ccfe061b819e480e78",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "559bd058780892e0f362b59c3da63d612815e2078038a6ef62793e96fd4b4bb8",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "8cca634d2d29-fold3-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-vi.json",
+							"receipt_sha256": "5138c282e4926fa9fbb3f0c522109fcb3795c1456b6f05fe8a22849fca1ef851",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -92577,8 +93267,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.canvas",
-			"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
-			"target_sha256": "ed4e9067fa9048fa3fd636b380956b4fee244d5743cbeecf4d9b7642ae7ee842",
+			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+			"target_sha256": "062939356a1de6437fdcf3b755793beaed564b427aa088a0dfa8b2773fd4ea6e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -92588,18 +93278,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "d555eb73b874",
+					"instance": "mchrome-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d555eb73b874.json",
-					"receipt_sha256": "2e3efe7f4bbc1ba64b78a7eef5636c33e7c8f000e9137300fe63462a9e92b6d2"
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -92789,6 +93480,28 @@
 							"receipt": "i18n/receipts/03cedf51c7f4-1880r2-zh-cn.json",
 							"receipt_sha256": "48047a35c1d9bbe48ffc42151957e9d58647afafadcede41a985157aadd1df0b",
 							"scope": "PR #1880 round 2: delta re-audit of the I1 fixes"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "65ed2c90ec6bc7823f0faaa3e2170b2fab807b5b5966c12378cc9c3adcafe117",
+					"target_sha256": "ed4e9067fa9048fa3fd636b380956b4fee244d5743cbeecf4d9b7642ae7ee842",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "d555eb73b874",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d555eb73b874.json",
+							"receipt_sha256": "2e3efe7f4bbc1ba64b78a7eef5636c33e7c8f000e9137300fe63462a9e92b6d2"
 						}
 					],
 					"status": "audited"
@@ -95064,8 +95777,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.composer",
-			"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
-			"target_sha256": "6402557d1a6877cce162f2f140002574db5e1f5ca890d66605381cbef543c816",
+			"source_sha256": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+			"target_sha256": "6642b3dcd3823170dd2fa6fd276db83f97af32d5d7070abf5f67e32e4427cb6d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -95074,19 +95787,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "773047de78ca-voice-history-zh-cn",
+					"instance": "mchrome-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/773047de78ca-voice-history-zh-cn.json",
-					"receipt_sha256": "6fad8a15816d87ec4045c79a42c778402f94e58379cb70ea5c2625bb3e421393"
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -95480,6 +96194,28 @@
 							"receipt_sha256": "5658d5a0be8d75eb199b26c19ab71ef775221d8a864dfe1dd517240d9589ce52",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "68e7108ce215c82f0f957bbfbd597594624500b9005f93a78744ed602e2eacc6",
+					"target_sha256": "6402557d1a6877cce162f2f140002574db5e1f5ca890d66605381cbef543c816",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "773047de78ca-voice-history-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/773047de78ca-voice-history-zh-cn.json",
+							"receipt_sha256": "6fad8a15816d87ec4045c79a42c778402f94e58379cb70ea5c2625bb3e421393"
 						}
 					],
 					"status": "audited"
@@ -95894,8 +96630,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.header",
-			"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
-			"target_sha256": "9baddeae08853fc6b115586fdc5dabae4bbe48982dd0751abf62dc1beec8fe32",
+			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+			"target_sha256": "185fc3208704a7992e59d602369ada23eb47a161b0eeb9697d5286a6620df9fd",
 			"translator": {
 				"agent": "lopdev coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -95904,20 +96640,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "e03508d4186e-tab-menu-f8b2bfcf081-zh-CN",
+					"instance": "mchrome-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-zh-CN.json",
-					"receipt_sha256": "04f8f3df21a15ae38c7a2ec6419c04911e1f2c83815b3e4c6f8a84cc62108170",
-					"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -96098,6 +96834,29 @@
 							},
 							"receipt": "i18n/receipts/907e8f808adc-desktop-tabs-final-95886a5f556f-zh-cn.json",
 							"receipt_sha256": "3f9452835b9f6c5e761284fcfc85fbcbe7e1b78c6a4b895fc816d03e56752a4f"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c56953389e81fc8b510d850e47e0e6bd5bd2f03ec27797672dad1ae7bd90deb9",
+					"target_sha256": "9baddeae08853fc6b115586fdc5dabae4bbe48982dd0751abf62dc1beec8fe32",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "e03508d4186e-tab-menu-f8b2bfcf081-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-zh-CN.json",
+							"receipt_sha256": "04f8f3df21a15ae38c7a2ec6419c04911e1f2c83815b3e4c6f8a84cc62108170",
+							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
 						}
 					],
 					"status": "audited"
@@ -96928,8 +97687,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.sidebar",
-			"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
-			"target_sha256": "e011fe27048d926f44153912fa3a4a4cfd4df81d4ff44ea162d0b98c2784fee5",
+			"source_sha256": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+			"target_sha256": "020f29d8049b2079ee6f9add54c78d6e165865c34534ca1f34bda4234877a5c5",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -96939,18 +97698,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-16",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "cab057a10033",
+					"instance": "mchrome-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cab057a10033.json",
-					"receipt_sha256": "648dda63f74d103c3f43265d049b5b6cb97111214c8fb9795b0a4a8b5128a235"
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -97286,6 +98046,28 @@
 							"receipt_sha256": "953e073cd9ec884b652b9484fd39f3c0ffbefc4fc06f7a082bd9971a2e47159b",
 							"scope": "zh-CN/ui.chat.sidebar at 28a6127617e: the 5 mark_all_read keys added by PR #1836 fully audited, the other 81 keys of the 86-key file read for consistency",
 							"note": "PR #1836 independent audit (1 nit (ZH-S10-1)). Bytes unchanged at 89d74581e8e. i18n/receipts/45102681cc3e.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b8c1dc4d3d1b2c567f13f383ad7ed5d0cf3e25ef2d8bb6ae0c5e7f69da5a6ee9",
+					"target_sha256": "e011fe27048d926f44153912fa3a4a4cfd4df81d4ff44ea162d0b98c2784fee5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-16",
+							"result": "clean",
+							"instance": "cab057a10033",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cab057a10033.json",
+							"receipt_sha256": "648dda63f74d103c3f43265d049b5b6cb97111214c8fb9795b0a4a8b5128a235"
 						}
 					],
 					"status": "audited"
@@ -103426,8 +104208,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.shortcuts",
-			"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
-			"target_sha256": "8e437d9912a59eabbb11b3c60aabe76dbd43ab18b9f12a931f1f88e8b90a54d4",
+			"source_sha256": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+			"target_sha256": "432e97e73a75e15231d9ea2e60214f3ac9fe6d5415f456f8996545ab54d51abf",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -103436,21 +104218,20 @@
 			},
 			"auditors": [
 				{
-					"agent": "codex",
-					"model": "gpt-5.6-sol",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "8cca634d2d29-fold3-zh-cn",
+					"instance": "mchrome-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8cca634d2d29-fold3-zh-cn.json",
-					"receipt_sha256": "5658d5a0be8d75eb199b26c19ab71ef775221d8a864dfe1dd517240d9589ce52",
-					"scope": "delta audit of the 27 branch keys on merged bytes",
-					"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited",
@@ -103755,6 +104536,30 @@
 							"receipt_sha256": "25f19b7184054c687a3ee2148bd38034a6935d095e3916cd365c27db9dc9026b",
 							"scope": "PR #1927 round-2 keys (ui.settings.shortcuts)",
 							"note": "PR #1927 round-2 translation lane: coder (800efc93a0) / anthropic/claude-opus-5-5; independent audit by reviewer eceb68d92561 / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2a79b49cdfb97ac2d5628b9012e7fca6b2d646f802da0a8b3c07e8a03abe0821",
+					"target_sha256": "8e437d9912a59eabbb11b3c60aabe76dbd43ab18b9f12a931f1f88e8b90a54d4",
+					"auditors": [
+						{
+							"agent": "codex",
+							"model": "gpt-5.6-sol",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "8cca634d2d29-fold3-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8cca634d2d29-fold3-zh-cn.json",
+							"receipt_sha256": "5658d5a0be8d75eb199b26c19ab71ef775221d8a864dfe1dd517240d9589ce52",
+							"scope": "delta audit of the 27 branch keys on merged bytes",
+							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
 						}
 					],
 					"status": "audited"
@@ -126032,8 +126837,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "58cdabbd5f873cac194e626dc7d718c7d9328b5342752d8619b4f41e6119dc58",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "f30917e48b7a283db479632b6887448a5cd9abca8c2dd403c3b24248dd07856a",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126041,28 +126846,53 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "80ddb5783f8e-draft-target-es",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-es.json",
-					"receipt_sha256": "d632c1cc6c492e15fdc89cd3a0409adb450c00f40f617fd4a7facd2155e061ed"
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "58cdabbd5f873cac194e626dc7d718c7d9328b5342752d8619b4f41e6119dc58",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "80ddb5783f8e-draft-target-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-es.json",
+							"receipt_sha256": "d632c1cc6c492e15fdc89cd3a0409adb450c00f40f617fd4a7facd2155e061ed"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "7d4d0fcd8821bb76be69bf2477aa8607710c744f2144f1252d13a5ed72d57605",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "8382e8a760c52b9bed5b502abe356ebca404e962b7a61b79d37207f3cc85bf98",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126070,28 +126900,53 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "80ddb5783f8e-draft-target-fr",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-fr.json",
-					"receipt_sha256": "7e46ad22d52ddd900a0c9536f56c84399b71d7ae0efe840cd24224b69992e27c"
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "7d4d0fcd8821bb76be69bf2477aa8607710c744f2144f1252d13a5ed72d57605",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "80ddb5783f8e-draft-target-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-fr.json",
+							"receipt_sha256": "7e46ad22d52ddd900a0c9536f56c84399b71d7ae0efe840cd24224b69992e27c"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "5371e697808a251cc890e3bed611e26edd4a411a21e00938c97d9d482df422ba",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "c5587248d35e76e4edfc0b8335205930e5507230f69e8ec0851632a7c944ecd6",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126099,28 +126954,53 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "80ddb5783f8e-draft-target-hi",
+					"instance": "mchrome-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-hi.json",
-					"receipt_sha256": "0d02b6e58e583092b5f4158d704cc7d636f878cbcd0466c39af78ac5eb6db31b"
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "5371e697808a251cc890e3bed611e26edd4a411a21e00938c97d9d482df422ba",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "80ddb5783f8e-draft-target-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-hi.json",
+							"receipt_sha256": "0d02b6e58e583092b5f4158d704cc7d636f878cbcd0466c39af78ac5eb6db31b"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "313dd2ef2a76abb3254f09666f8e6db95f6d1686d195f60a0b09a52eb12fec00",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "4e2cda422d695ed0506ebd36bfad979b66ff5ad3090de3488c79f0fd4f234964",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126128,57 +127008,53 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "80ddb5783f8e-draft-target-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-ru.json",
-					"receipt_sha256": "18ae32aca45c7038e20f238be897fde3224f886696b7b37f04c2f20624b8ecc9"
-				}
-			],
-			"status": "audited"
-		},
-		{
-			"locale": "ur",
-			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "249114686a14f62b85c98c73c5a67aabc54a64a428d16e450a307ce031722c31",
-			"translator": {
-				"agent": "new-chat-agent-picker (coder)",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-11"
-			},
-			"auditors": [
-				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "80ddb5783f8e-draft-target-ur",
+					"instance": "mchrome-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-ur.json",
-					"receipt_sha256": "39abb17591316f7042704021843a59dcaa7518eaf76a30e0d7ff0fb35e1a2fff"
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "313dd2ef2a76abb3254f09666f8e6db95f6d1686d195f60a0b09a52eb12fec00",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "80ddb5783f8e-draft-target-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-ru.json",
+							"receipt_sha256": "18ae32aca45c7038e20f238be897fde3224f886696b7b37f04c2f20624b8ecc9"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
-			"locale": "vi",
+			"locale": "ur",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "7e08fc97bf0ea44e68a191dc37192d5db199a9a225d312d6fb843edd3a4c950f",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "a5b97c7f3f75ef0e7565108fa65d1286f53d47439c470ee338c2c0eaea92f68a",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126186,28 +127062,53 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean-with-findings",
-					"instance": "80ddb5783f8e-draft-target-vi",
+					"instance": "mchrome-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-vi.json",
-					"receipt_sha256": "14a2bf639493b3cbdf7c88ba23b7a7e0782c39d669f1eb26bea45a40a92801e1"
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "249114686a14f62b85c98c73c5a67aabc54a64a428d16e450a307ce031722c31",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "80ddb5783f8e-draft-target-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-ur.json",
+							"receipt_sha256": "39abb17591316f7042704021843a59dcaa7518eaf76a30e0d7ff0fb35e1a2fff"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
-			"locale": "zh-CN",
+			"locale": "vi",
 			"namespace": "ui.chat.draft_target",
-			"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
-			"target_sha256": "32c7299406df58ad4b3aa7e781b42e40cd7525e329a7b3d12efe5913b6ebed38",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "9c540ae52cc7ea78df7a3a2331894bf817e88593a1c3b5d94b77b946a46afc47",
 			"translator": {
 				"agent": "new-chat-agent-picker (coder)",
 				"model": "anthropic/claude-opus-5-5",
@@ -126215,22 +127116,101 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-11",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "80ddb5783f8e-draft-target-zh-cn",
+					"instance": "mchrome-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/80ddb5783f8e-draft-target-zh-cn.json",
-					"receipt_sha256": "fe2b56aa34f75738636064dd37a5e8320b496007102a67de0dc515c8e0fb0ef1"
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "7e08fc97bf0ea44e68a191dc37192d5db199a9a225d312d6fb843edd3a4c950f",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "80ddb5783f8e-draft-target-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-vi.json",
+							"receipt_sha256": "14a2bf639493b3cbdf7c88ba23b7a7e0782c39d669f1eb26bea45a40a92801e1"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.draft_target",
+			"source_sha256": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+			"target_sha256": "8893506277e4a5531429b8fb676355f6f13754ba4cee199ab441fdc5108fac94",
+			"translator": {
+				"agent": "new-chat-agent-picker (coder)",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-11-11"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "9e1d8af469c096d1613e66fad35244fbf3d8f8f37b44f0e78fa3a731fb14c771",
+					"target_sha256": "32c7299406df58ad4b3aa7e781b42e40cd7525e329a7b3d12efe5913b6ebed38",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "80ddb5783f8e-draft-target-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/80ddb5783f8e-draft-target-zh-cn.json",
+							"receipt_sha256": "fe2b56aa34f75738636064dd37a5e8320b496007102a67de0dc515c8e0fb0ef1"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -141641,6 +142621,426 @@
 					"receipt_sha256": "13cb7bf783515d752c146013f85e18e57f081ff347c323ab814824475de62b3b",
 					"scope": "PR #2011 r1: new ui.chat.clipped_row, all 13 keys",
 					"note": "PR #2011 r1 independent audit (session 4dbf36f5db0d); translator = PR coder; receipt i18n/receipts/4dbf36f5db0d-pr2011-clipped-row-hi.json; minors/nits deferred in PR thread"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "7ebf7235b74430d82441d80ea1ad4000e722737e86ae4e1731beff8b876339ac",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "a2e2a5dd26798d04c355e54d799d09168f0611d053b054739e755f7b4fd67fe4",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 2,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-fr.json",
+					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "54c4d117d012aa317ac9f55c89040acb81b54c78f79a99354b8eda17ae259f68",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "abf3784cbb6720d7b971e7788552411475ad91a63637b14277fdfc3825357b4f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-es.json",
+					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "21a11d836be4eef031010cca3e7b179ef4e629b3d13d69eb8ffad30c5fd32bf9",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "7da8e5ebb14f0319ad3c6ff027af63fa633515ecb765d49180e417b2d1f788c9",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/mchrome-r2-vi.json",
+					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "46b8171b23fc83e4f1f22731f9e064e94743964e40d581b76cabe1b442a7474a",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "c195141d8c36b6aa370ffcc3dce962cca3eb07096e58a02957a00c3679a8e35d",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-ru.json",
+					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "bf860e8d88700a8bfee7bb01f7f34eddbab50381b02020a5cc455e3e8c430212",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "ee823692f6581ccad56d39b50d5f3f96eca179b770c0ade7837e80362fb004e3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "bc267a3898e7b0e931949489213b8615a6efcc25b7eed49338b83e41832b2b36",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r1-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "d27fc397ff9ed322820ea1d41c408274cd60c64e4830a770d9b9c30da878acf1",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r1-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/mchrome-r1-hi.json",
+					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.ask_bar",
+			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+			"target_sha256": "78f692ccdca004961cc40cc61ea62aa547d057abea7ec524be683ef5f585c6fa",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "mchrome-r2-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.overview",
+			"source_sha256": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+			"target_sha256": "7509090a073a0e7fb63d1b8cc5d94754ee9dd7c6c0bc865a1ee2a44e0a31c3ee",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon",
+				"date": "2026-12-08"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-4-neon",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "mchrome-r2-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 2,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/mchrome-r2-ur.json",
+					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 				}
 			],
 			"status": "audited"

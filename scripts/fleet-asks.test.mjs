@@ -517,7 +517,7 @@ test("every press is addressed at the pressed row's OWN conversation", () => {
 test("the scope travels with the flag and is never persisted", () => {
 	const store = useUiPreferencesStore.getState();
 	useUiPreferencesStore.setState({
-		isCanvasOpen: true,
+		isRightCanvasOpen: true,
 		isAskDrawerOpen: false,
 		askDrawerScope: "session",
 	});
@@ -526,7 +526,7 @@ test("the scope travels with the flag and is never persisted", () => {
 	assert.equal(opened.isAskDrawerOpen, true);
 	assert.equal(opened.askDrawerScope, "fleet");
 	/* One right pane at a time still holds: the fleet pane took the slot. */
-	assert.equal(opened.isCanvasOpen, false);
+	assert.equal(opened.isRightCanvasOpen, false);
 	/* And the scope is dropped from what goes to disk, with the flag it qualifies. */
 	assert.equal("askDrawerScope" in persistedUiPreferences(opened), false);
 	assert.equal("isAskDrawerOpen" in persistedUiPreferences(opened), false);
@@ -596,13 +596,8 @@ test("the scope travels with the flag and is never persisted", () => {
 	assert.equal(useUiPreferencesStore.getState().askOpenIntent, null);
 });
 
-test("the drawer wears the canvas family's width in either scope", () => {
+test("the fleet drawer wears the canvas family's width", () => {
 	const base = useUiPreferencesStore.getState();
-	/*
-	 * A conversation route: the facts the slot's resolver reads since #868. The
-	 * session-scope arm needs them (a session drawer has no home without a
-	 * conversation); the fleet arm's home is the shell whatever the route.
-	 */
 	const drawable = { mounted: true, session: true };
 	const fleet = resolveRightSlotWidth(1400, {
 		...base,
@@ -610,21 +605,6 @@ test("the drawer wears the canvas family's width in either scope", () => {
 		askDrawerScope: "fleet",
 		rightSlotRoute: drawable,
 	});
-	const session = resolveRightSlotWidth(1400, {
-		...base,
-		isAskDrawerOpen: true,
-		askDrawerScope: "session",
-		rightSlotRoute: drawable,
-	});
-	assert.equal(fleet, session);
-	/*
-	 * 640, the slot's ONE opening width - not the 560 this used to assert. The drawer
-	 * is a member of the canvas family and the family had no ceiling of its own until
-	 * #1525 gave every right-slot pane `RIGHT_SLOT_MAX_PX`: at a 1400 row the dock
-	 * arithmetic leaves 920, so what bounds the drawer is the default, not the row
-	 * (found on remediation round 1 - the stale expectation was left behind by the
-	 * width change, and this is the pane it silently covered).
-	 */
 	assert.equal(fleet, 640);
 });
 
@@ -643,7 +623,7 @@ test("the query key is one document, so the badge and the list cannot diverge", 
  */
 const read = (rel) => readFileSync(join(process.cwd(), rel), "utf8");
 
-test("the shell owns the fleet pane, and the route owns the session one", () => {
+test("the shell owns the fleet pane, and the route owns the above-composer session AskBar", () => {
 	const shell = read(
 		"src/renderer/src/shared/components/common/chat-layout.tsx",
 	);
@@ -659,14 +639,12 @@ test("the shell owns the fleet pane, and the route owns the session one", () => 
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 	);
 	assert.ok(
-		/const sessionAsksOpen\s*=\s*isAskDrawerOpen\s*&&\s*askDrawerScope\s*===\s*"session"/.test(
-			content,
-		),
-		"chat-content no longer gates its drawer on the SESSION scope. One flag with two homes needs the scope to pick the home, or both drawers paint at once.",
+		!/<AskDrawer\b/.test(content),
+		"chat-content no longer mounts the retired session AskDrawer.",
 	);
 	assert.ok(
-		/\{sessionAsksOpen && \(/.test(content),
-		"chat-content no longer renders its drawer through the scope-gated flag.",
+		/<AskBar\b/.test(content),
+		"chat-content mounts the above-composer session AskBar.",
 	);
 });
 
@@ -744,7 +722,7 @@ test("the nav list is keyed by the row's own tag, not the shared route", () => {
  * surface became unreachable. TWO SURFACES SPELL THE DOOR NOW: the rail item's own
  * press, and the header's `onToggleAsks` prop that its `...` menu row fires.
  */
-test("the asks door left the sidebar for the conversation header, and then for the panel rail", () => {
+test("the asks door stays off the sidebar and routes through the shared keymap action and header overflow menu", () => {
 	const nav = read(
 		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
 	);
@@ -757,59 +735,43 @@ test("the asks door left the sidebar for the conversation header, and then for t
 	);
 	assert.ok(
 		!header.includes('data-tour-tag="ask-pane-trigger"'),
-		"the header cluster still carries the asks trigger: #896 moved the control to the rail, and a second door of the same kind in the old place is the defect the issue names.",
+		"the top-right header cluster keeps 3 controls (overflow, Overview, Workspace) rather than adding a standalone asks icon button.",
 	);
 	assert.match(
 		header,
-		/onToggleAsks/,
-		"the header must take the asks door as a prop rather than reach into the store: its menu row is rendered for a draft too, where the scope is the fleet's.",
+		/onToggleFleetAsks/,
+		"the header's overflow menu exposes the fleet-wide 'All asks' entry when fleet asks exist or on drafts.",
 	);
-	const rail = read(
-		"src/renderer/src/shared/components/navigation/panel-rail.tsx",
-	);
-	assert.match(
-		rail,
-		/data-tour-tag="ask-pane-trigger"/,
-		"the rail no longer carries the asks item, which is the door the selector above names.",
-	);
-	/*
-	 * WHERE THE PRESS LIVES MOVED (issue #928), WHAT IT DOES DID NOT: the rail's
-	 * ask item now presses through the shared toggle (`panel-rail-actions.ts`)
-	 * that the keyboard chord runs too, so the scan follows the sequence to its
-	 * one home and pairs it with the rail's call - the door must still arrive
-	 * from the rail item, in the ITEM's own scope.
-	 */
-	const railActions = read(
-		"src/renderer/src/shared/components/navigation/panel-rail-actions.ts",
+	const panelActions = read(
+		"src/renderer/src/shared/keymap/workspace-panel-actions.ts",
 	);
 	assert.match(
-		railActions,
-		/const open = !\(\s*state\.isAskDrawerOpen && state\.askDrawerScope === context\.askScope\s*\);\s*state\.setAskDrawerOpen\(\s*open,\s*context\.askScope,/,
-
-		"the shared toggle must be the header trigger's old door: a toggle in the ITEM's own scope (this scope open closes; the other scope's open is replaced).",
+		panelActions,
+		/const open = !\(state\.isAskDrawerOpen && state\.askDrawerScope === "fleet"\);\s*state\.setAskDrawerOpen\(\s*open,\s*"fleet",/,
+		"the shared panel toggle toggles Fleet Asks when no session open asks claim AskBar.",
 	);
 	assert.match(
-		railActions,
-		/setAskDrawerOpen\(\s*open,\s*context\.askScope,\s*open \? undefined : \{ dismissSlot: true \},?\s*\);/,
-		"and its CLOSE is the kind the user pressed (#1079): `dismissSlot` empties the slot the drawer borrowed, so the lit item is the same door in both directions as its five siblings are - while the re-scope arm (an open) passes no option.",
-	);
-	assert.match(
-		rail,
-		/togglePanelRailItem\("ask", actionContext\)/,
-		"the rail's asks item must press through the shared toggle, so the item and the chord run one path.",
+		panelActions,
+		/setAskDrawerOpen\(\s*open,\s*"fleet",\s*open \? undefined : \{ dismissSlot: true \},?\s*\);/,
+		"and its CLOSE passes `dismissSlot` (#1079) so closing fleet asks empties the slot rather than restoring an unrequested pane.",
 	);
 	const content = read(
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 	);
 	assert.match(
 		content,
-		/if \(headerAsksOpen\) \{\s*setAskDrawerOpen\(false, headerAsksScope, \{\s*dismissSlot: true,\s*\}\);\s*return;\s*\}\s*setAskDrawerOpen\(true, headerAsksScope\);\s*requestAskOpen\(headerAsksScope\);/,
-		"the header's menu row must toggle in the scope its own conversation resolves to (session inside a session, fleet at the top level) and, on the OPEN arm, write the lane's open request - the row cannot signal its press through focus, and without the request the drawer's empty state is unreachable from this door (round-1 Q1). On the CLOSE arm it asks for the kind the USER asked for (#1079, UX round 1 U1/U2): this row is a toggle the user pressed, so `dismissSlot` makes it empty the slot like the rail item and the drawer's X, rather than sending the user who closed asks from the menu back to a pane they did not ask for. What that arm DOES is walked in `panel-rail.test.mjs` (the row cannot be mounted outside `ChatContent`).",
+		/if \(fleetAsksOpen\) \{\s*setAskDrawerOpen\(false, "fleet", \{\s*dismissSlot: true,\s*\}\);\s*return;\s*\}\s*setAskDrawerOpen\(true, "fleet"\);\s*requestAskOpen\("fleet"\);/,
+		"the fleet toggle preserves `dismissSlot: true` on close and `requestAskOpen` on open.",
 	);
 	assert.match(
 		content,
 		/headerAsksScope: AskScope = headerAsksSession \? "session" : "fleet"/,
-		"and the scope split is the operator's own: a session's asks inside a conversation, the total at the top level.",
+		"and the scope split stays session inside a conversation, fleet at the top level.",
+	);
+	assert.match(
+		content,
+		/const handleToggleFleetAsks = useCallback/,
+		"ChatContent wires the fleet asks overflow menu door directly to fleet scope.",
 	);
 });
 

@@ -362,7 +362,7 @@ export const StripFeedKeeper: FC = () => {
 
 /** A destination row: 30px, one line, 13px, and never a second line. */
 const DESTINATION_ROW =
-	"flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-body-sm transition-colors duration-fast ease-out-quart";
+	"group flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-body-sm transition-colors duration-fast ease-out-quart";
 
 export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	useI18nLocale();
@@ -1514,7 +1514,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			<item.icon
 				size={16}
 				aria-hidden="true"
-				className={cn("shrink-0", item.isActive && "text-accent")}
+				className={cn(
+					"shrink-0 transition-colors",
+					item.isActive
+						? "text-ink"
+						: "text-ink-dim group-hover:text-ink-muted",
+				)}
 			/>
 		);
 		const button = (
@@ -1669,7 +1674,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						<LoaderCircle
 							size={16}
 							aria-hidden="true"
-							className="text-accent motion-safe:animate-spin"
+							className="text-ink-muted motion-safe:animate-spin"
 						/>
 					</span>
 				)}
@@ -1866,16 +1871,14 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						)}
 						{item.working && (
 							/*
-							 * THE BUSY MARK, at rail scale: the sidebar row's own working
-							 * glyph - `LoaderCircle`, the accent ink, and
-							 * `motion-safe:animate-spin`, so a reduced-motion user keeps the
-							 * STATIC glyph this app already renders for the state rather
-							 * than a second animation.
+							 * THE BUSY MARK, at rail scale: calm neutral `text-ink-muted`
+							 * matching the sidebar's calm icon color ladder (§8.5), with
+							 * `motion-safe:animate-spin` so reduced-motion keeps a static glyph.
 							 */
 							<LoaderCircle
 								size={16}
 								aria-hidden="true"
-								className="text-accent motion-safe:animate-spin"
+								className="text-ink-muted motion-safe:animate-spin"
 							/>
 						)}
 					</span>
@@ -2011,7 +2014,16 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					"disabled:text-ink-disabled disabled:hover:bg-transparent",
 				)}
 			>
-				<Icon size={16} aria-hidden="true" className="shrink-0" />
+				<Icon
+					size={16}
+					aria-hidden="true"
+					className={cn(
+						"shrink-0 transition-colors",
+						props.current
+							? "text-ink"
+							: "text-ink-dim group-hover:text-ink-muted",
+					)}
+				/>
 				<span className="truncate">{label}</span>
 				{/*
 				 * Decorative: the accessible name above already carries the chord, so the
@@ -2188,7 +2200,11 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 							"text-ink-muted hover:bg-row-hover hover:text-ink",
 						)}
 					>
-						<Ellipsis size={16} aria-hidden="true" className="shrink-0" />
+						<Ellipsis
+							size={16}
+							aria-hidden="true"
+							className="shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
+						/>
 						<span className="min-w-0 flex-1 truncate text-start">
 							{t("ui.library.page.more")}
 						</span>

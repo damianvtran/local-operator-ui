@@ -42,7 +42,8 @@ const bundle = await build({
 			'export { useUiPreferencesStore, persistedUiPreferences, mergePersistedUiPreferences, migrateUiPreferences, UI_PREFERENCES_VERSION, resolveRightSlotWidth, resolveDrawnRightSlotPane, EMPTY_RIGHT_SLOT_ROUTE, EMPTY_RIGHT_SLOT_MEMORY, DEFAULT_RIGHT_SLOT_WIDTH } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { installRightSlotMemoryFollower, rightSlotKeyForView, admittedFromFor } from "./src/renderer/src/shared/store/right-slot-follower";',
-			'export { RIGHT_SLOT_MEMORY_CAP, memoryPut, memoryCarry, memoryProject, memoryRemove, memoryDismiss, memorySanitize, memoryPruneKeys } from "./src/renderer/src/shared/store/right-slot-memory";',
+			'export { useCanvasStore, FILES_CANVAS_TAB } from "./src/renderer/src/shared/store/canvas-store";',
+			'export { RIGHT_SLOT_MEMORY_CAP, memoryPut, memoryCarry, memoryProject, memoryRemove, memoryDismiss, memorySanitize, memoryPruneKeys, normalizeMemoryPane } from "./src/renderer/src/shared/store/right-slot-memory";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 		loader: "ts",
@@ -75,6 +76,8 @@ const {
 	EMPTY_RIGHT_SLOT_MEMORY,
 	DEFAULT_RIGHT_SLOT_WIDTH,
 	useCanonicalSessionsStore,
+	useCanvasStore,
+	FILES_CANVAS_TAB,
 	installRightSlotMemoryFollower,
 	rightSlotKeyForView,
 	admittedFromFor,
@@ -86,6 +89,7 @@ const {
 	memoryDismiss,
 	memorySanitize,
 	memoryPruneKeys,
+	normalizeMemoryPane,
 } = mod;
 
 /*
@@ -111,13 +115,8 @@ const reset = (overrides = {}) =>
 		rightSlotKey: undefined,
 		rightSlotMemory: EMPTY_RIGHT_SLOT_MEMORY,
 		rightSlotLegacySeed: null,
-		isCanvasOpen: false,
-		isRunPanelOpen: false,
-		isBrowserPaneOpen: false,
-		isConsolePaneOpen: false,
-		isCodeReviewPaneOpen: false,
+		isRightCanvasOpen: false,
 		isAskDrawerOpen: false,
-		askDrawerEvictedPane: null,
 		rightSlotRoute: EMPTY_RIGHT_SLOT_ROUTE,
 		...overrides,
 	});
@@ -129,20 +128,20 @@ const reset = (overrides = {}) =>
 test("(A) a panel opened on one conversation is not there on the next, and returns with the first", () => {
 	reset();
 	sessions().setActiveSession("A-1");
-	prefs().setCanvasOpen(true);
-	assert.equal(prefs().isCanvasOpen, true, "A has its canvas");
+	prefs().setRightCanvasOpen(true);
+	assert.equal(prefs().isRightCanvasOpen, true, "A has its canvas");
 	assert.deepEqual(prefs().rightSlotMemory, [["A-1", "canvas"]]);
 
 	sessions().setActiveSession("A-2");
 	assert.equal(
-		prefs().isCanvasOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"a conversation with no memory opens with no panel (FAIL-ON-MAIN)",
 	);
 
 	sessions().setActiveSession("A-1");
 	assert.equal(
-		prefs().isCanvasOpen,
+		prefs().isRightCanvasOpen,
 		true,
 		"returning to A restores its canvas",
 	);
@@ -151,10 +150,12 @@ test("(A) a panel opened on one conversation is not there on the next, and retur
 /*
  * (B) ADMISSION. A panel opened while drafting belongs to the conversation the
  * draft becomes - moved in the same step as the identity flip, and the draft's
- * entry gone, so the remount has nothing to close and reopen.
+ * entry gone, so the remount has nothing to close and reopen. Unified Right
+ * Canvas tabs stored under the draft key carry over in the same step.
  */
-test("(B) a draft's entry is carried to the session it becomes, and the draft entry goes", () => {
+test("(B) a draft's entry and canvas tabs are carried to the session it becomes, and the draft entry goes", () => {
 	reset();
+	useCanvasStore.setState({ conversations: {} });
 	sessions().setActiveSession("B-origin");
 	const draftKey = sessions().stageDraft();
 	assert.equal(
@@ -162,16 +163,26 @@ test("(B) a draft's entry is carried to the session it becomes, and the draft en
 		draftKey,
 		"a fresh draft's key is the draft's own, not the conversation it was staged from",
 	);
-	prefs().setCanvasOpen(true);
+	useCanvasStore.getState().openCanvasTab(draftKey, FILES_CANVAS_TAB);
 	assert.deepEqual(prefs().rightSlotMemory, [[draftKey, "canvas"]]);
 
 	sessions().updateDraft(draftKey, { sessionId: "B-session" });
 	assert.equal(prefs().rightSlotKey, "B-session", "the identity flip rebinds");
-	assert.equal(prefs().isCanvasOpen, true, "and the panel is still open");
+	assert.equal(prefs().isRightCanvasOpen, true, "and the panel is still open");
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[["B-session", "canvas"]],
 		"carried, not duplicated",
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations["B-session"]?.tabs.length,
+		1,
+		"draft canvas tabs carry over to the admitted session",
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations[draftKey],
+		undefined,
+		"old draft tab entry is removed after admission",
 	);
 });
 
@@ -184,15 +195,15 @@ test("(B) a draft's entry is carried to the session it becomes, and the draft en
 test("(R) leaving a draft for an existing conversation does not carry its pane", () => {
 	reset();
 	sessions().setActiveSession("R-OTHER");
-	prefs().setBrowserPaneOpen(true);
-	assert.deepEqual(prefs().rightSlotMemory, [["R-OTHER", "browser"]]);
+	prefs().setRightCanvasOpen(true);
+	assert.deepEqual(prefs().rightSlotMemory, [["R-OTHER", "canvas"]]);
 
 	const draftKey = sessions().stageDraft();
-	prefs().setCanvasOpen(true);
+	prefs().setRightCanvasOpen(true);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[
-			["R-OTHER", "browser"],
+			["R-OTHER", "canvas"],
 			[draftKey, "canvas"],
 		],
 		"the draft's own entry lives under the draft key",
@@ -201,19 +212,14 @@ test("(R) leaving a draft for an existing conversation does not carry its pane",
 	sessions().setActiveSession("R-OTHER");
 	assert.equal(prefs().rightSlotKey, "R-OTHER");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		true,
 		"the destination keeps ITS OWN pane — no overwrite, no erasure",
-	);
-	assert.equal(
-		prefs().isCanvasOpen,
-		false,
-		"the draft's canvas did not travel",
 	);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[
-			["R-OTHER", "browser"],
+			["R-OTHER", "canvas"],
 			[draftKey, "canvas"],
 		],
 		"both entries stand exactly as they were",
@@ -228,19 +234,16 @@ test("(S) the same abandon leaves a conversation with no memory empty", () => {
 	reset();
 	sessions().setActiveSession("S-PLAIN");
 	const draftKey = sessions().stageDraft();
-	prefs().setCanvasOpen(true);
+	prefs().setRightCanvasOpen(true);
 	assert.deepEqual(prefs().rightSlotMemory, [[draftKey, "canvas"]]);
 
 	sessions().setActiveSession("S-PLAIN");
 	assert.equal(prefs().rightSlotKey, "S-PLAIN");
 	assert.equal(
-		prefs().isCanvasOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"nothing paints on the destination",
 	);
-	assert.equal(prefs().isBrowserPaneOpen, false);
-	assert.equal(prefs().isRunPanelOpen, false);
-	assert.equal(prefs().isConsolePaneOpen, false);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[[draftKey, "canvas"]],
@@ -250,86 +253,96 @@ test("(S) the same abandon leaves a conversation with no memory empty", () => {
 
 /*
  * (C) FAIL-ON-MAIN. The drawer is the one occupant that travels: opened over A's
- * canvas and closed over B it must give B its own pane back, not A's.
+ * canvas and closed over B it must give B its own answer (empty if B had none,
+ * open if B had canvas), never leaking A's state.
  */
-test("(C) a fleet drawer opened on one conversation and closed on another restores the LATTER's pane", () => {
+test("(C) a fleet drawer opened on one conversation and closed on another restores the LATTER's state", () => {
 	reset();
 	sessions().setActiveSession("C-A");
-	prefs().setCanvasOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("C-B");
-	prefs().setBrowserPaneOpen(true);
+	assert.equal(prefs().isRightCanvasOpen, false, "B has no canvas open");
 	sessions().setActiveSession("C-A");
-	assert.equal(prefs().isCanvasOpen, true, "A's canvas is back");
+	assert.equal(prefs().isRightCanvasOpen, true, "A's canvas is back");
 
 	prefs().setAskDrawerOpen(true, "fleet");
 	assert.equal(prefs().isAskDrawerOpen, true);
-	assert.equal(prefs().isCanvasOpen, false, "the drawer holds the one slot");
 	assert.equal(
-		prefs().askDrawerEvictedPane,
-		null,
-		"bound mode records no borrow: the memory is the record",
+		prefs().isRightCanvasOpen,
+		false,
+		"the drawer holds the one slot",
 	);
 
 	sessions().setActiveSession("C-B");
 	assert.equal(prefs().isAskDrawerOpen, true, "the drawer follows the user");
-	assert.equal(
-		prefs().isBrowserPaneOpen,
-		false,
-		"and the pane under it is off",
-	);
+	assert.equal(prefs().isRightCanvasOpen, false, "B has no canvas under it");
 
 	prefs().setAskDrawerOpen(false, "fleet");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
-		true,
-		"closing gives B the pane B had (FAIL-ON-MAIN: main puts A's canvas back)",
+		prefs().isRightCanvasOpen,
+		false,
+		"closing over B restores B's empty state, never A's canvas",
 	);
-	assert.equal(prefs().isCanvasOpen, false, "and never A's");
+
+	// And when B DOES have a remembered canvas, closing over B restores B's canvas.
+	prefs().setRightCanvasOpen(true);
+	sessions().setActiveSession("C-A");
+	prefs().setAskDrawerOpen(true, "fleet");
+	sessions().setActiveSession("C-B");
+	prefs().setAskDrawerOpen(false, "fleet");
+	assert.equal(
+		prefs().isRightCanvasOpen,
+		true,
+		"closing gives B the canvas B remembered",
+	);
 });
 
 /*
  * (D) ASKS PRECEDENCE. The drawer borrows over the remembered panel, writes no
  * memory of its own, and gives the memory back on close.
  */
-test("(D) the asks drawer borrows the slot over a remembered panel and never writes the memory", () => {
+test("(D) the fleet asks drawer borrows the slot over a remembered panel and never writes the memory", () => {
 	reset();
 	sessions().setActiveSession("D-A");
-	prefs().setCanvasOpen(true);
-	prefs().setAskDrawerOpen(true, "session");
-	assert.equal(prefs().isCanvasOpen, false);
+	prefs().setRightCanvasOpen(true);
+	prefs().setAskDrawerOpen(true, "fleet");
+	assert.equal(prefs().isRightCanvasOpen, false);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
 		[["D-A", "canvas"]],
 		"the drawer is not memory",
 	);
-	prefs().setAskDrawerOpen(false, "session");
-	assert.equal(prefs().isCanvasOpen, true, "the close restores the canvas");
+	prefs().setAskDrawerOpen(false, "fleet");
+	assert.equal(
+		prefs().isRightCanvasOpen,
+		true,
+		"the close restores the canvas",
+	);
 	assert.deepEqual(prefs().rightSlotMemory, [["D-A", "canvas"]]);
 });
 
 /*
  * (D2) THE PRESSED CLOSE (#1079). Same drawer, same slot, different request: the
- * rail's lit item (and its chord) asks for an EMPTY slot, so the pane the drawer
+ * lit item (and its chord) asks for an EMPTY slot, so the pane the drawer
  * borrowed is not handed back and the conversation is left remembering nothing.
- * The give-back stays the WITHDRAWING close's behaviour, which (D) and (K) pin.
  */
 test("(D2) the pressed close empties the slot: the entry goes and the pane does not return", () => {
 	reset();
 	sessions().setActiveSession("D2-A");
-	prefs().setBrowserPaneOpen(true);
-	assert.deepEqual(prefs().rightSlotMemory, [["D2-A", "browser"]]);
-	prefs().setAskDrawerOpen(true, "session");
+	prefs().setRightCanvasOpen(true);
+	assert.deepEqual(prefs().rightSlotMemory, [["D2-A", "canvas"]]);
+	prefs().setAskDrawerOpen(true, "fleet");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"the drawer holds the one slot",
 	);
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	assert.equal(prefs().isAskDrawerOpen, false);
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		false,
-		"the displaced browser does NOT come back - the press asked for an empty slot",
+		"the displaced canvas does NOT come back - the press asked for an empty slot",
 	);
 	assert.deepEqual(
 		prefs().rightSlotMemory,
@@ -345,38 +358,29 @@ test("(D2) the pressed close empties the slot: the entry goes and the pane does 
 	sessions().setActiveSession("D2-B");
 	sessions().setActiveSession("D2-A");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"switching away and back shows no panel",
 	);
 	/* The ENTRY, not the pane, is what went: a later open still writes normally. */
-	prefs().setBrowserPaneOpen(true);
-	assert.deepEqual(prefs().rightSlotMemory, [["D2-A", "browser"]]);
+	prefs().setRightCanvasOpen(true);
+	assert.deepEqual(prefs().rightSlotMemory, [["D2-A", "canvas"]]);
 });
 
 /*
- * (D3) UNBOUND, the same press drops the per-run borrow record rather than
- * restoring it - the sibling of (K), where the withdrawing close gives the pane
- * back.
+ * (D3) UNBOUND, closing the fleet drawer leaves the canvas closed (session
+ * asks moved to the in-flow above-composer AskBar, retiring `askDrawerEvictedPane`).
  */
-test("(D3) unbound, the pressed close drops askDrawerEvictedPane instead of restoring it", () => {
+test("(D3) unbound, the pressed close leaves the right slot empty", () => {
 	reset();
-	prefs().setCanvasOpen(true);
-	prefs().setAskDrawerOpen(true, "session");
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		"isCanvasOpen",
-		"unbound keeps the per-run borrow record",
-	);
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	prefs().setRightCanvasOpen(true);
+	prefs().setAskDrawerOpen(true, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, true);
+	assert.equal(prefs().isRightCanvasOpen, false);
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	assert.equal(prefs().isAskDrawerOpen, false);
 	assert.equal(
-		prefs().askDrawerEvictedPane,
-		null,
-		"the record is dropped, not given back",
-	);
-	assert.equal(
-		prefs().isCanvasOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"and the canvas it displaced does not return",
 	);
@@ -384,21 +388,11 @@ test("(D3) unbound, the pressed close drops askDrawerEvictedPane instead of rest
 });
 
 /*
- * (D4) THE PRESSED CLOSE SPENDS A PENDING LEGACY SEED (#1079, agent review round 1
- * R2; taken rather than deferred, widened past the arm the finding named).
- *
- * The seed is the migrated profile's "this window was looking at that pane": it is
- * HELD while there is no conversation to plant it on, and it plants itself on the
- * first session to bind. A close the user asked for is a request that the slot be
- * EMPTY, so a seed left standing answers the press with the very pane it emptied -
- * one hop later, on a conversation the press never named. BOTH shapes of "no
- * conversation to hold it yet" are walked here, because they are different arms in
- * the store (`bindRightSlotKey(null)` writes `rightSlotKey: null`; a profile that has
- * not bound at all still carries `undefined`), and the rule has to hold in both.
+ * (D4) THE PRESSED CLOSE SPENDS A PENDING LEGACY SEED (#1079, agent review round 1 R2).
  */
 test("(D4) the pressed close spends a pending legacy seed instead of planting it one hop later", () => {
 	/* The finding's own repro: a bind that named no conversation. */
-	reset({ rightSlotKey: null, rightSlotLegacySeed: "browser" });
+	reset({ rightSlotKey: null, rightSlotLegacySeed: "canvas" });
 	prefs().setAskDrawerOpen(true, "fleet");
 	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	assert.equal(
@@ -408,39 +402,35 @@ test("(D4) the pressed close spends a pending legacy seed instead of planting it
 	);
 	prefs().bindRightSlotKey("RV-A");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"so the first conversation inherits no pane",
 	);
 	assert.deepEqual(prefs().rightSlotMemory, [], "and remembers nothing");
 
 	/* The other shape: never bound at all, so the key is still `undefined`. */
-	reset({ rightSlotLegacySeed: "browser" });
-	prefs().setAskDrawerOpen(true, "session");
-	prefs().setAskDrawerOpen(false, "session", { dismissSlot: true });
+	reset({ rightSlotLegacySeed: "canvas" });
+	prefs().setAskDrawerOpen(true, "fleet");
+	prefs().setAskDrawerOpen(false, "fleet", { dismissSlot: true });
 	prefs().bindRightSlotKey("RV-B");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"an unbound press spends it too, or the same pane arrives a hop later",
 	);
 	assert.deepEqual(prefs().rightSlotMemory, []);
 
-	/*
-	 * AND A CLOSE NOBODY ASKED FOR STILL PLANTS IT, which is `main`'s behaviour and
-	 * the reason the spend belongs to the dismiss arm rather than to every close: a
-	 * withdrawal hands the displaced pane back, and the seed is that same pane.
-	 */
-	reset({ rightSlotLegacySeed: "browser" });
-	prefs().setAskDrawerOpen(true, "session");
-	prefs().setAskDrawerOpen(false, "session");
+	/* A withdrawal still leaves the seed to do its work. */
+	reset({ rightSlotLegacySeed: "canvas" });
+	prefs().setAskDrawerOpen(true, "fleet");
+	prefs().setAskDrawerOpen(false, "fleet");
 	prefs().bindRightSlotKey("RV-C");
 	assert.equal(
-		prefs().isBrowserPaneOpen,
+		prefs().isRightCanvasOpen,
 		true,
 		"a withdrawal leaves the seed to do its work",
 	);
-	assert.deepEqual(prefs().rightSlotMemory, [["RV-C", "browser"]]);
+	assert.deepEqual(prefs().rightSlotMemory, [["RV-C", "canvas"]]);
 });
 
 /*
@@ -461,7 +451,7 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 		...prefs(),
 		rightSlotKey: "s-1",
 		rightSlotMemory: [
-			["draft:abc", "run"],
+			["draft:abc", "canvas"],
 			["s-1", "canvas"],
 		],
 	});
@@ -471,6 +461,7 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 		"a draft is a launch's own row and does not go to disk",
 	);
 	for (const key of [
+		"isRightCanvasOpen",
 		"isCanvasOpen",
 		"isRunPanelOpen",
 		"isBrowserPaneOpen",
@@ -487,7 +478,7 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 	assert.equal("rightSlotMemory" in persisted, true);
 	assert.equal("rightSlotLegacySeed" in persisted, true);
 
-	// The migration chain: a v2 blob's flags become the one-shot seed and go.
+	// The migration chain: a v1 blob's flags become the one-shot seed and go.
 	const migrated = migrateUiPreferences(
 		{
 			isCanvasOpen: true,
@@ -498,11 +489,6 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 			rightSlotWidth: 700,
 			themeName: "dracula",
 		},
-		/*
-		 * VERSION 1, not 2: `main`'s blobs are v1, so the chain that a real upgrading
-		 * profile runs is v<2 (the chat-measure delete) and v<3 (the seed) together.
-		 * The v2->v3 hop is asserted on its own below.
-		 */
 		1,
 	);
 	assert.equal(migrated.rightSlotLegacySeed, "canvas");
@@ -516,25 +502,23 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 	])
 		assert.equal(key in migrated, false, `${key} must not survive the chain`);
 
-	// The v2 -> v3 hop alone, for a blob the neighbouring lane already migrated.
-	const fromV2 = migrateUiPreferences(
+	// Retired RunPanel flag drops cleanly on v2 -> current migration (Overview Card owns run details).
+	const fromV2Run = migrateUiPreferences(
 		{ isRunPanelOpen: true, themeName: "dark" },
 		2,
 	);
-	assert.equal(fromV2.rightSlotLegacySeed, "run");
-	assert.equal("isRunPanelOpen" in fromV2, false);
+	assert.equal(fromV2Run.rightSlotLegacySeed, undefined);
+	assert.equal("isRunPanelOpen" in fromV2Run, false);
 
-	/*
-	 * AND THE CHAIN IS IDEMPOTENT: a v3 blob is carried through the later steps
-	 * untouched except for what those steps SEED - the appearance layers and, since
-	 * v7, the palette's row order - which is what makes a rebase onto a sibling
-	 * lane's step a conflict with no behaviour in it. A blob already AT the current
-	 * version is the harder case and comes back byte-identical.
-	 */
-	assert.deepEqual(migrateUiPreferences(migrated, 3), {
-		...migrated,
-		paletteSort: "best",
-	});
+	// Legacy browser/console/code flags normalize to the unified `"canvas"` seed.
+	const fromV2Browser = migrateUiPreferences(
+		{ isBrowserPaneOpen: true, themeName: "dark" },
+		2,
+	);
+	assert.equal(fromV2Browser.rightSlotLegacySeed, "canvas");
+	assert.equal("isBrowserPaneOpen" in fromV2Browser, false);
+
+	// Idempotent at current version.
 	assert.deepEqual(
 		migrateUiPreferences(migrated, UI_PREFERENCES_VERSION),
 		migrated,
@@ -548,11 +532,7 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 	assert.equal(folded.rightSlotWidth, 900);
 	assert.equal("canvasWidth" in folded, false);
 
-	/*
-	 * `current` IS A FRESH LAUNCH'S STORE, which is what hydration hands the merge:
-	 * reset rather than the live state, so the assertion below about the bind is about
-	 * the merge's rule rather than about whatever the previous cell left bound.
-	 */
+	// Hydration sanitizes legacy entries (`browser|console|code` -> `canvas`), drops `run` & `draft:`.
 	reset();
 	const hydrated = mergePersistedUiPreferences(
 		{
@@ -561,6 +541,7 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 				["a", "run"],
 				["draft:x", "canvas"],
 				["a", "console"],
+				["d", "run"],
 				42,
 				[],
 				["c"],
@@ -569,41 +550,40 @@ test("(E) the memory persists without drafts, migrates from the global flags, an
 		},
 		prefs(),
 	);
-	assert.deepEqual(hydrated.rightSlotMemory, [["a", "console"]]);
+	assert.deepEqual(hydrated.rightSlotMemory, [["a", "canvas"]]);
 	assert.equal(hydrated.rightSlotLegacySeed, "canvas");
 	assert.equal(hydrated.rightSlotKey, undefined, "the bind is not restored");
-	assert.equal(hydrated.isCanvasOpen, false, "a flag in the blob is refused");
+	assert.equal(
+		hydrated.isRightCanvasOpen,
+		false,
+		"a flag in the blob is refused",
+	);
 
-	/*
-	 * THE SEED IS DISK TOO (agent review round 1, F2): a hand-edited blob's
-	 * `rightSlotLegacySeed` must not survive the merge, or the first bind would
-	 * plant it; a real pane name still applies.
-	 */
+	// Hostile / retired seeds drop; legacy canvas-family seeds normalize to `"canvas"`.
 	const hostileSeed = mergePersistedUiPreferences(
 		{ rightSlotLegacySeed: "bogus" },
 		prefs(),
 	);
-	assert.equal(
-		hostileSeed.rightSlotLegacySeed,
-		null,
-		"a value that is not one of the four panes is dropped",
+	assert.equal(hostileSeed.rightSlotLegacySeed, null);
+	const retiredRunSeed = mergePersistedUiPreferences(
+		{ rightSlotLegacySeed: "run" },
+		prefs(),
 	);
-	const realSeed = mergePersistedUiPreferences(
+	assert.equal(retiredRunSeed.rightSlotLegacySeed, null);
+	const legacyConsoleSeed = mergePersistedUiPreferences(
 		{ rightSlotLegacySeed: "console" },
 		prefs(),
 	);
-	assert.equal(realSeed.rightSlotLegacySeed, "console", "a real seed persists");
+	assert.equal(
+		legacyConsoleSeed.rightSlotLegacySeed,
+		"canvas",
+		"legacy console seed normalizes to unified canvas",
+	);
+	assert.equal(normalizeMemoryPane("browser"), "canvas");
+	assert.equal(normalizeMemoryPane("code"), "canvas");
+	assert.equal(normalizeMemoryPane("run"), null);
 });
 
-/*
- * (E2) A PARTIAL STATE PERSISTS AN EMPTY MEMORY RATHER THAN THROWING (#906 CI).
- * The header-identity fixture builds the slice from exactly three fields — no
- * memory exists in that state — and the write filter used to read `.filter` off
- * the missing field, which took the desktop suite down on CI (its esbuild
- * data:URL stack frames then stalled the job's log until the cap). A serializer
- * must not treat "we could not find out" as fatal: a state with no memory has no
- * entries to write, and the honest persisted output is an empty memory.
- */
 test("(E2) a partial state without a memory persists an empty one rather than throwing (#906 CI)", () => {
 	const persisted = persistedUiPreferences({
 		profileRecents: { agent: ["coder"], team: [] },
@@ -620,62 +600,51 @@ test("(E2) a partial state without a memory persists an empty one rather than th
  * held across a bind with no conversation.
  */
 test("(F) the legacy seed lands once, on a session, and never on a draft", () => {
-	reset({ rightSlotLegacySeed: "run" });
+	reset({ rightSlotLegacySeed: "canvas" });
 	prefs().bindRightSlotKey("draft:f-1");
 	assert.equal(
 		prefs().rightSlotLegacySeed,
 		null,
 		"a draft drops the seed rather than planting it",
 	);
-	assert.equal(prefs().isRunPanelOpen, false);
+	assert.equal(prefs().isRightCanvasOpen, false);
 	assert.deepEqual(prefs().rightSlotMemory, []);
 
-	reset({ rightSlotLegacySeed: "run" });
+	reset({ rightSlotLegacySeed: "canvas" });
 	prefs().bindRightSlotKey(null);
 	assert.equal(
 		prefs().rightSlotLegacySeed,
-		"run",
+		"canvas",
 		"no conversation holds the seed",
 	);
-	assert.equal(prefs().isRunPanelOpen, false);
+	assert.equal(prefs().isRightCanvasOpen, false);
 
 	prefs().bindRightSlotKey("f-2");
 	assert.equal(
-		prefs().isRunPanelOpen,
+		prefs().isRightCanvasOpen,
 		true,
 		"the session it lands on opens it",
 	);
 	assert.equal(prefs().rightSlotLegacySeed, null, "and the seed is spent");
-	assert.deepEqual(prefs().rightSlotMemory, [["f-2", "run"]]);
+	assert.deepEqual(prefs().rightSlotMemory, [["f-2", "canvas"]]);
 
 	prefs().bindRightSlotKey("f-3");
 	assert.equal(
-		prefs().isRunPanelOpen,
+		prefs().isRightCanvasOpen,
 		false,
 		"the next conversation inherits nothing",
 	);
 
 	// A session that already has an entry keeps its own answer.
-	reset({ rightSlotLegacySeed: "browser" });
-	prefs().bindRightSlotKey("f-4");
-	prefs().setCanvasOpen(true);
 	reset({
-		rightSlotLegacySeed: "browser",
+		rightSlotLegacySeed: "canvas",
 		rightSlotMemory: [["f-4", "canvas"]],
 	});
 	prefs().bindRightSlotKey("f-4");
-	assert.equal(
-		prefs().isCanvasOpen,
-		true,
-		"the profile's own choice outranks a flag from before the memory",
-	);
-	assert.equal(prefs().rightSlotLegacySeed, "browser");
+	assert.equal(prefs().isRightCanvasOpen, true);
+	assert.equal(prefs().rightSlotLegacySeed, "canvas");
 
-	/*
-	 * AND A HOSTILE SEED PLANTS NOTHING (agent review round 1, F2): the merge's
-	 * drop is what the bind reads, so a hand-edited blob cannot turn "bogus" into
-	 * an entry — where the same path with a real value still plants.
-	 */
+	// A hostile seed plants nothing.
 	reset();
 	const hostile = mergePersistedUiPreferences(
 		{ rightSlotLegacySeed: "bogus" },
@@ -685,9 +654,10 @@ test("(F) the legacy seed lands once, on a session, and never on a draft", () =>
 		rightSlotLegacySeed: hostile.rightSlotLegacySeed,
 	});
 	prefs().bindRightSlotKey("f-5");
-	assert.equal(prefs().isCanvasOpen, false);
+	assert.equal(prefs().isRightCanvasOpen, false);
 	assert.deepEqual(prefs().rightSlotMemory, [], "nothing was planted");
 
+	// A legacy console seed normalizes to canvas and plants cleanly.
 	reset();
 	const real = mergePersistedUiPreferences(
 		{ rightSlotLegacySeed: "console" },
@@ -697,8 +667,12 @@ test("(F) the legacy seed lands once, on a session, and never on a draft", () =>
 		rightSlotLegacySeed: real.rightSlotLegacySeed,
 	});
 	prefs().bindRightSlotKey("f-6");
-	assert.equal(prefs().isConsolePaneOpen, true, "a real seed still applies");
-	assert.deepEqual(prefs().rightSlotMemory, [["f-6", "console"]]);
+	assert.equal(
+		prefs().isRightCanvasOpen,
+		true,
+		"a normalized legacy seed applies",
+	);
+	assert.deepEqual(prefs().rightSlotMemory, [["f-6", "canvas"]]);
 });
 
 /*
@@ -709,11 +683,11 @@ test("(F) the legacy seed lands once, on a session, and never on a draft", () =>
 test("(G) a forgotten key loses its memory, an unanswered archive does not, a settled one does", () => {
 	reset();
 	sessions().setActiveSession("G-A");
-	prefs().setCanvasOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("G-B");
-	prefs().setRunPanelOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("G-C");
-	prefs().setBrowserPaneOpen(true);
+	prefs().setRightCanvasOpen(true);
 	assert.equal(prefs().rightSlotMemory.length, 3);
 
 	useCanonicalSessionsStore.setState({
@@ -758,47 +732,39 @@ test("(G) a forgotten key loses its memory, an unanswered archive does not, a se
 
 	// And the forgotten key does not restore: returning to it opens nothing.
 	sessions().setActiveSession("G-B");
-	assert.equal(prefs().isRunPanelOpen, false);
+	assert.equal(prefs().isRightCanvasOpen, false);
 
 	useCanonicalSessionsStore.setState({ forgotten: {}, archiveFacts: {} });
 });
 
 /*
- * (H) A PROGRAMMATIC WRITER. `setActiveSession` then a pane setter - the order
- * app.tsx's reveals and the attachment opens keep - writes the NAMED conversation
- * and nothing else.
+ * (H) A PROGRAMMATIC WRITER. `setActiveSession` then an open writes the NAMED
+ * conversation and nothing else.
  */
 test("(H) setActiveSession then an open writes only the conversation named", () => {
 	reset();
 	sessions().setActiveSession("H-A");
-	prefs().setCanvasOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("H-B");
-	prefs().setBrowserPaneOpen(true);
+	prefs().setRightCanvasOpen(true);
 	assert.deepEqual(prefs().rightSlotMemory, [
 		["H-A", "canvas"],
-		["H-B", "browser"],
+		["H-B", "canvas"],
 	]);
-	assert.equal(prefs().isCanvasOpen, false);
-	assert.equal(prefs().isBrowserPaneOpen, true);
+	assert.equal(prefs().isRightCanvasOpen, true);
 });
 
 /*
- * (I) A REMEMBERED RUN PANEL ON A CONVERSATION WITH NO RUN DETAILS DRAWS ITS
- * NOTICE (the always-visible rail, D2). It used to resolve to nothing drawn (#868):
- * the run panel's mount needed a model, so a claim without one would have reserved
- * an empty band. The slot now mounts a notice there ("Reading this conversation's
- * run…"), so the claim is drawn at the slot's one default width
- * (`DEFAULT_RIGHT_SLOT_WIDTH`) from the moment the conversation opens - no reflow
- * when its frame lands. A route with no chat surface still draws nothing.
+ * (I) A REMEMBERED CANVAS DRAWS ON A CHAT ROUTE AND NOT ON A NON-CHAT ROUTE.
  */
-test("(I) a remembered run panel draws on a conversation whose frame is not read yet (D2)", () => {
+test("(I) a remembered right canvas draws on a chat route at the 50% split default", () => {
 	reset();
 	sessions().setActiveSession("I-A");
-	prefs().setRunPanelOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("I-B");
-	assert.equal(prefs().isRunPanelOpen, false, "B never opened it");
+	assert.equal(prefs().isRightCanvasOpen, false, "B never opened it");
 	sessions().setActiveSession("I-A");
-	assert.equal(prefs().isRunPanelOpen, true, "and A's is remembered");
+	assert.equal(prefs().isRightCanvasOpen, true, "and A's is remembered");
 
 	useUiPreferencesStore.setState({
 		rightSlotRoute: { mounted: false, session: false },
@@ -809,34 +775,30 @@ test("(I) a remembered run panel draws on a conversation whose frame is not read
 	useUiPreferencesStore.setState({
 		rightSlotRoute: { mounted: true, session: true },
 	});
-	assert.equal(resolveDrawnRightSlotPane(prefs()), "run");
-	assert.equal(resolveRightSlotWidth(1400, prefs()), DEFAULT_RIGHT_SLOT_WIDTH);
+	assert.equal(resolveDrawnRightSlotPane(prefs()), "canvas");
+	assert.equal(resolveRightSlotWidth(1400, prefs()), 700);
 });
 
 /*
  * (J) ONE WIDTH (#677). The memory is per conversation and the width is not: a
- * switch does not resize the column whichever occupant arrives.
+ * switch does not resize the column.
  */
-test("(J) the shared width is identical across a switch between two remembered panes", () => {
+test("(J) the shared width is identical across a switch between two remembered conversations", () => {
 	reset();
-	/*
-	 * A route that can draw the slot at all: `rightSlotWidth` answers for a DRAWN
-	 * pane (#868), so an unmounted route resolves 0 whatever the memory says.
-	 */
 	useUiPreferencesStore.setState({
 		rightSlotRoute: { mounted: true, session: true },
 	});
 	prefs().setRightSlotWidth(700);
 	sessions().setActiveSession("J-A");
-	prefs().setRunPanelOpen(true);
+	prefs().setRightCanvasOpen(true);
 	sessions().setActiveSession("J-B");
-	prefs().setBrowserPaneOpen(true);
+	prefs().setRightCanvasOpen(true);
 	assert.equal(resolveRightSlotWidth(1400, prefs()), 700);
 	sessions().setActiveSession("J-A");
 	assert.equal(resolveRightSlotWidth(1400, prefs()), 700);
-	assert.equal(resolveDrawnRightSlotPane(prefs()), "run");
+	assert.equal(resolveDrawnRightSlotPane(prefs()), "canvas");
 	sessions().setActiveSession("J-B");
-	assert.equal(resolveDrawnRightSlotPane(prefs()), "browser");
+	assert.equal(resolveDrawnRightSlotPane(prefs()), "canvas");
 	assert.equal(
 		resolveRightSlotWidth(1400, prefs()),
 		700,
@@ -846,27 +808,23 @@ test("(J) the shared width is identical across a switch between two remembered p
 
 /*
  * (K) UNBOUND. Stories, the desktop rigs and the mini window bind nothing, so the
- * setters are the global flags they always were - including the drawer's borrow,
- * which has no memory to lean on there.
+ * setter behaves as a direct boolean, including the drawer's borrow record.
  */
-test("(K) unbound, the setters behave exactly as the global flags did", () => {
+test("(K) unbound, the setters behave as global flags with mutual exclusion", () => {
 	reset();
 	assert.equal(
 		prefs().rightSlotKey,
 		undefined,
 		"this cell is the unbound store",
 	);
-	prefs().setCanvasOpen(true);
-	assert.equal(prefs().isCanvasOpen, true);
+	prefs().setRightCanvasOpen(true);
+	assert.equal(prefs().isRightCanvasOpen, true);
 	assert.deepEqual(prefs().rightSlotMemory, [], "unbound writes no memory");
-	prefs().setAskDrawerOpen(true, "session");
-	assert.equal(
-		prefs().askDrawerEvictedPane,
-		"isCanvasOpen",
-		"unbound keeps the per-run borrow record",
-	);
-	prefs().setAskDrawerOpen(false, "session");
-	assert.equal(prefs().isCanvasOpen, true, "and gives the pane back");
+	prefs().setAskDrawerOpen(true, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, true);
+	assert.equal(prefs().isRightCanvasOpen, false);
+	prefs().setAskDrawerOpen(false, "fleet");
+	assert.equal(prefs().isAskDrawerOpen, false);
 	assert.deepEqual(prefs().rightSlotMemory, []);
 });
 
@@ -874,13 +832,13 @@ test("(K) unbound, the setters behave exactly as the global flags did", () => {
  * The pure halves, driven directly so a failure names the rule rather than a
  * transition: these are what the store's writers and the follower's prune read.
  */
-test("(P) the memory algebra: carry moves, remove is pane-scoped, project is the overlay's", () => {
+test("(P) the memory algebra: carry moves, remove retracts, project reflects ask overlay", () => {
 	const base = [
-		["x", "run"],
+		["x", "canvas"],
 		["draft:y", "canvas"],
 	];
 	assert.deepEqual(memoryCarry(base, "draft:y", "y"), [
-		["x", "run"],
+		["x", "canvas"],
 		["y", "canvas"],
 	]);
 	assert.deepEqual(
@@ -888,16 +846,11 @@ test("(P) the memory algebra: carry moves, remove is pane-scoped, project is the
 		base,
 		"nothing to carry is not a change",
 	);
-	assert.deepEqual(
-		memoryRemove(base, "x", "canvas"),
-		base,
-		"a close only retracts its own pane",
-	);
-	assert.deepEqual(memoryRemove(base, "x", "run"), [["draft:y", "canvas"]]);
+	assert.deepEqual(memoryRemove(base, "x", "canvas"), [["draft:y", "canvas"]]);
 	assert.deepEqual(
 		memoryDismiss(base, "x"),
 		[["draft:y", "canvas"]],
-		"a dismissal drops the entry whatever pane it names",
+		"a dismissal drops the entry",
 	);
 	assert.equal(
 		memoryDismiss(base, "missing"),
@@ -905,18 +858,10 @@ test("(P) the memory algebra: carry moves, remove is pane-scoped, project is the
 		"nothing to drop is not a change: the same array back, so the store skips the write",
 	);
 	assert.deepEqual(memoryProject(base, "x", false), {
-		isCanvasOpen: false,
-		isRunPanelOpen: true,
-		isBrowserPaneOpen: false,
-		isConsolePaneOpen: false,
-		isCodeReviewPaneOpen: false,
+		isRightCanvasOpen: true,
 	});
 	assert.deepEqual(memoryProject(base, "x", true), {
-		isCanvasOpen: false,
-		isRunPanelOpen: false,
-		isBrowserPaneOpen: false,
-		isConsolePaneOpen: false,
-		isCodeReviewPaneOpen: false,
+		isRightCanvasOpen: false,
 	});
 	assert.deepEqual(
 		memoryProject(base, null, false),
@@ -1003,31 +948,25 @@ test("(Q) the follower's key is the pane's identity, and only an admission carri
 });
 
 /*
- * (L) THE CODE PANE DRAWS BEFORE THE CAPABILITY IS KNOWN (the always-visible rail,
- * D3). It used to wait on a `codeReview` route fact that started false while
- * `capabilities.data` was pending (agent review round 2, M1 pinned the late
- * `true` getting through). The capability is no longer a route fact: the slot
- * draws the pane on any chat route, and the pane itself says "checking" until the
- * capability answers - so the lit item and the drawn column agree from the first
- * frame, through the real setter.
+ * (L) REVEAL CODE REVIEW CLAIMS THE UNIFIED RIGHT CANVAS ON A CHAT ROUTE.
  */
-test("(L) a remembered code review pane draws on a chat route whatever the capability (D3)", () => {
+test("(L) revealCodeReviewPane opens the unified right canvas on a chat route", () => {
 	reset();
 	useUiPreferencesStore.setState({
 		rightSlotRoute: { mounted: false, session: false },
 	});
-	prefs().setCodeReviewPaneOpen(true);
+	prefs().revealCodeReviewPane();
 	assert.equal(
 		resolveDrawnRightSlotPane(prefs()),
 		null,
 		"no chat surface, nothing drawn",
 	);
 	prefs().setRightSlotRoute({ mounted: true, session: true });
-	assert.equal(resolveDrawnRightSlotPane(prefs()), "code");
+	assert.equal(resolveDrawnRightSlotPane(prefs()), "canvas");
 	prefs().setRightSlotWidth(DEFAULT_RIGHT_SLOT_WIDTH);
 	assert.equal(
 		resolveRightSlotWidth(1400, prefs()),
 		DEFAULT_RIGHT_SLOT_WIDTH,
-		"and the drawn pane reserves the slot's one width again",
+		"and the drawn pane reserves the slot's dragged width",
 	);
 });

@@ -3,7 +3,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { CanvasViewMode } from "@shared/store/canvas-store";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import { FILES_CANVAS_TAB, useCanvasStore } from "@shared/store/canvas-store";
 import { useUndoManagerStore } from "@shared/store/undo-manager-store";
 import {
 	FilePlus,
@@ -219,6 +219,16 @@ type CanvasProps = {
 	 * claim about one.
 	 */
 	goalPresent?: boolean;
+	/**
+	 * When hosted inside the unified `RightCanvas`, omit the legacy 40px header,
+	 * `<ViewSwitcher>`, and `<CanvasTabs>` and render the view requested by the
+	 * active unified tab directly.
+	 */
+	embedded?: boolean;
+	/** Forced view mode when `embedded` is true. */
+	embeddedView?: CanvasViewMode;
+	/** Callback when clicking a linked project inside an embedded chooser tab. */
+	onOpenProjectTab?: (projectId: string, title: string) => void;
 };
 
 /**
@@ -483,6 +493,9 @@ const CanvasComponent: FC<CanvasProps> = ({
 	goalHistoryTruncated = false,
 	goalCapable = false,
 	goalPresent = false,
+	embedded = false,
+	embeddedView,
+	onOpenProjectTab,
 }) => {
 	// Standalone stories retain their hook, but a chat-mounted pane consumes the
 	// parent's inventory rather than issuing a second pagination/backfill loop.
@@ -683,9 +696,10 @@ const CanvasComponent: FC<CanvasProps> = ({
 	 * would make this fallback a second writer of the user's preference.
 	 */
 	const views = canvasViews(goalCapable);
-	const storedView = canvasState?.viewMode;
-	const currentView: CanvasViewMode =
-		storedView && views.some((view) => view.value === storedView)
+	const storedView = embeddedView ?? canvasState?.viewMode;
+	const currentView: CanvasViewMode = embeddedView
+		? embeddedView
+		: storedView && views.some((view) => view.value === storedView)
 			? storedView
 			: "documents";
 	/*
@@ -836,153 +850,90 @@ const CanvasComponent: FC<CanvasProps> = ({
 		<section
 			aria-label={t("ui.canvas.shell.canvas")}
 			data-tour-tag="canvas-container"
-			/*
-			 * The boundary the canvas's own `⌘N` is scoped to
-			 * (`features/chat/keyboard-scopes.ts`): a press from inside this element
-			 * is the pane's, and one from the dock's resize divider or the sidebar beside
-			 * it is the page's. It sits on the pane's own root rather than on the
-			 * dock wrapper so the divider — chrome, not a document action — is
-			 * outside it.
-			 */
 			data-canvas-shortcuts
-			data-glass-region="pane"
-			className={cn("panel-top-pad flex h-full flex-col bg-elevated")}
+			data-glass-region={embedded ? undefined : "pane"}
+			className={cn(
+				"flex min-h-0 flex-1 flex-col bg-elevated",
+				!embedded && "panel-top-pad h-full",
+			)}
 		>
-			{/*
-			 * One 40px chrome bar: what you are looking at on the left, what you
-			 * can do about it on the right, and the dismiss last. The two file
-			 * actions keep `icon-sm` so the whole bar reads as chrome rather than
-			 * as content — the same weight relationship Zed and VS Code use
-			 * between a dock's title bar and the editor under it.
-			 *
-			 * NO GROUND OF ITS OWN. It was `sunken`, which is what made the pane's icon
-			 * row a band whose background differed from the pane's body — the operator's
-			 * report. Transparent is the fix rather than a smaller band: the icons float
-			 * on the dock's own ground, so the pane reads as ONE surface from its top
-			 * edge down.
-			 *
-			 * What carries their legibility is the ladder's own ink floors rather than a
-			 * band, and they are measured rather than assumed: across the 59 palettes the
-			 * inactive segments' `ink-muted` reaches 6.23:1 on `canvas` at its worst
-			 * (`kanagawaLotus`) and the segment that is selected takes `surface` + `ink`,
-			 * which is 8.01:1 on `canvas` at its worst (`rosePineDawn`) and 8.15:1 on
-			 * `surface` (`catppuccinFrappe`). The bar's own contrast is unchanged by this
-			 * pass: what moved under the icons is the ground, not the ink.
-			 *
-			 * The tab strip below keeps `sunken`, and it is now the only recessed track
-			 * in the pane — which is this app's idiom for a control group's track (the
-			 * `ViewSwitcher`'s own note says the same) and is what keeps the selected
-			 * tab's `surface` reading as continuous with the document.
-			 */}
-			<div
-				className={cn(
-					"flex h-10 shrink-0 items-center justify-between gap-2 px-2",
-					/*
-					 * THE CONTROLS' CORNER, RESERVED (chat redesign §J4). On Windows and Linux
-					 * Electron draws the caption buttons into the client area's top-right 40px,
-					 * and a pane's toolbar is the row that reaches the window's right edge while
-					 * that pane is open - so its trailing control has to end before them.
-					 *
-					 * PADDING here where the chat header uses a spacer, and the difference is the
-					 * row rather than the rule: this row is a single `justify-between` line whose
-					 * last child IS the control that must clear the buttons, so reserving the
-					 * width at the end is the same thing as moving it left. The header cannot use
-					 * padding because its action cluster is `ml-auto` inside a row that can wrap,
-					 * and padding there would spend the buttons' width on the wrapped line too.
-					 * `max(0.5rem, ...)` keeps the row's own 8px at rest, which is where
-					 * `--chrome-inset-end` is 0 (macOS, and every native-frame launch). The inset
-					 * is the shell's `--chrome-inset-end-pane` - the OS buttons' width LESS the 44px
-					 * panel rail that now stands under their trailing part (#872) - with the full
-					 * inset as the fallback for a pane rendered outside the shell.
-					 */
-					"[padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
-				)}
-			>
-				<ViewSwitcher
-					current={currentView}
-					onChange={setCurrentView}
-					/*
-					 * THE SAME LIST THE ACTIVE VIEW WAS RESOLVED AGAINST, so the segment a user can
-					 * press and the view the pane may draw are one set (UX round 1, U4): on a backend
-					 * without the lifecycle there is no fourth segment AND no fourth pane, and the
-					 * two facts come from this one call rather than from two checks that could
-					 * drift apart.
-					 */
-					views={views}
-					fileCount={displayedFileCount}
-					goalCount={goalHistory.length}
-					/*
-					 * The Goals segment's number is what the list CARRIES, so the segment is told
-					 * when that is not the same as what the session settled (design review round
-					 * 1, F5): the name then admits the cap, which is what the pane beside it
-					 * already does and the one claim the flag exists to keep honest.
-					 */
-					goalTruncated={goalHistoryTruncated}
-				/>
-				<div className={cn("flex shrink-0 items-center gap-0.5")}>
-					<Tooltip
-						content={t("ui.canvas.shell.new_file_n", {
-							modifierkey: modifierKey,
-						})}
-					>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.shell.new_file_n", {
+			{!embedded && (
+				<div
+					className={cn(
+						"flex h-10 shrink-0 items-center justify-between gap-2 px-2",
+						"[padding-inline-end:max(0.5rem,var(--chrome-inset-end-pane,var(--chrome-inset-end)))]",
+					)}
+				>
+					<ViewSwitcher
+						current={currentView}
+						onChange={setCurrentView}
+						views={views}
+						fileCount={displayedFileCount}
+						goalCount={goalHistory.length}
+						goalTruncated={goalHistoryTruncated}
+					/>
+					<div className={cn("flex shrink-0 items-center gap-0.5")}>
+						<Tooltip
+							content={t("ui.canvas.shell.new_file_n", {
 								modifierkey: modifierKey,
 							})}
-							onClick={() => setCreateFileDialogOpen(true)}
-							data-tour-tag="canvas-create-file-button"
 						>
-							<FilePlus aria-hidden="true" />
-						</Button>
-					</Tooltip>
-					<Tooltip
-						content={t("ui.canvas.shell.open_file_from_disk_o", {
-							modifierkey: modifierKey,
-						})}
-					>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.shell.open_file_from_disk_o", {
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.shell.new_file_n", {
+									modifierkey: modifierKey,
+								})}
+								onClick={() => setCreateFileDialogOpen(true)}
+								data-tour-tag="canvas-create-file-button"
+							>
+								<FilePlus aria-hidden="true" />
+							</Button>
+						</Tooltip>
+						<Tooltip
+							content={t("ui.canvas.shell.open_file_from_disk_o", {
 								modifierkey: modifierKey,
 							})}
-							onClick={handleOpenFile}
 						>
-							<FileUp aria-hidden="true" />
-						</Button>
-					</Tooltip>
-					{/*
-					 * A panel-collapse glyph, not a generic ✕. The ✕ read as
-					 * "close the document" beside a strip of tabs that each carry
-					 * their own ✕; this one says which way the panel goes.
-					 */}
-					<Tooltip content={t("ui.canvas.shell.close_canvas")}>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t("ui.canvas.shell.close_canvas")}
-							onClick={onClose}
-							data-tour-tag="close-canvas-button"
-						>
-							<PanelRightClose
-								aria-hidden="true"
-								className="rtl:-scale-x-100"
-							/>
-						</Button>
-					</Tooltip>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.shell.open_file_from_disk_o", {
+									modifierkey: modifierKey,
+								})}
+								onClick={handleOpenFile}
+							>
+								<FileUp aria-hidden="true" />
+							</Button>
+						</Tooltip>
+						<Tooltip content={t("ui.canvas.shell.close_canvas")}>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.shell.close_canvas")}
+								onClick={onClose}
+								data-tour-tag="close-canvas-button"
+							>
+								<PanelRightClose
+									aria-hidden="true"
+									className="rtl:-scale-x-100"
+								/>
+							</Button>
+						</Tooltip>
+					</div>
 				</div>
-			</div>
+			)}
 			{currentView === "documents" && (
 				<>
-					{/* Tabs for document navigation */}
-					<CanvasTabs
-						documents={documents}
-						activeDocumentId={activeDocumentId}
-						onChangeActiveDocument={handleChangeActiveDocument}
-						onCloseDocument={handleCloseDocument}
-					/>
+					{/* Tabs for document navigation (standalone mode only) */}
+					{!embedded && (
+						<CanvasTabs
+							documents={documents}
+							activeDocumentId={activeDocumentId}
+							onChangeActiveDocument={handleChangeActiveDocument}
+							onCloseDocument={handleCloseDocument}
+						/>
+					)}
 
 					{/*
 					 * Document content area, and the panel half of the tab strip
@@ -990,87 +941,60 @@ const CanvasComponent: FC<CanvasProps> = ({
 					 * mounted, which is the same condition under which the strip
 					 * puts `aria-controls` on the selected tab.
 					 */}
-					{activeDocument && (
-						<TabPanel
-							id={CANVAS_DOCUMENT_PANEL_ID}
-							labelledBy={CANVAS_SELECTED_TAB_ID}
-						>
-							{/*
-							 * The document's own line: the file's last modification, and the
-							 * control that reads it again. Inside the panel, so it travels
-							 * with the `aria-controls` relationship the strip already establishes,
-							 * and OUTSIDE `CanvasContent` so every viewer gets it - including
-							 * the ones with no chrome bar of their own.
-							 */}
-							{/*
-							 * Not for an artifact: the line states when the FILE was last
-							 * modified and offers to re-read it from disk, and an artifact is
-							 * content-addressed bytes in the attachment store - immutable by
-							 * construction, with no file to stat. Its probe of `artifact:<digest>`
-							 * would answer "missing" and stamp "No longer on disk" on a picture
-							 * that is fine.
-							 */}
-							{/* Nor for a PEER's file: it has no file on THIS disk to stat, and
-							 * the probe stamped "No longer on disk" on it (QA Q1-3). */}
-							{!activeDocument.artifact && !activeDocument.remote && (
-								<DocumentFreshnessBar
-									document={activeDocument}
-									conversationId={conversationId}
-								/>
-							)}
-							{/*
-							 * KEYED BY THE DOCUMENT'S OWN IDENTITY (round 5). The viewers keep
-							 * local state - a buffer, a dirty flag, an original content ref -
-							 * and React reuses a component instance when the same type sits at
-							 * the same position, which is exactly what a tab switch is: the
-							 * prop changes and the state stays. A scene run caught the
-							 * consequence with the file's own bytes: open `ts-a.py`, type,
-							 * open `ts-b.py`, type, and `ts-b.py` came back holding A's
-							 * content with B's new keystrokes appended. The key makes a
-							 * switch a fresh mount, which is what every viewer already
-							 * assumes (its effects seed from `document` and it registers with
-							 * the buffer owner on mount).
-							 */}
-							<CanvasContent
-								key={activeDocument.id}
-								document={activeDocument}
-								conversationId={conversationId}
-								agentId={agentId}
-							/>
-						</TabPanel>
-					)}
+					{activeDocument &&
+						(() => {
+							const documentBody = (
+								<>
+									{!activeDocument.artifact && !activeDocument.remote && (
+										<DocumentFreshnessBar
+											document={activeDocument}
+											conversationId={conversationId}
+										/>
+									)}
+									<CanvasContent
+										key={activeDocument.id}
+										document={activeDocument}
+										conversationId={conversationId}
+										agentId={agentId}
+									/>
+								</>
+							);
+							// When embedded inside RightCanvas, RightCanvas owns the sole
+							// outer `role="tabpanel"` and `<CanvasTabs>` is not mounted (so
+							// `CANVAS_SELECTED_TAB_ID` does not exist in the DOM).
+							if (embedded) {
+								return <div className="contents">{documentBody}</div>;
+							}
+							return (
+								<TabPanel
+									id={CANVAS_DOCUMENT_PANEL_ID}
+									labelledBy={CANVAS_SELECTED_TAB_ID}
+								>
+									{documentBody}
+								</TabPanel>
+							);
+						})()}
 
-					{/* Empty state when no documents are open */}
-					{!activeDocument && documents.length === 0 && (
+					{/* Empty state when no active document is available */}
+					{!activeDocument && (embedded || documents.length === 0) && (
 						<EmptyState
 							title={t("ui.canvas.shell.nothing_open_yet")}
 							description={t(
 								"ui.canvas.shell.open_a_file_to_read_or_edit_it_here_files_the_agent_mentions_in_the_conv",
 							)}
 						>
-							{/*
-							 * Three actions, and ALWAYS these three in this order: browse what the
-							 * conversation already touched, open something from disk, or start an
-							 * empty file. The order is fixed because an action that moves between
-							 * conversations is the same defect as a row that re-sorts itself - only
-							 * its weight varies with state.
-							 *
-							 * The weight is the state: with files to browse the Files action is the
-							 * panel's one `primary`, because when the conversation has files and none
-							 * is open the useful next step is to see them. With none it is a
-							 * `secondary` like its siblings - the accent is not spent on a
-							 * destination that is empty, and the label's own lack of a count says so.
-							 *
-							 * The count is the third and last place the file count belongs (the
-							 * switcher segment's accessible name and the panel head are the other
-							 * two): at the point of decision. It is not repeated as a badge in the
-							 * switcher, where a number inside a 24px icon button either clips or
-							 * pushes the row apart.
-							 */}
 							<Button
 								variant={hasFiles ? "primary" : "secondary"}
 								size="sm"
-								onClick={() => setCurrentView("files")}
+								onClick={() => {
+									if (embedded && conversationId) {
+										useCanvasStore
+											.getState()
+											.openCanvasTab(conversationId, FILES_CANVAS_TAB);
+										return;
+									}
+									setCurrentView("files");
+								}}
 							>
 								<FolderOpen aria-hidden="true" />
 								{hasFiles
@@ -1169,16 +1093,11 @@ const CanvasComponent: FC<CanvasProps> = ({
 				/>
 			)}
 			{currentView === "projects" && (
-				/*
-				 * Keyed by session so a conversation switch remounts on THAT
-				 * conversation's own state; the open project lives in the canvas store
-				 * per conversation (round-1 U4), and the turn-end refresh is
-				 * `ChatContent`'s, so it runs with this view closed too (R1-3).
-				 */
 				<CanvasProjectsViewer
 					key={sessionId ?? "draft"}
 					sessionId={sessionId}
 					conversationId={conversationId}
+					onOpenProjectTab={onOpenProjectTab}
 				/>
 			)}
 			{/* Placeholder if no conversation context for files or variables view */}

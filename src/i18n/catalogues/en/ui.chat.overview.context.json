@@ -1,0 +1,238 @@
+{
+	"ui.chat.overview.title": {
+		"role": "sticky header title of the top-right Overview card",
+		"tone": "short noun, sentence case",
+		"maxCells": 16,
+		"note": "Names the conversation Overview card inside the chat workspace."
+	},
+	"ui.chat.overview.active_count": {
+		"role": "quiet active item count beside Overview card title",
+		"tone": "short status count",
+		"placeholders": { "count": "total active running items and open asks" }
+	},
+	"ui.chat.overview.customize": {
+		"role": "icon button accessible name and tooltip for customizing Overview card sections",
+		"tone": "short imperative phrase",
+		"maxCells": 24
+	},
+	"ui.chat.overview.customize_heading": {
+		"role": "heading inside the Customize Overview sections popover",
+		"tone": "short noun phrase",
+		"maxCells": 24
+	},
+	"ui.chat.overview.group.workspace": {
+		"role": "section group label in Customize Overview popover",
+		"tone": "short group heading"
+	},
+	"ui.chat.overview.group.activity": {
+		"role": "section group label in Customize Overview popover",
+		"tone": "short group heading"
+	},
+	"ui.chat.overview.group.system": {
+		"role": "section group label in Customize Overview popover",
+		"tone": "short group heading"
+	},
+	"ui.chat.overview.reset_defaults": {
+		"role": "ghost button resetting Overview card section visibility to defaults",
+		"tone": "short imperative action"
+	},
+	"ui.chat.overview.minimize": {
+		"role": "icon button accessible name and tooltip to collapse Overview card to a top-right pill",
+		"tone": "short imperative action"
+	},
+	"ui.chat.overview.expand": {
+		"role": "accessible name of the minimized Overview pill that expands the card",
+		"tone": "short imperative action"
+	},
+	"ui.chat.overview.pill_running": {
+		"role": "compact running count inside the minimized Overview pill",
+		"tone": "terse numeric status",
+		"placeholders": { "count": "number of running subagents or jobs" }
+	},
+	"ui.chat.overview.pill_asks": {
+		"role": "compact open asks count inside the minimized Overview pill",
+		"tone": "terse numeric status",
+		"placeholders": { "count": "number of open answerable asks" }
+	},
+	"ui.chat.overview.pill_attention": {
+		"role": "compact issue count inside the minimized Overview pill",
+		"tone": "terse numeric status",
+		"placeholders": {
+			"count": "number of unseen failures or broken MCP servers"
+		}
+	},
+	"ui.chat.overview.section.quick_links": {
+		"role": "toggle label for Quick links rows in Customize Overview popover",
+		"tone": "short noun phrase"
+	},
+	"ui.chat.overview.section.projects": {
+		"role": "section heading and toggle label for linked projects",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.asks": {
+		"role": "section heading and toggle label for conversation asks",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.goals": {
+		"role": "section heading and toggle label for the standing goal",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.loop": {
+		"role": "section heading and toggle label for the active loop",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.todos": {
+		"role": "section heading and toggle label for to-dos",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.subagents": {
+		"role": "section heading and toggle label for subagents",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.prs": {
+		"role": "section heading and toggle label for pull requests",
+		"tone": "short noun phrase"
+	},
+	"ui.chat.overview.section.jobs": {
+		"role": "section heading and toggle label for background jobs",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.monitors": {
+		"role": "section heading and toggle label for armed monitors",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.wakes": {
+		"role": "section heading and toggle label for scheduled wakes",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.files": {
+		"role": "section heading and toggle label for session files",
+		"tone": "short noun"
+	},
+	"ui.chat.overview.section.mcp": {
+		"role": "section heading and toggle label for MCP servers",
+		"tone": "short noun phrase"
+	},
+	"ui.chat.overview.quick.browser": {
+		"role": "quick-open canvas row label for Browser",
+		"tone": "short tool name"
+	},
+	"ui.chat.overview.quick.console": {
+		"role": "quick-open canvas row label for Console",
+		"tone": "short tool name"
+	},
+	"ui.chat.overview.quick.files": {
+		"role": "quick-open canvas row label for Files",
+		"tone": "short tool name"
+	},
+	"ui.chat.overview.quick.review": {
+		"role": "quick-open canvas row label for Code Review",
+		"tone": "short tool name"
+	},
+	"ui.chat.overview.quick.projects": {
+		"role": "quick-open canvas row label for Projects",
+		"tone": "short tool name"
+	},
+	"ui.chat.overview.see_all": {
+		"role": "disclosure button expanding truncated Overview section rows",
+		"tone": "short imperative link"
+	},
+	"ui.chat.overview.show_less": {
+		"role": "disclosure button collapsing expanded Overview section rows",
+		"tone": "short imperative link"
+	},
+	"ui.chat.overview.show_completed": {
+		"role": "disclosure button revealing completed to-dos in Overview card",
+		"tone": "short imperative link",
+		"placeholders": { "count": "number of completed items" }
+	},
+	"ui.chat.overview.show_finished": {
+		"role": "disclosure button revealing finished subagents in Overview card",
+		"tone": "short imperative link",
+		"placeholders": { "count": "number of finished subagents" }
+	},
+	"ui.chat.overview.all_files": {
+		"role": "footer link opening the full Files view in the right canvas",
+		"tone": "short navigation link",
+		"placeholders": { "count": "total number of files in the conversation" }
+	},
+	"ui.chat.overview.all_conversations": {
+		"role": "footer link opening Fleet Asks across all conversations",
+		"tone": "short navigation link"
+	},
+	"ui.chat.overview.unread_updates": {
+		"role": "row in Overview card reporting unread updates for this conversation",
+		"tone": "short status phrase",
+		"placeholders": { "count": "number of unread updates" }
+	},
+	"ui.chat.overview.asks_delivering": {
+		"role": "compact row label when a queued ask answer is being delivered and can still be revised",
+		"tone": "terse status with action"
+	},
+	"ui.chat.overview.goal_open_history": {
+		"role": "accessible name for clicking the goal text to open Goals History in the right canvas",
+		"tone": "short imperative action"
+	},
+	"ui.chat.overview.goal_done": {
+		"role": "inline action button marking the standing goal done",
+		"tone": "single word action"
+	},
+	"ui.chat.overview.goal_clear": {
+		"role": "inline action button clearing the standing goal",
+		"tone": "single word action"
+	},
+	"ui.chat.overview.goal_dismiss": {
+		"role": "inline action button dismissing a done goal from the card",
+		"tone": "single word action"
+	},
+	"ui.chat.overview.loop_stop": {
+		"role": "inline action button stopping a running loop",
+		"tone": "single word action"
+	},
+	"ui.chat.overview.loop_dismiss": {
+		"role": "inline action button locally hiding a settled loop",
+		"tone": "single word action"
+	},
+	"ui.chat.overview.mcp_connected": {
+		"role": "collapsed 1-line summary when all MCP servers are connected",
+		"tone": "terse status",
+		"placeholders": { "count": "number of connected MCP servers" }
+	},
+	"ui.chat.overview.mcp_cold": {
+		"role": "collapsed 1-line summary when MCP servers are configured on a cold session",
+		"tone": "terse status",
+		"placeholders": { "count": "number of configured MCP servers" }
+	},
+	"ui.chat.overview.mcp_issues": {
+		"role": "summary when one or more MCP servers have issues",
+		"tone": "terse status",
+		"placeholders": { "count": "number of MCP servers with problems" }
+	},
+	"ui.chat.overview.console_live": {
+		"role": "accessible status label when Console has running commands",
+		"tone": "single word status"
+	},
+	"ui.chat.overview.console_unseen": {
+		"role": "accessible status label when Console has unseen completed output",
+		"tone": "short status"
+	},
+	"ui.chat.overview.browser_waiting": {
+		"role": "accessible status label when Browser has pending approval requests",
+		"tone": "short status",
+		"placeholders": { "count": "number of waiting browser approvals" }
+	},
+	"ui.chat.overview.open_pr": {
+		"role": "accessible name for clicking a PR row in Overview card",
+		"tone": "short imperative action",
+		"placeholders": { "title": "pull request title or identifier" }
+	},
+	"ui.chat.overview.open_file": {
+		"role": "accessible name for clicking a file row in Overview card",
+		"tone": "short imperative action",
+		"placeholders": { "name": "filename" }
+	},
+	"ui.chat.overview.region_label": {
+		"role": "ARIA landmark label for the Overview card",
+		"tone": "short noun phrase"
+	}
+}

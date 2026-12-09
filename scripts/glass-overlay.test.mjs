@@ -95,7 +95,7 @@ test("workspace glass leaves the sidebars unbacked and paints the inset only onc
 		/var\(--lo-glass-a-surface\)/,
 	);
 	assert.match(
-		rule('html[data-glass~="sidebar"] [data-workspace-tabs]'),
+		rule('html[data-glass~="sidebar"] [data-workspace-header]'),
 		/var\(--lo-glass-a-surface\)/,
 	);
 });
@@ -304,7 +304,9 @@ const floatingPanelsIn = (file) => {
 	const constants = moduleLevelClassConstants(source);
 	const panels = [];
 	for (const tag of openingTags(source)) {
-		const marked = tag.text.includes('data-glass-overlay=""');
+		const marked = /\bdata-glass-overlay=(?:""|\{[^}]*""[^}]*\})/.test(
+			tag.text,
+		);
 		if (FLOATING_PANEL_SIGNATURE(tag.text)) {
 			panels.push({ name: tag.name, marked });
 			continue;

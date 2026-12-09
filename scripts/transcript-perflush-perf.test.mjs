@@ -557,7 +557,6 @@ test(`${ARM} A6: rail renders per flush (fixed vs pre-fix call site)`, async () 
 	}));
 	const loadedIds = new Set(checkpoints.map((c) => c.id));
 	const stableJump = () => {};
-	const stableHover = () => {};
 	const stableSession = "s";
 	const measure = async (freshJump) => {
 		const container = document.createElement("div");
@@ -570,7 +569,6 @@ test(`${ARM} A6: rail renders per flush (fixed vs pre-fix call site)`, async () 
 						sessionId: stableSession,
 						checkpoints,
 						onJump: jump,
-						onHover: stableHover,
 						building: false,
 						loadedIds,
 						activeId: null,

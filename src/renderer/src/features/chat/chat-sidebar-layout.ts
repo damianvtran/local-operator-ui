@@ -41,9 +41,9 @@ export const SIDEBAR_DEFAULT_WIDTH = 260;
  * `RIGHT_SLOT_MAX_PX`): wide enough that a typical title never truncates, still
  * a sidebar rather than a second content column. The ceiling is only a promise
  * on a window that can afford it: `sidebarDockCapacity` clamps the drawn and
- * draggable width to what leaves the chat its `CHAT_PANE_MIN_PX` floor and the
- * rail its 44px: a 1440px window offers the full 560, a 1000px window only
- * `1000 - 480 - 44 = 476` (see that function's arithmetic).
+ * draggable width to what leaves the chat its `CHAT_PANE_MIN_PX` floor: a
+ * 1440px window offers the full 560, a 1000px window `1000 - 480 = 520` (see
+ * that function's arithmetic).
  */
 export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 560;
@@ -95,20 +95,12 @@ export const CHAT_PANE_MIN_PX = 480;
 export const CHAT_SEAM_INSET_PX = 8;
 
 /**
- * The width of the right-edge panel rail, in pixels (#872): the column of four
- * triggers (Run details, Browser, Console, Canvas) at the window's trailing edge.
- *
- * 44 IS A 32px CONTROL IN A 6px GUTTER EACH SIDE, the same box the chat header's
- * `icon` buttons occupy, so a trigger moving from the header to the rail changes
- * neither its size nor its hit target. The rail is a SIBLING of the measured
- * content column (`chat-layout.tsx`), not a child, which is why this constant has
- * exactly two readers: the shell, which gives the host this width while a chat
- * surface is mounted, and `sidebarYieldsToCanvas`, which has to predict the
- * measured row from the window alone and so must know the rail is taken out of it.
- * The width resolver, `canvasDockWidth` and `CHAT_PANE_MIN_PX` need no edit - they
- * are handed the measured column, which the rail has already narrowed.
+ * Retired right-edge panel rail width (`redesign-spec.md` §2.1): set to `0`
+ * after removing the 44px right icon rail and moving Overview / Workspace
+ * Canvas controls into the 40px top header bar, reclaiming 44px across every
+ * window width. Exported as `0` so callers passing `railWidth` stay explicit.
  */
-export const PANEL_RAIL_WIDTH_PX = 44;
+export const PANEL_RAIL_WIDTH_PX = 0;
 
 /**
  * The narrowest a DOCKED canvas may be, in pixels: §I's "if there is still not room
@@ -120,6 +112,14 @@ export const PANEL_RAIL_WIDTH_PX = 44;
  * shrinking further.
  */
 export const CANVAS_PANE_MIN_PX = 400;
+
+/**
+ * Narrowest docked width floor for browser and console tabs inside the Right
+ * Canvas (`redesign-spec.md` §4.4). Co-located with `CANVAS_PANE_MIN_PX` so
+ * `canvas-store` does not depend on `ui-preferences-store`.
+ */
+export const BROWSER_PANEL_MIN_PX = 480;
+export const CONSOLE_PANEL_MIN_PX = 480;
 
 /**
  * The widest any right-slot pane may be DRAGGED to, in pixels: one ceiling for the
@@ -365,10 +365,10 @@ export function rightSlotDividerContract({
  * automatic collapse; the viewport no longer overrides the preference by itself.
  *
  * The arithmetic at 1024 is the whole argument: the docked row is
- * `1024 - 260 - 44 = 720`, and `canvasDockWidth(720)` is
- * `min(1200, 720 - 480) = 240`, below the pane's own 400px floor, so the canvas
+ * `1024 - 260 = 764`, and `canvasDockWidth(764)` is
+ * `min(1200, 764 - 480) = 284`, below the pane's own 400px floor, so the canvas
  * stops docking. Had the sidebar taken step 1 the row would be
- * `1024 - 56 - 44 = 924` and the canvas would dock at 444 with the chat keeping
+ * `1024 - 56 = 968` and the canvas would dock at 488 with the chat keeping
  * its 480 beside it.
  *
  * ONE ROW ARITHMETIC, NOT THE MEASURED ROW, and that is deliberate: the yield
@@ -382,31 +382,16 @@ export function rightSlotDividerContract({
  * override is independent of the user's open/closed choice, which otherwise
  * applies at every viewport width (#1077).
  *
- * True only where the sidebar's shape decides the canvas's mode. With the 44px
- * chat rail that is `[980, 924 + width)` at the default 260, or 980-1183; above
- * it the dock already leaves the canvas its floor, and below it even the strip
- * cannot let the canvas dock.
+ * True only where the sidebar's shape decides the canvas's mode. With no right
+ * rail (`PANEL_RAIL_WIDTH_PX = 0`) that is `[936, 880 + width)` at the default
+ * 260, or 936-1139; above it the dock already leaves the canvas its floor, and
+ * below it even the strip cannot let the canvas dock.
  */
 export function sidebarYieldsToCanvas(
 	viewportWidth: number,
 	storedWidth: number = SIDEBAR_DEFAULT_WIDTH,
 	railWidth: number = PANEL_RAIL_WIDTH_PX,
 ): boolean {
-	/*
-	 * THE RAIL IS PART OF THE ROW'S DEFICIT (#872). The measured row the canvas
-	 * actually docks in is the window minus the sidebar MINUS the 44px panel rail
-	 * at its right edge (`PANEL_RAIL_WIDTH_PX`), and this function exists to
-	 * predict that row's mode from the window alone. Left on the rail-less
-	 * arithmetic it would be wrong for the 44px band just above the old boundary
-	 * (1140-1183 at the default 260): the sidebar would stay docked, the real row
-	 * would be 44px short of the canvas's floor, and the canvas would stop docking -
-	 * the D24 defect, re-opened by a sum. The rail is subtracted from both
-	 * rows because it is present beside both sidebar shapes. `railWidth` is a
-	 * parameter only because the rail exists solely while a chat surface is
-	 * mounted: the fleet asks pane also docks on settings and agents, where no
-	 * rail stands, and the shell passes 0 there so the sidebar does not collapse
-	 * for 44px that are not taken.
-	 */
 	return (
 		canvasPaneMode(
 			viewportWidth - clampSidebarWidth(storedWidth) - railWidth,
@@ -453,17 +438,16 @@ export function clampSidebarWidth(width: number): number {
 }
 
 /**
- * The most width the dock may draw without pushing the chat's 480px floor and
- * the right-edge rail beyond the viewport.
+ * The most width the dock may draw without pushing the chat's 480px floor
+ * beyond the viewport.
  *
  * This is a RENDER-ONLY cap, not a preference write. The app's 800px minimum
- * window with the 44px chat rail leaves 276px, inside the sidebar's 220-560px
- * drag range, so even a stored 560px dock fits without horizontal overflow -
- * it draws at 276. The full 560 needs a window of at least
- * `560 + 480 + 44 = 1084`px; below that the divider's `maxWidth` (this value,
- * in `chat-layout.tsx`) stops the drag at capacity so the chat keeps its floor.
- * Widening the window restores the stored width; narrowing it never rewrites
- * that stored choice (#1077).
+ * window leaves 320px (`800 - 480`), inside the sidebar's 220-560px drag range,
+ * so even a stored 560px dock fits without horizontal overflow - it draws at
+ * 320. The full 560 needs a window of at least `560 + 480 = 1040`px; below that
+ * the divider's `maxWidth` (this value, in `chat-layout.tsx`) stops the drag at
+ * capacity so the chat keeps its floor. Widening the window restores the stored
+ * width; narrowing it never rewrites that stored choice (#1077).
  */
 export function sidebarDockCapacity(
 	viewportWidth: number,

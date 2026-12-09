@@ -60,6 +60,7 @@ import enUiChatApproval from "./catalogues/en/ui.chat.approval.json";
 import enUiChatAside from "./catalogues/en/ui.chat.aside.json";
 import enUiChatAskAnswer from "./catalogues/en/ui.chat.ask_answer.json";
 import enUiChatAskAttest from "./catalogues/en/ui.chat.ask_attest.json";
+import enUiChatAskBar from "./catalogues/en/ui.chat.ask_bar.json";
 import enUiChatAskCommand from "./catalogues/en/ui.chat.ask_command.json";
 import enUiChatAskPanel from "./catalogues/en/ui.chat.ask_panel.json";
 import enUiChatAskQueue from "./catalogues/en/ui.chat.ask_queue.json";
@@ -89,6 +90,7 @@ import enUiChat from "./catalogues/en/ui.chat.json";
 import enUiChatLiveUpdates from "./catalogues/en/ui.chat.live_updates.json";
 import enUiChatMessageBudget from "./catalogues/en/ui.chat.message_budget.json";
 import enUiChatMoveCwd from "./catalogues/en/ui.chat.move_cwd.json";
+import enUiChatOverview from "./catalogues/en/ui.chat.overview.json";
 import enUiChatPageChrome from "./catalogues/en/ui.chat.page_chrome.json";
 import enUiChatPickers from "./catalogues/en/ui.chat.pickers.json";
 import enUiChatQuotaResend from "./catalogues/en/ui.chat.quota_resend.json";
@@ -256,6 +258,7 @@ import esUiChatApproval from "./catalogues/es/ui.chat.approval.json";
 import esUiChatAside from "./catalogues/es/ui.chat.aside.json";
 import esUiChatAskAnswer from "./catalogues/es/ui.chat.ask_answer.json";
 import esUiChatAskAttest from "./catalogues/es/ui.chat.ask_attest.json";
+import esUiChatAskBar from "./catalogues/es/ui.chat.ask_bar.json";
 import esUiChatAskCommand from "./catalogues/es/ui.chat.ask_command.json";
 import esUiChatAskPanel from "./catalogues/es/ui.chat.ask_panel.json";
 import esUiChatAskQueue from "./catalogues/es/ui.chat.ask_queue.json";
@@ -285,6 +288,7 @@ import esUiChat from "./catalogues/es/ui.chat.json";
 import esUiChatLiveUpdates from "./catalogues/es/ui.chat.live_updates.json";
 import esUiChatMessageBudget from "./catalogues/es/ui.chat.message_budget.json";
 import esUiChatMoveCwd from "./catalogues/es/ui.chat.move_cwd.json";
+import esUiChatOverview from "./catalogues/es/ui.chat.overview.json";
 import esUiChatPageChrome from "./catalogues/es/ui.chat.page_chrome.json";
 import esUiChatPickers from "./catalogues/es/ui.chat.pickers.json";
 import esUiChatQuotaResend from "./catalogues/es/ui.chat.quota_resend.json";
@@ -452,6 +456,7 @@ import frUiChatApproval from "./catalogues/fr/ui.chat.approval.json";
 import frUiChatAside from "./catalogues/fr/ui.chat.aside.json";
 import frUiChatAskAnswer from "./catalogues/fr/ui.chat.ask_answer.json";
 import frUiChatAskAttest from "./catalogues/fr/ui.chat.ask_attest.json";
+import frUiChatAskBar from "./catalogues/fr/ui.chat.ask_bar.json";
 import frUiChatAskCommand from "./catalogues/fr/ui.chat.ask_command.json";
 import frUiChatAskPanel from "./catalogues/fr/ui.chat.ask_panel.json";
 import frUiChatAskQueue from "./catalogues/fr/ui.chat.ask_queue.json";
@@ -481,6 +486,7 @@ import frUiChat from "./catalogues/fr/ui.chat.json";
 import frUiChatLiveUpdates from "./catalogues/fr/ui.chat.live_updates.json";
 import frUiChatMessageBudget from "./catalogues/fr/ui.chat.message_budget.json";
 import frUiChatMoveCwd from "./catalogues/fr/ui.chat.move_cwd.json";
+import frUiChatOverview from "./catalogues/fr/ui.chat.overview.json";
 import frUiChatPageChrome from "./catalogues/fr/ui.chat.page_chrome.json";
 import frUiChatPickers from "./catalogues/fr/ui.chat.pickers.json";
 import frUiChatQuotaResend from "./catalogues/fr/ui.chat.quota_resend.json";
@@ -648,6 +654,7 @@ import hiUiChatApproval from "./catalogues/hi/ui.chat.approval.json";
 import hiUiChatAside from "./catalogues/hi/ui.chat.aside.json";
 import hiUiChatAskAnswer from "./catalogues/hi/ui.chat.ask_answer.json";
 import hiUiChatAskAttest from "./catalogues/hi/ui.chat.ask_attest.json";
+import hiUiChatAskBar from "./catalogues/hi/ui.chat.ask_bar.json";
 import hiUiChatAskCommand from "./catalogues/hi/ui.chat.ask_command.json";
 import hiUiChatAskPanel from "./catalogues/hi/ui.chat.ask_panel.json";
 import hiUiChatAskQueue from "./catalogues/hi/ui.chat.ask_queue.json";
@@ -677,6 +684,7 @@ import hiUiChat from "./catalogues/hi/ui.chat.json";
 import hiUiChatLiveUpdates from "./catalogues/hi/ui.chat.live_updates.json";
 import hiUiChatMessageBudget from "./catalogues/hi/ui.chat.message_budget.json";
 import hiUiChatMoveCwd from "./catalogues/hi/ui.chat.move_cwd.json";
+import hiUiChatOverview from "./catalogues/hi/ui.chat.overview.json";
 import hiUiChatPageChrome from "./catalogues/hi/ui.chat.page_chrome.json";
 import hiUiChatPickers from "./catalogues/hi/ui.chat.pickers.json";
 import hiUiChatQuotaResend from "./catalogues/hi/ui.chat.quota_resend.json";
@@ -844,6 +852,7 @@ import ruUiChatApproval from "./catalogues/ru/ui.chat.approval.json";
 import ruUiChatAside from "./catalogues/ru/ui.chat.aside.json";
 import ruUiChatAskAnswer from "./catalogues/ru/ui.chat.ask_answer.json";
 import ruUiChatAskAttest from "./catalogues/ru/ui.chat.ask_attest.json";
+import ruUiChatAskBar from "./catalogues/ru/ui.chat.ask_bar.json";
 import ruUiChatAskCommand from "./catalogues/ru/ui.chat.ask_command.json";
 import ruUiChatAskPanel from "./catalogues/ru/ui.chat.ask_panel.json";
 import ruUiChatAskQueue from "./catalogues/ru/ui.chat.ask_queue.json";
@@ -873,6 +882,7 @@ import ruUiChat from "./catalogues/ru/ui.chat.json";
 import ruUiChatLiveUpdates from "./catalogues/ru/ui.chat.live_updates.json";
 import ruUiChatMessageBudget from "./catalogues/ru/ui.chat.message_budget.json";
 import ruUiChatMoveCwd from "./catalogues/ru/ui.chat.move_cwd.json";
+import ruUiChatOverview from "./catalogues/ru/ui.chat.overview.json";
 import ruUiChatPageChrome from "./catalogues/ru/ui.chat.page_chrome.json";
 import ruUiChatPickers from "./catalogues/ru/ui.chat.pickers.json";
 import ruUiChatQuotaResend from "./catalogues/ru/ui.chat.quota_resend.json";
@@ -1040,6 +1050,7 @@ import urUiChatApproval from "./catalogues/ur/ui.chat.approval.json";
 import urUiChatAside from "./catalogues/ur/ui.chat.aside.json";
 import urUiChatAskAnswer from "./catalogues/ur/ui.chat.ask_answer.json";
 import urUiChatAskAttest from "./catalogues/ur/ui.chat.ask_attest.json";
+import urUiChatAskBar from "./catalogues/ur/ui.chat.ask_bar.json";
 import urUiChatAskCommand from "./catalogues/ur/ui.chat.ask_command.json";
 import urUiChatAskPanel from "./catalogues/ur/ui.chat.ask_panel.json";
 import urUiChatAskQueue from "./catalogues/ur/ui.chat.ask_queue.json";
@@ -1069,6 +1080,7 @@ import urUiChat from "./catalogues/ur/ui.chat.json";
 import urUiChatLiveUpdates from "./catalogues/ur/ui.chat.live_updates.json";
 import urUiChatMessageBudget from "./catalogues/ur/ui.chat.message_budget.json";
 import urUiChatMoveCwd from "./catalogues/ur/ui.chat.move_cwd.json";
+import urUiChatOverview from "./catalogues/ur/ui.chat.overview.json";
 import urUiChatPageChrome from "./catalogues/ur/ui.chat.page_chrome.json";
 import urUiChatPickers from "./catalogues/ur/ui.chat.pickers.json";
 import urUiChatQuotaResend from "./catalogues/ur/ui.chat.quota_resend.json";
@@ -1236,6 +1248,7 @@ import viUiChatApproval from "./catalogues/vi/ui.chat.approval.json";
 import viUiChatAside from "./catalogues/vi/ui.chat.aside.json";
 import viUiChatAskAnswer from "./catalogues/vi/ui.chat.ask_answer.json";
 import viUiChatAskAttest from "./catalogues/vi/ui.chat.ask_attest.json";
+import viUiChatAskBar from "./catalogues/vi/ui.chat.ask_bar.json";
 import viUiChatAskCommand from "./catalogues/vi/ui.chat.ask_command.json";
 import viUiChatAskPanel from "./catalogues/vi/ui.chat.ask_panel.json";
 import viUiChatAskQueue from "./catalogues/vi/ui.chat.ask_queue.json";
@@ -1265,6 +1278,7 @@ import viUiChat from "./catalogues/vi/ui.chat.json";
 import viUiChatLiveUpdates from "./catalogues/vi/ui.chat.live_updates.json";
 import viUiChatMessageBudget from "./catalogues/vi/ui.chat.message_budget.json";
 import viUiChatMoveCwd from "./catalogues/vi/ui.chat.move_cwd.json";
+import viUiChatOverview from "./catalogues/vi/ui.chat.overview.json";
 import viUiChatPageChrome from "./catalogues/vi/ui.chat.page_chrome.json";
 import viUiChatPickers from "./catalogues/vi/ui.chat.pickers.json";
 import viUiChatQuotaResend from "./catalogues/vi/ui.chat.quota_resend.json";
@@ -1432,6 +1446,7 @@ import zhCNUiChatApproval from "./catalogues/zh-CN/ui.chat.approval.json";
 import zhCNUiChatAside from "./catalogues/zh-CN/ui.chat.aside.json";
 import zhCNUiChatAskAnswer from "./catalogues/zh-CN/ui.chat.ask_answer.json";
 import zhCNUiChatAskAttest from "./catalogues/zh-CN/ui.chat.ask_attest.json";
+import zhCNUiChatAskBar from "./catalogues/zh-CN/ui.chat.ask_bar.json";
 import zhCNUiChatAskCommand from "./catalogues/zh-CN/ui.chat.ask_command.json";
 import zhCNUiChatAskPanel from "./catalogues/zh-CN/ui.chat.ask_panel.json";
 import zhCNUiChatAskQueue from "./catalogues/zh-CN/ui.chat.ask_queue.json";
@@ -1461,6 +1476,7 @@ import zhCNUiChat from "./catalogues/zh-CN/ui.chat.json";
 import zhCNUiChatLiveUpdates from "./catalogues/zh-CN/ui.chat.live_updates.json";
 import zhCNUiChatMessageBudget from "./catalogues/zh-CN/ui.chat.message_budget.json";
 import zhCNUiChatMoveCwd from "./catalogues/zh-CN/ui.chat.move_cwd.json";
+import zhCNUiChatOverview from "./catalogues/zh-CN/ui.chat.overview.json";
 import zhCNUiChatPageChrome from "./catalogues/zh-CN/ui.chat.page_chrome.json";
 import zhCNUiChatPickers from "./catalogues/zh-CN/ui.chat.pickers.json";
 import zhCNUiChatQuotaResend from "./catalogues/zh-CN/ui.chat.quota_resend.json";
@@ -1631,6 +1647,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatAside,
 	...enUiChatAskAnswer,
 	...enUiChatAskAttest,
+	...enUiChatAskBar,
 	...enUiChatAskCommand,
 	...enUiChatAskPanel,
 	...enUiChatAskQueue,
@@ -1660,6 +1677,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatLiveUpdates,
 	...enUiChatMessageBudget,
 	...enUiChatMoveCwd,
+	...enUiChatOverview,
 	...enUiChatPageChrome,
 	...enUiChatPickers,
 	...enUiChatQuotaResend,
@@ -1835,6 +1853,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatAside,
 		...esUiChatAskAnswer,
 		...esUiChatAskAttest,
+		...esUiChatAskBar,
 		...esUiChatAskCommand,
 		...esUiChatAskPanel,
 		...esUiChatAskQueue,
@@ -1864,6 +1883,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatLiveUpdates,
 		...esUiChatMessageBudget,
 		...esUiChatMoveCwd,
+		...esUiChatOverview,
 		...esUiChatPageChrome,
 		...esUiChatPickers,
 		...esUiChatQuotaResend,
@@ -2033,6 +2053,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatAside,
 		...frUiChatAskAnswer,
 		...frUiChatAskAttest,
+		...frUiChatAskBar,
 		...frUiChatAskCommand,
 		...frUiChatAskPanel,
 		...frUiChatAskQueue,
@@ -2062,6 +2083,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatLiveUpdates,
 		...frUiChatMessageBudget,
 		...frUiChatMoveCwd,
+		...frUiChatOverview,
 		...frUiChatPageChrome,
 		...frUiChatPickers,
 		...frUiChatQuotaResend,
@@ -2231,6 +2253,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatAside,
 		...hiUiChatAskAnswer,
 		...hiUiChatAskAttest,
+		...hiUiChatAskBar,
 		...hiUiChatAskCommand,
 		...hiUiChatAskPanel,
 		...hiUiChatAskQueue,
@@ -2260,6 +2283,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatLiveUpdates,
 		...hiUiChatMessageBudget,
 		...hiUiChatMoveCwd,
+		...hiUiChatOverview,
 		...hiUiChatPageChrome,
 		...hiUiChatPickers,
 		...hiUiChatQuotaResend,
@@ -2429,6 +2453,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatAside,
 		...ruUiChatAskAnswer,
 		...ruUiChatAskAttest,
+		...ruUiChatAskBar,
 		...ruUiChatAskCommand,
 		...ruUiChatAskPanel,
 		...ruUiChatAskQueue,
@@ -2458,6 +2483,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatLiveUpdates,
 		...ruUiChatMessageBudget,
 		...ruUiChatMoveCwd,
+		...ruUiChatOverview,
 		...ruUiChatPageChrome,
 		...ruUiChatPickers,
 		...ruUiChatQuotaResend,
@@ -2627,6 +2653,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatAside,
 		...urUiChatAskAnswer,
 		...urUiChatAskAttest,
+		...urUiChatAskBar,
 		...urUiChatAskCommand,
 		...urUiChatAskPanel,
 		...urUiChatAskQueue,
@@ -2656,6 +2683,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatLiveUpdates,
 		...urUiChatMessageBudget,
 		...urUiChatMoveCwd,
+		...urUiChatOverview,
 		...urUiChatPageChrome,
 		...urUiChatPickers,
 		...urUiChatQuotaResend,
@@ -2825,6 +2853,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatAside,
 		...viUiChatAskAnswer,
 		...viUiChatAskAttest,
+		...viUiChatAskBar,
 		...viUiChatAskCommand,
 		...viUiChatAskPanel,
 		...viUiChatAskQueue,
@@ -2854,6 +2883,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatLiveUpdates,
 		...viUiChatMessageBudget,
 		...viUiChatMoveCwd,
+		...viUiChatOverview,
 		...viUiChatPageChrome,
 		...viUiChatPickers,
 		...viUiChatQuotaResend,
@@ -3023,6 +3053,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatAside,
 		...zhCNUiChatAskAnswer,
 		...zhCNUiChatAskAttest,
+		...zhCNUiChatAskBar,
 		...zhCNUiChatAskCommand,
 		...zhCNUiChatAskPanel,
 		...zhCNUiChatAskQueue,
@@ -3052,6 +3083,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatLiveUpdates,
 		...zhCNUiChatMessageBudget,
 		...zhCNUiChatMoveCwd,
+		...zhCNUiChatOverview,
 		...zhCNUiChatPageChrome,
 		...zhCNUiChatPickers,
 		...zhCNUiChatQuotaResend,
@@ -4966,6 +4998,35 @@ export type MessageParams = {
 	"ui.canvas.pdf_preview.pdf": { title: string };
 	"ui.canvas.pdf_preview.this_pdf_could_not_be_opened": undefined;
 	"ui.canvas.pdf_preview.too_large_to_preview": undefined;
+	"ui.canvas.right_strip.close_canvas": undefined;
+	"ui.canvas.right_strip.close_tab": undefined;
+	"ui.canvas.right_strip.context.close": undefined;
+	"ui.canvas.right_strip.context.close_others": undefined;
+	"ui.canvas.right_strip.context.close_to_right": undefined;
+	"ui.canvas.right_strip.empty_detail": undefined;
+	"ui.canvas.right_strip.empty_title": undefined;
+	"ui.canvas.right_strip.menu.code_review": undefined;
+	"ui.canvas.right_strip.menu.console": undefined;
+	"ui.canvas.right_strip.menu.files": undefined;
+	"ui.canvas.right_strip.menu.goals": undefined;
+	"ui.canvas.right_strip.menu.new_browser_tab": undefined;
+	"ui.canvas.right_strip.menu.projects": undefined;
+	"ui.canvas.right_strip.menu.variables": undefined;
+	"ui.canvas.right_strip.new_tab": undefined;
+	"ui.canvas.right_strip.subagent_children_count": { count: number };
+	"ui.canvas.right_strip.subagent_parent": undefined;
+	"ui.canvas.right_strip.subagent_unavailable": undefined;
+	"ui.canvas.right_strip.subagent_unavailable_detail": undefined;
+	"ui.canvas.right_strip.tab.browser": undefined;
+	"ui.canvas.right_strip.tab.browser_waiting": { count: number };
+	"ui.canvas.right_strip.tab.code_review": undefined;
+	"ui.canvas.right_strip.tab.console": undefined;
+	"ui.canvas.right_strip.tab.files": undefined;
+	"ui.canvas.right_strip.tab.goals": undefined;
+	"ui.canvas.right_strip.tab.projects": undefined;
+	"ui.canvas.right_strip.tab.subagent": undefined;
+	"ui.canvas.right_strip.tab.variables": undefined;
+	"ui.canvas.right_strip.tablist_label": undefined;
 	"ui.canvas.shell.browse_files": undefined;
 	"ui.canvas.shell.browse_filesc0c547": { filecountvalue: number };
 	"ui.canvas.shell.canvas": undefined;
@@ -5235,6 +5296,22 @@ export type MessageParams = {
 	"ui.chat.ask_attest.sheet.no_value": undefined;
 	"ui.chat.ask_attest.sheet.secret_value": undefined;
 	"ui.chat.ask_attest.sheet.typed_value": { value: string };
+	"ui.chat.ask_bar.back": undefined;
+	"ui.chat.ask_bar.dismiss_menu_label": undefined;
+	"ui.chat.ask_bar.expand": undefined;
+	"ui.chat.ask_bar.messages_since": { count: number };
+	"ui.chat.ask_bar.minimize": undefined;
+	"ui.chat.ask_bar.minimized_count": { count: number };
+	"ui.chat.ask_bar.minimized_one_preview": { preview: string };
+	"ui.chat.ask_bar.next": undefined;
+	"ui.chat.ask_bar.next_question": undefined;
+	"ui.chat.ask_bar.prev_question": undefined;
+	"ui.chat.ask_bar.region_label": undefined;
+	"ui.chat.ask_bar.step_counter": { current: number; total: number };
+	"ui.chat.ask_bar.submit": undefined;
+	"ui.chat.ask_bar.submit_all": { count: number };
+	"ui.chat.ask_bar.submit_partial": { count: number };
+	"ui.chat.ask_bar.submitting": undefined;
 	"ui.chat.ask_command.copy": undefined;
 	"ui.chat.ask_command.dialog_caution": undefined;
 	"ui.chat.ask_command.dialog_closed": undefined;
@@ -6404,6 +6481,9 @@ export type MessageParams = {
 	"ui.chat.draft_target.aria_label": { target: string };
 	"ui.chat.draft_target.default_agent": undefined;
 	"ui.chat.draft_target.menu_heading": undefined;
+	"ui.chat.draft_target.no_matches": undefined;
+	"ui.chat.draft_target.recent_teams_group": undefined;
+	"ui.chat.draft_target.search_placeholder": undefined;
 	"ui.chat.fast_mode.dial_differs": { dial: string; requested: string };
 	"ui.chat.fast_mode.first_message_off": undefined;
 	"ui.chat.fast_mode.first_message_on": undefined;
@@ -6415,6 +6495,8 @@ export type MessageParams = {
 	"ui.chat.fast_mode.turned_off": undefined;
 	"ui.chat.fast_mode.unsupported_stays_off": undefined;
 	"ui.chat.header.actions": undefined;
+	"ui.chat.header.all_asks": undefined;
+	"ui.chat.header.all_asks_count": { count: number };
 	"ui.chat.header.all_tabs": undefined;
 	"ui.chat.header.archive_conversation": undefined;
 	"ui.chat.header.archived": undefined;
@@ -6422,11 +6504,21 @@ export type MessageParams = {
 	"ui.chat.header.auto_close_inactive_tabs": { minutes: number };
 	"ui.chat.header.cancel_rename": undefined;
 	"ui.chat.header.canonical_chat": undefined;
+	"ui.chat.header.canvas_browser": undefined;
+	"ui.chat.header.canvas_code_review": undefined;
+	"ui.chat.header.canvas_console": undefined;
+	"ui.chat.header.canvas_documents": undefined;
+	"ui.chat.header.canvas_files": undefined;
+	"ui.chat.header.canvas_projects": undefined;
+	"ui.chat.header.canvas_resume": undefined;
+	"ui.chat.header.canvas_resume_tabs": { count: number };
+	"ui.chat.header.canvas_variables": undefined;
 	"ui.chat.header.close_all_tabs": undefined;
 	"ui.chat.header.close_other_tabs": undefined;
 	"ui.chat.header.close_run_details": undefined;
 	"ui.chat.header.close_tabs_left": undefined;
 	"ui.chat.header.close_tabs_right": undefined;
+	"ui.chat.header.close_workspace_pane": undefined;
 	"ui.chat.header.conversation_name": undefined;
 	"ui.chat.header.copy_id": undefined;
 	"ui.chat.header.delete": undefined;
@@ -6434,6 +6526,12 @@ export type MessageParams = {
 	"ui.chat.header.new_chat": undefined;
 	"ui.chat.header.new_chat_with": { target: string };
 	"ui.chat.header.open_run_details": undefined;
+	"ui.chat.header.open_workspace_pane": undefined;
+	"ui.chat.header.overview": undefined;
+	"ui.chat.header.overview_hide": undefined;
+	"ui.chat.header.overview_open_asks": { count: number };
+	"ui.chat.header.overview_show": undefined;
+	"ui.chat.header.overview_with_detail": { detail: string };
 	"ui.chat.header.pin_tab": undefined;
 	"ui.chat.header.rename_conversation": undefined;
 	"ui.chat.header.restore_conversation": undefined;
@@ -6791,6 +6889,60 @@ export type MessageParams = {
 	"ui.chat.move_cwd.moved_restarting_lost": { label: string };
 	"ui.chat.move_cwd.not_ready": undefined;
 	"ui.chat.move_cwd.unavailable": undefined;
+	"ui.chat.overview.active_count": { count: number };
+	"ui.chat.overview.all_conversations": undefined;
+	"ui.chat.overview.all_files": { count: number };
+	"ui.chat.overview.asks_delivering": undefined;
+	"ui.chat.overview.browser_waiting": { count: number };
+	"ui.chat.overview.console_live": undefined;
+	"ui.chat.overview.console_unseen": undefined;
+	"ui.chat.overview.customize": undefined;
+	"ui.chat.overview.customize_heading": undefined;
+	"ui.chat.overview.expand": undefined;
+	"ui.chat.overview.goal_clear": undefined;
+	"ui.chat.overview.goal_dismiss": undefined;
+	"ui.chat.overview.goal_done": undefined;
+	"ui.chat.overview.goal_open_history": undefined;
+	"ui.chat.overview.group.activity": undefined;
+	"ui.chat.overview.group.system": undefined;
+	"ui.chat.overview.group.workspace": undefined;
+	"ui.chat.overview.loop_dismiss": undefined;
+	"ui.chat.overview.loop_stop": undefined;
+	"ui.chat.overview.mcp_cold": { count: number };
+	"ui.chat.overview.mcp_connected": { count: number };
+	"ui.chat.overview.mcp_issues": { count: number };
+	"ui.chat.overview.minimize": undefined;
+	"ui.chat.overview.open_file": { name: string };
+	"ui.chat.overview.open_pr": { title: string };
+	"ui.chat.overview.pill_asks": { count: number };
+	"ui.chat.overview.pill_attention": { count: number };
+	"ui.chat.overview.pill_running": { count: number };
+	"ui.chat.overview.quick.browser": undefined;
+	"ui.chat.overview.quick.console": undefined;
+	"ui.chat.overview.quick.files": undefined;
+	"ui.chat.overview.quick.projects": undefined;
+	"ui.chat.overview.quick.review": undefined;
+	"ui.chat.overview.region_label": undefined;
+	"ui.chat.overview.reset_defaults": undefined;
+	"ui.chat.overview.section.asks": undefined;
+	"ui.chat.overview.section.files": undefined;
+	"ui.chat.overview.section.goals": undefined;
+	"ui.chat.overview.section.jobs": undefined;
+	"ui.chat.overview.section.loop": undefined;
+	"ui.chat.overview.section.mcp": undefined;
+	"ui.chat.overview.section.monitors": undefined;
+	"ui.chat.overview.section.projects": undefined;
+	"ui.chat.overview.section.prs": undefined;
+	"ui.chat.overview.section.quick_links": undefined;
+	"ui.chat.overview.section.subagents": undefined;
+	"ui.chat.overview.section.todos": undefined;
+	"ui.chat.overview.section.wakes": undefined;
+	"ui.chat.overview.see_all": undefined;
+	"ui.chat.overview.show_completed": { count: number };
+	"ui.chat.overview.show_finished": { count: number };
+	"ui.chat.overview.show_less": undefined;
+	"ui.chat.overview.title": undefined;
+	"ui.chat.overview.unread_updates": { count: number };
 	"ui.chat.page_chrome.aside_text_only": undefined;
 	"ui.chat.page_chrome.backend.connecting": undefined;
 	"ui.chat.page_chrome.backend.no_answer": undefined;
@@ -8427,11 +8579,17 @@ export type MessageParams = {
 	"ui.chat.sidebar.drafts.clear_all_label": undefined;
 	"ui.chat.sidebar.drafts.discard_label": { title: string };
 	"ui.chat.sidebar.drafts.row_label": { title: string };
+	"ui.chat.sidebar.entity.actions_for": { name: string };
 	"ui.chat.sidebar.entity.collapse_chats": { name: string };
 	"ui.chat.sidebar.entity.expand_chats": { name: string };
+	"ui.chat.sidebar.entity.hide_chats": undefined;
+	"ui.chat.sidebar.entity.hub_status": { source: string; state: string };
 	"ui.chat.sidebar.entity.manage": { name: string };
+	"ui.chat.sidebar.entity.manage_agent": undefined;
+	"ui.chat.sidebar.entity.manage_team": undefined;
 	"ui.chat.sidebar.entity.more_in": { label: string; name: string };
 	"ui.chat.sidebar.entity.pin": { name: string };
+	"ui.chat.sidebar.entity.show_chats": { count: number };
 	"ui.chat.sidebar.entity.unpin": { name: string };
 	"ui.chat.sidebar.groups.badge": { badge: number };
 	"ui.chat.sidebar.groups.empty": undefined;
@@ -8478,11 +8636,13 @@ export type MessageParams = {
 	"ui.chat.sidebar.row.silent_remedy": undefined;
 	"ui.chat.sidebar.row.unarchive_label": { title: string };
 	"ui.chat.sidebar.row.unread_suffix": undefined;
+	"ui.chat.sidebar.row_menu.actions_for": { title: string };
 	"ui.chat.sidebar.row_menu.archive": undefined;
 	"ui.chat.sidebar.row_menu.copy_id": undefined;
 	"ui.chat.sidebar.row_menu.fork": undefined;
 	"ui.chat.sidebar.row_menu.hint": undefined;
 	"ui.chat.sidebar.row_menu.hint_mac": undefined;
+	"ui.chat.sidebar.row_menu.mark_read": undefined;
 	"ui.chat.sidebar.row_menu.move_down": undefined;
 	"ui.chat.sidebar.row_menu.move_up": undefined;
 	"ui.chat.sidebar.row_menu.pin": undefined;

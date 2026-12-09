@@ -134,7 +134,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
-			'export { RunDetailsPanel } from "./src/renderer/src/features/chat/components/run-details/run-details-panel";',
+			'export { OverviewWakesSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 			// The landing watch lives at MODULE scope (Q7), so a case's hold would
 			// otherwise outlive the case: the harness closes it per case, the way a
@@ -160,9 +160,8 @@ const bundle = await build({
 const bundlePath = new URL("._wake-cancel-panel.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { RunDetailsPanel, deriveRunDetails, clearWakeLanding } = await import(
-	bundlePath.href
-);
+const { OverviewWakesSection, deriveRunDetails, clearWakeLanding } =
+	await import(bundlePath.href);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -225,25 +224,10 @@ const mounted = [];
 const mount = async (initial) => {
 	let props = initial;
 	const element = () =>
-		React.createElement(RunDetailsPanel, {
+		React.createElement(OverviewWakesSection, {
+			enabled: true,
 			details: wakesOf(props.wakes),
-			mcpServers: [],
-			mcpGrantRunning: false,
-			mcpRemedy: {},
-			childrenOpenable: false,
-			onOpenChild: () => undefined,
-			rosterExpanded: false,
-			onToggleRosterExpanded: () => undefined,
-			paneWidth: 420,
-			monitorControls: { cancel: async () => ({ ok: true }) },
 			wakeControls: { cancel: props.cancel },
-			/*
-			 * The jobs cancel interaction (the video row family's rail) is inert here:
-			 * this file's subject is the WAKES' card, and the panel requires the third
-			 * per-item control the same way it requires the other two. The jobs side is
-			 * driven by `scripts/job-cancel-panel.test.mjs`.
-			 */
-			jobControls: { cancel: async () => ({ ok: true }) },
 			wakeAida: props.aida ?? UNKNOWN_AIDA,
 			sessionId: props.sessionId,
 		});

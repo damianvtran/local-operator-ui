@@ -1,8 +1,11 @@
 import { FileActionsMenu } from "@shared/components/common/file-actions-menu";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { useCanvasStore } from "@shared/store/canvas-store";
-import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	FILES_CANVAS_TAB,
+	createDocumentCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { type FC, memo, useCallback, useState } from "react";
 import { getFileTypeFromPath } from "../../utils/file-types";
 import { getFileName } from "../../utils/get-file-name";
@@ -31,8 +34,6 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 	({ file, src, onClick, conversationId }) => {
 		useI18nLocale();
 		const [hasError, setHasError] = useState(false);
-		const setCanvasOpen = useUiPreferencesStore((s) => s.setCanvasOpen);
-		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleShowInCanvas = useCallback(async () => {
 			const title = getFileName(file);
@@ -41,8 +42,7 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 				onClick(file);
 			};
 
-			const { setFiles, setOpenTabs, setSelectedTab } =
-				useCanvasStore.getState();
+			const { setFiles, openCanvasTab } = useCanvasStore.getState();
 
 			if (file.startsWith("data:")) {
 				if (isCanvasSupported(title)) {
@@ -58,7 +58,6 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 					const state = useCanvasStore.getState();
 					const conversationCanvasState = state.conversations?.[conversationId];
 					const filesInState = conversationCanvasState?.files ?? [];
-					const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 					const updatedFiles = (() => {
 						const idx = filesInState.findIndex((d) => d.id === docId);
@@ -72,15 +71,7 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 						return [...filesInState, newDoc];
 					})();
 					setFiles(conversationId, updatedFiles);
-
-					const existsTab = openTabsInState.some((t) => t.id === docId);
-					const updatedTabs = existsTab
-						? openTabsInState
-						: [...openTabsInState, { id: docId, title }];
-					setOpenTabs(conversationId, updatedTabs);
-					setSelectedTab(conversationId, docId);
-					setCanvasOpen(true);
-					setViewMode(conversationId, "documents");
+					openCanvasTab(conversationId, createDocumentCanvasTab(docId, title));
 				} else {
 					onClick(file);
 				}
@@ -105,7 +96,6 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 						const conversationCanvasState =
 							state.conversations?.[conversationId];
 						const filesInState = conversationCanvasState?.files ?? [];
-						const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 						const updatedFiles = (() => {
 							const idx = filesInState.findIndex((d) => d.id === docId);
@@ -119,20 +109,14 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 							return [...filesInState, newDoc];
 						})();
 						setFiles(conversationId, updatedFiles);
-
-						const existsTab = openTabsInState.some((t) => t.id === docId);
-						const updatedTabs = existsTab
-							? openTabsInState
-							: [...openTabsInState, { id: docId, title }];
-						setOpenTabs(conversationId, updatedTabs);
-						setSelectedTab(conversationId, docId);
-						setCanvasOpen(true);
-						setViewMode(conversationId, "documents");
+						openCanvasTab(
+							conversationId,
+							createDocumentCanvasTab(docId, title),
+						);
 						return;
 					}
 
-					setCanvasOpen(true);
-					setViewMode(conversationId, "files");
+					openCanvasTab(conversationId, FILES_CANVAS_TAB);
 				} catch (error: unknown) {
 					const message =
 						error instanceof Error
@@ -141,7 +125,7 @@ export const VideoAttachment: FC<VideoAttachmentProps> = memo(
 					return fallbackAction(message);
 				}
 			}
-		}, [file, onClick, setCanvasOpen, setViewMode, conversationId]);
+		}, [file, onClick, conversationId]);
 
 		const handleClick = () => {
 			onClick(file);

@@ -2,8 +2,11 @@ import { ImageLightbox } from "@shared/components/common/image-lightbox";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useCanvasStore } from "@shared/store/canvas-store";
-import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	FILES_CANVAS_TAB,
+	createDocumentCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import {
 	type FC,
 	type ReactNode,
@@ -268,8 +271,6 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 		 */
 		const [expanded, setExpanded] = useState(false);
 		const pictureRef = useRef<HTMLButtonElement>(null);
-		const setCanvasOpen = useUiPreferencesStore((s) => s.setCanvasOpen);
-		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleShowInCanvas = useCallback(async () => {
 			const title = getFileName(file);
@@ -292,8 +293,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 				});
 			};
 
-			const { setFiles, setOpenTabs, setSelectedTab } =
-				useCanvasStore.getState();
+			const { setFiles, openCanvasTab } = useCanvasStore.getState();
 
 			if (file.startsWith("data:") || file.startsWith("blob:")) {
 				if (isCanvasSupported(title)) {
@@ -309,7 +309,6 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 					const state = useCanvasStore.getState();
 					const conversationCanvasState = state.conversations?.[conversationId];
 					const filesInState = conversationCanvasState?.files ?? [];
-					const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 					const updatedFiles = (() => {
 						const idx = filesInState.findIndex((d) => d.id === docId);
@@ -323,18 +322,9 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 						return [...filesInState, newDoc];
 					})();
 					setFiles(conversationId, updatedFiles);
-
-					const existsTab = openTabsInState.some((t) => t.id === docId);
-					const updatedTabs = existsTab
-						? openTabsInState
-						: [...openTabsInState, { id: docId, title }];
-					setOpenTabs(conversationId, updatedTabs);
-					setSelectedTab(conversationId, docId);
-					setCanvasOpen(true);
-					setViewMode(conversationId, "documents");
+					openCanvasTab(conversationId, createDocumentCanvasTab(docId, title));
 				} else {
-					setCanvasOpen(true);
-					setViewMode(conversationId, "files");
+					openCanvasTab(conversationId, FILES_CANVAS_TAB);
 				}
 			} else {
 				const normalizedPath = file.startsWith("file://")
@@ -357,7 +347,6 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 						const conversationCanvasState =
 							state.conversations?.[conversationId];
 						const filesInState = conversationCanvasState?.files ?? [];
-						const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 						const updatedFiles = (() => {
 							const idx = filesInState.findIndex((d) => d.id === docId);
@@ -371,20 +360,14 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 							return [...filesInState, newDoc];
 						})();
 						setFiles(conversationId, updatedFiles);
-
-						const existsTab = openTabsInState.some((t) => t.id === docId);
-						const updatedTabs = existsTab
-							? openTabsInState
-							: [...openTabsInState, { id: docId, title }];
-						setOpenTabs(conversationId, updatedTabs);
-						setSelectedTab(conversationId, docId);
-						setCanvasOpen(true);
-						setViewMode(conversationId, "documents");
+						openCanvasTab(
+							conversationId,
+							createDocumentCanvasTab(docId, title),
+						);
 						return;
 					}
 
-					setCanvasOpen(true);
-					setViewMode(conversationId, "files");
+					openCanvasTab(conversationId, FILES_CANVAS_TAB);
 				} catch (error: unknown) {
 					const message =
 						error instanceof Error
@@ -393,7 +376,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 					return fallbackAction(message);
 				}
 			}
-		}, [file, setCanvasOpen, setViewMode, conversationId]);
+		}, [file, conversationId]);
 
 		const handleError = () => {
 			setHasError(true);

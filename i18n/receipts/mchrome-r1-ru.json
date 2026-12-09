@@ -1,0 +1,98 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r1-ru",
+  "date": "2026-12-08",
+  "locale": "ru",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 6f2dcd13-22f6-4f3d-b6d8-6107b6085b01). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "ru": "a5922bd478e84f0a2d938a08ad3068b5eae13ae8ae5d86a93d8c72e4bc401a68"
+      },
+      "findings": [
+        {
+          "id": "ru-can-1",
+          "severity": "MINOR",
+          "key": "ui.canvas.right_strip.tab.browser_waiting",
+          "note": "Verb-initial plural \"ожидают\" before a postposed inanimate genitive plural / fractional quantity in many (\"ожидают 0/5 одобрений\") and other (\"ожидают 1,5 одобрения\") is less grammatical than singular \"ожидает\" (matches legacy ui.shell.rail.browser.tooltip_count, so non-blocking).",
+          "suggestion": "{count, plural, one {ожидает {count, number, ::group-off} одобрение} few {ожидают {count, number, ::group-off} одобрения} many {ожидает {count, number, ::group-off} одобрений} other {ожидает {count, number, ::group-off} одобрения}}"
+        }
+      ]
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "ru": "46b8171b23fc83e4f1f22731f9e064e94743964e40d581b76cabe1b442a7474a"
+      },
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "ru": "d95bec23d80bf79988dc74f901856ad56e1b1a4385829781995fe6b96bdab6c1"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "ru": "4e2cda422d695ed0506ebd36bfad979b66ff5ad3090de3488c79f0fd4f234964"
+      },
+      "findings": []
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "ru": "0ac1816317c6fac2f163b5ef3980b601539d9e71a4b013a0e7a3bc83662921bc"
+      },
+      "findings": [
+        {
+          "id": "ru-hdr-1",
+          "severity": "NIT",
+          "key": "ui.chat.header.canvas_resume",
+          "note": "Non-blocking dropdown width advisory: \"Вернуть рабочее пространство\" is 28 chars against advisory maxCells 24 (and canvas_resume_tabs renders ~40 chars vs 32) because glossary-mandated \"рабочее пространство\" is 20 chars.",
+          "suggestion": "Keep \"Вернуть рабочее пространство\" (ensure the workspace launcher dropdown accommodates ~40ch)."
+        }
+      ]
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "ru": "c195141d8c36b6aa370ffcc3dce962cca3eb07096e58a02957a00c3679a8e35d"
+      },
+      "findings": [
+        {
+          "id": "ru-ov-1",
+          "severity": "MINOR",
+          "key": "ui.chat.overview.browser_waiting",
+          "note": "Same verb-number agreement blemish as ui.canvas.right_strip.tab.browser_waiting: verb-initial \"ожидают\" in many/other before genitive plural / fractional quantity should prefer singular \"ожидает\".",
+          "suggestion": "{count, plural, one {ожидает # одобрение} few {ожидают # одобрения} many {ожидает # одобрений} other {ожидает # одобрения}}"
+        }
+      ]
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "ru": "a99fda4f9418729625e8b1d7db7240f568f249f7f75ac79c8e1fc2ce3cc9bd18"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "ru": "6f45b0f37873db9e898d766b9194e83954c9927d0fea55be44b7b958c712d05b"
+      },
+      "findings": []
+    }
+  }
+}

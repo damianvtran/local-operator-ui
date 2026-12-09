@@ -42,7 +42,11 @@ import {
 	panelIdentityFor,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import {
+	FILES_CANVAS_TAB,
+	resolveActiveRightCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { useOnboardingStore } from "@shared/store/onboarding-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { Query } from "@tanstack/react-query";
@@ -462,20 +466,24 @@ export function installDevDriver(): string[] {
 		state: () => {
 			const preferences = useUiPreferencesStore.getState();
 			const sessions = useCanonicalSessionsStore.getState();
+			const boundKey =
+				typeof preferences.rightSlotKey === "string"
+					? preferences.rightSlotKey
+					: null;
+			const activeCanvasTab = boundKey
+				? resolveActiveRightCanvasTab(
+						useCanvasStore.getState().conversations[boundKey],
+					)
+				: null;
 			return {
 				route: currentRoute(),
 				theme: preferences.themeName,
 				commandPaletteOpen: preferences.isCommandPaletteOpen,
-				canvasOpen: preferences.isCanvasOpen,
-				runPanelOpen: preferences.isRunPanelOpen,
-				/*
-				 * The third occupant of the right slot, and the one a scene drives by
-				 * PRESSING the header's trigger rather than by writing the store: a pane
-				 * that is open in the store but has no trigger, or a trigger that does not
-				 * open the pane, are different defects and only a press can tell them
-				 * apart (`renderer-driver.mjs`'s `browser-pane` scene).
-				 */
-				browserPaneOpen: preferences.isBrowserPaneOpen,
+				canvasOpen: preferences.isRightCanvasOpen,
+				activeCanvasTabKind: activeCanvasTab?.kind ?? null,
+				overviewCardOpen: preferences.overviewCardOpen,
+				browserPaneOpen:
+					preferences.isRightCanvasOpen && activeCanvasTab?.kind === "browser",
 				rightSlotWidth: preferences.rightSlotWidth,
 				/*
 				 * WHICH CONVERSATION THE SLOT IS BOUND TO, AND WHAT IT REMEMBERS
@@ -956,16 +964,31 @@ export function installDevDriver(): string[] {
 				throw new Error("openCanvas needs an active conversation");
 			}
 			if (open && conversationId) {
-				useCanvasStore
-					.getState()
-					.setViewMode(conversationId, view as "files" | "documents");
+				if (view === "files") {
+					useCanvasStore
+						.getState()
+						.openCanvasTab(conversationId, FILES_CANVAS_TAB);
+				} else {
+					const conversation =
+						useCanvasStore.getState().conversations[conversationId];
+					const existingDoc = conversation?.tabs.find(
+						(tab) => tab.kind === "document",
+					);
+					if (existingDoc) {
+						useCanvasStore
+							.getState()
+							.activateCanvasTab(conversationId, existingDoc.id);
+					}
+					useUiPreferencesStore.getState().setRightCanvasOpen(true);
+				}
+			} else {
+				useUiPreferencesStore.getState().setRightCanvasOpen(false);
 			}
-			useUiPreferencesStore.getState().setCanvasOpen(open);
 			await nextFrame();
 			const settled = await settleCssTransitions();
 			return {
 				conversationId,
-				open: useUiPreferencesStore.getState().isCanvasOpen,
+				open: useUiPreferencesStore.getState().isRightCanvasOpen,
 				view: open ? view : null,
 				settleTimedOut: settled.timedOut,
 			};
@@ -1071,7 +1094,7 @@ export function installDevDriver(): string[] {
 			const conversationId =
 				panelIdentityFor(sessions.activeDraftKey, sessions.activeSessionId) ??
 				sessions.stageDraft();
-			useUiPreferencesStore.getState().setCanvasOpen(true);
+			useUiPreferencesStore.getState().setRightCanvasOpen(true);
 			useCanvasStore.getState().addFileAndSelect(conversationId, document);
 			/*
 			 * `mention` additionally writes the Files grid's OWN source

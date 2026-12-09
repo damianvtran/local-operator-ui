@@ -1,31 +1,24 @@
 /**
- * THE AGENTS/TEAMS ROWS KEEP THEIR ICONS IN ONE COLUMN, PER SECTION (after v0.63.0).
+ * CALM ENTITY ROWS FOR AGENTS AND TEAMS (Minimal Chrome Redesign §8.2).
  *
- * The operator: "it bothers me that the column space for icons is uneven, can
- * you fix that so they don't go left and out of column for shorter team
- * names". The entity row's trailing cluster is: the name button (mark, name,
- * new-chat glyph, census count), then history, pin (agents), the hub link
- * mark, and more. The name is `flex-1`, so the new-chat glyph and count sit at
- * the name button's END edge - and that edge moved whenever a slot after it
- * changed width: a one-digit count slot grew for "511", and the hub link mark
- * vanished on rows without a link.
+ * The old 4-icon-column grid (`MessageSquarePlus`, `minWidth: countCh`,
+ * `History` clock, blank 24px `data-entity-link-slot`, inline `data-agent-pin`,
+ * and hard-navigating `MoreHorizontal`) is retired alongside `sectionEntityColumns`.
  *
- * The first fix reserved a flat 3ch count and a 24px link slot on EVERY row,
- * which cut Agents names to ~38px in a list with no links or counts (design
- * round 1, D1). The columns are now sized per SECTION, over the rows it draws.
- *
- * WHAT THIS PINS, read from `chat-sidebar.tsx`:
- *   1. `sectionEntityColumns` (run here): the count slot is the widest census in
- *      digits, 0 with no census; the link slot only when a drawn row has a mark;
- *   2. every row of a section receives ONE section-level `EntityColumns` value
- *      (computed by `entityColumns` beside the section, never per row);
- *   3. the count slot renders only when `countCh > 0`, sized `minWidth: <n>ch`,
- *      tabular and end-aligned; the link slot (`w-6`, holding all four hub
- *      marks) renders only when `linkSlot`.
- * Each is run against a NEGATIVE CONTROL so the guard is shown able to fail.
- *
- * WHAT THIS CANNOT SAY: that the pixels line up. Rendered proof is the design
- * round's capture of a Teams list mixing counts, links and short names.
+ * WHAT THIS PINS, read from `chat-sidebar.tsx` and `index.css`:
+ *   1. `sectionEntityColumns`, `data-entity-link-slot`, and inline `<History>` /
+ *      `<MoreHorizontal>` / `data-agent-pin` buttons are absent from entity rows;
+ *   2. Teams render the calm 18px neutral `TeamMonogram` (`size-4.5 rounded-[5px]
+ *      bg-elevated text-ink-dim text-[10px] font-medium`, zero border);
+ *   3. At rest, each entity row shows strictly at most ONE quiet cue (actionable
+ *      exception dot, else expanded `ChevronDown`, else non-zero tabular count,
+ *      else clean whitespace); healthy synced Hub links draw ZERO icon at rest;
+ *   4. On hover/`:focus-visible`/menu-open, `data-entity-label-fade` applies a
+ *      glass-safe RTL-aware `mask-image` fade and reveals overlaid
+ *      `data-entity-hover-actions` (`[Chevron]` when expandable + `[⋮]` opening
+ *      the hoisted `data-entity-action-menu` portal);
+ *   5. The `TEAMS` section header carries a subtle `+` create button and only
+ *      renders the standalone Create team row when the user has 0 teams.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,149 +28,90 @@ const sidebar = readFileSync(
 	"src/renderer/src/features/chat/components/chat-sidebar.tsx",
 	"utf8",
 );
+const styles = readFileSync("src/renderer/src/styles/index.css", "utf8");
 
 const stripComments = (source) =>
 	source.replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
 
-/* The entity row: from its `data-entity` wrapper to its `More` button's label. */
-function entityRow(source) {
+function entityRowBlock(source) {
 	const code = stripComments(source);
-	const start = code.indexOf("<div key={key} data-entity>");
-	const end = code.indexOf('"ui.chat.sidebar.entity.manage"', start);
-	assert.ok(start > 0 && end > start, "entity row located");
+	const start = code.indexOf("<div key={key} data-entity={kind}>");
+	const end = code.indexOf("{hub.notes[hubKey] &&", start);
+	assert.ok(start > 0 && end > start, "calm entity row located");
 	return code.slice(start, end);
 }
 
-function loadSectionColumns(source) {
-	const fn = source.match(/function sectionEntityColumns\([\s\S]*?\n\}/);
-	assert.ok(fn, "sectionEntityColumns located");
-	const js = fn[0]
-		.replace(/rows: readonly \{[^}]*\}\[\],?/, "rows")
-		.replace(/\): EntityColumns \{/, ") {");
-	return new Function(`${js}; return sectionEntityColumns;`)();
-}
-
-/* The facts a QA fixture section carries: no links, census on some rows. */
-const plain = (badge = 0) => ({ badge, drawsLinkMark: false });
-
-function columnsSizeToUse(sectionColumns) {
-	const none = sectionColumns([plain(), plain(), plain()]);
-	const counted = sectionColumns([plain(), plain(1), plain(511), plain(2)]);
-	const linked = sectionColumns([plain(), { badge: 0, drawsLinkMark: true }]);
-	return (
-		none.countCh === 0 &&
-		none.linkSlot === false &&
-		counted.countCh === 3 &&
-		counted.linkSlot === false &&
-		sectionColumns([plain(7), plain(12)]).countCh === 2 &&
-		linked.countCh === 0 &&
-		linked.linkSlot === true &&
-		sectionColumns([]).countCh === 0
-	);
-}
-
-test("a section reserves only the count width and link slot its drawn rows use", () => {
-	assert.equal(columnsSizeToUse(loadSectionColumns(sidebar)), true);
-	// Negative control: the round-1 flat reservation on every row.
-	const flat = () => ({ countCh: 3, linkSlot: true });
-	assert.equal(columnsSizeToUse(flat), false);
-	// Negative control: per-row sizing (each row its own digits) is not a column.
-	const perRow = (rows) => ({
-		countCh: rows.length ? String(rows.at(-1).badge || "").length : 0,
-		linkSlot: rows.some((row) => row.drawsLinkMark),
-	});
-	assert.equal(columnsSizeToUse(perRow), false);
+test("retired 4-icon-column grid and blank-hole reservations stay absent", () => {
+	const code = stripComments(sidebar);
+	assert.equal(code.includes("sectionEntityColumns"), false);
+	assert.equal(code.includes("data-entity-link-slot"), false);
+	assert.equal(code.includes("data-agent-pin"), false);
+	assert.equal(code.includes("<History"), false);
+	assert.equal(code.includes("<MoreHorizontal"), false);
+	const row = entityRowBlock(sidebar);
+	assert.equal(row.includes("<HubLinkSidebarMark"), false);
+	assert.equal(row.includes("<HubLinkAggregateMark"), false);
+	assert.equal(row.includes("<HubUnresolvedMark"), false);
+	assert.equal(row.includes("<HubUpdateMark"), false);
+	assert.equal(row.includes("<MessageSquarePlus"), false);
 });
 
-/* Every `entity(...)` call passes one section-level columns value, never a per-row one. */
-function rowsShareSectionColumns(source) {
-	const code = stripComments(source);
-	const calls = [
-		...code.matchAll(/\bentity\(\s*"(agent|team)",\s*[\w.]+,\s*(\w+)/g),
-	];
-	if (calls.length < 3) return false;
-	return calls.every(([, kind, columns]) => {
-		const decl = code.match(
-			new RegExp(`const ${columns} = entityColumns\\(\\s*"${kind}",`),
-		);
-		return Boolean(decl);
-	});
-}
-
-test("every row of a section shares the section's columns", () => {
-	assert.equal(rowsShareSectionColumns(sidebar), true);
-	// Negative control: one call site sizing its row on its own.
-	const perRow = sidebar.replace(
-		'entity("team", team.name, teamColumns)',
-		'entity("team", team.name, rowColumns)',
+test("teams render a calm 18px borderless neutral monogram", () => {
+	const row = entityRowBlock(sidebar);
+	assert.match(row, /<TeamMonogram name=\{displayName\} \/>/);
+	const monogram = stripComments(sidebar).match(
+		/function TeamMonogram[\s\S]*?^\}/m,
 	);
-	assert.notEqual(perRow, sidebar, "control mutation applied");
-	assert.equal(rowsShareSectionColumns(perRow), false);
+	assert.ok(monogram, "TeamMonogram helper defined");
+	assert.match(monogram[0], /teamInitials\(name\)/);
+	assert.match(monogram[0], /size-4\.5/);
+	assert.match(monogram[0], /bg-elevated/);
+	assert.match(monogram[0], /text-ink-dim/);
+	assert.doesNotMatch(monogram[0], /\bborder\b/);
 });
 
-function countSlotIsSectionSized(source) {
-	const row = entityRow(source);
-	const slot = row.match(
-		/\{columns\.countCh > 0 && \(\s*<span\s[\s\S]*?style=\{\{ minWidth: `\$\{columns\.countCh\}ch` \}\}\s*className="([^"]*)"\s*>\s*\{badge \|\| ""\}/,
-	);
-	if (!slot) return false;
-	const classes = slot[1].split(/\s+/);
-	return (
-		classes.includes("tabular-nums") &&
-		classes.includes("shrink-0") &&
-		classes.includes("text-end") &&
-		!classes.some((c) => /^(?:min-w-|text-right|text-left)/.test(c))
-	);
-}
+test("entity rest cue renders strictly one priority-ordered quiet cue and zero icon for healthy Hub links", () => {
+	const code = stripComments(sidebar);
+	const exMatch = code.match(/const restException:[\s\S]*?const canExpand =/);
+	assert.ok(exMatch, "restException priority ladder located");
+	assert.match(exMatch[0], /"failed"/);
+	assert.match(exMatch[0], /proposalCount > 0/);
+	assert.match(exMatch[0], /unresolvedOrigins\.length > 0/);
+	assert.match(exMatch[0], /"review"/);
+	assert.match(exMatch[0], /"available"/);
+	assert.doesNotMatch(exMatch[0], /"healthy"/);
+	assert.doesNotMatch(exMatch[0], /"applied"/);
 
-const HUB_MARKS = [
-	"HubLinkSidebarMark",
-	"HubLinkAggregateMark",
-	"HubUnresolvedMark",
-	"HubUpdateMark",
-];
-
-function hubMarksShareOneSectionSlot(source) {
-	const row = entityRow(source);
-	const open = row.match(
-		/\{columns\.linkSlot && \(\s*<span\s+data-entity-link-slot\s+className="([^"]*)"\s*>/,
-	);
-	if (!open) return false;
-	const classes = open[1].split(/\s+/);
-	if (!classes.includes("w-6") || !classes.includes("shrink-0")) return false;
-	const inner = row.slice(open.index + open[0].length);
-	const body = inner.slice(0, inner.search(/<\/span>\s*\)\}\s*<button/));
-	return (
-		body.length > 0 && HUB_MARKS.every((mark) => body.includes(`<${mark}`))
-	);
-}
-
-test("the census slot is the section's width, tabular, end-aligned, absent when unused", () => {
-	assert.equal(countSlotIsSectionSized(sidebar), true);
-	// Negative control: the round-1 flat 3ch on every row.
-	const flat = sidebar
-		.replace("{columns.countCh > 0 && (", "{(")
-		.replace(
-			"style={{ minWidth: `${columns.countCh}ch` }}",
-			'style={{ minWidth: "3ch" }}',
-		);
-	assert.notEqual(flat, sidebar, "control mutation applied");
-	assert.equal(countSlotIsSectionSized(flat), false);
+	const cueMatch = code.match(/const restCue =[\s\S]*?return \(/);
+	assert.ok(cueMatch, "restCue mutually-exclusive ternary located");
+	assert.match(cueMatch[0], /restException !== null \?/);
+	assert.match(cueMatch[0], /: open \?/);
+	assert.match(cueMatch[0], /: badge > 0 \?/);
+	assert.match(cueMatch[0], /tabular-nums/);
+	assert.match(cueMatch[0], /: null;/);
 });
 
-test("the hub link marks share one 24px slot, mounted only for a linked section", () => {
-	assert.equal(hubMarksShareOneSectionSlot(sidebar), true);
-	// Negative control: the round-1 slot reserved on every row.
-	const always = sidebar.replace(
-		/\{columns\.linkSlot && \(\s*<span\s+data-entity-link-slot/,
-		"{(<span data-entity-link-slot",
+test("entity row uses glass-safe mask-image fade and overlaid hover rail opening the hoisted menu", () => {
+	const row = entityRowBlock(sidebar);
+	assert.match(row, /data-entity-label-fade=""/);
+	assert.match(row, /data-entity-hover-actions=""/);
+	assert.match(row, /absolute inset-y-0 end-0/);
+	assert.match(row, /data-disclosure/);
+	assert.match(row, /data-entity-menu-button=\{key\}/);
+	assert.match(row, /<MoreVertical/);
+	assert.match(row, /onContextMenu=/);
+	assert.match(row, /openEntityMenuAtKeyboard/);
+	assert.match(stripComments(sidebar), /data-entity-action-menu=""/);
+	assert.match(styles, /\[data-entity-label-fade\]/);
+	assert.match(styles, /mask-image:\s*linear-gradient\(to right/);
+	assert.match(styles, /:dir\(rtl\)[\s\S]*?linear-gradient\(to left/);
+});
+
+test("TEAMS section header carries a subtle + button and hides standalone create row when teams exist", () => {
+	const code = stripComments(sidebar);
+	assert.match(code, /data-sidebar-create-team-header=""/);
+	assert.match(
+		code,
+		/\(teams\.data\?\.length \?\? 0\) === 0 && \(\s*<button[\s\S]*?ui\.chat\.sidebar\.teams\.create/,
 	);
-	assert.notEqual(always, sidebar, "control mutation applied");
-	assert.equal(hubMarksShareOneSectionSlot(always), false);
-	// Negative control: a per-row collapse (the v0.63.0 shape).
-	const perRow = sidebar.replace(
-		/\{columns\.linkSlot && \(\s*<span\s+data-entity-link-slot/,
-		"{linkedOrigins.length > 0 && (<span data-entity-link-slot",
-	);
-	assert.equal(hubMarksShareOneSectionSlot(perRow), false);
 });

@@ -1985,9 +1985,10 @@ test("the session drawer is remounted per conversation, so a hold never crosses 
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 		"utf8",
 	);
-	assert.ok(
-		chat.includes("<AskDrawer"),
-		"ChatContent mounts the session drawer",
+	assert.match(
+		chat,
+		/<AskBar\s+key=\{sessionId\}/,
+		"ChatContent mounts the session AskBar keyed by conversation identity",
 	);
 });
 

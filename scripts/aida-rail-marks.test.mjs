@@ -837,8 +837,6 @@ const NAV =
  * they "still wear" the bordered mark while nothing read them. Each is asserted by
  * matching the `variant="attention"` pass in the file that renders it.
  */
-const PANEL_RAIL =
-	"src/renderer/src/shared/components/navigation/panel-rail.tsx";
 const URL_BAR =
 	"src/renderer/src/features/browser/components/browser-surface.tsx";
 const APPROVALS_DOCK =
@@ -946,7 +944,6 @@ test("the rail draws the shared accent badge, and the bordered mark is left wher
 	 * `attentionQuiet` would leave the primitive pin green and the screen wrong.
 	 */
 	for (const [path, what] of [
-		[PANEL_RAIL, "the panel rail's browser item"],
 		[URL_BAR, "the browser route's URL bar"],
 		[APPROVALS_DOCK, "the browser approvals dock"],
 	]) {
@@ -1034,8 +1031,8 @@ test("the working mark wears the sidebar row's own glyph and ink", () => {
 		"the same glyph the sidebar's row draws for the code",
 	);
 	assert.ok(
-		nav.includes('"text-accent motion-safe:animate-spin"'),
-		"and the busy ink and motion byte for byte, so reduced motion keeps the static glyph",
+		nav.includes('"text-ink-muted motion-safe:animate-spin"'),
+		"calm neutral busy ink (§8.5) and reduced-motion-guarded spin",
 	);
 });
 

@@ -1586,10 +1586,7 @@ test("the trigger's acknowledgement wiring asks the model's predicate", () => {
 	 * once.
 	 */
 	const trigger = readFileSync(
-		join(
-			ROOT,
-			"src/renderer/src/features/chat/components/run-details/run-details-trigger.tsx",
-		),
+		join(ROOT, "src/renderer/src/features/chat/components/chat-header.tsx"),
 		"utf8",
 	);
 	assert.match(
@@ -1599,8 +1596,8 @@ test("the trigger's acknowledgement wiring asks the model's predicate", () => {
 	);
 	assert.match(
 		trigger,
-		/if \(details && listOnScreen\) \{/,
-		"the acknowledgement must be gated on the LIST being on screen, not on the pane being open",
+		/if \(details && subagentsOnScreen\) \{/,
+		"the acknowledgement must be gated on the subagents section being visible, not merely on the card being open",
 	);
 	assert.match(
 		trigger,
@@ -1624,24 +1621,14 @@ test("the trigger's acknowledgement wiring asks the model's predicate", () => {
 	);
 	assert.match(
 		trigger,
-		/mcpProblems,\s*cap: runCap,\s*\};/,
-		"and the label must be given the problem count it is naming, and (since #928) the action's bound chord",
-	);
-	assert.match(
-		trigger,
-		/runDetailTriggerLabel\(details, seen, \{\s*\.\.\.labelOptions,\s*name: true,\s*\}\)/,
-		"the accessible name asks the model for the pane NAME (keyed), instead of rewriting the English verb phrase",
+		/displayChord\("panel\.run", bindings, platform\)/,
+		"and the tooltip must carry the action's bound chord",
 	);
 	assert.doesNotMatch(
 		trigger,
 		/\.replace\(\/\^\(Open\|Close\) run details/,
 		"no English regex rewrite of the label survives",
 	);
-	/*
-	 * The deleted pair, asserted as absent rather than assumed gone: `§ 3.4`
-	 * removes both instants because a persistent pane is not opened or closed, and
-	 * a file that still carried them would be two rules for one dot again.
-	 */
 	assert.doesNotMatch(trigger, /acknowledgedOn(Open|Close)/);
 	assert.doesNotMatch(trigger, /viewedRef/);
 });

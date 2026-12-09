@@ -119,7 +119,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents: [
-			'export { RunDetailsPanel } from "./src/renderer/src/features/chat/components/run-details/run-details-panel";',
+			'export { OverviewJobsSection } from "./src/renderer/src/features/chat/components/overview/overview-run-sections";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -141,7 +141,7 @@ const bundle = await build({
 const bundlePath = new URL("._job-cancel-panel.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => undefined));
-const { RunDetailsPanel, deriveRunDetails } = await import(bundlePath.href);
+const { OverviewJobsSection, deriveRunDetails } = await import(bundlePath.href);
 const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ fixtures */
@@ -198,20 +198,10 @@ const mounted = [];
 const mount = async (initial) => {
 	let props = initial;
 	const element = () =>
-		React.createElement(RunDetailsPanel, {
+		React.createElement(OverviewJobsSection, {
+			enabled: true,
 			details: jobsOf(props.jobs),
-			mcpServers: [],
-			mcpGrantRunning: false,
-			mcpRemedy: {},
-			childrenOpenable: false,
-			onOpenChild: () => undefined,
-			rosterExpanded: false,
-			onToggleRosterExpanded: () => undefined,
-			paneWidth: 420,
-			monitorControls: { cancel: async () => ({ ok: true }) },
-			wakeControls: { cancel: async () => ({ ok: true }) },
 			jobControls: { cancel: props.cancel },
-			wakeAida: UNKNOWN_AIDA,
 			sessionId: props.sessionId,
 		});
 	const container = document.createElement("div");

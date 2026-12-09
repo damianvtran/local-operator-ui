@@ -6,7 +6,6 @@ import {
 } from "@features/chat/chat-regions";
 import {
 	CANVAS_PANE_MIN_PX,
-	PANEL_RAIL_WIDTH_PX,
 	SIDEBAR_COLLAPSED_WIDTH,
 	SIDEBAR_MIN_WIDTH,
 	type SidebarLayout,
@@ -47,7 +46,6 @@ import {
 	useState,
 } from "react";
 import { LeftSidebarHostContext } from "../navigation/left-sidebar-host";
-import { PanelRailHostContext } from "../navigation/panel-rail-host";
 import { PaneSlot } from "./pane-slot";
 import { PanelEdge } from "./panel-edge";
 import { ResizableDivider } from "./resizable-divider";
@@ -137,10 +135,8 @@ type ChatLayoutProps = {
 	 * than nothing. The route supplies its own title, already translated.
 	 */
 	routeSidebar?: { keeper?: ReactNode; label?: string } | false;
-	/** Its gutter already separates the route from the two true shell rails. */
+	/** Its gutter already separates the route from the shell sidebar rail. */
 	insetRouteBody?: boolean;
-	/** Stories default to the mounted rail; the app supplies the matched route. */
-	showChatRail?: boolean;
 	/** The desktop shell has a HashRouter; isolated layout stories need not. */
 	showDesktopNavigation?: boolean;
 };
@@ -181,7 +177,6 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 	content,
 	routeSidebar = false,
 	insetRouteBody = false,
-	showChatRail = true,
 	showDesktopNavigation = false,
 }) => {
 	/*
@@ -266,21 +261,6 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 		resolveRightSlotYieldsSidebar,
 	);
 
-	/*
-	 * THE PANEL RAIL'S WIDTH (#872): 44 while a chat surface is mounted, 0 on every
-	 * other route. It comes from #868's `mounted` fact - the one fact that says the
-	 * chat surface (which owns the rail's inputs and portals the rail in) is on
-	 * screen - and it is a LAYOUT-EFFECT fact, so a chat route gets its rail before
-	 * the first paint and settings/agents never get one. It is read HERE, above the
-	 * sidebar's layout, because the sidebar's yield to the canvas has to predict the
-	 * measured row (window minus sidebar minus rail) from the window alone.
-	 */
-	const railMounted = useUiPreferencesStore((s) => s.rightSlotRoute.mounted);
-	// Suspense may retain the last Chat tree while a lazy route is pending.
-	// Route identity wins over its layout-effect store fact: a portal must
-	// not paint into the zero-width host at the new route's trailing edge.
-	const railWidth = showChatRail && railMounted ? PANEL_RAIL_WIDTH_PX : 0;
-	const [railHost, setRailHost] = useState<HTMLElement | null>(null);
 	const [leftHost, setLeftHost] = useState<HTMLElement | null>(null);
 	const routeOwnsSidebar = routeSidebar !== false;
 	const leftSlot = useMemo(
@@ -413,7 +393,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 		 * it does whenever the sidebar does not yield.
 		 */
 		routeOwnsSidebar ? false : slotYieldsSidebar,
-		railWidth,
+		0,
 	);
 
 	const onToggle = useCallback(
@@ -603,22 +583,14 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 			data-desktop-navigation-shell={showDesktopNavigation ? "" : undefined}
 			className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
 			/*
-			 * THE RAIL'S WIDTH, PUBLISHED FOR THE CSS THAT HAS TO SUBTRACT IT (#872).
-			 * On Windows and Linux the OS caption buttons are ~138px wide
-			 * (`--chrome-inset-end`) and the rail is 44, so the rail covers only the
-			 * buttons' trailing part: whatever row reaches the rail's left edge at the
-			 * top (the chat header, or an open pane's toolbar) still has to clear the
-			 * rest. `--chrome-inset-end-pane` is that remainder, and it is declared
-			 * HERE rather than at `:root` because a custom property resolves its
-			 * `var()`s where it is declared: only an element that knows the rail's
-			 * width can subtract it. Routes with no rail (settings, agents) get the
-			 * full inset - the fleet asks drawer is the row that reaches the edge there.
+			 * Publish sidebar width for `[data-workspace-header]` and browser tab
+			 * track exclusion math, plus full `--chrome-inset-end` for non-chat shell
+			 * panes reaching y = 0 (Fleet Asks drawer).
 			 */
 			style={
 				{
-					"--panel-rail-w": `${railWidth}px`,
 					"--workspace-sidebar-w": `${columnWidth}px`,
-					"--chrome-inset-end-pane": `max(0px, calc(var(--chrome-inset-end) - ${railWidth}px))`,
+					"--chrome-inset-end-pane": "var(--chrome-inset-end)",
 				} as CSSProperties
 			}
 		>
@@ -712,7 +684,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 						sidebarWidth={layout.width}
 						onSidebarWidthChange={setSidebarWidth}
 						minWidth={SIDEBAR_MIN_WIDTH}
-						maxWidth={sidebarDockCapacity(viewportWidth, railWidth)}
+						maxWidth={sidebarDockCapacity(viewportWidth, 0)}
 						onDoubleClick={restoreDefaultSidebarWidth}
 						/*
 						 * No "(⌘B)" on a route-owned column: the chord is a no-op there
@@ -755,178 +727,130 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 						} as CSSProperties
 					}
 				>
-					<PanelRailHostContext.Provider value={showChatRail ? railHost : null}>
+					{/*
+					 * THE CONTENT COLUMN IS A ROW INSIDE, so the shell can dock its own
+					 * pane BESIDE the route rather than over it. The measured box stays the
+					 * COLUMN (`contentColumnRef`, above): a flex item's width here is
+					 * resolved by the row it sits in, not by its own content, so adding a
+					 * pane inside cannot feed back into the number `resolveRightSlotWidth`
+					 * is called with — the column is the same width with the pane open as
+					 * with it closed, which is exactly what keeps the lane's stop and the
+					 * pane's leading edge one number.
+					 */}
+					<div className="relative flex h-full min-h-0 w-full overflow-hidden">
 						{/*
-						 * THE CONTENT COLUMN IS A ROW INSIDE, so the shell can dock its own
-						 * pane BESIDE the route rather than over it. The measured box stays the
-						 * COLUMN (`contentColumnRef`, above): a flex item's width here is
-						 * resolved by the row it sits in, not by its own content, so adding a
-						 * pane inside cannot feed back into the number `resolveRightSlotWidth`
-						 * is called with — the column is the same width with the pane open as
-						 * with it closed, which is exactly what keeps the lane's stop and the
-						 * pane's leading edge one number.
+						 * THE COVERED CONTENT, wrapped so the fleet sheet can inert it
+						 * without disturbing the flex row (`display: contents`). See
+						 * `fleetContentRef` above.
 						 */}
-						<div className="relative flex h-full min-h-0 w-full overflow-hidden">
+						<div
+							ref={fleetContentRef}
+							data-ask-covered-content=""
+							className="contents"
+						>
 							{/*
-							 * THE COVERED CONTENT, wrapped so the fleet sheet can inert it
-							 * without disturbing the flex row (`display: contents`). See
-							 * `fleetContentRef` above.
+							 * THE LEFT HOST REACHES THE ROUTE, which is the portal's
+							 * SOURCE: the host element lives in the column above, the
+							 * rail that fills it is rendered by the route in here. Null
+							 * when no route owns the column, which is what makes
+							 * `InLeftSidebarHost` render inline. Memoised so a shell
+							 * re-render does not re-render every consumer.
 							 */}
-							<div
-								ref={fleetContentRef}
-								data-ask-covered-content=""
-								className="contents"
-							>
-								{/*
-								 * THE LEFT HOST REACHES THE ROUTE, which is the portal's
-								 * SOURCE: the host element lives in the column above, the
-								 * rail that fills it is rendered by the route in here. Null
-								 * when no route owns the column, which is what makes
-								 * `InLeftSidebarHost` render inline. Memoised so a shell
-								 * re-render does not re-render every consumer.
-								 */}
-								<LeftSidebarHostContext.Provider value={leftSlot}>
-									{content}
-								</LeftSidebarHostContext.Provider>
-							</div>
-							{/*
-							 * THE FLEET ASKS PANE: the same three pieces the route's occupants
-							 * use (the divider, the slot, the pane), so the column is one idiom in
-							 * both homes. The divider exists only while it DOCKS, for the reason
-							 * the canvas's own states: in the overlay mode there is no flow
-							 * boundary to drag.
-							 */}
-							{fleetAsksOpen && (
-								<>
-									{/*
-									 * THE SCRIM: the strip of conversation the sheet leaves uncovered, and the press
-									 * that puts the sheet away. It covers this ROW only - the sidebar and the panel
-									 * rail are siblings outside it, so the rail's asks item stays a working toggle -
-									 * and it is drawn only where `askPanePresentation` says a strip remains (the
-									 * sheet fills the row at or below the 416px scrim threshold - the 400px
-									 * floor plus the 16px minimum - where a sliver would not be a target).
-									 * Pointer-only: Escape is the keyboard door and the drawer already
-									 * claims it (`ask-drawer.tsx`).
-									 */}
-									{askPresentation.scrimmed && (
-										<div
-											aria-hidden="true"
-											data-ask-scrim=""
-											className="absolute inset-0 z-30 bg-scrim"
-											onPointerDown={() => setAskDrawerOpen(false, "fleet")}
-										/>
-									)}
-									{fleetDocked && (
-										<ResizableDivider
-											sidebarWidth={drawnSlotWidth}
-											onSidebarWidthChange={setRightSlotWidth}
-											minWidth={CANVAS_PANE_MIN_PX}
-											maxWidth={Math.max(
-												CANVAS_PANE_MIN_PX,
-												canvasDockWidth(contentBox.width),
-											)}
-											side="left"
-											onDoubleClick={restoreDefaultRightSlotWidth}
-											label={t(
-												"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width",
-											)}
-										/>
-									)}
-									{/*
-									 * THE ASK SHEET, in the two presentations `askPanePresentation` decides
-									 * (2026-11-03). Docked it is the family's flex pane at the resolver's width;
-									 * below the dock breakpoint it is a right-anchored sheet over this row -
-									 * `absolute inset-y-0 end-0`, so it never takes (or measures) flow space and
-									 * the row's width cannot feed back into the breakpoint that chose it.
-									 * `max-w-full` resolves against the row at paint time, so the inline width
-									 * cannot overrun a row number one reflow old (the over-constrained case
-									 * `pane-slot.tsx`'s `width` note records).
-									 */}
-									<PaneSlot
-										width={askPresentation.width}
-										data-lo-floating={
-											askPresentation.mode === "docked" ? undefined : ""
-										}
-										className={
-											askPresentation.mode === "docked"
-												? undefined
-												: "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
-										}
-										tourTag="ask-fleet-slot"
-										data-ask-mode={askPresentation.mode}
-									>
-										<FleetAskDrawer
-											/*
-											 * AN OPAQUE GROUND OVER THE CONVERSATION (2026-11-03): the glass
-											 * marker is a TRANSLUCENT ground meant for a pane over window
-											 * material, and over a transcript it lets the text show through.
-											 * `ground` drops the marker in the sheet, where `bg-elevated` is
-											 * then opaque.
-											 */
-											ground={
-												askPresentation.mode === "docked" ? "glass" : "solid"
-											}
-											presentation={askPresentation.mode}
-											/*
-											 * THE KIND OF CLOSE IS FORWARDED, NOT DECIDED HERE (#1079): the pane's X
-											 * asks for an empty slot and passes `dismissSlot`, while its own Escape
-											 * listener (and the queue emptying) withdraw and pass nothing.
-											 */
-											onClose={(options) =>
-												setAskDrawerOpen(false, "fleet", options)
-											}
-										/>
-									</PaneSlot>
-								</>
-							)}
+							<LeftSidebarHostContext.Provider value={leftSlot}>
+								{content}
+							</LeftSidebarHostContext.Provider>
 						</div>
-					</PanelRailHostContext.Provider>
-				</div>
-				{/*
-				 * THE PANEL RAIL'S HOST (#872): a 44px sibling AFTER the measured column,
-				 * on the window's trailing edge, present while a chat surface is mounted.
-				 *
-				 * OUTSIDE `contentColumnRef` ON PURPOSE. The column's box is what every
-				 * width reader measures (the lane's stop here, the chat surface's own row),
-				 * so a sibling narrows that one number for all of them and the resolver, the
-				 * canvas's dock arithmetic and the chat floor need no edit; `data-slot-edge`
-				 * keeps meaning "the pane's leading edge". Inside the column it would sit
-				 * LEFT of the fleet asks pane, which is a shell-level sibling of the route.
-				 *
-				 * The CONTENT is the chat surface's (`InPanelRailHost`), portaled in: the
-				 * rail's inputs live below the shell. The host's own ground is `surface`
-				 * (chrome, the sidebar's rung) so the strip is never a hole while the
-				 * portal is empty.
-				 *
-				 * THE SEAM IS MOUNTED HERE, ON THE HOST, NOT ON THE RAIL'S ROOT (agent
-				 * review round 1, B1). `panel-top-pad` moves only the CONTENT inside the
-				 * box: the host still starts at y0 while the portal's root starts at the
-				 * pad (32px on macOS), so an `inset-y-0` child of the rail root began the
-				 * seam at y=32 - the mid-air line this change exists to remove. An
-				 * absolutely positioned child resolves against the PADDING box, so
-				 * `relative` here plus `<PanelEdge side="start" />` spans y0 to the floor
-				 * like the sidebar's and every pane's. `scripts/pane-slot-ground.test.mjs`
-				 * pins the ground, the `relative` and the mount; `panel-rail-frame.tsx`
-				 * mirrors the same two classes for the story harnesses.
-				 */}
-				<div
-					ref={setRailHost}
-					data-panel-rail-host=""
-					data-glass-region="sidebar"
-					/*
-					 * `panel-top-pad` because this is the shell's other full-height
-					 * panel: the rail paints `surface` from y0 and its first item must
-					 * clear the OS controls. The host's ground is the panel; the pad
-					 * moves only what the portal puts inside it.
-					 */
-					className="panel-top-pad relative h-full shrink-0 bg-surface"
-					style={{
-						width: railWidth,
-						display: railWidth === 0 ? "none" : undefined,
-					}}
-				>
-					{/* Fleet Asks can still abut the rail with no gutter between them. */}
-					{(!insetRouteBody || fleetAsksOpen) && <PanelEdge side="start" />}
+						{/*
+						 * THE FLEET ASKS PANE: the same three pieces the route's occupants
+						 * use (the divider, the slot, the pane), so the column is one idiom in
+						 * both homes. The divider exists only while it DOCKS, for the reason
+						 * the canvas's own states: in the overlay mode there is no flow
+						 * boundary to drag.
+						 */}
+						{fleetAsksOpen && (
+							<>
+								{/*
+								 * THE SCRIM: the strip of conversation the sheet leaves uncovered, and the press
+								 * that puts the sheet away. It covers this ROW only - the sidebar and the panel
+								 * rail are siblings outside it, so the rail's asks item stays a working toggle -
+								 * and it is drawn only where `askPanePresentation` says a strip remains (the
+								 * sheet fills the row at or below the 416px scrim threshold - the 400px
+								 * floor plus the 16px minimum - where a sliver would not be a target).
+								 * Pointer-only: Escape is the keyboard door and the drawer already
+								 * claims it (`ask-drawer.tsx`).
+								 */}
+								{askPresentation.scrimmed && (
+									<div
+										aria-hidden="true"
+										data-ask-scrim=""
+										className="absolute inset-0 z-30 bg-scrim"
+										onPointerDown={() => setAskDrawerOpen(false, "fleet")}
+									/>
+								)}
+								{fleetDocked && (
+									<ResizableDivider
+										sidebarWidth={drawnSlotWidth}
+										onSidebarWidthChange={setRightSlotWidth}
+										minWidth={CANVAS_PANE_MIN_PX}
+										maxWidth={Math.max(
+											CANVAS_PANE_MIN_PX,
+											canvasDockWidth(contentBox.width),
+										)}
+										side="left"
+										onDoubleClick={restoreDefaultRightSlotWidth}
+										label={t(
+											"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width",
+										)}
+									/>
+								)}
+								{/*
+								 * THE ASK SHEET, in the two presentations `askPanePresentation` decides
+								 * (2026-11-03). Docked it is the family's flex pane at the resolver's width;
+								 * below the dock breakpoint it is a right-anchored sheet over this row -
+								 * `absolute inset-y-0 end-0`, so it never takes (or measures) flow space and
+								 * the row's width cannot feed back into the breakpoint that chose it.
+								 * `max-w-full` resolves against the row at paint time, so the inline width
+								 * cannot overrun a row number one reflow old (the over-constrained case
+								 * `pane-slot.tsx`'s `width` note records).
+								 */}
+								<PaneSlot
+									width={askPresentation.width}
+									data-lo-floating={
+										askPresentation.mode === "docked" ? undefined : ""
+									}
+									className={
+										askPresentation.mode === "docked"
+											? undefined
+											: "absolute inset-y-0 end-0 z-40 max-w-full shadow-overlay"
+									}
+									tourTag="ask-fleet-slot"
+									data-ask-mode={askPresentation.mode}
+								>
+									<FleetAskDrawer
+										/*
+										 * AN OPAQUE GROUND OVER THE CONVERSATION (2026-11-03): the glass
+										 * marker is a TRANSLUCENT ground meant for a pane over window
+										 * material, and over a transcript it lets the text show through.
+										 * `ground` drops the marker in the sheet, where `bg-elevated` is
+										 * then opaque.
+										 */
+										ground={
+											askPresentation.mode === "docked" ? "glass" : "solid"
+										}
+										presentation={askPresentation.mode}
+										/*
+										 * THE KIND OF CLOSE IS FORWARDED, NOT DECIDED HERE (#1079): the pane's X
+										 * asks for an empty slot and passes `dismissSlot`, while its own Escape
+										 * listener (and the queue emptying) withdraw and pass nothing.
+										 */
+										onClose={(options) =>
+											setAskDrawerOpen(false, "fleet", options)
+										}
+									/>
+								</PaneSlot>
+							</>
+						)}
+					</div>
 				</div>
 			</div>
 			{/*

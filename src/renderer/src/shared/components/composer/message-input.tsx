@@ -12,11 +12,7 @@ import {
 	composerFocusIsOurs,
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
-import {
-	type AskOutcome,
-	type SecretFillOutcome,
-	askQueueView,
-} from "@features/chat/ask-queue";
+import type { SecretFillOutcome } from "@features/chat/ask-queue";
 import {
 	sendAdmittedForSession,
 	sendUnsettledForSession,
@@ -29,7 +25,6 @@ import {
 import { chatRegionLabel } from "@features/chat/chat-regions";
 import { AttachmentsPreview } from "@features/chat/components/attachments-preview";
 import { AudioRecordingIndicator } from "@features/chat/components/audio-recording-indicator";
-import { ComposerStatusRow } from "@features/chat/components/composer-status-row";
 /*
  * The composer's inline credential capture (design §1-§9). The pure module owns
  * every rule the gesture rests on — the arm predicate, the mask, the positional
@@ -206,7 +201,6 @@ import {
 	withAttachmentIntake,
 } from "@shared/store/conversation-input-store";
 import { intentOverride } from "@shared/store/settings-intents";
-import type { AskDrawerCloseOptions } from "@shared/store/ui-preferences-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { pasteInsertsOnlyFileNames } from "@shared/utils/paste-utils";
 import { normalizePath } from "@shared/utils/path-utils";
@@ -243,12 +237,12 @@ import type {
 	FormEvent,
 	KeyboardEvent,
 	PointerEvent,
+	ReactNode,
 } from "react";
 import { v4 as uuidv4 } from "uuid";
-import {
-	type CanonicalFrontendState,
-	type CanonicalModel,
-	goalPresent,
+import type {
+	CanonicalFrontendState,
+	CanonicalModel,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
 
@@ -425,10 +419,6 @@ import {
 import { MeasuredSuggestionStack } from "@features/chat/components/measured-suggestion-stack";
 import { RadientSessionIssueCallout } from "@features/chat/components/radient-session-issue";
 import { ReplyPreview } from "@features/chat/components/reply-preview";
-import {
-	type RunDetails,
-	activityTally,
-} from "@features/chat/components/run-details";
 import { ScrollToBottomButton } from "@features/chat/components/scroll-to-bottom-button";
 /*
  * The `$` layer, beside the `@` layer above and for the same reasons: the
@@ -1128,26 +1118,11 @@ export type MessageInputProps = {
 	cwdPendingAccepted?: boolean;
 	isSmallView?: boolean;
 	/**
-	 * The ask lane's expanded flag and its door, forwarded to the status row's ask
-	 * item. See `ComposerStatusRowProps.askExpanded` for why they are OPTIONAL and
-	 * controlled when supplied: the page that owns the composer owns the flag, and
-	 * only a story (or a host that has no page) lets the row fall back to its own
-	 * state.
+	 * Centered new-chat team/agent (and optional multi-device) selector rendered
+	 * inside `[data-lo-composer-splash]` directly below the welcome heading and
+	 * above `<MeasuredSuggestionStack>` on empty drafts.
 	 */
-	askExpanded?: boolean;
-	/**
-	 * The toggle, CARRYING WHICH KIND OF CLOSE IT IS (#1079) and forwarded untouched: the
-	 * chip's own close asks for an empty slot (`dismissSlot`), while Escape's withdrawal
-	 * does not. See `AskDrawerCloseOptions`.
-	 */
-	onAskToggle?: (next: boolean, options?: AskDrawerCloseOptions) => void;
-	/**
-	 * The page's record of the asks it posted for, forwarded to the status row's ask
-	 * item beside the flag above and for the same reason: the count clause reads it so
-	 * the chip cannot advertise a change door the owner has already refused. See
-	 * `ComposerStatusRowProps.askOutcomes`; absent on every host with no ask lane.
-	 */
-	askOutcomes?: Readonly<Record<string, AskOutcome | undefined>>;
+	draftTargetSlot?: ReactNode;
 
 	/**
 	 * THE HOST PROVIDES ITS OWN HORIZONTAL GUTTER (mini restyle, design D1/D2).
@@ -1430,16 +1405,6 @@ export type MessageInputProps = {
 	 * ARMING by a pick (the goal is set by the next Enter, not by this one).
 	 */
 	onSlashNote?: (text: string) => void;
-	/**
-	 * The run's derived model, for the status row's plan count.
-	 *
-	 * Passed in rather than derived here, and that is the point of the prop: the
-	 * counts on this composer and the counts in the run pane have to be ONE
-	 * derivation (`deriveRunDetails`), because a second call here is a second tally
-	 * free to disagree with the pane's. `null` on every path with no canonical
-	 * session, which is also what keeps the status row off a legacy pane.
-	 */
-	runDetails?: RunDetails | null;
 	/**
 	 * The credential-store seam: called after credentials cited in a send have
 	 * been stored, with the session they were stored against.
@@ -2007,48 +1972,6 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
 }
 
 /**
- * Whether `<ComposerStatusRow>` currently has any visible reading to paint in
- * the reserved activity slot (round 4, D1).
- *
- * Checked defensively so a malformed wire payload (isolated by the slot's own
- * `<ErrorBoundary>`) can never throw out of the composer shell, and so a cold
- * empty conversation whose snapshot arrives with zero activity chips never
- * falsely toggles `data-lo-composer-chrome-arrived`.
- */
-function hasComposerActivityReadings(
-	frontend: CanonicalFrontendState | null | undefined,
-	asks: SessionAskFrame | null | undefined,
-	runDetails: RunDetails | null | undefined,
-	hasAskLane: boolean,
-	askOutcomes?: Readonly<Record<string, AskOutcome | undefined>>,
-): boolean {
-	try {
-		if (goalPresent(frontend)) return true;
-		if (frontend?.loop && frontend.loop.status !== "idle") return true;
-		if (
-			runDetails &&
-			(runDetails.totalTodos > 0 ||
-				runDetails.wakes.length > 0 ||
-				runDetails.monitors.length > 0 ||
-				activityTally(runDetails.subagents) !== null ||
-				activityTally(runDetails.jobs) !== null)
-		) {
-			return true;
-		}
-		if (hasAskLane) {
-			const askView = askQueueView(
-				asks === undefined ? frontend : asks,
-				askOutcomes,
-			);
-			if (askView.rows.length > 0 || askView.open > 0) return true;
-		}
-	} catch {
-		return false;
-	}
-	return false;
-}
-
-/**
  * MessageInput component
  */
 const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
@@ -2092,9 +2015,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			cwdPending,
 			cwdPendingAccepted,
 			isSmallView = false,
-			askExpanded,
-			onAskToggle,
-			askOutcomes,
+			draftTargetSlot,
 			ownGutter = false,
 			isHydrating = false,
 			transcriptless = false,
@@ -2110,7 +2031,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onSlashNote,
 			paneHasSession: propPaneHasSession,
 			reserveConversationChrome = false,
-			runDetails,
 			recordingProbe = EMPTY_RECORDING_PROBE,
 			onCredentialsStored,
 			onDictationStateChange,
@@ -2158,18 +2078,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const shelfHasContent = Boolean(
 			shelfStart || cwdToShow !== undefined || sessionStatus?.frontend,
 		);
-		const activityHasContent = hasComposerActivityReadings(
-			sessionStatus?.frontend,
-			sessionStatus?.asks,
-			runDetails,
-			onAskToggle !== undefined,
-			askOutcomes,
-		);
 		const chromeArrivalKey = conversationId ?? "";
 		const chromeArrivalRef = useRef<{
 			key: string;
 			shelfStartedEmpty: boolean;
-			activityStartedEmpty: boolean;
 		} | null>(null);
 		if (
 			chromeArrivalRef.current === null ||
@@ -2178,17 +2090,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			chromeArrivalRef.current = {
 				key: chromeArrivalKey,
 				shelfStartedEmpty: !shelfHasContent,
-				activityStartedEmpty: !activityHasContent,
 			};
 		}
 		const shelfChromeArrived =
 			reserveMetadata &&
 			chromeArrivalRef.current.shelfStartedEmpty &&
 			shelfHasContent;
-		const activityChromeArrived =
-			reserveMetadata &&
-			chromeArrivalRef.current.activityStartedEmpty &&
-			activityHasContent;
 		/*
 		 * The aside attached to this session, or null.
 		 *
@@ -9516,90 +9423,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				tabIndex={-1}
 				className="w-full"
 			>
-				{/*
-				 * The session's status row, ABOVE the alert and therefore above the box:
-				 * `docs/composer-status-tabs.md` § 2.1. The alert is a transient failure
-				 * that points at the composer; this row is persistent ambient context, so
-				 * it sits outboard of the transient one. Band order, top to bottom: row,
-				 * alert, the interrupt notice, box - the fourth block is a transient too and
-				 * therefore sits inboard of the row as well; see its own comment for why it
-				 * is the alert's sibling rather than its child.
-				 *
-				 * Keep the disclosures and error fallback keyed to the conversation,
-				 * not to the slot: a host that reuses the composer must not pass an
-				 * expanded goal or a failed reading to the next conversation.
-				 *
-				 * In the main conversation keep one chip line (`h-6` plus the row's
-				 * `pb-2`/`pb-1`) even when there are no readings or metadata throws.
-				 * An empty slot has no label or action, and longer/wrapped status can
-				 * still grow naturally. Drafts and secondary composers keep their
-				 * existing fit-to-content layout.
-				 */}
-				<div
-					data-lo-composer-activity-slot={reserveMetadata ? "" : undefined}
-					data-lo-composer-chrome-arrived={
-						activityChromeArrived ? "" : undefined
-					}
-					data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
-					className={cn(
-						reserveMetadata
-							? isSmallView
-								? "min-h-7"
-								: "min-h-8"
-							: "contents",
-					)}
-				>
-					<ErrorBoundary
-						fallbackRender={() => null}
-						resetKeys={[conversationId]}
-					>
-						<ComposerStatusRow
-							key={conversationId}
-							frontend={sessionStatus?.frontend}
-							/*
-							 * THE MERGED ASK FRAME, never `undefined` on the app's path: `null` means
-							 * the read is still in flight, and the row must paint that state rather
-							 * than fall back to a claimless snapshot. `undefined` (no page supplied
-							 * one) keeps the row reading `frontend`.
-							 */
-							askFrontend={sessionStatus?.asks}
-							runDetails={runDetails}
-							isSmallView={isSmallView}
-							askExpanded={askExpanded}
-							onAskToggle={onAskToggle}
-							askOutcomes={askOutcomes}
-							/*
-							 * The judge stalling is a state the user cannot read off 0px of ink, so the
-							 * row writes one sentence about it to the transcript (design D2) — through
-							 * the composer's EXISTING note channel rather than a second one, which is
-							 * that prop's own rule (`onSlashNote`). A pane with no canonical session
-							 * falls back to the legacy chat store inside it, so the sentence always
-							 * lands somewhere the user reads.
-							 */
-							onNote={onSlashNote}
-							/*
-							 * The row's last activity chip unmounts when its work settles. If
-							 * that chip held focus the browser drops it to `<body>`, so the row
-							 * hands it back HERE rather than finding the box itself: this is
-							 * where the composer's own ref lives, and `textareaRef` is the same
-							 * node the field renders (`UX round 1, U1`).
-							 */
-							onFocusComposer={() => textareaRef.current?.focus()}
-						/>
-					</ErrorBoundary>
-				</div>
-				{/*
-				 * The session issue, between the persistent status row and the transient
-				 * send-error alert: ambient context sits outboard of the alert that points
-				 * at the box, which is the rule that put the row above it
-				 * (`docs/composer-status-tabs.md` § 2.1, amended with this block).
-				 *
-				 * It is NOT inside the box, for the alert's own reason: the box is one
-				 * control with one focus ring, and this block carries prose and two
-				 * controls. Its own gap to that ring is the wrapper's, above
-				 * `inputContent` - the ring is why it is 8px and not the siblings'
-				 * compacted 4px (design round 1, D1).
-				 */}
 				{/* An owner's borrowed access is not a second local Radient login.
 				 * Keep the runtime status visible without mounting another prompt. */}
 				{!modelAccessOwnsRadientStatus(modelAccess) && radientIssueBlock}
@@ -11868,6 +11691,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										{t("ui.chat.composer.welcome")}
 									</h2>
 								)}
+								{!noProvider && draftTargetSlot ? (
+									<div
+										data-lo-composer-draft-target=""
+										className="-mt-4 mb-1 flex w-full flex-col items-center gap-1"
+									>
+										{draftTargetSlot}
+									</div>
+								) : null}
 								{noProvider ? (
 									/*
 									 * The connect card takes the chips' slot, not a slot of its own

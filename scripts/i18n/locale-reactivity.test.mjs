@@ -275,8 +275,8 @@ const CHAT_LOCALE_SUBSCRIBERS = [
 		path: ["features", "chat", "components", "chat-page.tsx"],
 	},
 	{
-		component: "ComposerStatusRow",
-		path: ["features", "chat", "components", "composer-status-row.tsx"],
+		component: "OverviewCard",
+		path: ["features", "chat", "components", "overview", "overview-card.tsx"],
 	},
 	{
 		component: "SessionStatusStrip",

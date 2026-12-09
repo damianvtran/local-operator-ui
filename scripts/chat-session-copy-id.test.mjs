@@ -228,8 +228,8 @@ test("both doors call the one helper with their own id, and neither invents one"
 	 */
 	assert.match(
 		SIDEBAR,
-		/<ContextMenuItem onSelect=\{\(\) => void copySessionId\(row\.session_id\)\}>/,
-		"the sidebar's copy item no longer passes `row.session_id` to the helper",
+		/<DropdownMenuItem\s+onSelect=\{\(\) =>\s+void copySessionId\(activeMenuRow\.session_id\)\s*\}\s*>/,
+		"the sidebar's hoisted copy item no longer passes `activeMenuRow.session_id` to the helper",
 	);
 	/*
 	 * THE HEADER'S OVERFLOW MENU: gated on `sessionId` (so a draft, which has none,

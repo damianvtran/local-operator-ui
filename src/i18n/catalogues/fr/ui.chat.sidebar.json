@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, one {Marquer {count, number, ::group-off} conversation non lue comme lue} many {Marquer {count, number, ::group-off} de conversations non lues comme lues} other {Marquer {count, number, ::group-off} conversations non lues comme lues}}, dont {elsewhere, plural, one {{elsewhere, number, ::group-off} conversation inactive} many {{elsewhere, number, ::group-off} de conversations inactives} other {{elsewhere, number, ::group-off} conversations inactives}}.",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, one {{count, number, ::group-off} marque non lue sans token d’achèvement ne peut pas être effacée.} many {{count, number, ::group-off} de marques non lues sans token d’achèvement ne peuvent pas être effacées.} other {{count, number, ::group-off} marques non lues sans token d’achèvement ne peuvent pas être effacées.}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats} {tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", dont {elsewhere, plural, one {{elsewhere, number, ::group-off} conversation inactive} many {{elsewhere, number, ::group-off} de conversations inactives} other {{elsewhere, number, ::group-off} conversations inactives}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", dont {elsewhere, plural, one {{elsewhere, number, ::group-off} conversation inactive} many {{elsewhere, number, ::group-off} de conversations inactives} other {{elsewhere, number, ::group-off} conversations inactives}}",
+	"ui.chat.sidebar.row_menu.actions_for": "Actions pour {title}",
+	"ui.chat.sidebar.row_menu.mark_read": "Marquer comme lue",
+	"ui.chat.sidebar.entity.actions_for": "Actions pour {name}",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {Afficher les conversations} other {Afficher les conversations ({count, number, ::group-off})}}",
+	"ui.chat.sidebar.entity.hide_chats": "Masquer les conversations",
+	"ui.chat.sidebar.entity.manage_team": "Gérer l’équipe",
+	"ui.chat.sidebar.entity.manage_agent": "Gérer l’agent",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }

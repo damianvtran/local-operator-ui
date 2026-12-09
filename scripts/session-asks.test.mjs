@@ -64,7 +64,10 @@ const { ASK_AGGREGATE_SESSION_CAP, resolveSessionAskFrame, askQueueView } = mod;
 const PAGE_RESOLVES_FRAME =
 	/const sessionAskFrame = useMemo\(\s*\(\)\s*=>\s*resolveSessionAskFrame\(/;
 const CONTENT_FORWARDS_STATUS = /sessionStatus=\{sessionStatus\}/;
-const COMPOSER_HANDS_FRAME = /askFrontend=\{sessionStatus\?\.asks\}/;
+const CONTENT_RESOLVES_VIEW =
+	/const sessionAsksView = useMemo\(\(\) => askQueueView\(askFrame\), \[askFrame\]\);/;
+const CONTENT_FEEDS_ASK_BAR = /<AskBar[\s\S]{0,400}openRows=\{openAskRows\}/;
+const CONTENT_FEEDS_OVERVIEW = /askView=\{sessionAsksView\}/;
 
 const TS = 1_760_000_000_000;
 const SESSION = "fa1107000001";
@@ -396,14 +399,20 @@ test("the page resolves the frame once and both surfaces receive it (R1-3)", asy
 		CONTENT_FORWARDS_STATUS,
 		"chat-content must forward sessionStatus to the composer",
 	);
-	const input = readFileSync(
-		"src/renderer/src/shared/components/composer/message-input.tsx",
-		"utf8",
+	assert.match(
+		content,
+		CONTENT_RESOLVES_VIEW,
+		"chat-content must derive one askQueueView from the page's resolved frame",
 	);
 	assert.match(
-		input,
-		COMPOSER_HANDS_FRAME,
-		"the composer must hand the merged frame to its status row",
+		content,
+		CONTENT_FEEDS_ASK_BAR,
+		"chat-content must feed open rows from the merged frame to the above-composer AskBar",
+	);
+	assert.match(
+		content,
+		CONTENT_FEEDS_OVERVIEW,
+		"chat-content must feed the merged askQueueView to OverviewCard",
 	);
 });
 

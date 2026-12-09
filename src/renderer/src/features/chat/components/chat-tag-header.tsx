@@ -532,7 +532,7 @@ export function ChatTagHeader({
 						data-chat-tag-live={live.count}
 						className="flex shrink-0"
 					>
-						<ChatSessionStatus row={live.row} />
+						<ChatSessionStatus row={live.row} variant="badge" />
 					</span>
 				)}
 				{count !== null && <span className="shrink-0">{count}</span>}

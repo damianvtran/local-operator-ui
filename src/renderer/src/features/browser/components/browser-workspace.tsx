@@ -1,4 +1,5 @@
 import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
+import { cn } from "@shared/lib/utils";
 import type { ReactNode, Ref } from "react";
 
 /** Browser chrome is a sibling. The conversation's Browser is not a route. */
@@ -12,7 +13,14 @@ export function BrowserWorkspaceBody({
 	children: ReactNode;
 }) {
 	const dockRow = (
-		<div className="flex min-h-0 grow" ref={dockRowRef}>
+		<div
+			className={cn(
+				"flex min-h-0 grow",
+				!isRoutePage &&
+					"bg-elevated [padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
+			)}
+			ref={dockRowRef}
+		>
 			{children}
 		</div>
 	);

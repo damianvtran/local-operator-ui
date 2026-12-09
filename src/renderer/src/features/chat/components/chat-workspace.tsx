@@ -2,20 +2,22 @@ import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import type { ReactNode } from "react";
 
 /**
- * Chat's titlebar tabs stay outside the body. Pending and unavailable views
- * reserve that same row, so swapping in tabs doesn't move the frame or make
- * the bounding plane switch from matte canvas to the shell.
+ * Chat's 40px top header bar stays outside the inset body frame so the
+ * conversation transcript, Overview card, and right canvas begin directly at
+ * the top edge of `.workspace-frame`. Pending and unavailable views reserve
+ * that same 40px row so swapping in the live header never shifts the frame or
+ * changes the bounding plane from matte canvas to the shell.
  */
 export function ChatWorkspace({
-	tabs,
+	header,
 	children,
 }: {
-	tabs?: ReactNode;
+	header?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
 		<div data-chat-workspace="" className="flex h-full min-h-0 flex-col">
-			{tabs ?? <div data-workspace-tabs="" aria-hidden="true" />}
+			{header ?? <div data-workspace-header="" aria-hidden="true" />}
 			<WorkspaceFrame variant="chat">{children}</WorkspaceFrame>
 		</div>
 	);

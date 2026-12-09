@@ -2,7 +2,10 @@ import {
 	builtinOfferDismissed,
 	builtinOfferSignature,
 } from "@features/agents/builtin-offer";
+import { hubLinkSourceName } from "@features/agents/components/hub-link-policy-controls";
 import { InstallBuiltinAgents } from "@features/agents/components/install-builtin-agents";
+import { hubLinkView } from "@features/agents/hub-link-adapter";
+import { hubLinkMark } from "@features/agents/hub-link-view";
 import { CHAT_ROW_MENU_SCROLL_CLASS } from "@features/chat/chat-row-menu";
 import {
 	TAG_DROP_PREVIEW_CLASSES,
@@ -78,16 +81,18 @@ import {
 } from "@shared/api/local-operator/profile-proposals";
 import { useChatSearch } from "@shared/api/local-operator/session-search";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
+import { teamInitials } from "@shared/api/local-operator/team-initials";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { AgentAvatar, AvatarImage } from "@shared/components/ui/avatar";
 import { Button } from "@shared/components/ui/button";
 import { Checkbox } from "@shared/components/ui/checkbox";
 import {
-	ContextMenu,
-	ContextMenuContent,
-	ContextMenuItem,
-	ContextMenuTrigger,
-} from "@shared/components/ui/context-menu";
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@shared/components/ui/dropdown-menu";
 import { Label } from "@shared/components/ui/label";
 import {
 	Popover,
@@ -102,7 +107,7 @@ import {
 	useServerUpdating,
 } from "@shared/hooks/use-connectivity-status";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
-import { listSeparator, t } from "@shared/i18n";
+import { type WithoutParams, listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -130,22 +135,25 @@ import {
 	Bot,
 	CheckCheck,
 	ChevronDown,
+	ChevronRight,
 	ChevronUp,
+	CircleAlert,
 	Copy,
 	FileText,
 	FolderPlus,
 	GitFork,
 	GripVertical,
-	History,
+	Link2,
 	LoaderCircle,
 	type LucideIcon,
 	MessageSquarePlus,
-	MoreHorizontal,
+	MoreVertical,
 	Pencil,
 	Pin,
 	PinOff,
 	Plus,
 	Search,
+	Settings2,
 	SlidersHorizontal,
 	Trash2,
 	UserPlus,
@@ -153,7 +161,7 @@ import {
 	X,
 } from "lucide-react";
 import {
-	type Dispatch,
+	type CSSProperties,
 	type FC,
 	type KeyboardEvent,
 	type MutableRefObject,
@@ -161,7 +169,6 @@ import {
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
-	type SetStateAction,
 	memo,
 	useCallback,
 	useEffect,
@@ -224,11 +231,9 @@ import {
 } from "../chat-pin-order";
 import {
 	CHAT_REGION_ENTRY_ATTR,
-	CHAT_ROW_ACT_ATTR,
-	type ChatRowAct,
 	chatRowAct,
 	chatRowActCapJoined,
-	chatRowActControl,
+	chatRowActSessionId,
 	chatTagsChord,
 	chatTagsChordCap,
 	chatTagsChordText,
@@ -347,7 +352,6 @@ import {
 import { sidebarScrollerSpaceIsDead } from "../sidebar-space-dead";
 import { builtinOfferSentence } from "./builtin-offer-sentence";
 import { ChatRemoteMark } from "./chat-remote-mark";
-import { ChatRowHoverIntent } from "./chat-row-hover-intent";
 import { ChatRowTitle } from "./chat-row-title";
 import { ChatSettingsIntentMark } from "./chat-settings-intent-mark";
 import { ChatSidebarViewMenu } from "./chat-sidebar-view-menu";
@@ -359,17 +363,11 @@ import {
 	tagGroupBodyId,
 } from "./chat-tag-header";
 import { ChatTagPopover } from "./chat-tag-popover";
-import {
-	HubLinkAggregateMark,
-	HubLinkExpandedPolicy,
-	HubLinkSidebarMark,
-	HubUnresolvedMark,
-} from "./hub-link-sidebar-mark";
+import { HubLinkExpandedPolicy } from "./hub-link-sidebar-mark";
 import {
 	HubHeadingControls,
 	HubRowNote,
 	HubSectionLines,
-	HubUpdateMark,
 } from "./hub-update-mark";
 import { SidebarSectionHeading } from "./sidebar-section-heading";
 import { SidebarTemporaryGroup } from "./sidebar-temporary-group";
@@ -416,7 +414,7 @@ type Props = {
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
 const rowStyle =
-	"flex h-8 min-w-0 items-center gap-1 rounded-md px-1 text-body-sm leading-5 hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+	"flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-body-sm text-ink-muted leading-5 hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -771,31 +769,6 @@ export const rowCurrent =
 export const rowDragging =
 	"bg-row-selected text-ink hover:bg-row-selected hover:text-ink";
 
-/*
- * One Agents/Teams section's reserved row columns, computed once per section by
- * `entityColumns` and handed to every row it draws (design round 1, D1): the count
- * slot's width in ch (0 = no slot) and whether the 24px link slot is mounted.
- */
-type EntityColumns = { countCh: number; linkSlot: boolean };
-
-/*
- * The section's columns from the facts of the rows it draws: the widest census
- * shown, in digits (one ch each under `tabular-nums`; 0 = no count slot), and
- * whether any drawn row renders a hub mark (else no link slot). Pure, so
- * `scripts/sidebar-entity-columns.test.mjs` runs it.
- */
-function sectionEntityColumns(
-	rows: readonly { badge: number; drawsLinkMark: boolean }[],
-): EntityColumns {
-	let countCh = 0;
-	let linkSlot = false;
-	for (const row of rows) {
-		if (row.badge > 0) countCh = Math.max(countCh, String(row.badge).length);
-		if (row.drawsLinkMark) linkSlot = true;
-	}
-	return { countCh, linkSlot };
-}
-
 /**
  * The HELD row's own mark, and it is deliberately NOT a fill (design round 2, D7 + UX
  * round 2, U6).
@@ -848,12 +821,14 @@ import {
 } from "../sidebar-focus-hold";
 
 import {
-	ChatSessionAvatar,
 	ChatSessionAvatarEdit,
+	ChatSessionPicture,
 } from "./chat-session-avatar";
 import {
 	ChatAsksOutstanding,
+	ChatSessionStatus,
 	approvalAsksSentence,
+	statusIndicatorReplacesMeta,
 	statusLabelText,
 	withQueuedAskStatuses,
 } from "./chat-session-status";
@@ -965,145 +940,67 @@ const menuIsMac = (): boolean =>
 	navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 
 /**
- * Clears the sidebar's open-menu id when the row INSTANCE that could hold it
- * leaves the tree (UX round 1, U1).
- *
- * WHY AN INSTANCE, NOT THE MENU'S DOM. Radix's context-menu root does nothing
- * on unmount (`@radix-ui/react-context-menu@2.3.7`, `dist/index.mjs:20-53`),
- * so the user-facing close paths - Escape, outside press, item select - were
- * the only writers of `null`: a row that left the tree with its menu open
- * (re-filed between containers on the same order key, dropped by a page or
- * doorbell update, archived in another window) left the id naming a row that
- * no longer renders - and the list's keydown stood down for the rest of the
- * session, arrow-walk and Home/End and the two chords and type-to-filter all
- * dead until some row's menu was opened and closed again.
- *
- * The clear is attached to the row's own life, so it happens in the commit
- * that removes the row - and it can be EXACT, because "the id names me" is a
- * fact about this instance. A sidebar-level check of the panel's DOM was
- * measured wrong in both directions before this shipped (scratch CDP probe,
- * round 1): Radix's `Presence` mounts the panel a render AFTER the open
- * commit, so the id is briefly set with no panel in the document - a false
- * "the menu is gone" a DOM check reads as death - and a sidebar `useEffect`
- * only runs when the SIDEBAR re-renders, so whether it ever sees the panel
- * while it is up (the fact that tells "still opening" apart from "gone") is a
- * property of what else happens to re-render.
- *
- * `openMenuRowIdRef` is the sidebar's latest value: a cleanup runs with what
- * its own closure saw last, and the row that is leaving does not re-render
- * first. The keyboard flag is cleared on the same path, so a menu that is
- * later opened by the POINTER cannot inherit this one's keyboard focus rules.
+ * Calm 18px neutral monogram mark for Teams rows (§8.2): replaces repeated
+ * generic `<Users>` icons with distinct two-letter initials on `bg-elevated`
+ * and zero border, matching `teamInitials()` used across the app.
  */
-const RowMenuOwner: FC<{
-	id: string;
-	openMenuRowIdRef: MutableRefObject<string | null>;
-	setOpenMenuRowId: Dispatch<SetStateAction<string | null>>;
-	openedByKeyboard: MutableRefObject<boolean>;
-}> = ({ id, openMenuRowIdRef, setOpenMenuRowId, openedByKeyboard }) => {
-	useEffect(
-		() => () => {
-			if (openMenuRowIdRef.current !== id) return;
-			setOpenMenuRowId(null);
-			openedByKeyboard.current = false;
-		},
-		[id, openMenuRowIdRef, setOpenMenuRowId, openedByKeyboard],
+function TeamMonogram({ name }: { name: string }) {
+	return (
+		<span
+			aria-hidden="true"
+			data-team-monogram=""
+			className="inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm bg-elevated font-medium text-ink-dim text-meta leading-none"
+		>
+			{teamInitials(name)}
+		</span>
 	);
-	return null;
-};
+}
 
 /**
- * The mark on a row of the sidebar's Agents section: the agent's stored PICTURE
- * when there is one, and the kind's glyph when there is not.
- *
- * WHY IT IS A COMPONENT. The picture is a store read (`useAgentAvatar`), and the
- * row's body is a FUNCTION called during the sidebar's render rather than a
- * component - a hook in there would be a hook inside a loop. One component per
- * row keeps the subscription where React allows it, and keeps it per row, so a
- * picture changed in Settings repaints this row and no other.
- *
- * WHY THE GLYPH IS STILL THE FALLBACK, unlike the transcript (where D11's answer
- * for an agent with no picture is no mark at all): here the glyph is the row's
- * KIND - `Users` for a team, `Bot` for an agent - and the name truncates, so the
- * kind is the one thing that survives the ellipsis.
+ * The mark on a row of the sidebar's Agents section: the agent's 18px stored
+ * picture when there is one, and a quiet `text-ink-dim` glyph when there is not.
  */
 export const EntityMark: FC<{
-	/** The agent's id, or null for a team (which has no picture). */
+	/** The agent's id, or null for a team (which uses `TeamMonogram`). */
 	agentId: string | null;
 	glyph: LucideIcon;
 }> = ({ agentId, glyph: Glyph }) => {
-	// 16 = the `size-4` plate below.
-	const avatar = useAgentAvatar(agentId, undefined, 16);
-	if (avatar === null) return <Glyph className="size-4 shrink-0" />;
+	// 18 = the `size-4.5` box below.
+	const avatar = useAgentAvatar(agentId, undefined, 18);
+	if (avatar === null) {
+		return (
+			<Glyph aria-hidden="true" className="size-3.5 shrink-0 text-ink-dim" />
+		);
+	}
 	return (
-		/*
-		 * THE RAIL'S PICTURE WEARS THE SAME EDGE AS THE ROSTER'S (design review
-		 * round 1, D1 on #1518). `AgentAvatar` is the one definition of the 1px
-		 * `border-control` edge and the `sunken` plate, on the circle's root.
-		 * Without it this 16px disc had no boundary at all - measured
-		 * `border-top-width: 0` against the roster's 1px - so a picture whose edge
-		 * matched the rail's ground was invisible, while the same picture in the
-		 * roster at least left four arcs.
-		 */
-		<AgentAvatar className="size-4 shrink-0">
+		<AgentAvatar className="size-4.5 shrink-0">
 			{/* Decorative: the row prints the name right beside it. */}
 			<AvatarImage src={avatar} alt="" />
 		</AgentAvatar>
 	);
 };
 
-/**
- * THE MENU'S OWN SENTENCE (U-D5): the row's box is a context-menu trigger and
- * carries no `aria-haspopup` - the primitive writes only `data-state` and
- * `data-disabled` on it - so without a clause a screen reader walking the list
- * hears a title, a status and possibly a remedy, and nothing about the menu
- * that is the whole point of the change. It rides the channel this row already
- * uses for its remedies: an `sr-only` span beside the row's button, pointed at
- * by that button's `aria-describedby` (the box is not focusable; the button is
- * the row's only focusable element, so the association lives there).
- *
- * It names the menu and how to open it, and deliberately NOT the chords: those
- * are printed inside the menu and stay in each item's accessible name, where
- * the acts are; repeating them in the row's description would be a second
- * telling of the same fact.
- *
- * AND THE SPELLING IS THE PLATFORM'S (UX round 1, U2), AS A PARENTHETICAL
- * (UX round 2, U9). The clause is announced on every row, and on a
- * macOS-first app that announcement cannot hand every reader `Shift+F10`
- * unqualified: an Apple keyboard has no Menu key and sends F10 as a media key
- * unless `Fn` is held - but "press `Fn+Shift+F10`" is itself exact only in
- * the DEFAULT media-key mode: with "Use F1, F2, etc. keys as standard
- * function keys" ON, `Fn` sends the special key instead and the advised
- * chord would do nothing. The parenthetical holds in both modes and names
- * the same device `chat-regions.ts` uses for the region walk's second
- * spelling ("on macOS `F6` is a media key on most keyboards unless the user
- * has turned that off"). `menuIsMac()` is read when a row renders, which is
- * why this is a function over that read rather than a module constant.
- */
+const HUB_MARK_STATE_KEY: Record<string, WithoutParams> = {
+	healthy: "ui.hub.links.mark_healthy",
+	review: "ui.hub.links.mark_review",
+	failed: "ui.hub.links.mark_failed",
+	available: "ui.hub.links.mark_available",
+	busy: "ui.hub.links.mark_busy",
+	applied: "ui.hub.links.mark_applied",
+};
+
+type MenuAnchorRect = {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+};
+
 const rowMenuClause = (isMac: boolean): string =>
 	isMac
 		? t("ui.chat.sidebar.row_menu.hint_mac")
 		: t("ui.chat.sidebar.row_menu.hint");
 const rowMenuClauseId = (sessionId: string) => `chat-row-menu-${sessionId}`;
-
-/**
- * Press the row's own control for an act, from the row's context menu.
- *
- * THE MENU DOES NOT REIMPLEMENT THE WRITE. Both controls carry guards that
- * make a repeated press safe - the pin's `dropRepeatPress` and the archive's
- * `archivePressOutcome`, which read `event.detail === 0` as "this came from
- * the keyboard and always acts on the row it was invoked on" - and a menu item
- * must take the same path a press makes on the control itself, guards
- * included. `.click()` is that path (the chord in `keyDown` presses the
- * control the same way), so the guards, the move correction and the
- * `aria-pressed` state all arrive unchanged. The row is found by id because the
- * menu is portalled: its items are not DOM descendants of the row they act on.
- */
-const pressRowAct = (sessionId: string, act: ChatRowAct) => {
-	document
-		.querySelector<HTMLElement>(`[data-session-row="${CSS.escape(sessionId)}"]`)
-		?.querySelector<HTMLElement>(`[${CHAT_ROW_ACT_ATTR[act]}]`)
-		?.click();
-};
 
 /**
  * How far the row's flyout is kept from the window's edges, in px.
@@ -1181,6 +1078,7 @@ type MemoizedSessionRowProps = {
 	pinsEnabled: boolean;
 	archiveEnabled: boolean;
 	tagsAvailable: boolean;
+	narrowSidebar: boolean;
 	onChatRoute: boolean;
 	locale: string;
 	onSelectConversation: (id: string) => void;
@@ -1732,26 +1630,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => (name: string) => teamLabels.get(name) ?? name,
 		[teamLabels],
 	);
-	/*
-	 * How many loaded rows answer to each display name, per kind. Only read by
-	 * the mark on a core WITHOUT the id capability (`hub_items_by_id`): there the
-	 * address is the name, and core's name arm refuses nothing - it checks every
-	 * row whose name casefolds to it (`check.py`). Two rows means one press
-	 * writes two items, so the mark asks instead.
-	 */
-	const displayNameCounts = useMemo(
-		() => ({
-			agent: hubRegistryNameCounts(profiles.data),
-			team: hubRegistryNameCounts(teams.data),
-		}),
-		[profiles.data, teams.data],
+	const narrowSidebar = useUiPreferencesStore(
+		(state) => state.chatSidebarWidth < 240,
 	);
-	/*
-	 * THE HUB'S UPDATE MARKS (design B6). One store read, polled at 60 s, gated on
-	 * its own capability so a backend that predates it is never asked. The marks
-	 * are drawn by `entity` below and the per-section strip by `hubStrip`; both
-	 * read this one snapshot, so a row and its section can never disagree.
-	 */
+	const deleteEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"session_delete",
+	);
+	const markReadEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"completion_ack_bulk",
+	);
 	const proposalsEnabled =
 		ready && desktopFeatureEnabled(capabilities.data, "profile_proposals");
 	const proposals = useProfileProposals(proposalsEnabled);
@@ -1761,14 +1650,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const hubItems = hubItemIndex(hubUpdates.data);
 	const fullHubLinks = desktopFeatureEnabled(capabilities.data, "hub_links");
 	/*
-	 * WHICH ADDRESS the hub mutations send. `hub_items_by_id` is core's exact arm
-	 * (`local_id` reaches one row of one kind); without it the released `name`
-	 * arm is the only one an older core accepts, so the mark passes the row's
-	 * display name instead of its link id.
+	 * WHICH ADDRESS sidebar hub actions send: `hub_items_by_id` is core's exact
+	 * arm (`local_id` reaches one row of one kind); without it the released
+	 * `name` arm is the only address an older core accepts, gated on registry
+	 * uniqueness so a duplicate display name opens detail instead of fanning out.
 	 */
 	const hubItemsById = desktopFeatureEnabled(
 		capabilities.data,
 		"hub_items_by_id",
+	);
+	const displayNameCounts = useMemo(
+		() => ({
+			agent: hubRegistryNameCounts(profiles.data),
+			team: hubRegistryNameCounts(teams.data),
+		}),
+		[profiles.data, teams.data],
 	);
 	const hubLinks = useHubLinks(ready && fullHubLinks);
 	const hub = useHubActions();
@@ -1811,6 +1707,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 		typedDraftKeys(s.inputByConversation),
 	);
 	const markAllRead = useCanonicalSessionsStore((s) => s.markAllRead);
+	const markSessionRead = useCanonicalSessionsStore((s) => s.markSessionRead);
+	const requestSessionDelete = useCanonicalSessionsStore(
+		(s) => s.requestSessionDelete,
+	);
 	/*
 	 * THE PER-ROW RECEIPT'S OWN STATE, and the announcement it owes the reader.
 	 *
@@ -2159,26 +2059,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * to 0 and the row landing 202 px above the line it was pressed on. The correction
 			 * is this effect's; focus only says where the caret is.
 			 */
-			const pin = row.querySelector<HTMLElement>("[data-session-pin]");
-			const rowButton = row.querySelector<HTMLElement>("[data-chat-row]");
 			/*
-			 * AND A MOVE HANDS THE CARET BACK TO THE ROW'S OWN BUTTON, NOT TO THE MARK (QA
-			 * round 1, Q1, reproduced three times; UX round 1, NIT2). Both reasons were
-			 * measured on the live flow, and both are properties of the two controls:
-			 * the mark is NOT a ring stop - the arrow walk's stop list is `[data-chat-row]`,
-			 * so the walk's current-stop lookup missed and the next bare `↓` restarted at the
-			 * panel's FIRST stop, the `Agents` disclosure, taking a keyboard reader out of
-			 * `Pinned chats` altogether; and the mark is a TOGGLE, so the most natural next
-			 * key - Enter or Space, which opens a chat from a row button - unpinned the row
-			 * instead. `moved.caret` is what tells the two corrections apart.
+			 * Focus always returns to the row's own `[data-chat-row]` button (§8.3):
+			 * the inline pin button is retired, and `[data-chat-row]` is a real
+			 * `RING_STOPS` arrow-navigation stop in both pinned and unpinned states.
 			 */
-			const target =
-				moved.caret === "row"
-					? rowButton
-					: pin !== null && pin.getBoundingClientRect().width > 0
-						? pin
-						: rowButton;
-			target?.focus({ preventScroll: true });
+			const rowButton = row.querySelector<HTMLElement>("[data-chat-row]");
+			rowButton?.focus({ preventScroll: true });
 		} else if (moved.anchorId !== null && moved.scroll) {
 			const anchor = list.querySelector<HTMLElement>(
 				`[data-session-row="${moved.anchorId}"]`,
@@ -5126,6 +5013,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					pinDrag !== null ||
 					rowTagDrag.armedId !== null ||
 					tagRow !== null ||
+					openMenuRowId !== null ||
+					openEntityMenu !== null ||
 					teamBubbleHovered === id ||
 					teamBubbleFocused === id
 				}
@@ -5147,6 +5036,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				pinsEnabled={pinsEnabled}
 				archiveEnabled={archiveEnabled}
 				tagsAvailable={tagsAvailable}
+				narrowSidebar={narrowSidebar}
 				onChatRoute={location.pathname.startsWith("/chat")}
 				locale={locale}
 				onSelectConversation={onSelectConversation}
@@ -5321,7 +5211,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * With neither capability the menu does not exist (the withdrawn path
 		 * returns before it), and this is what keeps its clause off that row.
 		 */
-		const menuEnabled = pinsEnabled || archiveEnabled || tagsAvailable;
+		const menuEnabled =
+			pinsEnabled || archiveEnabled || tagsAvailable || deleteEnabled;
+		const unseenCompletion = unreadMarkKind(row) === "complete";
+		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
 		/*
 		 * WHETHER THE MENU OFFERS FORK ON THIS ROW - the one named predicate, read
 		 * once, for the item below. A fork copies a conversation's TRANSCRIPT, and the
@@ -5366,12 +5259,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * cloned at once, read-only against the parent. No other state of a catalogue
 		 * row makes the route refuse, so this is the menu's only withheld condition.
 		 */
-		const forkable = !unstarted.has(row.session_id);
 		/**
-		 * WHICH CHORD SPELLING THIS PLATFORM PRINTS, read once for the row's two
-		 * items. `chatRowActCapJoined` takes `isMac` rather than reading the
-		 * platform so the strings stay testable; the read itself is the same one
-		 * the transcript's link toolbar and the undo manager use.
+		 * WHICH CHORD SPELLING THIS PLATFORM PRINTS, read once for the row's menu
+		 * hint clause.
 		 */
 		const isMac = menuIsMac();
 		/*
@@ -5545,6 +5435,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				)}
 			</>
 		);
+		const peerUncertain = peerUncertainLabel(row);
+		const hasPeerStatusText = Boolean(peerUncertain) || row.link_down === true;
 		const rowButton = (
 			<button
 				type="button"
@@ -5680,238 +5572,165 @@ export const ChatSidebar = memo(function ChatSidebar({
 				}}
 			>
 				{/*
-				 * THE LOCALITY CELL, DRAWN BY EVERY ROW (design review round 1, D5;
-				 * the TUI's decision 2, "the locality cell is ALWAYS the mark"):
-				 * remote rows fill it with the locality mark and local rows leave it
-				 * empty, so every status glyph and every title starts on the same x
-				 * and the merged list reads as one column instead of carrying a
-				 * ragged ~18 px leading edge on the rows this change exists to make
-				 * seamless. The cell is a fixed `size-3.5` box (the mark's own size),
-				 * so a dropped link cannot reflow the row: the mark swaps WITHIN the
-				 * cell, the cell never moves.
+				 * FULL-WIDTH INNER ROW CONTENT MASK (§8.4): wraps BOTH the title region
+				 * and `[data-session-trailing]` so `[data-session-label-fade]` always
+				 * spans 100% of the button's content width (never shrunk by trailing
+				 * timestamps/peer status, avoiding double-subtraction in LTR & RTL)
+				 * while keeping `<button data-chat-row>`'s `:focus-visible` ring unclipped.
 				 */}
-				{/*
-				 * The cell also hosts the settings-intent dot, absolutely placed so it
-				 * takes no width (design D4: as a flex item it shifted the title 18 px
-				 * each time it came and went). Not `aria-hidden` any more, because the
-				 * dot is a labelled image; the locality svg hides itself.
-				 */}
-				<span className="relative flex size-3.5 shrink-0 items-center justify-center">
-					{row.locality === "remote" && (
-						<ChatRemoteMark
-							unreachable={row.link_down === true || row.reachable === false}
+				<span
+					data-session-label-fade=""
+					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
+				>
+					<span className="flex min-w-0 flex-1 items-center gap-1.5">
+						<ChatSessionPicture row={row} />
+						<ChatRowTitle
+							text={conversationTitleForDisplay(row.title)}
+							className={unseenCompletion ? "font-medium text-ink" : undefined}
 						/>
-					)}
-					<ChatSettingsIntentMark
-						sessionId={row.session_id}
-						corner={row.locality === "remote"}
-					/>
+					</span>
+					{/*
+					 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
+					 * 1. Optional single quiet context tag (voice, team initials, agent
+					 *    binding, unsent, search-in-conversation, quiet archive mark, or
+					 *    tag-mode pin indicator);
+					 * 2. Remote indicator ONLY on remote rows (zero px on local rows);
+					 * 3. Settings-intent dot inline ONLY while pending/failed;
+					 * 4. Single rightmost slot: blocking/active/asks/unread status OR quiet
+					 *    relative timestamp for settled read rows.
+					 * Fades out cleanly under the overlaid hover rail (`opacity-0`) with
+					 * zero horizontal reflow.
+					 */}
+					<span
+						data-session-trailing=""
+						className={cn(
+							"ms-auto flex shrink-0 items-center gap-1.5 ps-2 transition-opacity duration-fast ease-out-quart",
+							menuEnabled &&
+								"group-hover:pointer-events-none group-hover:opacity-0 group-has-[:focus-visible]:pointer-events-none group-has-[:focus-visible]:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
+							menuOpen && "pointer-events-none opacity-0",
+						)}
+					>
+						{voiceEnabled && activeVoiceSessionId === row.session_id && (
+							<VoiceRowMarker sessionId={row.session_id} />
+						)}
+						{!hasPeerStatusText &&
+							trailing === "team" &&
+							teamMark(teamLabelFor(teamName(row)), teamName(row))}
+						{!hasPeerStatusText &&
+							trailing === "binding" &&
+							(row.binding?.team ? (
+								teamMark(teamLabelFor(row.binding.team), row.binding.team)
+							) : (
+								<span className="max-w-[96px] shrink-0 truncate text-meta text-ink-muted">
+									· {bindingDisplayName(row)}
+								</span>
+							))}
+						{trailing === "not_sent" && (
+							<span className="shrink-0 text-meta text-ink-muted">
+								· {t("ui.chat.sidebar.row.not_sent")}
+							</span>
+						)}
+						{trailing === "conversation" && (
+							<span
+								aria-hidden="true"
+								className="shrink-0 whitespace-nowrap text-meta text-ink-muted"
+							>
+								· {t("ui.chat.sidebar.row.in_conversation")}
+							</span>
+						)}
+						{archiveEnabled && archived && (
+							<Archive
+								aria-hidden="true"
+								className="size-3 shrink-0 text-ink-dim"
+							/>
+						)}
+						{pinned && groupBy === "tag" && !nested && (
+							<Pin
+								aria-hidden="true"
+								data-session-tag-pin=""
+								className="size-[11px] shrink-0 text-ink-dim"
+							/>
+						)}
+						{remote && (
+							<ChatRemoteMark
+								unreachable={row.link_down === true || row.reachable === false}
+							/>
+						)}
+						<ChatSettingsIntentMark sessionId={row.session_id} />
+						{peerUncertain ? (
+							<>
+								<span
+									className="max-w-[76px] shrink-0 truncate text-meta text-ink-dim"
+									title={peerUncertain}
+								>
+									{peerUncertain}
+								</span>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : row.link_down === true ? (
+							<>
+								<span
+									className={cn(
+										"max-w-[76px] shrink-0 truncate text-meta",
+										row.link_reconnecting === true
+											? "text-ink-dim"
+											: "text-warning",
+									)}
+									title={peerLinkDownLabel(row, listNow / 1000)}
+								>
+									{peerLinkDownVisibleLabel(row, listNow / 1000)}
+								</span>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : statusReplacesMeta ? (
+							<>
+								<ChatAsksOutstanding row={row} open={openAsks} />
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : (
+							<>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+								{!isRunningRow(row) &&
+									relativeTime(row, listNow, view.basis) && (
+										<span
+											aria-hidden="true"
+											data-session-time
+											className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
+										>
+											{relativeTime(row, listNow, view.basis)}
+										</span>
+									)}
+							</>
+						)}
+					</span>
 				</span>
-				{/*
-				 * THE ROW'S LEADING MARK: its agent's picture with the status on the
-				 * corner, or the status glyph alone (agent profile pictures, 2026-10-30).
-				 * One component so the two arms cannot disagree about the state, and so
-				 * a row without a picture is exactly the cell this file drew before.
-				 */}
-				<ChatSessionAvatar row={row} nowSeconds={listNow / 1000} />
-				{/*
-				 * THE OUTSTANDING-ASKS MARK, beside the status mark and BEFORE the title.
-				 * A leading fact rather than a trailing one, for the reason the archived
-				 * marker below states: the trailing slot admits exactly one statement, and
-				 * this is not competing for it. It draws nothing at zero (see
-				 * `ChatAsksOutstanding`), which is what keeps a backend that does not
-				 * publish queued asks on exactly today's row.
-				 */}
-				<ChatAsksOutstanding row={row} open={openAsks} />
-				{/*
-				 * THE ARCHIVED MARKER, and where it sits is the decision this file owes an
-				 * answer for: IN FRONT of the title rather than in the trailing slot.
-				 *
-				 * That slot is CONTESTED and deliberately admits exactly one statement
-				 * (`rowTrailingStatement` in `features/chat/chat-search.ts` records the
-				 * three layouts that failed when it admitted more), so a marker competing
-				 * for it would either displace "· in conversation" - the reason a row with
-				 * nothing visibly in common with the query is on screen - or be dropped
-				 * from the one row that most needs both. A leading glyph is outside that
-				 * rule rather than an extension of it, it cannot be truncated away (it is
-				 * not inside the title's span), and it reads where the row's other
-				 * leading fact already is: beside the status glyph.
-				 *
-				 * `aria-hidden` on the glyph with the word carried by the `sr-only` span
-				 * after the title, so a screen reader hears "archived" once, in the
-				 * sentence the tooltip also states - the arrangement the "· in
-				 * conversation" mark already uses.
-				 */}
+				{/* Accessible clauses kept outside the visual fade cluster so screen readers always announce full row metadata. */}
 				{archiveEnabled && archived && (
-					<>
-						<Archive
-							aria-hidden="true"
-							className="ms-1 size-3.5 shrink-0 text-ink-dim"
-						/>
-						<span className="sr-only">
-							{t("ui.chat.sidebar.row.archived_suffix")}
-						</span>
-					</>
-				)}
-				{/* ONE trailing statement per row, decided by `rowTrailingStatement`
-			    in `features/chat/chat-search.ts` — which is also where the three
-			    failed layouts that led to it are written down (an orphan `·` from
-			    a single truncating span, a starved title from unbounded slots, and
-			    a qualifier clipped to a bare `·` by a floor the row could not pay).
-			    Read that docstring before changing anything here.
-			    What matters at this call site: the number of statements is capped
-			    rather than negotiated by the flex algorithm, no floor is needed
-			    because at most one statement can ever be drawn, and TWO elements
-			    truncate — the title, and the bounded slot (the team or the binding)
-			    inside its own 45% cap, which is that cap doing the work a floor used
-			    to. The TWO literal statements below (`· Not sent yet`, `· in
-			    conversation`) cannot truncate anything: they are fixed strings with
-			    no width to run out of. The team is a name the user wrote, and it
-			    replaced the constant `· agent-opened` (operator ask, 2026-09-25):
-			    it left the literal family and joined the bounded one. */}
-				{/*
-				 * THE TITLE, and both of its boxes live in `chat-row-title.tsx`: the clip box
-				 * the row's flex layout sizes (`[data-session-title]`, the anchor the driver's
-				 * row-space and session-archive scenes measure - the row's horizontal budget
-				 * is a claim about TITLE width, and subtracting control widths from a row box
-				 * is not a measurement of it), and the text box inside it that the pan
-				 * translates and the mask is drawn against. The marquee, its dwell, the edge
-				 * fade and the reduced-motion off switch are all that module's, with the
-				 * reasoning for each.
-				 */}
-				<ChatRowTitle text={conversationTitleForDisplay(row.title)} />
-				{/*
-				 * NOTHING IS DRAWN BETWEEN THE TITLE AND THE TRAILING STATEMENT ANY MORE,
-				 * and `sidebar-row-space.md` §2's placement rule is why that is now the only
-				 * shape available: every element in this line is `shrink-0` and the title's
-				 * clip is the one thing that pays for one of them.
-				 *
-				 * THE SUBAGENT INDICATOR USED TO SIT HERE, as two independently drawn
-				 * `shrink-0` glyphs (the three-bead trio for a child at work,
-				 * a muted `Hourglass` for a child waiting for capacity). Both counts are
-				 * optional on the wire and absent means UNKNOWN rather than zero, so a row
-				 * could be painted without them and gain them on the next read - and the glyph
-				 * then took its width out of the title and re-cut the ellipsis under the
-				 * reader. Measured on this fixture at a 264px panel: the clip went 152 ->
-				 * 130px and the cut column 24 -> 21 characters 1.6 s after the first
-				 * contentful frame.
-				 *
-				 * IT LIVES IN THE LEADING STATUS CELL NOW (`ChatSessionStatus`, and the
-				 * precedence rule is argued at length there): a fixed `size-4` box drawn on
-				 * every row whether or not it holds a glyph, so a count that arrives after the
-				 * row has painted changes what is IN the row and never how much of the title
-				 * is cut. That is the only shape that is invariant AND costs no width - a
-				 * trailing lane reserved on every row was measured here too and took 36px off
-				 * every title, pushing two titles that had rendered whole into ellipsis at a
-				 * 264px panel.
-				 *
-				 * THE WORDS WERE NEVER HERE: they ride the row's `sr-only` sentence and its
-				 * tooltip through `backgroundWorkClause` (below), which is the repo's "one
-				 * predicate, several channels" rule; the pixels are `BackgroundWorkLane`
-				 * under the status cell (the trio of #840 is retired).
-				 */}
-				{/*
-				 * SESSION VOICE'S MARK: on exactly the row whose session holds the
-				 * machine-wide slot, so a switch visibly moves it off the old row.
-				 * `shrink-0`: the title's clip pays for it.
-				 */}
-				{voiceEnabled && activeVoiceSessionId === row.session_id && (
-					<VoiceRowMarker sessionId={row.session_id} />
-				)}
-				{/* In a flat list nothing else names the profile answering, so two
-			    untitled chats on different agents were indistinguishable. Nested
-			    rows already inherit the identity from their parent, and a row that
-			    has something more important to say (the paragraph above) says that
-			    instead. The row's flyout carries the binding in every case, so the
-			    accessible description is never narrower than the pixels. */}
-				{trailing === "team" &&
-					/* THE TEAM THE WORKSTREAM SERVES, AS A BUBBLE (operator ask,
-					   2026-10-01; `rowTrailingStatement` still records the policy behind
-					   the slot itself). The drawn name it used to be cost the title
-					   whatever the team's own name was long — a share of the row, up to
-					   its 45% cap — so a reader on `Local Operator Development` had one
-					   fewer word of their own title than a reader on `docs-pod` did. The
-					   bubble's cost is the mark plus the row's 4px gap, and the NAME no
-					   longer enters it: the mark's width follows its two initials (measured
-					   at head: 22px for `LD`, 24-25px for `DQ`, against the 20px circle the
-					   badge-family round replaced - a ~3px swing by initials, not by name),
-					   and the name is not lost: it is the bubble's tooltip, its
-					   `aria-label`, and still the flyout's binding clause.
-
-					   NAMING THE TEAM IS STILL NOT `aria-hidden`, deliberately, and the
-					   bubble is what keeps that true: the mark's `aria-label` is the
-					   full display name, so it contributes the same words to the row's
-					   accessible name the drawn label did — a reader who cannot see the
-					   row hears the team with the rest of the row's sentence. The
-					   attribution sentence still renders where it did (the `sr-only`
-					   block at the end of this group), so a row it speaks for still
-					   says ", opened by coder". */
-					teamMark(teamLabelFor(teamName(row)), teamName(row))}
-				{trailing === "binding" &&
-					/* THE BINDING SLOT, SPLIT BY WHAT IT NAMES (operator ask, 2026-10-01).
-					   A TEAM binding is the same fact the team slot above draws - a team
-					   this row serves - so it takes the same bubble, and a reader gets
-					   one treatment for "the team" wherever the row says it. An AGENT
-					   binding keeps its drawn name: no bubble is defined for an agent,
-					   the agent-name field accepts 64 characters, and the bounded,
-					   truncating slot below is the treatment that measured right for it.
-
-					   WHY THE AGENT SLOT STAYS BOUNDED and how it got that way (review
-					   round 4, R21): `shrink-0` with no `truncate` left an UNBOUNDED
-					   slot, so the title (floor of zero) absorbed all of it, which
-					   restored round 4's D18 at roughly 35 characters and overflowed
-					   the row at roughly 45 — reachable from the product's own input
-					   limit, with no dragging involved. The cap is a share of the row
-					   rather than a fixed width so it scales with the panel, and
-					   `truncate` clips inside it. The two literals below are
-					   `shrink-0`: they cannot grow, so they cannot starve anything. */
-					(row.binding?.team ? (
-						teamMark(teamLabelFor(row.binding.team), row.binding.team)
-					) : (
-						<span className="ms-1 max-w-[45%] shrink-0 truncate text-meta text-ink-muted">
-							· {bindingDisplayName(row)}
-						</span>
-					))}
-				{trailing === "not_sent" && (
-					<span className="ms-1 shrink-0 text-meta text-ink-muted">
-						· {t("ui.chat.sidebar.row.not_sent")}
+					<span className="sr-only">
+						{t("ui.chat.sidebar.row.archived_suffix")}
 					</span>
 				)}
-				{/* Says WHY a row is in a filtered list when its visible text does not
-			    contain the query. Without it a row appears in a filtered list with
-			    nothing in common with the query, which is worse than no filter: the
-			    user cannot tell a real match from a bug. Rendered in the row's own
-			    `· …` idiom and roles rather than as a glyph, outside the truncating
-			    element so it can never be clipped, and on the rows that carry it.
-			    The visible words are `aria-hidden` and the sentence is carried by
-			    the `sr-only` span after them, so a screen reader hears it once. */}
 				{trailing === "conversation" && (
-					<>
-						<span
-							aria-hidden="true"
-							className="ms-1 shrink-0 whitespace-nowrap text-meta text-ink-muted"
-						>
-							· {t("ui.chat.sidebar.row.in_conversation")}
-						</span>
-						<span className="sr-only">
-							{t("ui.chat.sidebar.row.matched_in_conversation")}
-						</span>
-					</>
+					<span className="sr-only">
+						{t("ui.chat.sidebar.row.matched_in_conversation")}
+					</span>
 				)}
-				{/* THE REMOTE ROW'S OWN SENTENCE, joined to the name here rather than
-				    beside the mark so the row reads state, title, why-it-is-on-screen,
-				    then WHERE IT RUNS - with the attribution rather than beside the
-				    counts, because "which device" is an identity fact like "opened by".
-				    The fragments are the same ones the flyout draws (`remoteHost`,
-				    then the split `remoteUnreachable` line when the owner did not
-				    answer). */}
-				{/* THE CLAUSE JOINER IS THE LOCALE'S (i18n census N3). Each `sr-only`
-				    fragment below extends the row's accessible name by one clause, and
-				    the joiner used to be a literal ", " - a Latin comma inside the Urdu
-				    and Chinese sentences a screen reader speaks. `listSeparator()` is
-				    CLDR's list separator for the interface language (", " in en, so the
-				    English name is byte-identical; "، " in ur; "、" in zh-CN), read per
-				    render like `t()` so a language switch re-spells it. */}
 				{remote && (
 					<span className="sr-only">
 						{listSeparator()}
@@ -5924,29 +5743,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 						{remoteUnreachable}
 					</span>
 				)}
-				{/* PINNED IS SPOKEN IN TAG MODE (PR #1747 U6). In Time section a pinned row
-				    sits under the PINNED heading, which is what tells a screen reader; in
-				    Tag mode pins lead their tag group with only the glyph to show it, so
-				    the row's name carries the same word the section label uses. */}
-				{pinned && groupBy === "tag" && !nested && (
+				{pinned && !nested && (
 					<span className="sr-only">
 						{listSeparator()}
 						{t("ui.chat.sidebar_view.section.pinned")}
 					</span>
 				)}
-				{/* THE ATTRIBUTION'S `sr-only` SENTENCE, on the rows whose visible slot is the
-				    agent-opened claim's: the team slot above, and the silent team-less
-				    one. It is what keeps ", opened by coder" reachable from the row itself
-				    now that the pixels draw the team or nothing, and it renders even when
-				    nothing is drawn — the channel that still states an anonymous agent
-				    opened the row. It is NOT rendered on the rows the two higher claims
-				    draw (`· in conversation`, `· Not sent yet`): those rows render their own
-				    sentences and never carried this one: what a marked row says is the
-				    mark's own `sr-only` sentence, and a `not_sent` row says its plain
-				    words — neither states an attribution today, and neither gains one
-				    here, which is what keeps the accessible name byte-for-byte as it was
-				    before this change on every row whose visible slot did not move
-				    (review n1's arrangement). */}
 				{agentOpenedRow(row) &&
 					(trailing === "team" || trailing === "none") && (
 						<span className="sr-only">
@@ -5954,72 +5756,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 							{openedBySentence(row)}
 						</span>
 					)}
-				{/*
-				 * THE SUBAGENT CLAUSE, and it belongs here rather than beside the glyphs
-				 * for a reason worth stating: this is the row's SENTENCE, and its order is
-				 * the order a reader hears the row in - state, title, why the row is on
-				 * screen, the attribution, then this - with the time last. The glyphs are a
-				 * second channel for the same fact, not a second fact.
-				 *
-				 * `backgroundWorkClause` omits the subagent counts on a `delegating` row,
-				 * whose `status.label` already spells them (the backend folds them in, and the status
-				 * `sr-only` renders that label verbatim) - so the presence is announced
-				 * exactly once on every row, whichever channel owns it.
-				 */}
 				{subagentSentence !== "" && (
 					<span className="sr-only">{subagentSentence}</span>
 				)}
-				{/*
-				 * THE RELATIVE TIME (§C1): right-aligned `text-mono-sm` in `ink-dim`, the
-				 * row's last element. It is NOT one of `rowTrailingStatement`'s
-				 * statements - that slot is for why a row is on screen, and this is a
-				 * fact every resting row carries - so it sits after it and never
-				 * competes for it. A RUNNING row prints none (its time is "now", which
-				 * the spinner already says), and it gives way to the per-row acts under
-				 * the pointer (`group-data-[session-hover-intent]:hidden`) so revealing
-				 * Pin/Archive costs the title nothing. IT GIVES WAY ON THE ACTS' OWN
-				 * CLOCK, not on the bare hover: the two are one swap (the time leaves as
-				 * the acts arrive), so gating one and not the other would blank the time
-				 * for the dwell and leave a hole where it was. The keyboard's half of that
-				 * clock answers to `:focus-visible` rather than to any focus at all, for the
-				 * reason the gate's own note records (agent review round 1, Q-1).
-				 *
-				 * The visible `2h` is `aria-hidden` and the sentence (`2 hours ago`) is
-				 * read after the title, so the row's name stays `state — title` with the
-				 * time as its tail (U21).
-				 */}
-				{peerUncertainLabel(row) ? (
-					<span className="shrink-0 text-meta text-ink-dim">
-						{peerUncertainLabel(row)}
-					</span>
-				) : row.link_down === true ? (
-					<span
-						className={cn(
-							"shrink-0 text-meta",
-							row.link_reconnecting === true ? "text-ink-dim" : "text-warning",
-						)}
-						title={peerLinkDownLabel(row, listNow / 1000)}
-					>
-						{peerLinkDownVisibleLabel(row, listNow / 1000)}
-					</span>
-				) : (
+				{!peerUncertainLabel(row) &&
+					row.link_down !== true &&
 					!isRunningRow(row) &&
 					relativeTime(row, listNow, view.basis) && (
-						<>
-							<span
-								aria-hidden="true"
-								data-session-time
-								className="ms-auto shrink-0 ps-2 font-mono text-ink-dim text-mono-sm tabular-nums group-has-[:focus-visible]:hidden group-data-[session-hover-intent]:hidden"
-							>
-								{relativeTime(row, listNow, view.basis)}
-							</span>
-							<span className="sr-only">
-								{listSeparator()}
-								{relativeTimeSentence(row, listNow, view.basis)}
-							</span>
-						</>
-					)
-				)}
+						<span className="sr-only">
+							{listSeparator()}
+							{relativeTimeSentence(row, listNow, view.basis)}
+						</span>
+					)}
 			</button>
 		);
 		/*
@@ -6246,8 +5994,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 				suppressed={
 					pinDrag !== null ||
 					rowTagDrag.armedId !== null ||
-					// The Tags popover owns the overlay plane while it is open beside the row.
+					// The Tags popover or either hoisted row menu owns the overlay plane while open.
 					tagRow !== null ||
+					openMenuRowId !== null ||
+					openEntityMenu !== null ||
 					teamBubbleHovered === row.session_id ||
 					teamBubbleFocused === row.session_id
 				}
@@ -6277,1314 +6027,168 @@ export const ChatSidebar = memo(function ChatSidebar({
 				row.session_id,
 			);
 		}
-		/*
-		 * WHETHER THE ROW CARRIES THE PAIR AT ALL. Both capabilities present is the
-		 * only case with two controls to hold; with one, `controls` is that one control
-		 * and the pair wrapper would be a flex box around a single child - the same
-		 * class list, one more element, nothing measured.
-		 */
-		const bothControls = pinsEnabled && archiveEnabled;
-		/*
-		 * THE MOVE'S OWN FACTS, read once so the grip's condition and the menu's two
-		 * items all read the same ones (issue #693).
-		 *
-		 * WHETHER THIS ROW IS OFFERED A MOVE AT ALL is `offersMove`, and its terms are
-		 * the panel's: the row has to be in the section the order belongs to (a pinned
-		 * row drawn inside an agent group, or one a grouped arrangement drew, is in
-		 * `matching` but not the section - it has no drawn position and so no move), and
-		 * that section has to be the arrangement on screen.
-		 *
-		 * `up` / `down` are `canMovePinnedRow` over the DRAWN order, which is the same
-		 * predicate `movePinnedRow` takes the move under: an item drawn inapplicable and
-		 * a press that answers with the boundary sentence are one fact, not two that have
-		 * to agree.
-		 */
-		const up = canMovePinnedRow(pinnedDrawnIds, row.session_id, -1);
-		const down = canMovePinnedRow(pinnedDrawnIds, row.session_id, 1);
 		const offersMove = offersPinnedMove(row.session_id, nested);
-		const controls = (
-			<>
-				{/*
-				 * THE ROW'S OWN ACTS AND ITS OWN ARRANGEMENT, and every one of them is offered
-				 * only where the order it speaks about is on screen: the archive behind its
-				 * capability gate, the pin behind the row's own pin state, and the DRAG HANDLE
-				 * behind `offersMove`.
-				 *
-				 * WHO OFFERS A MOVE, and every term is a decision - it is `offersMove` above
-				 * rather than a second spelling here, and the menu's two Move items read the
-				 * same boolean. `pinsEnabled` because the section does not exist without the
-				 * pin store; `row.pinned === true` because "move this row up" means nothing
-				 * about a row that is not in the section; `!nested` and `view.groupBy ===
-				 * "section"` because the pinned rows are ALSO drawn inside agent groups and
-				 * inside the grouped arrangements, where the drawn neighbours are some other
-				 * axis's - a move there would rearrange the Pinned section from a row the
-				 * reader found in a group.
-				 *
-				 * WHERE THE DRAG HANDLE SITS, AND WHY IT CARRIES NO `order`. It is drawn FIRST
-				 * in `controls`, and the flow does the rest: the archive beside it is `order-first`
-				 * (design round 2, D12 - the revealed act takes the inner position, the mark
-				 * keeps the row's right edge), so the revealed cluster reads
-				 * [archive][grip][mark] from the title outwards, with the mark still last and the
-				 * title paying for both. IT TAKES NO ORDER CLASS, and that is a constraint rather
-				 * than an omission: `bothControls` is `pinsEnabled && archiveEnabled`, so a
-				 * backend advertising pins WITHOUT the archive renders `controls` as direct
-				 * children of the row's own box - where an `order` would sort the grip against
-				 * the row's button and put it to the LEFT of the title. Flow order is the only
-				 * spelling correct in both shapes.
-				 *
-				 * It is reveal-only - a drag is not a state - so it follows the archive's rule
-				 * rather than the mark's: `hidden` at rest, `flex` under the pointer.
-				 *
-				 * NO `data-chat-row` AND `tabIndex={-1}`, on the rule the mark and the archive
-				 * are written under: the arrow ring collects that attribute and focuses what it
-				 * finds, so wearing it would put another stop in the ring on every pinned row -
-				 * the regression §C4's chord exists to avoid - and the row keeps its
-				 * one-stop-plus-chords model.
-				 */}
-				{offersMove && (
-					<>
-						{/*
-						 * THE GRIP: the pinned row's DRAG handle (issue #697, items 1 and 4), and the last
-						 * control the MOVE keeps on the row: the arrow pair that used to sit beside it is
-						 * deleted, and its two acts are the `Move conversation` items in the row's menu now
-						 * (WCAG 2.5.7's single-pointer path moved there with them).
-						 *
-						 * IT RIDES THE MOVE'S OWN PREDICATE (`offersMove`) rather than restating it, because
-						 * the handle and the menu's two items rearrange the same order from the same rows:
-						 * one predicate is what keeps them from appearing on different rows.
-						 *
-						 * WHY A HANDLE AT ALL, when the menu already moves the row: a drag is how a reader
-						 * reorders a list in every other app on this machine, and the pointer path to a
-						 * four-place move must not be four trips through a menu. The menu items stay: they
-						 * are the keyboard path's own affordance, they say which way a move goes, and the
-						 * chords reach the same write.
-						 *
-						 * `tabIndex={-1}` and no `data-chat-row`, on the pair's own rule: the arrow
-						 * ring collects that attribute and focuses what it finds, and the row keeps
-						 * its one-stop-plus-chords model. There is no chord for the grip because
-						 * the chords ARE the keyboard's way to reorder - a chord that started a
-						 * pointer drag would be a gesture no keyboard reader can finish.
-						 *
-						 * `cursor-grab` is the only pointer-shaped affordance in the cluster and it
-						 * is a CURSOR, not a transform: nothing lifts, scales or translates on
-						 * hover (`docs/branding.md`), and the dragged row's own state is the
-						 * `data-dragging` colour step below rather than an opacity change.
-						 *
-						 * `aria-hidden` AND NO `aria-label` (agent review round 1, R5, measured): the
-						 * grip has no click handler and no key path, so a screen reader walking the
-						 * row found a NAMED BUTTON whose activation did nothing - while the row's own
-						 * copy says the chords are the keyboard path. It is a pointer-only affordance,
-						 * so it is hidden from the accessibility tree and its `title` serves the
-						 * sighted pointer alone.
-						 *
-						 * WHICH IS WHY IT REVEALS ON HOVER ONLY (agent review round 2, N1), AND WHY THE
-						 * HOVER IT REVEALS ON IS THE DWELL (issue #840). The grip used to
-						 * come out under `group-focus-within` too, so a sighted keyboard reader walking the
-						 * row watched a handle appear that they can neither focus nor operate - the two
-						 * decisions pointed opposite ways, and the reveal yields rather than the AT-hiding,
-						 * because the alternative is putting a control back into a row whose whole
-						 * model is one stop plus chords. The menu's two Move items are that keyboard
-						 * path now, and the chord reaches the same write they do.
-						 *
-						 * TWO TERMS IT DOES NOT CARRY, both from round 1 (design D2 and D3), and the
-						 * first of them is gone with this change.
-						 * (a) THE SHED WAS DELETED (this change, D5): the grip is drawn at EVERY panel
-						 * width now. Round 1 shed it at or below a 278px panel because the
-						 * FIVE-control cluster left the title 40px of the row's 208 at the 240 clamp;
-						 * with the arrow pair deleted the same width leaves 124px, and the 263 break -
-						 * with the `@container/chatsidebar` declaration whose only reader it was -
-						 * went with the crowding it existed to answer. Making a reader widen the
-						 * panel to reach a drag is the very crowding this change removes.
-						 * (b) THE COUNT: the grip is drawn only when at least two pinned rows are
-						 * SHOWN, because with one there is no second slot for a drop to land on -
-						 * measured, a one-row drag can be started and always lands on slot 0,
-						 * writing nothing - while the menu's two items are NOT gated with it: they
-						 * still report the boundary, which is a sentence the reader wants. A search
-						 * filter that leaves one pinned row takes the same rule.
-						 */}
-						{/*
-						 * THE GRIP'S OWN TERM (design D3), and it is the GRIP's alone: with one pinned
-						 * row shown there is no second slot for a drop to land on, so the handle would
-						 * offer a gesture that can only write nothing - measured, a one-row drag always
-						 * lands on slot 0 and writes nothing. The menu's two items are not gated with
-						 * it: they still report the boundary, which is a sentence a reader wants, and
-						 * they are WCAG 2.5.7's single-pointer path.
-						 */}
-						{pinnedDrawnIds.length >= 2 && (
-							<button
-								type="button"
-								data-session-pin-grip
-								tabIndex={-1}
-								aria-hidden="true"
-								title={t("ui.chat.sidebar.pins.drag_title")}
-								onPointerDown={(event) =>
-									startPinDrag(row.session_id, label, event)
-								}
-								onPointerMove={movePinDrag}
-								/*
-								 * Route pointer settlement through `settlePinDragRef.current`
-								 * (round 4, m2) so a mid-drag catalogue refresh cannot settle
-								 * against a stale `listed`/`heldRows` closure captured on the
-								 * memoized row's earlier render.
-								 */
-								onPointerUp={(event) =>
-									settlePinDragRef.current(true, {
-										x: event.clientX,
-										y: event.clientY,
-									})
-								}
-								onPointerCancel={() => settlePinDragRef.current(false)}
-								className={cn(
-									"hidden size-6 shrink-0 cursor-grab items-center justify-center rounded-md active:cursor-grabbing",
-									"text-ink-dim",
-									"group-data-[session-hover-intent]:flex group-data-[session-hover-intent]:text-ink-muted",
-									/*
-									 * The hold (see the pin's note): while this row is the one
-									 * whose menu is open the reveal is state rather than
-									 * pointer state.
-									 */
-									menuOpen && "flex text-ink-muted",
-									/*
-									 * NO `group-focus-within` TERM ON THIS CONTROL (agent review round 2, N1): the
-									 * grip is `aria-hidden` and unfocusable, so revealing it for the keyboard would
-									 * offer a sighted keyboard reader a handle they cannot operate. The menu's two
-									 * Move items are that keyboard reach now, and the chord presses the same write.
-									 *
-									 * AND NO WIDTH BREAK EITHER, which is this change's other half (D5): the grip was
-									 * shed at or below a 278px panel by `@max-[263px]/chatsidebar:hidden!`, whose
-									 * `@container/chatsidebar` declaration existed only to be that query's reader.
-									 * The break was measured when the FIVE-control cluster took the title to 40px at
-									 * the 240 clamp; with the arrow pair gone the same width leaves 124px, and making
-									 * the reader widen the panel to reach a drag is the crowding this change removes.
-									 */
-									"hover:text-ink!",
-									!current && "hover:bg-row-hover",
-								)}
-							>
-								<GripVertical aria-hidden="true" className="size-4" />
-							</button>
-						)}
-					</>
-				)}
-				{/*
-				 * The pin, drawn at rest ONLY on a pinned row and revealed on any other row by
-				 * the pointer or by focus inside it. Its box is `size-6` and it takes no space
-				 * at all until it is drawn: `display: none` at rest on an unpinned row, so the
-				 * title has the whole row (`docs/design/sidebar-row-space.md`, D3), while a
-				 * pinned row is `flex` at every width because the mark is the STATE. That is
-				 * also the fix for the 240 defect the designer measured: the mark used to live
-				 * inside a `@container` query's wrapper and read `0x0` at the clamp minimum, so
-				 * a pinned row there drew no pin at all (D1). Nothing lifts, scales or
-				 * translates on hover, and the whole control is absent, not disabled, when the
-				 * backend advertises no pin store (`pinsEnabled`).
-				 *
-				 * `shrink-0`, matching the entity row's manage control beside it, which is this
-				 * panel's established shape for a row's secondary action: Tab reaches it and the
-				 * arrow-key traversal does not, because `data-chat-row` is deliberately absent
-				 * from it.
-				 *
-				 * THE STATE MUST READ WITHOUT HOVERING, or the user cannot find what is
-				 * pinned: a pinned row's glyph is `text-ink` and FILLED (the `fill` idiom
-				 * `agent-details-page.tsx` uses for its own filled/outline state), while an
-				 * unpinned one is an outline in `ink-dim` that exists once revealed.
-				 *
-				 * The hover GROUND is dropped while this row is the current one, exactly as
-				 * the entity row's two controls drop theirs: a child's background paints
-				 * over the row's own ground, so keeping it would let the pointer's
-				 * transient mark replace the mark that says where the reader is.
-				 *
-				 * `aria-pressed` carries the state. It is also the FAILURE channel: the
-				 * store reverts a refused press, and the flip back on the focused control
-				 * is what a screen reader announces - which is why the sentence beside the
-				 * list carries no `role="alert"` and does not compete with the catalogue
-				 * alert at the foot of this panel.
-				 */}
-				{/*
-				 * WITHHELD WHEN THE ROW'S PIN STATE IS UNKNOWN, which is a different fact
-				 * from the capability. `pinned` is always present on a catalogue row from a
-				 * pins-capable backend, but a row synthesized from a SEARCH HIT whose
-				 * backend does not describe the pin state has no `pinned` at all - and a
-				 * control there could not repair it: the row is rebuilt from the wire hit on
-				 * every render, so a press would be a no-op the user reads as a failure
-				 * (QA round 1, Q1; review round 1, m1). An affordance that cannot act on the
-				 * row it is drawn on is withheld rather than offered broken.
-				 */}
-				{row.pinned !== undefined && (
-					<button
-						type="button"
-						data-session-pin
-						/*
-						 * OUT OF THE TAB RING, AND STILL OPERABLE (§C4, U2). The reveal above is
-						 * `group-has-[:focus-visible]`, which is what made this control a Tab stop AND the
-						 * only way a keyboard reader could reach it; capping the row at one stop
-						 * would therefore trade a stop-count for an accessibility regression. The
-						 * chord is the replacement (`⌘⇧P` / `Ctrl+Shift+P`, `chat-regions.ts`), and
-						 * it presses THIS control rather than reimplementing its write - so the
-						 * repeat-press guard, the move correction and the `aria-pressed` state all
-						 * arrive unchanged.
-						 */
-						tabIndex={-1}
-						aria-pressed={pinned}
-						/* The action, never the state: `Pin "X"` is what pressing does, and
-					   the pressed state is `aria-pressed`'s to report. */
-						aria-label={
-							pinned
-								? t("ui.chat.sidebar.pins.unpin_label", { title: label })
-								: t("ui.chat.sidebar.pins.pin_label", { title: label })
-						}
-						/* The same string as the accessible name, matching the entity row's
-						   manage control: it is the affordance a pointer user gets, and it
-						   duplicates the name without being announced twice. */
-						title={
-							pinned
-								? t("ui.chat.sidebar.pins.unpin_label", { title: label })
-								: t("ui.chat.sidebar.pins.pin_label", { title: label })
-						}
-						onClick={(event) => {
-							/*
-							 * THE GUARD RUNS FIRST (review round 3, MINOR 2). A dropped press must
-							 * change nothing at all, and `rememberMovedRow` arms an anchor
-							 * correction that the next render - a doorbell, a keystroke - would
-							 * then apply, computing a correction for a press that never wrote
-							 * anything. Dropped means dropped, so nothing is recorded.
-							 */
-							if (
-								dropRepeatPress(
-									event.detail === 0
-										? null
-										: { x: event.clientX, y: event.clientY },
-									row.session_id,
-								)
-							) {
-								return;
-							}
-							// Where the row is NOW, and WHICH PRESS it was: the two get opposite
-							// corrections (see `rememberMovedRow`), and `detail === 0` is the
-							// keyboard (a click synthesised from Enter or Space carries no count).
-							rememberMovedRow(row.session_id, event.detail === 0, {
-								x: event.clientX,
-								y: event.clientY,
-							});
-							/*
-							 * The seed is what lets the store HOLD a conversation it does not
-							 * list: without it the write reaches the backend and the row keeps
-							 * drawing the cached wire hit, so the press can never be undone
-							 * from this control (QA round 2, Qr2-1).
-							 */
-							void setSessionPin(row.session_id, !pinned, {
-								// A row's title/`updated_at` are nullable on the canonical shape; the
-								// store's seed is not, and a row with neither is still the right row.
-								title: row.title ?? undefined,
-								updated_at: row.updated_at ?? undefined,
-							});
-							if (!pinned) appendPin(row.session_id); // rule 3, see `appendPin`
-							/*
-							 * AN UNPIN FORGETS ITS SLOT (issue #693 rule 4, `chat-pin-order.ts`): the id
-							 * leaves the stored manual order with it, so re-pinning is a NEW pin at the
-							 * bottom rather than the resurrection of a position the reader unwound - and the
-							 * stored list cannot grow entries for conversations that are no longer in
-							 * the section it orders. Guarded on membership, so the common unpin (of a
-							 * row nobody has moved) writes no preference at all.
-							 */
-							if (pinned && view.pins.includes(row.session_id)) {
-								setChatSidebarView({
-									...view,
-									pins: forgetPinnedOrder(view.pins, row.session_id),
-								});
-							}
-							/*
-							 * THE KEYBOARD'S CARET COMES BACK THROUGH THE CORRECTION ABOVE, not from
-							 * here (UX report round 1, U2). Unpinning takes this control's box out of
-							 * the layout and re-renders the row under a different section parent, so
-							 * the element this handler holds is gone by the time the row has moved -
-							 * a `focus()` on it cannot survive, and one on the NEW element cannot run
-							 * until the render that creates it. `rememberMovedRow(..., true, ...)`
-							 * already arms exactly that: the follow correction runs after the commit,
-							 * finds the row by id, and puts the caret on the mark when the mark is
-							 * drawn and on the row's own button when it is not. The pointer path
-							 * deliberately does not take focus (`follow` is false for it), because a
-							 * row revealed by the pointer has no keyboard place to keep.
-							 */
-						}}
-						className={cn(
-							"size-6 shrink-0 items-center justify-center rounded-md",
-							/*
-							 * THE TWO STATE'S DISPLAY VALUES, and the base is `hidden` rather than `flex`
-							 * on purpose: `hidden` and `flex` are two display utilities of equal
-							 * specificity, so a class list carrying both would be decided by the
-							 * stylesheet's own order. Base `hidden` with the variant ADDING `flex` is the
-							 * shape the retired shared control was written in (and the one
-							 * `chat-sidebar-archive.test.mjs` pinned after the cascade bug that shipped
-							 * the first time it was got wrong): the variant only ever raises the control
-							 * into the layout, never competes with the rest state.
-							 */
-							pinned
-								? // Visible, because a pinned glyph is the STATE and hiding it would be
-									// worse than the hazard. Its repeat-press hazard is handled by the
-									// press guard, not by taking the control away.
-									"flex text-ink"
-								: cn(
-										"hidden text-ink-dim",
-										/*
-										 * HIDDEN IS ALSO INERT, and here that is a property rather than a rule: an
-										 * element that is not displayed cannot receive a press at all, so the
-										 * `pointer-events-none` pairing that used to carry this comes off (QA round
-										 * 1, U3 - the property it was written for is now stronger). The row behind
-										 * it is the hover target: `group-data-[session-hover-intent]`/
-										 * `group-has-[:focus-visible]` reveal the control, and the same two states are
-										 * what make it operable. The pointer term now waits for the row's dwell
-										 * (issue #840); the focus term is immediate and KEYBOARD-ONLY (see the gate's
-										 * note below).
-										 */
-										"group-data-[session-hover-intent]:flex group-data-[session-hover-intent]:text-ink-muted group-has-[:focus-visible]:flex group-has-[:focus-visible]:text-ink-muted",
-										/*
-										 * THE HOLD (spec §4), and it is not optional: while THIS row's
-										 * menu is open the reveal is state, not pointer state - the
-										 * menu's portal is modal, so it takes `pointer-events` off the
-										 * page and the row cannot be `:hover`ed however the pointer is
-										 * parked. `flex` and the revealed ink come from `openMenuRowId`
-										 * and stay until the menu closes. EVERY site that authors the
-										 * reveal carries the clause - this glyph, the archive's own,
-										 * the pair wrapper, and #697's grip on the pinned strip (the
-										 * move pair that once sat beside it is deleted; its acts are
-										 * the row menu's items) - because a hold on
-										 * the wrapper alone renders a `flex` box with nothing in it,
-										 * and one on a glyph alone is a revealed control inside a
-										 * `hidden` parent.
-										 */
-										menuOpen && "flex text-ink-muted",
-										"hover:text-ink!",
-									),
-							// Colour step only, and only while this row is NOT the current
-							// one - see the block comment above. The step is the ROW's own
-							// (`rowHover`), which is what every other control inside a
-							// conversation row takes: `elevated` is a GROUND (menus,
-							// popovers, tooltips, dialogs) and this control sits INSIDE a
-							// row, so a ground here would be the conflation the two `row*`
-							// roles exist to draw - and `chat-sidebar-selection.test.mjs`
-							// counts every `hover:bg-*` in this panel against its declared
-							// map, so a second spelling is a failing test rather than a
-							// quiet divergence.
-							!current && "hover:bg-row-hover",
-						)}
-					>
-						<Pin
-							aria-hidden="true"
-							className="size-4"
-							fill={pinned ? "currentColor" : "none"}
-						/>
-					</button>
-				)}
-				{/*
-				 * THE ARCHIVE CONTROL: a SIBLING of the row's button, never a child.
-				 *
-				 * A nested button is invalid HTML, unfocusable, and a press inside it fires
-				 * the row's own `onClick` as well - opening the conversation the user was
-				 * trying to archive. As a sibling it is a control in its own right: Tab
-				 * reaches it (it is in the tab order wherever the row is), and the arrow-key
-				 * traversal in `keyDown` skips it, because that traversal collects
-				 * `[data-chat-row]` and this button deliberately does not carry the
-				 * attribute - the rule the entity row's own two controls are written under.
-				 *
-				 * ABSENT FROM THE LAYOUT AT REST, REVEALED BY `display` (design D3). The control
-				 * is `hidden` until the pointer or the keyboard is inside the row, and the two
-				 * group states ADD `flex` - so the reveal does reflow the row by exactly this
-				 * control's width, which is the whole point: a reserved box cost every title
-				 * 56px at rest, on every row, whether or not the pointer was near it. What does
-				 * NOT move is the row's own box, and the title is what pays (the pan exists to
-				 * give it back - see `chat-row-title.tsx`). `display` is not one of the
-				 * properties `docs/branding.md` § 5 lets animate, and nothing lifts, scales or
-				 * translates here. `group-has-[:focus-visible]` is what makes it reachable by
-				 * keyboard: pressing Tab into the row's button reveals it, and the chords above
-				 * are the keyboard's own press (the acts themselves stay out of the Tab ring,
-				 * §C4).
-				 *
-				 * HIDDEN IS ALSO INERT, and here that is a property rather than a rule: an
-				 * element that is not displayed cannot receive a press at all, which is why the
-				 * `pointer-events-none` pairing the reserved version carried is gone rather than
-				 * restated (`chat-sidebar-archive.test.mjs` asserts its absence).
-				 *
-				 * THE STATE MUST READ WITHOUT HOVERING, or a reader cannot tell an archived
-				 * row from a live one: an archived row carries the leading marker AND this
-				 * control's icon is the RESTORE glyph (see `archiveControlLabel`), so the
-				 * action it offers is legible the moment it is revealed.
-				 */}
-				{archiveEnabled && (
-					<button
-						type="button"
-						data-session-archive
-						/* Out of the Tab ring for the pin's reason: one stop per row, and the
-						   row's acts on `⌘⇧A` / `Ctrl+Shift+A` (`chat-regions.ts`). */
-						tabIndex={-1}
-						aria-label={archiveControlLabel(label, archived)}
-						/*
-						 * The action, never the state: "Archive \u201cX\u201d" is what pressing
-						 * does, and the state is carried by the marker beside the title and by
-						 * this button's glyph. `aria-pressed` is deliberately NOT used here,
-						 * unlike the pin's control: a boolean `aria-pressed` on a button whose
-						 * action is "archive" reads as "archive: pressed", which is a claim
-						 * about a toggle rather than about a conversation's state.
-						 */
-						title={archiveControlLabel(label, archived)}
-						onClick={(event) => {
-							/*
-							 * THE REPEAT-PRESS GUARD RUNS FIRST, before anything is written or
-							 * remembered (`chat-archive-press.ts` carries the rule and the
-							 * gesture it protects): archiving removes this row from the list, so
-							 * the second click of a double-click lands on whatever row slid up
-							 * into the gap - with the pointer already inside that row's reveal.
-							 * A dropped press changes nothing at all, which now includes not
-							 * OPENING A DIALOG: a dropped press must not leave a question on
-							 * screen that the reader's own hand did not ask.
-							 *
-							 * `event.detail === 0` is the keyboard (a click synthesised from
-							 * Enter or Space carries no click count), which always acts on the
-							 * focused row and is therefore never dropped.
-							 */
-							const press = archivePressOutcome(
-								lastArchivePress.current,
-								event.detail === 0
-									? null
-									: { x: event.clientX, y: event.clientY },
-								row.session_id,
-							);
-							lastArchivePress.current = press.record;
-							if (press.drop) return;
-							/*
-							 * ARCHIVE ASKS FIRST; UNARCHIVE NEVER DOES (2026-09-30). The two
-							 * halves of this control have different rules now, which is why the
-							 * branch is here rather than inside the write:
-							 *
-							 *  - the ARCHIVE stages a candidate in the store and returns. Nothing
-							 *    is written, nothing is remembered, and the row stays where it is
-							 *    until the dialog is answered - so the successor-focus snapshot
-							 *    cannot be taken here either (there is no removal yet): it moves to
-							 *    the confirmation, where the row really does leave
-							 *    (`archive-confirm.ts`).
-							 *  - the RESTORE is the reversible half and it stays ONE PRESS on every
-							 *    surface that offers it - this control, the header's pill and
-							 *    `/unarchive` - because asking before a restore would put a question
-							 *    in front of the act that puts a conversation BACK.
-							 */
-							if (!archived) {
-								requestArchiveConfirm({
-									sessionId: row.session_id,
-									fromRow: true,
-								});
-								return;
-							}
-							/*
-							 * Snapshot the successor BEFORE the press, because the press removes the
-							 * row: `event.currentTarget` is not readable after an await, and the
-							 * document order at press time is the order the user sees.
-							 */
-							const restoreFocus = focusRowAfterRemoval(event.currentTarget);
-							void setSessionArchived(
-								row.session_id,
-								false,
-								row.title ?? undefined,
-							).then((accepted) => {
-								/*
-								 * A REFUSED PRESS MOVES NOTHING, focus included: the row is still
-								 * there and the reader is still on the control they pressed, with
-								 * the store's refusal sentence as an ordinary toast in the app's one
-								 * container (design D11's supersession entry of 2026-09-27: the
-								 * sidebar lane that replaced the root register was itself retired,
-								 * and the register is not kept beside it).
-								 *
-								 * AND AN ACCEPTED ONE NEEDS NOTHING FROM THIS HANDLER EITHER: the Undo
-								 * offer this press stands is written by the STORE, in the same update
-								 * that settles the write (design round 8, D27's second clause). It used
-								 * to be raised here, a microtask later, which put the accepted departure
-								 * and the band that answers it in two commits - and the commit between
-								 * them is the one whose extent dips below the reader's position. ONE ACT,
-								 * ONE REGISTER (UX round 1, U2) survives the move rather than being
-								 * traded for it: every surface's accepted archive raises the same offer,
-								 * from the one place that knows the write was accepted.
-								 */
-								if (!accepted) return;
-								restoreFocus();
-							});
-						}}
-						className={cn(
-							/*
-							 * THE ARCHIVE CONTROL IS ABSENT FROM THE LAYOUT AT REST, not transparent in
-							 * it (design D3): base `hidden`, revealed by `flex` under the pointer or under
-							 * a KEYBOARD focus inside the row (`group-has-[:focus-visible]`, the browser's
-							 * own definition of it - see the gate's note below). `display: none` replaces
-							 * the old `opacity-0` +
-							 * `pointer-events-none` pairing, and on the property that pairing was written
-							 * for it is strictly stronger - an element that is not displayed cannot
-							 * receive a press at all, so "a hidden control is inert" stops being a rule
-							 * someone has to remember. The base is `hidden` rather than `flex` because
-							 * both are display utilities of equal specificity: a base `flex` beside the
-							 * variant's own would be decided by the stylesheet's order rather than by
-							 * the pointer.
-							 *
-							 * WHAT IS KEPT FROM THE OLD REVEAL, because losing it would be a regression
-							 * rather than a simplification: the pointer's own control reads at full ink,
-							 * and there is nothing to transition - `display` is not one of the properties
-							 * `docs/branding.md` § 5 lets animate, and the app's motion vocabulary has no
-							 * entrance to spend here.
-							 */
-							/*
-							 * NO SLOT IS RESERVED, ON ANY ROW (manager, pass 8 - the operator's own
-							 * constraint: "the pinned rows can show up taking up the space only for the
-							 * pin, not adding additional empty space for the archive button"). Reserving
-							 * the archive's slot on a pinned row bought the mark's stationarity and paid
-							 * for it with the space the row exists to save - measured `56/56 at every
-							 * width`, i.e. a pinned row costing exactly what an unpinned one does, which
-							 * is the thing this whole change set out to stop.
-							 *
-							 * THE STATIONARITY COMES FROM THE ORDER INSTEAD. The archive's box is drawn
-							 * FIRST in the pair and the mark LAST, so the mark owns the row's right-hand
-							 * edge in flow: revealing the archive takes its 28px out of the TITLE, to the
-							 * mark's left, and the mark does not move - while at rest the pair is `hidden`
-							 * and the row costs the pin alone. Measured after the change: mark identical
-							 * before and under the pointer, `elementFromPoint` at its centre still the
-							 * mark itself, and the resting pair `display: none`.
-							 */
-							cn(
-								"hidden size-6 shrink-0 items-center justify-center rounded-md",
-								/* ORDER FIRST: the mark owns the row's right edge (see the comment below). */
-								"order-first",
-								"text-ink-dim",
-								"group-data-[session-hover-intent]:flex group-data-[session-hover-intent]:text-ink-muted",
-								"group-has-[:focus-visible]:flex group-has-[:focus-visible]:text-ink-muted",
-								/* The hold, as the pin glyph's comment records: the reveal is authored in every revealing control, so the clause rides each. */
-								menuOpen && "flex text-ink-muted",
-							),
-							/*
-							 * AND THE POINTER'S OWN CONTROL READS AT FULL INK (design round 4,
-							 * D22). The row box and both controls now declare the same
-							 * `hover:bg-row-hover`, so the ground is uniform across a hovered
-							 * row and says nothing about WHICH control the pointer is on - the
-							 * nested step D18's fix removed, one level down. A distinct control
-							 * token would be a new role across every palette for one 24px box;
-							 * the ink step is the vocabulary this file already has (a pinned
-							 * row's glyph takes `text-ink`), so the control under the pointer
-							 * darkens to full ink while its sibling stays at the revealed
-							 * `ink-muted`. The `!` is load-bearing: `group-data-[session-hover-intent]:text-ink-muted`
-							 * and `hover:text-ink` are two equally specific rules that both
-							 * match, so the winner would be the stylesheet's own order.
-							 */
-							"hover:text-ink!",
-							// The hover GROUND is dropped while this row is the current one, the
-							// rule the entity row's two controls follow: a child's background
-							// paints over the row's own, so keeping it would let the pointer's
-							// transient mark replace the mark that says where the reader is.
-							//
-							// And it is the ROW STATE (`rowHover`), never a ground: this control
-							// lives inside a row, so `elevated` - which is every menu, popover,
-							// tooltip and dialog in the app - would answer the pointer with a
-							// role that means something else entirely. The panel's own guard
-							// (`chat-sidebar-selection.test.mjs`) is what holds that boundary.
-							!current && "hover:bg-row-hover",
-						)}
-					>
-						{archived ? (
-							<ArchiveRestore aria-hidden="true" className="size-4" />
-						) : (
-							<Archive aria-hidden="true" className="size-4" />
-						)}
-					</button>
-				)}
-			</>
-		);
+		const showHoverGrip = offersMove && pinnedDrawnIds.length >= 2;
+		const showQuickArchive = archiveEnabled && !narrowSidebar;
+		const hoverActionCount =
+			1 + (showQuickArchive ? 1 : 0) + (showHoverGrip ? 1 : 0);
+		const hoverFadeWidth =
+			hoverActionCount >= 3 ? "84px" : hoverActionCount === 2 ? "58px" : "32px";
 
 		/*
-		 * THE BOX IS THE MENU'S TRIGGER. `asChild`, inside the `Tooltip`, so the
-		 * flyout keeps anchoring to the box that does not shrink (spec §3): the
-		 * button shrinks by 56px when the acts reveal, so a menu anchored to it
-		 * would move under its own row. A consequence that is intended rather than
-		 * tolerated: whatever is inside the box - the title, the timestamp, either of
-		 * the pair's controls - is a right-click target, and a right-click is not a
-		 * press, so the control under the pointer does not act.
-		 *
-		 * THE MENU'S STATE IS THE SIDEBAR'S, not the trigger's: the box carries the
-		 * Tooltip's `data-state` too (two Radix triggers, one attribute), so the hold
-		 * classes read `openMenuRowId`, and `onOpenChange` below is what keeps it
-		 * true for exactly the row whose menu is up. The panel renders through the
-		 * primitive's portal and anchors from the point the opener wrote.
-		 *
-		 * THE WITHDRAWN PATH ABOVE CARRIES NONE OF THIS: no trigger, no
-		 * `data-session-menu-trigger`, no keydown handler - which is what keeps that
-		 * panel the one it had before this feature existed.
+		 * ZERO-SHIFT OVERLAID HOVER RAIL (§8.3):
+		 * Permanent inline `[data-session-pin]` buttons and width-reflowing flex
+		 * pairs are retired. Every row opens the single hoisted sidebar action
+		 * menu from right-click, `Shift+F10`, or `[⋮]`, with optional hover-only
+		 * quick `[Archive]` (`>= 240px`) and hover-only drag grip (`offersMove`).
+		 * CSS `mask-image` fades the title underneath without reflowing a pixel.
 		 */
 		const rowBox = (
 			<div
-				/* The row's own box, and the hook the current-row ground is asserted
-				   through (`chat-sidebar-selection.test.mjs`'s CURRENT table). */
 				data-session-row={row.session_id}
 				data-workspace-current={current ? "" : undefined}
-				/*
-				 * THE DRIVER'S HOOK: the element a scene finds when it needs this row's
-				 * menu open (dispatch a `contextmenu` at it, or focus its button and
-				 * press `Shift+F10`). It is also the fact "this row's acts are
-				 * reachable outside the hover chord".
-				 *
-				 * AND THE DRAGGED ROW'S OWN MARK (issue #697, item 5) lives on the same
-				 * box: it is on the BOX and not on the grip, because the claim is about
-				 * the whole row the reader is moving; the ground step it draws is
-				 * `rowDragging`'s and the outline is `rowDraggingMark`'s (both carry
-				 * their own notes, including why the held state is not a fill).
-				 */
 				data-session-menu-trigger
-				onKeyDown={openRowMenuAtKeyboard}
-				onPointerDownCapture={rememberFocusBeforePress}
+				data-menu-open={menuOpen ? "true" : undefined}
 				data-dragging={dragging ? "" : undefined}
+				style={{ "--row-hover-fade": hoverFadeWidth } as CSSProperties}
+				onContextMenu={(event) => {
+					event.preventDefault();
+					openSessionMenuAt(
+						row.session_id,
+						nested,
+						{ left: event.clientX, top: event.clientY, width: 1, height: 1 },
+						false,
+					);
+				}}
+				onKeyDown={(event) =>
+					openRowMenuAtKeyboard(event, row.session_id, nested)
+				}
+				onPointerDownCapture={rememberFocusBeforePress}
 				onBlur={keepFlyoutWhileFocusStaysInRow}
 				className={cn(
-					// Carried while EITHER per-row control is mounted, because both reveal
-					// themselves through the row's own `group-data-[session-hover-intent]` /
-					// `group-has-[:focus-visible]` on it, and absent when neither is - which is what
-					// keeps the fully withdrawn panel's class list the one it had before
-					// either feature existed. The `data-session-hover-intent` attribute the
-					// pointer half reads is written by `ChatRowHoverIntent` below - it is the
-					// dwell gate (issue #840), and the row box is the element it marks.
-					(pinsEnabled || archiveEnabled) && "group",
-					/*
-					 * AND THE HOVER GROUND BELONGS TO THE ROW, NOT TO ITS BUTTON (design
-					 * round 2, D13). `rowStyle` carries `hover:bg-row-hover`, which fires
-					 * only while the pointer is over the BUTTON - so moving onto either
-					 * sibling control (they are inside the row's box and outside its
-					 * button) dropped the ground the pointer was standing on: a pop under
-					 * the pointer, on the row the pointer never left. The ground is stated
-					 * once more on the box, so the row reads as one hovered thing across
-					 * its whole width.
-					 *
-					 * A PLAIN `hover:` AND NOT `group-hover:` (design round 3, D18), and
-					 * this is the whole reason the first attempt at it was INERT: the box
-					 * is the element that CARRIES `group`, and Tailwind compiles
-					 * `group-hover:` to a DESCENDANT rule
-					 * (`.group-hover\:bg-row-hover:is(:where(.group):hover *)`), which can
-					 * never match its own carrier. Measured on the frames: the ground
-					 * still stopped 56px short of the box at 280 and was absent entirely
-					 * with the pointer on a control. `hover:` fires on the element the
-					 * pointer is actually inside, children included, which is what "the
-					 * row is one hovered thing" means.
-					 *
-					 * Dropped while this row is the CURRENT one, exactly as the two
-					 * controls drop their own hover ground: the selected ground and the
-					 * hover ground are two steps off `surface` in the same direction, and
-					 * repainting the state the reader is IN as the state the pointer is in
-					 * is the substitution `rowCurrent`'s own override exists to stop.
-					 */
-					(pinsEnabled || archiveEnabled) && !current && "hover:bg-row-hover",
-					/*
-					 * THE HELD GROUND: while this row's menu is open the pointer cannot hold
-					 * `:hover` (the menu's portal is modal), so the ground the reader opened
-					 * the menu on comes from `openMenuRowId` - the state-driven half of the
-					 * hold, the same rule the class above spells for the pointer. `!current`
-					 * for the reason that class's comment records: the selected ground must
-					 * not be repainted as the pointer's.
-					 */
+					"group",
+					!current && "hover:bg-row-hover",
 					menuOpen && !current && "bg-row-hover",
 					rowBoxStyle,
 					current && rowCurrent,
-					/*
-					 * THE DRAG'S GROUND IS MERGED LAST, after `rowCurrent`, and that placement is
-					 * the mechanism rather than a style choice (round 1, D1): `cn` is
-					 * tailwind-merge, so the last class of a group wins, and `rowBoxStyle` states
-					 * `hover:bg-row-hover` earlier in this same list - a drag ground written
-					 * before it loses the fill to it exactly as the bare `bg-row-selected` did.
-					 * `rowCurrent` is merged last for the same reason, and the drag ground has to
-					 * outrank that too, because a current row's resting fill IS the selected step.
-					 *
-					 * A row the pointer has left mid-drag is still the row being dragged, and the
-					 * variant restates its ground at `hover:` so the hover rule cannot take it back
-					 * while the captured pointer sits inside the row. The SAME ground for a current
-					 * held row is the point rather than an omission: it is that row's own resting
-					 * fill, so "you are here" survives the gesture, and the held state is carried by
-					 * `rowDraggingMark`'s outline instead of by a second fill (round 2, D7 + U6).
-					 */
 					dragging && rowDragging,
-					/*
-					 * The non-fill half of the held state, and it is what keeps a held row distinct
-					 * from the row merely under the pointer - the two can be adjacent on screen.
-					 * Merged after the ground so a later rule cannot drop it. The mark is an
-					 * OUTLINE rather than an inset ring because the current row's own button paints
-					 * an opaque fill over its parent's box-shadow (round 3, D10).
-					 */
 					dragging && rowDraggingMark,
-					/*
-					 * THE WHOLE ROW IS USER CONTENT (review round 1, M1): the title and
-					 * every sibling act's `aria-label`/`title` (`Pin "<title>"`,
-					 * `Archive "<title>"`) name the chat, so the box is the region, not
-					 * just the title span. Row clicks stay countable through the
-					 * structural `data-chat-row`/`data-tour-tag` the hook keeps.
-					 */
 					USER_CONTENT_CLASS,
 				)}
 			>
-				{/*
-				 * THE POINTER-INTENT GATE (issue #840). The acts below reveal on the row's own
-				 * `data-session-hover-intent`, and this is the only writer of it: a pointer
-				 * that DWELLS on the row for the app's hover-intent constant earns the reveal,
-				 * and a pointer sweeping through on its way to a row that is merely being
-				 * SELECTED never meets a control that just arrived under it.
-				 *
-				 * THE KEYBOARD'S DOOR IS `:focus-visible`, AND THAT IS A CORRECTION RATHER
-				 * THAN A REFINEMENT (agent review round 1's Q-1, which is UX's U1). This term
-				 * used to be the bare `group-focus-within`, which the browser raises for a
-				 * MOUSE-driven focus as well - so a press landing in the row's trailing band
-				 * focused the row's own button, the acts arrived INSIDE the gesture, the button
-				 * narrowed 248 -> 196 under the press, the mouseup landed outside it and
-				 * Chromium retargeted the `click` to the row's wrapper, which has no handler.
-				 * The press therefore neither pressed a control NOR selected the row, which is
-				 * the premise issue #840 is written on. `:focus-visible` is the platform's own
-				 * answer to "did this focus arrive from the keyboard" - the same constant and
-				 * the same reasoning `shared/lib/scrollbar-activity.ts` carries - so a Tab into
-				 * the row still reveals the acts immediately while a press never re-lays the
-				 * row out mid-gesture. The repo's precedent for the variant itself is
-				 * `thread-search-overlay.tsx` and the agent surfaces' focus ring.
-				 *
-				 * WHY NOT A PRESS GUARD INSTEAD. Holding the reveal off only while a press is
-				 * in flight would keep the row still for that gesture too, but it leaves the
-				 * door keyed to the mouse's focus, so the row's layout still moves the instant
-				 * the press lands - the same reflow, one gesture later, and a fresh class of
-				 * timing state to keep. Keying the door to HOW the focus arrived removes the
-				 * reflow rather than hiding it, and it costs nothing the keyboard ever had:
-				 * the acts are out of the Tab ring by design (§C4), so the row's button is the
-				 * keyboard's only stop and `:focus-visible` is exactly the event that stop
-				 * fires.
-				 *
-				 * It renders a `hidden` anchor and resolves this box from it; see
-				 * `chat-row-hover-intent.tsx` for why it is a component rather than a hook here.
-				 */}
-				{(pinsEnabled || archiveEnabled) && <ChatRowHoverIntent />}
 				{rowButton}
-				{/* The picture's pencil - a sibling of the row button, as in the
-				    no-menu arm above; it draws nothing without a picture. */}
 				<ChatSessionAvatarEdit row={row} nested={nested} />
 				{silentRemedy}
 				{readAckRemedy}
 				{menuRemedy}
-				{/*
-				 * THE PAIR. Both acts are siblings of the row's button, never children, and both
-				 * are absent from the layout until the pointer has DWELT on the row or the
-				 * keyboard is inside it (`display`, not `opacity`): at rest a row's title has the
-				 * whole row, and the two acts take 56px of it under the pointer, which is what
-				 * the title's pan exists to answer (`docs/design/sidebar-row-space.md`, D2 and
-				 * D3). The pointer's term is the row's own `data-session-hover-intent` (the
-				 * gate mounted above); the keyboard's term is `group-has-[:focus-visible]` and
-				 * is immediate - keyboard-only by the browser's own definition of it, which is
-				 * what the gate's note above explains.
-				 *
-				 * THE WRAPPER IS ALWAYS A FLEX BOX, AND WHAT SHUTS IT IS THE ROW'S OWN STATE:
-				 * `hidden` while the row is unpinned, because then NEITHER control is drawn at
-				 * rest; `flex` on a pinned row, because the mark inside it is a STATE and must
-				 * read without hovering. That is what fixes the 240 defect the designer measured
-				 * (a pinned row at the clamp minimum drew no pin at all, because the mark lived
-				 * inside the wrapper the old container query hid). The switch is on the WRAPPER
-				 * as well as on each control so the 4px row gap is not paid by a box that draws
-				 * nothing: a reserved-but-empty wrapper would still cost the title its gap.
-				 *
-				 * THE REVERSAL, if the 240 hover turns out to be too busy for a pair, is one
-				 * class here plus the shared control it would stand in for - see the note where
-				 * the two shed constants used to live at the top of this file.
-				 */}
-				{bothControls ? (
-					<div
-						data-session-control-pair
+				<div
+					data-session-hover-actions=""
+					className={cn(
+						"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
+						"group-hover:pointer-events-auto group-hover:opacity-100",
+						"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
+						"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+						menuOpen && "pointer-events-auto opacity-100",
+					)}
+				>
+					{showHoverGrip && (
+						<button
+							type="button"
+							data-session-pin-grip
+							tabIndex={-1}
+							aria-hidden="true"
+							title={t("ui.chat.sidebar.pins.drag_title")}
+							onPointerDown={(event) =>
+								startPinDrag(row.session_id, label, event)
+							}
+							onPointerMove={movePinDrag}
+							onPointerUp={(event) =>
+								settlePinDragRef.current(true, {
+									x: event.clientX,
+									y: event.clientY,
+								})
+							}
+							onPointerCancel={() => settlePinDragRef.current(false)}
+							className={cn(
+								"hidden size-6 shrink-0 cursor-grab items-center justify-center rounded-md text-ink-dim active:cursor-grabbing",
+								"group-hover:flex group-hover:text-ink-muted",
+								menuOpen && "flex text-ink-muted",
+								"hover:text-ink!",
+								!current && "hover:bg-row-hover",
+							)}
+						>
+							<GripVertical aria-hidden="true" className="size-3.5" />
+						</button>
+					)}
+					{showQuickArchive && (
+						<button
+							type="button"
+							data-session-archive
+							tabIndex={-1}
+							aria-label={archiveControlLabel(label, archived)}
+							title={archiveControlLabel(label, archived)}
+							onClick={(event) => {
+								event.stopPropagation();
+								handleArchiveRow(row, {
+									pointer:
+										event.detail === 0
+											? null
+											: { x: event.clientX, y: event.clientY },
+									sourceEl: event.currentTarget,
+								});
+							}}
+							className={cn(
+								"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
+								!current && "hover:bg-row-hover",
+							)}
+						>
+							{archived ? (
+								<ArchiveRestore aria-hidden="true" className="size-3.5" />
+							) : (
+								<Archive aria-hidden="true" className="size-3.5" />
+							)}
+						</button>
+					)}
+					<button
+						type="button"
+						data-session-menu-button={row.session_id}
+						tabIndex={-1}
+						aria-haspopup="menu"
+						aria-expanded={menuOpen}
+						aria-label={t("ui.chat.sidebar.row_menu.actions_for", {
+							title: label,
+						})}
+						onClick={(event) => {
+							event.stopPropagation();
+							if (menuOpen) {
+								setOpenSessionMenu(null);
+								return;
+							}
+							const rect = event.currentTarget.getBoundingClientRect();
+							openSessionMenuAt(
+								row.session_id,
+								nested,
+								{
+									left: rect.left,
+									top: rect.top,
+									width: rect.width,
+									height: rect.height,
+								},
+								event.detail === 0,
+							);
+						}}
 						className={cn(
-							"items-center gap-1",
-							/*
-							 * `menuOpen` holds the wrapper revealed for the same reason each glyph
-							 * holds its own (see the pin's comment): the wrapper alone would be a
-							 * `flex` box with nothing in it, and the glyphs alone would be
-							 * revealed controls inside a `hidden` parent.
-							 */
-							pinned || menuOpen
-								? "flex"
-								: "hidden group-data-[session-hover-intent]:flex group-has-[:focus-visible]:flex",
+							"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
+							!current && "hover:bg-row-hover",
 						)}
 					>
-						{controls}
-					</div>
-				) : (
-					controls
-				)}
+						<MoreVertical aria-hidden="true" className="size-3.5" />
+					</button>
+				</div>
 			</div>
 		);
 
-		return (
-			<ContextMenu
-				key={row.session_id}
-				open={menuOpen}
-				onOpenChange={(open) => {
-					if (open && (pinDrag !== null || rowTagDrag.armedId !== null)) return;
-					/*
-					 * THE POINTER CLOSE'S RETURN TARGET WHEN NO PRESS RAN (U8; the
-					 * restore lives in `onCloseAutoFocus`). The press records it
-					 * earlier, on `pointerdown`'s capture phase (QA round 3, Q-1 -
-					 * `rememberFocusBeforePress`), so this runs only when nothing has
-					 * been recorded yet - a dispatched `contextmenu` - and can never
-					 * overwrite the press-time value.
-					 */
-					if (open && menuFocusReturnRef.current === null)
-						menuFocusReturnRef.current =
-							document.activeElement instanceof HTMLElement
-								? document.activeElement
-								: null;
-					setOpenMenuRowId((current) =>
-						open ? row.session_id : current === row.session_id ? null : current,
-					);
-				}}
-			>
-				<RowMenuOwner
-					id={row.session_id}
-					openMenuRowIdRef={openMenuRowIdRef}
-					setOpenMenuRowId={setOpenMenuRowId}
-					openedByKeyboard={menuOpenedByKeyboard}
-				/>
-				{withFlyout(
-					<ContextMenuTrigger asChild>{rowBox}</ContextMenuTrigger>,
-					row.session_id,
-				)}
-				{/*
-				 * THE ITEMS, and the ORDER rule that places them: the mirrored pair first, in the
-				 * strip's own measured order (the archive glyph is `order-first`, so the menu reads
-				 * Archive then Pin and the two surfaces cannot present the same acts backwards);
-				 * then the UNCONDITIONAL run - Fork and, since #893, Copy session ID, both drawn on
-				 * every row the menu is drawn on; then the CONDITIONAL block, which is the Move pair.
-				 * Rows 1-2 are the pair and rows 3-4 are the unconditional run, so each of those
-				 * slots keeps one identity in every state - Fork on an ordinary row and Fork on a
-				 * pinned one - instead of changing which act a reader finds there (round-1 design
-				 * review, D2; this replaces the fold's append, under which the third slot was Fork
-				 * only where no Move was offered). Everything the two Move items need to stay
-				 * adjacent to each other is unaffected: the block trails as a unit.
-				 *
-				 * Drawn from THE SAME PREDICATES the row's own controls read (`archiveEnabled`,
-				 * `row.pinned !== undefined`, `offersMove`), so the two cannot disagree about
-				 * what a row offers. WITHDRAWN, NEVER DISABLED: an act the row cannot take is an
-				 * absent row, not a greyed one, the rule the row's controls already follow - and
-				 * the two Move items are the one deliberate exception (WCAG 2.5.7's replacement
-				 * for the deleted arrow pair, below): a move the row cannot make in ONE DIRECTION
-				 * is a boundary, and a boundary is a sentence rather than a silence.
-				 *
-				 * Each item presses the row's own control through `pressRowAct`, so the write,
-				 * its guards and its focus correction arrive unchanged; the two Move items reach
-				 * the SAME write by calling `movePinnedRow` directly, because there is no control
-				 * on the row left to press - and each prints its chord through the `+`-joined
-				 * sibling of its handler's spelling (`chatPinMoveCapJoined`, the shape
-				 * `chatRowActCapJoined` already gives the pair above): `KeyboardShortcut` splits
-				 * its prop on `+`, so the handler's `⌘⇧↑` fed straight to it renders as ONE cap
-				 * three glyphs wide instead of three caps (round-1 design review, D1). The cap
-				 * stays in the item's accessible name either way - the discovery this menu exists
-				 * to spend.
-				 *
-				 * FORK IS THE THIRD ROW (#739, re-ordered by the round-1 design review, D2), and
-				 * it differs from the six around it in mechanism: there is no row control to
-				 * press, so it opens the register's own `session.fork` picker for THIS row's
-				 * conversation through the panel-presentation store (see its `onSelect`). It
-				 * carries NO chord, because fork has none - `/fork` and the palette are its other
-				 * doors - so it has no `KeyboardShortcut` and no accessible-name suffix; a printed
-				 * chord would be a hint for a gesture that does nothing. It is drawn from the
-				 * sidebar's own `unstarted` statement (`forkable`, above).
-				 *
-				 * THE MENU'S CAP IS EIGHT ROWS, and the rule - not a number - is what the design
-				 * record now concludes with: a row earns its place by being an act on THIS row
-				 * that has NO OTHER DOOR THE USER CAN FIND. Archive and Pin qualify (the strip's
-				 * pair is `tabIndex={-1}` and reachable only through chords the row prints
-				 * nowhere); the Move pair qualifies as WCAG 2.5.7's single-pointer path, which the
-				 * deleted arrow buttons used to carry; Fork qualifies because it is the only door
-				 * that names the ROW's conversation - neither `/fork` nor the palette can, as both
-				 * act on the pane's; COPY SESSION ID (#893) is the sixth, admitted by the same
-				 * test - the row's own id has NO other door TODAY (the header's overflow menu names
-				 * the PANE's conversation, which is generally not the row's, and nothing on the row
-				 * reveals the id), so the number moved rather than a row being replaced; and
-				 * RENAME CONVERSATION (#920) is the seventh, admitted by the same test - the doors
-				 * that already exist act on the PANE's conversation, not this row's: the header's
-				 * inline editor is threaded the page's own `sessionId` (`chat-page.tsx`), and
-				 * `/rename` from the composer or the palette is the pane's too, so for a row the
-				 * user has NOT opened NEITHER door reaches it - which is the whole asymmetry the
-				 * row menu exists for. Tags is the eighth, one row-scoped picker rather than one item per category. Each raise moved the number rather than replacing a row,
-				 * and the cap's widest state is a pinned row, where the Move rows draw their full
-				 * chords - it now draws EIGHT rows, so the pinned-row frame and its measurement
-				 * are re-derived in the evidence pass
-				 * (`docs/evidence/chat-sidebar-row-context-menu/README.md`); the five-row panel this
-				 * note used to carry (296 × 184 at a 280px sidebar) no longer describes it, and no
-				 * replacement figure is written here, because a number this file cannot render is a
-				 * number it must not claim. Around eight rows or ~280px tall is where the answer
-				 * changes from "grow" to "submenu or another surface".
-				 * `scripts/chat-sidebar-row-menu.test.mjs`
-				 * counts the items and pins their order, so an eighth row - or a re-order - is a
-				 * failing assertion rather than a quiet addition.
-				 */}
-				<ContextMenuContent
-					/* At the app’s 600px floor, half the viewport is 300px: the ten-row
-					 * menu genuinely scrolls while keeping every 32px target keyboard-reachable. */
-					className={CHAT_ROW_MENU_SCROLL_CLASS}
-					onFocus={(event) => {
-						/*
-						 * THE KEYBOARD PATH LANDS IN THE FIRST ITEM (U-D4's minimum; the
-						 * pointer path keeps the primitive's default - focus on the menu
-						 * itself, no item highlighted - because a row revealed by the
-						 * pointer has no keyboard place to keep).
-						 *
-						 * WHY THIS RIDES THE CONTAINER'S OWN FOCUS EVENT rather than
-						 * Radix's `onOpenAutoFocus`: that hook is real at runtime but the
-						 * primitive keeps it OUT of its public prop TYPES (the same
-						 * `MenuContentImplPrivateProps` interface `MenuSubContent` consumes
-						 * with different semantics), and this directory's wrappers take no
-						 * untyped escapes. The mount already focuses the content on this
-						 * path, so its first focus event is the public place to redirect
-						 * from - the spec's own second acceptable mechanism, "focusing the
-						 * first `[role=menuitem]` after the open effect".
-						 */
-						if (!menuOpenedByKeyboard.current) return;
-						if (event.target !== event.currentTarget) return;
-						event.currentTarget
-							.querySelector<HTMLElement>('[role="menuitem"]')
-							?.focus();
-					}}
-					onCloseAutoFocus={(event) => {
-						/*
-						 * BOTH PATHS PREVENT THE DEFAULT; what each focuses differs. The
-						 * keyboard path returns the caret to the row's own button - where
-						 * the press came from, the shape the pin control's caret correction
-						 * already uses. The pointer path focuses the element the open
-						 * captured (U8): the primitive moves focus into the panel on open
-						 * even under the pointer, and the element it sits on is unmounting
-						 * here, so returning without focusing dropped the caret to `<body>`
-						 * and the next keystroke a reader typed reached nothing (QA round 2:
-						 * composer focused -> right-click -> Escape -> `<body>`). When the
-						 * remembered node is gone, the row's own button is the deliberate
-						 * fallback - the keyboard path's own destination; with neither,
-						 * focus is left alone rather than aimed at a guess. The primitive's
-						 * own guard (focus back to the trigger) never runs: its listener is
-						 * composed after this one and checks `defaultPrevented`.
-						 */
-						event.preventDefault();
-						if (tagRow) return;
-						const remembered = menuFocusReturnRef.current;
-						menuFocusReturnRef.current = null;
-						if (!menuOpenedByKeyboard.current) {
-							if (remembered?.isConnected) remembered.focus();
-							else
-								document
-									.querySelector<HTMLElement>(
-										`[data-session-row="${CSS.escape(row.session_id)}"] [data-chat-row]`,
-									)
-									?.focus();
-							return;
-						}
-						menuOpenedByKeyboard.current = false;
-						document
-							.querySelector<HTMLElement>(
-								`[data-session-row="${CSS.escape(row.session_id)}"] [data-chat-row]`,
-							)
-							?.focus();
-					}}
-				>
-					{archiveEnabled && (
-						<ContextMenuItem
-							onSelect={() => pressRowAct(row.session_id, "archive")}
-						>
-							{archived ? (
-								<ArchiveRestore aria-hidden="true" />
-							) : (
-								<Archive aria-hidden="true" />
-							)}
-							<span>
-								{archived
-									? t("ui.chat.sidebar.row_menu.unarchive")
-									: t("ui.chat.sidebar.row_menu.archive")}
-							</span>
-							<span className="ms-auto ps-6">
-								<KeyboardShortcut
-									shortcut={chatRowActCapJoined("archive", isMac)}
-									joined
-								/>
-							</span>
-						</ContextMenuItem>
-					)}
-					{row.pinned !== undefined && (
-						<ContextMenuItem
-							onSelect={() => pressRowAct(row.session_id, "pin")}
-						>
-							{pinned ? (
-								<PinOff aria-hidden="true" />
-							) : (
-								<Pin aria-hidden="true" />
-							)}
-							<span>
-								{pinned
-									? t("ui.chat.sidebar.row_menu.unpin")
-									: t("ui.chat.sidebar.row_menu.pin")}
-							</span>
-							<span className="ms-auto ps-6">
-								<KeyboardShortcut
-									shortcut={chatRowActCapJoined("pin", isMac)}
-									joined
-								/>
-							</span>
-						</ContextMenuItem>
-					)}
-					{forkable && (
-						/*
-						 * HOW IT OPENS: the picker is mounted by the chat PANE (`PickerOutlet`,
-						 * fed by `useSlashDispatch`), and the sidebar owns no presenter - so the
-						 * item ASKS, the way the command palette does (`command-palette.tsx`'s
-						 * `panel` case): it writes a request that NAMES THIS ROW's conversation,
-						 * because the pane's own session is generally not the row's and the
-						 * presenter must not substitute it, then routes to `/chat` only when no
-						 * pane is mounted to consume it. Completing the fork NAVIGATES to the
-						 * new fork (the pane's `rebind` is `openConversation` - the shipped
-						 * `/fork` semantics, reused deliberately; see `slash-dispatch.ts`).
-						 *
-						 * THE INVOKER IS THE ROW'S OWN BUTTON, not the item: the item unmounts
-						 * with the menu, and the row's button is the node the menu's own close
-						 * returns to, so Escape from the picker lands where Escape from the menu
-						 * would have.
-						 */
-						<ContextMenuItem
-							onSelect={() => {
-								requestPanel(
-									"session.fork",
-									document.querySelector<HTMLElement>(
-										`[data-session-row="${CSS.escape(row.session_id)}"] [data-chat-row]`,
-									),
-									row.session_id,
-								);
-								// The palette's own guard, minus its first clause: it asks
-								// `destinationNeedsSession(destination) &&
-								// !location.pathname.startsWith("/chat")`, and `session.fork`
-								// is a pane-only destination, so the first clause is already
-								// true here. The other two parts are as load-bearing as they
-								// are there: the request is written FIRST (one written after the
-								// navigation would race the pane's mount), and the route moves
-								// only when no pane is there to present it.
-								if (!location.pathname.startsWith("/chat")) navigate("/chat");
-							}}
-						>
-							<GitFork aria-hidden="true" />
-							<span>{t("ui.chat.sidebar.row_menu.fork")}</span>
-						</ContextMenuItem>
-					)}
-					{/*
-					 * COPY SESSION ID (#893): the row's own id, onto the clipboard, so it can be
-					 * handed to a `sessions`/`send` call naming this device or run as a `lop` command
-					 * - which is also why a REMOTE row is no different here (the copied value IS the
-					 * owning device's id; see `copy-session-id.ts`).
-					 *
-					 * SLOT 4, between Fork and the Move pair, and it OBEYS the ordering rule §1
-					 * states rather than bending it: rows 1-2 are the mirrored pair, row 3
-					 * begins the menu's UNCONDITIONAL run, and the CONDITIONAL block (the Move
-					 * pair) trails as a unit. This item is unconditional too, so it takes its
-					 * place beside Fork in the unconditional run and keeps one identity in
-					 * every state -
-					 * a conditional act does not take a slot above an unconditional one, and none of
-					 * the two acts above it is displaced.
-					 *
-					 * UNCONDITIONAL LIKE FORK, on purpose: copying an id works on EVERY row the menu
-					 * is drawn on, including a row whose pin state is unknown and a row behind the
-					 * archived list, so it carries no predicate of its own. It works on a remote row
-					 * for the same reason the menu exists there at all - the menu's gate is the PANEL's
-					 * capabilities (`menuEnabled`), not row locality, and the id it copies is
-					 * well-defined on both.
-					 *
-					 * NO CHORD, the same rule the Fork item states: a `KeyboardShortcut` here would
-					 * print a hint for a gesture the app does not bind.
-					 */}
-					<ContextMenuItem onSelect={() => void copySessionId(row.session_id)}>
-						<Copy aria-hidden="true" />
-						<span>{t("ui.chat.sidebar.row_menu.copy_id")}</span>
-					</ContextMenuItem>
-					{/*
-					 * RENAME CONVERSATION (#920), SLOT 5, and the seventh row the menu has carried.
-					 * It joins the UNCONDITIONAL run's END by the reasoning Copy did (#893): renaming
-					 * is an act on every row the menu is drawn on - a conversation the user never
-					 * opened included, which is the whole point - so it cannot take a conditional
-					 * slot, and appending keeps every earlier slot's identity in every state while
-					 * the conditional Move block stays adjacent and trailing.
-					 *
-					 * IT PASSES THE MENU'S ADMISSION RULE because the doors that already exist act
-					 * on the PANE's conversation, not this row's: the header's inline editor is
-					 * threaded the page's own `sessionId` (`chat-page.tsx`), and `/rename` from the
-					 * composer or the palette is the pane's too - rename a row the user has NOT
-					 * opened and neither reaches it. This menu is the only surface scoped to an
-					 * arbitrary row, which is the asymmetry the admission rule is written for (see
-					 * the block comment above).
-					 *
-					 * HOW IT OPENS: the register's own `session.rename` picker - the same dialog the
-					 * bare `/rename` and the palette present, whose submit is `sessions.command`
-					 * `rename` through `useSessionCommand` - asked for the way the Fork item above
-					 * asks, because the sidebar owns no presenter. The request names THIS row's
-					 * conversation (the pane's own is generally not the row's) AND carries the name
-					 * the row draws (`conversationTitleForDisplay(row.title)`), so the dialog's field opens on
-					 * the name the user pointed at rather than on the pane's title - the row is the
-					 * only party that holds its own name (see `PanelRequest.subjectName`). A third
-					 * door to ONE write, not a second mechanism.
-					 *
-					 * THE INVOKER IS THE ROW'S OWN BUTTON, not the item, for the reason the Fork
-					 * item names: the item unmounts with the menu, and the row's button is the node
-					 * the menu's own close returns to, so Escape from the picker lands where Escape
-					 * from the menu would have. NO CHORD: nothing, on the row or in the palette,
-					 * binds a rename gesture, and a `KeyboardShortcut` here would print a hint for
-					 * one that does nothing (Fork's rule, verbatim).
-					 */}
-					<ContextMenuItem
-						onSelect={() => {
-							requestPanel(
-								"session.rename",
-								document.querySelector<HTMLElement>(
-									`[data-session-row="${CSS.escape(row.session_id)}"] [data-chat-row]`,
-								),
-								row.session_id,
-								{ subjectName: conversationTitleForDisplay(row.title) },
-							);
-							// The palette's own guard, minus its first clause (the Fork item's
-							// reasoning, verbatim): `session.rename` is pane-only, so the request
-							// is written FIRST - one written after the navigation would race the
-							// pane's mount - and the route moves only when no pane is there to
-							// present it.
-							if (!location.pathname.startsWith("/chat")) navigate("/chat");
-						}}
-					>
-						<Pencil aria-hidden="true" />
-						<span>{t("ui.chat.sidebar.row_menu.rename")}</span>
-					</ContextMenuItem>
-					{tagsAvailable && (
-						/*
-						 * ONE DOOR TO A CONVERSATION'S TAGS (v3 spec D1/D4): the anchored popover,
-						 * with its chord printed like the row's other chord-carrying acts. A
-						 * remote conversation's tags cannot be changed (the server refuses with
-						 * `session_is_remote`), so the item says so BEFORE any write rather than
-						 * after one - `aria-disabled` keeps the reason readable, as the Move
-						 * items' boundaries do.
-						 */
-						<ContextMenuItem
-							aria-disabled={row.locality === "remote"}
-							title={
-								row.locality === "remote" ? t("ui.chat.tags.remote") : undefined
-							}
-							className="aria-disabled:cursor-default aria-disabled:text-ink-disabled! aria-disabled:hover:bg-transparent!"
-							onSelect={(event) => {
-								if (row.locality === "remote") {
-									event.preventDefault();
-									announcePinMove(t("ui.chat.tags.remote"));
-									return;
-								}
-								openTagsPopover(row);
-							}}
-						>
-							<Tag aria-hidden="true" className="size-3.5" />
-							<span>{t("ui.chat.tags.menu")}</span>
-							<span className="ms-auto ps-6">
-								<KeyboardShortcut shortcut={chatTagsChordCap(isMac)} joined />
-							</span>
-						</ContextMenuItem>
-					)}
-
-					{/* The two-step path to an empty row (v3 spec D4), kept beside Tags…. */}
-					{tagsAvailable && (row.tags?.length ?? 0) > 0 && (
-						<ContextMenuItem
-							onSelect={() => {
-								void moveChatToTag(row, "untagged", announcePinMove).catch(
-									() => {},
-								);
-							}}
-						>
-							<X aria-hidden="true" />
-							{t("ui.chat.tags.remove_all", {
-								count: new Set(row.tags?.map((tag) => tag.id)).size,
-							})}
-						</ContextMenuItem>
-					)}
-
-					{offersMove && (
-						<>
-							{/*
-							 * WCAG 2.5.7's SINGLE-POINTER PATH, and the reason it is HERE rather than
-							 * on the row: the pair of arrow buttons that used to carry it was the
-							 * crowded part of the strip, and the row menu is the surface the other two
-							 * acts already live on - one door, three acts, and no resting cost on the
-							 * row.
-							 *
-							 * A BOUNDARY IS A SENTENCE, NOT A DEAD ITEM. `aria-disabled` rather than
-							 * `disabled`: a real `disabled` drops the item out of the flow a keyboard
-							 * reader walks AND stops the activation, so the why would be unannounceable
-							 * - the trade the drafts' discard act refuses. `aria-disabled` leaves the
-							 * activation intact, so `movePinnedRow` still runs and answers with
-							 * `pinMoveBoundaryNote` through the live region. The class list is what
-							 * makes the two states LOOK different, since Radix only paints
-							 * `data-[disabled]` for the prop this does not pass.
-							 *
-							 * THE SENTENCE IS ALSO VISIBLE (UX round 1, U6): the live region is the
-							 * ONLY other channel, and it is `sr-only`, so a sighted reader who pressed
-							 * a greyed item watched the menu close with nothing said. The deleted pair
-							 * carried this same sentence as its `title`, so the item takes it the same
-							 * way - a pointer reader gets the tooltip BEFORE pressing, which is the
-							 * better half of the answer. It is set only at a boundary: an applicable
-							 * item has nothing to explain and the app's idiom is no tooltip on a menu
-							 * item that does what it says.
-							 */}
-							<ContextMenuItem
-								aria-disabled={!up}
-								title={!up ? moveBoundarySentence(row.session_id) : undefined}
-								onSelect={() => movePinnedRow(row.session_id, -1, true)}
-								className={cn(
-									// Only at the boundary, where `title` names the chat; the
-									// live item's "Move up" stays a counted label (round 1, M1).
-									!up && USER_CONTENT_CLASS,
-									"aria-disabled:cursor-default aria-disabled:text-ink-disabled!",
-									"aria-disabled:hover:bg-transparent! aria-disabled:hover:text-ink-disabled!",
-									/*
-									 * THE CHORD FOLLOWS ITS ITEM (round-1 design review, D3). A cap
-									 * carries its own ink role (`KeyboardShortcut`'s `ink-dim`, the
-									 * one role legal on all four of its grounds), so `text-ink-disabled`
-									 * on the item recoloured the WORD and left the ACCESSORY at full
-									 * strength - measured as a 2.07x (light) / 2.64x (dark) inversion on
-									 * a boundary row, where the annotation outranked the label it
-									 * annotates and the item still read as live at a glance.
-									 *
-									 * HERE rather than in the shared component: `KeyboardShortcut`
-									 * deliberately takes no appearance prop (its own docstring retires
-									 * `className` for that reason), and this is not a re-skin - it is
-									 * the ITEM's state reaching its own descendants, which is the same
-									 * thing the two `aria-disabled:` rules above do. The `!` is required
-									 * because the cap's utility is on the `<kbd>` itself.
-									 */
-									"aria-disabled:[&_kbd]:text-ink-disabled!",
-								)}
-							>
-								<ChevronUp aria-hidden="true" />
-								<span>{t("ui.chat.sidebar.row_menu.move_up")}</span>
-								<span className="ms-auto ps-6">
-									<KeyboardShortcut
-										shortcut={chatPinMoveCapJoined(-1, isMac)}
-										joined
-									/>
-								</span>
-							</ContextMenuItem>
-							<ContextMenuItem
-								aria-disabled={!down}
-								title={!down ? moveBoundarySentence(row.session_id) : undefined}
-								onSelect={() => movePinnedRow(row.session_id, 1, true)}
-								className={cn(
-									!down && USER_CONTENT_CLASS,
-									"aria-disabled:cursor-default aria-disabled:text-ink-disabled!",
-									"aria-disabled:hover:bg-transparent! aria-disabled:hover:text-ink-disabled!",
-									// The chord follows its item's disabled step - see the note on the row above.
-									"aria-disabled:[&_kbd]:text-ink-disabled!",
-								)}
-							>
-								<ChevronDown aria-hidden="true" />
-								<span>{t("ui.chat.sidebar.row_menu.move_down")}</span>
-								<span className="ms-auto ps-6">
-									<KeyboardShortcut
-										shortcut={chatPinMoveCapJoined(1, isMac)}
-										joined
-									/>
-								</span>
-							</ContextMenuItem>
-						</>
-					)}
-				</ContextMenuContent>
-			</ContextMenu>
-		);
+		return withFlyout(rowBox, row.session_id);
 	};
 	sessionRowRenderRef.current = renderSessionRow;
 	/*
@@ -7743,81 +6347,28 @@ export const ChatSidebar = memo(function ChatSidebar({
 			held: rows.length,
 			searching: Boolean(query.trim()),
 		});
-	/*
-	 * ONE SECTION'S RESERVED COLUMNS (design round 1, D1). The operator asked for
-	 * the row icons to stay in one column for short names; the first fix reserved a
-	 * 3ch count slot and a 24px link slot on EVERY row, which cut Agents names to
-	 * ~38px in a list with no links and no counts. Alignment is a comparison the eye
-	 * makes WITHIN a section, so the reservation is sized per section, over the rows
-	 * that section actually draws (`names` is already capped by the caller, and a
-	 * row the query does not admit is skipped exactly as `entity` skips it):
-	 *   - `countCh`: digits of the widest census shown (tabular numerals make that
-	 *     a ch count), or 0 when no row shows one - then no slot is rendered at all;
-	 *   - `linkSlot`: true only when at least one drawn row renders a hub mark.
-	 * Every row in the section receives the same object, so the columns stay even
-	 * without any per-row state. `scripts/sidebar-entity-columns.test.mjs` holds it.
-	 */
-	const entityColumns = (
-		kind: ChatTarget["kind"],
-		names: readonly string[],
-	): EntityColumns => {
-		const drawn = [];
-		for (const name of names) {
-			const rows = scopeRows(kind, name);
-			const displayName = kind === "team" ? teamLabelFor(name) : name;
-			if (!entityQueryAdmits(name, rows.length, query, displayName)) continue;
-			drawn.push({
-				badge: entityBadge(kind, name, rows),
-				drawsLinkMark: entityHubFacts(kind, name).drawsLinkMark,
+	const toggleEntityDisclosure = (key: string, open: boolean) => {
+		/*
+		 * Closing an entity group spends its ladder rung so reopening always starts
+		 * at the top of the group rather than restoring a deeply paged view.
+		 */
+		if (open) {
+			setEntityLoads((current) => {
+				if (current[key] === undefined) return current;
+				const next = { ...current };
+				delete next[key];
+				return next;
 			});
 		}
-		return sectionEntityColumns(drawn);
+		toggle(key);
 	};
-	const entity = (
-		kind: ChatTarget["kind"],
-		name: string,
-		columns: EntityColumns,
-		pinKey = name,
-	) => {
+	const entity = (kind: ChatTarget["kind"], name: string, pinKey = name) => {
 		const rows = scopeRows(kind, name);
 		const key = catalogueScopeKey(kind, name);
-		/*
-		 * THE NAME A PERSON READS, beside the slug every lookup in this function
-		 * addresses. Teams resolve through the catalogue's label lookup; agents
-		 * render unchanged (labels are a team field). The staging press, the
-		 * agents-route URL and every scope key below keep reading `name`.
-		 */
 		const displayName = kind === "team" ? teamLabelFor(name) : name;
-		/*
-		 * The tooltip the name span carries (design round 1, D2/D4): `Label (slug)`
-		 * when the two differ - the row truncates long labels, the slug is the
-		 * string every other surface addresses the team by, and hovering is how a
-		 * clipped name is read whole or recovered - and the plain name otherwise,
-		 * so even a truncated slug stays readable. The button's own title keeps
-		 * naming the ACTION it runs.
-		 */
 		const nameTitle =
 			displayName !== name ? `${displayName} (${name})` : displayName;
 		const open = Boolean(query) || isOpen(key);
-		/*
-		 * THE BOUND ON THIS GROUP'S OWN ROWS, and all three of its rules - the
-		 * arranged order taken as given, running rows exempt, a search never
-		 * bounded - live in `chat-sidebar-view.ts` beside the ladder they share
-		 * with the chats list (see `entityRows`).
-		 *
-		 * THE ROWS ARRIVE ARRANGED, by the SAME call the list above uses and under
-		 * the same skip: a query's rows keep the search answer's relevance order,
-		 * and everything else is ordered by the reader's `orderBy` and basis. The
-		 * operator's 2026-10-08 instruction was "across surfaces", and the nested
-		 * lists carried the same creation-ranked defect the list did - a group's
-		 * rows arrived in the catalogue's `-created_at` order while the labels
-		 * beside them read activity.
-		 *
-		 * IT IS TAKEN OVER THE ROWS THE GROUP DRAWS, which are already narrowed by the
-		 * query and partitioned by the archive rules - so the bound can never act as a
-		 * filter over a search answer, and a hit the reader is looking for cannot hide
-		 * behind a press.
-		 */
 		const page = entityRows(
 			searchActive
 				? rows
@@ -7829,54 +6380,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			},
 		);
 		const shown = page.rows;
-		/*
-		 * THE GROUP'S BADGE AND ITS SENTENCES, both from the module rather than from a
-		 * condition here (`sidebar-scope-paging.ts` carries the rules and their
-		 * reasons). The badge reads the CENSUS when the daemon sent one, so a group
-		 * holding 434 conversations stops advertising the 283 a page happened to
-		 * carry; the view is what makes "No chats yet" unreachable while the census
-		 * says otherwise, which is the operator's own screenshot.
-		 */
 		const badge = entityBadge(kind, name, rows);
 		const view = groupChatsView({
 			pageable: groupPaging,
 			scope: catalogueScopes[key],
-			/*
-			 * THE SCOPE'S OWN LIST, not the rows drawn (round 2, R2-3): the press's arithmetic
-			 * and its focus index both count the rows this group HOLDS, and a row the search
-			 * filtered out or that the panel does not draw is still one of them. Falling back
-			 * to the drawn rows is the withdrawn path, where there is no scope at all.
-			 */
 			held: catalogueScopes[key]?.ids.length ?? rows.length,
 			total: groupPaging ? scopeCensusTotal(catalogueCounts, kind, name) : null,
 		});
-		/*
-		 * THE GROUP'S OWN FOOT (`chat-sidebar-view.ts` words it and gives the reasons).
-		 *
-		 * IT READS `view` BESIDE IT, and that is why it lives here rather than beside the
-		 * bound: `view` is THIS GROUP's `groupChatsView` - the name shadows the sidebar's
-		 * own view inside `entity` - and both facts the foot needs from it (whether the
-		 * daemon still holds a cursor, and the size of the page behind it) only exist once
-		 * it has been computed.
-		 *
-		 * `total` is the same number the BADGE states rather than the rows held, which is
-		 * the whole point of the position: a reader comparing `10 of 41` with the badge
-		 * `41` is comparing one claim with itself. On the paged path the badge is the
-		 * census, so the position is taken against the census; on the withdrawn path both
-		 * are the rows the group holds.
-		 */
 		const groupTotal = groupPaging
 			? (scopeCensusTotal(catalogueCounts, kind, name) ?? rows.length)
 			: rows.length;
-		/*
-		 * HOW MANY ROWS THE PRESS WILL ADD, and the two sources are one expression
-		 * because the reader asked for one thing. When the bound is what withheld them
-		 * the number is the ladder's next step bounded by what is left in hand; when
-		 * everything in hand is already drawn and the daemon is still holding a cursor,
-		 * it is the page the fetch will bring (`view.addCount`, the store's own
-		 * `min(page, remaining)`), so the label stays honest about a number only the
-		 * daemon has - the chats list's foot states the same rule for the same reason.
-		 */
 		const ladderRung = entityLoads[key] ?? 0;
 		const ladderStep = pageLimit(ladderRung + 1) - pageLimit(ladderRung);
 		const foot = entityMore({
@@ -7889,15 +6402,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 			drawn: shown.length,
 			total: groupTotal,
 		});
-		/*
-		 * THE FOOT'S PRESS: SPEND THE RUNG, AND FOLLOW THE CURSOR WHEN THE RUNG IS AT
-		 * OR BEYOND THE ROWS IN HAND. One gesture, because the reader asked for one
-		 * thing - more chats - and which of the two happens is a fact about the daemon
-		 * (whether it can page) rather than a choice to put in front of them. This is
-		 * `pressPageMore`'s own shape one level down, and it replaces the bare cursor
-		 * press this control used to carry: with a bound in front of the rows, a press
-		 * that only fetched would bring rows the bound then hid.
-		 */
 		const pressEntityMore = () => {
 			const next = ladderRung + 1;
 			setEntityLoads((current) => ({ ...current, [key]: next }));
@@ -7910,133 +6414,114 @@ export const ChatSidebar = memo(function ChatSidebar({
 				pressShowMore(kind, name, key, held, view.addCount);
 			}
 		};
-		/*
-		 * THE QUERY'S GATE OVER ENTITY ROWS, in the module rather than here (issue
-		 * #663, UX round 1's U1): the roster filter's empty sentence has to count
-		 * what actually draws, so the row and the count share ONE spelling of the
-		 * rule - `entityQueryAdmits` carries it and its reasons.
-		 *
-		 * `displayName` rides in as the gate's optional label arm: a team drawn as
-		 * `Release Engineering` stays findable by the words on screen as well as by
-		 * the `release-crew` slug a power user types (the team-labels change).
-		 */
 		if (!entityQueryAdmits(name, rows.length, query, displayName)) return null;
-		const Icon = kind === "team" ? Users : Bot;
-		/*
-		 * Whether THIS entity is the row a staged draft belongs to.
-		 *
-		 * Named because three elements need it, and the reason is the defect round 1
-		 * found here: the ground used to be on the wrapper `div` alone while the name
-		 * button inside it carries `rowStyle` — whose `hover:` step a CHILD
-		 * paints over its parent's background, so the pointer replaced the mark across
-		 * the whole row. The ground therefore goes on the wrapper (it fills the gaps
-		 * and the rounded corners the 24px controls do not cover) AND on the name
-		 * button, where `rowCurrent`'s `hover:` half is what beats the inherited hover
-		 * step; and the two 24px controls drop the hover step while they sit on it.
-		 */
 		const staged = draft?.target?.kind === kind && draft.target.name === name;
-		/*
-		 * THE ROW'S PIN STATE (issue #663), true only where the control is drawn:
-		 * teams carry no pins, and the lookup is by the row's stable key rather
-		 * than its display name (the call site passes `profile.name`, and the
-		 * module's header carries why that IS the stable key on today's wire).
-		 */
-		const pinnedAgent =
-			kind === "agent" && sidebarView.pinnedAgents.includes(pinKey);
-		const {
-			hubKey,
-			hubItem,
-			hubMark,
-			localId,
-			linkedOrigins,
-			unresolvedOrigins,
-		} = entityHubFacts(kind, name);
+		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
+			entityHubFacts(kind, name);
 		const proposalCount = proposalsEnabled
 			? pendingProposalCount(proposals.data, kind, name)
 			: 0;
-		// Even malformed multi-origin inventory cannot pick the first destination.
-		// The ordinary one-origin row has direct action; ambiguity opens detail.
-		const linkedOrigin =
-			linkedOrigins.length === 1 ? linkedOrigins[0] : undefined;
-		// CODE MAJOR-2: more than one origin drew NOTHING before. Now it draws one
-		// aggregate mark that opens the Hub links detail (design §Sidebar line 48),
-		// where the per-link policy controls live. A zero-origin row draws neither.
-		const aggregateOrigins = linkedOrigins.length > 1 ? linkedOrigins : null;
-		const history = (
-			<button
-				type="button"
-				data-disclosure
-				/*
-				 * THE GROUP'S OWN IDENTIFIER on the control the hand-back returns to
-				 * (review round 1, M4). The selector used to compose a lookup from the
-				 * disclosure's accessible name with the SLUG, while the control renders
-				 * `displayName` (a team's catalogue label when it has one) - so a labelled
-				 * team never resolved. `catalogueScopeKey` is `kind:name`, the same string
-				 * the pending record stores, so the lookup is independent of copy and of
-				 * which name the row draws.
-				 */
-				data-entity-key={key}
-				aria-label={
-					open
-						? t("ui.chat.sidebar.entity.collapse_chats", {
-								name: displayName,
-							})
-						: t("ui.chat.sidebar.entity.expand_chats", {
-								name: displayName,
-							})
-				}
-				aria-expanded={open}
-				className={cn(
-					"flex size-6 shrink-0 items-center justify-center rounded-md",
-					!staged && "hover:bg-row-hover",
-				)}
-				onClick={() => {
-					/*
-					 * CLOSING THE GROUP SPENDS ITS LADDER RUNG, and that is a decision
-					 * rather than tidiness. Closing already discards the group's loaded page
-					 * (`clearScope`, whose own note calls the next expansion "a fresh
-					 * question"), and a rung that outlived the disclosure would make a 41-chat
-					 * team draw 25 rows at a reader who had just asked to see the top of it -
-					 * the bound undone by a round trip through the control that exists to
-					 * apply it.
-					 */
-					if (open) {
-						setEntityLoads((current) => {
-							if (current[key] === undefined) return current;
-							const next = { ...current };
-							delete next[key];
-							return next;
-						});
-					}
-					toggle(key);
-				}}
-			>
-				<History aria-hidden="true" className="size-3.5 text-ink-dim" />
-			</button>
+		/*
+		 * ACTIONABLE REST EXCEPTION ONLY (§8.2): healthy synced Hub links draw ZERO
+		 * permanent icon at rest. Only failures, pending proposals/reviews/unresolved
+		 * links, or available updates claim the single trailing rest cue slot.
+		 */
+		const originMarks = linkedOrigins.map((link) =>
+			hubLinkMark(hubLinkView(link)),
 		);
-		return (
-			<div key={key} data-entity>
-				<div
-					/* The staged row's box, named for the inset stylesheet (design D5): its
-					 * hover ground and its name button's transparency key on this rather than
-					 * on the merged class string. */
-					data-entity-staged={staged ? "" : undefined}
+		const restException: "failed" | "warning" | "available" | null =
+			originMarks.some((mark) => mark.kind === "failed") ||
+			(!fullHubLinks && hubMark?.kind === "failed")
+				? "failed"
+				: proposalCount > 0 ||
+						unresolvedOrigins.length > 0 ||
+						originMarks.some((mark) => mark.kind === "review") ||
+						(!fullHubLinks && hubMark?.kind === "review")
+					? "warning"
+					: originMarks.some((mark) => mark.kind === "available") ||
+							(!fullHubLinks && hubMark?.kind === "available")
+						? "available"
+						: null;
+		const canExpand = badge > 0 || linkedOrigins.length > 0 || open;
+		const entityMenuOpen =
+			openEntityMenu !== null &&
+			openEntityMenu.kind === kind &&
+			openEntityMenu.name === name;
+		const restCueFade = cn(
+			"ms-auto shrink-0 transition-opacity duration-fast ease-out-quart",
+			"group-hover:pointer-events-none group-hover:opacity-0",
+			"group-has-[:focus-visible]:pointer-events-none group-has-[:focus-visible]:opacity-0",
+			"[@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
+			entityMenuOpen && "pointer-events-none opacity-0",
+		);
+		const restCue =
+			restException !== null ? (
+				<span
+					data-entity-rest-cue=""
+					data-entity-exception={restException}
+					data-testid={
+						proposalCount > 0 ? "profile-proposal-row-badge" : undefined
+					}
+					data-proposal-badge={proposalCount > 0 ? name : undefined}
+					aria-hidden="true"
 					className={cn(
-						"group flex h-8 items-center gap-1 rounded-md",
+						restCueFade,
+						"size-1.5 rounded-full forced-colors:bg-[CanvasText]",
+						restException === "failed"
+							? "bg-danger"
+							: restException === "warning"
+								? "bg-warning"
+								: "bg-ink-muted",
+					)}
+				/>
+			) : open ? (
+				<ChevronDown
+					data-entity-rest-cue=""
+					aria-hidden="true"
+					className={cn(restCueFade, "size-3.5 text-ink-dim")}
+				/>
+			) : badge > 0 ? (
+				<span
+					data-entity-rest-cue=""
+					title={groupBadgeLabel(badge)}
+					className={cn(
+						restCueFade,
+						"text-end text-meta tabular-nums text-ink-dim",
+					)}
+				>
+					{badge}
+				</span>
+			) : null;
+		return (
+			<div key={key} data-entity={kind}>
+				<div
+					data-entity-row={key}
+					data-entity-staged={staged ? "" : undefined}
+					data-menu-open={entityMenuOpen ? "true" : undefined}
+					style={
+						{ "--row-hover-fade": canExpand ? "58px" : "32px" } as CSSProperties
+					}
+					onContextMenu={(event) => {
+						event.preventDefault();
+						openEntityMenuAt(
+							kind,
+							name,
+							pinKey,
+							{ left: event.clientX, top: event.clientY, width: 1, height: 1 },
+							false,
+						);
+					}}
+					onKeyDown={(event) =>
+						openEntityMenuAtKeyboard(event, kind, name, pinKey)
+					}
+					onPointerDownCapture={rememberFocusBeforePress}
+					className={cn(
+						"group relative flex h-8 items-center rounded-md",
+						!staged && "hover:bg-row-hover",
+						entityMenuOpen && !staged && "bg-row-hover",
 						staged && rowCurrent,
 					)}
 				>
-					{/* Clicking the name has always staged a draft, but nothing on the
-				    row said so, so the primary action of the whole sidebar was
-				    invisible and went unused. The glyph is the label for that
-				    existing action, NOT a second control: putting it inside the same
-				    button keeps one click target for one outcome, adds no tab stop,
-				    and leaves the arrow-key traversal in `keyDown` untouched. Its
-				    slot is reserved at rest rather than inserted on hover, because a
-				    row that reflows under the pointer is worse than no affordance —
-				    only `opacity` changes, which is also what keeps this inside
-				    § Motion's rule that nothing lifts, scales or translates on hover.
-				    `group-focus-within` is what makes it reachable without a mouse. */}
 					<button
 						type="button"
 						data-chat-row
@@ -8044,317 +6529,124 @@ export const ChatSidebar = memo(function ChatSidebar({
 						data-workspace-launch={kind}
 						className={cn(rowStyle, "flex-1 text-start", staged && rowCurrent)}
 						onClick={() => onStageDraft({ kind, name })}
-						// The visible label is the bare name, which says who but not what
-						// pressing it does. The accessible name states the action and still
-						// contains the visible label, so voice control keeps working.
-						//
-						// `title` carries the same string deliberately: it is the only
-						// affordance a SIGHTED pointer user gets for a name the row
-						// truncates, and it is what names the action for someone who is
-						// not using AT. It duplicates the accessible name for screen
-						// reader users, which is redundant but not announced twice —
-						// `aria-label` wins and `title` is ignored as a naming source.
 						aria-label={t("ui.chat.header.new_chat_with", {
 							target: displayName,
 						})}
 						title={t("ui.chat.header.new_chat_with", { target: displayName })}
 					>
-						<EntityMark
-							agentId={kind === "agent" ? (localId ?? null) : null}
-							glyph={Icon}
-						/>
-						<span className="min-w-0 flex-1 truncate" title={nameTitle}>
-							{displayName}
-						</span>
-						<MessageSquarePlus
-							className={cn(
-								// `ink`, not `ink-muted`: this glyph names what the row
-								// DOES, and it sits 2px from the always-visible `...`. At
-								// equal weight the secondary control was the louder mark of
-								// the two, so the eye landed on "manage" first.
-								"size-4 shrink-0",
-								"text-ink-muted",
-								// The duration governs the transition INTO the current
-								// state, so the resting value is the fade-OUT and the
-								// hovered value is the fade-in: quick to appear, gentler to
-								// leave, which is what stops it reading as a pop.
-								"transition-opacity duration-base ease-out-quart",
-								"group-hover:opacity-100 group-hover:duration-fast",
-								"group-focus-within:opacity-100 group-focus-within:duration-fast",
-							)}
-							aria-hidden="true"
-						/>
-						{/* A reserved column, not just `tabular-nums`. Digit width alone
-					    still lets an absent or two-digit count shift everything left
-					    of it, which moved the glyph across 14px between rows and made
-					    the reveal jitter as the pointer ran down the list. */}
-						{columns.countCh > 0 && (
-							<span
-								/*
-								 * THE BADGE SAYS WHAT IT COUNTS (round 1, D1 + D5). The panel draws two
-								 * kinds of number in one 12px column - a SECTION heading's count of the rows
-								 * it is drawing, and a group's badge, which is this scope's census - and they
-								 * look alike. `title` is what a pointer user gets; the `sr-only` span below is
-								 * what a screen reader gets, because this digit sits inside buttons whose own
-								 * `aria-label`s replace their children and it was otherwise announced nowhere
-								 * at all.
-								 */
-								title={badge > 0 ? groupBadgeLabel(badge) : undefined}
-								/*
-								 * THE SECTION'S COUNT COLUMN (operator, after v0.63.0: "the column
-								 * space for icons is uneven ... they don't go left and out of column
-								 * for shorter team names"; design round 1, D1). A slot sized to its
-								 * own digits let a three-digit census ("511") push this row's
-								 * new-chat glyph ~14px start-ward of its neighbours'; a flat 3ch on
-								 * every row fixed that but cost names the width nobody's count used.
-								 * So the width is the SECTION's widest census in ch (`tabular-nums`
-								 * makes one digit one ch), handed down by `entityColumns`: every row
-								 * of the section shares it, and a section with no counts renders no
-								 * slot at all (the conditional above). Empty on a row without a
-								 * count, so it adds no text to the tree.
-								 */
-								style={{ minWidth: `${columns.countCh}ch` }}
-								className="shrink-0 text-end text-meta tabular-nums text-ink-dim"
-							>
-								{badge || ""}
+						<span
+							data-entity-label-fade=""
+							className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
+						>
+							<span className="flex min-w-0 flex-1 items-center gap-2">
+								{kind === "team" ? (
+									<TeamMonogram name={displayName} />
+								) : (
+									<EntityMark agentId={localId ?? null} glyph={Bot} />
+								)}
+								<span className="min-w-0 flex-1 truncate" title={nameTitle}>
+									{displayName}
+								</span>
 							</span>
-						)}
+							{restCue}
+						</span>
 					</button>
-					{/*
-					 * THE CENSUS, ANNOUNCED (round 1, D5), and INSIDE THE ROW rather than after
-					 * it: a sibling element between this row and the group's body is a sibling the
-					 * disclosure's own consumers walk past - the evidence rig reads the body as the
-					 * row's next element, and an `sr-only` span (absolutely positioned, out of flow)
-					 * is text in the row rather than a new thing between the row and its children.
-					 */}
 					{badge > 0 && (
 						<span className="sr-only">{groupBadgeLabel(badge)}</span>
 					)}
-					{history}
-					{/*
-					 * THE ROSTER'S PIN (issue #663), a SIBLING of the name button rather
-					 * than a glyph inside it, because it is a control: pressing it writes
-					 * the view (`togglePinnedAgent`), where the name's reveal glyph is
-					 * the label for the name's own press. Agent rows only - a team is
-					 * not a roster entry a reader holds order over here.
-					 *
-					 * IT FOLLOWS THE ROW'S REVEAL IDIOM, which is what keeps the row
-					 * from reflowing: the slot is RESERVED at rest and only `opacity`
-					 * changes - revealed by `group-hover`/`group-focus-within` like
-					 * the `MessageSquarePlus` glyph three elements up - while a PINNED
-					 * row draws its mark AT REST (`opacity-100`, `ink`, and the same
-					 * `fill` idiom the conversation row's pin uses) so the pinned set
-					 * reads without the pointer.
-					 *
-					 * THE LABEL NAMES THE SUBJECT; THE STATE IS `aria-pressed` (agent review
-					 * round 1's B2, UX round 1's U7). The label used to swap Pin/Unpin AND
-					 * carry `aria-pressed`, which a screen reader reads as "Unpin agent,
-					 * pressed" - an action and a state arguing - and it never said WHICH
-					 * agent, while every sibling control on the row does (`Expand ${name}
-					 * chats`, `Manage ${name}`). It is now the constant `Pin “name”` with
-					 * `aria-pressed` reporting the state - the toggle pattern a screen
-					 * reader expects - and the ACTION lives in the tooltip, where the
-					 * pointer user who asks for it can read it.
-					 *
-					 * IT CARRIES THE APP'S OWN TOOLTIP (design round 1's D7, UX's U8), not a
-					 * native `title`: the four band controls directly above use `Tooltip`,
-					 * and two tooltip systems one inch apart in the same column was the
-					 * note both lanes landed. The wrapper is `asChild`, so the button
-					 * keeps its exact place in the row - no wrapper element, and the row
-					 * structure the selection suite walks is unchanged.
-					 *
-					 * THE MOVED ROW AND THE POINTER (UX round 1's U4). The button is keyed
-					 * by the row's own stable key, so when pinning lifts the row React
-					 * moves the SAME element and keyboard focus travels with it: the next
-					 * Space unpins the agent the reader pinned, not a neighbour. The
-					 * pointer is not promised the same - the row leaves from under the
-					 * cursor and whatever lands there belongs to another agent, so a
-					 * second press must be re-aimed. A settle delay was considered and
-					 * refused: a press the reader makes is a press the reader means, and
-					 * time-locking a control is a worse lie than a row that moves. The
-					 * lifted row goes to the TOP of the section, so it cannot leave the
-					 * scroll it was pressed in.
-					 *
-					 * The ground is the row state (`hover:bg-row-hover`, guarded
-					 * `!staged` exactly like the two 24px controls beside it), never a
-					 * menu ground: `chat-sidebar-selection.test.mjs` counts every
-					 * `hover:bg-*` in the panel and this control is one of them.
-					 *
-					 * THE ACCESSIBLE NAME FLIPS WITH THE STATE, as the tooltip does (QA
-					 * round 1, Q2): the label asked for `entity.pin` in both states, so a
-					 * reader on an already-pinned row heard "Pin “X”" while
-					 * `aria-pressed` said it was pressed. Each state asks for its own key
-					 * now; `entity.unpin` is the sibling the tooltip already uses, so no
-					 * new copy was needed.
-					 */}
-					{kind === "agent" && (
-						<Tooltip
-							content={
-								pinnedAgent
-									? t("ui.chat.sidebar.entity.unpin", { name })
-									: t("ui.chat.sidebar.entity.pin", { name })
-							}
-						>
-							<button
-								type="button"
-								data-agent-pin={pinKey}
-								className={cn(
-									"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink-muted",
-									!staged && "hover:bg-row-hover",
-									pinnedAgent ? "opacity-100" : "opacity-0",
-									// The duration governs the transition INTO the current state,
-									// so the reveal is quick and the leave is gentler - the
-									// `MessageSquarePlus` rule, restated by use rather than by
-									// a second explanation.
-									"transition-opacity duration-base ease-out-quart",
-									"group-hover:opacity-100 group-hover:duration-fast",
-									"group-focus-within:opacity-100 group-focus-within:duration-fast",
-								)}
-								aria-pressed={pinnedAgent}
-								aria-label={t(
-									pinnedAgent
-										? "ui.chat.sidebar.entity.unpin"
-										: "ui.chat.sidebar.entity.pin",
-									{ name },
-								)}
-								onClick={() =>
-									setChatSidebarView(togglePinnedAgent(sidebarView, pinKey))
-								}
-							>
-								<Pin
-									aria-hidden="true"
-									className={cn("size-4", pinnedAgent && "text-ink")}
-									fill={pinnedAgent ? "currentColor" : "none"}
-								/>
-							</button>
-						</Tooltip>
-					)}
 					{proposalCount > 0 && (
-						<Tooltip
-							content={t("ui.agents.proposals.waiting", {
-								count: proposalCount,
-							})}
-						>
+						<span className="sr-only">
+							{t("ui.agents.proposals.waiting", { count: proposalCount })}
+						</span>
+					)}
+					{/*
+					 * OVERLAID HOVER / FOCUS / MENU-OPEN CONTROLS (§8.2):
+					 * Zero permanent chrome columns and zero title reflow. `[Chevron]`
+					 * replaces the old `History` clock and renders only when chats/links
+					 * exist or the row is open; `[⋮]` opens the real Team/Agent Action Menu.
+					 */}
+					<div
+						data-entity-hover-actions=""
+						className={cn(
+							"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
+							"group-hover:pointer-events-auto group-hover:opacity-100",
+							"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
+							"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+							entityMenuOpen && "pointer-events-auto opacity-100",
+						)}
+					>
+						{canExpand && (
 							<button
 								type="button"
-								data-testid="profile-proposal-row-badge"
-								data-proposal-badge={name}
-								aria-label={t("ui.agents.proposals.waiting", {
-									count: proposalCount,
-								})}
-								// A control inside the row's box takes the ROW's hover step,
-								// guarded `!staged` like the pin beside it, so the pointer never
-								// repaints the current row's ground (sidebar selection guard).
+								data-disclosure
+								data-entity-key={key}
+								tabIndex={-1}
+								aria-label={
+									open
+										? t("ui.chat.sidebar.entity.collapse_chats", {
+												name: displayName,
+											})
+										: t("ui.chat.sidebar.entity.expand_chats", {
+												name: displayName,
+											})
+								}
+								aria-expanded={open}
 								className={cn(
-									"flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:outline focus-visible:outline-accent",
+									"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
 									!staged && "hover:bg-row-hover",
 								)}
 								onClick={(event) => {
 									event.stopPropagation();
-									navigate(proposalReviewPath(kind, name));
+									toggleEntityDisclosure(key, open);
 								}}
 							>
-								<span
-									aria-hidden="true"
-									className="h-1.5 w-1.5 rounded-full bg-warning"
-								/>
+								{open ? (
+									<ChevronDown aria-hidden="true" className="size-3.5" />
+								) : (
+									<ChevronRight
+										aria-hidden="true"
+										className="size-3.5 rtl:-scale-x-100"
+									/>
+								)}
 							</button>
-						</Tooltip>
-					)}
-					{/*
-					 * THE LINK SLOT IS RESERVED PER SECTION (same operator report as the
-					 * count above; design round 1, D1). The four hub marks are mutually
-					 * exclusive (one origin / several / unresolved only when there is no
-					 * origin / the legacy update mark only when hub links are not
-					 * advertised) and each is a 24px `size-6` control, so ONE fixed `w-6`
-					 * slot holds whichever renders. Collapsing it per ROW slid the name
-					 * button's end edge - and with it the new-chat glyph and the count -
-					 * 24px start-ward on exactly the rows without a link; reserving it on
-					 * EVERY row cost 24px of name in sections with no links at all. So the
-					 * slot is mounted on every row of a section in which at least one drawn
-					 * row has a mark (`entityColumns().linkSlot`), and on none otherwise.
-					 * Empty, it is a bare span: no role, no name, no tab stop.
-					 * `scripts/sidebar-entity-columns.test.mjs` holds this.
-					 */}
-					{columns.linkSlot && (
-						<span
-							data-entity-link-slot
-							className="flex w-6 shrink-0 justify-center"
-						>
-							{linkedOrigin && (
-								<HubLinkSidebarMark
-									link={linkedOrigin}
-									staged={staged}
-									onDetail={() => openHubDetail(kind, name)}
-									itemName={name}
-									displayName={displayName}
-									itemsById={hubItemsById}
-									nameAmbiguous={
-										!(kind === "team"
-											? teams.isSuccess && !teams.isFetching
-											: profiles.isSuccess && !profiles.isFetching) ||
-										(displayNameCounts[kind === "team" ? "team" : "agent"].get(
-											name.trim().toLowerCase(),
-										) ?? 0) !== 1
-									}
-								/>
-							)}
-							{aggregateOrigins && (
-								<HubLinkAggregateMark
-									links={aggregateOrigins}
-									staged={staged}
-									onDetail={() => openHubDetail(kind, name)}
-								/>
-							)}
-							{unresolvedOrigins.length > 0 && (
-								<HubUnresolvedMark
-									item={name}
-									details={unresolvedOrigins.map((origin) => origin.detail)}
-									staged={staged}
-									onResolve={() =>
-										navigate(
-											/* A fresh token per press: a repeat press on the SAME
-											 * already-open row must re-open/re-focus it, which a
-											 * constant `=1` cannot do (CODE MINOR-E). */
-											`/agents?kind=${kind}&name=${encodeURIComponent(name)}&resolve=${Date.now()}`,
-										)
-									}
-								/>
-							)}
-							{!fullHubLinks && hubMark && hubItem && (
-								<HubUpdateMark
-									item={hubItem}
-									mark={hubMark}
-									busy={hub.pending.has(hubKey)}
-									blocked={
-										!hub.canWrite &&
-										(hubMark.kind === "available" ||
-											(hubMark.kind === "failed" && hubMark.retryable))
-									}
-									staged={staged}
-									onPress={() => pressHubMark(kind, name, hubMark)}
-								/>
-							)}
-						</span>
-					)}
-					<button
-						type="button"
-						// Stepped down from `ink` so the row's own action outranks it.
-						// This is the secondary control on the row and it is visible at
-						// rest, which was enough to make it dominate the reveal.
-						className={cn(
-							"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink-muted",
-							!staged && "hover:bg-row-hover",
 						)}
-						aria-label={t("ui.chat.sidebar.entity.manage", {
-							name: displayName,
-						})}
-						onClick={() =>
-							navigate(`/agents?kind=${kind}&name=${encodeURIComponent(name)}`)
-						}
-					>
-						<MoreHorizontal className="size-4" />
-					</button>
+						<button
+							type="button"
+							data-entity-menu-button={key}
+							tabIndex={-1}
+							aria-haspopup="menu"
+							aria-expanded={entityMenuOpen}
+							aria-label={t("ui.chat.sidebar.entity.actions_for", {
+								name: displayName,
+							})}
+							className={cn(
+								"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
+								!staged && "hover:bg-row-hover",
+							)}
+							onClick={(event) => {
+								event.stopPropagation();
+								if (entityMenuOpen) {
+									setOpenEntityMenu(null);
+									return;
+								}
+								const rect = event.currentTarget.getBoundingClientRect();
+								openEntityMenuAt(
+									kind,
+									name,
+									pinKey,
+									{
+										left: rect.left,
+										top: rect.top,
+										width: rect.width,
+										height: rect.height,
+									},
+									event.detail === 0,
+								);
+							}}
+						>
+							<MoreVertical aria-hidden="true" className="size-3.5" />
+						</button>
+					</div>
 				</div>
 				{hub.notes[hubKey] && <HubRowNote note={hub.notes[hubKey]} />}
 				{open && (
@@ -8731,24 +7023,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 			</>
 		);
 	};
-	/*
-	 * EACH SECTION'S COLUMNS, over the rows it DRAWS (design round 1, D1): the
-	 * filtered roster is uncapped (see the branch's note), the plain lists are cut
-	 * at the same `sectionCap` `cappedRows` applies, so a hidden row's census or
-	 * link never widens the rows on screen.
-	 */
-	const filteredAgentColumns = entityColumns(
-		"agent",
-		drawnFilteredAgents.map((row) => row.name),
-	);
-	const agentColumns = entityColumns(
-		"agent",
-		agentRows.slice(0, sectionCap("agents")).map((row) => row.name),
-	);
-	const teamColumns = entityColumns(
-		"team",
-		(teams.data ?? []).slice(0, sectionCap("teams")).map((team) => team.name),
-	);
 	const sectionLabel = (label: string, action?: ReactNode) => (
 		<SidebarSectionHeading label={label} action={action} />
 	);
@@ -8853,83 +7127,98 @@ export const ChatSidebar = memo(function ChatSidebar({
 			applyRowStop(row as HTMLElement);
 	};
 	/*
-	 * THE ROW WHOSE CONTEXT MENU IS OPEN, as the sidebar's own state, because the
-	 * menu's consequences cannot be trigger attributes: the box is ALREADY a Radix
-	 * trigger (the shared Tooltip's) and carries the tooltip's `data-state` while
-	 * the flyout is drawn - the very state a right-click happens in - so two
-	 * triggers write one attribute and a rule authored against it would hold or
-	 * drop depending on which component re-rendered last. The row's own
-	 * consequences (the held reveal and ground) are ordinary conditional classes
-	 * computed from this id instead, and `scripts/chat-sidebar-row-menu.test.mjs`
-	 * pins the forbidden spelling rather than this comment. One id rather than a
-	 * boolean per row: only one menu can be open, and a boolean would need a set
-	 * of them.
+	 * HOISTED SIDEBAR MENUS (§8.2 & §8.3): ONE unified session menu portal and
+	 * ONE unified team/agent menu portal shared across every row's right-click,
+	 * `Shift+F10`, and `[⋮]` button, eliminating 100+ per-row Radix context trees.
 	 */
-	const [openMenuRowId, setOpenMenuRowId] = useState<string | null>(null);
-	/*
-	 * WHICH PATH OPENED THE OPEN MENU, because the two differ at both focus edges:
-	 * the keyboard path lands in the first item on open (U-D4's minimum) and
-	 * returns the caret to the row's button on close; the pointer path takes no
-	 * focus OF ITS OWN but gives back what the primitive's open took (U8 below).
-	 * A ref rather than state: it is read only inside the menu's own focus
-	 * callbacks, and it must not re-render the row it describes.
-	 */
+	const [openSessionMenu, setOpenSessionMenu] = useState<{
+		sessionId: string;
+		nested: boolean;
+		anchor: MenuAnchorRect;
+	} | null>(null);
+	const [openEntityMenu, setOpenEntityMenu] = useState<{
+		kind: ChatTarget["kind"];
+		name: string;
+		pinKey: string;
+		anchor: MenuAnchorRect;
+	} | null>(null);
+	const openMenuRowId = openSessionMenu?.sessionId ?? null;
 	const menuOpenedByKeyboard = useRef(false);
-	/*
-	 * WHAT HELD FOCUS BEFORE A ROW'S MENU WAS ASKED FOR, for the pointer path's
-	 * close (UX round 2, U8; re-read at the press by QA round 3's Q-1). The
-	 * pointer path takes no focus of its own, but the primitive still moves
-	 * focus into the panel on open - the shipped `pointer-hover` frame reads
-	 * `focus: menuitem` - and on close the element holding it unmounts, so
-	 * without a memory the caret fell to `<body>` and a reader who was typing
-	 * had to click before the next keystroke landed (QA round 2's reading:
-	 * composer focused -> right-click -> Escape -> `<body>`).
-	 *
-	 * READ AT `pointerdown`, IN THE CAPTURE PHASE, because the press itself is
-	 * what moves focus: a real right-press's `mousedown` default focuses the
-	 * row's button BEFORE the menu opens, so a capture inside `onOpenChange`
-	 * remembered the button - Escape returned it and the next keystroke started
-	 * the row's type-to-filter (QA round 3's Q-1, measured live). The capture
-	 * phase runs before that default, where the control the reader was in is
-	 * still the active element; `onOpenChange` keeps a capture for opens with
-	 * no press (a dispatched `contextmenu`), guarded so it cannot overwrite the
-	 * press-time value. One ref for the whole sidebar rather than one per row,
-	 * for the same reason `openMenuRowId` is one id: only one menu can be open.
-	 * Read in `onCloseAutoFocus`, never rendered - so a ref, not state.
-	 */
 	const menuFocusReturnRef = useRef<HTMLElement | null>(null);
-	/*
-	 * THE ID'S LATEST VALUE, read by the row instances' unmount cleanup
-	 * (`RowMenuOwner`): a cleanup runs with what its own closure saw last, and
-	 * the row that is LEAVING does not re-render first - so the value is kept
-	 * here rather than expected through a prop. Synced after every id change,
-	 * which every unmount that matters is a later commit of.
-	 */
+	const menuHandedOffFocusRef = useRef(false);
+	const lastSessionMenuIdRef = useRef<string | null>(null);
+	const lastEntityMenuKeyRef = useRef<string | null>(null);
 	const openMenuRowIdRef = useRef<string | null>(null);
+	const openEntityMenuRef = useRef<typeof openEntityMenu>(null);
 	useEffect(() => {
 		openMenuRowIdRef.current = openMenuRowId;
+		if (openMenuRowId !== null) lastSessionMenuIdRef.current = openMenuRowId;
 	}, [openMenuRowId]);
-	/*
-	 * THE KEYBOARD OPENER (`ContextMenu`, and `Shift+F10` with it): the keyboard's
-	 * own way to ask "what can I do with this", the shape `use-link-subject.ts`
-	 * already trusts over the platform.
-	 *
-	 * THE POINT IS SYNTHESISED, never read from the ambient event: a
-	 * keyboard-originated `contextmenu` carries coordinates that are not specified
-	 * (and may be `0,0`), which would anchor the panel to the viewport's corner
-	 * and trip the primitive's own "position is indeterminate" path. The box's own
-	 * edge is the anchor - `rect.left`, `rect.bottom - 1` - and dispatching the
-	 * trigger's own `contextmenu` also sets the primitive's `hasInteractedRef`
-	 * before `open`, so that path is unreachable by construction.
-	 *
-	 * WIRED ON THE BOX rather than on the button, because the box IS the trigger
-	 * and the pointer path already works this way - a right-click anywhere inside
-	 * the box opens the row's menu - so a `Shift+F10` pressed while focus is on
-	 * one of the row's own controls opens it too: the row is the unit the menu
-	 * acts on. `menuOpenedByKeyboard` is what the menu's focus callbacks read to
-	 * keep the two paths' focus behaviour apart.
-	 */
-	const openRowMenuAtKeyboard = (event: KeyboardEvent<HTMLElement>) => {
+	useEffect(() => {
+		openEntityMenuRef.current = openEntityMenu;
+		if (openEntityMenu !== null) {
+			lastEntityMenuKeyRef.current = catalogueScopeKey(
+				openEntityMenu.kind,
+				openEntityMenu.name,
+			);
+		}
+	}, [openEntityMenu]);
+	// Clear the held session menu if its row departs from the sidebar (archive/filter).
+	useEffect(() => {
+		if (openSessionMenu === null) return;
+		const stillPresent =
+			matchingById.has(openSessionMenu.sessionId) ||
+			listed.some((entry) => entry.session_id === openSessionMenu.sessionId) ||
+			heldRows.some(
+				(entry) => entry.session_id === openSessionMenu.sessionId,
+			) ||
+			sessions.some((entry) => entry.session_id === openSessionMenu.sessionId);
+		if (!stillPresent) {
+			menuOpenedByKeyboard.current = false;
+			setOpenSessionMenu(null);
+		}
+	}, [openSessionMenu, matchingById, listed, heldRows, sessions]);
+
+	const openSessionMenuAt = (
+		sessionId: string,
+		nested: boolean,
+		anchor: MenuAnchorRect,
+		keyboard: boolean,
+	) => {
+		if (pinDrag !== null || rowTagDrag.armedId !== null) return;
+		if (!keyboard && menuFocusReturnRef.current === null) {
+			menuFocusReturnRef.current =
+				document.activeElement instanceof HTMLElement
+					? document.activeElement
+					: null;
+		}
+		menuOpenedByKeyboard.current = keyboard;
+		menuHandedOffFocusRef.current = false;
+		setOpenEntityMenu(null);
+		setOpenSessionMenu({ sessionId, nested, anchor });
+	};
+	const openEntityMenuAt = (
+		kind: ChatTarget["kind"],
+		name: string,
+		pinKey: string,
+		anchor: MenuAnchorRect,
+		keyboard: boolean,
+	) => {
+		if (!keyboard && menuFocusReturnRef.current === null) {
+			menuFocusReturnRef.current =
+				document.activeElement instanceof HTMLElement
+					? document.activeElement
+					: null;
+		}
+		menuOpenedByKeyboard.current = keyboard;
+		setOpenSessionMenu(null);
+		setOpenEntityMenu({ kind, name, pinKey, anchor });
+	};
+	const openRowMenuAtKeyboard = (
+		event: KeyboardEvent<HTMLElement>,
+		sessionId: string,
+		nested: boolean,
+	) => {
 		if (
 			event.key !== "ContextMenu" &&
 			!(event.shiftKey && event.key === "F10")
@@ -8938,82 +7227,123 @@ export const ChatSidebar = memo(function ChatSidebar({
 		}
 		const box = event.currentTarget;
 		event.preventDefault();
-		menuOpenedByKeyboard.current = true;
 		const rect = box.getBoundingClientRect();
-		box.dispatchEvent(
-			new MouseEvent("contextmenu", {
-				bubbles: true,
-				cancelable: true,
-				clientX: rect.left,
-				clientY: rect.bottom - 1,
-			}),
+		openSessionMenuAt(
+			sessionId,
+			nested,
+			{ left: rect.left, top: rect.bottom - 1, width: 1, height: 1 },
+			true,
 		);
 	};
-	/*
-	 * THE PRE-PRESS FOCUS (QA round 3, Q-1). Wired as the box's
-	 * `onPointerDownCapture`, so it runs in the CAPTURE phase - before the
-	 * press's own `mousedown` default moves focus to the row's button - and the
-	 * control the reader was in (the composer) is what gets remembered, which
-	 * is what the pointer close must give back: read at open time instead, the
-	 * remembered button came back and a following keystroke began the row's
-	 * type-to-filter. Every button, not only the right one: `Control`+click is
-	 * a context-menu press on this platform and its left-button default moves
-	 * focus the same way. Skipped while a menu is already open, so a press on
-	 * another row cannot overwrite the value the closing menu is about to
-	 * restore.
-	 */
+	const openEntityMenuAtKeyboard = (
+		event: KeyboardEvent<HTMLElement>,
+		kind: ChatTarget["kind"],
+		name: string,
+		pinKey: string,
+	) => {
+		if (
+			event.key !== "ContextMenu" &&
+			!(event.shiftKey && event.key === "F10")
+		) {
+			return;
+		}
+		const box = event.currentTarget;
+		event.preventDefault();
+		const rect = box.getBoundingClientRect();
+		openEntityMenuAt(
+			kind,
+			name,
+			pinKey,
+			{ left: rect.left, top: rect.bottom - 1, width: 1, height: 1 },
+			true,
+		);
+	};
 	const rememberFocusBeforePress = () => {
-		if (openMenuRowIdRef.current !== null) return;
+		if (openMenuRowIdRef.current !== null || openEntityMenuRef.current !== null)
+			return;
 		menuFocusReturnRef.current =
 			document.activeElement instanceof HTMLElement
 				? document.activeElement
 				: null;
 	};
+	/**
+	 * Shared pin toggle for `⌘⇧P` / `Ctrl+Shift+P` and the hoisted row menu
+	 * (§8.3). Preserves repeat-press protection, scroll/focus anchoring to
+	 * `[data-chat-row]`, and pinned manual-order append/forget rules.
+	 */
+	const handleToggleRowPin = (
+		row: CanonicalSessionRow,
+		options: { follow: boolean; pointer: { x: number; y: number } | null },
+	) => {
+		if (row.pinned === undefined) return;
+		if (dropRepeatPress(options.pointer, row.session_id)) return;
+		const isPinned = row.pinned === true;
+		rememberMovedRow(row.session_id, options.follow, options.pointer, "row");
+		void setSessionPin(row.session_id, !isPinned, {
+			title: row.title ?? undefined,
+			updated_at: row.updated_at ?? undefined,
+		});
+		if (!isPinned) appendPin(row.session_id);
+		if (isPinned && view.pins.includes(row.session_id)) {
+			setChatSidebarView({
+				...view,
+				pins: forgetPinnedOrder(view.pins, row.session_id),
+			});
+		}
+	};
+	/**
+	 * Shared archive/restore handler for `⌘⇧A` / `Ctrl+Shift+A`, the hover-rail
+	 * quick Archive button, and the hoisted row menu (§8.3).
+	 */
+	const handleArchiveRow = (
+		row: CanonicalSessionRow,
+		options: {
+			pointer: { x: number; y: number } | null;
+			sourceEl: HTMLElement | null;
+		},
+	) => {
+		if (!archiveEnabled) return;
+		const press = archivePressOutcome(
+			lastArchivePress.current,
+			options.pointer,
+			row.session_id,
+		);
+		lastArchivePress.current = press.record;
+		if (press.drop) return;
+		const isArchived =
+			archiveFactValues[row.session_id] ?? row.archived === true;
+		if (!isArchived) {
+			requestArchiveConfirm({
+				sessionId: row.session_id,
+				fromRow: true,
+			});
+			return;
+		}
+		const anchor =
+			options.sourceEl ??
+			document.querySelector<HTMLElement>(
+				`[data-session-row="${CSS.escape(row.session_id)}"] [data-chat-row]`,
+			);
+		const restoreFocus = anchor ? focusRowAfterRemoval(anchor) : null;
+		void setSessionArchived(row.session_id, false, row.title ?? undefined).then(
+			(accepted) => {
+				if (!accepted) return;
+				restoreFocus?.();
+			},
+		);
+	};
+	const findSessionRowById = (
+		sessionId: string,
+	): CanonicalSessionRow | undefined =>
+		matchingById.get(sessionId) ??
+		listed.find((entry) => entry.session_id === sessionId) ??
+		heldRows.find((entry) => entry.session_id === sessionId) ??
+		sessions.find((entry) => entry.session_id === sessionId);
+
 	const keyDown = (event: KeyboardEvent<HTMLElement>) => {
-		/*
-		 * AND WHILE A ROW'S MENU IS OPEN THE LIST STANDS DOWN (spec §6).
-		 *
-		 * Focus is inside the menu's portal, so the keys arriving through this
-		 * handler are the menu's - its roving focus, its typeahead, Escape - and none
-		 * of them is about the list. Without this guard the walk below would still
-		 * answer: it reads a target that is not a row as index -1, and `ArrowDown`
-		 * then steps to `rows[0]`, so an arrow pressed inside the open menu would
-		 * move focus OUT of it to the list's first conversation; the type-to-filter
-		 * branch is safe only by accident of its attribute check. `openMenuRowId` is
-		 * exactly the claim this guard reads - and it cannot outlive the row that
-		 * set it: `RowMenuOwner`, rendered with every menu-carrying row, clears it
-		 * on that row's unmount (UX round 1, U1).
-		 */
-		if (openMenuRowId !== null) return;
-		/*
-		 * A KEY FROM A PORTAL IS NOT THE LIST'S. React bubbles synthetic events
-		 * through the component tree, so the Tags popover's input and a tag
-		 * header's menu - portalled out of this panel's DOM but rendered by it -
-		 * would otherwise reach the walk below, and an ArrowDown in the popover's
-		 * combobox would move focus out of it to the first row.
-		 */
+		if (openMenuRowId !== null || openEntityMenu !== null) return;
 		if (!event.currentTarget.contains(event.target as Node)) return;
 		const target = event.target as HTMLElement;
-		/*
-		 * THE ROW ACTS' CHORD (§C4, U2). Both controls left the Tab ring below, and
-		 * this is what keeps them operable without a pointer. `chatRowActControl`
-		 * finds the control from the row's own box, which is where the acts live (a
-		 * nested button is invalid HTML and unfocusable, so they are siblings of the
-		 * row's button and never children of it).
-		 *
-		 * A `.click()` rather than the handler's own body: both controls carry the
-		 * guards that make a repeat press safe - the pin's `dropRepeatPress` and the
-		 * archive's `archivePressOutcome`, which read `event.detail === 0` as "this
-		 * came from the keyboard and always acts on the focused row" - and a press the
-		 * keyboard makes must take the same path as a press Enter makes on the control
-		 * itself, guards included. Calling the handlers directly is how the two paths
-		 * drift.
-		 */
-		/*
-		 * THE TAGS CHORD (v3 spec D8), on a focused conversation row only. A remote
-		 * row is answered with the reason and opens nothing: its tags cannot be
-		 * written, and a popover that refuses every press is worse than a sentence.
-		 */
 		if (
 			tagsAvailable &&
 			chatTagsChord(event) &&
@@ -9032,12 +7362,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}
 			return;
 		}
+		/*
+		 * DIRECT ROW-ACT CHORD DISPATCH (§8.3): `⌘⇧P` and `⌘⇧A` dispatch straight
+		 * to `handleToggleRowPin` / `handleArchiveRow` by focused `[data-session-row]`
+		 * ID rather than clicking retired `[data-session-pin]` or hidden controls.
+		 */
 		const act = chatRowAct(event);
 		if (act !== null) {
-			const control = chatRowActControl(target, act);
-			if (control !== null) {
-				event.preventDefault();
-				control.click();
+			const rowId = chatRowActSessionId(target);
+			const row = rowId ? findSessionRowById(rowId) : undefined;
+			if (row) {
+				if (act === "pin" && pinsEnabled && row.pinned !== undefined) {
+					event.preventDefault();
+					handleToggleRowPin(row, { follow: true, pointer: null });
+				} else if (act === "archive" && archiveEnabled) {
+					event.preventDefault();
+					handleArchiveRow(row, { pointer: null, sourceEl: target });
+				}
 			}
 			return;
 		}
@@ -9723,12 +8064,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 												if (event.key === "ArrowDown") {
 													event.preventDefault();
 													event.stopPropagation();
-													// The first DRAWN agent row - the pin hook is what
-													// identifies an agent's row in the entity region.
 													navRef.current
-														?.querySelector("[data-agent-pin]")
-														?.closest("[data-entity]")
-														?.querySelector<HTMLElement>("[data-entity-name]")
+														?.querySelector<HTMLElement>(
+															'[data-entity="agent"] [data-entity-name]',
+														)
 														?.focus();
 													return;
 												}
@@ -9908,12 +8247,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 												 */
 												drawnFilteredAgents.length > 0 ? (
 													drawnFilteredAgents.map((row) =>
-														entity(
-															"agent",
-															row.name,
-															filteredAgentColumns,
-															row.id,
-														),
+														entity("agent", row.name, row.id),
 													)
 												) : (
 													<p className="text-meta text-ink-muted">
@@ -9924,7 +8258,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 												cappedRows(
 													"agents",
 													agentRows.map((row) =>
-														entity("agent", row.name, agentColumns, row.id),
+														entity("agent", row.name, row.id),
 													),
 												)
 											)}
@@ -9954,7 +8288,20 @@ export const ChatSidebar = memo(function ChatSidebar({
 						<section>
 							{sectionLabel(
 								t(SIDEBAR_SECTION_LABEL.teams),
-								hubControls("team"),
+								<span className="flex shrink-0 items-center gap-0.5">
+									{hubControls("team")}
+									<Tooltip content={t("ui.chat.sidebar.teams.create")}>
+										<button
+											type="button"
+											data-sidebar-create-team-header=""
+											aria-label={t("ui.chat.sidebar.teams.create")}
+											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+											onClick={() => navigate("/agents?create=team")}
+										>
+											<Plus aria-hidden="true" className="size-3.5" />
+										</button>
+									</Tooltip>
+								</span>,
 							)}
 							<>
 								{teams.isLoading && (
@@ -9966,19 +8313,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 								{teams.data &&
 									cappedRows(
 										"teams",
-										teams.data.map((team) =>
-											entity("team", team.name, teamColumns),
-										),
+										teams.data.map((team) => entity("team", team.name)),
 									)}
-								<button
-									type="button"
-									data-sidebar-row-button
-									className={cn(rowStyle, "w-full text-ink-muted")}
-									onClick={() => navigate("/agents?create=team")}
-								>
-									<Plus className="size-4" />
-									{t("ui.chat.sidebar.teams.create")}
-								</button>
+								{(teams.data?.length ?? 0) === 0 && (
+									<button
+										type="button"
+										data-sidebar-row-button
+										className={cn(rowStyle, "w-full text-ink-muted")}
+										onClick={() => navigate("/agents?create=team")}
+									>
+										<Plus className="size-4" />
+										{t("ui.chat.sidebar.teams.create")}
+									</button>
+								)}
 							</>
 						</section>
 					)}
@@ -11541,6 +9888,740 @@ export const ChatSidebar = memo(function ChatSidebar({
 							)}
 						</div>
 					)}
+				{/*
+				 * HOISTED SESSION ACTION MENU (§8.3): one Radix DropdownMenu portal shared
+				 * across every conversation row's right-click, `Shift+F10`, and `[⋮]` trigger.
+				 */}
+				{(() => {
+					const activeMenuRow = openSessionMenu
+						? findSessionRowById(openSessionMenu.sessionId)
+						: undefined;
+					const menuOpenState =
+						openSessionMenu !== null && activeMenuRow !== undefined;
+					const isMac = menuIsMac();
+					const menuPinned = activeMenuRow?.pinned === true;
+					const menuArchived = activeMenuRow
+						? (archiveFactValues[activeMenuRow.session_id] ??
+							activeMenuRow.archived === true)
+						: false;
+					const menuForkable = activeMenuRow
+						? !unstarted.has(activeMenuRow.session_id)
+						: false;
+					const menuUnread = activeMenuRow
+						? markReadEnabled &&
+							unreadMarkKind(activeMenuRow) !== null &&
+							Boolean(activeMenuRow.read_token)
+						: false;
+					const menuOffersMove =
+						activeMenuRow !== undefined && openSessionMenu !== null
+							? offersPinnedMove(
+									activeMenuRow.session_id,
+									openSessionMenu.nested,
+								)
+							: false;
+					const menuUp = activeMenuRow
+						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, -1)
+						: false;
+					const menuDown = activeMenuRow
+						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, 1)
+						: false;
+					const menuShowDelete =
+						activeMenuRow !== undefined &&
+						deleteEnabled &&
+						activeMenuRow.locality !== "remote";
+					return (
+						<DropdownMenu
+							open={menuOpenState}
+							onOpenChange={(open) => {
+								if (!open) setOpenSessionMenu(null);
+							}}
+						>
+							<DropdownMenuTrigger asChild>
+								<span
+									aria-hidden="true"
+									tabIndex={-1}
+									className="pointer-events-none fixed"
+									style={
+										openSessionMenu
+											? {
+													left: openSessionMenu.anchor.left,
+													top: openSessionMenu.anchor.top,
+													width: Math.max(1, openSessionMenu.anchor.width),
+													height: Math.max(1, openSessionMenu.anchor.height),
+												}
+											: { left: 0, top: 0, width: 1, height: 1 }
+									}
+								/>
+							</DropdownMenuTrigger>
+							{activeMenuRow && (
+								<DropdownMenuContent
+									align="start"
+									side="bottom"
+									sideOffset={4}
+									collisionPadding={FLYOUT_COLLISION_PADDING}
+									data-session-action-menu=""
+									className={CHAT_ROW_MENU_SCROLL_CLASS}
+									onFocus={(event) => {
+										if (!menuOpenedByKeyboard.current) return;
+										if (event.target !== event.currentTarget) return;
+										event.currentTarget
+											.querySelector<HTMLElement>('[role="menuitem"]')
+											?.focus();
+									}}
+									onCloseAutoFocus={(event) => {
+										event.preventDefault();
+										if (menuHandedOffFocusRef.current) {
+											menuHandedOffFocusRef.current = false;
+											menuFocusReturnRef.current = null;
+											menuOpenedByKeyboard.current = false;
+											return;
+										}
+										if (tagRow) return;
+										const closedId = lastSessionMenuIdRef.current;
+										const remembered = menuFocusReturnRef.current;
+										menuFocusReturnRef.current = null;
+										if (!menuOpenedByKeyboard.current) {
+											if (remembered?.isConnected) remembered.focus();
+											else if (closedId)
+												document
+													.querySelector<HTMLElement>(
+														`[data-session-row="${CSS.escape(closedId)}"] [data-chat-row]`,
+													)
+													?.focus();
+											return;
+										}
+										menuOpenedByKeyboard.current = false;
+										if (closedId) {
+											document
+												.querySelector<HTMLElement>(
+													`[data-session-row="${CSS.escape(closedId)}"] [data-chat-row]`,
+												)
+												?.focus();
+										}
+									}}
+								>
+									<DropdownMenuItem
+										onSelect={() => {
+											menuHandedOffFocusRef.current = true;
+											requestPanel(
+												"session.rename",
+												document.querySelector<HTMLElement>(
+													`[data-session-row="${CSS.escape(activeMenuRow.session_id)}"] [data-chat-row]`,
+												),
+												activeMenuRow.session_id,
+												{
+													subjectName: conversationTitleForDisplay(
+														activeMenuRow.title,
+													),
+												},
+											);
+											if (!location.pathname.startsWith("/chat"))
+												navigate("/chat");
+										}}
+									>
+										<Pencil aria-hidden="true" />
+										<span>{t("ui.chat.sidebar.row_menu.rename")}</span>
+									</DropdownMenuItem>
+									{pinsEnabled && activeMenuRow.pinned !== undefined && (
+										<DropdownMenuItem
+											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
+												handleToggleRowPin(activeMenuRow, {
+													follow: true,
+													pointer: null,
+												});
+											}}
+										>
+											{menuPinned ? (
+												<PinOff aria-hidden="true" />
+											) : (
+												<Pin aria-hidden="true" />
+											)}
+											<span>
+												{menuPinned
+													? t("ui.chat.sidebar.row_menu.unpin")
+													: t("ui.chat.sidebar.row_menu.pin")}
+											</span>
+											<span className="ms-auto ps-6">
+												<KeyboardShortcut
+													shortcut={chatRowActCapJoined("pin", isMac)}
+													joined
+												/>
+											</span>
+										</DropdownMenuItem>
+									)}
+									{menuUnread && (
+										<DropdownMenuItem
+											onSelect={() => {
+												void markSessionRead(activeMenuRow.session_id);
+											}}
+										>
+											<CheckCheck aria-hidden="true" />
+											<span>{t("ui.chat.sidebar.row_menu.mark_read")}</span>
+										</DropdownMenuItem>
+									)}
+									{archiveEnabled && (
+										<DropdownMenuItem
+											onSelect={() => {
+												if (!menuArchived) {
+													menuHandedOffFocusRef.current = true;
+												}
+												handleArchiveRow(activeMenuRow, {
+													pointer: null,
+													sourceEl: document.querySelector<HTMLElement>(
+														`[data-session-row="${CSS.escape(activeMenuRow.session_id)}"] [data-chat-row]`,
+													),
+												});
+											}}
+										>
+											{menuArchived ? (
+												<ArchiveRestore aria-hidden="true" />
+											) : (
+												<Archive aria-hidden="true" />
+											)}
+											<span>
+												{menuArchived
+													? t("ui.chat.sidebar.row_menu.unarchive")
+													: t("ui.chat.sidebar.row_menu.archive")}
+											</span>
+											<span className="ms-auto ps-6">
+												<KeyboardShortcut
+													shortcut={chatRowActCapJoined("archive", isMac)}
+													joined
+												/>
+											</span>
+										</DropdownMenuItem>
+									)}
+									<DropdownMenuSeparator />
+									{menuForkable && (
+										<DropdownMenuItem
+											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
+												requestPanel(
+													"session.fork",
+													document.querySelector<HTMLElement>(
+														`[data-session-row="${CSS.escape(activeMenuRow.session_id)}"] [data-chat-row]`,
+													),
+													activeMenuRow.session_id,
+												);
+												if (!location.pathname.startsWith("/chat"))
+													navigate("/chat");
+											}}
+										>
+											<GitFork aria-hidden="true" />
+											<span>{t("ui.chat.sidebar.row_menu.fork")}</span>
+										</DropdownMenuItem>
+									)}
+									{tagsAvailable && (
+										<DropdownMenuItem
+											aria-disabled={activeMenuRow.locality === "remote"}
+											title={
+												activeMenuRow.locality === "remote"
+													? t("ui.chat.tags.remote")
+													: undefined
+											}
+											className="aria-disabled:cursor-default aria-disabled:text-ink-disabled! aria-disabled:hover:bg-transparent!"
+											onSelect={(event) => {
+												if (activeMenuRow.locality === "remote") {
+													event.preventDefault();
+													announcePinMove(t("ui.chat.tags.remote"));
+													return;
+												}
+												menuHandedOffFocusRef.current = true;
+												openTagsPopover(activeMenuRow);
+											}}
+										>
+											<Tag aria-hidden="true" className="size-3.5" />
+											<span>{t("ui.chat.tags.menu")}</span>
+											<span className="ms-auto ps-6">
+												<KeyboardShortcut
+													shortcut={chatTagsChordCap(isMac)}
+													joined
+												/>
+											</span>
+										</DropdownMenuItem>
+									)}
+									{tagsAvailable && (activeMenuRow.tags?.length ?? 0) > 0 && (
+										<DropdownMenuItem
+											onSelect={() => {
+												void moveChatToTag(
+													activeMenuRow,
+													"untagged",
+													announcePinMove,
+												).catch(() => {});
+											}}
+										>
+											<X aria-hidden="true" />
+											{t("ui.chat.tags.remove_all", {
+												count: new Set(activeMenuRow.tags?.map((tag) => tag.id))
+													.size,
+											})}
+										</DropdownMenuItem>
+									)}
+									<DropdownMenuItem
+										onSelect={() =>
+											void copySessionId(activeMenuRow.session_id)
+										}
+									>
+										<Copy aria-hidden="true" />
+										<span>{t("ui.chat.sidebar.row_menu.copy_id")}</span>
+									</DropdownMenuItem>
+									{menuOffersMove && (
+										<>
+											<DropdownMenuSeparator />
+											<DropdownMenuItem
+												aria-disabled={!menuUp}
+												title={
+													!menuUp
+														? moveBoundarySentence(activeMenuRow.session_id)
+														: undefined
+												}
+												onSelect={() =>
+													movePinnedRow(activeMenuRow.session_id, -1, true)
+												}
+												className={cn(
+													!menuUp && USER_CONTENT_CLASS,
+													"aria-disabled:cursor-default aria-disabled:text-ink-disabled!",
+													"aria-disabled:hover:bg-transparent! aria-disabled:hover:text-ink-disabled!",
+													"aria-disabled:[&_kbd]:text-ink-disabled!",
+												)}
+											>
+												<ChevronUp aria-hidden="true" />
+												<span>{t("ui.chat.sidebar.row_menu.move_up")}</span>
+												<span className="ms-auto ps-6">
+													<KeyboardShortcut
+														shortcut={chatPinMoveCapJoined(-1, isMac)}
+														joined
+													/>
+												</span>
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												aria-disabled={!menuDown}
+												title={
+													!menuDown
+														? moveBoundarySentence(activeMenuRow.session_id)
+														: undefined
+												}
+												onSelect={() =>
+													movePinnedRow(activeMenuRow.session_id, 1, true)
+												}
+												className={cn(
+													!menuDown && USER_CONTENT_CLASS,
+													"aria-disabled:cursor-default aria-disabled:text-ink-disabled!",
+													"aria-disabled:hover:bg-transparent! aria-disabled:hover:text-ink-disabled!",
+													"aria-disabled:[&_kbd]:text-ink-disabled!",
+												)}
+											>
+												<ChevronDown aria-hidden="true" />
+												<span>{t("ui.chat.sidebar.row_menu.move_down")}</span>
+												<span className="ms-auto ps-6">
+													<KeyboardShortcut
+														shortcut={chatPinMoveCapJoined(1, isMac)}
+														joined
+													/>
+												</span>
+											</DropdownMenuItem>
+										</>
+									)}
+									{menuShowDelete && (
+										<>
+											<DropdownMenuSeparator />
+											<DropdownMenuItem
+												destructive
+												onSelect={() => {
+													menuHandedOffFocusRef.current = true;
+													requestSessionDelete(activeMenuRow.session_id);
+												}}
+											>
+												<Trash2 aria-hidden="true" />
+												<span>{t("ui.chat.header.delete")}</span>
+											</DropdownMenuItem>
+										</>
+									)}
+								</DropdownMenuContent>
+							)}
+						</DropdownMenu>
+					);
+				})()}
+				{/*
+				 * HOISTED TEAM / AGENT ACTION MENU (§8.2): one Radix DropdownMenu portal
+				 * shared across all team & agent rows' `[⋮]` button, right-click, and
+				 * `Shift+F10`. Absorbs chat toggle, agent pin, pending proposals, Hub
+				 * link status/sync/resolve, and Manage navigation.
+				 */}
+				{(() => {
+					const active = openEntityMenu;
+					const entityDisplayName = active
+						? active.kind === "team"
+							? teamLabelFor(active.name)
+							: active.name
+						: "";
+					const entityKey = active
+						? catalogueScopeKey(active.kind, active.name)
+						: "";
+					const entityRowsList = active
+						? scopeRows(active.kind, active.name)
+						: [];
+					const entityBadgeCount = active
+						? entityBadge(active.kind, active.name, entityRowsList)
+						: 0;
+					const entityOpen = active
+						? Boolean(query) || isOpen(entityKey)
+						: false;
+					const entityPinnedAgent = active
+						? active.kind === "agent" &&
+							sidebarView.pinnedAgents.includes(active.pinKey)
+						: false;
+					const entityProposals =
+						active && proposalsEnabled
+							? pendingProposalCount(proposals.data, active.kind, active.name)
+							: 0;
+					const entityHub = active
+						? entityHubFacts(active.kind, active.name)
+						: null;
+					const entityCanExpand = active
+						? entityBadgeCount > 0 ||
+							(entityHub?.linkedOrigins.length ?? 0) > 0 ||
+							entityOpen
+						: false;
+					const LINK_RANK: Record<string, number> = {
+						healthy: 0,
+						applied: 1,
+						available: 2,
+						busy: 3,
+						failed: 4,
+						review: 5,
+					};
+					const worstOriginMark =
+						entityHub && entityHub.linkedOrigins.length > 0
+							? entityHub.linkedOrigins
+									.map((link) => hubLinkMark(hubLinkView(link)))
+									.reduce((worst, next) =>
+										(LINK_RANK[next.kind] ?? 0) > (LINK_RANK[worst.kind] ?? 0)
+											? next
+											: worst,
+									)
+							: null;
+					return (
+						<DropdownMenu
+							open={active !== null}
+							onOpenChange={(open) => {
+								if (!open) setOpenEntityMenu(null);
+							}}
+						>
+							<DropdownMenuTrigger asChild>
+								<span
+									aria-hidden="true"
+									tabIndex={-1}
+									className="pointer-events-none fixed"
+									style={
+										active
+											? {
+													left: active.anchor.left,
+													top: active.anchor.top,
+													width: Math.max(1, active.anchor.width),
+													height: Math.max(1, active.anchor.height),
+												}
+											: { left: 0, top: 0, width: 1, height: 1 }
+									}
+								/>
+							</DropdownMenuTrigger>
+							{active && (
+								<DropdownMenuContent
+									align="start"
+									side="bottom"
+									sideOffset={4}
+									collisionPadding={FLYOUT_COLLISION_PADDING}
+									data-entity-action-menu=""
+									onFocus={(event) => {
+										if (!menuOpenedByKeyboard.current) return;
+										if (event.target !== event.currentTarget) return;
+										event.currentTarget
+											.querySelector<HTMLElement>('[role="menuitem"]')
+											?.focus();
+									}}
+									onCloseAutoFocus={(event) => {
+										event.preventDefault();
+										const closedKey = lastEntityMenuKeyRef.current;
+										const remembered = menuFocusReturnRef.current;
+										menuFocusReturnRef.current = null;
+										if (!menuOpenedByKeyboard.current) {
+											if (remembered?.isConnected) remembered.focus();
+											else if (closedKey)
+												document
+													.querySelector<HTMLElement>(
+														`[data-entity-row="${CSS.escape(closedKey)}"] [data-entity-name]`,
+													)
+													?.focus();
+											return;
+										}
+										menuOpenedByKeyboard.current = false;
+										if (closedKey) {
+											document
+												.querySelector<HTMLElement>(
+													`[data-entity-row="${CSS.escape(closedKey)}"] [data-entity-name]`,
+												)
+												?.focus();
+										}
+									}}
+								>
+									<DropdownMenuItem
+										onSelect={() =>
+											onStageDraft({ kind: active.kind, name: active.name })
+										}
+									>
+										<MessageSquarePlus aria-hidden="true" />
+										<span>
+											{t("ui.chat.header.new_chat_with", {
+												target: entityDisplayName,
+											})}
+										</span>
+									</DropdownMenuItem>
+									{entityCanExpand && (
+										<DropdownMenuItem
+											onSelect={() =>
+												toggleEntityDisclosure(entityKey, entityOpen)
+											}
+										>
+											{entityOpen ? (
+												<ChevronDown aria-hidden="true" />
+											) : (
+												<ChevronRight
+													aria-hidden="true"
+													className="rtl:-scale-x-100"
+												/>
+											)}
+											<span>
+												{entityOpen
+													? t("ui.chat.sidebar.entity.hide_chats")
+													: t("ui.chat.sidebar.entity.show_chats", {
+															count: entityBadgeCount,
+														})}
+											</span>
+										</DropdownMenuItem>
+									)}
+									{active.kind === "agent" && (
+										<DropdownMenuItem
+											onSelect={() =>
+												setChatSidebarView(
+													togglePinnedAgent(sidebarView, active.pinKey),
+												)
+											}
+										>
+											{entityPinnedAgent ? (
+												<PinOff aria-hidden="true" />
+											) : (
+												<Pin aria-hidden="true" />
+											)}
+											<span>
+												{entityPinnedAgent
+													? t("ui.chat.sidebar.entity.unpin", {
+															name: entityDisplayName,
+														})
+													: t("ui.chat.sidebar.entity.pin", {
+															name: entityDisplayName,
+														})}
+											</span>
+										</DropdownMenuItem>
+									)}
+									{entityProposals > 0 && (
+										<DropdownMenuItem
+											onSelect={() =>
+												navigate(proposalReviewPath(active.kind, active.name))
+											}
+										>
+											<CircleAlert
+												aria-hidden="true"
+												className="text-warning"
+											/>
+											<span>
+												{t("ui.agents.proposals.waiting", {
+													count: entityProposals,
+												})}
+											</span>
+										</DropdownMenuItem>
+									)}
+									{entityHub &&
+										entityHub.linkedOrigins.length > 0 &&
+										worstOriginMark && (
+											<DropdownMenuItem
+												onSelect={() => {
+													const origin =
+														entityHub.linkedOrigins.length === 1
+															? entityHub.linkedOrigins[0]
+															: null;
+													const addressOptions =
+														origin && hubItemsById
+															? { localId: origin.local_id }
+															: undefined;
+													const legacyNameAmbiguous =
+														!hubItemsById &&
+														(!(active.kind === "team"
+															? teams.isSuccess && !teams.isFetching
+															: profiles.isSuccess && !profiles.isFetching) ||
+															(displayNameCounts[
+																active.kind === "team" ? "team" : "agent"
+															].get(active.name.trim().toLowerCase()) ?? 0) !==
+																1);
+													if (
+														origin &&
+														hub.canWrite &&
+														!legacyNameAmbiguous &&
+														worstOriginMark.action === "apply"
+													) {
+														void hub
+															.applyItem(
+																active.kind,
+																active.name,
+																addressOptions,
+															)
+															.then((reports) => {
+																if (
+																	reports?.some(
+																		(report) =>
+																			report.outcome === "needs-review",
+																	)
+																) {
+																	openHubDetail(active.kind, active.name);
+																}
+															});
+														return;
+													}
+													if (
+														origin &&
+														hub.canWrite &&
+														!legacyNameAmbiguous &&
+														worstOriginMark.action === "retry"
+													) {
+														void hub.retryItem(
+															active.kind,
+															active.name,
+															addressOptions,
+														);
+														return;
+													}
+													openHubDetail(active.kind, active.name);
+												}}
+											>
+												{worstOriginMark.kind === "busy" ? (
+													<LoaderCircle
+														aria-hidden="true"
+														className="motion-safe:animate-spin"
+													/>
+												) : worstOriginMark.kind === "failed" ? (
+													<CircleAlert
+														aria-hidden="true"
+														className="text-danger"
+													/>
+												) : worstOriginMark.kind === "review" ? (
+													<CircleAlert
+														aria-hidden="true"
+														className="text-warning"
+													/>
+												) : (
+													<Link2 aria-hidden="true" />
+												)}
+												<span>
+													{t("ui.chat.sidebar.entity.hub_status", {
+														source:
+															entityHub.linkedOrigins.length === 1
+																? hubLinkSourceName(entityHub.linkedOrigins[0])
+																: t("ui.hub.links.sources_count", {
+																		count: entityHub.linkedOrigins.length,
+																	}),
+														state: t(
+															HUB_MARK_STATE_KEY[worstOriginMark.kind] ??
+																"ui.hub.links.mark_healthy",
+														),
+													})}
+												</span>
+											</DropdownMenuItem>
+										)}
+									{entityHub && entityHub.unresolvedOrigins.length > 0 && (
+										<DropdownMenuItem
+											onSelect={() =>
+												navigate(
+													`/agents?kind=${active.kind}&name=${encodeURIComponent(active.name)}&resolve=${Date.now()}`,
+												)
+											}
+										>
+											<CircleAlert
+												aria-hidden="true"
+												className="text-warning"
+											/>
+											<span>
+												{t("ui.hub.links.unresolved_mark", {
+													item: entityDisplayName,
+												})}
+											</span>
+										</DropdownMenuItem>
+									)}
+									{entityHub &&
+										!fullHubLinks &&
+										entityHub.hubMark &&
+										entityHub.hubItem && (
+											<DropdownMenuItem
+												onSelect={() => {
+													if (entityHub.hubMark) {
+														void pressHubMark(
+															active.kind,
+															active.name,
+															entityHub.hubMark,
+														);
+													}
+												}}
+											>
+												{hub.pending.has(entityHub.hubKey) ? (
+													<LoaderCircle
+														aria-hidden="true"
+														className="motion-safe:animate-spin"
+													/>
+												) : entityHub.hubMark.kind === "failed" ? (
+													<CircleAlert
+														aria-hidden="true"
+														className="text-danger"
+													/>
+												) : entityHub.hubMark.kind === "review" ? (
+													<CircleAlert
+														aria-hidden="true"
+														className="text-warning"
+													/>
+												) : (
+													<Link2 aria-hidden="true" />
+												)}
+												<span>
+													{t("ui.chat.sidebar.entity.hub_status", {
+														source: t("ui.hub.links.source_public"),
+														state: t(
+															HUB_MARK_STATE_KEY[entityHub.hubMark.kind] ??
+																"ui.hub.links.mark_healthy",
+														),
+													})}
+												</span>
+											</DropdownMenuItem>
+										)}
+									<DropdownMenuSeparator />
+									<DropdownMenuItem
+										onSelect={() =>
+											navigate(
+												`/agents?kind=${active.kind}&name=${encodeURIComponent(active.name)}`,
+											)
+										}
+									>
+										<Settings2 aria-hidden="true" />
+										<span>
+											{t(
+												active.kind === "team"
+													? "ui.chat.sidebar.entity.manage_team"
+													: "ui.chat.sidebar.entity.manage_agent",
+											)}
+										</span>
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							)}
+						</DropdownMenu>
+					);
+				})()}
 			</TooltipProvider>
 		</nav>
 	);

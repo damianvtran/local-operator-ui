@@ -1,0 +1,82 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-4-neon",
+  "instance": "mchrome-r1-zh-CN",
+  "date": "2026-12-08",
+  "locale": "zh-CN",
+  "independence": "Independent i18n-auditor instance (disjoint from translator session 519f6917-788c-4620-ae0b-32610b80ef49). Same model family (Gemini 4 Neon): disclosed.",
+  "namespaces": {
+    "ui.canvas": {
+      "status": "passed",
+      "sha256": {
+        "en": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+        "zh-CN": "062939356a1de6437fdcf3b755793beaed564b427aa088a0dfa8b2773fd4ea6e"
+      },
+      "findings": []
+    },
+    "ui.chat.ask_bar": {
+      "status": "passed",
+      "sha256": {
+        "en": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+        "zh-CN": "bf860e8d88700a8bfee7bb01f7f34eddbab50381b02020a5cc455e3e8c430212"
+      },
+      "findings": [
+        {
+          "id": "ZH-1",
+          "severity": "MINOR",
+          "key": "ui.chat.ask_bar.dismiss_menu_label",
+          "note": "Current \"关闭选项\" is ambiguous as a standalone ARIA label and can be parsed as verb-object (\"Close options\") rather than the noun phrase \"Dismiss options\" (options for dismissing the ask).",
+          "suggestion": "关闭请求选项"
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "97995c4f847b3003007481ab5396715beac7088be0692242f0aaa43c2f1e34ed",
+        "zh-CN": "6642b3dcd3823170dd2fa6fd276db83f97af32d5d7070abf5f67e32e4427cb6d"
+      },
+      "findings": []
+    },
+    "ui.chat.draft_target": {
+      "status": "passed",
+      "sha256": {
+        "en": "ef6720f3d50c0694ed7b43d2529f46cef14698a7b3b9770cb75274ac93e17230",
+        "zh-CN": "8893506277e4a5531429b8fb676355f6f13754ba4cee199ab441fdc5108fac94"
+      },
+      "findings": []
+    },
+    "ui.chat.header": {
+      "status": "passed",
+      "sha256": {
+        "en": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+        "zh-CN": "185fc3208704a7992e59d602369ada23eb47a161b0eeb9697d5286a6620df9fd"
+      },
+      "findings": []
+    },
+    "ui.chat.overview": {
+      "status": "passed",
+      "sha256": {
+        "en": "55a9b6998342085c652e5caf99cec048d288f7330b18f44fd8c0a4050672e938",
+        "zh-CN": "ee823692f6581ccad56d39b50d5f3f96eca179b770c0ade7837e80362fb004e3"
+      },
+      "findings": []
+    },
+    "ui.chat.sidebar": {
+      "status": "passed",
+      "sha256": {
+        "en": "d381631d9ac134609ca1a60ff5d7eca609d177e684e32de2136dad4bbdffa0a4",
+        "zh-CN": "020f29d8049b2079ee6f9add54c78d6e165865c34534ca1f34bda4234877a5c5"
+      },
+      "findings": []
+    },
+    "ui.settings.shortcuts": {
+      "status": "passed",
+      "sha256": {
+        "en": "f5773119bc046133002a670e76589829e081b6f33c48bd804c398f93c50151f2",
+        "zh-CN": "432e97e73a75e15231d9ea2e60214f3ac9fe6d5415f456f8996545ab54d51abf"
+      },
+      "findings": []
+    }
+  }
+}

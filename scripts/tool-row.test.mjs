@@ -7070,7 +7070,8 @@ test("the turn mark's own classes cannot narrow, float or absolutely place it", 
 		"and its box comes from the size table (20px by default), not a class of its own",
 	);
 	/*
-	 * AND THE RAIL'S 16PX DISC WEARS THE SAME PLATE (design review round 1, D1
+	 * AND THE RAIL'S 18PX DISC (`size-4.5`, aligned with `TeamMonogram` in calm
+	 * sidebar redesign §8.2) WEARS THE SAME PLATE (design review round 1, D1
 	 * on #1518). Its row's class list is a variable, which the row-state sweep
 	 * cannot read (blind spot 2 there), so the call site is pinned where it is
 	 * written.
@@ -7085,7 +7086,7 @@ test("the turn mark's own classes cannot narrow, float or absolutely place it", 
 	);
 	assert.match(
 		entityMark,
-		/<AgentAvatar className="size-4 shrink-0">/,
+		/<AgentAvatar className="size-4\.5 shrink-0">/,
 		"the rail's picture uses the shared agent plate (AgentAvatar), not a bare Avatar",
 	);
 });

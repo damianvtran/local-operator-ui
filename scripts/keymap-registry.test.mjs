@@ -79,7 +79,12 @@ test("the ids are stable and unique, in registry order", () => {
 			assert.equal(action.category, "Panels");
 			assert.match(
 				action.label,
-				/^Open [a-z]/,
+				/*
+				 * `panel.run` toggles the floating Overview Card ("Toggle Overview
+				 * card", audited across all 7 locales); every other `panel.*` action
+				 * opens a workspace canvas view or drawer.
+				 */
+				action.id === "panel.run" ? /^Toggle Overview card$/ : /^Open [a-z]/,
 				"labels are sentence-case verbs",
 			);
 		} else {

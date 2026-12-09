@@ -29,7 +29,7 @@ import React, { act } from "react";
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { CheckpointRail, CHECKPOINT_CARD_OPEN_DELAY_MS, CHECKPOINT_CARD_CLOSE_DELAY_MS, checkpointRailLabel, checkpointRailWindow, checkpointRailMarkTop, checkpointRailContentHeight, checkpointRailRevealScrollTop, RAIL_PITCH_PX, RAIL_TRACK_PAD_PX, RAIL_PORT_MAX_PX } from "./src/renderer/src/features/chat/canonical/checkpoint-rail"; export { setLocale } from "./src/i18n";',
+			'export { CheckpointRail, CHECKPOINT_CARD_OPEN_DELAY_MS, CHECKPOINT_CARD_CLOSE_DELAY_MS, checkpointRailLabel, checkpointRailWindow, checkpointRailMarkTop, checkpointRailContentHeight, checkpointRailRevealScrollTop, RAIL_PITCH_PX, RAIL_TRACK_PAD_PX, RAIL_BUILDING_MARK_PX, RAIL_PORT_MAX_PX } from "./src/renderer/src/features/chat/canonical/checkpoint-rail"; export { setLocale } from "./src/i18n";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -80,6 +80,7 @@ const {
 	checkpointRailRevealScrollTop,
 	RAIL_PITCH_PX,
 	RAIL_TRACK_PAD_PX,
+	RAIL_BUILDING_MARK_PX,
 	RAIL_PORT_MAX_PX,
 	setLocale,
 } = await import(bundlePath.href);
@@ -193,7 +194,7 @@ async function mountRail(initial) {
 	};
 
 	const root = createRoot(window.document.getElementById("root"));
-	const calls = { jumps: [], hovers: [] };
+	const calls = { jumps: [] };
 	const render = async (props) => {
 		act(() => {
 			root.render(
@@ -201,7 +202,6 @@ async function mountRail(initial) {
 					sessionId: "s1",
 					checkpoints: [],
 					onJump: (id) => calls.jumps.push(id),
-					onHover: (id) => calls.hovers.push(id),
 					...props,
 				}),
 			);
@@ -288,7 +288,7 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 		assert.equal(marks[0].getAttribute("aria-hidden"), "true");
 
 		await rail.render({
-			checkpoints: [completion({ id: "c1", seq: 10 })],
+			checkpoints: [checkpoint({ id: "u1", seq: 10 })],
 			building: true,
 		});
 		assert.equal(
@@ -298,7 +298,7 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 		);
 
 		await rail.render({
-			checkpoints: [completion({ id: "c1", seq: 10 })],
+			checkpoints: [checkpoint({ id: "u1", seq: 10 })],
 			building: false,
 		});
 		assert.equal(
@@ -311,12 +311,14 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 	}
 });
 
-test("ticks render from the manifest, in order, at the fixed pitch", async () => {
+test("only user checkpoints render (completions are excluded defensively) at the compact subtle geometry", async () => {
 	const checkpoints = [
 		checkpoint({
 			id: "u1",
+			turn: 1,
 			seq: 0,
 			ts: new Date(2026, 8, 28, 14, 32).getTime() / 1000,
+			text: "First user turn",
 		}),
 		completion({
 			id: "c1",
@@ -328,70 +330,72 @@ test("ticks render from the manifest, in order, at the fixed pitch", async () =>
 				summary: "One sentence.",
 			},
 		}),
-		checkpoint({ id: "u2", turn: 2, seq: 100, ts: 0 }),
+		checkpoint({
+			id: "u2",
+			turn: 2,
+			seq: 100,
+			ts: 0,
+			text: "Second user turn",
+		}),
 	];
 	const rail = await mountRail({ checkpoints });
 	try {
 		const ticks = rail.ticks();
-		assert.equal(ticks.length, 3);
+		assert.equal(
+			ticks.length,
+			2,
+			"agent completion rows never render as ticks",
+		);
 		assert.deepEqual(
 			ticks.map((tick) => tick.getAttribute("data-checkpoint-id")),
-			["u1", "c1", "u2"],
-			"keyboard order is manifest order",
+			["u1", "u2"],
+			"keyboard order is user-manifest order",
 		);
-		/*
-		 * The reworked geometry (dsh, 2026-09-29): a FIXED 10px pitch, so the
-		 * marks are not placed by seq any more - what this reads is the pitch
-		 * itself, one 28x10 row per mark with the 20x2 dash inside it.
-		 */
 		assert.deepEqual(
 			ticks.map((tick) => tick.getAttribute("aria-label")),
 			[
 				"Jump to your message in turn 1 of 2, 2:32 PM",
-				"Jump to turn 1 of 2, Fix the build",
 				"Jump to your message in turn 2 of 2",
 			],
 		);
 		for (const tick of ticks) {
 			assert.equal(tick.tagName, "BUTTON");
 			assert.equal(tick.getAttribute("type"), "button");
-			/* The 28 x 10 hit row around the 20 x 2 dash (dsh). */
-			assert.ok(tick.className.includes("h-2.5"), "the hit row is 10px tall");
-			assert.ok(tick.className.includes("w-7"), "and 28px wide");
+			/* The compact 24 x 8 hit row vertically centering the 12 x 1.5px dash. */
+			assert.ok(tick.className.includes("h-2"), "the hit row is 8px tall");
+			assert.ok(tick.className.includes("w-6"), "and 24px wide");
 			const bar = tick.querySelector("span");
-			assert.ok(bar.className.includes("h-0.5"), "the dash is 2px tall");
-			assert.ok(bar.className.includes("w-5"), "and 20px wide");
+			assert.ok(bar.className.includes("h-[1.5px]"), "the dash is 1.5px tall");
+			assert.ok(bar.className.includes("w-3"), "and 12px wide");
 			assert.ok(
-				bar.className.includes("bg-ink-dim"),
-				"the rest ink is the floored role",
+				bar.className.includes("scale-x-50"),
+				"rest dash scales down to 6px",
+			);
+			assert.ok(
+				bar.className.includes("bg-ink-disabled"),
+				"the rest ink is the quiet PERCEPTIBLE role",
 			);
 			assert.equal(bar.getAttribute("aria-hidden"), "true");
 		}
 		/* The pointer must reach the ticks and nothing else on the rail. */
 		assert.ok(rail.rail().className.includes("pointer-events-none"));
 		assert.ok(ticks[0].className.includes("pointer-events-auto"));
+		/* Default clearance sits at end-3; gutter clearance shifts to end-[308px]. */
+		assert.ok(rail.rail().className.includes("end-3"));
+		assert.equal(rail.rail().hasAttribute("data-rail-clear-overview"), false);
+		await rail.render({ checkpoints, clearOverviewGutter: true });
+		assert.ok(rail.rail().className.includes("end-[308px]"));
+		assert.equal(rail.rail().hasAttribute("data-rail-clear-overview"), true);
 
-		/*
-		 * 267 is the observed worst case (the S3 addendum's 272 MB journal).
-		 * Overlap is legal in v1; what must not break is the count and the
-		 * ordering, so every checkpoint still owns a tick.
-		 */
 		const dense = Array.from({ length: 267 }, (_, index) =>
-			completion({
+			checkpoint({
 				id: `d${index}`,
 				turn: index + 1,
 				seq: index,
-				naming: { state: "pending", name: null, summary: null },
+				text: `User message ${index}`,
 			}),
 		);
 		await rail.render({ checkpoints: dense });
-		/*
-		 * VIRTUALISED (conversation-first-paint P1): every checkpoint still owns a
-		 * row in the track's geometry, but only the port's window is mounted. The
-		 * true count rides the frame; the mounted marks are a CONTIGUOUS run of the
-		 * manifest (plus the pinned roving mark, the head here), in manifest order,
-		 * each placed at exactly the offset its in-flow row had.
-		 */
 		const frame = rail.document.querySelector("[data-rail-frame]");
 		assert.equal(frame.getAttribute("data-checkpoint-count"), "267");
 		const mounted = rail.ticks();
@@ -407,24 +411,19 @@ test("ticks render from the manifest, in order, at the fixed pitch", async () =>
 			[...indices].sort((a, b) => a - b),
 			"DOM order is manifest order, so the dense rail reads top to bottom",
 		);
-		/*
-		 * The seed latched on the 3-mark commit (a short track: tail 0), and growth
-		 * in the same session does not re-seed - so the port, and the window, stay
-		 * at the head, exactly where the unvirtualised rail left its port too.
-		 */
 		assert.equal(indices[0], 0, "the window covers the port at the head");
 		for (const [position, tick] of mounted.entries()) {
-			assert.ok(tick.className.includes("h-2.5"));
+			assert.ok(tick.className.includes("h-2"));
 			assert.equal(
 				tick.style.top,
-				`${24 + indices[position] * 10}px`,
+				`${RAIL_TRACK_PAD_PX + indices[position] * RAIL_PITCH_PX}px`,
 				"each mark sits at pad + index x pitch",
 			);
 		}
 		const track = rail.document.querySelector("[data-rail-track]");
 		assert.equal(
 			track.style.height,
-			`${267 * 10 + 48}px`,
+			`${267 * RAIL_PITCH_PX + 2 * RAIL_TRACK_PAD_PX}px`,
 			"the spacer keeps the full list's height",
 		);
 	} finally {
@@ -433,28 +432,12 @@ test("ticks render from the manifest, in order, at the fixed pitch", async () =>
 });
 
 test("the memoised rail repaints on a live locale change (review round 1, M3)", async () => {
-	/*
-	 * THE RAIL RESOLVES ITS LABELS AT RENDER TIME and every one of them is
-	 * catalogue copy, so a language switch has to reach it. It is `memo`ised, and
-	 * its props do not change when the locale does: the parent's subscription
-	 * stops at that boundary unless the rail reads the store itself
-	 * (`useI18nLocale`, the subscription `chat-header` and `chat-sidebar` carry).
-	 * Without it this case fails with the English name still on the tick - the
-	 * defect M3 names, where the reader switches language and the rail keeps the
-	 * old one until it remounts.
-	 */
-	const checkpoints = [
-		completion({
-			id: "c1",
-			turn: 3,
-			naming: { state: "pending", name: null, summary: null },
-		}),
-	];
+	const checkpoints = [checkpoint({ id: "u1", turn: 3, ts: 0 })];
 	const rail = await mountRail({ checkpoints });
 	try {
 		assert.equal(
-			rail.tick("c1").getAttribute("aria-label"),
-			"Jump to turn 3 of 3",
+			rail.tick("u1").getAttribute("aria-label"),
+			"Jump to your message in turn 3 of 3",
 			"the English label is the baseline this case switches away from",
 		);
 		await act(async () => {
@@ -462,8 +445,8 @@ test("the memoised rail repaints on a live locale change (review round 1, M3)", 
 		});
 		await rail.flush();
 		assert.equal(
-			rail.tick("c1").getAttribute("aria-label"),
-			"Aller au tour 3 sur 3",
+			rail.tick("u1").getAttribute("aria-label"),
+			"Aller à votre message du tour 3 sur 3",
 			"the rail kept its language after the locale changed",
 		);
 	} finally {
@@ -473,30 +456,19 @@ test("the memoised rail repaints on a live locale change (review round 1, M3)", 
 });
 
 test("a switch seeds the inbound port while the outbound mark is still reported (design round 4)", async () => {
-	/*
-	 * The warm re-open's residual write, pinned where it is decidable. `useActiveCheckpoint`
-	 * keeps its id in state, so a switch can render the inbound conversation's ticks while the
-	 * OUTBOUND conversation's mark is still what the rail is told is active - and the port seed
-	 * used to be skipped for exactly that commit (treating a stale mark as "already seeded"),
-	 * which painted the inbound ticks at the outbound offset until the inbound mark's arrival
-	 * wrote the whole uniform translate. The design seat measured that at -1870 px in 4 of 6
-	 * warm re-opens; jsdom has no layout, so the pixel verdict stays theirs and this arm pins
-	 * WHICH WRITE HAPPENS, by defining the frame's own scrollTop and reading the write set.
-	 */
 	const outbound = [
 		checkpoint({ id: "u1", seq: 0 }),
-		completion({ id: "c1", turn: 1, seq: 50 }),
+		checkpoint({ id: "u2", turn: 2, seq: 50 }),
 	];
 	/*
-	 * 240 inbound marks: a 2448px track (24 + 240 x 10 + 24), written whole
-	 * and clamped by a 420px port to 2028. The inbound mark `v230` sits at 2324-2334,
-	 * inside that port past the follow's 24px pad.
+	 * 240 inbound user marks: a 1968px track (24 + 240 x 8 + 24), written whole
+	 * and clamped by a 420px port to 1548. The inbound mark `v230` sits at
+	 * 1864-1872, inside that port past the follow's 24px pad.
 	 */
 	const inbound = Array.from({ length: 240 }, (_, index) =>
-		index % 2 === 0
-			? checkpoint({ id: `v${index}`, turn: index / 2 + 1, seq: index })
-			: completion({ id: `v${index}`, turn: (index + 1) / 2, seq: index }),
+		checkpoint({ id: `v${index}`, turn: index + 1, seq: index }),
 	);
+	const expectedHeight = checkpointRailContentHeight(inbound.length, false);
 	const rail = await mountRail({ sessionId: "s1", checkpoints: outbound });
 	try {
 		const frame = rail.document.querySelector("[data-rail-frame]");
@@ -508,14 +480,9 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 			get: () => position,
 			set: (value) => {
 				writes.push(value);
-				position = Math.min(value, 2448 - 420);
+				position = Math.min(value, expectedHeight - 420);
 			},
 		});
-		/*
-		 * `scrollHeight` is a TRAP, not a value: the seed computes the tail from
-		 * the fixed pitch (conversation-first-paint P1), and a read here is the
-		 * forced layout of the whole track that the 16k-mark profile measured.
-		 */
 		Object.defineProperty(frame, "scrollHeight", {
 			configurable: true,
 			get: () => {
@@ -526,11 +493,6 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 			configurable: true,
 			value: 420,
 		});
-		/*
-		 * The follow places marks ARITHMETICALLY now (conversation-first-paint P1):
-		 * a rect read of a mark would need the mark mounted, and a windowed track
-		 * does not guarantee that. Any measurement is a failure here.
-		 */
 		Object.defineProperty(
 			rail.window.Element.prototype,
 			"getBoundingClientRect",
@@ -544,17 +506,17 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 
 		/* The switch: inbound ticks, the outbound mark still reported as active. */
 		await rail.render({
-			activeId: "c1",
+			activeId: "u2",
 			checkpoints: inbound,
 			sessionId: "s2",
 		});
 		assert.deepEqual(
 			writes,
-			[2448],
+			[expectedHeight],
 			`the commit that paints the inbound ticks seeded the port to the tail: ${JSON.stringify(writes)}`,
 		);
 
-		/* The inbound mark arrives at content-space 2324 of a 2448px track: inside the port. */
+		/* The inbound mark arrives inside the tail port: no extra scroll write. */
 		writes.length = 0;
 		await rail.render({
 			activeId: "v230",
@@ -584,34 +546,33 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 	}
 });
 
-test("focus opens the completion card; Escape closes it; Enter's click is the jump", async () => {
+test("focus opens the user message preview; Escape closes it; click triggers jump", async () => {
 	const rail = await mountRail({
 		checkpoints: [
-			checkpoint({ id: "u1", seq: 0, text: "what changed?" }),
-			completion({
-				id: "c1",
-				turn: 1,
+			checkpoint({ id: "u1", turn: 1, seq: 0, text: "what changed?" }),
+			checkpoint({
+				id: "u2",
+				turn: 2,
 				seq: 50,
-				outcome: "open",
-				naming: { state: "pending", name: null, summary: null },
+				text: "please summarise the diff",
 			}),
 		],
 	});
 	try {
-		await rail.focusTick("c1");
+		await rail.focusTick("u1");
 		const card = rail.dialog();
-		assert.ok(card, "focus opens the same card hover opens (D5)");
-		assert.ok(card.textContent.includes("Turn 1"), "the fallback title");
+		assert.ok(card, "focus opens the same preview tooltip hover opens");
+		assert.ok(card.textContent.includes("what changed?"));
+		const clamped = card.querySelector("[data-checkpoint-card-text]");
+		assert.ok(clamped, "the user text is the clamped preview surface");
 		assert.ok(
-			card.textContent.includes("Generating name…"),
-			"the pending naming line",
+			clamped.className.includes("line-clamp-3"),
+			"clamped to its budget rather than scrollable",
 		);
-		assert.ok(card.textContent.includes("Open"), "the outcome word");
-		assert.ok(card.textContent.includes("Turn 1 of 1"), "position in the turn");
-		assert.equal(
-			rail.calls.hovers.at(-1),
-			"c1",
-			"the card's identity is the hover signal the parent warms on",
+		assert.ok(
+			clamped.className.includes("ph-sensitive") &&
+				clamped.className.includes("ph-mask"),
+			"user text preview is masked with USER_CONTENT_CLASS",
 		);
 
 		act(() => {
@@ -625,11 +586,10 @@ test("focus opens the completion card; Escape closes it; Enter's click is the ju
 		});
 		await rail.flush();
 		assert.equal(rail.dialog(), null, "Escape dismisses the card");
-		assert.equal(rail.calls.hovers.at(-1), null);
 
 		/* The press itself is the jump; the card has said its piece by then. */
 		act(() => {
-			rail.tick("c1").dispatchEvent(
+			rail.tick("u2").dispatchEvent(
 				new rail.window.MouseEvent("click", {
 					bubbles: true,
 					cancelable: true,
@@ -637,104 +597,8 @@ test("focus opens the completion card; Escape closes it; Enter's click is the ju
 			);
 		});
 		await rail.flush();
-		assert.deepEqual(rail.calls.jumps, ["c1"]);
+		assert.deepEqual(rail.calls.jumps, ["u2"]);
 		assert.equal(rail.dialog(), null);
-
-		/* A READY name supersedes the fallback, and the user card is bounded. */
-		await rail.render({
-			checkpoints: [
-				checkpoint({ id: "u1", seq: 0, text: "what changed?" }),
-				completion({
-					id: "c1",
-					turn: 1,
-					seq: 50,
-					outcome: "error",
-					naming: {
-						state: "ready",
-						name: "Fix the build",
-						summary: "One sentence.",
-					},
-				}),
-			],
-		});
-		await rail.focusTick("c1");
-		const ready = rail.dialog();
-		assert.ok(ready.textContent.includes("Fix the build"));
-		const firstLine = ready.querySelector("p");
-		assert.ok(
-			firstLine?.textContent?.startsWith("Turn 1 of 1"),
-			"the structural identity leads the card, matching the tick's own label (issue #680)",
-		);
-		assert.ok(
-			firstLine
-				?.querySelector(".text-ink-muted")
-				?.textContent?.includes("Fix the build"),
-			"the ready name rides the identity line in muted ink (design round 1, D2)",
-		);
-		assert.ok(ready.textContent.includes("One sentence."));
-		assert.ok(ready.textContent.includes("Error"));
-		assert.ok(!ready.textContent.includes("Generating name…"));
-
-		await rail.focusTick("u1");
-		const userCard = rail.dialog();
-		assert.ok(userCard.textContent.includes("what changed?"));
-		const clamped = userCard.querySelector("[data-checkpoint-card-text]");
-		assert.ok(clamped, "the user text is the clamped preview surface");
-		assert.ok(
-			clamped.className.includes("line-clamp-3"),
-			"clamped to its budget rather than scrollable",
-		);
-	} finally {
-		await rail.close();
-	}
-});
-
-test("a warm landing while the card is open does not swap its text (issue #680)", async () => {
-	const rail = await mountRail({
-		checkpoints: [
-			completion({
-				id: "c1",
-				turn: 3,
-				seq: 50,
-				naming: { state: "pending", name: null, summary: null },
-			}),
-		],
-	});
-	try {
-		await rail.focusTick("c1");
-		const card = rail.dialog();
-		assert.ok(card, "the card is open");
-		assert.ok(card.textContent.includes("Generating name…"));
-		/*
-		 * The naming warm lands while the reader is still looking at the card -
-		 * the exact race issue #680 reports: a live read swaps the summary under
-		 * the cursor. The open-time snapshot must hold instead.
-		 */
-		await rail.render({
-			checkpoints: [
-				completion({
-					id: "c1",
-					turn: 3,
-					seq: 50,
-					naming: {
-						state: "ready",
-						name: "Fixed the jump",
-						summary: "One line.",
-					},
-				}),
-			],
-		});
-		assert.ok(rail.dialog(), "the card is still open");
-		assert.ok(
-			!rail.dialog().textContent.includes("Fixed the jump"),
-			"the open card's text is frozen at open",
-		);
-		/* The warmed text is what the NEXT hover shows. */
-		await rail.focusTick("c1");
-		assert.ok(
-			rail.dialog().textContent.includes("Fixed the jump"),
-			"the next open carries the warmed name",
-		);
 	} finally {
 		await rail.close();
 	}
@@ -912,13 +776,14 @@ function fakePort(frame, contentHeight, clientHeight = RAIL_PORT_MAX_PX) {
 
 const many = (count) =>
 	Array.from({ length: count }, (_, index) =>
-		completion({ id: `m${index}`, turn: index + 1, seq: index }),
+		checkpoint({ id: `m${index}`, turn: index + 1, seq: index }),
 	);
 
 test("the window math covers the port plus one port each side, at every size", () => {
-	/* The class pairs the virtualiser positions from (h-2.5, py-6, 420px max). */
-	assert.equal(RAIL_PITCH_PX, 10);
+	/* The class pairs the virtualiser positions from (h-2, py-6, h-[1.5px], 420px max). */
+	assert.equal(RAIL_PITCH_PX, 8);
 	assert.equal(RAIL_TRACK_PAD_PX, 24);
+	assert.equal(RAIL_BUILDING_MARK_PX, 1.5);
 	assert.equal(RAIL_PORT_MAX_PX, 420);
 	assert.deepEqual(checkpointRailWindow(0, 0, false), { start: 0, end: 0 });
 	assert.deepEqual(checkpointRailWindow(0, 1, false), { start: 0, end: 1 });
@@ -928,11 +793,11 @@ test("the window math covers the port plus one port each side, at every size", (
 			const height = checkpointRailContentHeight(count, building);
 			assert.equal(
 				height,
-				(building ? 2 : 0) + 48 + count * 10,
+				(building ? RAIL_BUILDING_MARK_PX : 0) + 48 + count * RAIL_PITCH_PX,
 				"the content height is the full list's",
 			);
 			const maxTop = Math.max(0, height - RAIL_PORT_MAX_PX);
-			for (const top of [0, 1, 319, 320, 4321, maxTop / 2, maxTop]) {
+			for (const top of [0, 1, 255, 256, 4321, maxTop / 2, maxTop]) {
 				if (top > maxTop) continue;
 				const { start, end } = checkpointRailWindow(top, count, building);
 				assert.ok(start >= 0 && end <= count && start <= end);
@@ -957,24 +822,24 @@ test("the window math covers the port plus one port each side, at every size", (
 			}
 		}
 	}
-	/* Quantised: two scroll positions inside one block yield the same window. */
+	/* Quantised: two scroll positions inside one 32*8=256px block yield the same window. */
 	assert.deepEqual(
-		checkpointRailWindow(321, 16_000, false),
-		checkpointRailWindow(639, 16_000, false),
+		checkpointRailWindow(257, 16_000, false),
+		checkpointRailWindow(511, 16_000, false),
 	);
 });
 
 test("the reveal rule is the follow's: pad 24 inside the port, null when already inside", () => {
-	/* Mark 0 at 24..34 in a port at 0: already 24px clear of the top. */
+	/* Mark 0 at 24..32 in a port at 0: already 24px clear of the top. */
 	assert.equal(checkpointRailRevealScrollTop(0, false, 0, 420), null);
-	/* Mark 100 at 1024..1034: below the port, lands 24px above its bottom. */
+	/* Mark 100 at 824..832: below the port, lands 24px above its bottom. */
 	assert.equal(
 		checkpointRailRevealScrollTop(100, false, 0, 420),
-		1034 - 420 + 24,
+		832 - 420 + 24,
 	);
 	/* Above the port: lands 24px below its top. */
-	assert.equal(checkpointRailRevealScrollTop(10, false, 1000, 420), 124 - 24);
-	assert.equal(checkpointRailRevealScrollTop(5, false, 300, 420), 74 - 24);
+	assert.equal(checkpointRailRevealScrollTop(10, false, 1000, 420), 104 - 24);
+	assert.equal(checkpointRailRevealScrollTop(5, false, 300, 420), 64 - 24);
 });
 
 test("a 16,000-mark rail mounts a window, seeds the tail without measuring", async () => {
@@ -1047,7 +912,7 @@ test("roving to an unmounted mark scrolls it into the port and focuses it", asyn
 		assert.equal(active(), "m15999", "End lands focus on the newest mark");
 		assert.deepEqual(
 			writes,
-			[checkpointRailMarkTop(15_999, false) + 5 - 210],
+			[checkpointRailMarkTop(15_999, false) + RAIL_PITCH_PX / 2 - 210],
 			"the port scrolled to centre it, by arithmetic (the browser clamps to the tail)",
 		);
 		assert.equal(rail.tick("m15999").tabIndex, 0, "and it holds the tab stop");

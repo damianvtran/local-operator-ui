@@ -1116,7 +1116,7 @@ export { useMediaQuery } from "./src/renderer/src/shared/hooks/use-media-query";
 // ---------------------------------------------------------------------------
 // (g) Store persistence: no-op skip, drag debounce, non-persisted status skip
 // ---------------------------------------------------------------------------
-test("ui-preferences-store skips no-op setRunReaderOpen(false) and debounces burst setChatSidebarWidth drags", async () => {
+test("ui-preferences-store skips no-op setOverviewCardOpen/setOverviewCardMinimized and debounces burst setChatSidebarWidth drags", async () => {
 	storageMap.clear();
 	setItemCalls = [];
 	const { useUiPreferencesStore, flushUiPreferencesPersist } =
@@ -1131,14 +1131,16 @@ export {
 		);
 
 	try {
-		// Prime once so initial state is known, then verify no-op skips setItem.
-		useUiPreferencesStore.getState().setRunReaderOpen(false);
+		// Prime once so initial state is known, then verify no-ops skip setItem.
+		useUiPreferencesStore.getState().setOverviewCardOpen(false);
+		useUiPreferencesStore.getState().setOverviewCardMinimized(false);
 		setItemCalls = [];
-		useUiPreferencesStore.getState().setRunReaderOpen(false);
+		useUiPreferencesStore.getState().setOverviewCardOpen(false);
+		useUiPreferencesStore.getState().setOverviewCardMinimized(false);
 		assert.equal(
 			setItemCalls.length,
 			0,
-			"no-op setRunReaderOpen skips setItem",
+			"no-op setOverviewCardOpen/setOverviewCardMinimized skips setItem",
 		);
 
 		// Burst 15 sidebar width drag updates: expect leading write only until flush.

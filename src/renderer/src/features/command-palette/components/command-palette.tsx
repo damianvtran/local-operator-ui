@@ -26,6 +26,7 @@ import { useClearAgentConversation } from "@shared/hooks/use-clear-agent-convers
 import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
 import { useAgentRouteParam } from "@shared/hooks/use-route-params";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { runWorkspacePanelAction } from "@shared/keymap/workspace-panel-actions";
 import { cn } from "@shared/lib/utils";
 import { useAgentSelectionStore } from "@shared/store/agent-selection-store";
 import {
@@ -209,8 +210,9 @@ export const CommandPalette: FC = () => {
 	 * inside the palette, persisted by the store. */
 	const paletteSort = useUiPreferencesStore((state) => state.paletteSort);
 	const setPaletteSort = useUiPreferencesStore((state) => state.setPaletteSort);
-	const isCanvasOpen = useUiPreferencesStore((state) => state.isCanvasOpen);
-	const setCanvasOpen = useUiPreferencesStore((state) => state.setCanvasOpen);
+	const isCanvasOpen = useUiPreferencesStore(
+		(state) => state.isRightCanvasOpen,
+	);
 	const isCreateAgentDialogOpen = useUiPreferencesStore(
 		(state) => state.isCreateAgentDialogOpen,
 	);
@@ -467,9 +469,9 @@ export const CommandPalette: FC = () => {
 	}, [closeCommandPalette, navigate]);
 
 	const handleToggleCanvas = useCallback(() => {
-		setCanvasOpen(!isCanvasOpen);
+		runWorkspacePanelAction("canvas");
 		closeCommandPalette();
-	}, [isCanvasOpen, setCanvasOpen, closeCommandPalette]);
+	}, [closeCommandPalette]);
 
 	const handleClearConversation = useCallback(() => {
 		if (effectiveAgentId) setIsClearConfirmationOpen(true);

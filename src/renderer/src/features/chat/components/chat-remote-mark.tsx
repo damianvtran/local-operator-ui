@@ -55,7 +55,7 @@ export const ChatRemoteMark: FC<{ unreachable: boolean }> = ({
 		strokeWidth={2}
 		strokeLinecap="round"
 		strokeLinejoin="round"
-		className="size-3.5 shrink-0 text-ink-dim"
+		className="size-3 shrink-0 text-ink-dim"
 	>
 		{/* The "elsewhere" arrow: head at the top-right, along the shaft. */}
 		<path d="M7 7h10v10" />

@@ -83,12 +83,6 @@ export { RunDetailMonitors } from "./run-detail-monitors";
 export { RunDetailSubagents } from "./run-detail-subagents";
 export { RunDetailTodos } from "./run-detail-todos";
 export { RunDetailWakes } from "./run-detail-wakes";
-export { RunDetailsPanel } from "./run-details-panel";
-export type { RunDetailsPanelProps } from "./run-details-panel";
-export { RunPanel } from "./run-panel";
-export type { RunPanelProps } from "./run-panel";
-export { RunDetailsTrigger } from "./run-details-trigger";
-export type { RunDetailsTriggerProps } from "./run-details-trigger";
 export { useRunPanelMcpServers } from "./use-mcp-servers";
 export { useMcpRemedy } from "./use-mcp-remedy";
 export type {

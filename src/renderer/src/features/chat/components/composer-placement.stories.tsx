@@ -12,8 +12,8 @@ import type { GlassCoverage } from "../../../../../../src/shared/window-glass";
 import { EMPTY_DRAFTS } from "../ask-queue";
 import type { Message } from "../types/message";
 import { AskDrawer } from "./asks/ask-drawer";
+import { RightCanvasSubagentBody } from "./canvas/right-canvas-subagent-body";
 import { deriveRunDetails } from "./run-details";
-import { RunPanel, type RunPanelProps } from "./run-details/run-panel";
 import "./story-electron-shim";
 
 const meta = {
@@ -36,46 +36,9 @@ const draft =
 const cwd = "/Users/you/Projects/invoices";
 const rightWidth = 380;
 const emptySlot = {
-	isRunPanelOpen: false,
+	isRightCanvasOpen: false,
 	isAskDrawerOpen: false,
-	askDrawerEvictedPane: null,
-	runPanelReveal: null,
 } as const;
-const cancel = async () => ({
-	ok: false as const,
-	detail: "The example does not cancel work.",
-});
-const readOnly = {
-	mcpServers: [],
-	mcpGrantRunning: false,
-	mcpRemedy: {
-		press: () => undefined,
-		pressKey: async () => false,
-		cancel: () => undefined,
-		reload: async () => false,
-		pendingName: null,
-		failureFor: () => null,
-		clearFailure: () => undefined,
-		refusalFor: () => null,
-	},
-	monitorControls: { cancel },
-	wakeControls: { cancel },
-	jobControls: { cancel },
-	wakeAida: {
-		capability: false,
-		statusResolved: false,
-		sessionId: null,
-		name: "Aida",
-	},
-	sessionId: null,
-	pulses: {},
-	// The transcript capability is present; these synthetic jobs have no child session to open.
-	childrenOpenable: true,
-	olderTransportDown: false,
-	paneWidth: rightWidth,
-	readerChildId: null,
-	onReaderChildChange: () => undefined,
-} satisfies Omit<RunPanelProps, "details" | "onClose">;
 const model = {
 	provider: "openrouter",
 	model_id: "openai/gpt-5-mini",
@@ -229,20 +192,18 @@ function Placement({
 }) {
 	const [now] = useState(Date.now);
 	const askOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
-	const runOpen = useUiPreferencesStore((s) => s.isRunPanelOpen);
+	const runOpen = useUiPreferencesStore((s) => s.isRightCanvasOpen);
 	const setAskOpen = useUiPreferencesStore((s) => s.setAskDrawerOpen);
-	const setRunOpen = useUiPreferencesStore((s) => s.setRunPanelOpen);
+	const setRunOpen = useUiPreferencesStore((s) => s.setRightCanvasOpen);
 	const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
 	const { frontend, runDetails } = fixture(now, goalAndLoop, activity);
 	const conversation = `story-composer-placement-${width}-${goalAndLoop}-${activity}-${initialPane ?? "closed"}`;
 	useLayoutEffect(() => {
 		useConversationInputStore.getState().setCurrentInput(conversation, draft);
-		// The same store actions as ChatPage keep asks and run details mutually
-		// exclusive; mounting the two independently could show an impossible frame.
 		useUiPreferencesStore.setState({
 			...emptySlot,
 			isAskDrawerOpen: initialPane === "asks",
-			isRunPanelOpen: initialPane === "run",
+			isRightCanvasOpen: initialPane === "run",
 			askDrawerScope: "session",
 		});
 		return () => useUiPreferencesStore.setState(emptySlot);
@@ -274,9 +235,6 @@ function Placement({
 						}),
 					}}
 					sessionStatus={{ frontend, onCommand: () => undefined }}
-					runDetails={runDetails}
-					askExpanded={askOpen}
-					onAskToggle={(next, options) => setAskOpen(next, "session", options)}
 					recordingProbe={{
 						canUseRadientSpeech: true,
 						speechBlock: "checking",
@@ -290,10 +248,19 @@ function Placement({
 					style={{ width: rightWidth }}
 				>
 					{runOpen ? (
-						<RunPanel
-							{...readOnly}
+						<RightCanvasSubagentBody
+							childId={runDetails.subagents[0]?.id ?? "child-1"}
+							conversationId={conversation}
 							details={runDetails}
-							onClose={() => setRunOpen(false)}
+							sessionId={null}
+							pulses={{}}
+							childrenOpenable={true}
+							messagingEnabled={false}
+							busyDefault="steer"
+							olderTransportDown={false}
+							paneWidth={rightWidth}
+							onOpenChild={() => undefined}
+							onCloseTab={() => setRunOpen(false)}
 						/>
 					) : (
 						<AskDrawer
@@ -322,13 +289,11 @@ export const GoalAndLoop: Story = { render: () => <Placement goalAndLoop /> };
 export const Compact: Story = {
 	render: () => <Placement width={393} goalAndLoop />,
 	play: async ({ canvasElement }) => {
-		const row = canvasElement.querySelector<HTMLElement>(
-			"[data-composer-status-row]",
-		);
-		await expect(row).toBeVisible();
-		if (!row) return;
-		const bounds = row.getBoundingClientRect();
-		for (const button of within(row).getAllByRole("button")) {
+		const dock = canvasElement.querySelector<HTMLElement>(".composer-dock");
+		await expect(dock).toBeVisible();
+		if (!dock) return;
+		const bounds = dock.getBoundingClientRect();
+		for (const button of within(dock).getAllByRole("button")) {
 			const target = button.getBoundingClientRect();
 			await expect(target.left).toBeGreaterThanOrEqual(bounds.left);
 			await expect(target.right).toBeLessThanOrEqual(bounds.right);

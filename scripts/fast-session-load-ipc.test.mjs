@@ -1312,11 +1312,10 @@ test("B2: seedEntryEstimates clamps 0-height hidden measurements so buildHeightI
 	assert.ok(prefix[2] >= prefix[1] && prefix[1] >= prefix[0]);
 });
 
-test("B4/D4: localizeAttentionCause maps wire tokens, ignores open/unknown, and rail shows total_count when split absent", async () => {
+test("B4/D4: localizeAttentionCause maps wire tokens, ignores open/unknown, and summary keeps total_count when split absent", async () => {
 	const mod = await bundleAndImport(`
 		export { localizeAttentionCause } from "./src/renderer/src/features/code-review/code-review-model.ts";
 		export { chipState, summarizeCodeRequests } from "./src/renderer/src/features/code-review/hooks/use-code-requests.ts";
-		export { codeRailLabels } from "./src/renderer/src/shared/components/navigation/panel-rail-model.ts";
 	`);
 	assert.equal(mod.localizeAttentionCause("findings_open"), "findings open");
 	assert.equal(mod.localizeAttentionCause("ci_failed"), "checks failing");
@@ -1379,17 +1378,6 @@ test("B4/D4: localizeAttentionCause maps wire tokens, ignores open/unknown, and 
 	assert.equal(legacySummary.mentioned, 0);
 	assert.equal(legacySummary.total, 1089);
 	assert.equal(legacySummary.cause, "findings open");
-	const rail = mod.codeRailLabels(
-		false,
-		legacySummary.opened,
-		legacySummary.mentioned,
-		legacySummary.cause,
-		null,
-		legacySummary.total,
-	);
-	assert.ok(rail.tooltip.includes("1089"));
-	assert.ok(rail.tooltip.includes("findings open"));
-	assert.equal(rail.tooltip.includes("1 opened"), false);
 });
 
 test("m2: SseRecordScanner enforces maxFrameBytes on single-chunk terminated records", async () => {

@@ -6,7 +6,6 @@ import {
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
 import {
-	Check,
 	Circle,
 	CircleAlert,
 	Clock,
@@ -178,24 +177,16 @@ export function ChatAsksOutstanding({
 			className={cn("inline-flex shrink-0 items-center gap-0.5")}
 		>
 			{/*
-			 * THE ACCENT IS ON THE GLYPH, NOT ON THE MARK (design round 1, D1): a
-			 * 14px glyph is a graphic and clears its 3:1 floor on every ground this
-			 * row can sit on, while the count digits beside it are 12px READ text
-			 * that `accent` cannot carry at 4.5:1 there (4.24:1 on `row-selected` in
-			 * tokyoNight, the tightest of the fifty-nine).
+			 * Calm neutral ink ladder (§8.5): queued asks are non-blocking, so both
+			 * the glyph (`text-ink-muted`) and digits (`text-ink-dim`) stay neutral,
+			 * preserving `text-warning` exclusively for blocking approvals/gates.
 			 */}
 			<MessageCircleQuestion
 				aria-hidden="true"
 				size={14}
-				className={cn("text-accent")}
+				className={cn("text-ink-muted")}
 			/>
-			{/*
-			 * The numeral takes the count ink the app's other quiet count lines wear,
-			 * which clears 4.5:1 on every one of those grounds (5.53:1 worst). The
-			 * accessible name above is what states the fact; these digits are its
-			 * visible half.
-			 */}
-			<span className={cn("tabular-nums text-ink-muted text-xs")}>{count}</span>
+			<span className={cn("tabular-nums text-ink-dim text-xs")}>{count}</span>
 		</span>
 	);
 }
@@ -237,7 +228,7 @@ export function BackgroundWorkLane({ className }: { className?: string }) {
 			width="10"
 			height="2"
 			className={cn(
-				"pointer-events-none absolute start-[3px] top-[calc(100%+3px)] text-accent forced-colors:text-[CanvasText]",
+				"pointer-events-none absolute start-[3px] top-[calc(100%+3px)] text-ink-dim forced-colors:text-[CanvasText]",
 				className,
 			)}
 		>
@@ -489,7 +480,12 @@ export function withQueuedAskStatuses(
  * `delegating` rung, the ink ladder) is unchanged and lives here once;
  * `ChatSessionStatus` below renders it and `ChatSessionStatusBadge` shrinks it.
  */
-export function sessionStatusMark(row: CanonicalSessionRow) {
+export type SessionStatusVariant = "row" | "badge";
+
+export function sessionStatusMark(
+	row: CanonicalSessionRow,
+	variant: SessionStatusVariant = "row",
+) {
 	const code = row.status?.code;
 	const linkDown = row.locality === "remote" && row.link_down === true;
 	const reconnecting = linkDown && row.link_reconnecting === true;
@@ -503,6 +499,11 @@ export function sessionStatusMark(row: CanonicalSessionRow) {
 	// Completion is still the outcome after reading it; only its attention
 	// mark rests. Keep failures, work and pending gates independent of receipts.
 	const unseenCompletion = unreadMark === "complete";
+	// Unseen completion renders as a calm 6px neutral dot rather than a bright
+	// green check, keeping the right status slot serene across TODAY rows (§8.5).
+	const unreadDot =
+		!uncertainLabel && !linkDown && code === "complete" && unseenCompletion;
+	const isRow = variant === "row";
 	const Icon = uncertainLabel
 		? HelpCircle
 		: linkDown
@@ -516,51 +517,39 @@ export function sessionStatusMark(row: CanonicalSessionRow) {
 							MessageCircleQuestion
 						: code === "error"
 							? CircleAlert
-							: /*
-								 * `wedged` WEARS A MARK OF ITS OWN, and that is the fix rather than a
-								 * flourish. It used to share `CircleAlert` with `error`, so an owner that
-								 * had merely stopped reporting and a turn that had actually broken drew
-								 * byte-identical output — and the two ask opposite things of a reader
-								 * (reopen the failed one; do not expect a message to land in the silent
-								 * one). Colour cannot carry the difference either: this app and the TUI
-								 * share one brand ramp, and the measurement recorded for the same
-								 * `warning`/`danger` pair collapses the two inks under deuteranopia
-								 * (`session_picker.py:563-569`). SHAPE IS THE SIGNAL, so the state gets
-								 * a silhouette that shares no stroke with the alert ring — two
-								 * horizontal waves, which is this app's `EqualApproximately` and the
-								 * TUI's `≈` for the same state.
-								 *
-								 * WHY NOT THE NEAR MISSES: `WifiOff` is reserved for a lost link
-								 * (to the daemon or a remote owner), not a wedged session on a
-								 * reachable device; `HelpCircle` already means "a code
-								 * this build does not know" two branches below; and
-								 * `CircleDashed`/`CircleDotDashed` would put a second RING in the amber
-								 * class beside `approval`/`answer`, which is the grouping failure the
-								 * TUI's marker register warns about.
-								 *
-								 * IT STAYS STATIC while `busy` spins. Nothing about this state is
-								 * turning: the runtime's beat stopped landing, and an animation here
-								 * would both borrow the busy reading and assert an activity the stale
-								 * heartbeat cannot support.
-								 */
-								code === "wedged"
+							: code === "wedged"
 								? EqualApproximately
-								: code === "interrupted" || code === "dormant"
-									? Pause
-									: code === "complete"
-										? unseenCompletion
-											? Check
-											: Circle
-										: code === "scheduled"
-											? Clock
-											: code === "attached"
-												? MessageSquare
-												: // `delegating` rests on the ring: the running lane under the
-													// cell now says children are at work (the trio is retired).
-													code === "delegating" ||
-														KNOWN_RESTING.has(code ?? "recent")
+								: code === "scheduled"
+									? Clock
+									: unreadDot
+										? null
+										: code === "interrupted" || code === "dormant"
+											? isRow
+												? backgroundWork
 													? Circle
-													: HelpCircle;
+													: null
+												: Pause
+											: code === "attached"
+												? isRow
+													? backgroundWork
+														? Circle
+														: null
+													: MessageSquare
+												: code === "complete" ||
+														KNOWN_RESTING.has(code ?? "recent")
+													? isRow
+														? backgroundWork
+															? Circle
+															: null
+														: Circle
+													: code === "delegating"
+														? Circle
+														: HelpCircle;
+	// Calm neutral ink ladder (§8.5): routine liveness (`busy`, `waiting`),
+	// unread completion, and resting states (`interrupted`, `dormant`, `complete`,
+	// `scheduled`) stay neutral so semantic warning/danger inks catch the eye
+	// strictly for real blockers (`approval`, `answer`, `wedged`, `linkDown`)
+	// and true turn failures (`error`).
 	const ink = uncertainLabel
 		? "text-ink-dim"
 		: linkDown
@@ -568,45 +557,18 @@ export function sessionStatusMark(row: CanonicalSessionRow) {
 				? "text-ink-dim"
 				: "text-warning"
 			: code === "waiting"
-				? "text-accent"
+				? "text-ink-muted"
 				: code === "busy"
-					? // LIVENESS IS `accent` (or motion). It was `info` here and the accent
-						// in the transcript, so one fact wore two hues depending on which
-						// surface carried it — and `info` means "here is a fact" on the six
-						// sites that own it. Motion still carries the state on its own; the
-						// accent is the second channel, not the only one.
-						"text-accent motion-safe:animate-spin"
+					? "text-ink-muted motion-safe:animate-spin"
 					: code === "wedged"
-						? /*
-							 * `warning`, not `danger`, and the product already agreed with itself
-							 * about this everywhere except here: `warning` is the role reserved
-							 * for "read this, nothing has broken" — the same reading that moved
-							 * `interrupted` off danger — and it is what the `/info` badge
-							 * (`pickers/panels/info-panel.tsx`) and the connectivity banner
-							 * already render for this state. The row was the outlier.
-							 *
-							 * NO NEW TOKEN, so no palette edit, no `gen-themes` run and no row in
-							 * `scripts/contrast-contract.mjs`: `warning` is an existing semantic
-							 * with a measured 4.5:1 text floor (docs/branding.md § 3), and this is
-							 * an ink on an icon rather than a component fill/border triple.
-							 *
-							 * NOT `text-ink-dim`: the state changes what the user can expect of
-							 * the row — their next message may silently not land — so it stays
-							 * louder than a resting row, which is also why it must not be quieter
-							 * than `busy`.
-							 */
-							"text-warning"
+						? "text-warning"
 						: code === "error"
 							? "text-danger"
-							: code === "approval" ||
-									code === "answer" ||
-									code === "interrupted"
+							: code === "approval" || code === "answer"
 								? "text-warning"
-								: unseenCompletion
-									? "text-success"
-									: // `delegating` rests in `ink-dim` like every resting ring: the
-										// accent liveness is carried by the running lane under the cell.
-										"text-ink-dim";
+								: unreadDot
+									? "text-ink-muted"
+									: "text-ink-dim";
 	return {
 		code,
 		linkDown,
@@ -614,74 +576,85 @@ export function sessionStatusMark(row: CanonicalSessionRow) {
 		uncertainLabel,
 		backgroundWork,
 		unreadMark,
+		unseenCompletion,
+		unreadDot,
 		Icon,
 		ink,
 	};
 }
 
+/**
+ * Whether a sidebar row's rightmost single-slot status indicator replaces its
+ * quiet relative timestamp (`statusIndicatorReplacesMeta`, redesign §8.4).
+ *
+ * Blocking gates/errors/wedged/linkDown/uncertain, active work (`busy`,
+ * `waiting`, `delegating`, background work), open queued asks, and unseen
+ * completions own the right-edge slot; settled read rows (and `scheduled`,
+ * which pairs a subtle clock with its timestamp) keep the quiet relative time.
+ */
+export function statusIndicatorReplacesMeta(
+	row: CanonicalSessionRow,
+	openAsks?: number | null,
+): boolean {
+	const mark = sessionStatusMark(row, "row");
+	if (mark.uncertainLabel || mark.linkDown) return true;
+	if (
+		mark.code === "approval" ||
+		mark.code === "answer" ||
+		mark.code === "error" ||
+		mark.code === "wedged" ||
+		mark.code === "busy" ||
+		mark.code === "waiting" ||
+		mark.code === "delegating"
+	) {
+		return true;
+	}
+	if (mark.backgroundWork || mark.unreadDot) return true;
+	if (mark.code !== "approval" && openAskCount(row, openAsks) !== null) {
+		return true;
+	}
+	return false;
+}
+
 export function ChatSessionStatus({
 	row,
 	nowSeconds = Date.now() / 1000,
-}: { row: CanonicalSessionRow; nowSeconds?: number }) {
-	/*
-	 * ONE GLYPH PER CODE, PLUS THE LANE (2026-11-07). The cell is `size-4` on
-	 * every row whether or not work is running, so a count that arrives late
-	 * changes what is drawn and never how much of the title is cut (the
-	 * first-paint fix of 2026-10-30). Every code keeps its own glyph (#1503 D1);
-	 * background work adds `BackgroundWorkLane` under it, absolutely positioned
-	 * so the cell's box does not grow. The facts come from `sessionStatusMark`,
-	 * which the 10px badge reads too, so the two cannot drift.
-	 */
-	const mark = sessionStatusMark(row);
-	const { Icon, ink, backgroundWork } = mark;
+	variant = "row",
+}: {
+	row: CanonicalSessionRow;
+	nowSeconds?: number;
+	variant?: SessionStatusVariant;
+}) {
+	const mark = sessionStatusMark(row, variant);
+	const { Icon, ink, backgroundWork, unreadDot } = mark;
+	const spoken = statusSpokenText(row, nowSeconds, mark);
+
+	if (Icon === null && !unreadDot && !backgroundWork) {
+		return <span className="sr-only">{spoken}</span>;
+	}
 
 	return (
-		/*
-		 * NO `title` ON THIS SPAN (review round 1, MINOR 1). It used to carry
-		 * `row.status?.label`, and because this span sits INSIDE the row's button it won
-		 * the nested-`title` rule: hovering the 16px mark showed the state's sentence
-		 * WITHOUT the remedy clause the row composes, so the one piece of advice this
-		 * change adds was unreachable exactly over the mark it is about — and the row's
-		 * own tooltip, which carries the clause, was shadowed over that square of pixels.
-		 * The sentence is not lost by dropping it: the row's button owns the tooltip for
-		 * the whole row (including the mark), and the `sr-only` span below carries the
-		 * same words to the accessibility tree.
-		 */
-		<span className="relative flex size-4 shrink-0">
-			{/*
-			 * EVERY CODE KEEPS ITS OWN GLYPH (#1503 D1), and background work ADDS the
-			 * lane beneath it rather than taking the cell: an approval, an error or an
-			 * unread completion is the louder fact, and the lane is the quieter one
-			 * that must not hide it.
-			 */}
-			<Icon className={cn("size-4", ink)} aria-hidden="true" />
+		<span className="relative flex size-4 shrink-0 items-center justify-center">
+			{unreadDot ? (
+				<span
+					aria-hidden="true"
+					data-unread-dot=""
+					className="size-1.5 rounded-full bg-ink-muted forced-colors:bg-[CanvasText]"
+				/>
+			) : Icon ? (
+				<Icon
+					className={cn(variant === "row" ? "size-3.5" : "size-4", ink)}
+					aria-hidden="true"
+				/>
+			) : null}
 			{backgroundWork && <BackgroundWorkLane />}
-			<span className="sr-only">{statusSpokenText(row, nowSeconds, mark)}</span>
+			<span className="sr-only">{spoken}</span>
 		</span>
 	);
 }
 
 /**
  * The same status, shrunk to sit on the corner of a session's picture.
- *
- * WHY A CORNER BADGE (operator's ask: "the running/done/waiting/attention
- * states must stay legible, so never hide status behind the avatar"). A row
- * with a picture would otherwise spend the leading slot on the picture and lose
- * the one mark that says what the conversation is doing. The badge keeps BOTH:
- * the avatar takes the slot the status glyph had, and the glyph rides its
- * bottom-trailing corner at 10px on a `sunken` plate with the ring the row's
- * ground provides, so the shape and the ink are the ones `sessionStatusMark`
- * decided for the full-size cell.
- *
- * THE PLATE IS NOT DECORATION. A 10px glyph directly on a photo is illegible on
- * a busy image; the fill separates it from the pixels behind it, and the ink
- * still carries the state (`text-accent` for running, `text-success` for a done
- * turn, `text-warning` for waiting, `text-danger` for a failure) exactly as the
- * full cell does.
- *
- * `data-session-status` survives on the badge: the rigs and the stylesheet read
- * that hook, and a row that swapped its glyph for a picture must not disappear
- * from their measurements.
  */
 export function ChatSessionStatusBadge({
 	row,
@@ -690,7 +663,7 @@ export function ChatSessionStatusBadge({
 	row: CanonicalSessionRow;
 	className?: string;
 }) {
-	const { Icon, ink } = sessionStatusMark(row);
+	const { Icon, ink, unreadDot } = sessionStatusMark(row, "badge");
 	return (
 		<span
 			aria-hidden="true"
@@ -701,7 +674,15 @@ export function ChatSessionStatusBadge({
 			)}
 		>
 			{/* The lane for a picture row sits under the avatar (chat-sidebar), not on this 10px plate. */}
-			<Icon className={cn("size-2", ink)} />
+			{unreadDot ? (
+				<span
+					aria-hidden="true"
+					data-unread-dot=""
+					className="size-1.5 rounded-full bg-ink-muted forced-colors:bg-[CanvasText]"
+				/>
+			) : Icon ? (
+				<Icon className={cn("size-2", ink)} />
+			) : null}
 		</span>
 	);
 }

@@ -563,11 +563,12 @@ test("S2: the renderer verbs exist in the armed-only table", () => {
 	assert.match(table, /if \(!bridge\?\.armed\) return \[\];/);
 	for (const verb of ["waitFor", "openCanvas", "skipOnboarding"])
 		assert.match(table, new RegExp(`\\n\\t\\t${verb}: async \\(`), verb);
-	// openCanvas writes the view BEFORE opening, like the canvas door.
+	// openCanvas opens or activates the requested unified tab and opens the Right Canvas.
 	const open = table.slice(table.indexOf("openCanvas: async"));
+	assert.ok(open.includes(".openCanvasTab(conversationId, FILES_CANVAS_TAB)"));
 	assert.ok(
-		open.indexOf(".setViewMode(conversationId") <
-			open.indexOf("setCanvasOpen(open)"),
+		open.indexOf(".activateCanvasTab(conversationId, existingDoc.id)") <
+			open.indexOf("setRightCanvasOpen(true)"),
 	);
 });
 

@@ -52,7 +52,7 @@ const SPLIT_SIDEBAR_PAD =
 const SPLIT_INSET_PAD =
 	/\[data-workspace-frame-full-height\]\s+\[data-workspace-safe-content\]\s*\{[^}]*padding-block-start: max\(\s*0px,\s*calc\(\s*var\(--workspace-safe-top, 0px\) -\s*var\(--workspace-frame-block-start, 0px\)\s*\)\s*\);/;
 const SIDEBAR_PERIMETER_RULE =
-	/html\[data-glass~="sidebar"\] \.workspace-frame-shell::before,\s*html\[data-glass~="sidebar"\] \[data-workspace-top-band\],\s*html\[data-glass~="sidebar"\]\s+main\[data-workspace-outlet\]:not\(\[data-workspace-full-height\]\)\s+> \[data-chrome-route-band\],\s*html\[data-glass~="sidebar"\] \[data-workspace-tabs\] \{([^}]+)\}/;
+	/html\[data-glass~="sidebar"\] \.workspace-frame-shell::before,\s*html\[data-glass~="sidebar"\] \[data-workspace-top-band\],\s*html\[data-glass~="sidebar"\]\s+main\[data-workspace-outlet\]:not\(\[data-workspace-full-height\]\)\s+> \[data-chrome-route-band\],\s*html\[data-glass~="sidebar"\] \[data-workspace-header\] \{([^}]+)\}/;
 const FRAME_OVERFLOW = /overflow: clip;/;
 const DECORATIVE_FRAME_STYLES =
 	/(?:^|\s)(?:border(?:-color|-width|-style)?|box-shadow|outline|margin-top|padding[^:]*):/;
@@ -215,30 +215,39 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 	}
 });
 
-test("App consumes the shell lane once and passes the matched route to the rail", () => {
+test("App consumes the shell lane once without hosting a retired right icon rail", () => {
 	assert.match(app, OUTLET_PLACEMENT);
 	assert.match(
 		app,
-		/<ChatLayout\s+sidebar=\{<SidebarNavigation \/>\}\s+insetRouteBody\s+showDesktopNavigation\s+showChatRail=\{placement === "chat"\}/,
-		"the workspace mounts titlebar navigation and only the chat route hosts the chat rail",
+		/<ChatLayout\s+sidebar=\{<SidebarNavigation \/>\}\s+insetRouteBody\s+showDesktopNavigation/,
+		"the workspace mounts titlebar navigation in the shell layout",
+	);
+	assert.doesNotMatch(
+		app,
+		/showChatRail/,
+		"App must not pass the retired showChatRail prop",
 	);
 	const shell = read("shared/components/common/chat-layout.tsx");
-	assert.match(shell, /showChatRail && railMounted \? PANEL_RAIL_WIDTH_PX : 0/);
-	assert.match(shell, /display: railWidth === 0 \? "none" : undefined/);
-	assert.match(
+	assert.doesNotMatch(
 		shell,
-		/<PanelRailHostContext.Provider value=\{showChatRail \? railHost : null\}>/,
+		/PanelRailHostContext|data-panel-rail-host/,
+		"ChatLayout must not mount a retired panel rail host",
 	);
 	assert.match(
 		shell,
-		/\(!insetRouteBody \|\| fleetAsksOpen\) && <PanelEdge side="start"/,
+		/!insetRouteBody && <PanelEdge side="end" \/>/,
+		"sidebar edge stays suppressed on inset routes while PaneSlot owns the FleetAskDrawer leading edge",
 	);
+	assert.match(shell, /<PaneSlot[\s\S]*?<FleetAskDrawer/);
 });
 
 const frameModule = compile(frameSource);
 const { WorkspaceFrame, useWorkspaceClearance } = frameModule;
 const adapterImports = {
 	"@shared/components/common/workspace-frame": frameModule,
+	"@shared/lib/utils": {
+		cn: (...parts) => parts.filter(Boolean).join(" "),
+	},
 };
 const { ChatWorkspace } = compile(
 	read("features/chat/components/chat-workspace.tsx"),
@@ -306,7 +315,7 @@ function settledFixture(mode) {
 	if (mode.chatOwnsBody)
 		return createElement(
 			ChatWorkspace,
-			{ tabs: createElement("div", { "data-workspace-tabs": "" }) },
+			{ header: createElement("div", { "data-workspace-header": "" }) },
 			body,
 		);
 	if (mode.browserOwnsBody)
@@ -391,7 +400,7 @@ test("all 16 live patterns render exactly one effective body frame pending and s
 			if (url.startsWith("/chat")) {
 				assert.match(
 					markup,
-					/data-workspace-tabs=""[^>]*><\/div><div[^>]*data-workspace-frame-shell=""><div[^>]*data-workspace-frame=""[^>]*data-glass-region="canvas-content"/,
+					/data-workspace-header=""[^>]*><\/div><div[^>]*data-workspace-frame-shell=""><div[^>]*data-workspace-frame=""[^>]*data-glass-region="canvas-content"/,
 				);
 			}
 			if (url === "/browser") {
@@ -497,7 +506,7 @@ test("production adapters use the exercised boundaries; embedded Browser stays u
 	const chatPage = read("features/chat/components/chat-page.tsx");
 	assert.match(
 		chat,
-		/<ChatWorkspace tabs=\{workspaceTabs\}>\s*\{workspaceNotice\}\s*\{workspaceHeader\}\s*\{paneRow\}/,
+		/<ChatWorkspace header=\{workspaceHeader\}>\s*\{workspaceNotice\}\s*\{paneRow\}/,
 	);
 	assert.equal(
 		[...chatPage.matchAll(/<ChatWorkspace>\s*\{routeNotice\}/g)].length,
@@ -567,7 +576,7 @@ test("the inset contributes geometry and one ground, not a seam, scroll owner or
 	assert.match(styles, SPLIT_INSET_PAD);
 });
 
-test("only the exposed frame perimeter carries the same raw shell glass as the tabs", () => {
+test("only the exposed frame perimeter carries the same raw shell glass as the top workspace header", () => {
 	const shell = styles.match(SHELL_RULE)?.[1];
 	const rim = styles.match(PERIMETER_RULE)?.[1];
 	assert.ok(shell && rim, "the shell needs a distinct, clipped paint layer");
@@ -597,7 +606,7 @@ test("only the exposed frame perimeter carries the same raw shell glass as the t
 	const glass = styles.match(SIDEBAR_PERIMETER_RULE)?.[1];
 	assert.ok(
 		glass,
-		"perimeter glass and workspace tabs must share their paint rule",
+		"perimeter glass and workspace header must share their paint rule",
 	);
 	assert.match(glass, RAW_SHELL_GLASS);
 });

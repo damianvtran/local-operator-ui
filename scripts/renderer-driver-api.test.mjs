@@ -96,7 +96,7 @@ const FAIL_LINE = /\[FAIL\] the run threw/;
 const SCRUBBED_PREFIX = /^(CMUX_|LOP_|LOCAL_OPERATOR_UI_DEV_DRIVER)/;
 
 /** `assertBuildIsCurrent`'s content marker; a bundle carrying it passes that arm. */
-const BUILD_MARKER = "data-session-control-pair";
+const BUILD_MARKER = "data-workspace-canvas-trigger";
 
 /**
  * The ONE process-level effect an import has: loading sharp's vendored libvips

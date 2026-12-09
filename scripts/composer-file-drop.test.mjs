@@ -169,9 +169,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
-			export { useWorkspaceTabs } from "./src/renderer/src/features/chat/components/use-workspace-tabs";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { hasPendingAttachmentIntake, useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
@@ -210,9 +208,7 @@ const {
 	QueryClientProvider,
 	hasPendingAttachmentIntake,
 	useConversationInputStore,
-	useWorkspaceTabs,
 	useCanonicalSessionsStore: canonical,
-	useUiPreferencesStore: preferences,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -322,9 +318,7 @@ const rigFile = (name, type = "image/png") =>
 
 const destination = "000000aaaaaa";
 const navigate = (path) => window.history.replaceState({}, "", `#${path}`);
-let workspace;
 function WorkspaceComposer({ onWarm, ...props }) {
-	workspace = useWorkspaceTabs(navigate, () => {}, false);
 	const id = canonical(
 		(state) => state.activeDraftKey ?? state.activeSessionId,
 	);
@@ -350,10 +344,6 @@ async function mount({
 	if (withWorkspace) {
 		canonical.setState({ sessions: [], drafts: {}, forgotten: {} });
 		canonical.getState().setActiveSession(destination);
-		preferences.setState({
-			workspaceTabs: [{ id: destination, pinned: false }],
-			workspaceAutoClose: false,
-		});
 		canonical.getState().stageDraft(undefined, true);
 		conversationId = canonical.getState().activeDraftKey;
 		navigate("/chat");
@@ -464,9 +454,19 @@ test("a file with no path on disk still lands, by the paste route", async () => 
 	);
 });
 
-const tab = (id) => workspace.tabs.find(({ target }) => target.id === id);
-const switchAway = () => act(() => workspace.select(tab(destination)));
-const openOrigin = (id) => act(() => workspace.select(tab(id)));
+// Switch via the canonical store directly (`useWorkspaceTabs` was retired in
+// the minimal chrome redesign; pending intake holds are still tracked by
+// `hasPendingAttachmentIntake`).
+const switchAway = () =>
+	act(() => {
+		canonical.getState().setActiveSession(destination);
+		navigate(`/chat/${destination}`);
+	});
+const openOrigin = (id) =>
+	act(() => {
+		canonical.getState().openDraft(id);
+		navigate("/chat");
+	});
 
 // Replace only FileReader's timing. Dispatch the same events the mounted
 // composer already uses; neither the test nor a lookalike handler writes chips.
@@ -505,7 +505,9 @@ for (const gesture of ["image paste", "mixed drop"]) {
 			[],
 			"pending intake alone must not warm either chat",
 		);
-		const retained = Boolean(tab(origin));
+		const retained =
+			hasPendingAttachmentIntake(origin) &&
+			Boolean(canonical.getState().drafts[origin]);
 		const result = "data:image/png;base64,AQIDBA==";
 		await act(() => reads[0].reader.onload({ target: { result } }));
 		assert.deepEqual(
@@ -517,7 +519,7 @@ for (const gesture of ["image paste", "mixed drop"]) {
 		assert.equal(hasPendingAttachmentIntake(origin), false);
 		assert.ok(
 			retained,
-			"origin tab must survive the switch before any chip exists",
+			"origin draft and pending intake hold must survive the switch before any chip exists",
 		);
 		await openOrigin(origin);
 		assert.equal(canonical.getState().activeDraftKey, origin);
@@ -537,7 +539,11 @@ test("overlapping file reads stay protected; failures neither warm nor leave a h
 	await act(() => reads[0].reader.onabort());
 	assert.deepEqual(calls, []);
 	await switchAway();
-	assert.ok(tab(origin), "the second read is still pending");
+	assert.equal(
+		hasPendingAttachmentIntake(origin),
+		true,
+		"the second read is still pending",
+	);
 	await openOrigin(origin);
 	await act(() => reads[1].reader.onerror());
 	await pasteFile(rigFile("throws.png"));
@@ -546,8 +552,8 @@ test("overlapping file reads stay protected; failures neither warm nor leave a h
 	assert.equal(hasPendingAttachmentIntake(origin), false);
 	await switchAway();
 	assert.equal(
-		tab(origin),
-		undefined,
+		hasPendingAttachmentIntake(origin),
+		false,
 		"abort, error and a synchronous throw all release",
 	);
 });
@@ -582,8 +588,9 @@ for (const outcome of ["selected", "cancelled", "empty", "rejected"]) {
 		);
 		assert.deepEqual(staged(origin), []);
 		await switchAway();
-		assert.ok(
-			tab(origin),
+		assert.equal(
+			hasPendingAttachmentIntake(origin),
+			true,
 			"the picker can settle after the renderer switches origin",
 		);
 		assert.deepEqual(calls, []);
@@ -612,7 +619,8 @@ for (const outcome of ["selected", "cancelled", "empty", "rejected"]) {
 		assert.equal(hasPendingAttachmentIntake(origin), false);
 		await openOrigin(origin);
 		await switchAway();
-		assert.equal(Boolean(tab(origin)), outcome === "selected");
+		assert.equal(staged(origin).length > 0, outcome === "selected");
+		assert.equal(hasPendingAttachmentIntake(origin), false);
 	});
 }
 

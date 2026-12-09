@@ -1471,7 +1471,7 @@ const canvasStateFor = (conversationId) =>
  */
 function resetCanvasStores() {
 	useCanvasStore.setState({ conversations: {} });
-	useUiPreferencesStore.setState({ isCanvasOpen: false });
+	useUiPreferencesStore.setState({ isRightCanvasOpen: false });
 }
 
 /**
@@ -1568,7 +1568,7 @@ test("a press inside a pane opens the file in the CANVAS, and never asks the OS"
 	 * `~/` itself, so the bytes come back either way. */
 	assert.equal(document.content, `${REPORT}|base64`);
 	assert.equal(
-		useUiPreferencesStore.getState().isCanvasOpen,
+		useUiPreferencesStore.getState().isRightCanvasOpen,
 		true,
 		"the right-hand slot must be claimed, or the tab opens into a canvas nobody sees",
 	);
@@ -1618,7 +1618,7 @@ test("a press with NO pane is exactly the press of before: the OS", async () => 
 		undefined,
 		"and nothing may be opened into a canvas this surface does not have",
 	);
-	assert.equal(useUiPreferencesStore.getState().isCanvasOpen, false);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
 });
 
 test("a type with no canvas viewer keeps the OS hand-off even inside a pane", async () => {
@@ -1748,7 +1748,7 @@ test("a file above the read ceiling is REFUSED: nothing read, nothing written", 
 		[huge],
 		"the OS hand-off and its sentence are what a refusal leaves the reader",
 	);
-	assert.equal(useUiPreferencesStore.getState().isCanvasOpen, false);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
 });
 
 test("above the read ceiling the strip loses the canvas and says why", async () => {
@@ -1844,7 +1844,7 @@ test("an already-open document is SELECTED, not refused, above the ceiling too",
 		"the-panels-own-read",
 		"and the bytes the panel read survive the press",
 	);
-	assert.equal(useUiPreferencesStore.getState().isCanvasOpen, true);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, true);
 });
 
 test("a file deleted AFTER the hover is refused too: the press asks for itself", async () => {

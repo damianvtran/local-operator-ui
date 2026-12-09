@@ -3,8 +3,10 @@ import { ImageLightbox } from "@shared/components/common/image-lightbox";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useCanvasStore } from "@shared/store/canvas-store";
-import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	createDocumentCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { File } from "lucide-react";
 import type { FC } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -42,20 +44,12 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 		 */
 		const [expanded, setExpanded] = useState(false);
 		const pictureRef = useRef<HTMLButtonElement>(null);
-		const setCanvasOpen = useUiPreferencesStore((s) => s.setCanvasOpen);
-		// Access canvas store methods directly via getState() if needed for click, or pass them down if they vary
-		// For this refactor, setFiles, setOpenTabs, setSelectedTab are part of the click handler,
-		// which is specific to this component's interaction, not the passive metadata collection.
-		// addMentionedFile is removed as its functionality is centralized.
-
-		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleSpreadsheetClick = useCallback(
 			async (file: string) => {
 				const title = getFileName(file);
 				if (isSpreadsheetFile(title)) {
-					const { setFiles, setOpenTabs, setSelectedTab } =
-						useCanvasStore.getState();
+					const { setFiles, openCanvasTab } = useCanvasStore.getState();
 					const normalizedPath = file.startsWith("file://")
 						? file.substring(7)
 						: file;
@@ -75,7 +69,6 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 							const conversationCanvasState =
 								state.conversations?.[conversationId];
 							const filesInState = conversationCanvasState?.files ?? [];
-							const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 							const updatedFiles = (() => {
 								const idx = filesInState.findIndex((d) => d.id === docId);
@@ -89,22 +82,17 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 								return [...filesInState, newDoc];
 							})();
 							setFiles(conversationId, updatedFiles);
-
-							const existsTab = openTabsInState.some((t) => t.id === docId);
-							const updatedTabs = existsTab
-								? openTabsInState
-								: [...openTabsInState, { id: docId, title }];
-							setOpenTabs(conversationId, updatedTabs);
-							setSelectedTab(conversationId, docId);
-							setCanvasOpen(true);
-							setViewMode(conversationId, "documents");
+							openCanvasTab(
+								conversationId,
+								createDocumentCanvasTab(docId, title),
+							);
 						}
 					} catch (error) {
 						console.error("Error processing spreadsheet file:", error);
 					}
 				}
 			},
-			[conversationId, setCanvasOpen, setViewMode],
+			[conversationId],
 		);
 
 		useEffect(() => {
@@ -187,8 +175,7 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 				onClick(file); // Pass the original file string (path or data URI)
 			};
 
-			const { setFiles, setOpenTabs, setSelectedTab } =
-				useCanvasStore.getState();
+			const { setFiles, openCanvasTab } = useCanvasStore.getState();
 
 			if (file.startsWith("data:") || file.startsWith("blob:")) {
 				// Handle base64 data URI or caller-owned blob preview URL
@@ -205,7 +192,6 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 					const state = useCanvasStore.getState();
 					const conversationCanvasState = state.conversations?.[conversationId];
 					const filesInState = conversationCanvasState?.files ?? [];
-					const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 					const updatedFiles = (() => {
 						const idx = filesInState.findIndex((d) => d.id === docId);
@@ -219,15 +205,7 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 						return [...filesInState, newDoc];
 					})();
 					setFiles(conversationId, updatedFiles);
-
-					const existsTab = openTabsInState.some((t) => t.id === docId);
-					const updatedTabs = existsTab
-						? openTabsInState
-						: [...openTabsInState, { id: docId, title }];
-					setOpenTabs(conversationId, updatedTabs);
-					setSelectedTab(conversationId, docId);
-					setCanvasOpen(true);
-					setViewMode(conversationId, "documents"); // Switch canvas view to documents
+					openCanvasTab(conversationId, createDocumentCanvasTab(docId, title));
 				} else {
 					// Not canvas supported, but it's a data URI.
 					// The server will handle it. For client-side, just call onClick.
@@ -256,7 +234,6 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 						const conversationCanvasState =
 							state.conversations?.[conversationId];
 						const filesInState = conversationCanvasState?.files ?? [];
-						const openTabsInState = conversationCanvasState?.openTabs ?? [];
 
 						const updatedFiles = (() => {
 							const idx = filesInState.findIndex((d) => d.id === docId);
@@ -270,15 +247,10 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 							return [...filesInState, newDoc];
 						})();
 						setFiles(conversationId, updatedFiles);
-
-						const existsTab = openTabsInState.some((t) => t.id === docId);
-						const updatedTabs = existsTab
-							? openTabsInState
-							: [...openTabsInState, { id: docId, title }];
-						setOpenTabs(conversationId, updatedTabs);
-						setSelectedTab(conversationId, docId);
-						setCanvasOpen(true);
-						setViewMode(conversationId, "documents"); // Switch canvas view to documents
+						openCanvasTab(
+							conversationId,
+							createDocumentCanvasTab(docId, title),
+						);
 						return;
 					}
 
@@ -297,14 +269,7 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 					return fallbackAction(message);
 				}
 			}
-		}, [
-			file,
-			onClick,
-			setCanvasOpen,
-			setViewMode,
-			conversationId,
-			handleSpreadsheetClick,
-		]);
+		}, [file, onClick, conversationId, handleSpreadsheetClick]);
 
 		const isPastedImage =
 			file.startsWith("data:image/") || file.startsWith("blob:");

@@ -338,6 +338,27 @@ export const CHAT_ROW_ACT_ATTR: Record<ChatRowAct, string> = {
  * than at the button the press landed on. `[data-session-row]` is that box, and
  * it is the same anchor the pin's own move-correction uses.
  */
+/**
+ * Resolve the focused conversation row's session id from any descendant inside
+ * `[data-session-row]`, or null when the press landed outside a session row.
+ *
+ * Pin moved into the unified row menu and Archive collapses into the menu below
+ * 240px (§8.3), so `⌘⇧P` and `⌘⇧A` dispatch directly to the sidebar's shared
+ * pin/archive handlers by session id rather than synthesizing `.click()` on
+ * DOM buttons that may not be mounted.
+ */
+export const chatRowActSessionId = (
+	target: EventTarget | null,
+): string | null => {
+	const element = target as {
+		closest?: (selector: string) => Element | null;
+	} | null;
+	if (typeof element?.closest !== "function") return null;
+	const row = element.closest("[data-session-row]");
+	const id = row?.getAttribute("data-session-row");
+	return id && id.length > 0 ? id : null;
+};
+
 export const chatRowActControl = (
 	target: EventTarget | null,
 	act: ChatRowAct,

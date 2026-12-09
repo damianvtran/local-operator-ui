@@ -589,30 +589,22 @@ test("the parked card names both exits", () => {
 	);
 });
 
-test("the run panel claims Escape from anywhere while it is open", () => {
+test("the unified RightCanvas claims Escape on document above the turn interrupt", () => {
 	/*
-	 * QA round 1's Q2, measured live: with the pane open and focus in the
-	 * composer, Escape interrupted the turn AND left the pane open - one press
-	 * acting on the lower rung while the higher one silently did nothing. The
-	 * ladder in `use-interrupt-on-escape.ts` lists the pane above the turn, so the
-	 * pane has to claim a press it did not originate.
-	 *
-	 * Source-level for the same reason as the card's: the guard lives in an effect
-	 * inside `RunPanel`, which needs refs, a store and Radix. The live half is
-	 * measured in `scripts/interrupt-esc-proof.mjs` (`pane.*` steps), where the
-	 * press is a real `Input.dispatchKeyEvent` and both the pane and the backend's
-	 * streaming state are read back.
+	 * QA round 1's Q2 + Slice 4 retirement of RunPanel: with a subagent/project/
+	 * browser tab open in the unified RightCanvas, Escape registers on `document`
+	 * and calls `stopPropagation()` + `preventDefault()`, sitting on rung 3 above
+	 * `useInterruptOnEscape`'s `window` listener while still yielding to overlay
+	 * layers and non-composer inputs (`ownsEscapeOutsideComposer`).
 	 */
 	const source = readFileSync(
-		"src/renderer/src/features/chat/components/run-details/run-panel.tsx",
+		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
 		"utf8",
 	);
+	assert.match(source, /if \(event\.key !== "Escape"\) return;/);
 	assert.match(
 		source,
-		/const escapeFromAnywhere =\s*\n?\s*event\.key === "Escape" && !event\.defaultPrevented;/,
+		/event\.preventDefault\(\);\s*\n\s*event\.stopPropagation\(\);/,
 	);
-	assert.match(
-		source,
-		/if \(!mine && !onDocument && !escapeFromAnywhere\) return;/,
-	);
+	assert.match(source, /document\.addEventListener\("keydown", onKeyDown\);/);
 });

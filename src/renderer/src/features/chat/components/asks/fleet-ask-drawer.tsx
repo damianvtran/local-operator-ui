@@ -68,7 +68,9 @@
  */
 
 import {
+	DrawerBackToTop,
 	DrawerTabs,
+	DrawerUpdates,
 	useSessionUnreadUpdates,
 } from "@features/notifications/components/drawer-updates";
 import { useNotificationDrawerTab } from "@features/notifications/drawer-tab-store";
@@ -135,6 +137,7 @@ import {
 	fileFleetAskCommand,
 	readAskAgentPlacement,
 } from "../../ask-command-actions";
+import { askBarMinimized } from "../../ask-open-policy";
 import { askRevisionEvidence, askWithLocalSettle } from "../../ask-queue";
 import type {
 	AskDismissReason,
@@ -203,6 +206,11 @@ export const FleetAskDrawer = ({
 	const setAskDrawerOpen = useUiPreferencesStore(
 		(state) => state.setAskDrawerOpen,
 	);
+	const setAskBarMode = useUiPreferencesStore((state) => state.setAskBarMode);
+	const requestAskBarFocus = useUiPreferencesStore(
+		(state) => state.requestAskBarFocus,
+	);
+	const drawerTab = useNotificationDrawerTab((state) => state.tab);
 	const setTab = useNotificationDrawerTab((state) => state.setTab);
 	const { client } = useOptionalQueryClient();
 	/*
@@ -515,28 +523,56 @@ export const FleetAskDrawer = ({
 				presentation={presentation}
 				tabs={
 					notificationsEnabled
-						? {
-								strip: (
-									<DrawerTabs
-										tab="all"
-										asks={
-											(rows ?? []).filter(
-												(ask) =>
-													ask.session_id === currentSessionId &&
-													ask.status === "open",
-											).length
-										}
-										unreadUpdates={unreadUpdates}
-										sessionless={!currentSessionId}
-										onTab={(tab) => {
-											if (tab === "all" || !currentSessionId) return;
-											setTab(tab);
-											setAskDrawerOpen(true, "session");
-										}}
-									/>
-								),
-								body: null,
-							}
+						? (() => {
+								const activeTab =
+									drawerTab === "updates" && currentSessionId
+										? "updates"
+										: "all";
+								return {
+									strip: (
+										<DrawerTabs
+											tab={activeTab}
+											asks={
+												(rows ?? []).filter(
+													(ask) =>
+														ask.session_id === currentSessionId &&
+														ask.status === "open",
+												).length
+											}
+											unreadUpdates={unreadUpdates}
+											sessionless={!currentSessionId}
+											onTab={(tab) => {
+												if (tab === "all") {
+													setTab("all");
+													return;
+												}
+												if (!currentSessionId) return;
+												if (tab === "updates") {
+													setTab("updates");
+													return;
+												}
+												// Session asks now live in the above-composer `<AskBar>`.
+												setTab(null);
+												setAskDrawerOpen(false, "fleet", { dismissSlot: true });
+												askBarMinimized.forget(currentSessionId);
+												setAskBarMode(currentSessionId, "expanded");
+												requestAskBarFocus({
+													sessionId: currentSessionId,
+													focus: true,
+												});
+											}}
+										/>
+									),
+									body:
+										activeTab === "updates" && currentSessionId ? (
+											<DrawerUpdates sessionId={currentSessionId} />
+										) : null,
+									action:
+										activeTab === "updates" ? (
+											<DrawerBackToTop tab="updates" />
+										) : undefined,
+								};
+							})()
 						: undefined
 				}
 				onClose={(options) => {

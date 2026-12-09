@@ -107,7 +107,7 @@
  * follow-up.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isEntryPoint } from "./entry-point.mjs";
 
@@ -392,7 +392,10 @@ function changedFiles(top, base) {
  * `scripts/linux/launcher.sh`: exit 1 with and without), so the report is what
  * decides whether this change has a violation or merely no verdict to give.
  */
-function biomeReport(biome, top, files) {
+const BIOME_BATCH_SIZE = 10;
+const BIOME_LARGE_FILE_BYTES = 512 * 1024;
+
+function biomeReportBatch(biome, top, files) {
 	const result = run(biome, ["check", "--reporter=json", ...files], {
 		cwd: top,
 	});
@@ -405,6 +408,70 @@ function biomeReport(biome, top, files) {
 		report = null;
 	}
 	return { status: result.status, stderr: result.stderr ?? "", report };
+}
+
+function biomeReport(biome, top, files) {
+	const largeFiles = [];
+	const regularFiles = [];
+	for (const file of files) {
+		let size = 0;
+		try {
+			size = statSync(join(top, file)).size;
+		} catch {
+			size = 0;
+		}
+		if (size > BIOME_LARGE_FILE_BYTES) largeFiles.push(file);
+		else regularFiles.push(file);
+	}
+	if (largeFiles.length === 0 && regularFiles.length <= BIOME_BATCH_SIZE) {
+		return biomeReportBatch(biome, top, files);
+	}
+	// Chunk large file lists and isolate oversized scripts (e.g. 2 MiB
+	// `renderer-driver.mjs`) so `biome --reporter=json` never exceeds V8's
+	// 512 MiB max string length when embedding full file text per warning.
+	const batches = [];
+	for (const file of largeFiles) batches.push([file]);
+	for (let i = 0; i < regularFiles.length; i += BIOME_BATCH_SIZE) {
+		batches.push(regularFiles.slice(i, i + BIOME_BATCH_SIZE));
+	}
+	let status = 0;
+	const stderrParts = [];
+	const diagnostics = [];
+	let changed = 0;
+	let unchanged = 0;
+	let anyReport = false;
+	let allNothingProcessed = true;
+	for (const chunk of batches) {
+		const batch = biomeReportBatch(biome, top, chunk);
+		const isNothingProcessed =
+			batch.status !== 0 &&
+			batch.report &&
+			examinedBy(batch.report) === 0 &&
+			NOTHING_PROCESSED.test(batch.stderr);
+		if (!isNothingProcessed) {
+			allNothingProcessed = false;
+			if (batch.status !== 0 && status === 0) status = batch.status ?? 1;
+		}
+		if (batch.stderr) stderrParts.push(batch.stderr);
+		if (batch.report) {
+			anyReport = true;
+			if (Array.isArray(batch.report.diagnostics)) {
+				for (const diagnostic of batch.report.diagnostics) {
+					if (diagnostic?.severity === "error") diagnostics.push(diagnostic);
+				}
+			}
+			changed += batch.report.summary?.changed ?? 0;
+			unchanged += batch.report.summary?.unchanged ?? 0;
+		}
+	}
+	if (allNothingProcessed && batches.length > 0 && status === 0) {
+		status = 1;
+	}
+	return {
+		status,
+		stderr: stderrParts.join("\n"),
+		report: anyReport ? { diagnostics, summary: { changed, unchanged } } : null,
+	};
 }
 
 /**

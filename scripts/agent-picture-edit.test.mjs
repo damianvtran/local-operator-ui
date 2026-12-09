@@ -260,7 +260,12 @@ const sentences = (markup) =>
 	[...markup.matchAll(/<span class="sr-only">([^<]*)<\/span>/g)].map(
 		(m) => m[1],
 	);
-const statusGlyphs = (markup) => markup.match(/lucide-check/g)?.length ?? 0;
+/*
+ * Unseen completion renders as a calm neutral unread dot (`data-unread-dot=""`,
+ * minimal-chrome redesign §8.5) instead of a bright green `lucide-check`.
+ */
+const statusGlyphs = (markup) =>
+	markup.match(/data-unread-dot=""/g)?.length ?? 0;
 
 test("a pictured row names its status once when the picture resolved", () => {
 	const r = statusRow({ agent_id: "agent-warm" });
@@ -574,8 +579,11 @@ test("a header with no bound agent mounts with no QueryClientProvider", () => {
 		);
 		assert.match(markup, new RegExp(TITLE), "the header drew its title");
 		assert.doesNotMatch(markup, /data-agent-mark/, "and no avatar");
-		/* The title row keeps the historical 20px line when no mark is drawn. */
-		assert.match(markup, /\bh-5\b[^"]*flex-wrap overflow-clip/);
+		/* The title row keeps the historical 20px single-line height when no mark is drawn. */
+		assert.match(
+			markup,
+			/(?:\boverflow-x-clip\b[^"]*\bh-5\b|\bh-5\b[^"]*\boverflow-x-clip\b)/,
+		);
 	}
 });
 
@@ -646,8 +654,11 @@ test("a regular (reactive) agent with no picture draws no mark and no box in the
 		assert.doesNotMatch(markup, /data-agent-mark/, JSON.stringify(profiles));
 		assert.doesNotMatch(markup, /data-agent-avatar-edit/);
 		assert.doesNotMatch(markup, /edit=picture/);
-		/* The title row keeps the pre-#1651 20px line: nothing reserved beside it. */
-		assert.match(markup, /\bh-5\b[^"]*flex-wrap overflow-clip/);
+		/* The title row keeps the pre-#1651 20px single-line height: nothing reserved beside it. */
+		assert.match(
+			markup,
+			/(?:\boverflow-x-clip\b[^"]*\bh-5\b|\bh-5\b[^"]*\boverflow-x-clip\b)/,
+		);
 	}
 });
 

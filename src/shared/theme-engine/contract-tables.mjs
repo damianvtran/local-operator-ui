@@ -2655,6 +2655,175 @@ export const CONTROLS = [
 		ink: "ink",
 		edge: false,
 	},
+	/*
+	 * MINIMAL CHROME REDESIGN SURFACES (spec §6.2 & §8):
+	 * Borderless tonal surfaces separated by ground steps (`canvas` -> `surface`
+	 * inline, `canvas` -> `elevated` + `shadow-overlay` overlay, outer `surface`
+	 * bar -> `elevated` active docked right-canvas tab, `elevated` overlay ->
+	 * `rowSelected` active overlay right-canvas tab, ghost new-chat splash triggers).
+	 * Each pair asserts text legibility across all 59 themes x 4 presets;
+	 * separation is a ground step rather than a 3:1 control stroke (`edge: false`).
+	 */
+	{
+		name: "overview card inline",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "overview card inline (muted)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "overview card inline (dim)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "overview card overlay",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "overview card overlay (muted)",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "overview card overlay (dim)",
+		on: ["canvas"],
+		fill: "elevated",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "overview count badge (neutral)",
+		on: ["surface", "elevated"],
+		fill: "rowHover",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "right canvas tab active (header)",
+		on: ["surface"],
+		fill: "elevated",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "right canvas tab active (overlay)",
+		on: ["elevated"],
+		fill: "rowSelected",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "right canvas tab inactive",
+		on: ["surface", "elevated"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "right canvas tab inactive (hover)",
+		on: ["surface", "elevated"],
+		fill: "rowHover",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "ask bar card",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "ask bar card (muted)",
+		on: ["canvas"],
+		fill: "surface",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target trigger",
+		on: ["canvas"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target trigger (active)",
+		on: ["canvas"],
+		fill: "rowSelected",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "new-chat splash target trigger (hover)",
+		on: ["canvas"],
+		fill: "rowHover",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "new-chat splash recent team",
+		on: ["canvas"],
+		fill: null,
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "sidebar row (rest muted)",
+		on: ["surface"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "sidebar section header",
+		on: ["surface"],
+		fill: null,
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		name: "sidebar team monogram",
+		on: ["surface", "rowSelected", "rowHover"],
+		fill: "elevated",
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
 ];
 
 /**
@@ -2808,9 +2977,24 @@ export const GRAPHICS = [
 		 * 7.33 / 6.91 / 6.61 (surface / hover / selected), worst palette duskfox on
 		 * rowSelected 4.43:1 - all above the floor.
 		 */
+		/*
+		 * CALM NEUTRAL RUNNING LANE (§8.5): 10x2px quiet `inkDim` bar under the
+		 * right-side status slot while background work runs. Owes SC 1.4.11 3:1
+		 * non-text contrast against `surface`, `rowSelected`, and `rowHover`.
+		 */
 		name: "session row running lane",
 		on: ["surface", "rowSelected", "rowHover"],
-		fg: "accent",
+		fg: "inkDim",
+	},
+	{
+		/*
+		 * SIDEBAR UNREAD COMPLETION DOT (§6.2 & §8.5): 6px calm neutral `inkMuted`
+		 * dot replacing the neon green checkmark on unread completed rows. Owes
+		 * SC 1.4.11 >= 3:1 UI-graphic contrast against all three sidebar row grounds.
+		 */
+		name: "sidebar unread dot",
+		on: ["surface", "rowSelected", "rowHover"],
+		fg: "inkMuted",
 	},
 	{
 		/*
@@ -3007,33 +3191,12 @@ export const GRAPHICS = [
 	},
 	{
 		/*
-		 * The checkpoint rail's marks (`checkpoint-model.ts` holds the role
-		 * map the rail paints; design D5, dsh rework 2026-09-29).
-		 *
-		 * A mark that is ALSO a control: each tick is a 3px bar inside a 24x12
-		 * invisible hit target, and it has to be findable at a glance — the rail
-		 * is the transcript's whole checkpoint navigation — while carrying no
-		 * label of its own, so there is no ink-on-fill pair for a `CONTROLS` row
-		 * and no edge to assert either. `inkDim` clears the graphic floor on
-		 * `canvas`, and the hover/focus step to `ink` needs no second row: it is a
-		 * role on a ground, one of the INKS x GROUNDS pairs asserted above. The
-		 * row is here because the role a mark PAINTS is the thing no palette
-		 * assertion can see — the "usage unmeasured mark" precedent directly
-		 * above: that mark shipped in the floor-exempt `inkDisabled` while sitting
-		 * under a green run.
+		 * The panel share meter's fill, drawn inside the same `border-control` track
+		 * `/usage` uses (its geometry is a port of that meter, one primitive instead
+		 * of one per panel). It is a fill that carries meaning — the length IS the
+		 * datum — so it sits on the graphic-object floor rather than being read as
+		 * decoration.
 		 */
-		name: "checkpoint rail tick",
-		on: ["canvas"],
-		fg: "inkDim",
-	},
-	/*
-	 * The panel share meter's fill, drawn inside the same `border-control` track
-	 * `/usage` uses (its geometry is a port of that meter, one primitive instead
-	 * of one per panel). It is a fill that carries meaning — the length IS the
-	 * datum — so it sits on the graphic-object floor rather than being read as
-	 * decoration.
-	 */
-	{
 		name: "panel proportion fill (accent)",
 		on: ["sunken"],
 		fg: "accent",
@@ -3384,6 +3547,25 @@ export const PERCEPTIBLE = [
 		 */
 		name: "turn answer rail",
 		role: "hairline",
+		on: ["canvas"],
+		minDeltaE: 4.0,
+	},
+	{
+		/*
+		 * The checkpoint rail's marks (`checkpoint-model.ts` holds the role map
+		 * the rail paints).
+		 *
+		 * Quiet user-turn navigation dashes (12x1.5px, scaled down at rest)
+		 * tucked into the transcript's inline-end gutter. The operator asked for
+		 * darker, smaller, more subtle side ticks so the rail stays out of the
+		 * way of prose, using `inkDisabled` at rest and stepping up to `inkDim`
+		 * on hover and `inkMuted` for the active turn. Held on the `PERCEPTIBLE`
+		 * floor (ΔE00 >= 4.0 on `canvas`, matching `turn answer rail` above;
+		 * fleet minimum authored is 12.56 ΔE00 on `linen`) so no theme can
+		 * collapse the ticks into `canvas` while keeping them genuinely subtle.
+		 */
+		name: "checkpoint rail tick",
+		role: "inkDisabled",
 		on: ["canvas"],
 		minDeltaE: 4.0,
 	},

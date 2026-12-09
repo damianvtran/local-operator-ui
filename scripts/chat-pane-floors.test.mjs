@@ -148,20 +148,6 @@ test("the chat column's floor is declared once, in two spellings that agree", ()
 		"the column must still grow from that basis",
 	);
 
-	const source = read(CONTENT);
-	/*
-	 * The fallback is the MODULE's constant now rather than a literal, and that is the
-	 * stronger form of the same assertion: `CHAT_COLUMN_MIN_PX = CHAT_PANE_MIN_PX`
-	 * cannot drift from the number §B1's bands are argued from, while a literal 480
-	 * here could. The class above is compared against the module's value in its own
-	 * test, so the two spellings are still pinned to each other - through the one
-	 * source, which is what "declared once" is supposed to mean.
-	 */
-	assert.match(
-		source,
-		/const CHAT_COLUMN_MIN_PX = CHAT_PANE_MIN_PX;/,
-		"`CHAT_COLUMN_MIN_PX` no longer takes its value from `CHAT_PANE_MIN_PX` (`chat-sidebar-layout.ts`): a literal here is the second source this test exists to stop",
-	);
 	assert.equal(
 		declared,
 		CHAT_PANE_MIN_PX,
@@ -190,42 +176,16 @@ test("§B1's floor is APPLIED, and the test no longer allows otherwise", () => {
 	);
 });
 
-test("the right pane's capacity is the row minus the column's floor, measured", () => {
+test("the right pane's capacity is derived from the measured row via canvasDockWidth", () => {
 	const source = read(CONTENT);
 	const prefs = read(PREFS);
-	/*
-	 * The measurement itself, pinned as a SHAPE: the floor is read back from the
-	 * element's computed style (with the constant as the unparseable fallback), and
-	 * the capacity is the row's width minus it. `canvasDockWidth`, and every pane's
-	 * capacity, is this subtraction under the slot's one ceiling.
-	 */
 	assert.match(
 		source,
-		/Number\.parseFloat\(getComputedStyle\(column\)\.minWidth\)/,
-		"the capacity no longer reads the column's floor from the element: a number assumed in the component is how the floor and the arithmetic drift apart",
+		/const canvasSlotCapacity =\s*paneRowWidth > 0 \? canvasDockWidth\(paneRowWidth\) : canvasWidth;/,
+		"the unified right canvas capacity must derive from `canvasDockWidth(paneRowWidth)` (row minus CHAT_PANE_MIN_PX)",
 	);
-	assert.match(
-		source,
-		/const capacity = row\.getBoundingClientRect\(\)\.width - columnFloor/,
-		"the capacity is no longer (row - floor): §I's `available - 480` is exactly this subtraction",
-	);
-	/*
-	 * And the pane's own contract floor, which is the number that decides whether a
-	 * docked pane is possible at all: §I's third rule (the run panel has no overlay
-	 * mode to enter - "it obeys the same 480 floor and closes itself rather than
-	 * squeezing the chat below it") is a decision about `capacity < this`.
-	 */
-	/*
-	 * The floor's DECLARATION is read from the store since the #677 review
-	 * (D2) - the resolver compares against it - and `chat-content.tsx` keeps
-	 * the use the rule below argues from (the run separator's contract call,
-	 * `min: RUN_PANEL_MIN_PX`).
-	 */
 	const panelFloor = /export const RUN_PANEL_MIN_PX = (\d+);/.exec(prefs);
-	assert.ok(
-		panelFloor,
-		"`RUN_PANEL_MIN_PX` is gone: §I's third rule is a comparison against it",
-	);
+	assert.ok(panelFloor, "`RUN_PANEL_MIN_PX` is gone from ui-preferences-store");
 	assert.ok(
 		Number(panelFloor[1]) >= 320,
 		`the right pane's contract floor dropped to ${panelFloor[1]}; below 320 a docked pane cannot render its own content`,
@@ -343,72 +303,32 @@ test("one ceiling means the run pane's 1600px/stored-1000 case announces value =
 	);
 });
 
-test("the browser and console separators read the contract, and a write the row cannot host is refused on all three (D4)", () => {
+test("the unified right canvas separator reads the contract and refuses writes the row cannot host (D4)", () => {
 	const content = read(CONTENT);
-	for (const pane of ["browser", "console"]) {
-		assert.ok(
-			content.includes(`sidebarWidth={${pane}Divider.value}`),
-			`the ${pane} separator is no longer handed the DRAWN width from the contract`,
-		);
-		assert.ok(
-			!content.includes(
-				`sidebarWidth={effective${pane === "browser" ? "Browser" : "Console"}PanelWidth}`,
-			),
-			`the ${pane} separator is handed the preference again`,
-		);
-		assert.ok(
-			content.includes(`if (!${pane}Divider.resizable) return;`),
-			`the ${pane} separator no longer refuses a write the row cannot host`,
-		);
-	}
 	assert.ok(
-		content.includes("if (!runDivider.resizable) return;"),
-		"the run separator no longer refuses a write the row cannot host",
+		content.includes("sidebarWidth={canvasDivider.value}"),
+		"the unified canvas separator is no longer handed the DRAWN width from the contract",
 	);
-	// The capacity each of the two derives is the row minus the conversation's
-	// floor - the same subtraction the run panel measures from its elements.
 	assert.ok(
-		content.includes("Math.max(0, paneRowWidth - CHAT_PANE_MIN_PX)"),
-		"the browser/console capacity no longer derives from the measured row",
+		content.includes("if (!canvasDivider.resizable) return;"),
+		"the unified canvas separator no longer refuses a write the row cannot host",
+	);
+	assert.ok(
+		content.includes("canvasDockWidth(paneRowWidth)"),
+		"the unified canvas capacity no longer derives from the measured row via canvasDockWidth",
 	);
 });
 
-test("every effective*PanelWidth in the slot is the shared width held by rightSlotPaneWidth", () => {
+test("the unified right canvas width comes from resolveRightCanvasWidth with no hand-rolled clamp", () => {
 	const content = read(CONTENT);
-	/*
-	 * THE WIRING HALF OF THE ONE-BAND RULE (review round 1, MINOR-2). The resolver
-	 * tests drive `resolveRightSlotWidth`, and this file greps `chat-content.tsx`
-	 * elsewhere, but nothing pinned that the four panes this component DRAWS take
-	 * their width from `rightSlotPaneWidth`. Reverting one of them to a hand-rolled
-	 * clamp (`Math.max(floor, rightSlotWidth || DEFAULT)`) leaves the slot's
-	 * separator announcing one width and that pane drawing another - the exact drift
-	 * the one band removes - and every other assertion here still passes.
-	 */
-	for (const [name, floor] of [
-		["effectiveRunPanelWidth", "RUN_PANEL_MIN_PX"],
-		["effectiveBrowserPanelWidth", "BROWSER_PANEL_MIN_PX"],
-		["effectiveConsolePanelWidth", "CONSOLE_PANEL_MIN_PX"],
-		["effectiveCodePanelWidth", "RUN_PANEL_MIN_PX"],
-	])
-		assert.match(
-			content,
-			new RegExp(
-				`const ${name} = rightSlotPaneWidth\\(\\s*${floor},\\s*rightSlotWidth,?\\s*\\);`,
-			),
-			`\`${name}\` no longer comes from \`rightSlotPaneWidth(${floor}, rightSlotWidth)\`: the pane would draw a width the slot's separator does not announce`,
-		);
-	/*
-	 * Exactly four, and no pane clamped beside them: a fifth call or a bare
-	 * `Math.max(...rightSlotWidth...)` is the second way this file exists to stop.
-	 */
-	assert.equal(
-		content.split("rightSlotPaneWidth(").length - 1,
-		4,
-		"the slot draws from exactly the four `rightSlotPaneWidth` calls above",
+	assert.match(
+		content,
+		/const canvasWidth = resolveRightCanvasWidth\(\{[\s\S]*?rowWidth:\s*paneRowWidth,[\s\S]*?rightSlotWidth,[\s\S]*?tabFloor:\s*activeTabFloor,[\s\S]*?\}\);/,
+		"`canvasWidth` must resolve through `resolveRightCanvasWidth` with the active tab's floor",
 	);
 	assert.ok(
 		!HAND_ROLLED_CLAMP.test(content),
-		"a pane clamps `rightSlotWidth` itself again; the slot's floor and ceiling belong to `rightSlotPaneWidth`",
+		"a pane clamps `rightSlotWidth` itself again; the slot's floor and ceiling belong to the store resolver",
 	);
 });
 
@@ -482,9 +402,9 @@ test("the canvas docks at min(RIGHT_SLOT_MAX_PX, available - 480), or stops dock
 test("the sidebar's render cap preserves the chat floor at the app minimum", () => {
 	assert.equal(SIDEBAR_COLLAPSED_WIDTH, 56);
 	assert.equal(SIDEBAR_DEFAULT_WIDTH, 260);
-	assert.equal(PANEL_RAIL_WIDTH_PX, 44);
+	assert.equal(PANEL_RAIL_WIDTH_PX, 0);
 	const capacity = sidebarDockCapacity(800);
-	assert.equal(capacity, 276);
+	assert.equal(capacity, 320);
 	assert.equal(capacity + CHAT_PANE_MIN_PX + PANEL_RAIL_WIDTH_PX, 800);
 	/* A wide window does not cap the user's 220-560px drag range further. */
 	assert.equal(sidebarDockCapacity(1380), 560);
@@ -658,29 +578,16 @@ test("the seam inset is gated on a separator actually being drawn", () => {
 		"`rightPaneDocked` is no longer a named constant in `chat-content.tsx`; the seam inset's gate cannot be read",
 	);
 	const flattened = definition[1].replace(/\s+/g, " ");
-	for (const pair of [
-		"isCanvasOpen && canvasDocked",
-		"sessionAsksOpen && canvasDocked",
-	])
-		assert.ok(
-			flattened.includes(pair),
-			`\`rightPaneDocked\` no longer carries \`${pair}\`: \`canvasDocked\` alone means the row is wide enough to dock, which is true with the canvas closed - the inset then applies to every chat on a wide window (review round 1, BLOCKER)`,
-		);
-	for (const flag of [
-		"isRunPanelOpen",
-		"isBrowserPaneOpen",
-		"isConsolePaneOpen",
-		"isCodeReviewPaneOpen",
-	])
-		assert.ok(
-			definition[1].includes(flag),
-			`\`rightPaneDocked\` dropped \`${flag}\`, so a docked pane no longer earns the inset and its scrollbar goes back under the separator's band`,
-		);
-	const stripped = definition[1]
-		.replace(/\(\s*isCanvasOpen && canvasDocked\s*\)/g, "")
-		.replace(/\(\s*sessionAsksOpen && canvasDocked\s*\)/g, "");
+	assert.ok(
+		flattened.includes("isRightCanvasOpen && canvasDocked"),
+		"`rightPaneDocked` no longer carries `isRightCanvasOpen && canvasDocked`: `canvasDocked` alone means the row is wide enough to dock, which is true with the canvas closed - the inset then applies to every chat on a wide window (review round 1, BLOCKER)",
+	);
+	const stripped = definition[1].replace(
+		/\(?\s*isRightCanvasOpen && canvasDocked\s*\)?/g,
+		"",
+	);
 	assert.ok(
 		!/\bcanvasDocked\b/.test(stripped),
-		"`rightPaneDocked` still reads `canvasDocked` outside the canvas families' open pairs; a bare `canvasDocked` is true with every pane closed and insets every chat on a wide window",
+		"`rightPaneDocked` still reads `canvasDocked` outside the open pair; a bare `canvasDocked` is true with every pane closed and insets every chat on a wide window",
 	);
 });

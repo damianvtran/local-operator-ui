@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "智能体问题",
+	"ui.chat.ask_bar.prev_question": "上一个问题",
+	"ui.chat.ask_bar.next_question": "下一个问题",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, other {提问后有#条消息}}",
+	"ui.chat.ask_bar.minimize": "收起问题",
+	"ui.chat.ask_bar.expand": "展开问题",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, other {#个问题待回答}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1个问题待回答——{preview}",
+	"ui.chat.ask_bar.back": "上一步",
+	"ui.chat.ask_bar.next": "下一步",
+	"ui.chat.ask_bar.submit": "提交",
+	"ui.chat.ask_bar.submit_all": "全部提交（{count, number, ::group-off}）",
+	"ui.chat.ask_bar.submit_partial": "提交已答的{count, number, ::group-off}项",
+	"ui.chat.ask_bar.submitting": "正在提交……",
+	"ui.chat.ask_bar.dismiss_menu_label": "关闭选项"
+}

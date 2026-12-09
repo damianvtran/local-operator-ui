@@ -38,10 +38,6 @@
 
 import { pressLandsOnOverlay } from "@features/chat/keyboard-scopes";
 import {
-	panelRailDoorPresent,
-	togglePanelRailItem,
-} from "@shared/components/navigation/panel-rail-actions";
-import {
 	panelIdentityFor,
 	panelSessionIdOfView,
 	useCanonicalSessionsStore,
@@ -55,6 +51,11 @@ import { consoleOwnerForView } from "../../../../shared/console-owner";
 import { chordFromEvent } from "./chord-capture";
 import { buildChordMap } from "./keymap-chord";
 import type { ActionId, ShortcutBindings } from "./keymap-registry";
+import {
+	type WorkspacePanelActionId,
+	runWorkspacePanelAction,
+	workspacePanelDoorPresent,
+} from "./workspace-panel-actions";
 
 /**
  * The press, as the decision reads it — structural, so a test can build one.
@@ -96,21 +97,18 @@ export function keymapEventAction(
 	const actionId = buildChordMap(source.bindings).get(chord);
 	if (actionId === undefined) return null;
 	if (pressLandsOnOverlay(press.target)) return null;
-	if (!panelRailDoorPresent(railIdOf(actionId), source.route)) return null;
+	if (!workspacePanelDoorPresent(source.route, panelActionIdOf(actionId))) {
+		return null;
+	}
 	return actionId;
 }
 
 /**
- * The rail item an action drives.
- *
- * Every shipped id is `panel.<rail item>` by construction (the six actions ARE
- * the six doors), so the suffix IS the rail id — one vocabulary, sliced rather
- * than re-listed, so a seventh action cannot be added with the mapping left
- * behind. The cast is the price of the slice; a new id that is not a rail item
- * is a compile-time question for the registry's union.
+ * The workspace panel action an `ActionId` drives. Every panel `ActionId` uses
+ * the `panel.<target>` vocabulary so persisted shortcut overrides stay intact.
  */
-const railIdOf = (actionId: ActionId) =>
-	actionId.slice("panel.".length) as Parameters<typeof togglePanelRailItem>[0];
+const panelActionIdOf = (actionId: ActionId): WorkspacePanelActionId =>
+	actionId.slice("panel.".length) as WorkspacePanelActionId;
 
 /**
  * Run one action: the toggle functions are the rail's — one path, two doors
@@ -142,10 +140,11 @@ function runKeymapAction(actionId: ActionId): void {
 		sessions.activeDraftKey !== null,
 		sessionId,
 	);
-	togglePanelRailItem(railIdOf(actionId), {
+	const routeMounted = useUiPreferencesStore.getState().rightSlotRoute.mounted;
+	runWorkspacePanelAction(panelActionIdOf(actionId), {
 		sessionId,
 		consoleOwner,
-		askScope: sessionId === null ? "fleet" : "session",
+		askScope: !routeMounted || sessionId === null ? "fleet" : "session",
 		/*
 		 * THE CANVAS STORE'S KEY, derived the way the chat page keys the pane it
 		 * renders (`panelIdentityFor`, `chat-page.tsx`): the session id once there

@@ -241,7 +241,7 @@ type CloseFocusPending = {
 // The `animate` prop this slot used to take is gone with the pulse it drove:
 // loading now spins for every tab (below), so there is no per-call-site
 // motion left to switch.
-const TabMark: FC<{
+export const TabMark: FC<{
 	tab: BrowserTabView;
 	showOwnership?: boolean;
 	waitingOrdinal?: number;

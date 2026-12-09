@@ -190,7 +190,7 @@ test("one row per action: the labels, the default chord, and the unset state", a
 		for (const label of [
 			"Console",
 			"Canvas",
-			"Run details",
+			"Overview",
 			"Asks",
 			"Browser",
 			"Code review",
@@ -201,7 +201,7 @@ test("one row per action: the labels, the default chord, and the unset state", a
 		   the display tables' own fallback, same as everywhere else in this tree. */
 		assert.equal(api.$(FIELD_SELECTOR("Console")).value, "Ctrl+J");
 		assert.equal(api.$(FIELD_SELECTOR("Canvas")).value, "Ctrl+Shift+C");
-		for (const label of ["Run details", "Asks", "Browser", "Code review"]) {
+		for (const label of ["Overview", "Asks", "Browser", "Code review"]) {
 			assert.equal(api.$(FIELD_SELECTOR(label)).value, "No shortcut");
 		}
 		/*
@@ -212,7 +212,7 @@ test("one row per action: the labels, the default chord, and the unset state", a
 		assert.equal(api.$$("button").length, 2);
 		assert.ok(api.$(CLEAR_SELECTOR("Console")));
 		assert.ok(api.$(CLEAR_SELECTOR("Canvas")));
-		for (const label of ["Run details", "Asks", "Browser", "Code review"]) {
+		for (const label of ["Overview", "Asks", "Browser", "Code review"]) {
 			assert.equal(
 				api.$(CLEAR_SELECTOR(label)),
 				null,

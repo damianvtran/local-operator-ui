@@ -1,31 +1,37 @@
+import {
+	BROWSER_PANEL_MIN_PX,
+	CANVAS_PANE_MIN_PX,
+	CONSOLE_PANEL_MIN_PX,
+} from "@features/chat/chat-sidebar-layout";
+import type { CanvasDocument } from "@features/chat/types/canvas";
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 
+let rightCanvasOpenHandler: ((open: boolean) => void) | null = null;
+
 /**
- * Type for a single canvas tab (could be extended as needed)
+ * Register the host callback that syncs `isRightCanvasOpen` in
+ * `ui-preferences-store` when canvas tabs open or empty out, keeping
+ * `canvas-store` decoupled from the preferences/sidebar module graph.
+ */
+export function registerRightCanvasOpenHandler(
+	handler: (open: boolean) => void,
+): void {
+	rightCanvasOpenHandler = handler;
+}
+
+/**
+ * Type for a single legacy document canvas tab.
  */
 export type CanvasTab = {
 	id: string;
 	title: string;
 };
 
-import type { CanvasDocument } from "@features/chat/types/canvas";
-
 /**
- * Type for the canvas view mode: which record the pane is showing.
- *
- * `goals` is additive and LAST (documents → files → variables → goals: from "what
- * you made" to "what you intended"). It is a session-scoped RECORD rather than an
- * artifact, which is the characterisation `variables` already broke — session state
- * extracted during the session, not a file — so the union extends without changing
- * what the switcher means. A conversation persisted at `variables` or `documents`
- * keeps its stored value: nothing here renumbers, so no migration is owed.
- *
- * `projects` is appended after `goals` on the same terms: the projects this
- * conversation is linked to, a record ABOUT the session held by the project
- * registry. The pane resolves a stored value against the views it offers, so a
- * build that drops a mode falls back to `documents` rather than drawing nothing.
+ * Legacy canvas view mode kept for backwards compatibility with callers and
+ * persisted pre-Slice-4 blobs.
  */
 export type CanvasViewMode =
 	| "documents"
@@ -34,57 +40,414 @@ export type CanvasViewMode =
 	| "goals"
 	| "projects";
 
-/**
- * The canvas's OWN views: every mode but `projects`, which the rail reaches
- * through a door of its own (the linked-projects item). The canvas door, its
- * chord and the header's canvas row open one of these, never Projects — see
- * `lastCanvasView` and `canvasDoorView` for why that has to be remembered.
- */
 export type CanvasOwnViewMode = Exclude<CanvasViewMode, "projects">;
 
 /**
- * State for a single conversation's canvas
+ * Unified discriminated union for every tab hostable inside the Right Canvas
+ * (`redesign-spec.md` §4.1).
+ */
+export type RightCanvasTab =
+	| {
+			id: `doc:${string}`;
+			kind: "document";
+			documentId: string;
+			title: string;
+	  }
+	| { id: "files"; kind: "files" }
+	| {
+			id: `browser:${number}` | "browser:pending";
+			kind: "browser";
+			browserTabId: number | null;
+			title?: string;
+	  }
+	| { id: "console"; kind: "console" }
+	| { id: "code-review"; kind: "code-review" }
+	| {
+			id: `project:${string}` | "project:list";
+			kind: "project";
+			projectId: string | null;
+			title?: string;
+	  }
+	| {
+			id: `subagent:${string}`;
+			kind: "subagent";
+			childId: string;
+			title?: string;
+	  }
+	| { id: "variables"; kind: "variables" }
+	| { id: "goals"; kind: "goals" };
+
+/** Live projection summary fed into `syncBrowserTabs`. */
+export type LiveBrowserTabSummary = {
+	tabId: number;
+	title?: string;
+	url?: string;
+};
+
+/** Helper constructors for typed `RightCanvasTab` entries. */
+export const createDocumentCanvasTab = (
+	documentId: string,
+	title: string,
+): Extract<RightCanvasTab, { kind: "document" }> => ({
+	id: `doc:${documentId}`,
+	kind: "document",
+	documentId,
+	title,
+});
+
+export const createBrowserCanvasTab = (
+	browserTabId: number | null,
+	title?: string,
+): Extract<RightCanvasTab, { kind: "browser" }> => ({
+	id: browserTabId === null ? "browser:pending" : `browser:${browserTabId}`,
+	kind: "browser",
+	browserTabId,
+	...(title ? { title } : {}),
+});
+
+export const createProjectCanvasTab = (
+	projectId: string | null,
+	title?: string,
+): Extract<RightCanvasTab, { kind: "project" }> => ({
+	id: projectId === null ? "project:list" : `project:${projectId}`,
+	kind: "project",
+	projectId,
+	...(title ? { title } : {}),
+});
+
+export const createSubagentCanvasTab = (
+	childId: string,
+	title?: string,
+): Extract<RightCanvasTab, { kind: "subagent" }> => ({
+	id: `subagent:${childId}`,
+	kind: "subagent",
+	childId,
+	...(title ? { title } : {}),
+});
+
+export const FILES_CANVAS_TAB: Extract<RightCanvasTab, { kind: "files" }> = {
+	id: "files",
+	kind: "files",
+};
+
+export const CONSOLE_CANVAS_TAB: Extract<RightCanvasTab, { kind: "console" }> =
+	{
+		id: "console",
+		kind: "console",
+	};
+
+export const CODE_REVIEW_CANVAS_TAB: Extract<
+	RightCanvasTab,
+	{ kind: "code-review" }
+> = {
+	id: "code-review",
+	kind: "code-review",
+};
+
+export const VARIABLES_CANVAS_TAB: Extract<
+	RightCanvasTab,
+	{ kind: "variables" }
+> = {
+	id: "variables",
+	kind: "variables",
+};
+
+export const GOALS_CANVAS_TAB: Extract<RightCanvasTab, { kind: "goals" }> = {
+	id: "goals",
+	kind: "goals",
+};
+
+/**
+ * Minimum docked width floor for a Right Canvas tab (`redesign-spec.md` §4.4):
+ * `browser` and `console` require 480px; every other tab kind requires 400px.
+ */
+export function rightCanvasTabFloor(
+	tab: RightCanvasTab | null | undefined,
+): number {
+	if (tab?.kind === "browser") return BROWSER_PANEL_MIN_PX;
+	if (tab?.kind === "console") return CONSOLE_PANEL_MIN_PX;
+	return CANVAS_PANE_MIN_PX;
+}
+
+/**
+ * Resolve the active tab from a conversation's Right Canvas state, falling back
+ * to the first open tab when `activeTabId` is unset or stale.
+ */
+export function resolveActiveRightCanvasTab(
+	conversation:
+		| Pick<ConversationCanvasState, "tabs" | "activeTabId">
+		| undefined,
+): RightCanvasTab | null {
+	if (!conversation || conversation.tabs.length === 0) return null;
+	if (conversation.activeTabId) {
+		const found = conversation.tabs.find(
+			(tab) => tab.id === conversation.activeTabId,
+		);
+		if (found) return found;
+	}
+	return conversation.tabs[0] ?? null;
+}
+
+/**
+ * Pure helper: idempotently insert or update a tab (inserting right after the
+ * active tab when new, or preserving order while refreshing title when present).
+ */
+export function insertOrActivateCanvasTab(
+	tabs: readonly RightCanvasTab[],
+	activeTabId: string | null,
+	tab: RightCanvasTab,
+): { tabs: RightCanvasTab[]; activeTabId: string } {
+	const existingIndex = tabs.findIndex((item) => item.id === tab.id);
+	if (existingIndex >= 0) {
+		const existing = tabs[existingIndex];
+		const updated = mergeCanvasTabMetadata(existing, tab);
+		if (updated === existing) {
+			return { tabs: tabs as RightCanvasTab[], activeTabId: tab.id };
+		}
+		const next = [...tabs];
+		next[existingIndex] = updated;
+		return { tabs: next, activeTabId: tab.id };
+	}
+	const activeIndex = activeTabId
+		? tabs.findIndex((item) => item.id === activeTabId)
+		: -1;
+	const insertAt = activeIndex >= 0 ? activeIndex + 1 : tabs.length;
+	const next = [...tabs.slice(0, insertAt), tab, ...tabs.slice(insertAt)];
+	return { tabs: next, activeTabId: tab.id };
+}
+
+function mergeCanvasTabMetadata(
+	existing: RightCanvasTab,
+	incoming: RightCanvasTab,
+): RightCanvasTab {
+	if (existing.kind !== incoming.kind) return incoming;
+	if (
+		existing.kind === "document" &&
+		incoming.kind === "document" &&
+		incoming.title &&
+		incoming.title !== existing.title
+	) {
+		return { ...existing, title: incoming.title };
+	}
+	if (
+		(existing.kind === "browser" && incoming.kind === "browser") ||
+		(existing.kind === "project" && incoming.kind === "project") ||
+		(existing.kind === "subagent" && incoming.kind === "subagent")
+	) {
+		if (incoming.title && incoming.title !== existing.title) {
+			return { ...existing, title: incoming.title };
+		}
+	}
+	return existing;
+}
+
+/**
+ * Pure helper: remove `tabId` and pick the adjacent tab (right neighbor first,
+ * otherwise previous tab, or `null` when the last tab closes).
+ */
+export function removeCanvasTab(
+	tabs: readonly RightCanvasTab[],
+	activeTabId: string | null,
+	tabId: string,
+): {
+	tabs: RightCanvasTab[];
+	activeTabId: string | null;
+	removed: RightCanvasTab | null;
+} {
+	const index = tabs.findIndex((tab) => tab.id === tabId);
+	if (index < 0) {
+		return { tabs: tabs as RightCanvasTab[], activeTabId, removed: null };
+	}
+	const removed = tabs[index];
+	const nextTabs = [...tabs.slice(0, index), ...tabs.slice(index + 1)];
+	if (nextTabs.length === 0) {
+		return { tabs: nextTabs, activeTabId: null, removed };
+	}
+	if (activeTabId !== tabId) {
+		const stillPresent =
+			activeTabId !== null && nextTabs.some((tab) => tab.id === activeTabId);
+		return {
+			tabs: nextTabs,
+			activeTabId: stillPresent ? activeTabId : nextTabs[0].id,
+			removed,
+		};
+	}
+	const nextActive = nextTabs[index] ?? nextTabs[index - 1] ?? null;
+	return {
+		tabs: nextTabs,
+		activeTabId: nextActive?.id ?? null,
+		removed,
+	};
+}
+
+/**
+ * Pure helper: reconcile conversation-scoped live browser tabs into the unified
+ * tab strip WITHOUT stealing focus on background agent tab creation.
+ *
+ * - Upgrades `"browser:pending"` in-place to the first unrepresented live tab
+ *   (preferring `activeBrowserTabId` when provided).
+ * - Drops closed `browser:<id>` entries (and selects an adjacent tab if active).
+ * - Appends newly opened background browser tabs without changing `activeTabId`.
+ * - Returns `changed: false` when nothing moved so Zustand skips state writes.
+ */
+export function reconcileBrowserTabs(
+	tabs: readonly RightCanvasTab[],
+	activeTabId: string | null,
+	liveTabs: readonly LiveBrowserTabSummary[],
+	activeBrowserTabId?: number | null,
+): {
+	tabs: RightCanvasTab[];
+	activeTabId: string | null;
+	changed: boolean;
+	emptied: boolean;
+} {
+	const liveById = new Map<number, LiveBrowserTabSummary>();
+	for (const live of liveTabs) {
+		liveById.set(live.tabId, live);
+	}
+
+	const existingBrowserIds = new Set<number>();
+	for (const tab of tabs) {
+		if (tab.kind === "browser" && tab.browserTabId !== null) {
+			if (liveById.has(tab.browserTabId)) {
+				existingBrowserIds.add(tab.browserTabId);
+			}
+		}
+	}
+
+	// Candidate live tab to promote `"browser:pending"` into.
+	const unrepresentedLive = liveTabs.filter(
+		(live) => !existingBrowserIds.has(live.tabId),
+	);
+	const promoteCandidate =
+		(activeBrowserTabId != null
+			? unrepresentedLive.find((live) => live.tabId === activeBrowserTabId)
+			: undefined) ??
+		unrepresentedLive[unrepresentedLive.length - 1] ??
+		null;
+
+	let changed = false;
+	let nextActiveTabId = activeTabId;
+	let activeRemovedIndex = -1;
+	const representedAfterPass1 = new Set<number>();
+	const nextTabs: RightCanvasTab[] = [];
+
+	for (let index = 0; index < tabs.length; index += 1) {
+		const tab = tabs[index];
+		if (tab.kind !== "browser") {
+			nextTabs.push(tab);
+			continue;
+		}
+		if (tab.browserTabId === null) {
+			if (promoteCandidate !== null) {
+				const promoted = createBrowserCanvasTab(
+					promoteCandidate.tabId,
+					promoteCandidate.title || promoteCandidate.url,
+				);
+				nextTabs.push(promoted);
+				representedAfterPass1.add(promoteCandidate.tabId);
+				if (nextActiveTabId === tab.id) {
+					nextActiveTabId = promoted.id;
+				}
+				changed = true;
+			} else if (liveTabs.length === 0) {
+				// Keep `"browser:pending"` while the conversation has no browser tabs yet
+				// so the user sees the empty Browser surface instead of closing immediately.
+				nextTabs.push(tab);
+			} else {
+				// Live tabs already exist and are represented; drop redundant pending placeholder.
+				if (nextActiveTabId === tab.id) {
+					const fallbackLiveId =
+						activeBrowserTabId != null && liveById.has(activeBrowserTabId)
+							? activeBrowserTabId
+							: liveTabs[0].tabId;
+					nextActiveTabId = `browser:${fallbackLiveId}`;
+				}
+				changed = true;
+			}
+			continue;
+		}
+		const live = liveById.get(tab.browserTabId);
+		if (!live) {
+			if (nextActiveTabId === tab.id) {
+				activeRemovedIndex = nextTabs.length;
+			}
+			changed = true;
+			continue;
+		}
+		representedAfterPass1.add(live.tabId);
+		const nextTitle = live.title || live.url || tab.title;
+		if (nextTitle !== tab.title) {
+			nextTabs.push({ ...tab, title: nextTitle });
+			changed = true;
+		} else {
+			nextTabs.push(tab);
+		}
+	}
+
+	// Append newly created conversation browser tabs WITHOUT stealing active focus.
+	for (const live of liveTabs) {
+		if (representedAfterPass1.has(live.tabId)) continue;
+		nextTabs.push(createBrowserCanvasTab(live.tabId, live.title || live.url));
+		changed = true;
+	}
+
+	if (activeRemovedIndex >= 0) {
+		const neighbor =
+			nextTabs[activeRemovedIndex] ??
+			nextTabs[activeRemovedIndex - 1] ??
+			nextTabs[0] ??
+			null;
+		nextActiveTabId = neighbor?.id ?? null;
+	} else if (
+		nextActiveTabId !== null &&
+		!nextTabs.some((tab) => tab.id === nextActiveTabId)
+	) {
+		nextActiveTabId = nextTabs[0]?.id ?? null;
+		changed = true;
+	} else if (nextActiveTabId === null && nextTabs.length > 0) {
+		nextActiveTabId = nextTabs[0].id;
+		changed = true;
+	}
+
+	const emptied = tabs.length > 0 && nextTabs.length === 0;
+	if (!changed && nextActiveTabId === activeTabId) {
+		return {
+			tabs: tabs as RightCanvasTab[],
+			activeTabId,
+			changed: false,
+			emptied: false,
+		};
+	}
+	return {
+		tabs: nextTabs,
+		activeTabId: nextActiveTabId,
+		changed: true,
+		emptied,
+	};
+}
+
+/**
+ * State for a single conversation's Right Canvas.
  */
 export type ConversationCanvasState = {
 	isOpen: boolean;
+	/** Unified ordered tab list (`redesign-spec.md` §4.1). */
+	tabs: RightCanvasTab[];
+	/** Active tab ID within `tabs`, or `null` when empty. */
+	activeTabId: string | null;
 	openTabs: CanvasTab[];
 	selectedTabId: string | null;
 	files: CanvasDocument[];
 	mentionedFiles: CanvasDocument[];
 	viewMode: CanvasViewMode;
-	/**
-	 * The last NON-projects view this conversation's canvas showed (round-1 R1-1 /
-	 * U1 / Q-1 of the projects view). The rail has two doors into one pane, and
-	 * `viewMode` persists across a close, so after the Projects door closed the
-	 * pane the Canvas door used to reopen it on Projects — unlit, and two presses
-	 * from the files the user wanted. The canvas doors open THIS view whenever the
-	 * stored one is `projects` (`canvasDoorView`), so the user lands back where
-	 * they were (Files, Goals…), not on a fixed default. Optional: a persisted
-	 * state from before this field reads as "never left documents".
-	 */
 	lastCanvasView?: CanvasOwnViewMode;
-	/**
-	 * The project open in the Projects view's detail, or null for the list
-	 * (round-1 U4). Held here rather than in the viewer because the viewer
-	 * unmounts on every view switch and close: a user reading an update who
-	 * glances at Files, or closes and reopens the pane, returns to the record
-	 * they were reading. Per conversation, so another chat never inherits it;
-	 * the viewer drops it when the project is no longer linked here.
-	 */
 	selectedProjectId?: string | null;
-	/** Backend identity guards draft promotion/rebinding under the same chat key. */
 	selectedProjectSessionId?: string;
-	/** Explicit Back suppresses singleton forwarding until the linked ID set changes. */
 	projectListEscape?: string;
 	spreadsheetData: Record<string, Record<string, Record<string, unknown>[]>>;
 };
 
-/**
- * The view a canvas door (rail item, chord, header row) opens for a
- * conversation: its stored view, unless that is `projects` — then the last of
- * the canvas's own views, defaulting to `documents`. Pure, so the rail's
- * toggle and the tests read one rule.
- */
 export function canvasDoorView(
 	conversation:
 		| Pick<ConversationCanvasState, "viewMode" | "lastCanvasView">
@@ -95,9 +458,82 @@ export function canvasDoorView(
 	return conversation.lastCanvasView ?? "documents";
 }
 
-/**
- * State for the entire canvas store, keyed by conversation ID
- */
+function viewModeForTab(tab: RightCanvasTab | null): CanvasViewMode | null {
+	if (!tab) return null;
+	switch (tab.kind) {
+		case "document":
+			return "documents";
+		case "files":
+			return "files";
+		case "variables":
+			return "variables";
+		case "goals":
+			return "goals";
+		case "project":
+			return "projects";
+		default:
+			return null;
+	}
+}
+
+/** Migrate pre-Slice-4 persisted conversation rows into unified `tabs` + `activeTabId`. */
+function migrateConversationTabs(raw: Partial<ConversationCanvasState>): {
+	tabs: RightCanvasTab[];
+	activeTabId: string | null;
+} {
+	if (Array.isArray(raw.tabs)) {
+		const validTabs = raw.tabs.filter(
+			(item): item is RightCanvasTab =>
+				Boolean(item) &&
+				typeof item === "object" &&
+				typeof item.id === "string" &&
+				typeof item.kind === "string",
+		);
+		const activeTabId =
+			typeof raw.activeTabId === "string" &&
+			validTabs.some((t) => t.id === raw.activeTabId)
+				? raw.activeTabId
+				: (validTabs[0]?.id ?? null);
+		return { tabs: validTabs, activeTabId };
+	}
+
+	const tabs: RightCanvasTab[] = [];
+	const docTabs = Array.isArray(raw.openTabs) ? raw.openTabs : [];
+	for (const doc of docTabs) {
+		if (doc && typeof doc.id === "string") {
+			tabs.push(
+				createDocumentCanvasTab(
+					doc.id,
+					typeof doc.title === "string" ? doc.title : doc.id,
+				),
+			);
+		}
+	}
+	let activeTabId: string | null =
+		typeof raw.selectedTabId === "string" &&
+		tabs.some((t) => t.id === `doc:${raw.selectedTabId}`)
+			? `doc:${raw.selectedTabId}`
+			: (tabs[0]?.id ?? null);
+
+	const mode = raw.viewMode;
+	if (mode === "files") {
+		tabs.push(FILES_CANVAS_TAB);
+		activeTabId = FILES_CANVAS_TAB.id;
+	} else if (mode === "variables") {
+		tabs.push(VARIABLES_CANVAS_TAB);
+		activeTabId = VARIABLES_CANVAS_TAB.id;
+	} else if (mode === "goals") {
+		tabs.push(GOALS_CANVAS_TAB);
+		activeTabId = GOALS_CANVAS_TAB.id;
+	} else if (mode === "projects") {
+		const proj = createProjectCanvasTab(raw.selectedProjectId ?? null);
+		tabs.push(proj);
+		activeTabId = proj.id;
+	}
+
+	return { tabs, activeTabId };
+}
+
 export type CanvasStoreState = {
 	conversations: Record<string, ConversationCanvasState>;
 	setSpreadsheetData: (
@@ -105,83 +541,63 @@ export type CanvasStoreState = {
 		fileId: string,
 		data: Record<string, Record<string, unknown>[]>,
 	) => void;
-	/**
-	 * Set the open status for a conversation's canvas
-	 */
 	setCanvasOpen: (conversationId: string, isOpen: boolean) => void;
-	/**
-	 * Set the open tabs for a conversation
-	 */
+	openCanvasTab: (
+		conversationId: string,
+		tab: RightCanvasTab,
+		options?: { openCanvas?: boolean },
+	) => void;
+	activateCanvasTab: (conversationId: string, tabId: string) => void;
+	closeCanvasTab: (conversationId: string, tabId: string) => void;
+	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
+	closeCanvasTabsToRight: (conversationId: string, anchorTabId: string) => void;
+	syncBrowserTabs: (
+		conversationId: string,
+		liveTabs: readonly LiveBrowserTabSummary[],
+		activeBrowserTabId?: number | null,
+	) => void;
+	updateCanvasTabTitle: (
+		conversationId: string,
+		tabId: string,
+		title: string,
+	) => void;
+	carryConversationCanvas: (fromId: string, toId: string) => void;
 	setOpenTabs: (conversationId: string, tabs: CanvasTab[]) => void;
-	/**
-	 * Set the selected tab for a conversation
-	 */
 	setSelectedTab: (conversationId: string, tabId: string | null) => void;
-	/**
-	 * Set the files for a conversation
-	 */
 	setFiles: (conversationId: string, files: CanvasDocument[]) => void;
-	/**
-	 * Set a single file for a conversation
-	 */
 	updateOneFile: (conversationId: string, file: CanvasDocument) => void;
-	/**
-	 * Set the mentioned files for a conversation
-	 */
 	setMentionedFiles: (
 		conversationId: string,
 		mentionedFiles: CanvasDocument[],
 	) => void;
-	/**
-	 * Add a single mentioned file (deduplicated) for a conversation
-	 */
 	addMentionedFile: (conversationId: string, file: CanvasDocument) => void;
-	/**
-	 * Add multiple mentioned files (deduplicated) for a conversation
-	 */
 	addMentionedFilesBatch: (
 		conversationId: string,
 		files: CanvasDocument[],
 	) => void;
-	/**
-	 * Set the view mode for a conversation's canvas
-	 */
 	setViewMode: (conversationId: string, viewMode: CanvasViewMode) => void;
-	/**
-	 * Set (or clear, with null) the project open in the Projects view's detail.
-	 */
 	setSelectedProject: (
 		conversationId: string,
 		projectId: string | null,
 		sessionId?: string,
 		backFromLinks?: string,
 	) => void;
-	/**
-	 * Reset the canvas state for a conversation
-	 */
 	resetConversationCanvas: (conversationId: string) => void;
-	/**
-	 * Add a file and select it
-	 */
 	addFileAndSelect: (conversationId: string, file: CanvasDocument) => void;
 };
 
-/**
- * Default state for a conversation's canvas
- */
 const defaultConversationCanvasState: ConversationCanvasState = {
 	isOpen: false,
+	tabs: [],
+	activeTabId: null,
 	openTabs: [],
 	selectedTabId: null,
 	files: [],
 	mentionedFiles: [],
-	viewMode: "documents", // Default to documents view
+	viewMode: "documents",
 	spreadsheetData: {},
 };
 
-/**
- * Helper to always get a valid conversation canvas state
- */
 const getConversationState = (
 	conversations: Record<string, ConversationCanvasState>,
 	conversationId: string,
@@ -271,9 +687,6 @@ function withDebouncedCanvasPersist(run: () => void): void {
 	}
 }
 
-// Wrap persistence with quota fallback, persisted-ref skip, and 300 ms debounce
-// for high-frequency file-edit / mentioned-file / spreadsheet updates while
-// keeping structural tab open/close writes synchronous for tests and callers.
 const canvasPersistStorage: PersistStorage<PersistedCanvasState> = {
 	getItem: (name) => {
 		lastCanvasPersistedStorage = null;
@@ -341,14 +754,12 @@ function partializeCanvasState(state: CanvasStoreState): PersistedCanvasState {
 		const row = source[id];
 		let stripped = partializedCanvasRowCache.get(row);
 		if (!stripped) {
-			// Exclude transient/potentially huge parsed `spreadsheetData` grids from localStorage.
 			const { spreadsheetData: _drop, ...rest } = row;
 			stripped = rest;
 			partializedCanvasRowCache.set(row, stripped);
 		}
 		nextMap[id] = stripped;
 		if (!changed && prevMap?.[id] !== stripped) {
-			// Compare shallowly when only `spreadsheetData` changed on the row.
 			const prevRow = prevMap?.[id];
 			if (!prevRow || !sameCanvasPersistedRow(prevRow, stripped)) {
 				changed = true;
@@ -374,6 +785,8 @@ function sameCanvasPersistedRow(
 ): boolean {
 	return (
 		a.isOpen === b.isOpen &&
+		a.tabs === b.tabs &&
+		a.activeTabId === b.activeTabId &&
 		a.openTabs === b.openTabs &&
 		a.selectedTabId === b.selectedTabId &&
 		a.files === b.files &&
@@ -386,8 +799,41 @@ function sameCanvasPersistedRow(
 	);
 }
 
+/** Sync legacy document mirrors when document tabs are removed in bulk. */
+function syncDocumentMirrorsAfterTabPrune(
+	conv: ConversationCanvasState,
+	nextTabs: readonly RightCanvasTab[],
+	nextActiveTabId: string | null,
+): Pick<
+	ConversationCanvasState,
+	"openTabs" | "files" | "selectedTabId" | "viewMode"
+> {
+	const remainingDocIds = new Set<string>();
+	for (const tab of nextTabs) {
+		if (tab.kind === "document") remainingDocIds.add(tab.documentId);
+	}
+	const nextOpenTabs = conv.openTabs.filter((tab) =>
+		remainingDocIds.has(tab.id),
+	);
+	const nextFiles = conv.files.filter((file) => remainingDocIds.has(file.id));
+	const activeTab = nextTabs.find((tab) => tab.id === nextActiveTabId) ?? null;
+	const nextSelectedTabId =
+		activeTab?.kind === "document"
+			? activeTab.documentId
+			: conv.selectedTabId && remainingDocIds.has(conv.selectedTabId)
+				? conv.selectedTabId
+				: (nextOpenTabs[0]?.id ?? null);
+	const mode = viewModeForTab(activeTab);
+	return {
+		openTabs: nextOpenTabs,
+		files: nextFiles,
+		selectedTabId: nextSelectedTabId,
+		viewMode: mode ?? conv.viewMode,
+	};
+}
+
 /**
- * Zustand store for managing canvas state per conversation
+ * Zustand store for managing Unified Right Canvas state per conversation.
  */
 export const useCanvasStore = create<CanvasStoreState>()(
 	persist(
@@ -430,31 +876,351 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					},
 				}));
 			},
-			setOpenTabs: (conversationId, tabs) => {
-				const existing = get().conversations[conversationId];
-				if (existing && existing.openTabs === tabs) return;
-				set((state) => ({
-					conversations: {
-						...state.conversations,
-						[conversationId]: {
-							...getConversationState(state.conversations, conversationId),
-							openTabs: tabs,
+			openCanvasTab: (conversationId, tab, options) => {
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const { tabs, activeTabId } = insertOrActivateCanvasTab(
+						conv.tabs,
+						conv.activeTabId,
+						tab,
+					);
+					const mode = viewModeForTab(tab);
+					const nextOpenTabs =
+						tab.kind === "document" &&
+						!conv.openTabs.some((entry) => entry.id === tab.documentId)
+							? [...conv.openTabs, { id: tab.documentId, title: tab.title }]
+							: conv.openTabs;
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs,
+								activeTabId,
+								openTabs: nextOpenTabs,
+								...(tab.kind === "document"
+									? { selectedTabId: tab.documentId }
+									: {}),
+								...(mode
+									? {
+											viewMode: mode,
+											...(mode === "projects" ? {} : { lastCanvasView: mode }),
+										}
+									: {}),
+								...(tab.kind === "project"
+									? { selectedProjectId: tab.projectId }
+									: {}),
+							},
 						},
-					},
-				}));
+					};
+				});
+				if (options?.openCanvas !== false) {
+					rightCanvasOpenHandler?.(true);
+				}
+			},
+			activateCanvasTab: (conversationId, tabId) => {
+				const existing = get().conversations[conversationId];
+				if (!existing) return;
+				const target = existing.tabs.find((tab) => tab.id === tabId);
+				if (!target || existing.activeTabId === tabId) return;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const found = conv.tabs.find((tab) => tab.id === tabId);
+					if (!found) return state;
+					const mode = viewModeForTab(found);
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								activeTabId: tabId,
+								...(found.kind === "document"
+									? { selectedTabId: found.documentId }
+									: {}),
+								...(mode
+									? {
+											viewMode: mode,
+											...(mode === "projects" ? {} : { lastCanvasView: mode }),
+										}
+									: {}),
+								...(found.kind === "project"
+									? { selectedProjectId: found.projectId }
+									: {}),
+							},
+						},
+					};
+				});
+			},
+			closeCanvasTab: (conversationId, tabId) => {
+				let shouldCloseCanvas = false;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const result = removeCanvasTab(conv.tabs, conv.activeTabId, tabId);
+					if (!result.removed) return state;
+					shouldCloseCanvas = result.tabs.length === 0;
+					const mirrors = syncDocumentMirrorsAfterTabPrune(
+						conv,
+						result.tabs,
+						result.activeTabId,
+					);
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: result.tabs,
+								activeTabId: result.activeTabId,
+								...mirrors,
+							},
+						},
+					};
+				});
+				if (shouldCloseCanvas) {
+					rightCanvasOpenHandler?.(false);
+				}
+			},
+			closeOtherCanvasTabs: (conversationId, keepTabId) => {
+				let shouldCloseCanvas = false;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const kept = conv.tabs.filter((tab) => tab.id === keepTabId);
+					if (kept.length === conv.tabs.length) return state;
+					const nextActiveTabId = kept[0]?.id ?? null;
+					shouldCloseCanvas = kept.length === 0;
+					const mirrors = syncDocumentMirrorsAfterTabPrune(
+						conv,
+						kept,
+						nextActiveTabId,
+					);
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: kept,
+								activeTabId: nextActiveTabId,
+								...mirrors,
+							},
+						},
+					};
+				});
+				if (shouldCloseCanvas) {
+					rightCanvasOpenHandler?.(false);
+				}
+			},
+			closeCanvasTabsToRight: (conversationId, anchorTabId) => {
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const anchorIndex = conv.tabs.findIndex(
+						(tab) => tab.id === anchorTabId,
+					);
+					if (anchorIndex < 0 || anchorIndex === conv.tabs.length - 1) {
+						return state;
+					}
+					const kept = conv.tabs.slice(0, anchorIndex + 1);
+					const nextActiveTabId =
+						conv.activeTabId && kept.some((tab) => tab.id === conv.activeTabId)
+							? conv.activeTabId
+							: anchorTabId;
+					const mirrors = syncDocumentMirrorsAfterTabPrune(
+						conv,
+						kept,
+						nextActiveTabId,
+					);
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: kept,
+								activeTabId: nextActiveTabId,
+								...mirrors,
+							},
+						},
+					};
+				});
+			},
+			syncBrowserTabs: (conversationId, liveTabs, activeBrowserTabId) => {
+				const existing = get().conversations[conversationId];
+				const currentTabs = existing?.tabs ?? [];
+				const currentActiveId = existing?.activeTabId ?? null;
+				const result = reconcileBrowserTabs(
+					currentTabs,
+					currentActiveId,
+					liveTabs,
+					activeBrowserTabId,
+				);
+				if (!result.changed) return;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const fresh = reconcileBrowserTabs(
+						conv.tabs,
+						conv.activeTabId,
+						liveTabs,
+						activeBrowserTabId,
+					);
+					if (!fresh.changed) return state;
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: fresh.tabs,
+								activeTabId: fresh.activeTabId,
+							},
+						},
+					};
+				});
+				if (result.emptied) {
+					rightCanvasOpenHandler?.(false);
+				}
+			},
+			updateCanvasTabTitle: (conversationId, tabId, title) => {
+				const existing = get().conversations[conversationId];
+				if (!existing) return;
+				const index = existing.tabs.findIndex((tab) => tab.id === tabId);
+				if (index < 0) return;
+				const target = existing.tabs[index];
+				if (
+					target.kind !== "document" &&
+					target.kind !== "browser" &&
+					target.kind !== "project" &&
+					target.kind !== "subagent"
+				) {
+					return;
+				}
+				if (target.title === title) return;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const nextTabs = conv.tabs.map((tab) => {
+						if (tab.id !== tabId) return tab;
+						if (
+							tab.kind === "document" ||
+							tab.kind === "browser" ||
+							tab.kind === "project" ||
+							tab.kind === "subagent"
+						) {
+							return { ...tab, title };
+						}
+						return tab;
+					});
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: nextTabs,
+							},
+						},
+					};
+				});
+			},
+			carryConversationCanvas: (fromId, toId) => {
+				if (!fromId || !toId || fromId === toId) return;
+				const source = get().conversations[fromId];
+				if (!source) return;
+				set((state) => {
+					const existingSource = state.conversations[fromId];
+					if (!existingSource) return state;
+					const existingTarget = state.conversations[toId];
+					const nextConversations = { ...state.conversations };
+					if (!existingTarget || existingTarget.tabs.length === 0) {
+						nextConversations[toId] = {
+							...defaultConversationCanvasState,
+							...existingTarget,
+							...existingSource,
+						};
+					}
+					delete nextConversations[fromId];
+					return { conversations: nextConversations };
+				});
+			},
+			setOpenTabs: (conversationId, openTabs) => {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.openTabs === openTabs) return;
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const nextIds = new Set(openTabs.map((t) => t.id));
+					const kept = conv.tabs.filter(
+						(tab) => tab.kind !== "document" || nextIds.has(tab.documentId),
+					);
+					for (const docTab of openTabs) {
+						const id = `doc:${docTab.id}` as const;
+						if (!kept.some((tab) => tab.id === id)) {
+							kept.push(createDocumentCanvasTab(docTab.id, docTab.title));
+						}
+					}
+					const nextActive =
+						conv.activeTabId && kept.some((t) => t.id === conv.activeTabId)
+							? conv.activeTabId
+							: (kept[0]?.id ?? null);
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								openTabs,
+								tabs: kept,
+								activeTabId: nextActive,
+							},
+						},
+					};
+				});
 			},
 			setSelectedTab: (conversationId, tabId) => {
 				const existing = get().conversations[conversationId];
-				if (existing && existing.selectedTabId === tabId) return;
-				set((state) => ({
-					conversations: {
-						...state.conversations,
-						[conversationId]: {
-							...getConversationState(state.conversations, conversationId),
-							selectedTabId: tabId,
+				if (
+					existing &&
+					existing.selectedTabId === tabId &&
+					(tabId === null || existing.activeTabId === `doc:${tabId}`)
+				) {
+					return;
+				}
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					const docTabId = tabId ? `doc:${tabId}` : null;
+					const activeTabId =
+						docTabId && conv.tabs.some((tab) => tab.id === docTabId)
+							? docTabId
+							: conv.activeTabId;
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								selectedTabId: tabId,
+								activeTabId,
+							},
 						},
-					},
-				}));
+					};
+				});
 			},
 			setFiles: (conversationId, files) => {
 				const existing = get().conversations[conversationId];
@@ -576,26 +1342,75 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				});
 			},
 			setViewMode: (conversationId, viewMode) => {
-				const existing = get().conversations[conversationId];
-				if (
-					existing &&
-					existing.viewMode === viewMode &&
-					(viewMode === "projects" || existing.lastCanvasView === viewMode)
-				) {
-					return;
-				}
-				set((state) => ({
-					conversations: {
-						...state.conversations,
-						[conversationId]: {
-							...getConversationState(state.conversations, conversationId),
-							viewMode,
-							/* Every own-view write is remembered, whoever made it (switcher,
-							   door, file open), so `canvasDoorView` has it to return to. */
-							...(viewMode === "projects" ? {} : { lastCanvasView: viewMode }),
+				set((state) => {
+					const conv = getConversationState(
+						state.conversations,
+						conversationId,
+					);
+					let nextTabs = conv.tabs;
+					let nextActiveTabId = conv.activeTabId;
+					if (viewMode === "files") {
+						const res = insertOrActivateCanvasTab(
+							conv.tabs,
+							conv.activeTabId,
+							FILES_CANVAS_TAB,
+						);
+						nextTabs = res.tabs;
+						nextActiveTabId = res.activeTabId;
+					} else if (viewMode === "variables") {
+						const res = insertOrActivateCanvasTab(
+							conv.tabs,
+							conv.activeTabId,
+							VARIABLES_CANVAS_TAB,
+						);
+						nextTabs = res.tabs;
+						nextActiveTabId = res.activeTabId;
+					} else if (viewMode === "goals") {
+						const res = insertOrActivateCanvasTab(
+							conv.tabs,
+							conv.activeTabId,
+							GOALS_CANVAS_TAB,
+						);
+						nextTabs = res.tabs;
+						nextActiveTabId = res.activeTabId;
+					} else if (viewMode === "projects") {
+						const res = insertOrActivateCanvasTab(
+							conv.tabs,
+							conv.activeTabId,
+							createProjectCanvasTab(conv.selectedProjectId ?? null),
+						);
+						nextTabs = res.tabs;
+						nextActiveTabId = res.activeTabId;
+					} else if (viewMode === "documents" && conv.selectedTabId) {
+						// i18n: ignore opaque internal canvas tab id key, never rendered
+						const docTabId = `doc:${conv.selectedTabId}`;
+						if (conv.tabs.some((tab) => tab.id === docTabId)) {
+							nextActiveTabId = docTabId;
+						}
+					}
+					if (
+						conv.viewMode === viewMode &&
+						(viewMode === "projects" || conv.lastCanvasView === viewMode) &&
+						conv.tabs === nextTabs &&
+						conv.activeTabId === nextActiveTabId
+					) {
+						return state;
+					}
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								viewMode,
+								tabs: nextTabs,
+								activeTabId: nextActiveTabId,
+								...(viewMode === "projects"
+									? {}
+									: { lastCanvasView: viewMode }),
+							},
 						},
-					},
-				}));
+					};
+				});
 			},
 			setSelectedProject: (
 				conversationId,
@@ -631,25 +1446,29 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						conversationId,
 					);
 
-					// Check if the file already exists in openTabs
 					const tabExists = conv.openTabs.some((tab) => tab.id === file.id);
-
-					const updatedTabs = tabExists
+					const updatedOpenTabs = tabExists
 						? conv.openTabs
 						: [...conv.openTabs, { id: file.id, title: file.title }];
 
-					// Check if the file already exists in files
 					const fileExists = conv.files.some((f) => f.id === file.id);
-
 					const updatedFiles = fileExists ? conv.files : [...conv.files, file];
+
+					const { tabs, activeTabId } = insertOrActivateCanvasTab(
+						conv.tabs,
+						conv.activeTabId,
+						createDocumentCanvasTab(file.id, file.title),
+					);
 
 					return {
 						conversations: {
 							...state.conversations,
 							[conversationId]: {
 								...conv,
+								tabs,
+								activeTabId,
 								files: updatedFiles,
-								openTabs: updatedTabs,
+								openTabs: updatedOpenTabs,
 								selectedTabId: file.id,
 								viewMode: "documents",
 								lastCanvasView: "documents",
@@ -674,9 +1493,13 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				for (const id in rawConversations) {
 					if (!Object.prototype.hasOwnProperty.call(rawConversations, id))
 						continue;
+					const raw = rawConversations[id];
+					const migrated = migrateConversationTabs(raw);
 					restored[id] = {
 						...defaultConversationCanvasState,
-						...rawConversations[id],
+						...raw,
+						tabs: migrated.tabs,
+						activeTabId: migrated.activeTabId,
 						spreadsheetData: {},
 					};
 				}

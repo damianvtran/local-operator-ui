@@ -4652,7 +4652,7 @@ test("the closed box with a draft carries a visible reason (UX round 1, U2)", as
 	assert.ok(notice, "the closed box with a draft renders its explanation");
 	assert.equal(
 		notice.textContent,
-		"Answer the secret request in the asks panel — this box is paused until it is answered, and your draft is kept.",
+		"Answer the secret request in the asks bar — this box is paused until it is answered, and your draft is kept.",
 	);
 	assert.match(
 		frame.textarea().getAttribute("aria-describedby") ?? "",
@@ -5073,7 +5073,7 @@ test("a queued secret ask keeps the box usable and says where the secret goes", 
 	assert.ok(notice, "the notice renders while the queued ask waits");
 	assert.match(
 		notice.textContent ?? "",
-		/asking for a secret.*asks panel.*keep chatting/isu,
+		/asking for a secret.*asks bar.*keep chatting/isu,
 		"and it says where the value goes and that the box still works",
 	);
 	const open = [...notice.querySelectorAll("button")].find((button) =>
@@ -5373,9 +5373,9 @@ test("a press that ended a confirm does not waive the next retirement's caret", 
 		}),
 	});
 	await armConfirm(multi);
-	confirmControl("Open asks panel")?.focus();
+	confirmControl("Open asks bar")?.focus();
 	await act(async () => {
-		confirmControl("Open asks panel")?.click();
+		confirmControl("Open asks bar")?.click();
 	});
 	await settle();
 	assert.ok(!boxHasFocus(multi), "the panel took the keyboard");
@@ -5448,9 +5448,9 @@ test("a multi-secret ask is opened, not filled, and says which field to choose",
 		"the confirm is up, and its label does not promise a put (design round 1, D2)",
 	);
 	/* A real press puts the keyboard on the control before it unmounts. */
-	confirmControl("Open asks panel")?.focus();
+	confirmControl("Open asks bar")?.focus();
 	await act(async () => {
-		confirmControl("Open asks panel")?.click();
+		confirmControl("Open asks bar")?.click();
 	});
 	await settle();
 	assert.deepEqual(fills, [], "nothing is posted to a guessed question");
@@ -5458,7 +5458,7 @@ test("a multi-secret ask is opened, not filled, and says which field to choose",
 	assert.equal(
 		opens[0],
 		undefined,
-		"as a PRESS, not a result: no `focus: false` on a control labelled 'Open asks panel' (agent review round 2, M2-r2)",
+		"as a PRESS, not a result: no `focus: false` on a control labelled 'Open asks bar' (agent review round 2, M2-r2)",
 	);
 	assert.match(
 		refusalText() ?? "",

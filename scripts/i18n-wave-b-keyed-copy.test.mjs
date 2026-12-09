@@ -554,8 +554,6 @@ const REMOVED = {
 		'"Projects" : "Files"',
 		'? "Project"',
 	],
-	"src/renderer/src/features/chat/components/run-details/run-details-panel.tsx":
-		['"Nothing in flight."', '"Nothing to show yet."'],
 	"src/renderer/src/features/chat/session-status/session-status-strip.tsx": [
 		"Model: none resolved yet",
 		"Context: nothing measured yet",

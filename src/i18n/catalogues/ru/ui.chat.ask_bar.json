@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Вопросы агента",
+	"ui.chat.ask_bar.prev_question": "Предыдущий вопрос",
+	"ui.chat.ask_bar.next_question": "Следующий вопрос",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {# сообщение после вопроса} few {# сообщения после вопроса} many {# сообщений после вопроса} other {# сообщения после вопроса}}",
+	"ui.chat.ask_bar.minimize": "Свернуть вопросы",
+	"ui.chat.ask_bar.expand": "Развернуть вопросы",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# вопрос ждёт ответа} few {# вопроса ждут ответа} many {# вопросов ждут ответа} other {# вопроса ждёт ответа}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 вопрос ждёт ответа — {preview}",
+	"ui.chat.ask_bar.back": "Назад",
+	"ui.chat.ask_bar.next": "Далее",
+	"ui.chat.ask_bar.submit": "Отправить",
+	"ui.chat.ask_bar.submit_all": "Отправить все ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "{count, plural, one {Отправить {count, number, ::group-off} ответ} few {Отправить {count, number, ::group-off} ответа} many {Отправить {count, number, ::group-off} ответов} other {Отправить {count, number, ::group-off} ответа}}",
+	"ui.chat.ask_bar.submitting": "Отправка…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Как убрать запрос"
+}

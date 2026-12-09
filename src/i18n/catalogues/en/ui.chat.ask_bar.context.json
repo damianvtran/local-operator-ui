@@ -1,0 +1,91 @@
+{
+	"ui.chat.ask_bar.region_label": {
+		"role": "ARIA landmark label for the sequential above-composer Ask Bar",
+		"tone": "short noun phrase",
+		"maxCells": 24
+	},
+	"ui.chat.ask_bar.prev_question": {
+		"role": "accessible label and tooltip for the stepper's previous-question button",
+		"tone": "short imperative phrase",
+		"maxCells": 24
+	},
+	"ui.chat.ask_bar.next_question": {
+		"role": "accessible label and tooltip for the stepper's next-question button",
+		"tone": "short imperative phrase",
+		"maxCells": 24
+	},
+	"ui.chat.ask_bar.step_counter": {
+		"role": "compact 1-based position counter in the Ask Bar header",
+		"tone": "numeric fraction",
+		"placeholders": {
+			"current": "1-based index of the current question",
+			"total": "total open questions across queued asks"
+		}
+	},
+	"ui.chat.ask_bar.messages_since": {
+		"role": "compact context pill reporting how many messages the user sent after this ask was raised",
+		"tone": "terse status pill",
+		"placeholders": {
+			"count": "number of user messages sent since this ask was created"
+		}
+	},
+	"ui.chat.ask_bar.minimize": {
+		"role": "accessible label and tooltip for minimizing the Ask Bar to a one-line strip",
+		"tone": "short imperative phrase",
+		"maxCells": 24
+	},
+	"ui.chat.ask_bar.expand": {
+		"role": "accessible label for expanding the minimized Ask Bar",
+		"tone": "short imperative phrase",
+		"maxCells": 24
+	},
+	"ui.chat.ask_bar.minimized_count": {
+		"role": "label on the minimized Ask Bar showing how many open questions are waiting",
+		"tone": "short status count",
+		"placeholders": {
+			"count": "number of open questions waiting for answers"
+		}
+	},
+	"ui.chat.ask_bar.minimized_one_preview": {
+		"role": "label on the minimized Ask Bar when exactly one question is waiting, paired with a truncated question preview",
+		"tone": "short status with preview",
+		"placeholders": {
+			"preview": "short single-line preview of the waiting question"
+		}
+	},
+	"ui.chat.ask_bar.back": {
+		"role": "secondary footer button moving to the previous question in the Ask Bar",
+		"tone": "single word action"
+	},
+	"ui.chat.ask_bar.next": {
+		"role": "footer button advancing to the next question in the Ask Bar",
+		"tone": "single word action"
+	},
+	"ui.chat.ask_bar.submit": {
+		"role": "primary footer CTA submitting a single complete ask",
+		"tone": "single word action"
+	},
+	"ui.chat.ask_bar.submit_all": {
+		"role": "primary footer CTA submitting all complete asks in the queue at once",
+		"tone": "short imperative action with count",
+		"placeholders": {
+			"count": "number of complete asks ready to submit"
+		}
+	},
+	"ui.chat.ask_bar.submit_partial": {
+		"role": "primary footer CTA when only a subset of queued asks are complete and ready to submit",
+		"tone": "truthful short imperative action with count",
+		"placeholders": {
+			"count": "number of complete asks out of the queue ready to submit"
+		}
+	},
+	"ui.chat.ask_bar.submitting": {
+		"role": "primary footer CTA label while answers are being submitted",
+		"tone": "short progress verb"
+	},
+	"ui.chat.ask_bar.dismiss_menu_label": {
+		"role": "accessible label for the Dismiss reasons menu trigger in the Ask Bar header",
+		"tone": "short noun phrase",
+		"maxCells": 24
+	}
+}

@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Questions de l’agent",
+	"ui.chat.ask_bar.prev_question": "Question précédente",
+	"ui.chat.ask_bar.next_question": "Question suivante",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {# message depuis la question} many {# de messages depuis la question} other {# messages depuis la question}}",
+	"ui.chat.ask_bar.minimize": "Réduire les questions",
+	"ui.chat.ask_bar.expand": "Déplier les questions",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# question en attente} many {# de questions en attente} other {# questions en attente}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 question en attente — {preview}",
+	"ui.chat.ask_bar.back": "Retour",
+	"ui.chat.ask_bar.next": "Suivant",
+	"ui.chat.ask_bar.submit": "Envoyer",
+	"ui.chat.ask_bar.submit_all": "Tout envoyer ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "{count, plural, one {Envoyer {count, number, ::group-off} réponse} many {Envoyer {count, number, ::group-off} de réponses} other {Envoyer {count, number, ::group-off} réponses}}",
+	"ui.chat.ask_bar.submitting": "Envoi…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Options pour ignorer"
+}

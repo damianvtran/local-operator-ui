@@ -15,9 +15,27 @@
 		"maxCells": 20
 	},
 	"ui.chat.draft_target.menu_heading": {
-		"role": "heading at the top of the agent/team menu opened from a new chat's header",
+		"role": "heading at the top of the agent/team menu opened from a new chat's splash selector",
 		"tone": "short heading, sentence case, no trailing punctuation or colon",
-		"note": "Introduces a list whose rows are 'Default agent', then a section of agents and a section of teams. A question form ('Who should this chat start with') is fine where a dangling preposition reads poorly.",
+		"note": "Introduces a list whose rows are 'Default agent', then a section of teams and a section of agents. A question form ('Who should this chat start with') is fine where a dangling preposition reads poorly.",
+		"maxCells": 32
+	},
+	"ui.chat.draft_target.no_matches": {
+		"role": "empty search state inside the new-chat agent/team selector menu",
+		"tone": "short plain statement, sentence case, no trailing period",
+		"note": "Shown when the user typed a search filter in the new-chat agent/team selector and zero teams or agents matched.",
+		"maxCells": 36
+	},
+	"ui.chat.draft_target.recent_teams_group": {
+		"role": "accessible group label for the row of 1-click recent team quick-pick chips in the new-chat splash",
+		"tone": "short noun phrase, sentence case",
+		"note": "Labels the horizontal row of recent team chips directly beneath the new-chat agent/team selector. Parallel to ui.chat.header_identity.band_recent_teams.",
+		"maxCells": 24
+	},
+	"ui.chat.draft_target.search_placeholder": {
+		"role": "search input placeholder and accessible name inside the new-chat agent/team menu",
+		"tone": "short imperative phrase, sentence case, no ellipsis",
+		"note": "Filters both teams and agents in the new-chat target selector menu when the combined roster has more than 8 entries.",
 		"maxCells": 32
 	}
 }

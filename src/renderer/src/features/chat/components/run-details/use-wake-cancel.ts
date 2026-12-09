@@ -124,8 +124,9 @@ const successorWakeCancelControl = (id: string): HTMLElement | null => {
 	return null;
 };
 
-/** The pane's own focus container (`run-panel.tsx`'s `[data-run-panel-pane]`). */
+/** The Overview card or run-panel focus container (`tabIndex={-1}`). */
 const wakePaneFocusTarget = (): HTMLElement | null =>
+	document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
 	document.querySelector<HTMLElement>("[data-run-panel-pane]");
 
 /**
@@ -209,6 +210,7 @@ const WAKE_LANDING_HOLD_MS = 3000;
  * landing there is the yank U1 exists to prevent, not a fallback.
  */
 const wakeLandingHome = (): HTMLElement | null =>
+	document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
 	document.querySelector<HTMLElement>("[data-run-panel-pane]") ??
 	document.querySelector<HTMLElement>("[data-run-panel-trigger]");
 

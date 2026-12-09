@@ -1,5 +1,8 @@
 {
 	"ui.chat.draft_target.aria_label": "یہ چیٹ {target} کے ساتھ شروع ہوگی۔ ایجنٹ یا ٹیم منتخب کریں",
 	"ui.chat.draft_target.default_agent": "ڈیفالٹ ایجنٹ",
-	"ui.chat.draft_target.menu_heading": "یہ چیٹ کس کے ساتھ شروع کریں"
+	"ui.chat.draft_target.menu_heading": "یہ چیٹ کس کے ساتھ شروع کریں",
+	"ui.chat.draft_target.no_matches": "کوئی ملتی جلتی ٹیم یا ایجنٹ نہیں",
+	"ui.chat.draft_target.recent_teams_group": "حالیہ ٹیمیں",
+	"ui.chat.draft_target.search_placeholder": "ٹیمیں اور ایجنٹ تلاش کریں"
 }

@@ -86,5 +86,13 @@
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, other {Đánh dấu {count, number, ::group-off} cuộc trò chuyện chưa đọc là đã đọc}}, trong đó có {elsewhere, plural, other {{elsewhere, number, ::group-off} cuộc trò chuyện hiện không hoạt động}}.",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, other {{count, number, ::group-off} dấu chưa đọc không có token hoàn tất nên không thể xóa.}}",
 	"ui.chat.sidebar.mark_all_read.scope_joined": "{chats} {tokenless}",
-	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", trong đó có {elsewhere, plural, other {{elsewhere, number, ::group-off} cuộc trò chuyện hiện không hoạt động}}"
+	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": ", trong đó có {elsewhere, plural, other {{elsewhere, number, ::group-off} cuộc trò chuyện hiện không hoạt động}}",
+	"ui.chat.sidebar.row_menu.actions_for": "Thao tác cho {title}",
+	"ui.chat.sidebar.row_menu.mark_read": "Đánh dấu đã đọc",
+	"ui.chat.sidebar.entity.actions_for": "Thao tác cho {name}",
+	"ui.chat.sidebar.entity.show_chats": "{count, plural, =0 {Hiện cuộc trò chuyện} other {Hiện cuộc trò chuyện ({count, number, ::group-off})}}",
+	"ui.chat.sidebar.entity.hide_chats": "Ẩn cuộc trò chuyện",
+	"ui.chat.sidebar.entity.manage_team": "Quản lý nhóm",
+	"ui.chat.sidebar.entity.manage_agent": "Quản lý tác nhân",
+	"ui.chat.sidebar.entity.hub_status": "{source} · {state}"
 }

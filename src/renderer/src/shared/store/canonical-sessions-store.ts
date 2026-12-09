@@ -5859,6 +5859,8 @@ type CanonicalSessionsState = {
 		/** Drawn, token-bearing marks the client could not name in the request. */
 		unsupported: number;
 	}>;
+	/** Acknowledge one unread session completion mark by id when it carries a token. */
+	markSessionRead: (sessionId: string) => Promise<boolean>;
 	/**
 	 * Apply one `session_status` frame to its row, and retire a dead epoch's stamps.
 	 *
@@ -9131,6 +9133,21 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					deferred,
 					unsupported,
 				};
+			},
+			markSessionRead: async (sessionId) => {
+				const target = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				);
+				const completionToken = target?.attention?.completion_token;
+				if (!target || unreadMarkKind(target) === null || !completionToken) {
+					return false;
+				}
+				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
+					op: "attention.seen",
+					items: [{ sessionId, completionToken }],
+				});
+				get().applyAttentionMany(receipt.read);
+				return receipt.read.length > 0;
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
 				// Scan before calling `set()` or cloning `state.sessions` so no-op

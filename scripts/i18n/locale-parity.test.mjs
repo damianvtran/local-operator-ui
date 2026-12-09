@@ -2239,6 +2239,91 @@ const IDENTICAL_OK = new Map([
 		"fr:ui.teamBridge.vault.card.status_active",
 		"French feminine adjective « Active » (agreeing with « carte virtuelle » and « Garder active ») has the same spelling as English; requested by independent Wave 1 i18n-auditor (FR-2 on PR #2283) and scoped to fr so other locales still translate it.",
 	],
+	// Minimal chrome redesign: pure-placeholder formatters & verified cognates.
+	[
+		"es:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"fr:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"hi:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"ru:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"vi:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"zh-CN:ui.chat.ask_bar.step_counter",
+		"Pure-placeholder counter « {current} / {total} » with no lexical English (ur uses « {current}/{total} » and is not exempted). Scoped to this locale/key only.",
+	],
+	[
+		"ui.chat.sidebar.entity.hub_status",
+		"Pure-placeholder status formatter « {first} · {second} » joining two already-translated clauses with an interpunct, no lexical English in any locale.",
+	],
+	[
+		"fr:ui.canvas.right_strip.menu.console",
+		"French cognate « Console » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.canvas.right_strip.tab.console",
+		"French cognate « Console » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.canvas.right_strip.menu.variables",
+		"French cognate « Variables » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.canvas.right_strip.tab.variables",
+		"French cognate « Variables » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.chat.header.canvas_console",
+		"French cognate « Console » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.chat.header.canvas_documents",
+		"French cognate « Documents » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.chat.header.canvas_variables",
+		"French cognate « Variables » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.chat.overview.quick.console",
+		"French cognate « Console » is the native UI noun; scoped to fr only.",
+	],
+	[
+		"fr:ui.chat.overview.section.prs",
+		"French developer abbreviation « PRs » is standard in compact section headings; scoped to fr only.",
+	],
+	[
+		"es:ui.canvas.right_strip.menu.variables",
+		"Spanish cognate « Variables » is the native UI noun; scoped to es only.",
+	],
+	[
+		"es:ui.canvas.right_strip.tab.variables",
+		"Spanish cognate « Variables » is the native UI noun; scoped to es only.",
+	],
+	[
+		"es:ui.chat.header.canvas_variables",
+		"Spanish cognate « Variables » is the native UI noun; scoped to es only.",
+	],
+	[
+		"es:ui.chat.overview.section.prs",
+		"Spanish developer abbreviation « PRs » is standard in compact section headings; scoped to es only.",
+	],
+	[
+		"ru:ui.chat.overview.section.prs",
+		"Russian developer loanword abbreviation « PRs » is standard in compact section headings; scoped to ru only.",
+	],
 ]);
 
 /*

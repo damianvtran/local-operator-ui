@@ -108,19 +108,15 @@ test("the canvas chord lives in the registry now, and the header's listener reti
 		/isCanvasTogglePress|canvas-shortcut/,
 		"the header's canvas listener must have retired into the registry router",
 	);
-	const rail = readFileSync(
-		"src/renderer/src/shared/components/navigation/panel-rail.tsx",
-		"utf8",
-	);
 	assert.match(
-		rail,
-		/capFor\("panel\.canvas"\)/,
-		"the control's printed cap must come from the registry, so what it promises and what answers it cannot drift",
+		header,
+		/displayChord\("panel\.canvas"/,
+		"the canvas header trigger's printed cap must come from the registry, so what it promises and what answers it cannot drift",
 	);
 	assert.doesNotMatch(
-		rail,
+		header,
 		/addEventListener\(\s*"keydown"/,
-		"the rail binds no listener of its own: the one router is mounted in app.tsx",
+		"the header binds no keydown listener of its own: the one router is mounted in app.tsx",
 	);
 	assert.match(
 		readFileSync("src/renderer/src/app.tsx", "utf8"),
@@ -572,8 +568,8 @@ test("no chat row carries a tabIndex prop, so the roving stop is the only writer
 	const props = [...sidebarSource.matchAll(/^\s*tabIndex=\{/gm)];
 	assert.equal(
 		props.length,
-		5,
-		`the sidebar declares ${props.length} tabIndex prop(s); the sanctioned five are the nav's door, the two row acts (applyRowStop owns the rows), the chats scroller's own -1 (U16) and the pinned row's drag handle (#697) - all five are deliberately out of the ring`,
+		9,
+		`the sidebar declares ${props.length} tabIndex prop(s); the sanctioned nine are the nav's door, the chats scroller's -1 (U16), the session hover rail's drag grip / archive / ⋮ menu button, the entity hover rail's disclosure / ⋮ menu button, and the two hoisted menu anchor spans — all -1 so applyRowStop owns the ring`,
 	);
 	/*
 	 * AND THE RING'S OWN EXCLUSION (agent review round 2's R7): a row the caret
@@ -592,16 +588,20 @@ test("no chat row carries a tabIndex prop, so the roving stop is the only writer
 	);
 });
 
-test("both row acts are out of the Tab ring, and the chord is what presses them", () => {
-	// The window is wide because both controls carry a block comment explaining
-	// WHY they left the ring; the assertion is about the pair, not about prose.
-	assert.match(sidebarSource, /data-session-pin[\s\S]{0,2000}?tabIndex=\{-1\}/);
+test("row hover controls are out of the Tab ring, and chords dispatch directly by session id", () => {
+	assert.doesNotMatch(sidebarSource, /^\s*data-session-pin\s*$/m);
 	assert.match(
 		sidebarSource,
-		/data-session-archive[\s\S]{0,2000}?tabIndex=\{-1\}/,
+		/data-session-archive[\s\S]{0,400}?tabIndex=\{-1\}/,
+	);
+	assert.match(
+		sidebarSource,
+		/data-session-menu-button=\{row\.session_id\}[\s\S]{0,400}?tabIndex=\{-1\}/,
 	);
 	assert.match(sidebarSource, /const act = chatRowAct\(event\);/);
-	assert.match(sidebarSource, /control\.click\(\);/);
+	assert.match(sidebarSource, /chatRowActSessionId\(target\)/);
+	assert.match(sidebarSource, /handleToggleRowPin\(row,/);
+	assert.match(sidebarSource, /handleArchiveRow\(row,/);
 });
 
 test("the sidebar is a region, and its door is the row the reader is on", () => {

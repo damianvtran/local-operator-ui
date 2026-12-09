@@ -704,7 +704,6 @@ const ComposerFlushBench = ({
 					sessionStatus={sessionStatus}
 					onSlashCommand={onSlashCommand}
 					onSlashNote={onSlashNote}
-					runDetails={null}
 					deliveryRemediesReachable={false}
 					awaitingAnswer={false}
 					secretAnswer={false}

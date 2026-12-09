@@ -157,12 +157,14 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import { askBarMinimized } from "../ask-open-policy";
 import {
 	type AskAnswerAttempt,
 	type AskDismissReason,
 	type AskDraft,
 	type AskOutcome,
 	askClaimsEscape,
+	askQueueView,
 	askRefusalIsOwner,
 	askRefusalSentence,
 	effectiveGate,
@@ -260,12 +262,9 @@ import {
 	budgetCheckedSeam,
 	messageBudgetRefusal,
 } from "../utils/message-budget";
-import {
-	sameWorkspaceTarget,
-	workspaceHeaderTitle,
-} from "../workspace-tabs-model";
+import { openAskIds } from "./asks/ask-bar-model";
 import { ChatContent, type ChatPaneLayout } from "./chat-content";
-import { ChatHeaderDraftTarget } from "./chat-header-draft-target";
+import { ChatSplashTarget } from "./chat-header-draft-target";
 import { draftTargetChipShown } from "./chat-header-draft-target-model";
 import type { HeaderIdentityData } from "./chat-header-identity";
 import {
@@ -286,8 +285,6 @@ import {
 } from "./run-details";
 import { useSlashDispatch } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
-import { useWorkspaceTabs } from "./use-workspace-tabs";
-import { WorkspaceTabs } from "./workspace-tabs";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
 
@@ -367,12 +364,10 @@ function SessionPanel({
 	sessionId,
 	consoleOwner,
 	onStartNewChat,
-	workspaceTabs,
 	routeNotice,
 	paneLayoutRef,
 }: {
 	routeNotice: ReactNode;
-	workspaceTabs: (activeTitle: string | null) => ReactNode;
 	identity: string;
 	draftKey: string | null;
 	sessionId?: string;
@@ -773,18 +768,24 @@ function SessionPanel({
 	 * at a time, `claimRightSlot`) - a rule that cannot be kept by a `useState` in this
 	 * component.
 	 */
-	const askDrawerOpen = useUiPreferencesStore((s) => s.isAskDrawerOpen);
 	/*
-	 * AND WHICH QUEUE IT IS SHOWING (fleet scope, design note §4.4). The drawer is ONE
-	 * container in two scopes, and this component owns the session one: this
-	 * conversation's chip and the rail's asks item open THIS conversation's queue, and the
-	 * fleet panel's rows belong to other conversations and are answered through its
-	 * own cards. Reading the scope here keeps the Escape claim below (and the chip's
-	 * pressed state) from firing for a pane that is not this conversation's.
+	 * THE ABOVE-COMPOSER SESSION ASK BAR'S EXPANDED STATE (`redesign-spec.md` §5).
+	 * Session asks moved out of the right-slot drawer into the in-flow `<AskBar>`
+	 * directly above the composer; Fleet Asks keeps `isAskDrawerOpen` in the shell.
+	 * The composer remains an ordinary conversation box in every state.
 	 */
-	const askDrawerScope = useUiPreferencesStore((s) => s.askDrawerScope);
-	const askExpanded = askDrawerOpen && askDrawerScope === "session";
-	const setAskDrawerOpen = useUiPreferencesStore((s) => s.setAskDrawerOpen);
+	const sessionOpenAskIds = useMemo(
+		() =>
+			openAskIds(askQueueView(sessionAskFrame, askOutcomes, sessionId).rows),
+		[sessionAskFrame, askOutcomes, sessionId],
+	);
+	const askBarMode = useUiPreferencesStore((s) =>
+		sessionId ? s.askBarModeBySession[sessionId] : undefined,
+	);
+	const setAskBarMode = useUiPreferencesStore((s) => s.setAskBarMode);
+	const askExpanded = Boolean(
+		sessionId && sessionOpenAskIds.length > 0 && askBarMode !== "minimized",
+	);
 	/*
 	 * The in-flight answers, keyed by ask id then question id: the panel's own draft,
 	 * written by its ticks and by its `Other` fields. Kept HERE rather than inside the
@@ -3664,11 +3665,19 @@ function SessionPanel({
 	 * and a send from it is an ordinary chat message that never touches an ask draft.
 	 */
 	const toggleAskExpanded = useCallback(
-		(next: boolean, options?: AskDrawerCloseOptions) => {
-			if (next === askExpanded) return;
-			setAskDrawerOpen(next, "session", options);
+		(next: boolean, _options?: AskDrawerCloseOptions) => {
+			if (!sessionId || next === askExpanded) return;
+			if (next) {
+				askBarMinimized.forget(sessionId);
+				setAskBarMode(sessionId, "expanded");
+				return;
+			}
+			if (sessionOpenAskIds.length > 0) {
+				askBarMinimized.record(sessionId, sessionOpenAskIds);
+			}
+			setAskBarMode(sessionId, "minimized");
 		},
-		[askExpanded, setAskDrawerOpen],
+		[askExpanded, sessionId, sessionOpenAskIds, setAskBarMode],
 	);
 	/*
 	 * Put focus back after a keyboard answer.
@@ -5353,7 +5362,7 @@ function SessionPanel({
 	);
 	const stableOnAnswerAsk = useCallback(
 		(taskId: string, answers: Record<string, string[]>) =>
-			void askHandlersRef.current.answerAsk(taskId, answers),
+			askHandlersRef.current.answerAsk(taskId, answers),
 		[],
 	);
 	const stableOnFillSecretAnswer = useCallback(
@@ -5518,22 +5527,6 @@ function SessionPanel({
 			 * remedies included, to the one place the user is already looking. */}
 			<div className={cn("min-h-0 flex-1")}>
 				<ChatContent
-					workspaceTabs={workspaceTabs(
-						/*
-						 * The strip gets a REAL name or null, never the header's
-						 * "Untitled chat" stand-in (QA #2099 Q1B-F1): that placeholder
-						 * outranked the tab's saved name on launch.
-						 */
-						workspaceHeaderTitle({
-							draftSentence: draftKey && !draft?.sessionId ? title : null,
-							liveTitle: (canonical.frontend ?? canonical.heldFrontend)
-								?.conversation_title,
-							catalogueTitle:
-								boundRow?.title ??
-								forgottenTitle ??
-								canonical.cachedFrontend?.conversation_title,
-						}),
-					)}
 					workspaceNotice={
 						<>
 							{routeNotice}
@@ -5582,30 +5575,34 @@ function SessionPanel({
 					 * is read inside them from the store that owns it.
 					 */
 					deviceSlot={
-						<ChatDeviceSlot
-							sessionId={sessionId ?? undefined}
-							draftKey={draftKey ?? undefined}
-							/* The value the header's chip below paints; see `chipCwd`. */
-							paneCwd={chipCwd}
-						/>
+						sessionId ? (
+							<ChatDeviceSlot
+								sessionId={sessionId}
+								draftKey={draftKey ?? undefined}
+								paneCwd={chipCwd}
+								surface="menu-host"
+							/>
+						) : null
 					}
-					/*
-					 * WHO ANSWERS THIS NEW CHAT, chosen in the header (operator request,
-					 * 2026-11-11). Draft panes only - `draftTargetChipShown` states why a
-					 * live pane and a draft whose create already answered are excluded -
-					 * and it stands down while a send is starting, because a pick re-keys
-					 * the draft the admission is finishing under.
-					 */
 					draftTargetSlot={
 						draftTargetChipShown({
 							sessionId,
 							draftKey,
 							draftSessionId: draft?.sessionId,
 						}) ? (
-							<ChatHeaderDraftTarget
+							<ChatSplashTarget
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
+								draftKey={draftKey}
+								deviceSlot={
+									<ChatDeviceSlot
+										sessionId={undefined}
+										draftKey={draftKey ?? undefined}
+										paneCwd={chipCwd}
+										surface="splash"
+									/>
+								}
 							/>
 						) : null
 					}
@@ -6106,28 +6103,12 @@ export function ChatPage() {
 	// yields when a pick moved the view - can ask for the same key without keeping
 	// a second copy of the expression that computes it.
 	const id = panelSessionIdOfView(draftKey, draft?.sessionId, active);
-	const workspace = useWorkspaceTabs(
-		navigate,
-		() => stage(undefined, true),
-		desktopFeatureEnabled(capabilities.data, "desktop_feed"),
-	);
-	// The transcript remounts on navigation, but both tab lanes belong to
-	// the workspace. Keep their viewport at the page's unkeyed lifetime.
-	const workspaceViewport = useRef({ pinned: 0, regular: 0 });
 	// Keep the last measured pane dimensions across switches so the newly keyed
 	// panel starts with exact `paneRowWidth` and `isSmallView` on Render 1.
 	const paneLayoutRef = useRef<ChatPaneLayout>({
 		paneRowWidth: 0,
 		isSmallView: false,
 	});
-	const workspaceActive = id
-		? ({ kind: "session", id } as const)
-		: draftKey
-			? ({ kind: "draft", id: draftKey } as const)
-			: undefined;
-	const workspaceActiveKey = workspace.tabs.find((tab) =>
-		sameWorkspaceTarget(tab.target, workspaceActive),
-	)?.key;
 	const identity = panelIdentityFor(draftKey, id);
 	/*
 	 * WHICH CONSOLE THIS PANE SHOWS, decided here because only the page knows
@@ -6233,25 +6214,6 @@ export function ChatPage() {
 						onStartNewChat={startNewChatRoute}
 						routeNotice={routeNotice}
 						paneLayoutRef={paneLayoutRef}
-						workspaceTabs={(activeTitle) => (
-							<WorkspaceTabs
-								viewport={workspaceViewport.current}
-								activeKey={workspaceActiveKey}
-								activeTitle={activeTitle}
-								tabs={workspace.tabs}
-								autoClose={workspace.autoClose}
-								onAutoCloseChange={workspace.setAutoClose}
-								titles={workspace.titles}
-								onTitleSeen={workspace.rememberTitle}
-								focusRequested={workspace.focusRequested}
-								onFocusHandled={workspace.focusHandled}
-								onOpen={(tab) => void workspace.select(tab)}
-								onClose={(tab) => void workspace.close(tab)}
-								onCloseMany={workspace.closeMany}
-								onPin={workspace.pin}
-								onMove={workspace.move}
-							/>
-						)}
 					/>
 				</div>
 			) : (

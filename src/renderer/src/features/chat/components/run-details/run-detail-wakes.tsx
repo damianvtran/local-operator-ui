@@ -404,6 +404,7 @@ export const RunDetailWakes = ({
 	sessionId,
 	cancel,
 	identity,
+	hideHeader = false,
 }: {
 	details: RunDetails;
 	/**
@@ -434,6 +435,8 @@ export const RunDetailWakes = ({
 	cancel: WakeCancelSection;
 	/** What the pane knows about the chief of staff, for the guard's arms. */
 	identity: AidaWakeIdentity;
+	/** Suppress the internal section heading when hosted under an external header. */
+	hideHeader?: boolean;
 }) => {
 	useI18nLocale();
 	const { rows, hidden } = visibleWakes(details.wakes);
@@ -458,22 +461,24 @@ export const RunDetailWakes = ({
 			 * chip's `todoClause` sets and the defect (`1 wake armeds`) a second
 			 * pluralisation would produce.
 			 */}
-			<div
-				className={cn(
-					"flex items-baseline justify-between gap-2 px-3 pt-2 pb-1",
-				)}
-			>
-				<span className={cn("shrink-0 text-meta text-ink-muted")}>
-					{t("ui.chat.run_details.wakes.title")}
-				</span>
-				<span
+			{!hideHeader && (
+				<div
 					className={cn(
-						"min-w-0 flex-1 truncate text-right text-meta text-ink-dim",
+						"flex items-baseline justify-between gap-2 px-3 pt-2 pb-1",
 					)}
 				>
-					{wakeClause(details.wakes.length)}
-				</span>
-			</div>
+					<span className={cn("shrink-0 text-meta text-ink-muted")}>
+						{t("ui.chat.run_details.wakes.title")}
+					</span>
+					<span
+						className={cn(
+							"min-w-0 flex-1 truncate text-right text-meta text-ink-dim",
+						)}
+					>
+						{wakeClause(details.wakes.length)}
+					</span>
+				</div>
+			)}
 			<ul className={cn("flex flex-col")}>
 				{rows.map((row) => {
 					const mode = wakeControlMode(row.id, context);

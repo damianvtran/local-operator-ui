@@ -8,6 +8,7 @@ import {
 	userFacingMessage,
 } from "./desktop-api";
 import { useHubActionStore } from "./hub-action-store";
+import { hubLinksKey } from "./hub-link-hooks";
 import {
 	HubMutationUpgradeRequired,
 	guardHubMutation,
@@ -110,11 +111,22 @@ export function useHubUpdates(enabled: boolean) {
  * failed, and the sentence says it may still finish.
  */
 export type HubApplyOptions = {
+	/**
+	 * Exact item identity (`link.local_id`) when the backend advertises
+	 * `hub_items_by_id`; takes precedence over `name` on the wire so a shared
+	 * case-insensitive display name never fans out across two items.
+	 */
+	localId?: string;
 	prefer?: "local" | "remote";
 	/** The person has confirmed that nothing records what they changed (A2.3). */
 	acknowledgeUnknownBaseline?: boolean;
 	/** Preview only: nothing is written, and no answer sentence is left behind. */
 	dryRun?: boolean;
+};
+
+export type HubRetryOptions = {
+	/** Exact item identity (`link.local_id`) when `hub_items_by_id` is enabled. */
+	localId?: string;
 };
 
 const stillWorking = (): string => t("ui.hub.updates.slow_note");
@@ -131,6 +143,7 @@ export function useHubActions() {
 		if (response.status)
 			queryClient.setQueryData(hubUpdatesKey, response.status);
 		void queryClient.invalidateQueries({ queryKey: hubUpdatesKey });
+		void queryClient.invalidateQueries({ queryKey: hubLinksKey });
 		if (response.reports?.some((report) => report.applied)) {
 			for (const key of ["profiles", "profile", "teams", "team"]) {
 				void queryClient.invalidateQueries({ queryKey: ["desktop", key] });
@@ -204,7 +217,7 @@ export function useHubActions() {
 						op: "hub.apply",
 						requestId: crypto.randomUUID(),
 						kind,
-						name,
+						...(options.localId ? { localId: options.localId } : { name }),
 						...(options.prefer ? { prefer: options.prefer } : {}),
 						...(options.acknowledgeUnknownBaseline
 							? { acknowledgeUnknownBaseline: true }
@@ -219,12 +232,20 @@ export function useHubActions() {
 				noteFor(
 					key,
 					response.reports,
-					(report) => report.kind === kind && report.name === name,
+					(report) =>
+						report.kind === kind &&
+						(options.localId
+							? report.local_id === options.localId || report.name === name
+							: report.name === name),
 					options.prefer,
 				);
 			return response?.reports ?? null;
 		},
-		retryItem: async (kind: HubItemKind, name: string) => {
+		retryItem: async (
+			kind: HubItemKind,
+			name: string,
+			options: HubRetryOptions = {},
+		) => {
 			const key = hubItemKey(kind, name);
 			const response = await track(
 				key,
@@ -233,7 +254,7 @@ export function useHubActions() {
 						op: "hub.retry",
 						requestId: crypto.randomUUID(),
 						kind,
-						name,
+						...(options.localId ? { localId: options.localId } : { name }),
 					}),
 				t("ui.hub.updates.error.retry_named", { name }),
 			);
@@ -241,7 +262,11 @@ export function useHubActions() {
 				noteFor(
 					key,
 					response.reports,
-					(report) => report.kind === kind && report.name === name,
+					(report) =>
+						report.kind === kind &&
+						(options.localId
+							? report.local_id === options.localId || report.name === name
+							: report.name === name),
 				);
 			return response?.reports ?? null;
 		},
