@@ -1,0 +1,44 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "42fad769-d723-4ba2-b634-6579c54a0071",
+	"instance": "42fad769d723-wake-group-vi",
+	"model": "google/gemini",
+	"actual_model_source": "self-identified model family (google/gemini); harness did not expose an exact served version string in subagent prompt or environment",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of diff bd033ac13b..fd991134c1 (translator session d61a4978-26e2-4104-85d2-3aced64f9e73). Did not author or edit any translation catalogue.",
+	"date": "2026-12-09",
+	"branch": "fix/wake-sequential-grouping",
+	"reviewed_head": "fd991134c1c93f970287e1a9d87ae63899a59f5e",
+	"namespace": "ui.chat.canonical",
+	"locale": "vi",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"scope": "Delta audit of 5 sequential-wake grouping keys in ui.chat.canonical (bd033ac13b..fd991134c1); remaining keys verified byte-identical to base.",
+	"keys_audited": [
+		"ui.chat.canonical.segment.group.wake",
+		"ui.chat.canonical.turn_summary.wakes_at_least",
+		"ui.chat.canonical.tool_group.worked_clause",
+		"ui.chat.canonical.tool_group.wakes_partial",
+		"ui.chat.canonical.wake.fired_at"
+	],
+	"key_count": 591,
+	"sha256": {
+		"en": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+		"vi": "301c3e3d835fd12460ce6c70023adf8c1bfa81a6120ddf28aabd586528da4049"
+	},
+	"context_sha256": "a56a6ed645fac109b255306578493f1b8637ed5763e8d1e9bf1106ab04d21efd",
+	"core_revision": "8d98dcb0613e5792468234a5aa74c5bf6703053b",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_path": "~/local-operator/i18n/style-guides/vi.md",
+	"style_guide_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"checked": "591-key parity with en (4 added, 1 changed, 0 removed); NFC precomposed Vietnamese; zero hidden controls; other-only CLDR plurals; ::group-off intact; segment.group.wake 16/22 cells; glossary wake->thức dậy preserved; 1 advisory MINOR noting pre-existing untouched sibling drift; live IntlMessageFormat render passed.",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.chat.canonical.tool_group.wakes_partial",
+			"message": "In-scope keys follow glossary.md and vi.md (wake -> thức dậy), while 3 untouched pre-existing siblings in vi/ui.chat.canonical.json still use đánh thức (segment.label.wake, fold.count.wake, fold.receipt.wake).",
+			"suggestion": "Keep thức dậy in all 5 delta keys; align the 3 untouched pre-existing siblings in a follow-up cleanup PR."
+		}
+	]
+}
