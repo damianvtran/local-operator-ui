@@ -228,6 +228,10 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 							aria-label={askLabel}
 							title={askLabel}
 							onClick={() => {
+								if (askExpanded) {
+									onToggleAsks();
+									return;
+								}
 								if (onFocusAsk && headWaiting) {
 									onFocusAsk(headWaiting.ask.ask_id);
 									return;

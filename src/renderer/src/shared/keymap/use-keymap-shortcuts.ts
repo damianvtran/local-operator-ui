@@ -97,7 +97,9 @@ export function keymapEventAction(
 	const actionId = buildChordMap(source.bindings).get(chord);
 	if (actionId === undefined) return null;
 	if (pressLandsOnOverlay(press.target)) return null;
-	if (!workspacePanelDoorPresent(source.route)) return null;
+	if (!workspacePanelDoorPresent(source.route, panelActionIdOf(actionId))) {
+		return null;
+	}
 	return actionId;
 }
 
@@ -138,10 +140,11 @@ function runKeymapAction(actionId: ActionId): void {
 		sessions.activeDraftKey !== null,
 		sessionId,
 	);
+	const routeMounted = useUiPreferencesStore.getState().rightSlotRoute.mounted;
 	runWorkspacePanelAction(panelActionIdOf(actionId), {
 		sessionId,
 		consoleOwner,
-		askScope: sessionId === null ? "fleet" : "session",
+		askScope: !routeMounted || sessionId === null ? "fleet" : "session",
 		/*
 		 * THE CANVAS STORE'S KEY, derived the way the chat page keys the pane it
 		 * renders (`panelIdentityFor`, `chat-page.tsx`): the session id once there

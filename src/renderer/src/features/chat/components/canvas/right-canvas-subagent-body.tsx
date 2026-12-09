@@ -10,6 +10,7 @@
 import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
 import { useCanvasStore } from "@shared/store/canvas-store";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type FC, memo, useEffect, useMemo, useRef, useState } from "react";
@@ -35,6 +36,7 @@ export type RightCanvasSubagentBodyProps = {
 	busyDefault: DeliveryMode;
 	olderTransportDown: boolean;
 	paneWidth: number;
+	glassSurface?: boolean;
 	previewPage?: DesktopChildTranscriptPage;
 	onOpenChild: (childId: string, title?: string) => void;
 	onCloseTab: () => void;
@@ -77,6 +79,7 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 		busyDefault,
 		olderTransportDown,
 		paneWidth,
+		glassSurface = true,
 		previewPage,
 		onOpenChild,
 		onCloseTab,
@@ -171,8 +174,11 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 		return (
 			<div
 				data-right-canvas-subagent={row.id}
-				data-glass-region="canvas"
-				className="flex min-h-0 flex-1 flex-col bg-canvas"
+				data-glass-region={glassSurface ? "canvas" : undefined}
+				className={cn(
+					"flex min-h-0 flex-1 flex-col",
+					glassSurface ? "bg-canvas" : "bg-elevated",
+				)}
 			>
 				{showLineageBar && (
 					<div

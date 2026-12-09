@@ -87,7 +87,9 @@ const jobCancelLanding = (
 	attribute: string = DEFAULT_CONTROL_ATTRIBUTE,
 ): HTMLElement | null =>
 	jobCancelControl(id, attribute) ??
-	document.querySelector<HTMLElement>("[data-run-panel-pane]");
+	document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
+	document.querySelector<HTMLElement>("[data-run-panel-pane]") ??
+	document.querySelector<HTMLElement>("[data-run-panel-trigger]");
 
 /**
  * Whether the keyboard fell through after a close, for the effect below; the

@@ -948,7 +948,7 @@ function TeamMonogram({ name }: { name: string }) {
 		<span
 			aria-hidden="true"
 			data-team-monogram=""
-			className="inline-flex size-4.5 shrink-0 items-center justify-center rounded-[5px] bg-elevated font-medium text-[10px] text-ink-dim leading-none"
+			className="inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm bg-elevated font-medium text-ink-dim text-meta leading-none"
 		>
 			{teamInitials(name)}
 		</span>
@@ -5417,6 +5417,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				)}
 			</>
 		);
+		const peerUncertain = peerUncertainLabel(row);
+		const hasPeerStatusText = Boolean(peerUncertain) || row.link_down === true;
 		const rowButton = (
 			<button
 				type="button"
@@ -5593,9 +5595,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{voiceEnabled && activeVoiceSessionId === row.session_id && (
 						<VoiceRowMarker sessionId={row.session_id} />
 					)}
-					{trailing === "team" &&
+					{!hasPeerStatusText &&
+						trailing === "team" &&
 						teamMark(teamLabelFor(teamName(row)), teamName(row))}
-					{trailing === "binding" &&
+					{!hasPeerStatusText &&
+						trailing === "binding" &&
 						(row.binding?.team ? (
 							teamMark(teamLabelFor(row.binding.team), row.binding.team)
 						) : (
@@ -5635,10 +5639,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 						/>
 					)}
 					<ChatSettingsIntentMark sessionId={row.session_id} />
-					{peerUncertainLabel(row) ? (
+					{peerUncertain ? (
 						<>
-							<span className="shrink-0 text-meta text-ink-dim">
-								{peerUncertainLabel(row)}
+							<span
+								className="max-w-[76px] shrink-0 truncate text-meta text-ink-dim"
+								title={peerUncertain}
+							>
+								{peerUncertain}
 							</span>
 							<ChatSessionStatus
 								row={row}
@@ -5650,7 +5657,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						<>
 							<span
 								className={cn(
-									"shrink-0 text-meta",
+									"max-w-[76px] shrink-0 truncate text-meta",
 									row.link_reconnecting === true
 										? "text-ink-dim"
 										: "text-warning",
@@ -6006,7 +6013,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const hoverActionCount =
 			1 + (showQuickArchive ? 1 : 0) + (showHoverGrip ? 1 : 0);
 		const hoverFadeWidth =
-			hoverActionCount >= 3 ? "84px" : hoverActionCount === 2 ? "58px" : "34px";
+			hoverActionCount >= 3 ? "84px" : hoverActionCount === 2 ? "58px" : "32px";
 
 		/*
 		 * ZERO-SHIFT OVERLAID HOVER RAIL (§8.3):
@@ -6472,7 +6479,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-entity-staged={staged ? "" : undefined}
 					data-menu-open={entityMenuOpen ? "true" : undefined}
 					style={
-						{ "--row-hover-fade": canExpand ? "56px" : "34px" } as CSSProperties
+						{ "--row-hover-fade": canExpand ? "58px" : "32px" } as CSSProperties
 					}
 					onContextMenu={(event) => {
 						event.preventDefault();
@@ -7119,6 +7126,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const openMenuRowId = openSessionMenu?.sessionId ?? null;
 	const menuOpenedByKeyboard = useRef(false);
 	const menuFocusReturnRef = useRef<HTMLElement | null>(null);
+	const menuHandedOffFocusRef = useRef(false);
 	const lastSessionMenuIdRef = useRef<string | null>(null);
 	const lastEntityMenuKeyRef = useRef<string | null>(null);
 	const openMenuRowIdRef = useRef<string | null>(null);
@@ -7166,6 +7174,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					: null;
 		}
 		menuOpenedByKeyboard.current = keyboard;
+		menuHandedOffFocusRef.current = false;
 		setOpenEntityMenu(null);
 		setOpenSessionMenu({ sessionId, nested, anchor });
 	};
@@ -8267,7 +8276,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											type="button"
 											data-sidebar-create-team-header=""
 											aria-label={t("ui.chat.sidebar.teams.create")}
-											className="flex size-5 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
+											className="flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
 											onClick={() => navigate("/agents?create=team")}
 										>
 											<Plus aria-hidden="true" className="size-3.5" />
@@ -9942,6 +9951,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 									}}
 									onCloseAutoFocus={(event) => {
 										event.preventDefault();
+										if (menuHandedOffFocusRef.current) {
+											menuHandedOffFocusRef.current = false;
+											menuFocusReturnRef.current = null;
+											menuOpenedByKeyboard.current = false;
+											return;
+										}
 										if (tagRow) return;
 										const closedId = lastSessionMenuIdRef.current;
 										const remembered = menuFocusReturnRef.current;
@@ -9968,6 +9983,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								>
 									<DropdownMenuItem
 										onSelect={() => {
+											menuHandedOffFocusRef.current = true;
 											requestPanel(
 												"session.rename",
 												document.querySelector<HTMLElement>(
@@ -9989,12 +10005,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 									</DropdownMenuItem>
 									{pinsEnabled && activeMenuRow.pinned !== undefined && (
 										<DropdownMenuItem
-											onSelect={() =>
+											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
 												handleToggleRowPin(activeMenuRow, {
 													follow: true,
 													pointer: null,
-												})
-											}
+												});
+											}}
 										>
 											{menuPinned ? (
 												<PinOff aria-hidden="true" />
@@ -10026,14 +10043,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 									)}
 									{archiveEnabled && (
 										<DropdownMenuItem
-											onSelect={() =>
+											onSelect={() => {
+												if (!menuArchived) {
+													menuHandedOffFocusRef.current = true;
+												}
 												handleArchiveRow(activeMenuRow, {
 													pointer: null,
 													sourceEl: document.querySelector<HTMLElement>(
 														`[data-session-row="${CSS.escape(activeMenuRow.session_id)}"] [data-chat-row]`,
 													),
-												})
-											}
+												});
+											}}
 										>
 											{menuArchived ? (
 												<ArchiveRestore aria-hidden="true" />
@@ -10057,6 +10077,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									{menuForkable && (
 										<DropdownMenuItem
 											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
 												requestPanel(
 													"session.fork",
 													document.querySelector<HTMLElement>(
@@ -10087,6 +10108,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 													announcePinMove(t("ui.chat.tags.remote"));
 													return;
 												}
+												menuHandedOffFocusRef.current = true;
 												openTagsPopover(activeMenuRow);
 											}}
 										>
@@ -10187,9 +10209,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 											<DropdownMenuSeparator />
 											<DropdownMenuItem
 												destructive
-												onSelect={() =>
-													requestSessionDelete(activeMenuRow.session_id)
-												}
+												onSelect={() => {
+													menuHandedOffFocusRef.current = true;
+													requestSessionDelete(activeMenuRow.session_id);
+												}}
 											>
 												<Trash2 aria-hidden="true" />
 												<span>{t("ui.chat.header.delete")}</span>

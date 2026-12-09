@@ -644,12 +644,16 @@ export const AskBar: FC<AskBarProps> = memo(
 					secretsByAskId,
 				);
 				if (nextIndex === null || nextIndex === safeStepIndex) return;
+				const targetStepKey = steps[nextIndex]?.stepKey;
+				if (!targetStepKey) return;
 				autoAdvanceTimerRef.current = setTimeout(() => {
 					autoAdvanceTimerRef.current = null;
 					const liveSteps = stepsRef.current;
-					const targetStep = liveSteps[nextIndex];
-					if (!targetStep) return;
-					setStepCursor({ index: nextIndex, stepKey: targetStep.stepKey });
+					const liveIndex = liveSteps.findIndex(
+						(step) => step.stepKey === targetStepKey,
+					);
+					if (liveIndex < 0) return;
+					setStepCursor({ index: liveIndex, stepKey: targetStepKey });
 				}, ASK_BAR_AUTO_ADVANCE_MS);
 			},
 			[
@@ -1166,7 +1170,7 @@ export const AskBar: FC<AskBarProps> = memo(
 										role="alert"
 										data-lo-ask-bar-error=""
 										className={cn(
-											"truncate text-meta",
+											"line-clamp-2 break-words text-meta",
 											currentOutcome.busy ? "text-ink-muted" : "text-danger",
 										)}
 										title={currentOutcome.refused}

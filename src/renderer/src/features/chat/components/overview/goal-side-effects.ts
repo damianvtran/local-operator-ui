@@ -159,6 +159,7 @@ export function useGoalStallObserver(input: {
 	onNote?: (note: string) => void;
 }): void {
 	const { sessionId, frontend, onNote } = input;
+	const hydrated = frontend !== null && frontend !== undefined;
 	const goalState = goalStateWord(
 		frontend?.goal_status,
 		frontend?.goal_judge?.state,
@@ -166,23 +167,32 @@ export function useGoalStallObserver(input: {
 	const goalStalled = goalState === "stalled";
 	const stalledReason = frontend?.goal_judge?.reason;
 
-	const prevSessionRef = useRef(sessionId);
-	const stalledNotedRef = useRef(goalStalled);
-
-	if (prevSessionRef.current !== sessionId) {
-		prevSessionRef.current = sessionId;
-		stalledNotedRef.current = goalStalled;
-	}
+	// Seed strictly inside `useEffect` once `frontend` has hydrated (zero ref
+	// mutations during render) so cold arrival on an already-stalled session
+	// never falsely emits `goalStalledNote`.
+	const seededSessionRef = useRef<string | null | undefined>(undefined);
+	const wasStalledRef = useRef<boolean>(false);
 
 	useEffect(() => {
-		if (!goalStalled) {
-			stalledNotedRef.current = false;
+		if (!hydrated) {
+			seededSessionRef.current = undefined;
+			wasStalledRef.current = false;
 			return;
 		}
-		if (stalledNotedRef.current) return;
-		stalledNotedRef.current = true;
+		const sessionKey = sessionId ?? null;
+		if (seededSessionRef.current !== sessionKey) {
+			seededSessionRef.current = sessionKey;
+			wasStalledRef.current = goalStalled;
+			return;
+		}
+		if (!goalStalled) {
+			wasStalledRef.current = false;
+			return;
+		}
+		if (wasStalledRef.current) return;
+		wasStalledRef.current = true;
 		onNote?.(goalStalledNote(stalledReason));
-	}, [goalStalled, stalledReason, onNote]);
+	}, [sessionId, hydrated, goalStalled, stalledReason, onNote]);
 }
 
 /**
@@ -218,7 +228,8 @@ export const loopSignature = (loop: DesktopLoopState): string =>
 		"|",
 	);
 
-export const loopStatusWord = (loop: DesktopLoopState): string => loop.status;
+export const loopStatusWord = (loop: DesktopLoopState): string =>
+	typeof loop.status === "string" ? loop.status : "";
 
 export const loopProgress = (loop: DesktopLoopState): string => {
 	if (loop.status !== "running") return "";

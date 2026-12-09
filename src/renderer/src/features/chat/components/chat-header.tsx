@@ -380,13 +380,15 @@ const OverviewHeaderTrigger: FC<{
 			() => new Set<string>(),
 		);
 
-		// Reset per-session acknowledgement ledgers when switching conversations.
+		// Reset per-session acknowledgement ledgers when switching conversations
+		// inside `useEffect` (never mutating refs during render).
 		const prevSessionRef = useRef(sessionId);
-		if (prevSessionRef.current !== sessionId) {
+		useEffect(() => {
+			if (prevSessionRef.current === sessionId) return;
 			prevSessionRef.current = sessionId;
-			if (seen.size > 0) setSeen(new Set<string>());
-			if (seenMcp.size > 0) setSeenMcp(new Set<string>());
-		}
+			setSeen((prev) => (prev.size > 0 ? new Set<string>() : prev));
+			setSeenMcp((prev) => (prev.size > 0 ? new Set<string>() : prev));
+		}, [sessionId]);
 
 		// Acknowledge visible failures and MCP problems synchronously during render
 		// while their Overview sections (or a child reader) are on screen so newly

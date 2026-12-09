@@ -995,3 +995,30 @@ test("a scope page neither settles nor hides a pin made outside it", async () =>
 		"and the row the press inserted is still in the store",
 	);
 });
+
+test("M1: hoisted session menu skips stealing focus in onCloseAutoFocus when an action handed focus elsewhere", () => {
+	const source = read(SIDEBAR);
+	assert.match(source, /const menuHandedOffFocusRef = useRef\(false\);/);
+	const menuStart = source.indexOf('data-session-action-menu=""');
+	assert.notEqual(menuStart, -1);
+	const menuBlock = source.slice(menuStart, menuStart + 12000);
+	assert.match(
+		menuBlock,
+		/onCloseAutoFocus=\{\(event\) => \{\s*event\.preventDefault\(\);\s*if \(menuHandedOffFocusRef\.current\) \{\s*menuHandedOffFocusRef\.current = false;/,
+		"onCloseAutoFocus must bail without restoring focus to the row when a menu action handed focus elsewhere",
+	);
+	for (const pattern of [
+		/menuHandedOffFocusRef\.current = true;\s*requestPanel\(\s*"session\.rename"/,
+		/menuHandedOffFocusRef\.current = true;\s*handleToggleRowPin\(activeMenuRow/,
+		/if \(!menuArchived\) \{\s*menuHandedOffFocusRef\.current = true;\s*\}\s*handleArchiveRow\(activeMenuRow/,
+		/menuHandedOffFocusRef\.current = true;\s*requestPanel\(\s*"session\.fork"/,
+		/menuHandedOffFocusRef\.current = true;\s*openTagsPopover\(activeMenuRow\)/,
+		/menuHandedOffFocusRef\.current = true;\s*requestSessionDelete\(activeMenuRow\.session_id\)/,
+	]) {
+		assert.match(
+			menuBlock,
+			pattern,
+			`hoisted session menu missing focus handoff guard matching ${pattern}`,
+		);
+	}
+});

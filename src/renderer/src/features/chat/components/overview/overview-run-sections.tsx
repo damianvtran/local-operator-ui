@@ -571,13 +571,15 @@ export const OverviewMonitorsSection: FC<OverviewMonitorsSectionProps> = memo(
 			<>
 				{enabled && monitors.length > 0 ? (
 					<OverviewSectionShell sectionId="monitors">
-						<OverviewSectionHeader
-							title={t("ui.chat.overview.section.monitors")}
-							count={monitors.length}
-							collapsible
-							expanded={expanded}
-							onToggle={toggle}
-						/>
+						<div data-monitor-focus-fallback="" tabIndex={-1}>
+							<OverviewSectionHeader
+								title={t("ui.chat.overview.section.monitors")}
+								count={monitors.length}
+								collapsible
+								expanded={expanded}
+								onToggle={toggle}
+							/>
+						</div>
 						{expanded && (
 							<div className="flex flex-col">
 								<ul className="flex flex-col">

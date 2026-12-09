@@ -791,7 +791,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 										}
 									}}
 									onKeyDown={(event) => handleTabKeyDown(event, index)}
-									className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2.5 text-start text-body-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+									className={cn(
+										"flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-body-sm focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
+										isActive ? "ps-2.5 pe-7" : "px-2.5",
+									)}
 								>
 									{renderTabIcon(
 										tab,
@@ -810,7 +813,11 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									</span>
 									{waitingCount > 0 && (
 										<span
-											className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-[10px] text-accent-ink tabular-nums"
+											className={cn(
+												"inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-accent-ink text-meta tabular-nums transition-opacity",
+												!isActive &&
+													"group-focus-within:opacity-0 group-hover:opacity-0",
+											)}
 											aria-label={t(
 												"ui.canvas.right_strip.tab.browser_waiting",
 												{ count: waitingCount },
@@ -831,7 +838,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 										handleCloseTab(tab);
 									}}
 									className={cn(
-										"absolute end-1 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-xs text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+										"absolute end-0.5 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
 										isActive
 											? "opacity-100"
 											: "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",

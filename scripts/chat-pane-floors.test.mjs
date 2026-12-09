@@ -578,19 +578,16 @@ test("the seam inset is gated on a separator actually being drawn", () => {
 		"`rightPaneDocked` is no longer a named constant in `chat-content.tsx`; the seam inset's gate cannot be read",
 	);
 	const flattened = definition[1].replace(/\s+/g, " ");
-	for (const pair of [
-		"isRightCanvasOpen && canvasDocked",
-		"sessionAsksOpen && canvasDocked",
-	])
-		assert.ok(
-			flattened.includes(pair),
-			`\`rightPaneDocked\` no longer carries \`${pair}\`: \`canvasDocked\` alone means the row is wide enough to dock, which is true with the canvas closed - the inset then applies to every chat on a wide window (review round 1, BLOCKER)`,
-		);
-	const stripped = definition[1]
-		.replace(/\(\s*isRightCanvasOpen && canvasDocked\s*\)/g, "")
-		.replace(/\(\s*sessionAsksOpen && canvasDocked\s*\)/g, "");
+	assert.ok(
+		flattened.includes("isRightCanvasOpen && canvasDocked"),
+		"`rightPaneDocked` no longer carries `isRightCanvasOpen && canvasDocked`: `canvasDocked` alone means the row is wide enough to dock, which is true with the canvas closed - the inset then applies to every chat on a wide window (review round 1, BLOCKER)",
+	);
+	const stripped = definition[1].replace(
+		/\(?\s*isRightCanvasOpen && canvasDocked\s*\)?/g,
+		"",
+	);
 	assert.ok(
 		!/\bcanvasDocked\b/.test(stripped),
-		"`rightPaneDocked` still reads `canvasDocked` outside the open pairs; a bare `canvasDocked` is true with every pane closed and insets every chat on a wide window",
+		"`rightPaneDocked` still reads `canvasDocked` outside the open pair; a bare `canvasDocked` is true with every pane closed and insets every chat on a wide window",
 	);
 });

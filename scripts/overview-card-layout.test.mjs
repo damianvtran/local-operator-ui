@@ -84,6 +84,8 @@ const bundle = await build({
 				useGoalStallObserver,
 				useWireGoalUndoGuard,
 			} from "./src/renderer/src/features/chat/components/overview";
+			export { OverviewLoopSection } from "./src/renderer/src/features/chat/components/overview/overview-goals-loop-sections";
+			export { OverviewAsksSection } from "./src/renderer/src/features/chat/components/overview/overview-projects-asks-sections";
 			export { shouldRestoreComposerFocus } from "./src/renderer/src/features/chat/components/composer-focus";
 			export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
@@ -426,22 +428,67 @@ test("sparse overviewCardSections defaults all enabled and persists only explici
 	assert.deepEqual(store.getState().overviewCardSections, {});
 });
 
-test("wide Right Canvas ephemerally yields Overview without clobbering persisted preference, and narrowing or closing restores it", async (t) => {
+test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephemerally yield Overview without clobbering persisted preference", async (t) => {
 	// Pure predicate & display-mode resolution across the full resize/close lifecycle.
+	// Narrow overlay windows auto-yield even with Right Canvas closed (D4).
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: false, tier: "overlay" }),
-		false,
-	);
-	assert.equal(
-		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "sibling" }),
-		false,
-	);
-	assert.equal(
-		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "gutter" }),
-		false,
+		true,
 	);
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "overlay" }),
+		true,
+	);
+	// Docked canvas on sibling/gutter keeps Overview visible.
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: true,
+			tier: "sibling",
+			canvasOverlay: false,
+		}),
+		false,
+	);
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: true,
+			tier: "gutter",
+			canvasOverlay: false,
+		}),
+		false,
+	);
+	// Overlay Right Canvas (paneRowWidth in [820, 879]) yields sibling Overview (M4).
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: true,
+			tier: "sibling",
+			canvasOverlay: true,
+		}),
+		true,
+	);
+	// Closed Right Canvas with canvasOverlay=true does NOT yield a sibling Overview.
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: false,
+			tier: "sibling",
+			canvasOverlay: true,
+		}),
+		false,
+	);
+	// Empty New Chat draft splash yields sibling/gutter Overview for dead-center symmetry (D9).
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: false,
+			tier: "sibling",
+			emptyNewChatDraft: true,
+		}),
+		true,
+	);
+	assert.equal(
+		mod.isOverviewYieldedToCanvas({
+			rightCanvasOpen: false,
+			tier: "gutter",
+			emptyNewChatDraft: true,
+		}),
 		true,
 	);
 
@@ -808,6 +855,51 @@ test("useGoalStallObserver stays silent on mount and fires once per false->true 
 		"goal stalled: stopped after 12 continuations — send a message to continue",
 	]);
 
+	// Cold arrival: frontend starts null then hydrates already-stalled -> MUST stay silent (M6).
+	const coldNotes = [];
+	function ColdProbe({ sessionId, frontend }) {
+		mod.useGoalStallObserver({
+			sessionId,
+			frontend,
+			onNote: (note) => coldNotes.push(note),
+		});
+		return null;
+	}
+	const coldMount = await mountOverview(
+		t,
+		createElement(ColdProbe, { sessionId: "s-cold", frontend: null }),
+	);
+	assert.equal(coldNotes.length, 0);
+	await coldMount.render(
+		createElement(ColdProbe, {
+			sessionId: "s-cold",
+			frontend: {
+				session_id: "s-cold",
+				goal: "Finish",
+				goal_status: "active",
+				goal_judge: { state: "stalled", reason: "judge could not decide" },
+			},
+		}),
+	);
+	assert.equal(
+		coldNotes.length,
+		0,
+		"cold hydration into an already-stalled session must not falsely emit goalStalledNote",
+	);
+	// Switching to a second already-stalled session also stays silent.
+	await coldMount.render(
+		createElement(ColdProbe, {
+			sessionId: "s-cold-2",
+			frontend: {
+				session_id: "s-cold-2",
+				goal: "Other",
+				goal_status: "active",
+				goal_judge: { state: "stalled", reason: "judge could not decide" },
+			},
+		}),
+	);
+	assert.equal(coldNotes.length, 0);
+
 	// Protocol matching stays independent of locale overrides
 	const prevLocale = mod.currentLocale();
 	mod.setLocale("xx-test");
@@ -947,4 +1039,97 @@ test("preserved composer focus, scroll-button, empty-chat connect card, and /goa
 		"src/renderer/src/features/chat/components/slash-dispatch.ts",
 	);
 	assert.match(dispatch, /else if \(result\.kind === "block"\)/);
+});
+
+test("Wave 1 remediation guards: focus fallback, glass-overlay attrs, switch roles, loop.status guard, and ask toggle", async (t) => {
+	const store = mod.useUiPreferencesStore;
+	store.setState({
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
+	});
+
+	// 1. Expanded OverviewCard carries tabIndex=-1 (M2) and conditional data-glass-overlay (B2).
+	const mounted = await mountOverview(
+		t,
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({ tier: "overlay", yieldedToCanvas: false }),
+		),
+	);
+	const overlayCard = mounted.host.querySelector(
+		'[data-overview-card="expanded"]',
+	);
+	assert.ok(overlayCard);
+	assert.equal(overlayCard.getAttribute("tabindex"), "-1");
+	assert.equal(overlayCard.getAttribute("data-glass-overlay"), "");
+
+	await mounted.render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({ tier: "sibling", yieldedToCanvas: false }),
+		),
+	);
+	const siblingCard = mounted.host.querySelector(
+		'[data-overview-card="expanded"]',
+	);
+	assert.equal(siblingCard?.getAttribute("data-glass-overlay"), null);
+
+	// 2. Customize popover uses valid role="switch" (never role="menuitemcheckbox", m2).
+	const overviewSrc = read(
+		"src/renderer/src/features/chat/components/overview/overview-card.tsx",
+	);
+	assert.doesNotMatch(overviewSrc, /role="menuitemcheckbox"/);
+	assert.match(overviewSrc, /role="switch"/);
+
+	// 3. OverviewLoopSection with missing/undefined loop.status renders null (never literal "undefined", D10).
+	const loopMount = await mountOverview(
+		t,
+		createElement(mod.OverviewLoopSection, {
+			frontend: { session_id: "s-loop", loop: {} },
+		}),
+	);
+	assert.equal(loopMount.host.textContent, "");
+
+	// 4. OverviewAsksSection toggles/minimizes AskBar when already expanded (m3).
+	let toggleCount = 0;
+	let focusCount = 0;
+	const askRow = {
+		ask: {
+			ask_id: "a-1",
+			questions: [{ id: "q1", question: "Proceed?" }],
+			status: "open",
+		},
+		canAnswer: true,
+	};
+	const askMount = await mountOverview(
+		t,
+		createElement(mod.OverviewAsksSection, {
+			askView: {
+				published: true,
+				rows: [askRow],
+				open: 1,
+				waiting: 1,
+				delivering: 0,
+				head: askRow,
+			},
+			askExpanded: true,
+			sessionUnreadUpdates: 0,
+			fleetAsksOutstanding: 1,
+			onToggleAsks: () => {
+				toggleCount += 1;
+			},
+			onFocusAsk: () => {
+				focusCount += 1;
+			},
+			onOpenFleetAsks: () => {},
+		}),
+	);
+	const askBtn = askMount.host.querySelector("[data-lo-ask-item-toggle]");
+	assert.ok(askBtn);
+	await act(async () => {
+		askBtn.click();
+	});
+	assert.equal(toggleCount, 1, "clicking expanded ask row toggles/minimizes");
+	assert.equal(focusCount, 0);
 });

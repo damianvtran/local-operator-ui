@@ -16,10 +16,7 @@
 import { paneApprovalHeaderLabel } from "@features/browser/components/browser-approvals-tray";
 import { BrowserSurface } from "@features/browser/components/browser-surface";
 import { useBrowserChrome } from "@features/browser/hooks/use-browser-chrome";
-import {
-	type SurfaceScope,
-	tabsInScope,
-} from "@features/browser/model/tab-index-model";
+import type { SurfaceScope } from "@features/browser/model/tab-index-model";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { ProjectDetailScreen } from "@features/projects/components/project-detail";
@@ -34,7 +31,14 @@ import {
 	useCanvasStore,
 } from "@shared/store/canvas-store";
 import type { ConsoleCommandIntent } from "@shared/store/ui-preferences-store";
-import { type FC, memo, useCallback, useEffect, useMemo } from "react";
+import {
+	type FC,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
@@ -49,6 +53,7 @@ import type { RunDetails, SubagentRow } from "../run-details/run-detail-model";
 import { EmptyState } from "./canvas-empty-state";
 import { CanvasProjectsViewer } from "./canvas-projects-viewer";
 import { Canvas } from "./index";
+import { browserTabsForCanvasSync } from "./right-canvas-strip-model";
 import { RightCanvasSubagentBody } from "./right-canvas-subagent-body";
 import {
 	RightCanvasTabStrip,
@@ -71,9 +76,7 @@ export const BrowserConversationTabSync: FC<{
 
 	useEffect(() => {
 		if (!chrome.state) return;
-		const scoped = sessionId
-			? tabsInScope(chrome.state.tabs, { sessionId })
-			: [];
+		const scoped = browserTabsForCanvasSync(chrome.state.tabs, sessionId);
 		useCanvasStore.getState().syncBrowserTabs(
 			conversationId,
 			scoped.map((tab) => ({
@@ -97,9 +100,8 @@ BrowserConversationTabSync.displayName = "BrowserConversationTabSync";
 const RightCanvasBrowserBody: FC<{
 	activeTab: Extract<RightCanvasTab, { kind: "browser" }>;
 	sessionId: string | null;
-	tabButtonId: string;
-	panelId: string;
-}> = memo(({ activeTab, sessionId, tabButtonId, panelId }) => {
+	glassSurface: boolean;
+}> = memo(({ activeTab, sessionId, glassSurface }) => {
 	const chrome = useBrowserChrome();
 	const navigate = useNavigate();
 
@@ -133,8 +135,7 @@ const RightCanvasBrowserBody: FC<{
 				sessionId !== null ? paneApprovalHeaderLabel : undefined
 			}
 			chromeMode="canvas-integrated"
-			externalTabLabelledBy={tabButtonId}
-			externalTabPanelId={panelId}
+			glassSurface={glassSurface}
 			onShowAllTabs={handleShowAllTabs}
 		/>
 	);
@@ -271,6 +272,41 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 			[openCanvasTab, conversationId],
 		);
 
+		const handleBackToProjects = useCallback(() => {
+			openCanvasTab(conversationId, createProjectCanvasTab(null));
+		}, [openCanvasTab, conversationId]);
+		const projectBackLabel = t("ui.canvas.projects.back");
+		const projectEmbeddedConfig = useMemo(
+			() => ({
+				onBack: handleBackToProjects,
+				backLabel: projectBackLabel,
+				focusOnMount: false,
+			}),
+			[handleBackToProjects, projectBackLabel],
+		);
+		const activeProjectId =
+			activeTab?.kind === "project" ? activeTab.projectId : null;
+		const [projectDetailNowMs, setProjectDetailNowMs] = useState(() =>
+			Date.now(),
+		);
+		useEffect(() => {
+			if (!activeProjectId) return;
+			setProjectDetailNowMs(Date.now());
+			const timer = setInterval(
+				() => setProjectDetailNowMs(Date.now()),
+				60_000,
+			);
+			return () => clearInterval(timer);
+		}, [activeProjectId]);
+
+		const activeSubagentTabId =
+			activeTab?.kind === "subagent" ? activeTab.id : null;
+		const handleCloseActiveSubagentTab = useCallback(() => {
+			if (!activeSubagentTabId) return;
+			closeCanvasTab(conversationId, activeSubagentTabId);
+		}, [activeSubagentTabId, closeCanvasTab, conversationId]);
+		const glassSurface = ground === "glass";
+
 		// Unclaimed Escape closes the Right Canvas for non-console tabs whose inner
 		// content does not already own Escape (console terminal Escape belongs to
 		// the shell; code review & embedded Canvas handle their own Escape).
@@ -335,16 +371,13 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 					data-right-canvas-body={activeTab?.kind ?? "empty"}
 					className="flex min-h-0 flex-1 flex-col overflow-hidden"
 				>
-					{activeTab?.kind === "browser" &&
-						activeTabButtonId &&
-						activePanelId && (
-							<RightCanvasBrowserBody
-								activeTab={activeTab}
-								sessionId={sessionId ?? null}
-								tabButtonId={activeTabButtonId}
-								panelId={activePanelId}
-							/>
-						)}
+					{activeTab?.kind === "browser" && (
+						<RightCanvasBrowserBody
+							activeTab={activeTab}
+							sessionId={sessionId ?? null}
+							glassSurface={glassSurface}
+						/>
+					)}
 
 					{(activeTab?.kind === "document" ||
 						activeTab?.kind === "files" ||
@@ -430,16 +463,8 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 								<ProjectDetailScreen
 									key={activeTab.projectId}
 									projectKey={activeTab.projectId}
-									nowMs={Date.now()}
-									embedded={{
-										onBack: () =>
-											openCanvasTab(
-												conversationId,
-												createProjectCanvasTab(null),
-											),
-										backLabel: t("ui.canvas.projects.back"),
-										focusOnMount: false,
-									}}
+									nowMs={projectDetailNowMs}
+									embedded={projectEmbeddedConfig}
 								/>
 							</div>
 						) : (
@@ -464,8 +489,9 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 							busyDefault={busyDefault}
 							olderTransportDown={olderTransportDown}
 							paneWidth={paneWidth}
+							glassSurface={glassSurface}
 							onOpenChild={handleOpenSubagentTab}
-							onCloseTab={() => closeCanvasTab(conversationId, activeTab.id)}
+							onCloseTab={handleCloseActiveSubagentTab}
 						/>
 					)}
 

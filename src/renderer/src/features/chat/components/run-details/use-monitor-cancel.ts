@@ -104,7 +104,11 @@ const focusSuccessors = (
 						.slice(at + 1)
 						.map((control) => control.getAttribute("data-monitor-cancel") ?? "")
 						.filter((successor) => successor !== ""),
-		fallback: scope.querySelector<HTMLElement>("[data-monitor-focus-fallback]"),
+		fallback:
+			scope.querySelector<HTMLElement>("[data-monitor-focus-fallback]") ??
+			document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
+			document.querySelector<HTMLElement>("[data-run-panel-pane]") ??
+			document.querySelector<HTMLElement>("[data-run-panel-trigger]"),
 	};
 };
 
@@ -119,7 +123,18 @@ const focusFirstAvailable = (
 		control.focus();
 		if (document.activeElement === control) return;
 	}
-	if (fallback?.isConnected) fallback.focus();
+	if (fallback?.isConnected) {
+		fallback.focus();
+		if (document.activeElement === fallback) return;
+	}
+	// When cancelling the last monitor unmounts its section and detaches the
+	// section heading fallback, land focus on the expanded Overview card or
+	// header trigger rather than dropping it to `<body>`.
+	const container =
+		document.querySelector<HTMLElement>('[data-overview-card="expanded"]') ??
+		document.querySelector<HTMLElement>("[data-run-panel-pane]") ??
+		document.querySelector<HTMLElement>("[data-run-panel-trigger]");
+	container?.focus();
 };
 
 export const useMonitorCancel = ({

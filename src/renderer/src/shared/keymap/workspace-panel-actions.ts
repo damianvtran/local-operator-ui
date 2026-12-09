@@ -39,8 +39,18 @@ export type WorkspacePanelActionId =
 	| "code"
 	| "projects";
 
-/** Whether the active route mounts the chat workspace surface for panel chords. */
-export function workspacePanelDoorPresent(route: RightSlotRouteFacts): boolean {
+/**
+ * Whether the active route exposes the door for `actionId`.
+ *
+ * `panel.ask` targets the shell-mounted Fleet Asks drawer when outside `/chat`,
+ * so it stays available on non-chat routes (`/projects`, `/schedules`,
+ * `/agents`, `/notifications`, etc.) even when `route.mounted` is false.
+ */
+export function workspacePanelDoorPresent(
+	route: RightSlotRouteFacts,
+	actionId?: WorkspacePanelActionId,
+): boolean {
+	if (actionId === "ask") return true;
 	return route.mounted;
 }
 
@@ -224,6 +234,7 @@ export function runWorkspacePanelAction(
 			if (context.askScope === undefined) return false;
 			const sessionId = context.sessionId ?? null;
 			const hasSessionOpenAsks =
+				state.rightSlotRoute.mounted &&
 				context.askScope === "session" &&
 				Boolean(sessionId) &&
 				(state.rightSlotRoute.sessionOpenAsks ?? 0) > 0;

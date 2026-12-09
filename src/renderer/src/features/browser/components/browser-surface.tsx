@@ -270,6 +270,8 @@ export interface BrowserSurfaceProps {
 	 * nested tab strip.
 	 */
 	chromeMode?: "standalone" | "canvas-integrated";
+	/** Whether this surface participates in Window glass (`false` in solid overlay panes). */
+	glassSurface?: boolean;
 	/** Optional override for the tabpanel `aria-labelledby` when tabs are hosted externally. */
 	externalTabLabelledBy?: string;
 	/** Optional override for the tabpanel element `id` when tabs are hosted externally. */
@@ -305,9 +307,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	approvalHeaderLabel = DEFAULT_APPROVAL_HEADER,
 	onShowAllTabs,
 	chromeMode = "standalone",
+	glassSurface = true,
 	externalTabLabelledBy,
 	externalTabPanelId,
 }) => {
+	const isCanvasIntegrated = chromeMode === "canvas-integrated";
 	const generatedTabPanelId = useId();
 	const tabPanelId = externalTabPanelId ?? generatedTabPanelId;
 	/**
@@ -1206,7 +1210,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			   `pane` region already owns the alpha and this one is cleared as nested).
 			   `data-glass-split` only on the route host: nothing may paint beneath the
 			   page, or its alpha would be the stack of the backing and the pane. */
-			data-glass-region="pane"
+			data-glass-region={glassSurface ? "pane" : undefined}
 			data-glass-split={isRoutePage ? "" : undefined}
 			data-browser-route-shell={isRoutePage ? "" : undefined}
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
@@ -1635,19 +1639,23 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					   marker also covers the paused note, the live picture and the
 					   empty states. `scripts/browser-page-drag-regions.test.mjs` pins it. */
 					data-titlebar-no-drag=""
-					id={tabPanelId}
-					role="tabpanel"
+					id={isCanvasIntegrated ? undefined : tabPanelId}
+					role={isCanvasIntegrated ? undefined : "tabpanel"}
 					aria-labelledby={
-						externalTabLabelledBy ??
-						(tabs.some((tab) => tab.tabId === state?.activeTabId)
-							? `${tabPanelId}-tab-${state?.activeTabId}`
-							: undefined)
+						isCanvasIntegrated
+							? undefined
+							: (externalTabLabelledBy ??
+								(tabs.some((tab) => tab.tabId === state?.activeTabId)
+									? `${tabPanelId}-tab-${state?.activeTabId}`
+									: undefined))
 					}
 					aria-label={
-						externalTabLabelledBy ||
-						tabs.some((tab) => tab.tabId === state?.activeTabId)
+						isCanvasIntegrated
 							? undefined
-							: newTabLabel
+							: externalTabLabelledBy ||
+									tabs.some((tab) => tab.tabId === state?.activeTabId)
+								? undefined
+								: newTabLabel
 					}
 					/* The suppression reason on the element that is always here, so a run — or a
 					   support session — reads WHY the page is hidden rather than inferring it

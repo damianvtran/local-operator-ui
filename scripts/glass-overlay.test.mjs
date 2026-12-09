@@ -304,7 +304,9 @@ const floatingPanelsIn = (file) => {
 	const constants = moduleLevelClassConstants(source);
 	const panels = [];
 	for (const tag of openingTags(source)) {
-		const marked = tag.text.includes('data-glass-overlay=""');
+		const marked = /\bdata-glass-overlay=(?:""|\{[^}]*""[^}]*\})/.test(
+			tag.text,
+		);
 		if (FLOATING_PANEL_SIGNATURE(tag.text)) {
 			panels.push({ name: tag.name, marked });
 			continue;

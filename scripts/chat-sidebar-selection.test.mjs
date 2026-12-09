@@ -1835,13 +1835,13 @@ const ROW_STATE_GROUNDS = [
 	{
 		what: "the Overview card quick-open row",
 		rowFile:
-			"src/renderer/src/features/chat/components/overview/overview-section-shell.tsx",
+			"src/renderer/src/features/chat/components/overview/overview-quick-links.tsx",
 		expression: () => {
-			const shell = readFileSync(
-				"src/renderer/src/features/chat/components/overview/overview-section-shell.tsx",
+			const quickLinks = readFileSync(
+				"src/renderer/src/features/chat/components/overview/overview-quick-links.tsx",
 				"utf8",
 			);
-			const match = shell.match(
+			const match = quickLinks.match(
 				/export const OVERVIEW_ROW_ACTIVE_CLASS = (cn\([^;]+\));/,
 			);
 			assert.ok(match, "OVERVIEW_ROW_ACTIVE_CLASS cn() call located");

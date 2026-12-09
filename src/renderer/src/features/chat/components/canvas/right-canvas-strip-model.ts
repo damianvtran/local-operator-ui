@@ -6,7 +6,28 @@
  * bundling React, Radix, or the full i18n catalogues.
  */
 
+import {
+	type TabInput,
+	tabsInScope,
+} from "@features/browser/model/tab-index-model";
 import type { RightCanvasTab } from "@shared/store/canvas-store";
+
+/**
+ * Project live browser tabs belonging to a Right Canvas conversation:
+ * - Active session (`sessionId !== null`): tabs attributed to that session.
+ * - New Chat draft (`sessionId === null`): unbound draft tabs (`sessionId == null`)
+ *   so `"browser:pending"` promotes cleanly and multiple draft tabs appear in
+ *   the unified strip without pulling other conversations' session-bound tabs.
+ */
+export function browserTabsForCanvasSync<T extends TabInput>(
+	tabs: readonly T[],
+	sessionId: string | null,
+): T[] {
+	if (sessionId) {
+		return tabsInScope(tabs, { sessionId });
+	}
+	return tabs.filter((tab) => (tab.sessionId ?? null) === null);
+}
 
 /**
  * Snapshot current rendered tab widths (`px`) keyed by tab id for pointer-close

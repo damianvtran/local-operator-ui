@@ -213,7 +213,7 @@ const OverviewCustomizePopover: FC<{
 				<div className="px-2 py-1 font-medium text-ink-dim text-meta">
 					{t("ui.chat.overview.customize_heading")}
 				</div>
-				<div className="flex max-h-72 flex-col overflow-y-auto">
+				<div className="flex max-h-[min(480px,calc(100vh-120px))] flex-col overflow-y-auto">
 					{OVERVIEW_CUSTOMIZE_GROUPS.map((group, groupIndex) => (
 						<div key={group.id} className="flex flex-col">
 							{groupIndex > 0 && (
@@ -231,7 +231,7 @@ const OverviewCustomizePopover: FC<{
 									<button
 										key={id}
 										type="button"
-										role="menuitemcheckbox"
+										role="switch"
 										aria-checked={checked}
 										data-overview-section-toggle={id}
 										onClick={() => setOverviewCardSection(id, !checked)}
@@ -418,6 +418,7 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 				data-overview-card="minimized"
 				data-overview-tier={tier}
 				data-glass-block={pillFloating ? undefined : ""}
+				data-glass-overlay={pillFloating ? "" : undefined}
 				data-lo-floating={pillFloating ? "" : undefined}
 				aria-expanded={false}
 				aria-label={t("ui.chat.overview.expand")}
@@ -481,10 +482,12 @@ const OverviewCardBase: FC<OverviewCardProps> = ({
 	const cardSurface = (
 		<aside
 			ref={cardRef}
+			tabIndex={-1}
 			aria-label={t("ui.chat.overview.region_label")}
 			data-overview-card="expanded"
 			data-overview-tier={tier}
 			data-glass-block={isOverlay ? undefined : ""}
+			data-glass-overlay={isOverlay ? "" : undefined}
 			data-lo-floating={isOverlay ? "" : undefined}
 			className={cn(
 				"group/overview flex flex-col overflow-hidden rounded-md",

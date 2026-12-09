@@ -73,6 +73,7 @@ const bundle = await build({
 			} from "./src/renderer/src/features/chat/chat-sidebar-layout";
 			export {
 				browserTabIdsFromCanvasTabs,
+				browserTabsForCanvasSync,
 				captureTabWidthLock,
 			} from "./src/renderer/src/features/chat/components/canvas/right-canvas-strip-model";
 		`,
@@ -111,6 +112,7 @@ const {
 	useUiPreferencesStore,
 	canvasPaneMode,
 	browserTabIdsFromCanvasTabs,
+	browserTabsForCanvasSync,
 	captureTabWidthLock,
 } = mod;
 
@@ -468,4 +470,100 @@ test("structural invariants: single integrated BrowserSurface mount, memo isolat
 		),
 		false,
 	);
+
+	// M3: Single outer role="tabpanel" owned by RightCanvas; embedded BrowserSurface & Canvas omit nested tabpanels;
+	// overlay mode omits data-glass-region on BrowserSurface & RightCanvasSubagentBody.
+	assert.match(
+		browserSurfaceSrc,
+		/role=\{isCanvasIntegrated \? undefined : "tabpanel"\}/,
+	);
+	assert.match(
+		browserSurfaceSrc,
+		/data-glass-region=\{glassSurface \? "pane" : undefined\}/,
+	);
+	const canvasIndexSrc = read(
+		"src/renderer/src/features/chat/components/canvas/index.tsx",
+	);
+	assert.match(
+		canvasIndexSrc,
+		/if \(embedded\) \{\s*return <div className="contents">\{documentBody\}<\/div>;/,
+	);
+	const subagentBodySrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-subagent-body.tsx",
+	);
+	assert.match(
+		subagentBodySrc,
+		/data-glass-region=\{glassSurface \? "canvas" : undefined\}/,
+	);
+
+	// D1/D2/D8: Outline focus rings (never stripped box-shadow rings), 24px close button, active tab clearance.
+	assert.doesNotMatch(stripSrc, /focus-visible:ring-/);
+	assert.match(
+		stripSrc,
+		/focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2/,
+	);
+	assert.match(stripSrc, /isActive \? "ps-2\.5 pe-7" : "px-2\.5"/);
+	assert.match(
+		stripSrc,
+		/data-right-canvas-tab-close=\{tab\.id\}[\s\S]*?size-6/,
+	);
+});
+
+test("M5: New Chat draft (sessionId === null) projects unbound browser tabs and promotes browser:pending cleanly", () => {
+	resetStores();
+	const allLiveTabs = [
+		{
+			tabId: 10,
+			sessionId: "sess-other",
+			title: "Other chat",
+			url: "https://other.test",
+		},
+		{
+			tabId: 21,
+			sessionId: null,
+			title: "Draft tab 1",
+			url: "https://one.test",
+		},
+		{
+			tabId: 22,
+			sessionId: undefined,
+			title: "Draft tab 2",
+			url: "https://two.test",
+		},
+	];
+
+	// Draft projection keeps only unbound tabs and excludes other sessions' tabs.
+	const draftScoped = browserTabsForCanvasSync(allLiveTabs, null);
+	assert.deepEqual(
+		draftScoped.map((tab) => tab.tabId),
+		[21, 22],
+	);
+	// Session projection keeps only tabs attributed to that session.
+	assert.deepEqual(
+		browserTabsForCanvasSync(allLiveTabs, "sess-other").map((tab) => tab.tabId),
+		[10],
+	);
+
+	// Promoting browser:pending on a draft conversation surfaces all draft tabs in the strip.
+	const store = useCanvasStore.getState();
+	store.openCanvasTab("draft:1", createBrowserCanvasTab(null));
+	assert.equal(
+		useCanvasStore.getState().conversations["draft:1"].activeTabId,
+		"browser:pending",
+	);
+	store.syncBrowserTabs(
+		"draft:1",
+		draftScoped.map((tab) => ({
+			tabId: tab.tabId,
+			title: tab.title,
+			url: tab.url,
+		})),
+		21,
+	);
+	const draftConv = useCanvasStore.getState().conversations["draft:1"];
+	assert.deepEqual(
+		draftConv.tabs.map((tab) => tab.id),
+		["browser:21", "browser:22"],
+	);
+	assert.equal(draftConv.activeTabId, "browser:21");
 });

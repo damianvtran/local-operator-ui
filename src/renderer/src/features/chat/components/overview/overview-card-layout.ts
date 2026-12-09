@@ -79,19 +79,34 @@ export function hasOverviewSectionOverrides(
 }
 
 /**
- * Whether the Overview card should ephemerally yield space because the Right
- * Canvas is open and left the chat column too narrow (`"overlay"`, `< 820px`
- * with hysteresis) to seat the card beside the transcript without covering text.
+ * Whether the Overview card should ephemerally yield (stay hidden until the
+ * user explicitly peeks via the top-right Overview toggle) WITHOUT mutating
+ * persisted `overviewCardOpen` / `overviewCardMinimized` preferences:
  *
- * Pure predicate over live layout state — NEVER mutates persisted
- * `overviewCardMinimized`, so narrowing the Right Canvas back into `"sibling"` /
- * `"gutter"` OR closing the Right Canvas automatically restores the card.
+ * 1. Narrow windows (`tier === "overlay"`, `< 820px` with hysteresis): never
+ *    auto-expand over the Ask Bar `Next` or Composer `Send` controls, even when
+ *    Right Canvas is closed.
+ * 2. Right Canvas open in narrow overlay mode (`canvasOverlay === true`, e.g.
+ *    `paneRowWidth ∈ [820, 879]` where the chat column is still wide enough for
+ *    `"sibling"` while Right Canvas overlays on top): yield cleanly.
+ * 3. Empty New Chat draft splash (`emptyNewChatDraft === true`): do not reserve
+ *    304px `sibling` width so the greeting, Team/Agent selector, and Recents
+ *    chips stay 100% dead-center in the inset unless the user peeks Overview.
+ *
+ * Pure predicate over live layout state — once the condition clears (window
+ * widened, Right Canvas closed/docked, or first message sent), the persisted
+ * `overviewCardOpen` / `overviewCardMinimized` state restores automatically.
  */
 export function isOverviewYieldedToCanvas(input: {
 	rightCanvasOpen: boolean;
 	tier: OverviewCardTier;
+	canvasOverlay?: boolean;
+	emptyNewChatDraft?: boolean;
 }): boolean {
-	return input.rightCanvasOpen && input.tier === "overlay";
+	if (input.tier === "overlay") return true;
+	if (input.rightCanvasOpen && input.canvasOverlay === true) return true;
+	if (input.emptyNewChatDraft === true) return true;
+	return false;
 }
 
 export type OverviewDisplayMode = "hidden" | "minimized" | "expanded";

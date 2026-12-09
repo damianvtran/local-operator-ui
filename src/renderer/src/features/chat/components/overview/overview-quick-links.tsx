@@ -34,12 +34,20 @@ import {
 	ChatHeaderIdentity,
 	type HeaderIdentityData,
 } from "../chat-header-identity";
+import { rowCurrent } from "../chat-sidebar";
 import {
-	OVERVIEW_ROW_ACTIVE_CLASS,
 	OVERVIEW_ROW_CLASS,
 	OverviewCountBadge,
 	OverviewSectionShell,
 } from "./overview-section-shell";
+
+/**
+ * Active Quick-Open row class on `bg-surface` Overview card. Kept in the sole
+ * consumer (`overview-quick-links.tsx`) rather than `overview-section-shell.tsx`
+ * so run-activity sections (`overview-run-sections.tsx`) remain leaf-bundled
+ * without pulling `chat-sidebar.tsx` into Node test harnesses.
+ */
+export const OVERVIEW_ROW_ACTIVE_CLASS = cn(rowCurrent, "hover:text-ink");
 
 const EMPTY_CONSOLE_UNSEEN_MARKS: readonly ConsoleUnseenMark[] = [];
 

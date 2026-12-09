@@ -264,9 +264,14 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 		const sessionId = frontend?.session_id ?? "";
 		const loopCommand = useSessionCommand(sessionId);
 		const loop = frontend?.loop ?? null;
+		const loopStatus =
+			typeof loop?.status === "string" ? loop.status.trim() : "";
 
 		const settledLoopSignature =
-			loop !== null && loop.status !== "idle" && !loopIsRunning(loop.status)
+			loop !== null &&
+			loopStatus !== "" &&
+			loopStatus !== "idle" &&
+			!loopIsRunning(loop.status)
 				? loopSignature(loop)
 				: null;
 		const [acknowledgedLoop, setAcknowledgedLoop] = useState<string | null>(
@@ -279,7 +284,8 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 
 		if (
 			loop === null ||
-			loop.status === "idle" ||
+			loopStatus === "" ||
+			loopStatus === "idle" ||
 			(settledLoopSignature !== null &&
 				settledLoopSignature === acknowledgedLoop)
 		) {
@@ -321,7 +327,7 @@ export const OverviewLoopSection: FC<OverviewLoopSectionProps> = memo(
 							title={actionLabel}
 							onClick={() => void handleAction()}
 							className={cn(
-								"h-5 px-1.5 text-meta",
+								"h-6 min-w-6 px-2 text-meta",
 								running
 									? "text-ink-muted hover:bg-danger-wash hover:text-danger"
 									: "text-ink-dim hover:text-ink",

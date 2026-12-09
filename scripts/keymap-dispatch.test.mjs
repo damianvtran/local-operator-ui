@@ -236,6 +236,7 @@ test("a door-absent action is a no-op: only a route with no chat surface has no 
 		null,
 	);
 	assert.equal(keymapEventAction(press(), source({ route: unmounted })), null);
+	// M7: Fleet Asks lives in the shell, so panel.ask stays active on non-chat routes.
 	assert.equal(
 		keymapEventAction(
 			press({ key: "u" }),
@@ -244,7 +245,7 @@ test("a door-absent action is a no-op: only a route with no chat surface has no 
 				route: unmounted,
 			}),
 		),
-		null,
+		"panel.ask",
 	);
 	assert.equal(
 		keymapEventAction(
@@ -666,5 +667,28 @@ test("panel.run toggles the Overview card and expands it when minimized", async 
 		api.dispatch(child, { key: "u" });
 		assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
 		assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
+	});
+});
+
+test("M7: panel.ask toggles the shell Fleet Asks drawer directly on non-chat routes", async () => {
+	await mount(async (api) => {
+		const child = api.$('[data-testid="child"]');
+		act(() => {
+			useCanonicalSessionsStore.setState({
+				activeSessionId: "session-1",
+				activeDraftKey: null,
+			});
+			useUiPreferencesStore.setState({
+				rightSlotRoute: { mounted: false, session: false, sessionOpenAsks: 2 },
+				isAskDrawerOpen: false,
+				askDrawerScope: "fleet",
+				shortcutBindings: { "panel.ask": "primary+u" },
+			});
+		});
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, true);
+		assert.equal(useUiPreferencesStore.getState().askDrawerScope, "fleet");
+		api.dispatch(child, { key: "u" });
+		assert.equal(useUiPreferencesStore.getState().isAskDrawerOpen, false);
 	});
 });

@@ -5842,26 +5842,32 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		mask-image: linear-gradient(to left, transparent, black 20px);
 	}
 
-	[data-right-canvas-tab]:is(:hover, :focus-within, [data-active="true"])
+	[data-right-canvas-tab]:not([data-active="true"]):is(:hover, :focus-within)
 		[data-right-canvas-tab-label] {
-		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+		mask-image: linear-gradient(
+			to right,
+			black calc(100% - 30px),
+			transparent calc(100% - 18px)
+		);
 	}
-	[data-right-canvas-tab]:dir(rtl):is(
+	[data-right-canvas-tab]:dir(rtl):not([data-active="true"]):is(
 			:hover,
-			:focus-within,
-			[data-active="true"]
+			:focus-within
 		)
 		[data-right-canvas-tab-label] {
-		mask-image: linear-gradient(to left, black calc(100% - 20px), transparent);
+		mask-image: linear-gradient(
+			to left,
+			black calc(100% - 30px),
+			transparent calc(100% - 18px)
+		);
 	}
 
 	/*
 	 * Calm Left Sidebar overlaid hover rail mask (`redesign-spec.md` §8.2–§8.3):
-	 * fades the trailing edge of the row's label container cleanly beneath the
-	 * overlaid `[Archive] [⋮]` or `[Chevron] [⋮]` controls with zero title reflow
-	 * and zero opaque gradient seam over Window glass. Flips direction in RTL and
-	 * stands down on touch devices (`@media (hover: none)`) where the rail lays
-	 * out statically in flow.
+	 * fades the trailing edge of the row's label container cleanly to transparent
+	 * BEFORE the overlaid `[Grip] [Archive] [⋮]` or `[Chevron] [⋮]` rail starts,
+	 * with zero title reflow and zero opaque gradient seam over Window glass.
+	 * Flips direction in RTL and stands down on touch devices (`@media (hover: none)`).
 	 */
 	@media (hover: hover) {
 		[data-session-row]:is(:hover, :has(:focus-visible), [data-menu-open="true"])
@@ -5870,8 +5876,8 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 			[data-entity-label-fade] {
 			mask-image: linear-gradient(
 				to right,
-				black calc(100% - var(--row-hover-fade, 56px)),
-				transparent calc(100% - 6px)
+				black calc(100% - var(--row-hover-fade, 58px) - 16px),
+				transparent calc(100% - var(--row-hover-fade, 58px))
 			);
 		}
 		[data-session-row]:dir(rtl):is(
@@ -5888,8 +5894,8 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 			[data-entity-label-fade] {
 			mask-image: linear-gradient(
 				to left,
-				black calc(100% - var(--row-hover-fade, 56px)),
-				transparent calc(100% - 6px)
+				black calc(100% - var(--row-hover-fade, 58px) - 16px),
+				transparent calc(100% - var(--row-hover-fade, 58px))
 			);
 		}
 	}

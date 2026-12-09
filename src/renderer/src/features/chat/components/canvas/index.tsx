@@ -941,55 +941,39 @@ const CanvasComponent: FC<CanvasProps> = ({
 					 * mounted, which is the same condition under which the strip
 					 * puts `aria-controls` on the selected tab.
 					 */}
-					{activeDocument && (
-						<TabPanel
-							id={CANVAS_DOCUMENT_PANEL_ID}
-							labelledBy={CANVAS_SELECTED_TAB_ID}
-						>
-							{/*
-							 * The document's own line: the file's last modification, and the
-							 * control that reads it again. Inside the panel, so it travels
-							 * with the `aria-controls` relationship the strip already establishes,
-							 * and OUTSIDE `CanvasContent` so every viewer gets it - including
-							 * the ones with no chrome bar of their own.
-							 */}
-							{/*
-							 * Not for an artifact: the line states when the FILE was last
-							 * modified and offers to re-read it from disk, and an artifact is
-							 * content-addressed bytes in the attachment store - immutable by
-							 * construction, with no file to stat. Its probe of `artifact:<digest>`
-							 * would answer "missing" and stamp "No longer on disk" on a picture
-							 * that is fine.
-							 */}
-							{/* Nor for a PEER's file: it has no file on THIS disk to stat, and
-							 * the probe stamped "No longer on disk" on it (QA Q1-3). */}
-							{!activeDocument.artifact && !activeDocument.remote && (
-								<DocumentFreshnessBar
-									document={activeDocument}
-									conversationId={conversationId}
-								/>
-							)}
-							{/*
-							 * KEYED BY THE DOCUMENT'S OWN IDENTITY (round 5). The viewers keep
-							 * local state - a buffer, a dirty flag, an original content ref -
-							 * and React reuses a component instance when the same type sits at
-							 * the same position, which is exactly what a tab switch is: the
-							 * prop changes and the state stays. A scene run caught the
-							 * consequence with the file's own bytes: open `ts-a.py`, type,
-							 * open `ts-b.py`, type, and `ts-b.py` came back holding A's
-							 * content with B's new keystrokes appended. The key makes a
-							 * switch a fresh mount, which is what every viewer already
-							 * assumes (its effects seed from `document` and it registers with
-							 * the buffer owner on mount).
-							 */}
-							<CanvasContent
-								key={activeDocument.id}
-								document={activeDocument}
-								conversationId={conversationId}
-								agentId={agentId}
-							/>
-						</TabPanel>
-					)}
+					{activeDocument &&
+						(() => {
+							const documentBody = (
+								<>
+									{!activeDocument.artifact && !activeDocument.remote && (
+										<DocumentFreshnessBar
+											document={activeDocument}
+											conversationId={conversationId}
+										/>
+									)}
+									<CanvasContent
+										key={activeDocument.id}
+										document={activeDocument}
+										conversationId={conversationId}
+										agentId={agentId}
+									/>
+								</>
+							);
+							// When embedded inside RightCanvas, RightCanvas owns the sole
+							// outer `role="tabpanel"` and `<CanvasTabs>` is not mounted (so
+							// `CANVAS_SELECTED_TAB_ID` does not exist in the DOM).
+							if (embedded) {
+								return <div className="contents">{documentBody}</div>;
+							}
+							return (
+								<TabPanel
+									id={CANVAS_DOCUMENT_PANEL_ID}
+									labelledBy={CANVAS_SELECTED_TAB_ID}
+								>
+									{documentBody}
+								</TabPanel>
+							);
+						})()}
 
 					{/* Empty state when no active document is available */}
 					{!activeDocument && (embedded || documents.length === 0) && (

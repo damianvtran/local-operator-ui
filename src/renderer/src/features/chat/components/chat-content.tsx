@@ -1857,6 +1857,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
 		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
+		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
+		const paneRowWidthRef = useRef(initialPaneRowWidth);
+		const canvasDocked =
+			canvasPaneMode(paneRowWidth || Number.MAX_SAFE_INTEGER) === "docked";
 		const [overviewTier, setOverviewTier] = useState<OverviewCardTier>(() =>
 			initialPaneRowWidth > 0
 				? resolveOverviewCardTier(initialPaneRowWidth, null)
@@ -1864,12 +1868,22 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const overviewTierRef = useRef<OverviewCardTier>(overviewTier);
 		overviewTierRef.current = overviewTier;
-		// Ephemeral canvas space-yield: when the Right Canvas leaves the chat column
-		// too narrow for sibling/gutter layout, hide Overview without clobbering
-		// persisted preferences so narrowing or closing the canvas restores it.
+		const hasTranscriptContent = canonical
+			? canonical.view.transcript.records.length > 0 ||
+				canonicalSpeaking(canonical, gone) ||
+				canonical.starting ||
+				messages.length > 0
+			: messages.length > 0;
+		const emptyNewChatDraft = !sessionId && !hasTranscriptContent;
+		// Ephemeral Overview yield: keep Overview hidden without mutating persisted
+		// preferences on narrow `overlay` windows, when Right Canvas overlays on
+		// narrow panes (`paneRowWidth ∈ [820, 879]`), or on empty New Chat drafts
+		// so the greeting splash stays centered unless explicitly peeked.
 		const overviewYielded = isOverviewYieldedToCanvas({
 			rightCanvasOpen: isRightCanvasOpen,
 			tier: overviewTier,
+			canvasOverlay: !canvasDocked,
+			emptyNewChatDraft,
 		});
 		const [overviewOverlayPeek, setOverviewOverlayPeek] = useState(false);
 		const effectiveOverviewOverlayPeek = overviewYielded && overviewOverlayPeek;
@@ -1878,6 +1892,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				setOverviewOverlayPeek(false);
 			}
 		}, [overviewYielded, overviewOverlayPeek]);
+		useEffect(() => {
+			void conversationId;
+			setOverviewOverlayPeek(false);
+		}, [conversationId]);
 		const toggleOverviewOverlayPeek = useCallback(
 			() => setOverviewOverlayPeek((prev) => !prev),
 			[],
@@ -2040,8 +2058,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
-		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
-		const paneRowWidthRef = useRef(initialPaneRowWidth);
 		const measurePaneAndOverview = useCallback(() => {
 			const row = runPanelRowRef.current;
 			const column = chatColumnRef.current;
@@ -2239,8 +2255,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 
 		const activeTabFloor = rightCanvasTabFloor(activeCanvasTab);
-		const canvasDocked =
-			canvasPaneMode(paneRowWidth || Number.MAX_SAFE_INTEGER) === "docked";
 		const canvasWidth = resolveRightCanvasWidth({
 			rowWidth: paneRowWidth,
 			rightSlotWidth,
@@ -2716,6 +2730,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						}
 						className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
 					>
+						{/*
+						 * Top workspace notices & backend status/compatibility banners sit
+						 * ABOVE the relative Overview host row inside the pane so `gutter`
+						 * Overview Card and its minimized pill never overlap `[Retry]` or
+						 * banner controls while staying strictly inside the chat column.
+						 */}
+						{deviceNotice}
+						{remoteRuns}
+						<ChatStatusStrip />
+						<BackendCompatibilityBanner />
+						<DelegatedCleanupNoticeBand />
 						<div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
 							<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 								{/* Chat header */}
@@ -2740,44 +2765,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										}}
 									/>
 								)}
-								{/*
-								 * WHAT THE LAST MOVE DID, directly under the header that issued it: the notice
-								 * is about a request this pane made, so it belongs in the pane, above the
-								 * transcript - not over the window's chrome, which belongs to the app.
-								 */}
-								{deviceNotice}
-								{/* The runs this pane bought: a fact that changes on its own, so it sits
-								 * where the transcript begins rather than inside it. */}
-								{remoteRuns}
-								{/*
-								 * THE STATUS STRIP AND THE COMPATIBILITY BAND, IN THE PANE (§F2, D3).
-								 *
-								 * Both used to mount in the SHELL ROOT, above the window: the bands sat
-								 * over the sidebar rail and under the traffic lights, spanning chrome
-								 * that belongs to the app rather than to this conversation, and the
-								 * same screen could state one connection fact twice. §F2's contract is
-								 * that the strip lives INSIDE the conversation pane, under the top
-								 * row, at most two lines, never spanning the sidebar.
-								 *
-								 * THE UPDATE FLOW KEEPS ITS OWN SURFACE, and this is the decision §F2
-								 * leaves open rather than a quiet drop. `BackendCompatibilityBanner`
-								 * owns a different fact - this backend's version, a pairing this app
-								 * cannot make, and the UPDATE action that fixes it - and none of the
-								 * four connection states in the strip has an update remedy. Folding it
-								 * into the strip would either give the strip two root causes at once
-								 * (the thing D3 is about) or lose the update control entirely. It is
-								 * moved here instead: same component, same copy, same actions, now
-								 * inside the pane beside the strip, so the pane owns every message
-								 * about this conversation's backend and the window chrome owns none.
-								 *
-								 * The strip renders first, so a connection fault (which can stop a send)
-								 * is above a setup fact (which cannot).
-								 */}
-								<ChatStatusStrip />
-								<BackendCompatibilityBanner />
-								{/* The server's one-time "delegated sessions were cleaned up" news;
-						    renders nothing until it arrives and until dismissed. */}
-								<DelegatedCleanupNoticeBand />
 								{/*
 								 * The one delete confirmation, rendered here because this component owns
 								 * the conversation it asks about (`title`) and the run details whose
@@ -3210,7 +3197,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											className={cn(
 												CHAT_COLUMN_CONTAINER,
 												CHAT_COLUMN_INSET,
-												"mb-2 w-full shrink-0 pt-2",
+												"w-full shrink-0 pt-2",
 											)}
 										>
 											<AskBar
