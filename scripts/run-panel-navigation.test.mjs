@@ -112,6 +112,7 @@ const { QueryClient, QueryClientProvider } = await import(
 );
 
 const LINEAGE_BAR = "[data-right-canvas-subagent-lineage]";
+const READER_HEADER = "[data-run-child-reader-header]";
 const PARENT_BTN = 'button[aria-label="Back to parent"]';
 const NEXT_BTN = 'button[aria-label="Next subagent"]';
 const PREV_BTN = 'button[aria-label="Previous subagent"]';
@@ -122,6 +123,45 @@ const GRANDCHILD_LABEL = "Verify the totals";
 const currentCrumb = (window) =>
 	window.document.querySelector(`${LINEAGE_BAR} [aria-current="page"]`)
 		?.textContent ?? null;
+
+/** Count non-overlapping literal occurrences of `needle` inside `haystack`. */
+const countLiteral = (haystack, needle) =>
+	needle ? haystack.split(needle).length - 1 : 0;
+
+/**
+ * Extract all text inside `[data-right-canvas-subagent]` excluding the nested
+ * `<section data-run-panel-child-subagents>` ("Subagents of <owner>") list,
+ * so header label uniqueness can be verified independently of the child list.
+ */
+const textOutsideChildSubagents = (root) => {
+	const clone = root.cloneNode(true);
+	for (const section of clone.querySelectorAll(
+		"[data-run-panel-child-subagents]",
+	)) {
+		section.remove();
+	}
+	return clone.textContent ?? "";
+};
+
+/**
+ * Count top-level header bands carrying a bottom divider (`border-b`) directly
+ * above the body/child-subagents section inside `[data-right-canvas-subagent]`.
+ * Prevents regressions back to two stacked header bars.
+ */
+const countHeaderDividerBands = (root) => {
+	const readerRoot = root.querySelector('div[tabindex="-1"]');
+	const directLineageBars = [...root.children].filter(
+		(el) => el !== readerRoot && el.className.includes("border-b"),
+	);
+	const readerHeaderBands = readerRoot
+		? [...readerRoot.children].filter(
+				(el) =>
+					!el.hasAttribute("data-run-panel-child-subagents") &&
+					el.className.includes("border-b"),
+			)
+		: [];
+	return directLineageBars.length + readerHeaderBands.length;
+};
 
 async function mount(render) {
 	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -348,5 +388,268 @@ test("vanished or unopenable subagent renders honest fallback with working Close
 		});
 		await act(async () => {});
 		assert.equal(closed, 1, "Close tab button invokes onCloseTab");
+	});
+});
+
+test("consolidated header renders row.label strictly once with a single divider across siblings (10/228), ancestors, and children", async () => {
+	// Build a realistic 228-sibling run plus a 3-level nested lineage branch
+	// (`Root` -> `Parent` -> `Nested leaf` + `Nested sibling` + `Nested child`).
+	const base = fixtures.FIXTURE_NOW_MS / 1000;
+	const makeJob = ({
+		id,
+		label,
+		parentJobId,
+		status = "running",
+		role = "coder",
+		startedAgo = 90,
+		settledAgo,
+	}) => ({
+		id,
+		type: "task",
+		status,
+		queued: false,
+		label,
+		agent: "core",
+		agent_role: role,
+		latest_details: { progress: "Inspecting layout floor" },
+		error_text: "",
+		result_text: "",
+		session_id: `sess-${id}`,
+		model_label: "claude-sonnet-4-5",
+		context_window: 200_000,
+		usage: { context_tokens: 48_000 },
+		direct_cost: 0.14,
+		start_time: base - startedAgo,
+		settled_at: settledAgo === undefined ? null : base - settledAgo,
+		...(parentJobId ? { parent_job_id: parentJobId } : {}),
+	});
+
+	const LONG_TITLE =
+		"Coder — Team Bridge message edit H1 (feed parser/reader floor, dark, C1)";
+	const siblingJobs = Array.from({ length: 228 }, (_, index) =>
+		makeJob({
+			id: `job-sib-${index + 1}`,
+			label: index === 9 ? LONG_TITLE : `Worker #${index + 1}`,
+			status: index === 9 ? "running" : "done",
+			startedAgo: 600 - index,
+			settledAgo: index === 9 ? undefined : 550 - index,
+		}),
+	);
+	const nestedInput = {
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [
+			...siblingJobs,
+			makeJob({
+				id: "job-nested-parent",
+				label: "Review wave coordinator",
+				parentJobId: "job-sib-10",
+				status: "running",
+				role: "reviewer",
+			}),
+			makeJob({
+				id: "job-nested-leaf",
+				label: "Verify RTL header alignment",
+				parentJobId: "job-nested-parent",
+				status: "done",
+				role: "verifier",
+				settledAgo: 12,
+			}),
+			makeJob({
+				id: "job-nested-leaf-2",
+				label: "Capture light theme frame",
+				parentJobId: "job-nested-parent",
+				status: "running",
+				role: "designer",
+			}),
+			makeJob({
+				id: "job-nested-great-grandchild",
+				label: "Check narrow viewport floor",
+				parentJobId: "job-nested-leaf",
+				status: "done",
+				role: "qa",
+				settledAgo: 4,
+			}),
+		],
+		todos: [],
+	};
+
+	await mount(async (api) => {
+		// 1. Siblings (`10/228`) + children (`1 child`): header is ONE consolidated
+		//    band; `LONG_TITLE` appears strictly once in header (and once outside
+		//    `ChildSubagents`), with no ancestor `<nav>` on a top-level subagent.
+		await api.render(
+			React.createElement(SubagentHarness, {
+				initialChildId: "job-sib-10",
+				fixtureInput: nestedInput,
+			}),
+		);
+		const topRoot = api.document.querySelector(
+			'[data-right-canvas-subagent="job-sib-10"]',
+		);
+		assert.ok(topRoot, "top-level sibling subagent mounted");
+		const topHeader = topRoot.querySelector(READER_HEADER);
+		assert.ok(topHeader, "consolidated reader header mounted");
+		assert.equal(
+			topRoot.querySelectorAll(READER_HEADER).length,
+			1,
+			"strictly one header container",
+		);
+		assert.equal(
+			topRoot.querySelectorAll(LINEAGE_BAR).length,
+			1,
+			"strictly one lineage header marker (merged into reader header)",
+		);
+		assert.equal(
+			countHeaderDividerBands(topRoot),
+			1,
+			"strictly one header bottom divider band (no stacked dual-header)",
+		);
+		assert.equal(
+			topHeader.querySelector("nav"),
+			null,
+			"top-level subagent renders no ancestor breadcrumb <nav>",
+		);
+		assert.equal(
+			countLiteral(topHeader.textContent ?? "", LONG_TITLE),
+			1,
+			"subagent title appears strictly once inside the consolidated header",
+		);
+		assert.equal(
+			countLiteral(textOutsideChildSubagents(topRoot), LONG_TITLE),
+			1,
+			"subagent title is never duplicated above ChildSubagents",
+		);
+		assert.ok(
+			topHeader.textContent?.includes("10/228"),
+			"sibling stepper displays 10/228 counter",
+		);
+
+		// Step to sibling 11/228 (which has no children) and verify `row.label`
+		// appears strictly once across the ENTIRE `[data-right-canvas-subagent]`.
+		await api.click(NEXT_BTN);
+		const sib11Root = api.document.querySelector(
+			'[data-right-canvas-subagent="job-sib-11"]',
+		);
+		assert.ok(sib11Root, "stepped to sibling 11/228");
+		assert.ok(
+			sib11Root.querySelector(READER_HEADER)?.textContent?.includes("11/228"),
+			"sibling counter advanced to 11/228",
+		);
+		assert.equal(
+			countLiteral(sib11Root.textContent ?? "", "Worker #11"),
+			1,
+			"childless sibling title appears strictly once inside [data-right-canvas-subagent]",
+		);
+		assert.equal(
+			countHeaderDividerBands(sib11Root),
+			1,
+			"strictly one header divider band on childless sibling",
+		);
+
+		// Step back to 10/228 and descend two levels via the real child jump
+		// button (`job-sib-10` -> `job-nested-parent` -> `job-nested-leaf`),
+		// ending on a nested child with ancestors [Root, Parent], 2 siblings,
+		// and 1 child of its own.
+		await api.click(PREV_BTN);
+		assert.equal(api.crumb(), LONG_TITLE);
+
+		const clickChildJump = async (expectedLabel) => {
+			const jump = [
+				...api.document.querySelectorAll(`${READER_HEADER} button`),
+			].find((btn) => btn.textContent?.includes(expectedLabel));
+			assert.ok(jump, `header child jump button (${expectedLabel}) is present`);
+			act(() => {
+				jump.dispatchEvent(
+					new api.window.MouseEvent("click", {
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+			await act(async () => {});
+		};
+		await clickChildJump("1 child");
+		assert.ok(
+			api.document.querySelector(
+				'[data-right-canvas-subagent="job-nested-parent"]',
+			),
+			"descended into intermediate parent",
+		);
+		await clickChildJump("2 children");
+
+		const nestedRoot = api.document.querySelector(
+			'[data-right-canvas-subagent="job-nested-leaf"]',
+		);
+		assert.ok(nestedRoot, "nested child mounted");
+		const nestedHeader = nestedRoot.querySelector(READER_HEADER);
+		assert.ok(nestedHeader, "nested consolidated header mounted");
+		assert.equal(
+			countHeaderDividerBands(nestedRoot),
+			1,
+			"nested subagent with ancestors + siblings + children still has strictly one header divider band",
+		);
+		const nav = nestedHeader.querySelector("nav");
+		assert.ok(nav, "nested subagent renders ancestor breadcrumb <nav>");
+		assert.ok(
+			nav.textContent?.includes(LONG_TITLE) &&
+				nav.textContent?.includes("Review wave coordinator"),
+			"ancestor breadcrumb trail includes Root / Parent",
+		);
+		assert.equal(
+			nav.textContent?.includes("Verify RTL header alignment"),
+			false,
+			"current subagent label is NOT repeated in the ancestor breadcrumb trail",
+		);
+		assert.equal(
+			countLiteral(
+				textOutsideChildSubagents(nestedRoot),
+				"Verify RTL header alignment",
+			),
+			1,
+			"nested subagent title appears strictly once outside ChildSubagents",
+		);
+		assert.ok(
+			nestedHeader.textContent?.includes("1/2"),
+			"nested sibling stepper shows 1/2",
+		);
+		assert.ok(
+			nestedHeader.textContent?.includes("1 child"),
+			"nested header retains compact children jump button",
+		);
+
+		// Step to childless nested sibling (`job-nested-leaf-2`): ancestors > 0,
+		// siblings > 1, children === 0 -> label appears strictly once across the
+		// ENTIRE `[data-right-canvas-subagent]`.
+		await api.click(NEXT_BTN);
+		const leaf2Root = api.document.querySelector(
+			'[data-right-canvas-subagent="job-nested-leaf-2"]',
+		);
+		assert.ok(leaf2Root, "stepped to nested sibling 2/2");
+		assert.equal(
+			countLiteral(leaf2Root.textContent ?? "", "Capture light theme frame"),
+			1,
+			"nested childless sibling label appears strictly once inside [data-right-canvas-subagent]",
+		);
+		assert.equal(
+			countHeaderDividerBands(leaf2Root),
+			1,
+			"strictly one header divider band on nested childless sibling",
+		);
+
+		// Click root ancestor crumb directly to jump two levels up.
+		const rootCrumb = [
+			...leaf2Root.querySelectorAll(`${READER_HEADER} nav ol button`),
+		].find((btn) => btn.textContent?.includes(LONG_TITLE));
+		assert.ok(rootCrumb, "root ancestor button is clickable");
+		act(() => {
+			rootCrumb.dispatchEvent(
+				new api.window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		await act(async () => {});
+		assert.ok(
+			api.document.querySelector('[data-right-canvas-subagent="job-sib-10"]'),
+			"clicking root ancestor crumb navigates directly to root ancestor",
+		);
 	});
 });

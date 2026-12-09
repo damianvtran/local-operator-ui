@@ -76,7 +76,10 @@ export type {
 	WakeRow,
 } from "./run-detail-model";
 export { RunChildReader } from "./run-child-reader";
-export type { RunChildReaderProps } from "./run-child-reader";
+export type {
+	RunChildLineageNav,
+	RunChildReaderProps,
+} from "./run-child-reader";
 export { RunDetailJobs } from "./run-detail-jobs";
 export { RunDetailMcp } from "./run-detail-mcp";
 export { RunDetailMonitors } from "./run-detail-monitors";

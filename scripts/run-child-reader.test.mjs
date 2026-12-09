@@ -780,3 +780,147 @@ test("the reader never renders a Delegated with header block, even when the tran
 		}
 	}
 });
+
+test("lineageNav folds breadcrumbs and sibling stepper into the single reader header without duplicating row.label", () => {
+	const baseDetails = deriveRunDetails({
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [fixtures.readerChild(SETTLED)],
+		todos: [],
+	});
+	const row = baseDetails.subagents[0];
+	const parentDetails = deriveRunDetails({
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [
+			fixtures.readerChild({
+				id: "job-parent",
+				label: "Parent coordinator",
+				status: "running",
+			}),
+		],
+		todos: [],
+	});
+	const parentRow = parentDetails.subagents[0];
+
+	// Standalone reader without lineageNav omits lineage chrome and stays single-header.
+	const standaloneDom = new JSDOM(renderReader({ job: SETTLED }));
+	try {
+		const { document } = standaloneDom.window;
+		const header = document.querySelector("[data-run-child-reader-header]");
+		assert.ok(header, "standalone reader renders consolidated header");
+		assert.equal(
+			document.querySelector("[data-right-canvas-subagent-lineage]"),
+			null,
+			"standalone reader omits lineage attribute",
+		);
+		assert.equal(
+			header.querySelector("nav"),
+			null,
+			"standalone reader omits ancestor nav",
+		);
+		assert.equal(
+			header.querySelector('[aria-current="page"]'),
+			null,
+			"standalone reader omits aria-current",
+		);
+	} finally {
+		standaloneDom.window.close();
+	}
+
+	// Reader with lineageNav renders ancestors, 10/228 stepper, children jump, and row.label strictly once.
+	const withLineageHtml = renderToStaticMarkup(
+		h(
+			QueryClientProvider,
+			{ client: queryClient },
+			h(RunChildReader, {
+				row,
+				childRows: [],
+				childrenOpenable: true,
+				onOpenChild: () => {},
+				paneWidth: 420,
+				sessionId: "parent-session",
+				pulse: 0,
+				live: false,
+				olderTransportDown: false,
+				previewPage: fixtures.childPage(),
+				attachmentScope: null,
+				onUnopenable: () => {},
+				measuredAtMs: fixtures.FIXTURE_NOW_MS,
+				measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+				lineageNav: {
+					ancestors: [parentRow],
+					onOpenChild: () => {},
+					siblingIndex: 9,
+					siblingCount: 228,
+					onPrevSibling: () => {},
+					onNextSibling: () => {},
+					childrenCount: 2,
+					onOpenFirstChild: () => {},
+				},
+			}),
+		),
+	);
+	const lineageDom = new JSDOM(withLineageHtml);
+	try {
+		const { document } = lineageDom.window;
+		const header = document.querySelector(
+			"[data-run-child-reader-header][data-right-canvas-subagent-lineage]",
+		);
+		assert.ok(header, "lineage header carries both header and lineage hooks");
+		assert.equal(
+			(header.textContent ?? "").split(row.label).length - 1,
+			1,
+			"row.label appears strictly once in the consolidated header",
+		);
+		const nav = header.querySelector("nav");
+		assert.ok(nav, "ancestor nav rendered");
+		assert.ok(nav.textContent?.includes("Parent coordinator"));
+		assert.equal(
+			nav.textContent?.includes(row.label),
+			false,
+			"ancestor nav does not repeat current row.label",
+		);
+		assert.ok(header.textContent?.includes("10/228"));
+		assert.ok(header.textContent?.includes("2 children"));
+	} finally {
+		lineageDom.window.close();
+	}
+
+	// Edge case: siblingIndex === -1 (swept cached row) must not print a bogus 0/N stepper.
+	const sweptHtml = renderToStaticMarkup(
+		h(
+			QueryClientProvider,
+			{ client: queryClient },
+			h(RunChildReader, {
+				row,
+				childRows: [],
+				childrenOpenable: true,
+				onOpenChild: () => {},
+				paneWidth: 420,
+				sessionId: "parent-session",
+				pulse: 0,
+				live: false,
+				olderTransportDown: false,
+				previewPage: fixtures.childPage(),
+				attachmentScope: null,
+				onUnopenable: () => {},
+				measuredAtMs: fixtures.FIXTURE_NOW_MS,
+				measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+				lineageNav: {
+					ancestors: [],
+					onOpenChild: () => {},
+					siblingIndex: -1,
+					siblingCount: 4,
+					onPrevSibling: null,
+					onNextSibling: null,
+					childrenCount: 0,
+					onOpenFirstChild: null,
+				},
+			}),
+		),
+	);
+	assert.equal(
+		sweptHtml.includes("0/4"),
+		false,
+		"swept cached row with siblingIndex -1 must not render 0/4",
+	);
+});
