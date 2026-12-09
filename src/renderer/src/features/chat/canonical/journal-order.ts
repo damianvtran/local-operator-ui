@@ -647,11 +647,13 @@ function precedesFloor(
  * (QA round 2 N1). Keep the coordinate as a fact, but rank the live arrival by
  * its chain until all earlier arrivals in that chain are placed. Durable rows
  * loaded without an arrival anchor keep their authoritative order immediately.
- * This never changes body provenance or source facts in the peer lane.
+ * Only local order can step past renderer-only projections. Peer facts still
+ * wait on the raw arrival chain, without changing body provenance or facts.
  */
 function gapSafeCoordinates(
 	byId: ReadonlyMap<string, TranscriptRecord>,
 	raw: (record: TranscriptRecord | undefined) => number | undefined,
+	{ local = false }: { local?: boolean } = {},
 ): (record: TranscriptRecord | undefined) => number | undefined {
 	const ready = new Map<string, boolean>();
 	return (record) => {
@@ -667,15 +669,18 @@ function gapSafeCoordinates(
 				complete = ready.get(at.id) === true;
 				break;
 			}
-			// A local projection has no ordinal to wait for, but the live
-			// source row it followed may still be unresolved.
-			if (seen.has(at.id) || (raw(at) === undefined && !isLiveOnlyId(at.id))) {
+			if (
+				seen.has(at.id) ||
+				(raw(at) === undefined && !(local && isLiveOnlyId(at.id)))
+			) {
 				complete = false;
 				break;
 			}
 			seen.add(at.id);
 			path.push(at.id);
-			const predecessor = proofPredecessor(at);
+			const predecessor: string | undefined = local
+				? proofPredecessor(at)
+				: at.sourceAdmissionAnchor;
 			at = predecessor === undefined ? undefined : byId.get(predecessor);
 		}
 		for (const id of path) ready.set(id, complete);
@@ -978,12 +983,15 @@ export function journalOrderedRecords(
 	if (stampArrival(records, isPlaced, true)) changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
-	const seqOf = gapSafeCoordinates(byId, (record) =>
-		record !== undefined &&
-		record.journalGeneration === generation &&
-		ordinal(record.journalSeq)
-			? record.journalSeq
-			: undefined,
+	const seqOf = gapSafeCoordinates(
+		byId,
+		(record) =>
+			record !== undefined &&
+			record.journalGeneration === generation &&
+			ordinal(record.journalSeq)
+				? record.journalSeq
+				: undefined,
+		{ local: true },
 	);
 	const rankPlaced = (record: TranscriptRecord) => seqOf(record) !== undefined;
 	const loaded = anyLoaded ? loadedOrder(records, seqOf) : undefined;

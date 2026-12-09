@@ -214,6 +214,46 @@ for (const throughSourceRow of [false, true]) {
 	});
 }
 
+test("a peer order fact cannot move a later message ahead of a compose arrival", () => {
+	let state = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		page([row("before", undefined, 0)], "scope-A", {
+			journal_order_state: "building",
+		}),
+		{ authoritative: true, peerSource: true },
+	);
+	state = R.applyEvent(state, {
+		type: "tool_call_compose",
+		tool_call_id: "compose:0",
+		tool_name: "read",
+		argument_bytes: 12,
+	});
+	state = R.applyEvent(state, {
+		type: "message_end",
+		message: msg("later", "assistant"),
+	});
+	const arrivalOrder = ["before", "tool:compose:0", "later"];
+	assert.deepEqual(ids(state), arrivalOrder);
+
+	state = R.applyEvent(state, {
+		type: "journal_order_ready",
+		journal_generation: "scope-A",
+		rows: [{ id: "later", journal_seq: 8 }],
+	});
+	assert.deepEqual(
+		ids(state),
+		arrivalOrder,
+		"the later fact must not jump the gap",
+	);
+
+	state = R.applyEvent(state, {
+		type: "journal_order_ready",
+		journal_generation: "scope-A",
+		rows: [{ id: "before", journal_seq: 6 }],
+	});
+	assert.deepEqual(ids(state), arrivalOrder);
+});
+
 test("same-id live payload update cannot erase proven position or move sender/body to another row", () => {
 	let state = start([
 		row("a", 0, 3, msg("a", "assistant", "old")),
