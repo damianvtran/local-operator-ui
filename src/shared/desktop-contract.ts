@@ -5495,6 +5495,18 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * Monotone-reducing emergency freeze for one virtual card (RFC v2 §3.5).
+	 * Deliberately omitted from `READ_ONLY_OPS` (POST mutation); unfreeze,
+	 * cancel, reveal, and item writes remain permanently absent here.
+	 */
+	z
+		.object({
+			op: z.literal("vault.item.freeze_card"),
+			vault_id: vaultId,
+			item_id: vaultItemId,
+		})
+		.strict(),
+	/*
 	 * THE LINK-PREVIEW RESOLVE PROXY (`features`-free: core owns the capability, and
 	 * a resolve that is refused answers a STATE, never an error of this plane).
 	 *
@@ -13926,6 +13938,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/vault/vaults/${encodeURIComponent(request.vault_id)}/items`,
 				method: "GET",
+			};
+		case "vault.item.freeze_card":
+			return {
+				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/freeze-card`,
+				method: "POST",
 			};
 		/*
 		 * The same status route `agent_messages.status` reads, under the bridge

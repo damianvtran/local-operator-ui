@@ -1,17 +1,20 @@
 /**
- * The renderer's metadata-only Radient Vault client (C4 Spec §5.2).
+ * The renderer's metadata-only Radient Vault client (C4 Spec §5.2, RFC v2 §3.5).
  *
  * SECURITY BOUNDARY. Every call goes through `desktopResult` and maps ONLY to
- * the four read-only metadata/status desktop proxy endpoints:
+ * the four read-only metadata/status desktop proxy endpoints plus ONE
+ * monotone-reducing emergency virtual-card freeze endpoint:
  *   - `GET /v1/desktop/vault/status?tenant_id={tenant_id}`
  *   - `GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`
  *   - `GET /v1/desktop/vault/vaults?tenant_id={tenant_id}`
  *   - `GET /v1/desktop/vault/vaults/{vault_id}/items`
+ *   - `POST /v1/desktop/vault/items/{vault_id}/{item_id}/freeze-card`
  *
- * Secret reveal (`POST .../reveal`) and secret creation (`POST .../items`) are
- * deliberately absent: plaintext credential values NEVER enter the Electron
- * renderer or main process. Every response is parsed through closed Zod schemas
- * (without `.passthrough()`) so unexpected keys are stripped at the boundary.
+ * Secret reveal (`POST .../reveal`), card unfreeze/cancel, ephemeral keys, and
+ * secret creation (`POST .../items`) are deliberately absent: plaintext
+ * credential values and raw PAN/CVC NEVER enter the Electron renderer or main
+ * process. Every response is parsed through closed Zod schemas (without
+ * `.passthrough()`) so unexpected keys are stripped at the boundary.
  */
 import {
 	type DesktopVaultItemList,
@@ -19,10 +22,12 @@ import {
 	type DesktopVaultStatus,
 	VAULT_ID_RE,
 	VAULT_ITEM_ID_RE,
+	type VaultFreezeCardResult,
 	type VaultItemStatus,
 	desktopVaultItemListSchema,
 	desktopVaultListSchema,
 	desktopVaultStatusSchema,
+	vaultFreezeCardResultSchema,
 	vaultItemStatusSchema,
 } from "../../../../../shared/team-bridge-contract";
 import { DesktopControlError, desktopResult } from "./desktop-api";
@@ -30,6 +35,13 @@ import { DesktopControlError, desktopResult } from "./desktop-api";
 /** Console entry point for managing or adding Radient Vault items externally. */
 export const RADIENT_VAULT_CONSOLE_URL =
 	"https://console.radienthq.com/dashboard/vaults";
+
+/**
+ * Document-isolated Console entry point for virtual payment cards
+ * (RFC v2 §2.3, §3.4 — hard navigation boundary from `/dashboard/vaults/**`).
+ */
+export const RADIENT_VAULT_CARDS_CONSOLE_URL =
+	"https://console.radienthq.com/dashboard/vault-cards";
 
 /**
  * Build the Console deep link for one vault, pinned to the Console origin
@@ -54,6 +66,19 @@ export function vaultItemConsoleUrl(vaultId: string, itemId: string): string {
 	}
 	// i18n: ignore Console deep-link URL path, not user-facing prose
 	return `${RADIENT_VAULT_CONSOLE_URL}/${vaultId}/items/${itemId}`;
+}
+
+/**
+ * Build the Console deep link for one accessible virtual payment card, pinned
+ * to the isolated `/dashboard/vault-cards/{vaultId}/{itemId}` origin/path.
+ * Never used for `no_access` or `vault_frozen` states so card kind stays undisclosed.
+ */
+export function vaultCardConsoleUrl(vaultId: string, itemId: string): string {
+	if (!VAULT_ID_RE.test(vaultId) || !VAULT_ITEM_ID_RE.test(itemId)) {
+		return RADIENT_VAULT_CONSOLE_URL;
+	}
+	// i18n: ignore Console virtual-card deep-link URL path, not user-facing prose
+	return `${RADIENT_VAULT_CARDS_CONSOLE_URL}/${vaultId}/${itemId}`;
 }
 
 /**
@@ -131,5 +156,17 @@ export const DesktopVaultApi = {
 			vault_id: vaultId,
 		});
 		return desktopVaultItemListSchema.parse(answer);
+	},
+
+	async freezeCard(
+		vaultId: string,
+		itemId: string,
+	): Promise<VaultFreezeCardResult> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.item.freeze_card",
+			vault_id: vaultId,
+			item_id: itemId,
+		});
+		return vaultFreezeCardResultSchema.parse(answer);
 	},
 };

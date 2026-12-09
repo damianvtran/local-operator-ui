@@ -164,6 +164,10 @@ const bundle = await build({
 	},
 	define: { "import.meta.env": "globalThis.__RIG_ENV__" },
 	jsx: "automatic",
+	// Keep the combined ChatHeader + 8-locale i18n test bundle below Node 22's
+	// 16 MiB single-ESM-file V8 memory cliff (without altering identifiers or
+	// assertions).
+	minifyWhitespace: true,
 	write: false,
 });
 

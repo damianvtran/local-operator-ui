@@ -19,6 +19,7 @@ import {
 	ArrowLeft,
 	Check,
 	ChevronRight,
+	CreditCard,
 	ExternalLink,
 	FileText,
 	KeyRound,
@@ -46,6 +47,8 @@ import {
 	classifyVaultOrgStatus,
 	classifyVaultPickerError,
 	cleanOptionalVaultName,
+	formatPaymentCardDisplayName,
+	formatPaymentCardMaskedLast4,
 	formatVaultExpiry,
 	formatVaultItemDisplayName,
 	normalizeVaultItemKind,
@@ -81,6 +84,9 @@ function RowKindIcon({
 	className?: string;
 }) {
 	const iconClass = cn("shrink-0 text-ink-muted", className);
+	if (kind === "payment_card") {
+		return <CreditCard size={14} aria-hidden="true" className={iconClass} />;
+	}
 	if (kind === "api_key" || kind === "token") {
 		return <KeyRound size={14} aria-hidden="true" className={iconClass} />;
 	}
@@ -117,6 +123,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 		item_id: string;
 		name?: string;
 		kind?: VaultItemKind;
+		last4?: string;
 	}) => void;
 }> = ({
 	context,
@@ -517,28 +524,61 @@ export const TeamBridgeVaultSharePicker: FC<{
 									<ul className="-m-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1">
 										{itemsState.items.map((item) => {
 											const cleanName = cleanOptionalVaultName(item.name);
-											const displayName = formatVaultItemDisplayName({
-												name: cleanName,
-												itemId: item.id,
-												disambiguateUnnamed: disambiguateUnnamedItems,
-											});
 											const kind = normalizeVaultItemKind(item.kind);
+											const isPaymentCard = kind === "payment_card";
+											const card = isPaymentCard
+												? (item.payment_card ?? null)
+												: null;
+											const maskedLast4 = card
+												? formatPaymentCardMaskedLast4(card.last4)
+												: null;
+											const displayName = isPaymentCard
+												? formatPaymentCardDisplayName({
+														name: cleanName,
+														itemId: item.id,
+														disambiguateUnnamed: disambiguateUnnamedItems,
+														hasLast4: maskedLast4 !== null,
+													})
+												: formatVaultItemDisplayName({
+														name: cleanName,
+														itemId: item.id,
+														disambiguateUnnamed: disambiguateUnnamedItems,
+													});
+											const cardStatus = card
+												? card.card_status.trim().toLowerCase()
+												: null;
 											const staged = isStaged(item.vault_id, item.id);
 											const expiredByClock =
 												typeof item.expires_at === "string" &&
 												Number.isFinite(Date.parse(item.expires_at)) &&
 												Date.parse(item.expires_at) <= nowMs;
+											const isCardCanceled =
+												isPaymentCard &&
+												(cardStatus === "canceled" ||
+													item.availability === "canceled");
+											const isCardFrozen =
+												isPaymentCard && cardStatus === "frozen";
 											const isExpired =
-												item.availability === "expired" || expiredByClock;
-											const isFrozen = item.availability === "frozen";
+												!isCardCanceled &&
+												(item.availability === "expired" || expiredByClock);
+											const isVaultFrozen = item.availability === "frozen";
 											const unavailableDisabled =
-												isExpired || isFrozen || (atLimit && !staged);
+												isCardCanceled ||
+												isExpired ||
+												isVaultFrozen ||
+												(atLimit && !staged);
 											const rowDisabled = staged || unavailableDisabled;
-											const statusText = isExpired
-												? t("ui.teamBridge.vault.picker.item_expired")
-												: isFrozen
-													? t("ui.teamBridge.vault.picker.item_frozen")
-													: formatVaultExpiry(item.expires_at, nowMs);
+											const statusText = isCardCanceled
+												? t("ui.teamBridge.vault.picker.item_card_canceled")
+												: isExpired
+													? t("ui.teamBridge.vault.picker.item_expired")
+													: isVaultFrozen
+														? t("ui.teamBridge.vault.picker.item_frozen")
+														: isCardFrozen
+															? t("ui.teamBridge.vault.picker.item_card_frozen")
+															: isPaymentCard && cardStatus === "active"
+																? t("ui.teamBridge.vault.card.status_active")
+																: formatVaultExpiry(item.expires_at, nowMs);
 											const iconToneClass = unavailableDisabled
 												? "text-ink-disabled"
 												: "text-ink-muted";
@@ -559,6 +599,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 																item_id: item.id,
 																name: cleanName ?? undefined,
 																kind,
+																...(card ? { last4: card.last4 } : {}),
 															});
 															setOpen(false);
 														}}
@@ -576,15 +617,40 @@ export const TeamBridgeVaultSharePicker: FC<{
 															className={iconToneClass}
 														/>
 														<span className="flex min-w-0 flex-1 flex-col">
-															<bdi
-																title={displayName}
-																className="truncate font-medium text-body-sm leading-snug"
-															>
-																{displayName}
-															</bdi>
+															{maskedLast4 ? (
+																<span className="flex min-w-0 items-center gap-1.5">
+																	<bdi
+																		title={displayName}
+																		className="min-w-0 flex-1 truncate font-medium text-body-sm leading-snug"
+																	>
+																		{displayName}
+																	</bdi>
+																	<span
+																		dir="ltr"
+																		data-vault-picker-last4={card?.last4}
+																		className={cn(
+																			"shrink-0 font-mono text-meta-sm tabular-nums",
+																			metaToneClass,
+																		)}
+																	>
+																		{maskedLast4}
+																	</span>
+																</span>
+															) : (
+																<bdi
+																	title={displayName}
+																	className="truncate font-medium text-body-sm leading-snug"
+																>
+																	{displayName}
+																</bdi>
+															)}
 															<span
+																title={`${t("ui.teamBridge.vault.pill.kind", { kind })} · ${statusText}`}
 																className={cn(
-																	"truncate text-meta-sm leading-snug",
+																	"text-meta-sm leading-snug",
+																	unavailableDisabled
+																		? "whitespace-normal break-words"
+																		: "truncate",
 																	metaToneClass,
 																)}
 															>
