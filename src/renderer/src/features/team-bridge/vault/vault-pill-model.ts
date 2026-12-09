@@ -7,6 +7,7 @@
  */
 import {
 	RADIENT_VAULT_CONSOLE_URL,
+	vaultCardConsoleUrl,
 	vaultErrorCode,
 	vaultErrorStatus,
 	vaultItemConsoleUrl,
@@ -16,8 +17,10 @@ import {
 	type DesktopVaultStatus,
 	VAULT_ITEM_ID_RE,
 	VAULT_ITEM_KINDS,
+	VAULT_PAYMENT_CARD_LAST4_RE,
 	type VaultItemKind,
 	type VaultItemStatus,
+	type VaultPaymentCardMetadata,
 } from "../../../../../shared/team-bridge-contract";
 
 export type VaultPillView =
@@ -33,6 +36,30 @@ export type VaultPillView =
 			name: string | null;
 			kind: VaultItemKind;
 			expiresAt: string | null;
+	  }
+	| {
+			state: "card_active";
+			interactive: true;
+			href: string;
+			name: string | null;
+			expiresAt: string | null;
+			card: VaultPaymentCardMetadata;
+	  }
+	| {
+			state: "card_frozen";
+			interactive: true;
+			href: string;
+			name: string | null;
+			expiresAt: string | null;
+			card: VaultPaymentCardMetadata;
+	  }
+	| {
+			state: "card_canceled";
+			interactive: true;
+			href: string;
+			name: string | null;
+			expiresAt: string | null;
+			card: VaultPaymentCardMetadata;
 	  }
 	| {
 			state: "no_access";
@@ -76,13 +103,206 @@ export type VaultPickerErrorKind =
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set(VAULT_ITEM_KINDS);
 
-/** Normalize an open wire kind string onto the closed 5-kind vocabulary. */
+/** Normalize an open wire kind string onto the closed 6-kind vocabulary. */
 export function normalizeVaultItemKind(
 	kind: string | null | undefined,
 ): VaultItemKind {
 	return typeof kind === "string" && KNOWN_KINDS.has(kind)
 		? (kind as VaultItemKind)
 		: "other";
+}
+
+/**
+ * Format masked last-4 card digits (`•••• 4242`) for pills, picker rows, and
+ * staged chips. Fails closed to `null` if `last4` is not 4 ASCII digits.
+ */
+export function formatPaymentCardMaskedLast4(
+	last4: string | null | undefined,
+): string | null {
+	if (typeof last4 !== "string" || !VAULT_PAYMENT_CARD_LAST4_RE.test(last4)) {
+		return null;
+	}
+	// i18n: ignore masked PAN last-four display (dots + 4 digits, not prose)
+	return `•••• ${last4}`;
+}
+
+const CARD_BRAND_DISPLAY: Record<string, string> = {
+	// i18n: ignore proper card network brand names
+	visa: "Visa",
+	// i18n: ignore proper card network brand names
+	mastercard: "Mastercard",
+	// i18n: ignore proper card network brand names
+	amex: "American Express",
+	// i18n: ignore proper card network brand names
+	discover: "Discover",
+};
+
+/** Format a card network brand token (e.g. `visa` -> `Visa`). */
+export function formatPaymentCardBrand(
+	brand: string | null | undefined,
+): string {
+	const cleaned = typeof brand === "string" ? brand.trim().toLowerCase() : "";
+	if (!cleaned) return "";
+	const known = CARD_BRAND_DISPLAY[cleaned];
+	if (known) return known;
+	return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+/**
+ * Format a minor-unit currency amount with explicit ISO-4217 currency code
+ * (e.g. `34200, "usd"` -> `"$342.00 USD"`, RFC v2 D2/D9).
+ */
+export function formatMinorCurrency(
+	amountMinor: number,
+	currency: string,
+	options?: { includeCode?: boolean; locale?: string },
+): string {
+	const code = currency.trim().toUpperCase();
+	const includeCode = options?.includeCode ?? true;
+	const locale = options?.locale ?? "en-US";
+	try {
+		const probe = new Intl.NumberFormat(locale, {
+			style: "currency",
+			currency: code,
+			currencyDisplay: "narrowSymbol",
+		});
+		const fractionDigits = probe.resolvedOptions().maximumFractionDigits ?? 2;
+		const major = amountMinor / 10 ** fractionDigits;
+		const formatted = probe.format(major);
+		if (!includeCode || formatted.toUpperCase().includes(code)) {
+			return formatted;
+		}
+		// i18n: ignore formatted currency figure + ISO-4217 code suffix
+		return `${formatted} ${code}`;
+	} catch {
+		const major = (amountMinor / 100).toFixed(2);
+		// i18n: ignore numeric fallback currency figure + ISO-4217 code
+		return includeCode ? `${major} ${code}` : major;
+	}
+}
+
+export type PaymentCardSpendDisplay = {
+	text: string;
+	isEstimatedRemaining: boolean;
+};
+
+/**
+ * Format a virtual card's spend summary with explicit ISO-4217 currency
+ * (RFC v2 §3.2.6, §3.4, D9, CP5).
+ *
+ * Examples (English):
+ * - Cumulative with remaining: `$342.00 USD left of $500.00/mo`
+ * - Single-use with cap: `Single-use · Up to $49.00 USD`
+ * - Per-authorization: `Up to $100.00 USD per transaction`
+ */
+export function formatPaymentCardSpend(
+	card: VaultPaymentCardMetadata,
+	locale?: string,
+): PaymentCardSpendDisplay | null {
+	const limitMinor =
+		typeof card.spending_limit_minor === "number" &&
+		Number.isFinite(card.spending_limit_minor)
+			? card.spending_limit_minor
+			: null;
+	const remainingMinor =
+		typeof card.spending_remaining_minor === "number" &&
+		Number.isFinite(card.spending_remaining_minor)
+			? card.spending_remaining_minor
+			: null;
+	const interval =
+		typeof card.spending_interval === "string" &&
+		card.spending_interval.trim().length > 0
+			? card.spending_interval.trim().toLowerCase()
+			: null;
+
+	if (card.single_use) {
+		if (limitMinor !== null) {
+			return {
+				text: t("ui.teamBridge.vault.card.spend_single_use_cap", {
+					limit: formatMinorCurrency(limitMinor, card.currency, {
+						includeCode: true,
+						locale,
+					}),
+				}),
+				isEstimatedRemaining: false,
+			};
+		}
+		return {
+			text: t("ui.teamBridge.vault.card.spend_single_use"),
+			isEstimatedRemaining: false,
+		};
+	}
+
+	if (interval === "per_authorization") {
+		if (limitMinor === null) return null;
+		return {
+			text: t("ui.teamBridge.vault.card.spend_per_authorization", {
+				limit: formatMinorCurrency(limitMinor, card.currency, {
+					includeCode: true,
+					locale,
+				}),
+			}),
+			isEstimatedRemaining: false,
+		};
+	}
+
+	const selectInterval =
+		interval === "daily" ||
+		interval === "weekly" ||
+		interval === "monthly" ||
+		interval === "all_time"
+			? interval
+			: "other";
+
+	if (remainingMinor !== null && limitMinor !== null) {
+		return {
+			text: t("ui.teamBridge.vault.card.spend_remaining", {
+				interval: selectInterval,
+				remaining: formatMinorCurrency(remainingMinor, card.currency, {
+					includeCode: true,
+					locale,
+				}),
+				limit: formatMinorCurrency(limitMinor, card.currency, {
+					includeCode: false,
+					locale,
+				}),
+			}),
+			isEstimatedRemaining: true,
+		};
+	}
+
+	if (limitMinor !== null) {
+		return {
+			text: t("ui.teamBridge.vault.card.spend_limit_only", {
+				interval: selectInterval,
+				limit: formatMinorCurrency(limitMinor, card.currency, {
+					includeCode: true,
+					locale,
+				}),
+			}),
+			isEstimatedRemaining: false,
+		};
+	}
+
+	return null;
+}
+
+/** Resolve display name for a virtual payment card, falling back to "Virtual card". */
+export function formatPaymentCardDisplayName(args: {
+	name?: string | null;
+	itemId?: string | null;
+	disambiguateUnnamed?: boolean;
+}): string {
+	const clean = cleanOptionalVaultName(args.name);
+	if (clean !== null) return clean;
+	const fallback = t("ui.teamBridge.vault.card.fallback_name");
+	if (args.disambiguateUnnamed) {
+		const shortId = formatVaultShortItemId(args.itemId);
+		if (shortId !== null) {
+			return `${fallback} · ${shortId}`;
+		}
+	}
+	return fallback;
 }
 
 /**
@@ -151,42 +371,144 @@ export function resolveVaultPillStatus(
 	nowMs: number = Date.now(),
 ): VaultPillView {
 	const href = vaultItemConsoleUrl(vaultId, itemId);
+	const cardHref = vaultCardConsoleUrl(vaultId, itemId);
 	switch (status.state) {
 		case "available": {
 			const name = cleanOptionalVaultName(status.name);
+			const kind = normalizeVaultItemKind(status.kind);
 			const expiresAt =
 				typeof status.expires_at === "string" && status.expires_at.length > 0
 					? status.expires_at
 					: null;
-			if (expiresAt !== null) {
-				const expiresMs = Date.parse(expiresAt);
-				if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+			const expiredByClock =
+				expiresAt !== null &&
+				Number.isFinite(Date.parse(expiresAt)) &&
+				Date.parse(expiresAt) <= nowMs;
+			if (kind === "payment_card") {
+				const card = status.payment_card ?? null;
+				if (card !== null) {
+					const cardStatus = card.card_status.trim().toLowerCase();
+					if (cardStatus === "aborted") {
+						return { state: "not_found", interactive: false, href: null };
+					}
+					if (cardStatus === "canceled") {
+						return {
+							state: "card_canceled",
+							interactive: true,
+							href: cardHref,
+							name,
+							expiresAt,
+							card,
+						};
+					}
+					if (cardStatus === "frozen") {
+						return {
+							state: "card_frozen",
+							interactive: true,
+							href: cardHref,
+							name,
+							expiresAt,
+							card,
+						};
+					}
+					if (expiredByClock) {
+						return {
+							state: "expired",
+							interactive: true,
+							href: cardHref,
+							name,
+						};
+					}
+					if (cardStatus === "active") {
+						return {
+							state: "card_active",
+							interactive: true,
+							href: cardHref,
+							name,
+							expiresAt,
+							card,
+						};
+					}
+					return {
+						state: "available",
+						interactive: true,
+						href: cardHref,
+						name,
+						kind,
+						expiresAt,
+					};
+				}
+				if (expiredByClock) {
 					return {
 						state: "expired",
 						interactive: true,
-						href,
+						href: cardHref,
 						name,
 					};
 				}
+				return {
+					state: "available",
+					interactive: true,
+					href: cardHref,
+					name,
+					kind,
+					expiresAt,
+				};
+			}
+			if (expiredByClock) {
+				return {
+					state: "expired",
+					interactive: true,
+					href,
+					name,
+				};
 			}
 			return {
 				state: "available",
 				interactive: true,
 				href,
 				name,
-				kind: normalizeVaultItemKind(status.kind),
+				kind,
 				expiresAt,
 			};
 		}
 		case "no_access":
+			// Strictly links to `/dashboard/vaults/{vaultId}/items/{itemId}` so
+			// card kind remains undisclosed for unauthorized viewers (RFC v2 §3.2.6).
 			return { state: "no_access", interactive: true, href };
-		case "expired":
+		case "expired": {
+			const name = cleanOptionalVaultName(status.name);
+			const kind = normalizeVaultItemKind(status.kind);
+			if (kind === "payment_card" && status.payment_card != null) {
+				const cardStatus = status.payment_card.card_status.trim().toLowerCase();
+				if (cardStatus === "canceled") {
+					return {
+						state: "card_canceled",
+						interactive: true,
+						href: cardHref,
+						name,
+						expiresAt: status.expires_at ?? null,
+						card: status.payment_card,
+					};
+				}
+				if (cardStatus === "frozen") {
+					return {
+						state: "card_frozen",
+						interactive: true,
+						href: cardHref,
+						name,
+						expiresAt: status.expires_at ?? null,
+						card: status.payment_card,
+					};
+				}
+			}
 			return {
 				state: "expired",
 				interactive: true,
-				href,
-				name: cleanOptionalVaultName(status.name),
+				href: kind === "payment_card" ? cardHref : href,
+				name,
 			};
+		}
 		case "paused":
 			// Ended trials land on Console's Vaults index (`VaultPausedCard` with
 			// "Subscribe to Team"); the item route has no paused verdict and would
@@ -197,6 +519,8 @@ export function resolveVaultPillStatus(
 				href: RADIENT_VAULT_CONSOLE_URL,
 			};
 		case "frozen":
+			// Vault-level frozen state: strictly non-disclosing (never inspects
+			// `payment_card`, distinct from per-card `card_frozen`, CP3).
 			return { state: "frozen", interactive: true, href };
 		case "not_found":
 			return { state: "not_found", interactive: false, href: null };

@@ -622,8 +622,42 @@ export const VAULT_ITEM_KINDS = [
 	"token",
 	"note",
 	"other",
+	"payment_card",
 ] as const;
 export type VaultItemKind = (typeof VAULT_ITEM_KINDS)[number];
+
+export const VAULT_PAYMENT_CARD_LAST4_RE = /^\d{4}$/;
+
+/**
+ * Closed 11-field payment-card pill metadata allowlist (RFC v2 §3.2.6, R-7).
+ *
+ * Strictly WITHOUT `.passthrough()` so raw Stripe identifiers (`ic_...`,
+ * `acct_...`, `ich_...`), billing PII, and cardholder data (`number`, `cvc`)
+ * are stripped at the parse boundary and never enter renderer state.
+ *
+ * `spending_remaining_minor` is a best-effort UI projection (authoritative
+ * caps live in Stripe and the `<2s` sync authorization webhook) and is omitted
+ * when `spending_interval === "per_authorization"` or `single_use === true`.
+ */
+export const vaultPaymentCardSchema = z.object({
+	brand: z.string().min(1),
+	last4: z.string().regex(VAULT_PAYMENT_CARD_LAST4_RE),
+	exp_month: z.number().int().min(1).max(12),
+	exp_year: z.number().int().min(2000).max(2199),
+	currency: z.string().regex(/^[A-Za-z]{3}$/),
+	card_status: z.string().min(1),
+	single_use: z.boolean(),
+	spending_limit_minor: z.number().int().nonnegative().nullable().optional(),
+	spending_interval: z.string().min(1).nullable().optional(),
+	spending_remaining_minor: z
+		.number()
+		.int()
+		.nonnegative()
+		.nullable()
+		.optional(),
+	allowed_sites_label: z.string().nullable().optional(),
+});
+export type VaultPaymentCardMetadata = z.infer<typeof vaultPaymentCardSchema>;
 
 export const vaultItemStatusSchema = z.object({
 	state: z.string().min(1),
@@ -633,8 +667,24 @@ export const vaultItemStatusSchema = z.object({
 	expires_at: z.string().nullable().optional(),
 	last_rotated_at: z.string().nullable().optional(),
 	purge_after: z.string().nullable().optional(),
+	payment_card: vaultPaymentCardSchema.nullable().optional(),
 });
 export type VaultItemStatus = z.infer<typeof vaultItemStatusSchema>;
+
+/**
+ * Closed response schema for `POST /v1/desktop/vault/items/{v}/{i}/freeze-card`
+ * (monotone-reducing emergency freeze, RFC v2 §3.5). Strictly without
+ * `.passthrough()` so raw Stripe identifiers can never enter renderer state.
+ */
+export const vaultFreezeCardResultSchema = z.object({
+	card_status: z.string().min(1).optional(),
+	frozen_at: z.string().nullable().optional(),
+	state: z.string().min(1).optional(),
+	kind: z.string().nullable().optional(),
+	name: z.string().nullable().optional(),
+	payment_card: vaultPaymentCardSchema.nullable().optional(),
+});
+export type VaultFreezeCardResult = z.infer<typeof vaultFreezeCardResultSchema>;
 
 export const desktopVaultSummarySchema = z.object({
 	id: z.string().regex(VAULT_ID_RE),
@@ -667,6 +717,7 @@ export const desktopVaultItemSummarySchema = z.object({
 	has_username: z.boolean().optional(),
 	expires_at: z.string().nullable().optional(),
 	availability: z.string().optional(),
+	payment_card: vaultPaymentCardSchema.nullable().optional(),
 });
 export type DesktopVaultItemSummary = z.infer<
 	typeof desktopVaultItemSummarySchema

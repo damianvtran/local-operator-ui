@@ -1,17 +1,35 @@
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { ChevronRight, FileText, KeyRound, Lock, X } from "lucide-react";
+import {
+	ChevronRight,
+	CreditCard,
+	FileText,
+	KeyRound,
+	Lock,
+	X,
+} from "lucide-react";
 import type { FC } from "react";
 import type { VaultItemKind } from "../../../../../shared/team-bridge-contract";
 import type { StagedVaultItem } from "./use-team-bridge-vault-items";
 import {
 	cleanOptionalVaultName,
+	formatPaymentCardDisplayName,
+	formatPaymentCardMaskedLast4,
 	formatVaultItemDisplayName,
 	normalizeVaultItemKind,
 } from "./vault-pill-model";
 
 function StagedKindIcon({ kind }: { kind?: VaultItemKind }) {
+	if (kind === "payment_card") {
+		return (
+			<CreditCard
+				size={15}
+				aria-hidden="true"
+				className="shrink-0 text-accent"
+			/>
+		);
+	}
 	if (kind === "api_key" || kind === "token") {
 		return (
 			<KeyRound size={15} aria-hidden="true" className="shrink-0 text-accent" />
@@ -51,15 +69,29 @@ export const TeamBridgeVaultStrip: FC<{
 				className="flex max-h-36 flex-wrap gap-2 overflow-y-auto p-0.5 -m-0.5"
 			>
 				{items.map((item) => {
-					const displayName = formatVaultItemDisplayName({
-						name: item.name,
-						itemId: item.item_id,
-						disambiguateUnnamed,
-					});
 					const normalizedKind =
 						item.kind !== undefined
 							? normalizeVaultItemKind(item.kind)
 							: undefined;
+					const displayName =
+						normalizedKind === "payment_card"
+							? formatPaymentCardDisplayName({
+									name: item.name,
+									itemId: item.item_id,
+									disambiguateUnnamed,
+								})
+							: formatVaultItemDisplayName({
+									name: item.name,
+									itemId: item.item_id,
+									disambiguateUnnamed,
+								});
+					const maskedLast4 =
+						normalizedKind === "payment_card"
+							? formatPaymentCardMaskedLast4(item.last4)
+							: null;
+					const chipTitle = maskedLast4
+						? `${displayName} · ${maskedLast4}`
+						: displayName;
 					return (
 						<li
 							key={item.key}
@@ -78,11 +110,21 @@ export const TeamBridgeVaultStrip: FC<{
 											className="mt-1 shrink-0 text-ink-muted group-open/vault-name:rotate-90"
 										/>
 										<bdi
-											title={displayName}
-											className="block min-w-0 truncate text-body-sm font-medium text-ink leading-snug group-open/vault-name:whitespace-normal group-open/vault-name:break-words"
+											title={chipTitle}
+											className="block min-w-0 flex-1 truncate text-body-sm font-medium text-ink leading-snug group-open/vault-name:whitespace-normal group-open/vault-name:break-words"
 										>
 											{displayName}
 										</bdi>
+										{maskedLast4 && (
+											<span
+												dir="ltr"
+												data-vault-staged-last4={item.last4}
+												className="shrink-0 font-mono text-meta-sm text-ink-muted tabular-nums leading-snug"
+											>
+												{"· "}
+												{maskedLast4}
+											</span>
+										)}
 									</summary>
 								</details>
 								{normalizedKind && (

@@ -11,11 +11,17 @@ export {
 	type VaultCredentialPillProps,
 } from "./vault-credential-pill";
 export {
+	type PaymentCardSpendDisplay,
 	type VaultPickerErrorKind,
 	type VaultPillView,
 	classifyVaultOrgStatus,
 	classifyVaultPickerError,
 	cleanOptionalVaultName,
+	formatMinorCurrency,
+	formatPaymentCardBrand,
+	formatPaymentCardDisplayName,
+	formatPaymentCardMaskedLast4,
+	formatPaymentCardSpend,
 	formatVaultExpiry,
 	formatVaultItemDisplayName,
 	formatVaultShortItemId,

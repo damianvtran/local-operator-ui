@@ -79,6 +79,8 @@ export {
 	teamBridgeVaultItemSchema,
 	teamBridgeVaultItemRefSchema,
 	teamBridgeMessageSchema,
+	vaultPaymentCardSchema,
+	vaultFreezeCardResultSchema,
 	vaultItemStatusSchema,
 	desktopVaultSummarySchema,
 	desktopVaultOrgStatusSchema,
@@ -95,8 +97,10 @@ export { DesktopControlError } from './src/renderer/src/shared/api/local-operato
 export {
 	DesktopVaultApi,
 	RADIENT_VAULT_CONSOLE_URL,
+	RADIENT_VAULT_CARDS_CONSOLE_URL,
 	vaultConsoleUrl,
 	vaultItemConsoleUrl,
+	vaultCardConsoleUrl,
 } from './src/renderer/src/shared/api/local-operator/vault-api';
 export { TeamBridgeApi } from './src/renderer/src/shared/api/local-operator/team-bridge-api';
 export {
@@ -108,6 +112,11 @@ export {
 	classifyVaultOrgStatus,
 	classifyVaultPickerError,
 	cleanOptionalVaultName,
+	formatMinorCurrency,
+	formatPaymentCardBrand,
+	formatPaymentCardDisplayName,
+	formatPaymentCardMaskedLast4,
+	formatPaymentCardSpend,
 	formatVaultItemDisplayName,
 	formatVaultShortItemId,
 	resolveVaultPillStatus,
@@ -3003,4 +3012,633 @@ test("Vault share picker, useTeamBridgeVaultItems, and TeamBridgeVaultStrip hand
 		0,
 		"useTeamBridgeVaultItems and TeamBridgeVaultStrip must never persist to localStorage",
 	);
+});
+
+/* ------------------------------------------- PAYMENT CARDS (RFC v2 PHASE 1) */
+
+const CARD_LAST4_4242_RE = /4242/;
+const CARD_MASKED_4242_RE = /•••• 4242/;
+const CARD_MASKED_8888_RE = /•••• 8888/;
+const VIRTUAL_CARD_RE = /Virtual card/;
+const CARD_FROZEN_RE = /Card frozen/;
+const CANCELED_CARDS_RE = /Canceled cards can't be shared/;
+const CLOUD_CARD_RE = /Cloud Card/;
+
+const SAMPLE_CARD_METADATA = {
+	brand: "visa",
+	last4: "4242",
+	exp_month: 12,
+	exp_year: 2028,
+	currency: "usd",
+	card_status: "active",
+	single_use: false,
+	spending_limit_minor: 50000,
+	spending_interval: "monthly",
+	spending_remaining_minor: 34200,
+	allowed_sites_label: "vercel.com, aws.amazon.com",
+};
+
+test("vaultItemStatusSchema enforces the closed 11-field payment_card allowlist and strips Stripe IDs/PAN/CVC", () => {
+	const parsed = m.vaultItemStatusSchema.parse({
+		state: "available",
+		name: "Cloud Infra Card",
+		kind: "payment_card",
+		scope: "manual",
+		expires_at: null,
+		payment_card: {
+			...SAMPLE_CARD_METADATA,
+			stripe_issuing_card_id: "ic_1Qsecret12345678",
+			card_id: "ic_1Qsecret12345678",
+			stripe_connect_account_id: "acct_1Qsecret12345678",
+			stripe_cardholder_id: "ich_1Qsecret12345678",
+			number: "4111111111114242",
+			cvc: "999",
+			billing_address: { line1: "123 Secret St" },
+			ephemeral_key_secret: "ek_live_secret",
+		},
+	});
+	assert.deepEqual(Object.keys(parsed.payment_card).sort(), [
+		"allowed_sites_label",
+		"brand",
+		"card_status",
+		"currency",
+		"exp_month",
+		"exp_year",
+		"last4",
+		"single_use",
+		"spending_interval",
+		"spending_limit_minor",
+		"spending_remaining_minor",
+	]);
+	assert.equal("stripe_issuing_card_id" in parsed.payment_card, false);
+	assert.equal("card_id" in parsed.payment_card, false);
+	assert.equal("number" in parsed.payment_card, false);
+	assert.equal("cvc" in parsed.payment_card, false);
+
+	// Reject malformed last4 / month / currency
+	assert.equal(
+		m.vaultPaymentCardSchema.safeParse({
+			...SAMPLE_CARD_METADATA,
+			last4: "42ab",
+		}).success,
+		false,
+	);
+	assert.equal(
+		m.vaultPaymentCardSchema.safeParse({
+			...SAMPLE_CARD_METADATA,
+			exp_month: 13,
+		}).success,
+		false,
+	);
+	assert.equal(
+		m.vaultPaymentCardSchema.safeParse({
+			...SAMPLE_CARD_METADATA,
+			currency: "us",
+		}).success,
+		false,
+	);
+
+	// Desktop freeze-card contract wiring
+	const freezeReq = m.desktopRequestSchema.parse({
+		op: "vault.item.freeze_card",
+		vault_id: VAULT_A,
+		item_id: ITEM_1,
+	});
+	assert.deepEqual(m.desktopEndpoint(freezeReq), {
+		path: `/v1/desktop/vault/items/${VAULT_A}/${ITEM_1}/freeze-card`,
+		method: "POST",
+	});
+});
+
+test("resolveVaultPillStatus separates Card frozen/canceled from Vault frozen and keeps no_access undisclosed", () => {
+	const cardUrl = `https://console.radienthq.com/dashboard/vault-cards/${VAULT_A}/${ITEM_1}`;
+	const itemUrl = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_1}`;
+
+	const active = m.resolveVaultPillStatus(
+		VAULT_A,
+		ITEM_1,
+		{
+			state: "available",
+			name: "Cloud Infra Card",
+			kind: "payment_card",
+			payment_card: SAMPLE_CARD_METADATA,
+		},
+		FIXED_NOW,
+	);
+	assert.equal(active.state, "card_active");
+	assert.equal(active.href, cardUrl);
+
+	const cardFrozen = m.resolveVaultPillStatus(
+		VAULT_A,
+		ITEM_1,
+		{
+			state: "available",
+			name: "Cloud Infra Card",
+			kind: "payment_card",
+			payment_card: { ...SAMPLE_CARD_METADATA, card_status: "frozen" },
+		},
+		FIXED_NOW,
+	);
+	assert.equal(cardFrozen.state, "card_frozen");
+	assert.equal(cardFrozen.href, cardUrl);
+	assert.equal(cardFrozen.name, "Cloud Infra Card");
+	assert.equal(cardFrozen.card.last4, "4242");
+
+	const cardCanceled = m.resolveVaultPillStatus(
+		VAULT_A,
+		ITEM_1,
+		{
+			state: "available",
+			name: "Cloud Infra Card",
+			kind: "payment_card",
+			payment_card: { ...SAMPLE_CARD_METADATA, card_status: "canceled" },
+		},
+		FIXED_NOW,
+	);
+	assert.equal(cardCanceled.state, "card_canceled");
+	assert.equal(cardCanceled.href, cardUrl);
+
+	// Vault frozen MUST stay non-disclosing and link to /dashboard/vaults/...
+	const vaultFrozen = m.resolveVaultPillStatus(
+		VAULT_A,
+		ITEM_1,
+		{
+			state: "frozen",
+			kind: "payment_card",
+			payment_card: SAMPLE_CARD_METADATA,
+		},
+		FIXED_NOW,
+	);
+	assert.equal(vaultFrozen.state, "frozen");
+	assert.equal(vaultFrozen.href, itemUrl);
+
+	// no_access MUST stay non-disclosing and link to /dashboard/vaults/...
+	const noAccess = m.resolveVaultPillStatus(
+		VAULT_A,
+		ITEM_1,
+		{
+			state: "no_access",
+			kind: "payment_card",
+			payment_card: SAMPLE_CARD_METADATA,
+		},
+		FIXED_NOW,
+	);
+	assert.equal(noAccess.state, "no_access");
+	assert.equal(noAccess.href, itemUrl);
+});
+
+test("formatPaymentCardSpend emits explicit ISO currency for monthly, single-use, and per-transaction cards", () => {
+	const monthly = m.formatPaymentCardSpend(SAMPLE_CARD_METADATA, "en-US");
+	assert.deepEqual(monthly, {
+		text: "$342.00 USD left of $500.00/mo",
+		isEstimatedRemaining: true,
+	});
+
+	const singleUse = m.formatPaymentCardSpend(
+		{
+			...SAMPLE_CARD_METADATA,
+			single_use: true,
+			spending_limit_minor: 4900,
+			spending_remaining_minor: null,
+		},
+		"en-US",
+	);
+	assert.deepEqual(singleUse, {
+		text: "Single-use · Up to $49.00 USD",
+		isEstimatedRemaining: false,
+	});
+
+	const perTx = m.formatPaymentCardSpend(
+		{
+			...SAMPLE_CARD_METADATA,
+			spending_interval: "per_authorization",
+			spending_limit_minor: 10000,
+			spending_remaining_minor: null,
+		},
+		"en-US",
+	);
+	assert.deepEqual(perTx, {
+		text: "Up to $100.00 USD per transaction",
+		isEstimatedRemaining: false,
+	});
+
+	const cadWeekly = m.formatPaymentCardSpend(
+		{
+			...SAMPLE_CARD_METADATA,
+			currency: "cad",
+			spending_interval: "weekly",
+			spending_limit_minor: 10000,
+			spending_remaining_minor: 5000,
+		},
+		"en-US",
+	);
+	assert.equal(cadWeekly.text.includes("CAD"), true);
+	assert.equal(cadWeekly.isEstimatedRemaining, true);
+});
+
+test("VaultCredentialPill payment_card renders semantic role=group with sibling buttons, 2-tap inline Freeze confirm, auto-reset/Escape/blur, busy state, and failure recovery", async () => {
+	const cardUrl = `https://console.radienthq.com/dashboard/vault-cards/${VAULT_A}/${ITEM_1}`;
+	let resolveFreeze = null;
+	let rejectFreeze = null;
+	let freezeCalls = 0;
+
+	const fetchStatus = async () => ({
+		state: "available",
+		name: "Production Cloud Infrastructure Billing Card With A Very Long Name",
+		kind: "payment_card",
+		payment_card: SAMPLE_CARD_METADATA,
+	});
+	const freezeCard = () => {
+		freezeCalls += 1;
+		return new Promise((resolve, reject) => {
+			resolveFreeze = resolve;
+			rejectFreeze = reject;
+		});
+	};
+
+	const view = await mount(
+		React.createElement(m.VaultCredentialPill, {
+			vaultId: VAULT_A,
+			itemId: ITEM_1,
+			fetchStatus,
+			freezeCard,
+			freezeConfirmTimeoutMs: 40,
+			openExternal: (url) => openedUrls.push(url),
+			now: () => FIXED_NOW,
+		}),
+	);
+
+	// 1. Semantic role="group", ZERO nested <button> elements
+	const group = view.host.querySelector(
+		"[role='group'][data-vault-pill='card_active']",
+	);
+	assert.ok(group, "active payment card pill must render as role=group");
+	assert.equal(group.getAttribute("aria-label"), "Virtual card ending in 4242");
+	assert.equal(
+		group.querySelectorAll("button button").length,
+		0,
+		"must NEVER nest <button> inside <button>",
+	);
+
+	// 2. Preserves •••• 4242 (`shrink-0 font-mono`) and explicit ISO spend readout
+	const last4El = group.querySelector("[data-vault-card-last4='4242']");
+	assert.ok(last4El);
+	assert.equal(last4El.textContent, "•••• 4242");
+	assert.equal(last4El.className.includes("shrink-0"), true);
+	assert.equal(last4El.className.includes("font-mono"), true);
+	const spendEl = group.querySelector("[data-vault-card-spend]");
+	assert.equal(spendEl?.textContent, "$342.00 USD left of $500.00/mo");
+	assert.equal(
+		spendEl?.getAttribute("title"),
+		"Estimated remaining balance. Authoritative spend limits are enforced on every transaction.",
+	);
+
+	// 3. Safe Tab order: Open in Console first, Freeze card second, last4-scoped aria-labels
+	const buttons = Array.from(group.querySelectorAll("button"));
+	assert.equal(buttons.length, 2);
+	assert.equal(
+		buttons[0].getAttribute("aria-label"),
+		"Open virtual card ending in 4242 in Console",
+	);
+	assert.equal(
+		buttons[1].getAttribute("aria-label"),
+		"Freeze virtual card ending in 4242",
+	);
+	await act(async () => {
+		buttons[0].click();
+	});
+	assert.deepEqual(openedUrls, [cardUrl]);
+
+	// 4. Tap 1 -> inline Confirm freeze + Keep active, Escape resets without calling freezeCard
+	await act(async () => {
+		buttons[1].click();
+	});
+	assert.equal(freezeCalls, 0);
+	const confirmGroup = group.querySelector(
+		"[data-vault-card-freeze-confirm-group]",
+	);
+	assert.ok(confirmGroup, "Tap 1 must swap inline to confirm group");
+	assert.ok(group.querySelector("[data-vault-card-freeze-confirm]"));
+	assert.ok(group.querySelector("[data-vault-card-freeze-cancel]"));
+	const liveEl = group.querySelector("[data-vault-card-live]");
+	assert.equal(liveEl?.getAttribute("aria-live"), "polite");
+	assert.match(liveEl?.textContent ?? "", CARD_LAST4_4242_RE);
+
+	await act(async () => {
+		confirmGroup.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
+	assert.ok(
+		group.querySelector("[data-vault-card-freeze='idle']"),
+		"Escape must reset inline freeze confirm back to idle",
+	);
+	assert.equal(freezeCalls, 0);
+
+	// 5. Auto-reset after timeout
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze='idle']").click();
+	});
+	assert.ok(group.querySelector("[data-vault-card-freeze-confirm]"));
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 70));
+	});
+	await flushMicrotasks();
+	assert.ok(
+		group.querySelector("[data-vault-card-freeze='idle']"),
+		"inline freeze confirm must auto-reset after timeout",
+	);
+	assert.equal(freezeCalls, 0);
+
+	// 6. Blur outside confirm group resets back to idle
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze='idle']").click();
+	});
+	const confirmGroup2 = group.querySelector(
+		"[data-vault-card-freeze-confirm-group]",
+	);
+	const cancelBtn = group.querySelector("[data-vault-card-freeze-cancel]");
+	await act(async () => {
+		cancelBtn.dispatchEvent(
+			new FocusEvent("focusout", { bubbles: true, relatedTarget: null }),
+		);
+	});
+	assert.ok(confirmGroup2);
+	assert.ok(
+		group.querySelector("[data-vault-card-freeze='idle']"),
+		"blur outside confirm group must reset back to idle",
+	);
+
+	// 7. Tap 2 -> Freezing… busy state -> inline error recovery on failure
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze='idle']").click();
+	});
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze-confirm]").click();
+	});
+	assert.equal(freezeCalls, 1);
+	const busyBtn = group.querySelector("[data-vault-card-freeze='freezing']");
+	assert.ok(
+		busyBtn,
+		"must show Freezing… busy state while request is in flight",
+	);
+	assert.equal(busyBtn.getAttribute("aria-busy"), "true");
+	assert.equal(busyBtn.disabled, true);
+	assert.equal(busyBtn.textContent, "Freezing…");
+
+	await act(async () => {
+		rejectFreeze(new Error("transient network error"));
+	});
+	await flushMicrotasks();
+	assert.equal(
+		group.querySelector("[data-vault-card-live]")?.textContent,
+		"Could not freeze card. Try again or open in Console.",
+	);
+	assert.ok(
+		group.querySelector("[data-vault-card-freeze='idle']"),
+		"failure recovery keeps Freeze card retryable inline",
+	);
+
+	// 8. Retry Tap 1 + Tap 2 succeeds -> transitions cleanly to Card frozen
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze='idle']").click();
+	});
+	await act(async () => {
+		group.querySelector("[data-vault-card-freeze-confirm]").click();
+	});
+	assert.equal(freezeCalls, 2);
+	await act(async () => {
+		resolveFreeze({ card_status: "frozen" });
+	});
+	await flushMicrotasks();
+
+	const frozenGroup = view.host.querySelector(
+		"[role='group'][data-vault-pill='card_frozen']",
+	);
+	assert.ok(frozenGroup, "freeze success must transition pill to card_frozen");
+	assert.equal(
+		frozenGroup.querySelector("[data-vault-card-badge]")?.textContent,
+		"Card frozen",
+	);
+	assert.equal(
+		frozenGroup.querySelector("[data-vault-card-last4='4242']")?.textContent,
+		"•••• 4242",
+	);
+	assert.equal(
+		frozenGroup.querySelector("[data-vault-card-freeze]"),
+		null,
+		"frozen card must not render Freeze button",
+	);
+	assert.equal(
+		frozenGroup.querySelector("[data-vault-card-live]")?.textContent,
+		"Virtual card ending in 4242 is now frozen.",
+	);
+
+	await view.unmount();
+});
+
+test("VaultCredentialPill renders Card canceled (View history) and keeps no_access undisclosed", async () => {
+	const cardUrl = `https://console.radienthq.com/dashboard/vault-cards/${VAULT_A}/${ITEM_1}`;
+	const itemUrl = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_2}`;
+
+	const canceledView = await mount(
+		React.createElement(m.VaultCredentialPill, {
+			vaultId: VAULT_A,
+			itemId: ITEM_1,
+			fetchStatus: async () => ({
+				state: "available",
+				name: "Retired Travel Card",
+				kind: "payment_card",
+				payment_card: { ...SAMPLE_CARD_METADATA, card_status: "canceled" },
+			}),
+			openExternal: (url) => openedUrls.push(url),
+			now: () => FIXED_NOW,
+		}),
+	);
+	const canceledGroup = canceledView.host.querySelector(
+		"[role='group'][data-vault-pill='card_canceled']",
+	);
+	assert.ok(canceledGroup);
+	assert.equal(
+		canceledGroup.querySelector("[data-vault-card-badge]")?.textContent,
+		"Card canceled",
+	);
+	assert.equal(
+		canceledGroup.querySelector("[data-vault-card-last4='4242']")?.textContent,
+		"•••• 4242",
+	);
+	const historyBtn = canceledGroup.querySelector("[data-vault-card-open]");
+	assert.equal(historyBtn?.textContent, "View history");
+	assert.equal(
+		historyBtn?.getAttribute("aria-label"),
+		"View history for virtual card ending in 4242 in Console",
+	);
+	await act(async () => {
+		historyBtn.click();
+	});
+	assert.deepEqual(openedUrls, [cardUrl]);
+	await canceledView.unmount();
+
+	// no_access keeps card kind undisclosed and routes to /dashboard/vaults/{v}/items/{i}
+	openedUrls = [];
+	const noAccessView = await mount(
+		React.createElement(m.VaultCredentialPill, {
+			vaultId: VAULT_A,
+			itemId: ITEM_2,
+			fetchStatus: async () => ({
+				state: "no_access",
+				kind: "payment_card",
+				payment_card: SAMPLE_CARD_METADATA,
+			}),
+			openExternal: (url) => openedUrls.push(url),
+			now: () => FIXED_NOW,
+		}),
+	);
+	const noAccessBtn = noAccessView.host.querySelector(
+		"[data-vault-pill='no_access']",
+	);
+	assert.ok(noAccessBtn);
+	assert.equal(noAccessBtn.textContent.includes("4242"), false);
+	assert.equal(noAccessBtn.textContent.includes("Virtual card"), false);
+	await act(async () => {
+		noAccessBtn.click();
+	});
+	assert.deepEqual(openedUrls, [itemUrl]);
+	await noAccessView.unmount();
+});
+
+test("TeamBridgeVaultSharePicker and TeamBridgeVaultStrip render Virtual card parity and disable canceled cards with explanation", async () => {
+	const ITEM_CANCELED = "vit_333333333333333333333333";
+	const ITEM_FROZEN = "vit_444444444444444444444444";
+	let hook = null;
+
+	function Harness() {
+		hook = m.useTeamBridgeVaultItems({
+			scopeKey: "card-picker-test",
+			accountId: ACCOUNT_ID,
+			tenantId: TENANT_ID,
+			conversationId: CONV_ID,
+		});
+		return React.createElement(
+			"div",
+			null,
+			React.createElement(m.TeamBridgeVaultStrip, {
+				items: hook.items,
+				onRemove: hook.remove,
+			}),
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: VAULT_A,
+								scope: "manual",
+								name: "Finance",
+								tenant_id: TENANT_ID,
+								state: "active",
+								item_count: 3,
+							},
+						],
+					}),
+					listItems: async () => ({
+						items: [
+							{
+								id: ITEM_1,
+								vault_id: VAULT_A,
+								name: "Cloud Card",
+								kind: "payment_card",
+								availability: "available",
+								payment_card: SAMPLE_CARD_METADATA,
+							},
+							{
+								id: ITEM_FROZEN,
+								vault_id: VAULT_A,
+								name: "Ops Card",
+								kind: "payment_card",
+								availability: "available",
+								payment_card: {
+									...SAMPLE_CARD_METADATA,
+									last4: "8888",
+									card_status: "frozen",
+								},
+							},
+							{
+								id: ITEM_CANCELED,
+								vault_id: VAULT_A,
+								name: "Old Travel Card",
+								kind: "payment_card",
+								availability: "available",
+								payment_card: {
+									...SAMPLE_CARD_METADATA,
+									last4: "1111",
+									card_status: "canceled",
+								},
+							},
+						],
+					}),
+				},
+				isStaged: hook.has,
+				onSelectItem: (item) => hook.add(item),
+			}),
+		);
+	}
+
+	const view = await mount(React.createElement(Harness));
+	const trigger = view.host.querySelector("[data-vault-share-trigger]");
+	await act(async () => {
+		trigger.click();
+	});
+	await flushMicrotasks();
+
+	const vaultBtn = document.body.querySelector(
+		`[data-vault-picker-vault='${VAULT_A}']`,
+	);
+	assert.ok(vaultBtn);
+	await act(async () => {
+		vaultBtn.click();
+	});
+	await flushMicrotasks();
+
+	const activeRow = document.body.querySelector(
+		`[data-vault-picker-item='${ITEM_1}']`,
+	);
+	const frozenRow = document.body.querySelector(
+		`[data-vault-picker-item='${ITEM_FROZEN}']`,
+	);
+	const canceledRow = document.body.querySelector(
+		`[data-vault-picker-item='${ITEM_CANCELED}']`,
+	);
+	assert.ok(activeRow && frozenRow && canceledRow);
+
+	assert.equal(activeRow.disabled, false);
+	assert.match(activeRow.textContent ?? "", VIRTUAL_CARD_RE);
+	assert.match(activeRow.textContent ?? "", CARD_MASKED_4242_RE);
+
+	assert.equal(frozenRow.disabled, false);
+	assert.match(frozenRow.textContent ?? "", CARD_FROZEN_RE);
+	assert.match(frozenRow.textContent ?? "", CARD_MASKED_8888_RE);
+
+	assert.equal(canceledRow.disabled, true);
+	assert.match(canceledRow.textContent ?? "", CANCELED_CARDS_RE);
+
+	// Select active virtual card -> staged chip renders Cloud Card · •••• 4242 + Virtual card
+	await act(async () => {
+		activeRow.click();
+	});
+	await flushMicrotasks();
+
+	const chip = view.host.querySelector(`[data-vault-staged-chip='${ITEM_1}']`);
+	assert.ok(chip, "selected virtual card must appear in TeamBridgeVaultStrip");
+	assert.equal(
+		chip.querySelector("[data-vault-staged-last4='4242']")?.textContent,
+		"· •••• 4242",
+	);
+	assert.match(chip.textContent ?? "", CLOUD_CARD_RE);
+	assert.match(chip.textContent ?? "", VIRTUAL_CARD_RE);
+	// Wire refs stay strictly {vault_id, item_id}
+	assert.deepEqual(hook.toWireRefs(), [{ vault_id: VAULT_A, item_id: ITEM_1 }]);
+
+	await view.unmount();
 });
