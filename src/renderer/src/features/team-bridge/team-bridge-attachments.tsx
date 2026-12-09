@@ -866,14 +866,19 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	const [admission, setAdmission] = useState(
 		() => new Map<string, "visible" | BridgeRasterRefusal>(),
 	);
+	const liveBindings = useRef<ReadonlySet<string> | null>(null);
 	useLayoutEffect(() => {
 		const current = new Set(fileRows.map(({ binding }) => binding));
+		liveBindings.current = current;
 		setAdmission((previous) => {
 			const kept = new Map(
 				[...previous].filter(([binding]) => current.has(binding)),
 			);
 			return kept.size === previous.size ? previous : kept;
 		});
+		return () => {
+			liveBindings.current = null;
+		};
 	}, [fileRows]);
 	const admit = useCallback((binding: string) => {
 		setAdmission((previous) =>
@@ -934,7 +939,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	const activeBinding =
 		active?.source === "file" ? fileRows[active.index].binding : null;
 	const refuseActiveSave = activeBinding
-		? () => refuse(activeBinding)
+		? () => {
+				// The reply can arrive after navigation. Only the committed row
+				// and the binding that initiated this Save may retire the source.
+				if (liveBindings.current?.has(activeBinding)) refuse(activeBinding);
+			}
 		: undefined;
 	const raster = (activeBinding && viewFor(activeBinding)) || {
 		status: "opening" as const,
@@ -1120,7 +1129,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 									key={activeBinding}
 									request={rasterRequest}
 									describedBy={slideNameId}
-									onRefused={refuseActiveSave}
+									onBindingRefused={refuseActiveSave}
 								/>
 							)}
 						</div>
@@ -1141,7 +1150,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 								// that case the top lane already owns this slide's Save.
 								request={raster.status === "image" ? undefined : rasterRequest}
 								saveDescription={slideNameId}
-								onSaveRefused={refuseActiveSave}
+								onSaveBindingRefused={refuseActiveSave}
 							/>
 						</AttachmentFrame>
 					) : (

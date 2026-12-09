@@ -4886,6 +4886,144 @@ const gallerySave = () =>
 		(button) => button.textContent === m.t("ui.chat.image_actions.save_as"),
 	);
 
+async function holdGallerySave(button, fileId) {
+	const ready = mediaAnswer;
+	const calls = fileReadIds().length;
+	const { promise, resolve } = Promise.withResolvers();
+	assert.ok(button, "the decoded slide offers Save before the read");
+	mediaAnswer = () => promise;
+	try {
+		await press(button);
+	} finally {
+		mediaAnswer = ready;
+	}
+	assert.equal(button.getAttribute("aria-busy"), "true");
+	assert.deepEqual(fileReadIds().slice(calls), [fileId]);
+	return (receipt) => act(async () => resolve(receipt));
+}
+
+const gallerySaveRefusal = { status: 404, kind: "error", detail: "gone" };
+
+for (const [exit, receipt] of [
+	["Escape", gallerySaveRefusal],
+	["ArrowRight", gallerySaveRefusal],
+	["Escape", previewBytes(PNG)],
+	["Escape", { status: 503, kind: "error", code: "transport.failed" }],
+]) {
+	test(`member gallery Save: ${exit} before the pending ${receipt.status} reply`, async (t) => {
+		const viewport = observeRaster(t);
+		stubRasterDecode(t);
+		const capture = captureSaves();
+		t.after(capture.restore);
+		const { host, draw } = mountStrictMemberRow(t);
+		mediaCalls = [];
+		mediaAnswer = () => previewBytes(PNG);
+		const plot = previewFile("f_plot", "Plot.png", "other");
+		const neighbor = previewFile("f_neighbor", "Neighbor.png", "other");
+		const row = message({ files: [plot, neighbor] });
+		await draw(row);
+		const tile = openImageButton(host, 1, 2);
+		const next = openImageButton(host, 2, 2);
+		await viewport.show(tile);
+		await viewport.show(next);
+		const url = tile.querySelector("img").src;
+		const neighborUrl = next.querySelector("img").src;
+		await press(tile);
+		assert.equal(readyPicture().src, url);
+		const save = gallerySave();
+		const finish = await holdGallerySave(save, plot.id);
+		const dialog = () => document.querySelector(LIGHTBOX);
+		await pressPreviewKey(dialog(), exit);
+		await settle();
+		assert.equal(save.isConnected, false, "the pressing control has unmounted");
+		assert.ok(liveUrls.has(url), "the viewport source outlives the control");
+		if (exit === "Escape") assert.equal(dialog(), null);
+		else assert.equal(readyPicture().src, neighborUrl);
+
+		// An equal poll is the same binding, even with a fresh wire array.
+		await draw({ ...row, files: [{ ...plot }, { ...neighbor }] });
+		await finish(receipt);
+		const refused = receipt.status === 404;
+		assert.deepEqual(
+			capture.saved,
+			[],
+			"no download after the control unmounts",
+		);
+		assert.equal(
+			liveUrls.has(url),
+			!refused,
+			"only a terminal reply revokes the original viewport URL",
+		);
+		assert.equal(tile.querySelector("img")?.src, refused ? undefined : url);
+		assert.equal(
+			Boolean(control(tile.parentElement, "Save Image 1 of 2")),
+			!refused,
+		);
+		assert.ok(liveUrls.has(neighborUrl));
+		assert.equal(next.querySelector("img").src, neighborUrl);
+		if (exit === "ArrowRight") {
+			assert.equal(readyPicture().src, neighborUrl);
+			assert.ok(gallerySave(), "the neighboring slide still offers Save");
+			await press(
+				dialog().querySelector("[data-bridge-gallery-filmstrip] button"),
+			);
+		} else {
+			await press(tile);
+		}
+		assert.equal(readyPicture()?.src, refused ? undefined : url);
+		assert.equal(Boolean(gallerySave()), !refused);
+		assert.deepEqual(fileReadIds(), [plot.id, neighbor.id, plot.id]);
+	});
+}
+
+for (const change of [
+	"removed and re-added",
+	"replaced with the same ID",
+	"unmounted scope",
+]) {
+	test(`member gallery Save: a late 404 leaves the new binding intact (${change})`, async (t) => {
+		const viewport = observeRaster(t);
+		stubRasterDecode(t);
+		const capture = captureSaves();
+		t.after(capture.restore);
+		const { host, draw } = mountStrictMemberRow(t);
+		mediaCalls = [];
+		mediaAnswer = () => previewBytes(PNG);
+		const file = previewFile("f_plot", "Plot.png", "other");
+		const row = message({ files: [file] });
+		await draw(row);
+		const tile = openImageButton(host, 1, 1);
+		await viewport.show(tile);
+		const oldUrl = tile.querySelector("img").src;
+		await press(tile);
+		const oldSave = gallerySave();
+		const finish = await holdGallerySave(oldSave, file.id);
+		if (change === "removed and re-added") await draw({ ...row, files: [] });
+		await draw(
+			change === "unmounted scope"
+				? { ...row, id: "bmsg_next_scope" }
+				: change === "replaced with the same ID"
+					? { ...row, files: [{ ...file, display_name: "Replacement.png" }] }
+					: row,
+		);
+		assert.equal(oldSave.isConnected, false);
+		assert.equal(liveUrls.has(oldUrl), false);
+		const replacement = openImageButton(host, 1, 1);
+		await viewport.show(replacement);
+		const url = replacement.querySelector("img").src;
+		await press(replacement);
+		const save = gallerySave();
+		assert.ok(save);
+		await finish(gallerySaveRefusal);
+		assert.deepEqual(capture.saved, []);
+		assert.ok(liveUrls.has(url));
+		assert.equal(replacement.querySelector("img").src, url);
+		assert.equal(readyPicture().src, url);
+		assert.equal(gallerySave(), save);
+		assert.deepEqual(fileReadIds(), [file.id, file.id, file.id]);
+	});
+}
+
 test("member overflow: four expired native tiles still open the scoped hidden files, in order, and Save uses their safe original name", async (t) => {
 	const viewport = observeRaster(t);
 	stubRasterDecode(t);

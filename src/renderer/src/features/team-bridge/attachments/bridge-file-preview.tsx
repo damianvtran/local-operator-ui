@@ -206,12 +206,12 @@ export function BridgeFilePreviewFeedback({
 	state,
 	request,
 	saveDescription,
-	onSaveRefused,
+	onSaveBindingRefused,
 }: {
 	state: BridgeFilePreviewState;
 	request?: BridgeFilePreviewRequest;
 	saveDescription?: string;
-	onSaveRefused?: () => void;
+	onSaveBindingRefused?: () => void;
 }) {
 	useI18nLocale();
 	if (state.status === "opening") {
@@ -233,7 +233,7 @@ export function BridgeFilePreviewFeedback({
 				<BridgePreviewSave
 					request={request}
 					describedBy={saveDescription}
-					onRefused={onSaveRefused}
+					onBindingRefused={onSaveBindingRefused}
 				/>
 			)}
 		</FileViewerState>
@@ -265,18 +265,19 @@ export function bridgeFileSaveFeedback(
 export function BridgePreviewSave({
 	request: { file, index, readFile },
 	describedBy,
-	onRefused,
+	onBindingRefused,
 }: {
 	request: BridgeFilePreviewRequest;
 	describedBy?: string;
-	onRefused?: () => void;
+	/** The owner fences this callback by the committed row and press-time binding. */
+	onBindingRefused?: () => void;
 }) {
 	const button = useRef<HTMLButtonElement>(null);
 	const { offersSave, phase, save } = useBridgeFileSave(
 		file,
 		index,
 		readFile,
-		onRefused &&
+		onBindingRefused &&
 			(() => {
 				// The gallery removes an action on a terminal receipt. Keep keyboard
 				// focus in the same dialog, rather than leaving it on the document.
@@ -284,8 +285,9 @@ export function BridgePreviewSave({
 					button.current
 						?.closest<HTMLElement>("[role=dialog]")
 						?.focus({ preventScroll: true });
-				onRefused();
+				onBindingRefused();
 			}),
+		onBindingRefused,
 	);
 	const status = bridgeFileSaveFeedback(phase);
 	return (
