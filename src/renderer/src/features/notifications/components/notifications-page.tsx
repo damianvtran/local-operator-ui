@@ -2992,7 +2992,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						onClick={onClearSelection}
 					>
 						{t("ui.notifications.select.clear")}
-						<kbd className="ms-1 rounded-xs bg-sunken px-1 py-0.5 font-normal text-ink-dim text-meta-sm">
+						<kbd className="ms-1 text-ink-dim text-meta">
 							{/* i18n: ignore key cap name printed on the physical key, not prose */}
 							Esc
 						</kbd>
