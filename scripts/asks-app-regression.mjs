@@ -610,6 +610,15 @@ export async function pressWhenActionable({
  */
 const MENU_TRIGGER_SEEN = `(()=>{const el=document.querySelector('[data-ci-menu]');if(!el)return 'the menu trigger is not in the document';const r=el.getBoundingClientRect();const x=Math.round(r.x+r.width/2);const y=Math.round(r.y+r.height/2);const at=document.elementFromPoint(x,y);const owner=at===el||el.contains(at)?'the trigger itself':(at?at.tagName.toLowerCase()+String(at.getAttribute('role')?'[role="'+at.getAttribute('role')+'"]':''):'nothing');return 'no menu items appeared; the trigger at ('+x+','+y+') hit-tests to '+owner})()`;
 /*
+ * Modern chat header menu (`#2282+`): `<DropdownMenuItem data-header-all-asks="">`
+ * renders even while `fleetAsksCount === 0` ("All asks"), and updates to
+ * "All asks (1)" once `useFleetAsks()` resolves. Gate menu readiness on both
+ * presence and the resolved count `1` so neither modern site races React Query's
+ * commit immediately after leaving `loading`.
+ */
+const MODERN_HEADER_MENU_READY = `(()=>{const items=document.querySelectorAll('[role="menuitem"]');if(items.length===0)return false;const fleet=document.querySelector('[role="menuitem"][data-header-all-asks]');const text=fleet?.textContent?.trim()??'';return Boolean(fleet)&&/asks/i.test(text)&&/\\b1\\b/.test(text)})()`;
+const MODERN_HEADER_MENU_SEEN = `(()=>{const items=[...document.querySelectorAll('[role="menuitem"]')];if(items.length>0){const fleet=document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim()??null;return 'menu opened with labels='+JSON.stringify(items.map(e=>e.textContent.trim()))+' fleetItem='+JSON.stringify(fleet)+' (waiting for resolved fleet count 1)'}return (${MENU_TRIGGER_SEEN})})()`;
+/*
  * WHAT THE RAIL'S CLOSE MEANS (#1079), AND WHY A CONTROL NO LONGER OWES THE
  * OPPOSITE OF IT (remediation round 1, stream A).
  *
@@ -1381,10 +1390,7 @@ async function driveModernAskBarAsks(ctx) {
 		`(()=>{const e=document.querySelector('[data-tour-tag="chat-header"] [data-conversation-actions]');if(!e)throw Error('real header conversation actions trigger unavailable');e.setAttribute('data-ci-menu','')})()`,
 	);
 	await press("[data-ci-menu]");
-	await wait(
-		`document.querySelectorAll('[role="menuitem"]').length > 0 && Boolean(document.querySelector('[role="menuitem"][data-header-all-asks]'))`,
-		MENU_TRIGGER_SEEN,
-	);
+	await wait(MODERN_HEADER_MENU_READY, MODERN_HEADER_MENU_SEEN);
 	const headerMenu = await cdp.evaluate(
 		`({labels:[...document.querySelectorAll('[role="menuitem"]')].map(e=>e.textContent.trim()),fleetItem:document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim() ?? null})`,
 	);
@@ -1421,9 +1427,34 @@ async function driveModernAskBarAsks(ctx) {
 	await frame("empty-session-queue");
 
 	/* 9. Connection error after positive publication on active session A (scoped to chat column, not body-wide). */
-	await session(0);
 	await fixtureMode("populated");
-	await wait('Boolean(document.querySelector("[data-lo-ask-bar]"))');
+	await session(0);
+	/*
+	 * Flip fixture mode to `populated` BEFORE re-entering session A so the
+	 * session stream never races an `empty` snapshot, then require positive
+	 * proof that session A itself is hydrated (header scoped to session 1, no
+	 * `[data-lo-loading-mark]`, expanded Ask Bar with `environment` question)
+	 * rather than resolving from a stale `useFleetAsks()` cache entry.
+	 */
+	await wait(
+		`Boolean(document.querySelector('[data-tour-tag="chat-header"]')?.textContent?.includes('Synthetic CI session 1')) && !document.querySelector('[data-lo-loading-mark]') && Boolean(document.querySelector('[data-lo-ask-bar="expanded"]')) && Boolean(document.querySelector('[data-lo-ask-bar="expanded"] [data-lo-ask-question="environment"]'))`,
+	);
+	const populatedBeforeError = await facts();
+	assert.equal(
+		populatedBeforeError.state.activeSessionId,
+		ASK_SESSION_IDS[0],
+		`${kind}: expected active session A (${ASK_SESSION_IDS[0]}) before triggering connection error, got ${JSON.stringify(populatedBeforeError.state.activeSessionId)}`,
+	);
+	assert.equal(
+		populatedBeforeError.dom.askBar?.mode,
+		"expanded",
+		`${kind}: expected hydrated expanded Ask Bar on session A before triggering connection error, got ${JSON.stringify(populatedBeforeError.dom.askBar)}`,
+	);
+	assert.equal(
+		populatedBeforeError.dom.askBar?.collapseInert,
+		false,
+		`${kind}: hydrated expanded Ask Bar on session A must not be inert before triggering connection error`,
+	);
 	await fixtureMode("error");
 	const CONNECTION_ERROR_READ = `(()=>{const col=document.querySelector('[data-tour-tag="chat-column"]');if(!col)return null;const failure=col.querySelector('[data-lo-session-failure]');if(failure&&failure.getBoundingClientRect().height>0)return{source:'session-failure',text:(failure.textContent??'').trim()};const strip=col.querySelector('[data-lo-status-strip]');if(strip&&strip.getBoundingClientRect().height>0)return{source:'status-strip',text:(strip.textContent??'').trim()};const transcript=col.querySelector('[data-lo-transcript-content]');const line=transcript?[...transcript.querySelectorAll('p')].find((p)=>p.getBoundingClientRect().height>0&&/^(reconnecting\\b|.*(reconnect|connection|unavailable|could not))/i.test((p.textContent??'').trim())):null;if(line)return{source:'transcript-reconnecting',text:(line.textContent??'').trim()};return null})()`;
 	await wait(`Boolean(${CONNECTION_ERROR_READ})`);
@@ -3124,10 +3155,7 @@ export const CASES = {
 					`(()=>{const e=document.querySelector('[data-tour-tag="chat-header"] [data-conversation-actions]');if(!e)throw Error('real header conversation actions trigger unavailable');e.setAttribute('data-ci-menu','')})()`,
 				);
 				await press("[data-ci-menu]");
-				await wait(
-					`document.querySelectorAll('[role="menuitem"]').length > 0 && Boolean(document.querySelector('[role="menuitem"][data-header-all-asks]'))`,
-					MENU_TRIGGER_SEEN,
-				);
+				await wait(MODERN_HEADER_MENU_READY, MODERN_HEADER_MENU_SEEN);
 				const menu = await cdp.evaluate(
 					`({labels:[...document.querySelectorAll('[role="menuitem"]')].map(e=>e.textContent.trim()),fleetItem:document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim() ?? null})`,
 				);

@@ -830,6 +830,210 @@ test("real loopback fixture refuses credentials and writes and serves canonical 
 		await fixture.close();
 	}
 });
+test("real loopback fixture holds authenticated /v1/desktop/asks in loading, flushes on transition, suppresses loading SSE snapshots, and closes cleanly", async () => {
+	const root = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-loading-"),
+	);
+	const token = "synthetic-loading-token";
+	const headers = { Authorization: `Bearer ${token}` };
+	const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const fixture = await startAsksAppFixture({ root, port: 0, token });
+	try {
+		const postState = async (mode) => {
+			const res = await fetch(`${fixture.url}/__fixture/state`, {
+				method: "POST",
+				headers: { ...headers, "Content-Type": "application/json" },
+				body: JSON.stringify({ mode }),
+			});
+			assert.equal(res.status, 200);
+		};
+
+		// 1. Entering loading holds authenticated GET /v1/desktop/asks while unauthenticated reads (401) and forbidden writes (405) still answer immediately.
+		fixture.setMode("loading");
+		assert.equal(
+			(await fetch(`${fixture.url}/v1/desktop/asks`)).status,
+			401,
+			"unauthenticated /v1/desktop/asks must still return 401 immediately during loading",
+		);
+		assert.equal(
+			(
+				await fetch(`${fixture.url}/v1/desktop/asks`, {
+					method: "POST",
+					headers,
+				})
+			).status,
+			405,
+			"non-GET writes must still return 405 immediately during loading",
+		);
+
+		// Open SSE stream during loading: must send `open`, NOT `snapshot`, and repeated setMode("loading") must NOT publish a snapshot.
+		const sseRes = await fetch(
+			`${fixture.url}/v1/desktop/sessions/${ASK_SESSION_IDS[0]}/events`,
+			{ headers },
+		);
+		const sseReader = sseRes.body.getReader();
+		const firstChunk = new TextDecoder().decode((await sseReader.read()).value);
+		assert(
+			firstChunk.includes('"type":"open"'),
+			"SSE must still emit open during loading",
+		);
+		assert(
+			!firstChunk.includes('"type":"snapshot"'),
+			"SSE must withhold snapshot during loading",
+		);
+		fixture.setMode("loading");
+		const nextSseRead = sseReader.read();
+		const loadingSseRace = await Promise.race([
+			nextSseRead.then((r) => ({
+				kind: "chunk",
+				text: new TextDecoder().decode(r.value),
+			})),
+			waitMs(120).then(() => ({ kind: "pending" })),
+		]);
+		assert.equal(
+			loadingSseRace.kind,
+			"pending",
+			`setMode("loading") must not publish SSE snapshots (got ${JSON.stringify(loadingSseRace)})`,
+		);
+
+		// 2. Authenticated GET /v1/desktop/asks stays pending in loading, then flushes immediately on HTTP POST /__fixture/state -> populated.
+		const pendingPopulated = fetch(`${fixture.url}/v1/desktop/asks`, {
+			headers,
+		});
+		const stayedPending = await Promise.race([
+			pendingPopulated.then(() => "resolved"),
+			waitMs(120).then(() => "pending"),
+		]);
+		assert.equal(
+			stayedPending,
+			"pending",
+			"GET /v1/desktop/asks must stay pending while fixture mode is loading",
+		);
+		await postState("populated");
+		const populatedRes = await pendingPopulated;
+		assert.equal(populatedRes.status, 200);
+		const populatedBody = await populatedRes.json();
+		assert.deepEqual(
+			populatedBody.result.asks.map((row) => row.ask_id),
+			["ci-ask"],
+			"transitioning loading -> populated via POST /__fixture/state must flush ci-ask",
+		);
+		// SSE stream must also receive the snapshot after leaving loading.
+		const afterPopulatedChunk = new TextDecoder().decode(
+			(await nextSseRead).value,
+		);
+		assert(
+			afterPopulatedChunk.includes('"type":"snapshot"'),
+			"leaving loading must publish SSE snapshot to held streams",
+		);
+		await sseReader.cancel();
+
+		// 3. Direct setMode transitions flush held requests with exact mode responses (empty, error, unsupported, long).
+		for (const [nextMode, check] of [
+			[
+				"empty",
+				async (res) => {
+					assert.equal(res.status, 200);
+					assert.deepEqual((await res.json()).result.asks, []);
+				},
+			],
+			[
+				"error",
+				async (res) => {
+					assert.equal(res.status, 503);
+				},
+			],
+			[
+				"unsupported",
+				async (res) => {
+					assert.equal(res.status, 404);
+				},
+			],
+			[
+				"long",
+				async (res) => {
+					assert.equal(res.status, 200);
+					assert.deepEqual(
+						(await res.json()).result.asks.map((row) => row.ask_id),
+						["ci-ask-long"],
+					);
+				},
+			],
+		]) {
+			await postState("loading");
+			const held = fetch(`${fixture.url}/v1/desktop/asks`, { headers });
+			assert.equal(
+				await Promise.race([
+					held.then(() => "resolved"),
+					waitMs(80).then(() => "pending"),
+				]),
+				"pending",
+				`GET /v1/desktop/asks must stay pending before loading -> ${nextMode}`,
+			);
+			fixture.setMode(nextMode);
+			await check(await held);
+		}
+
+		// 4. Aborted client request during loading disposes cleanly via response `close` without breaking subsequent flushes.
+		fixture.setMode("loading");
+		const abortController = new AbortController();
+		const abortedFetch = fetch(`${fixture.url}/v1/desktop/asks`, {
+			headers,
+			signal: abortController.signal,
+		});
+		const survivingFetch = fetch(`${fixture.url}/v1/desktop/asks`, { headers });
+		await waitMs(60);
+		abortController.abort();
+		await assert.rejects(() => abortedFetch, /AbortError|aborted/i);
+		await waitMs(40);
+		await postState("populated");
+		const survivingRes = await survivingFetch;
+		assert.equal(survivingRes.status, 200);
+		assert.deepEqual(
+			(await survivingRes.json()).result.asks.map((row) => row.ask_id),
+			["ci-ask"],
+		);
+
+		// 5. Existing `slow` mode still holds before answering and disposes cleanly on close.
+		fixture.setMode("slow");
+		const slowController = new AbortController();
+		const slowFetch = fetch(`${fixture.url}/v1/desktop/asks`, {
+			headers,
+			signal: slowController.signal,
+		});
+		assert.equal(
+			await Promise.race([
+				slowFetch.then(() => "resolved"),
+				waitMs(150).then(() => "pending"),
+			]),
+			"pending",
+			"slow mode must continue delaying /v1/desktop/asks",
+		);
+		slowController.abort();
+		await assert.rejects(() => slowFetch, /AbortError|aborted/i);
+
+		// 6. Leaving a request held in `loading` during fixture.close() tears down promptly with no leaked sockets.
+		fixture.setMode("loading");
+		const dangling = fetch(`${fixture.url}/v1/desktop/asks`, { headers }).catch(
+			(error) => ({ rejected: error }),
+		);
+		await waitMs(60);
+		const closeStarted = Date.now();
+		await fixture.close();
+		assert(
+			Date.now() - closeStarted < 2000,
+			"fixture.close() must dispose held loading sockets immediately",
+		);
+		const danglingOutcome = await dangling;
+		assert(
+			danglingOutcome && "rejected" in danglingOutcome,
+			"dangling loading request must terminate when fixture closes",
+		);
+	} finally {
+		await fixture.close().catch(() => {});
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 test("future asks production and fixture-only deltas select the existing native job", () => {
 	for (const path of [
 		"src/renderer/src/features/chat/components/asks/ask-drawer.tsx",
@@ -1816,6 +2020,11 @@ function stubModernAskBarContext(
 		preserveMinimizedAcrossSwitch = true,
 		canvasAction = "launcher",
 		fleetCount = 1,
+		fleetMenuPollsBeforeResolved = 0,
+		step9LoadingMarkPolls = 0,
+		step9ForceMinimized = false,
+		step9WrongHeader = false,
+		step9WrongActiveSession = false,
 		connectionErrorVisible = true,
 	} = {},
 ) {
@@ -1829,6 +2038,10 @@ function stubModernAskBarContext(
 		canvasHasTabs: canvasAction === "reopen",
 		canvasMenuOpen: false,
 		headerMenuOpen: false,
+		headerMenuPolls: 0,
+		step9Active: false,
+		step9Polls: 0,
+		seenEmptyOnSession0: false,
 		otherOpen: false,
 		otherDraft: "",
 		composerDraftBySession: { 0: "", 1: "" },
@@ -1836,6 +2049,7 @@ function stubModernAskBarContext(
 	};
 	const frames = [];
 	const presses = [];
+	const transitions = [];
 	const env =
 		leg === "control"
 			? { ASKS_CONTROL_HAS_ASK_BAR: "1" }
@@ -1846,11 +2060,18 @@ function stubModernAskBarContext(
 			state.barMounted = false;
 			return;
 		}
+		if (state.session === 0 && state.mode === "empty") {
+			// Faithful to use-ask-open-policy.ts:146-148: published empty clears minimized memory.
+			state.minimizedForSession0 = false;
+			state.seenEmptyOnSession0 = true;
+			state.barMounted = false;
+			return;
+		}
 		if (state.session === 0 && state.mode === "populated") {
 			state.barMounted = true;
-			state.barExpanded = !(
-				preserveMinimizedAcrossSwitch && state.minimizedForSession0
-			);
+			state.barExpanded =
+				!(preserveMinimizedAcrossSwitch && state.minimizedForSession0) &&
+				!(state.step9Active && step9ForceMinimized);
 		} else if (
 			state.session === 1 ||
 			state.mode === "empty" ||
@@ -1860,10 +2081,125 @@ function stubModernAskBarContext(
 		}
 	};
 
+	const currentFleetMenuText = () => {
+		if (!state.headerMenuOpen) return null;
+		if (fleetCount <= 0) return "All asks";
+		if (state.headerMenuPolls <= fleetMenuPollsBeforeResolved)
+			return "All asks";
+		return `All asks (${fleetCount})`;
+	};
+
+	const makeMockDocument = () => {
+		const fleetLabel = currentFleetMenuText();
+		const menuLabels = state.headerMenuOpen
+			? fleetLabel
+				? ["Rename conversation", "Copy ID", fleetLabel]
+				: ["Rename conversation", "Copy ID"]
+			: [];
+		const headerTitle =
+			state.step9Active && step9WrongHeader
+				? "Synthetic CI session 2"
+				: `Synthetic CI session ${state.session + 1}`;
+		const loadingMarkPresent =
+			state.mode === "loading" ||
+			(state.step9Active && state.step9Polls <= step9LoadingMarkPolls);
+		return {
+			querySelectorAll: (selector) => {
+				if (selector === '[role="menuitem"]') {
+					return menuLabels.map((label) => ({ textContent: label }));
+				}
+				return [];
+			},
+			querySelector: (selector) => {
+				if (selector === '[role="menuitem"][data-header-all-asks]') {
+					return fleetLabel ? { textContent: fleetLabel } : null;
+				}
+				if (selector === '[data-tour-tag="chat-header"]') {
+					return { textContent: headerTitle };
+				}
+				if (selector === "[data-lo-loading-mark]") {
+					return loadingMarkPresent ? {} : null;
+				}
+				if (
+					selector ===
+					'[data-tour-tag="chat-column"] textarea[aria-label="Message"]'
+				) {
+					return {
+						value:
+							state.session === 1 && leakDraftToB
+								? state.composerDraftBySession[0]
+								: state.composerDraftBySession[state.session],
+					};
+				}
+				if (selector === "[data-lo-ask-bar]") {
+					return state.barMounted ? {} : null;
+				}
+				if (selector === '[data-lo-ask-bar="expanded"]') {
+					return state.barMounted && state.barExpanded ? {} : null;
+				}
+				if (selector === '[data-lo-ask-bar="minimized"]') {
+					return state.barMounted && !state.barExpanded ? {} : null;
+				}
+				if (
+					selector === '[data-lo-ask-bar="minimized"] [data-lo-ask-bar-expand]'
+				) {
+					return state.barMounted && !state.barExpanded ? {} : null;
+				}
+				if (selector === "[data-lo-ask-bar-collapse]") {
+					return state.barMounted
+						? { inert: state.barExpanded ? false : barInertOnMinimize }
+						: null;
+				}
+				if (
+					selector ===
+						'[data-lo-ask-bar="expanded"] [data-lo-ask-question="environment"]' ||
+					selector === '[data-lo-ask-bar="expanded"] button[data-ask-option]'
+				) {
+					return state.barMounted && state.barExpanded ? {} : null;
+				}
+				if (
+					selector ===
+					'[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]'
+				) {
+					return state.barMounted && state.barExpanded && state.otherOpen
+						? { value: state.otherDraft }
+						: null;
+				}
+				if (
+					selector ===
+					"[data-workspace-canvas-menu] [data-canvas-launcher-item=browser]"
+				) {
+					return state.canvasMenuOpen ? {} : null;
+				}
+				if (selector === '[data-tour-tag="chat-column"]') {
+					return {
+						querySelector: (inner) => {
+							if (
+								inner === "[data-lo-session-failure]" &&
+								connectionErrorVisible &&
+								state.mode === "error"
+							) {
+								return {
+									getBoundingClientRect: () => ({ height: 20 }),
+									textContent: "Reconnecting",
+								};
+							}
+							return null;
+						},
+					};
+				}
+				return null;
+			},
+		};
+	};
+
 	const facts = async () => ({
 		state: {
 			browserPaneOpen: state.browserOpen,
-			activeSessionId: ASK_SESSION_IDS[state.session],
+			activeSessionId:
+				state.step9Active && step9WrongActiveSession
+					? ASK_SESSION_IDS[1]
+					: ASK_SESSION_IDS[state.session],
 		},
 		dom: {
 			ask: false,
@@ -1977,7 +2313,7 @@ function stubModernAskBarContext(
 			expr.includes("data-header-all-asks")
 		) {
 			if (!state.headerMenuOpen) return { labels: [], fleetItem: null };
-			const fleetLabel = fleetCount > 0 ? `All asks (${fleetCount})` : null;
+			const fleetLabel = currentFleetMenuText();
 			return {
 				labels: fleetLabel
 					? ["Rename conversation", "Copy ID", fleetLabel]
@@ -1996,40 +2332,40 @@ function stubModernAskBarContext(
 		return null;
 	};
 
-	const wait = async (expr) => {
-		if (expr.includes('data-lo-ask-bar="expanded"')) {
-			if (!state.barMounted || !state.barExpanded)
-				throw new Error(`Unsettled real UI: ${expr}`);
-			return;
+	const wait = async (expr, diagnose) => {
+		const isMenuWait = expr.includes("data-header-all-asks");
+		const isStep9Wait =
+			state.step9Active && expr.includes("Synthetic CI session 1");
+		const maxPolls = isMenuWait
+			? Number.isFinite(fleetMenuPollsBeforeResolved)
+				? Math.max(4, fleetMenuPollsBeforeResolved + 2)
+				: 4
+			: isStep9Wait
+				? Number.isFinite(step9LoadingMarkPolls)
+					? Math.max(4, step9LoadingMarkPolls + 2)
+					: 4
+				: 3;
+		const runPredicate = new Function("document", `return Boolean(${expr});`);
+		for (let attempt = 0; attempt < maxPolls; attempt++) {
+			if (isMenuWait) state.headerMenuPolls++;
+			if (isStep9Wait) state.step9Polls++;
+			if (runPredicate(makeMockDocument())) return;
 		}
-		if (expr.includes('data-lo-ask-bar="minimized"')) {
-			if (!state.barMounted || state.barExpanded)
-				throw new Error(`Unsettled real UI: ${expr}`);
-			return;
+		let seen = "";
+		if (diagnose) {
+			try {
+				seen = ` - ${new Function("document", `return (${diagnose});`)(makeMockDocument())}`;
+			} catch (error) {
+				seen = ` - the diagnostic read itself failed: ${error.message}`;
+			}
 		}
-		if (expr.includes('!document.querySelector("[data-lo-ask-bar]")')) {
-			if (state.barMounted) throw new Error(`Unsettled real UI: ${expr}`);
-			return;
-		}
-		if (expr.includes('Boolean(document.querySelector("[data-lo-ask-bar]"))')) {
-			if (!state.barMounted) throw new Error(`Unsettled real UI: ${expr}`);
-			return;
-		}
-		if (expr.includes("data-header-all-asks")) {
-			if (!state.headerMenuOpen || fleetCount <= 0)
-				throw new Error(`Unsettled real UI: ${expr}`);
-			return;
-		}
-		if (expr.includes("data-lo-session-failure")) {
-			if (!connectionErrorVisible || state.mode !== "error")
-				throw new Error(`Unsettled real UI: ${expr}`);
-			return;
-		}
+		throw new Error(`Unsettled real UI: ${expr}${seen}`);
 	};
 
 	return {
 		frames,
 		presses,
+		transitions,
 		state,
 		ctx: {
 			kind: leg,
@@ -2046,16 +2382,21 @@ function stubModernAskBarContext(
 			},
 			wait,
 			fixtureMode: async (next) => {
+				transitions.push({ op: "fixtureMode", mode: next });
 				state.mode = next;
 				syncBarMount();
 			},
 			session: async (index) => {
+				transitions.push({ op: "session", index });
 				if (state.session !== index) {
 					// Faithful to chat-page.tsx:795 + :6209: SessionPanel remounts on switch.
 					state.otherOpen = false;
 					state.otherDraft = "";
 				}
 				state.session = index;
+				if (index === 0 && state.seenEmptyOnSession0) {
+					state.step9Active = true;
+				}
 				syncBarMount();
 			},
 			facts,
@@ -2063,6 +2404,7 @@ function stubModernAskBarContext(
 				presses.push("escape");
 				if (state.headerMenuOpen) {
 					state.headerMenuOpen = false;
+					state.headerMenuPolls = 0;
 					return;
 				}
 				if (
@@ -2101,6 +2443,7 @@ function stubModernAskBarContext(
 					state.activeTarget = "composer";
 				} else if (selector.includes("data-ci-menu")) {
 					state.headerMenuOpen = true;
+					state.headerMenuPolls = 0;
 				}
 			},
 			waitFor: async (probe) => {
@@ -2201,6 +2544,90 @@ test("modern Ask Bar drive proves collapse/expand, drafts, Escape composer focus
 		/minimized/i,
 		"returning to A with the same ask set must remain minimized",
 	);
+	// M1 on Step 7: menu opens while fleet count is still 0 ("All asks") and transitions to "All asks (1)".
+	const delayedMenuRun = stubModernAskBarContext("candidate", {
+		fleetMenuPollsBeforeResolved: 2,
+	});
+	await assert.doesNotReject(() => CASES.asks.drive(delayedMenuRun.ctx));
+	assert.equal(
+		delayedMenuRun.state.headerMenuPolls,
+		0,
+		"Step 7 closes header menu after resolved count wait",
+	);
+
+	// M1 negative control on Step 7: permanently stuck on "All asks" (count 0) must fail.
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { fleetCount: 0 }).ctx,
+			),
+		/Unsettled real UI.*All asks/,
+		"Step 7 must refuse header menu stuck at unresolved fleet count 0",
+	);
+
+	// M2 on Step 9: populated flips BEFORE selecting session A, waits for loading mark to clear, and verifies hydrated expanded bar before error.
+	const step9DelayedHydration = stubModernAskBarContext("candidate", {
+		step9LoadingMarkPolls: 2,
+	});
+	await CASES.asks.drive(step9DelayedHydration.ctx);
+	assert.deepEqual(
+		step9DelayedHydration.transitions.slice(-5),
+		[
+			{ op: "fixtureMode", mode: "empty" },
+			{ op: "session", index: 1 },
+			{ op: "fixtureMode", mode: "populated" },
+			{ op: "session", index: 0 },
+			{ op: "fixtureMode", mode: "error" },
+		],
+		"Step 9 must switch fixture to populated before selecting session A and before triggering error",
+	);
+	assert.equal(
+		step9DelayedHydration.state.step9Polls,
+		3,
+		"Step 9 must wait past intermediate [data-lo-loading-mark] polls even when Ask Bar is already mounted from stale cache",
+	);
+
+	// M2 negative controls: stale loading mark, stale minimized bar, wrong header, or wrong active session must fail before error.
+	const stuckLoading = stubModernAskBarContext("candidate", {
+		step9LoadingMarkPolls: Number.POSITIVE_INFINITY,
+	});
+	await assert.rejects(
+		() => CASES.asks.drive(stuckLoading.ctx),
+		/Unsettled real UI.*data-lo-loading-mark/,
+		"Step 9 must reject stale Ask Bar mount while [data-lo-loading-mark] persists",
+	);
+	assert(
+		!stuckLoading.transitions.some(
+			(entry) => entry.op === "fixtureMode" && entry.mode === "error",
+		),
+		"Step 9 must never flip fixture to error before positive hydration completes",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { step9ForceMinimized: true }).ctx,
+			),
+		/Unsettled real UI.*data-lo-ask-bar="expanded"/,
+		"Step 9 must require an expanded Ask Bar before triggering error",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { step9WrongHeader: true }).ctx,
+			),
+		/Unsettled real UI.*Synthetic CI session 1/,
+		"Step 9 must verify header is scoped to session A before triggering error",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { step9WrongActiveSession: true })
+					.ctx,
+			),
+		/expected active session A/,
+		"Step 9 must assert activeSessionId matches session A before triggering error",
+	);
+
 	await assert.rejects(
 		() =>
 			CASES.asks.drive({
@@ -2524,23 +2951,62 @@ test("modern asks-scroll asserts 4-viewport body overflow, bi-directional wheels
 	);
 });
 
-test("modern header-menu opens conversation actions explicitly and verifies resolved fleet asks count", async () => {
-	const runHeaderMenu = async ({ fleetItem, labels }) => {
+test("modern header-menu opens conversation actions explicitly and waits for resolved fleet asks count", async () => {
+	const runHeaderMenu = async ({
+		fleetItemSequence,
+		labelsFor = (fleet) =>
+			fleet
+				? ["Rename conversation", "Copy ID", fleet]
+				: ["Rename conversation", "Copy ID"],
+		bypassWait = false,
+	}) => {
 		const frames = [];
 		let pressedConversationActions = false;
+		let menuOpen = false;
+		let polls = 0;
+		const currentFleet = () =>
+			fleetItemSequence[Math.min(polls, fleetItemSequence.length - 1)] ?? null;
+		const makeDoc = () => {
+			const fleet = currentFleet();
+			const labels = menuOpen ? labelsFor(fleet) : [];
+			return {
+				querySelectorAll: (sel) =>
+					sel === '[role="menuitem"]'
+						? labels.map((text) => ({ textContent: text }))
+						: [],
+				querySelector: (sel) =>
+					sel === '[role="menuitem"][data-header-all-asks]' && menuOpen && fleet
+						? { textContent: fleet }
+						: null,
+			};
+		};
 		const ctx = {
 			kind: "candidate",
 			env: { ASKS_CANDIDATE_HAS_ASK_BAR: "1" },
 			fixtureMode: async () => {},
 			session: async () => {},
-			wait: async (expr) => {
-				if (expr.includes("data-header-all-asks") && !fleetItem)
-					throw new Error(`Unsettled real UI: ${expr}`);
+			wait: async (expr, diagnose) => {
+				if (bypassWait) return;
+				const predicate = new Function("document", `return Boolean(${expr});`);
+				const limit = Math.max(4, fleetItemSequence.length + 1);
+				for (let attempt = 0; attempt < limit; attempt++) {
+					if (predicate(makeDoc())) return;
+					polls++;
+				}
+				const seen = diagnose
+					? ` - ${new Function("document", `return (${diagnose});`)(makeDoc())}`
+					: "";
+				throw new Error(`Unsettled real UI: ${expr}${seen}`);
 			},
 			press: async (selector) => {
-				if (selector === "[data-ci-menu]") pressedConversationActions = true;
+				if (selector === "[data-ci-menu]") {
+					pressedConversationActions = true;
+					menuOpen = true;
+				}
 			},
-			pressEscape: async () => {},
+			pressEscape: async () => {
+				menuOpen = false;
+			},
 			frame: async (label) => {
 				frames.push(label);
 				return {};
@@ -2548,37 +3014,55 @@ test("modern header-menu opens conversation actions explicitly and verifies reso
 			cdp: {
 				evaluate: async (expr) => {
 					if (expr.includes("[data-conversation-actions]")) return true;
+					const fleet = currentFleet();
+					const labels = labelsFor(fleet);
 					if (expr.includes("data-header-all-asks"))
-						return { labels, fleetItem };
+						return { labels, fleetItem: fleet };
 					return labels;
 				},
 			},
 		};
 		await CASES["header-menu"].drive(ctx);
-		return { frames, pressedConversationActions };
+		return { frames, pressedConversationActions, polls };
 	};
 
-	const ok = await runHeaderMenu({
-		labels: ["Rename conversation", "Copy ID", "All asks (1)"],
-		fleetItem: "All asks (1)",
+	const immediate = await runHeaderMenu({
+		fleetItemSequence: ["All asks (1)"],
 	});
-	assert.equal(ok.pressedConversationActions, true);
-	assert.deepEqual(ok.frames, ["header-menu", "header-menu-closed"]);
+	assert.equal(immediate.pressedConversationActions, true);
+	assert.deepEqual(immediate.frames, ["header-menu", "header-menu-closed"]);
 
+	// M1 transition control: intermediate count 0 ("All asks") resolves to "All asks (1)" on a later poll.
+	const transitioned = await runHeaderMenu({
+		fleetItemSequence: ["All asks", "All asks", "All asks (1)"],
+	});
+	assert.equal(transitioned.pressedConversationActions, true);
+	assert.equal(
+		transitioned.polls,
+		2,
+		'header-menu wait must hold across intermediate "All asks" (count 0) polls until count 1 resolves',
+	);
+	assert.deepEqual(transitioned.frames, ["header-menu", "header-menu-closed"]);
+
+	// Negative control: permanently stuck at "All asks" (count 0) must fail wait with diagnostic copy.
+	await assert.rejects(
+		() => runHeaderMenu({ fleetItemSequence: ["All asks"] }),
+		/Unsettled real UI.*All asks/,
+	);
+
+	// Post-wait assertion stays intact if fleet count regresses after readiness.
 	await assert.rejects(
 		() =>
 			runHeaderMenu({
-				labels: ["Rename conversation", "Copy ID", "All asks"],
-				fleetItem: "All asks",
+				fleetItemSequence: ["All asks"],
+				bypassWait: true,
 			}),
 		/fleet count/i,
 	);
+
+	// Missing [data-header-all-asks] item must fail wait.
 	await assert.rejects(
-		() =>
-			runHeaderMenu({
-				labels: ["Rename conversation", "Copy ID"],
-				fleetItem: null,
-			}),
+		() => runHeaderMenu({ fleetItemSequence: [null] }),
 		/Unsettled real UI/,
 	);
 });
