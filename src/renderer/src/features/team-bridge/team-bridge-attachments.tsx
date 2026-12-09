@@ -69,8 +69,6 @@ import type {
 import { AttachmentFrame } from "../chat/components/message-item/attachment-frame";
 import { downloadBlob } from "../chat/utils/image-actions";
 import {
-	type BridgeGalleryImage,
-	bridgeFileBinding,
 	bridgeGalleryKey,
 	canAutoReadRaster,
 	filePlaybackKind,
@@ -78,7 +76,9 @@ import {
 	fileView,
 	isBridgeRaster,
 	memberImageGallery,
+	sameBridgeFile,
 	toBridgeFileDescriptor,
+	uniqueBridgeIds,
 } from "./attachments/attachment-model";
 import {
 	BridgeAttachmentCanvasContext,
@@ -87,6 +87,7 @@ import {
 import {
 	BridgeAttachmentGroup,
 	type BridgeImageSlot,
+	FileNameLabel,
 	type PreviewBridgeFile,
 } from "./attachments/bridge-attachment-group";
 import {
@@ -96,6 +97,10 @@ import {
 import {
 	BridgeFilePreviewFeedback,
 	type BridgeFilePreviewState,
+	BridgePreviewSave,
+	type BridgeRasterRefusal,
+	FILE_UNAVAILABLE,
+	isBridgeRasterRefusal,
 } from "./attachments/bridge-file-preview";
 import { BridgeImageFilmstrip } from "./attachments/bridge-image-filmstrip";
 import { BridgePlayableFile } from "./attachments/bridge-playable-file";
@@ -706,6 +711,7 @@ const MessageImage: FC<{
 			box={slot.box}
 			fit={slot.fit}
 			overflow={slot.overflow}
+			separateOverflow={slot.separateOverflow}
 			label={label}
 			openLabel={t("ui.teamBridge.attachments.open", {
 				index: String(index + 1),
@@ -756,10 +762,37 @@ export function TeamBridgeMessageAttachments(props: MemberAttachmentProps) {
 	);
 }
 
-/** A position can retain its file ID across a descriptor replacement. An
- * explicit click is for the file binding that was on screen, not its successor. */
-function gallerySelection(image: BridgeGalleryImage): string {
-	return image.source === "file" ? bridgeFileBinding(image.file) : image.key;
+type MemberFileRows = {
+	wire: TeamBridgeMessage["files"];
+	rows: { file: ReturnType<typeof toBridgeFileDescriptor>; binding: string }[];
+	revision: number;
+};
+
+function reconcileMemberFiles(
+	wire: MemberFileRows["wire"],
+	previous?: MemberFileRows,
+): MemberFileRows {
+	const byId = new Map(previous?.rows.map((row) => [row.file.id, row]));
+	let revision = previous?.revision ?? 0;
+	const rows = uniqueBridgeIds(wire ?? []).map((descriptor) => {
+		const file = toBridgeFileDescriptor(descriptor);
+		const before = byId.get(file.id);
+		return before && sameBridgeFile(before.file, file)
+			? before
+			: { file, binding: `file-binding:${++revision}` };
+	});
+	return { wire, rows, revision };
+}
+
+/** Keep equal poll descriptors, but fence edits in the render that sees them.
+ * The revision is local to this already scoped row; filenames never leave
+ * the private comparison or become identities in React's diagnostics. */
+function useMemberFileRows(wire: MemberFileRows["wire"]) {
+	const [state, setState] = useState(() => reconcileMemberFiles(wire));
+	if (state.wire === wire) return state.rows;
+	const next = reconcileMemberFiles(wire, state);
+	setState(next);
+	return next.rows;
 }
 
 const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
@@ -769,16 +802,17 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	accountId,
 }) => {
 	useI18nLocale();
-	const attachments = message.attachments ?? [];
+	const attachments = useMemo(
+		() => uniqueBridgeIds(message.attachments ?? []),
+		[message.attachments],
+	);
 	const { conversation_id: conversationId, id: messageId } = message;
 	const scope = messageId
 		? bridgePreviewScope(accountId, tenantId, conversationId)
 		: null;
 	const compact = density === "compact";
-	const files = useMemo(
-		() => (message.files ?? []).map(toBridgeFileDescriptor),
-		[message.files],
-	);
+	const fileRows = useMemberFileRows(message.files);
+	const files = useMemo(() => fileRows.map(({ file }) => file), [fileRows]);
 	// All member actions use the same bound byte route. Never substitute an
 	// ambient viewer or dispatch a stale descriptor just because it was painted.
 	const readFile = useMemo<ReadBridgeFile | undefined>(() => {
@@ -830,17 +864,17 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 		() => new Map<string, BridgeFilePreviewState>(),
 	);
 	const [admission, setAdmission] = useState(
-		() => new Map<string, "visible" | "refused">(),
+		() => new Map<string, "visible" | BridgeRasterRefusal>(),
 	);
 	useLayoutEffect(() => {
-		const current = new Set(files.map(bridgeFileBinding));
+		const current = new Set(fileRows.map(({ binding }) => binding));
 		setAdmission((previous) => {
 			const kept = new Map(
 				[...previous].filter(([binding]) => current.has(binding)),
 			);
 			return kept.size === previous.size ? previous : kept;
 		});
-	}, [files]);
+	}, [fileRows]);
 	const admit = useCallback((binding: string) => {
 		setAdmission((previous) =>
 			previous.has(binding)
@@ -848,16 +882,18 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				: new Map(previous).set(binding, "visible"),
 		);
 	}, []);
-	const refuse = useCallback((binding: string) => {
-		// A terminal Save response is newer than the in-memory display receipt.
-		setAdmission((previous) => new Map(previous).set(binding, "refused"));
+	const refuse = useCallback((binding: string, reason = FILE_UNAVAILABLE) => {
+		// A terminal receipt outlives an overflow source: closing the viewer
+		// must not restore Save or commission a refused binding again.
+		setAdmission((previous) => new Map(previous).set(binding, reason));
 	}, []);
-	const viewFor = (binding: string): BridgeFilePreviewState | undefined =>
-		admission.get(binding) === "refused"
-			? { status: "unavailable", canSave: false }
-			: fileSources.get(binding);
+	const viewFor = (binding: string): BridgeFilePreviewState | undefined => {
+		const status = admission.get(binding);
+		return status && status !== "visible" ? status : fileSources.get(binding);
+	};
 	const publishFile = useCallback(
 		(binding: string, view?: BridgeFilePreviewState) => {
+			if (view && isBridgeRasterRefusal(view)) refuse(binding, view);
 			setFileSources((previous) => {
 				if (previous.get(binding) === view) return previous;
 				const next = new Map(previous);
@@ -866,13 +902,18 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				return next;
 			});
 		},
-		[],
+		[refuse],
 	);
 	const restore = useRef<HTMLElement | null>(null);
+	const slideNameId = useId();
 	const gallery = readFile ? memberImageGallery(attachments, files) : [];
+	// A slide selection is for the binding that was on screen, not a later
+	// descriptor at the same position (or even one with the same wire ID).
+	const gallerySelection = (image: (typeof gallery)[number]) =>
+		image.source === "file" ? fileRows[image.index].binding : image.key;
 	const stills = gallery.flatMap((image, position) =>
 		image.source === "file"
-			? [{ image, position, binding: bridgeFileBinding(image.file) }]
+			? [{ image, position, binding: gallerySelection(image) }]
 			: [],
 	);
 	const inlineIndices = new Set(stills.map(({ image }) => image.index));
@@ -890,9 +931,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 		active?.source === "file" && readFile
 			? { file: active.file, index: active.index, kind: active.kind, readFile }
 			: null;
-	const activeBinding = rasterRequest
-		? bridgeFileBinding(rasterRequest.file)
-		: null;
+	const activeBinding =
+		active?.source === "file" ? fileRows[active.index].binding : null;
+	const refuseActiveSave = activeBinding
+		? () => refuse(activeBinding)
+		: undefined;
 	const raster = (activeBinding && viewFor(activeBinding)) || {
 		status: "opening" as const,
 	};
@@ -951,7 +994,10 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				? null
 				: gallerySelection(gallery[wrapGroupIndex(index, count, step)]);
 		});
-	const fileCount = Math.max(files.length, message.file_count ?? 0);
+	// Preserve any count-only entries without counting a repeated wire ID twice.
+	const fileCount =
+		files.length +
+		Math.max(0, (message.file_count ?? 0) - (message.files?.length ?? 0));
 	if (attachments.length === 0 && fileCount === 0) return null;
 	const label = active
 		? t("ui.teamBridge.attachments.position", {
@@ -964,7 +1010,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 			{readFile &&
 				stills.map(({ image, binding }) => {
 					const state = admission.get(binding);
-					if (state === "refused") return null;
+					if (state && state !== "visible") return null;
 					const automatic =
 						state === "visible" && canAutoReadRaster(image.file);
 					// Keep inline reads alive for this row, but release an overflow or
@@ -986,6 +1032,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				compact={compact}
 				files={files}
 				fileCount={fileCount}
+				openOverflow={readFile ? openImage : undefined}
 				readFile={readFile}
 				getFilePreview={
 					readFile && canvas?.scope === scope
@@ -1020,7 +1067,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 					const mime = filePlaybackKind(file);
 					return mime ? (
 						<BridgePlayableFile
-							key={bridgeFileBinding(file)}
+							key={fileRows[index].binding}
 							file={file}
 							index={index}
 							count={count}
@@ -1060,6 +1107,25 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 					if (!next) setOpen(null);
 				}}
 				restoreFocusTo={restore}
+				slideControls={
+					rasterRequest && (
+						<div className="flex min-w-0 items-center gap-2 rounded-md bg-elevated px-2 py-1 text-body-sm">
+							<FileNameLabel
+								id={slideNameId}
+								label={rasterRequest.file.displayName ?? ""}
+								available
+							/>
+							{raster.status === "image" && (
+								<BridgePreviewSave
+									key={activeBinding}
+									request={rasterRequest}
+									describedBy={slideNameId}
+									onRefused={refuseActiveSave}
+								/>
+							)}
+						</div>
+					)
+				}
 				fallback={
 					rasterRequest ? (
 						// Unlike the Canvas, the lightbox reserves space but paints no
@@ -1071,7 +1137,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 						>
 							<BridgeFilePreviewFeedback
 								state={raster}
-								request={rasterRequest}
+								// A viewer decode failure can fall back after admission; in
+								// that case the top lane already owns this slide's Save.
+								request={raster.status === "image" ? undefined : rasterRequest}
+								saveDescription={slideNameId}
+								onSaveRefused={refuseActiveSave}
 							/>
 						</AttachmentFrame>
 					) : (
@@ -1101,7 +1171,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 											// The strip never commissions a read; it borrows a source
 											// from the visible tile or the one explicitly open slide.
 											if (entry.source === "file") {
-												const source = viewFor(bridgeFileBinding(entry.file));
+												const source = viewFor(gallerySelection(entry));
 												return source?.status === "image"
 													? source.url
 													: undefined;

@@ -1,3 +1,4 @@
+import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { stripFormatCharacters } from "../../chat/components/trace/bridge-row-model";
 
 /** Wire metadata is untrusted; neither dimensions nor state grant byte access. */
@@ -260,17 +261,32 @@ export function canAutoReadRaster(file: BridgeFileDescriptor): boolean {
 	);
 }
 
-/** Descriptor identity within an already account/tenant/conversation/message
- * keyed row. Polling can replace equal wire objects; that is not a new read. */
-export function bridgeFileBinding(file: BridgeFileDescriptor): string {
-	return JSON.stringify([
-		file.id,
-		file.fileClass,
-		file.size,
-		file.state,
-		file.expiresAt,
-		file.displayName,
-	]);
+/** Compare the private contents of a binding, not its React identity. Even a
+ * descriptor rename must invalidate an in-flight read, but the name can never
+ * be part of a reconciliation key (React can write keys to diagnostics). */
+export function sameBridgeFile(
+	a: BridgeFileDescriptor,
+	b: BridgeFileDescriptor,
+) {
+	return (
+		a.id === b.id &&
+		a.fileClass === b.fileClass &&
+		a.size === b.size &&
+		a.state === b.state &&
+		a.expiresAt === b.expiresAt &&
+		a.displayName === b.displayName
+	);
+}
+
+/** A repeated wire ID is still the same route, not a separate attachment.
+ * Keep its first position and descriptor; never create a second source for it. */
+export function uniqueBridgeIds<T extends { id: string }>(rows: readonly T[]) {
+	const seen = new Set<string>();
+	return rows.filter(({ id }) => {
+		if (seen.has(id)) return false;
+		seen.add(id);
+		return true;
+	});
 }
 
 export type BridgeGalleryImage =
@@ -330,11 +346,31 @@ export function memberImageGallery(
  * never explained beyond "unavailable" (the D7 rule images already follow).
  */
 export type BridgeFileSaveFailure = "unavailable" | "too_large" | "failed";
-export function fileSaveFailure(status: number | null): BridgeFileSaveFailure {
+export function fileSaveFailure(
+	status: number | null,
+	code?: unknown,
+): BridgeFileSaveFailure {
 	if (status === 413) return "too_large";
+	if (
+		code === DESKTOP_REFUSAL_CODE.noCredential ||
+		code === DESKTOP_REFUSAL_CODE.planeClosed ||
+		code === DESKTOP_REFUSAL_CODE.refused
+	)
+		return "unavailable";
 	if (status === null || status === 408 || status === 429 || status >= 500)
 		return "failed";
 	return "unavailable";
+}
+
+/** The wire name is already cleaned. Strip spoofing controls again at the
+ * presentation boundary without applying filesystem-only Save substitutions. */
+export function cleanBridgeFileLabel(name: string): string {
+	return Array.from(stripFormatCharacters(name), (character) => {
+		const code = character.codePointAt(0) ?? 0;
+		return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : character;
+	})
+		.join("")
+		.trim();
 }
 
 /* Characters no desktop file system takes in a name (controls handled apart). */

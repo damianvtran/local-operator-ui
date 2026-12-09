@@ -6,6 +6,7 @@ import { Download, Play } from "lucide-react";
 import {
 	type SyntheticEvent,
 	useCallback,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -16,7 +17,13 @@ import {
 	ATTACHMENT_GROUP_MAX,
 	type BridgeFileDescriptor,
 	type BridgePlaybackMime,
+	fileCardWidth,
 } from "./attachment-model";
+import {
+	BridgeFileCardView,
+	FileNameLabel,
+	bridgeFileFacts,
+} from "./bridge-attachment-group";
 import {
 	bridgeFileSaveFeedback,
 	bridgePreviewIssue,
@@ -27,13 +34,13 @@ import { type ReadBridgeFile, useBridgeFileSave } from "./use-bridge-file-save";
 
 function NativeBridgePlayer({
 	url,
-	label,
+	labelledBy,
 	video,
 	playerRef,
 	onFailure,
 }: {
 	url: string;
-	label: string;
+	labelledBy: string;
 	video: boolean;
 	playerRef: { current: HTMLMediaElement | null };
 	onFailure: (element: HTMLMediaElement) => void;
@@ -83,7 +90,7 @@ function NativeBridgePlayer({
 		preload: "metadata",
 		// Preserve the invoking keyboard user's position when Play is replaced.
 		tabIndex: 0,
-		"aria-label": label,
+		"aria-labelledby": labelledBy,
 		onLoadedMetadata: metadata,
 		onError: (event: SyntheticEvent<HTMLMediaElement>) =>
 			onFailure(event.currentTarget),
@@ -132,15 +139,11 @@ export function BridgePlayableFile({
 		if (element && document.activeElement === element)
 			restore.current = element;
 	};
-	const { offersSave, save, phase } = useBridgeFileSave(
-		file,
-		index,
-		readFile,
-		() => {
-			remember(saveButton.current);
-			remember(player.current);
-		},
-	);
+	const saveState = useBridgeFileSave(file, index, readFile, () => {
+		remember(saveButton.current);
+		remember(player.current);
+	});
+	const { offersSave, save, phase } = saveState;
 	const refused =
 		phase === "unavailable" || phase === "expired" || phase === "too_large";
 	const request = useMemo(
@@ -155,6 +158,9 @@ export function BridgePlayableFile({
 	const video = mime.startsWith("video/");
 	const label = t(video ? "ui.library.kind.video" : "ui.library.kind.audio");
 	const playLabel = t("ui.chat.audio.play_label", { label });
+	const fileNameId = useId();
+	const playActionId = useId();
+	const saveActionId = useId();
 	const opening = request !== null && view.status === "opening";
 	const canSave =
 		offersSave &&
@@ -176,6 +182,22 @@ export function BridgePlayableFile({
 		if (document.activeElement === document.body)
 			(player.current ?? frame.current)?.focus({ preventScroll: true });
 	});
+	const failure = issue ?? (refused ? saveFeedback : null);
+	if (failure)
+		return (
+			<BridgeFileCardView
+				file={file}
+				index={index}
+				count={count}
+				width={fileCardWidth(compact)}
+				cardRef={frame}
+				saveRef={saveButton}
+				saveState={{ ...saveState, offersSave: canSave }}
+				hasReader
+				previewIssue={failure}
+			/>
+		);
+	const facts = bridgeFileFacts(file, true);
 	return (
 		<li
 			ref={frame}
@@ -185,16 +207,42 @@ export function BridgePlayableFile({
 				maxWidth: ATTACHMENT_GROUP_MAX[compact ? "compact" : "regular"],
 			}}
 		>
+			<div className="mb-1 flex min-w-0 items-center gap-2 px-1 text-body-sm">
+				<div className="min-w-0 flex-1">
+					<FileNameLabel
+						id={fileNameId}
+						label={file.displayName ?? ""}
+						available
+					/>
+					{facts && (
+						<div className="truncate text-meta-sm text-ink-dim">{facts}</div>
+					)}
+				</div>
+				{/* Keep Save in the label row, off the video and its native controls. */}
+				{canSave && (
+					<button
+						type="button"
+						ref={saveButton}
+						aria-labelledby={`${saveActionId} ${fileNameId}`}
+						title={t("ui.chat.image_actions.save_as")}
+						aria-busy={phase === "saving" || undefined}
+						aria-disabled={phase === "saving" || undefined}
+						onClick={() => void save()}
+						className={cn(CLUSTER_BUTTON_CLASS, "shrink-0")}
+					>
+						<span id={saveActionId} className="sr-only">
+							{t("ui.chat.image_actions.save_as")}
+						</span>
+						{phase === "saving" ? (
+							<Spinner size="sm" />
+						) : (
+							<Download size={16} aria-hidden="true" />
+						)}
+					</button>
+				)}
+			</div>
 			<AttachmentFrame
-				data-bridge-playback={
-					url
-						? "ready"
-						: opening
-							? "opening"
-							: issue || refused
-								? "unavailable"
-								: "idle"
-				}
+				data-bridge-playback={url ? "ready" : opening ? "opening" : "idle"}
 				className={cn(
 					"relative min-h-14 w-full rounded-md border-0 bg-media-surface",
 					video && "aspect-video",
@@ -203,14 +251,14 @@ export function BridgePlayableFile({
 				<div
 					className={cn(
 						"flex size-full min-w-0 items-center",
-						video ? "absolute inset-0 justify-center" : "gap-1 ps-2 pe-1.5",
+						video ? "absolute inset-0 justify-center" : "px-2",
 					)}
 				>
 					{url ? (
 						<NativeBridgePlayer
 							key={url}
 							url={url}
-							label={label}
+							labelledBy={fileNameId}
 							video={video}
 							playerRef={player}
 							onFailure={(element) => {
@@ -218,16 +266,12 @@ export function BridgePlayableFile({
 								setUnsupported(true);
 							}}
 						/>
-					) : issue || refused ? (
-						<output className="px-2 text-body-sm text-ink-muted">
-							{issue ?? saveFeedback}
-						</output>
 					) : (
 						<Button
 							type="button"
 							variant="secondary"
 							size="sm"
-							aria-label={playLabel}
+							aria-labelledby={`${playActionId} ${fileNameId}`}
 							aria-busy={opening || undefined}
 							aria-disabled={opening || undefined}
 							onClick={(event) => {
@@ -241,41 +285,18 @@ export function BridgePlayableFile({
 							) : (
 								<Play size={16} aria-hidden="true" />
 							)}
-							{opening ? t("ui.common.viewer.opening") : playLabel}
+							<span id={playActionId}>
+								{opening ? t("ui.common.viewer.opening") : playLabel}
+							</span>
 						</Button>
 					)}
-					{canSave && (
-						<button
-							type="button"
-							ref={saveButton}
-							aria-label={t("ui.teamBridge.fileCard.save", {
-								index: String(index + 1),
-								count: String(count),
-							})}
-							title={t("ui.chat.image_actions.save_as")}
-							aria-busy={phase === "saving" || undefined}
-							aria-disabled={phase === "saving" || undefined}
-							onClick={() => void save()}
-							className={cn(
-								CLUSTER_BUTTON_CLASS,
-								"shrink-0",
-								video ? "absolute end-2 top-2 bg-elevated" : "ms-auto",
-							)}
-						>
-							{phase === "saving" ? (
-								<Spinner size="sm" />
-							) : (
-								<Download size={16} aria-hidden="true" />
-							)}
-						</button>
-					)}
 				</div>
-				{saveFeedback && !refused && (
-					<output className="pointer-events-none absolute inset-x-2 top-0 rounded-sm bg-elevated px-2 text-center text-meta-sm text-ink-muted">
-						{saveFeedback}
-					</output>
-				)}
 			</AttachmentFrame>
+			{saveFeedback && (
+				<output className="block px-1 text-meta-sm text-ink-muted">
+					{saveFeedback}
+				</output>
+			)}
 		</li>
 	);
 }

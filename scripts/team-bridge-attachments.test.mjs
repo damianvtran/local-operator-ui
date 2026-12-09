@@ -4397,14 +4397,33 @@ const openImageButton = (scope, index, count) =>
 			count: String(count),
 		}),
 	);
-const playbackButton = (scope, kind) =>
-	control(
-		scope,
-		m.t("ui.chat.audio.play_label", {
-			label: m.t(
-				kind === "audio" ? "ui.library.kind.audio" : "ui.library.kind.video",
-			),
-		}),
+const IDREF_SPACE = /\s+/;
+const referencedText = (node, attribute) =>
+	(node?.getAttribute(attribute) ?? "")
+		.split(IDREF_SPACE)
+		.map((id) => document.getElementById(id)?.textContent ?? "")
+		.join(" ")
+		.trim();
+const playbackButton = (scope, kind, filename) => {
+	const label = m.t("ui.chat.audio.play_label", {
+		label: m.t(
+			kind === "audio" ? "ui.library.kind.audio" : "ui.library.kind.video",
+		),
+	});
+	return [...scope.querySelectorAll("button[aria-labelledby]")].find(
+		(button) => {
+			const name = referencedText(button, "aria-labelledby");
+			return filename
+				? name === `${label} ${filename}`
+				: name.startsWith(`${label} `);
+		},
+	);
+};
+const namedMediaSave = (scope, filename) =>
+	[...scope.querySelectorAll("button[aria-labelledby]")].find(
+		(button) =>
+			referencedText(button, "aria-labelledby") ===
+			`${m.t("ui.chat.image_actions.save_as")} ${filename}`,
 	);
 const readyPicture = () =>
 	document.querySelector(`${LIGHTBOX} [data-image-viewport] img`);
@@ -4573,13 +4592,9 @@ test("member preview: mixed carousel starts on the pressed file, wraps through m
 			[],
 			"a host without visibility observations does not eagerly read generic files",
 		);
-		const plot = control(
-			view.element,
-			m.t("ui.chat.canonical.fold.more_images", {
-				count: 1,
-				count_display: "1",
-			}),
-		);
+		// The fourth grid slot still opens its own file; the independent +1
+		// control now opens its hidden neighbor instead of borrowing this hitbox.
+		const plot = openImageButton(view.element, 3, 4);
 		const dialog = () => document.querySelector(LIGHTBOX);
 		const strip = () =>
 			dialog().querySelector("[data-bridge-gallery-filmstrip]");
@@ -4841,6 +4856,267 @@ test("member inline images: viewport admission, a shared pending read, and lazy 
 	}
 });
 
+function mountStrictMemberRow(t) {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		host.remove();
+	});
+	const draw = (row) =>
+		act(async () =>
+			root.render(
+				React.createElement(
+					React.StrictMode,
+					null,
+					React.createElement(m.TeamBridgeMessageAttachments, {
+						message: row,
+						tenantId: "tnt_1",
+						accountId: "acct_a",
+					}),
+				),
+			),
+		);
+	return { host, draw };
+}
+
+const gallerySave = () =>
+	[...document.querySelectorAll(`${LIGHTBOX} button`)].find(
+		(button) => button.textContent === m.t("ui.chat.image_actions.save_as"),
+	);
+
+test("member overflow: four expired native tiles still open the scoped hidden files, in order, and Save uses their safe original name", async (t) => {
+	const viewport = observeRaster(t);
+	stubRasterDecode(t);
+	const capture = captureSaves();
+	t.after(capture.restore);
+	const { host, draw } = mountStrictMemberRow(t);
+	mediaCalls = [];
+	mediaAnswer = () => previewBytes(PNG);
+	const row = message({
+		id: "bmsg_overflow",
+		attachments: [1, 2, 3, 4].map((index) =>
+			nativePreview(`n_expired_${index}`, { state: "expired" }),
+		),
+		files: [
+			previewFile("f_first", "First hidden.png", "other"),
+			previewFile("f_second", "Report: second.png", "other"),
+		],
+	});
+	await draw(row);
+	assert.deepEqual(mediaCalls, []);
+	assert.equal(
+		viewport.targets.size,
+		0,
+		"hidden generic files never get an observer",
+	);
+	assert.equal(
+		host.querySelectorAll("[data-bridge-attachment-card]:not([hidden])").length,
+		4,
+	);
+	const overflow = host.querySelector("[data-attachment-overflow] button");
+	assert.equal(overflow.textContent, "+2");
+	overflow.focus();
+	await press(overflow);
+	assert.ok(readyPicture());
+	assert.equal(
+		referencedText(gallerySave(), "aria-describedby"),
+		"First hidden.png",
+	);
+	assert.deepEqual(fileReadIds(), ["f_first"]);
+	const dialog = document.querySelector(LIGHTBOX);
+	await pressPreviewKey(dialog, "ArrowRight");
+	assert.ok(readyPicture());
+	assert.equal(
+		referencedText(gallerySave(), "aria-describedby"),
+		"Report: second.png",
+	);
+	assert.deepEqual(fileReadIds(), ["f_first", "f_second"]);
+	await press(gallerySave());
+	assert.deepEqual(
+		capture.saved.map(({ download }) => download),
+		["Report_ second.png"],
+	);
+	assert.deepEqual(fileReadIds(), ["f_first", "f_second", "f_second"]);
+	for (const receipt of fileReads()) {
+		assert.equal(receipt.expectedAccountId, "acct_a");
+		assert.equal(receipt.tenantId, "tnt_1");
+		assert.equal(receipt.conversationId, row.conversation_id);
+		assert.equal(receipt.messageId, row.id);
+	}
+	await pressPreviewKey(dialog, "Escape");
+	await settle();
+	assert.equal(document.activeElement, overflow);
+});
+
+test("member media receipts: equal polls do not retry, only an outage permits an explicit post-failure Save", async (t) => {
+	const viewport = observeRaster(t);
+	const capture = captureSaves();
+	t.after(capture.restore);
+	const { host, draw } = mountStrictMemberRow(t);
+	const relayError = (status, code) => ({
+		status,
+		kind: "error",
+		detail: "fixture relay refusal",
+		code,
+	});
+	const cases = [
+		[relayError(503), true],
+		[relayError(503, "transport.failed"), true],
+		[relayError(503, "pairing.no-credential"), false],
+		[relayError(503, "pairing.plane-closed"), false],
+		...[401, 403, 404, 409, 410, 413, 422].map((status) => [
+			relayError(status),
+			false,
+		]),
+		[previewBytes(PNG, "image/png"), false],
+	];
+	const name = "Recovery plot.png";
+	for (const [index, [failure, canSave]] of cases.entries()) {
+		mediaCalls = [];
+		mediaAnswer = () => failure;
+		const file = previewFile(`f_receipt_${index}`, name, "other");
+		const row = message({ files: [file] });
+		await draw(row);
+		const tile = openImageButton(host, 1, 1);
+		await viewport.show(tile);
+		await draw({ ...row, files: [{ ...file }] });
+		assert.equal(
+			openImageButton(host, 1, 1),
+			tile,
+			"failure keeps the same hit target",
+		);
+		assert.ok(
+			tile.textContent.includes(name),
+			"the failed grid slot shows its file name",
+		);
+		assert.ok(referencedText(tile, "aria-describedby").includes(name));
+		assert.deepEqual(fileReadIds(), [file.id]);
+		const save = control(tile.parentElement, "Save Image 1 of 1");
+		assert.equal(
+			Boolean(save),
+			canSave,
+			`${failure.status}: ${failure.code ?? failure.mimeType ?? "no code"}`,
+		);
+		if (save) {
+			assert.equal(referencedText(save, "aria-describedby"), name);
+			mediaAnswer = () => previewBytes(PNG);
+			await press(save);
+			assert.deepEqual(fileReadIds(), [file.id, file.id]);
+		} else {
+			await press(tile);
+			assert.ok(
+				document.querySelector(LIGHTBOX),
+				"a closed byte route still explains the failed slide",
+			);
+			assert.equal(gallerySave(), undefined);
+			assert.deepEqual(fileReadIds(), [file.id]);
+			await pressPreviewKey(document.querySelector(LIGHTBOX), "Escape");
+			await settle();
+		}
+	}
+	assert.deepEqual(
+		capture.saved.map(({ download }) => download),
+		[name, name],
+	);
+
+	mediaCalls = [];
+	mediaAnswer = () => relayError(503);
+	const clip = previewFile("f_recovered_cue", "Recovery cue.wav", "other");
+	const row = message({ files: [clip] });
+	await draw(row);
+	await press(playbackButton(host, "audio", clip.display_name));
+	await draw({ ...row, files: [{ ...clip }] });
+	const card = host.querySelector(
+		'[data-bridge-playback="unavailable"][data-bridge-file-card]',
+	);
+	assert.ok(card.textContent.includes(clip.display_name));
+	assert.ok(
+		card.textContent.includes(
+			m.t("ui.teamBridge.attachments.preview_unavailable"),
+		),
+	);
+	assert.deepEqual(fileReadIds(), [clip.id]);
+	mediaAnswer = () => previewBytes(readFileSync(PLAYBACK_FIXTURES[0][2]));
+	await press(namedMediaSave(card, clip.display_name));
+	assert.deepEqual(fileReadIds(), [clip.id, clip.id]);
+	assert.equal(capture.saved.at(-1).download, clip.display_name);
+	assert.equal(
+		host.querySelector("audio"),
+		null,
+		"Save does not retry playback",
+	);
+});
+
+test("member identity: duplicate IDs collapse, names stay in masked text, and equal polls retain admitted bytes", async (t) => {
+	const viewport = observeRaster(t);
+	stubRasterDecode(t);
+	const diagnostics = [];
+	for (const level of ["warn", "error", "info", "log", "debug"])
+		t.mock.method(console, level, (...args) =>
+			diagnostics.push(args.map(String).join(" ")),
+		);
+	const { host, draw } = mountStrictMemberRow(t);
+	mediaCalls = [];
+	mediaAnswer = () => previewBytes(PNG);
+	const first = previewFile("f_voice_a", "Private-Voice-Alpha.wav", "other");
+	const second = previewFile(
+		"f_voice_b",
+		"Private-Voice-Beta\u202e.wav",
+		"other",
+	);
+	const plot = previewFile("f_still", "Private-Plot.png", "other");
+	const native = nativePreview("n_duplicate", { state: "expired" });
+	const row = message({
+		files: [first, { ...first }, second, plot, { ...plot }],
+		attachments: [native, { ...native }],
+	});
+	await draw({ ...row, files: [plot, { ...plot }], file_count: 2 });
+	assert.equal(
+		host.querySelector('[data-bridge-file-card="count-only"]'),
+		null,
+	);
+	await draw(row);
+	const idleA = playbackButton(host, "audio", first.display_name);
+	const idleB = playbackButton(host, "audio", "Private-Voice-Beta.wav");
+	assert.ok(idleA && idleB && idleA !== idleB);
+	assert.equal(
+		host.querySelectorAll('[data-bridge-playback="idle"]').length,
+		2,
+	);
+	assert.equal(
+		host.querySelectorAll("[data-bridge-attachment-card]").length,
+		2,
+	);
+	for (const trigger of [idleA, idleB]) {
+		const id = trigger.getAttribute("aria-labelledby").split(" ").at(-1);
+		assert.ok(document.getElementById(id).closest(".ph-sensitive.ph-mask"));
+	}
+	assert.ok(
+		!host.textContent.includes("\u202e"),
+		"spoofing controls are removed from display",
+	);
+	const open = openImageButton(host, 1, 1);
+	await viewport.show(open);
+	const src = open.querySelector("img").src;
+	assert.equal(referencedText(open, "aria-describedby"), plot.display_name);
+	assert.deepEqual(fileReadIds(), [plot.id]);
+	for (let index = 0; index < 3; index++) {
+		await draw({ ...row, files: row.files.map((file) => ({ ...file })) });
+		assert.equal(openImageButton(host, 1, 1), open);
+		assert.equal(open.querySelector("img").src, src);
+	}
+	assert.deepEqual(fileReadIds(), [plot.id]);
+	for (const privatePart of ["Private-Voice", "Private-Plot"]) {
+		assert.ok(!attributeText(host).includes(privatePart));
+		assert.ok(!diagnostics.some((line) => line.includes(privatePart)));
+	}
+	assert.ok(!diagnostics.some((line) => line.includes("same key")));
+	await draw({ ...row, files: [first, second] });
+	assert.equal(liveUrls.has(src), false);
+});
+
 test("member inline images: a large descriptor stays cold; returned-byte and decoder failures reserve the same box", async (t) => {
 	const viewport = observeRaster(t);
 	const limit = m.BRIDGE_AUTO_RASTER_MAX_BYTES;
@@ -5017,6 +5293,7 @@ test("member playback: explicit requests, local native controls, error fallback 
 			audio && document.activeElement === audio,
 			"focus moves from the Play trigger to the native player",
 		);
+		assert.equal(referencedText(audio, "aria-labelledby"), "Private cue.wav");
 		assert.equal(audio.autoplay, false);
 		assert.equal(
 			audio.getAttribute("controlslist"),
@@ -5037,6 +5314,10 @@ test("member playback: explicit requests, local native controls, error fallback 
 		const movieTrigger = playbackButton(host, "video");
 		await press(movieTrigger);
 		const video = playing("video");
+		assert.equal(
+			referencedText(video, "aria-labelledby"),
+			"Private movie.webm",
+		);
 		assert.equal(video.autoplay, false);
 		assert.ok(video.hasAttribute("playsinline"));
 		const videoUrl = video.src;
@@ -5052,7 +5333,16 @@ test("member playback: explicit requests, local native controls, error fallback 
 			document.activeElement === host.querySelector('li[tabindex="-1"]:focus'),
 			"a failed decoder returns keyboard focus to its media row",
 		);
-		await press(control(host, "Save file 2 of 3"));
+		const fallback = host.querySelector(
+			'[data-bridge-playback="unavailable"][data-bridge-file-card]',
+		);
+		assert.ok(fallback.textContent.includes("Private movie.webm"));
+		assert.ok(
+			fallback.textContent.includes(
+				m.t("ui.teamBridge.attachments.preview_unavailable"),
+			),
+		);
+		await press(namedMediaSave(fallback, "Private movie.webm"));
 		assert.deepEqual(
 			capture.saved.map(({ download }) => download),
 			["Private movie.webm"],
@@ -5669,10 +5959,12 @@ test("inline grid: member Placeholder and failed fourth tile keep +N; ready four
 		count_display: "2",
 	});
 	const fourth = ready.element.querySelectorAll("ul > li")[3];
+	const moreButton = fourth.querySelector("[data-attachment-overflow] button");
+	assert.equal(moreButton.getAttribute("aria-label"), more);
 	assert.equal(
-		fourth.querySelector("button[aria-label]").getAttribute("aria-label"),
-		more,
-		"label in name: the +2 tile is named for what it shows",
+		openImageButton(fourth, 4, 6).disabled,
+		false,
+		"the native fourth tile still opens its own slide",
 	);
 	assert.equal(
 		fourth.querySelector("[data-attachment-actions]"),

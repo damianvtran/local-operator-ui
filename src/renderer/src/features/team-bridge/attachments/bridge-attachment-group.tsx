@@ -20,7 +20,7 @@ import {
 	FileX,
 	ImageIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef } from "react";
 
 import {
 	AttachmentKindIcon,
@@ -36,6 +36,8 @@ import {
 	type BridgeFilePreviewKind,
 	attachmentBox,
 	attachmentFit,
+	bridgeGalleryKey,
+	cleanBridgeFileLabel,
 	fileCardWidth,
 	filePreviewKind,
 	isAttachmentImage,
@@ -72,6 +74,7 @@ export type BridgeImageSlot = {
 	box: InlineImageBox;
 	fit: "cover" | "contain";
 	overflow: number;
+	separateOverflow: boolean;
 };
 
 type InlineFileImage = {
@@ -110,6 +113,7 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	readFile,
 	getFilePreview,
 	inlineFileImages = [],
+	openOverflow,
 	renderFile,
 	inlineReview = false,
 }: {
@@ -130,6 +134,8 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	getFilePreview?: GetFilePreview;
 	/** An authorized member can add raster files to the same picture grid. */
 	inlineFileImages?: readonly InlineFileImage[];
+	/** Member gallery only. A hidden picture must not depend on a ready tile. */
+	openOverflow?: (key: string, trigger: HTMLButtonElement) => void;
 	/** `null` skips a file already shown in the grid; `undefined` keeps the card. */
 	renderFile?: RenderFile;
 	/** Approval must not count a cropped or hidden grid slot as reviewed. */
@@ -178,6 +184,14 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 		? visuals.length
 		: Math.min(visuals.length, ATTACHMENT_GRID_VISIBLE);
 	const overflow = visuals.length - visible;
+	const firstHidden =
+		openOverflow && visuals.slice(visible).find((visual) => visual.preview);
+	const overflowKey = firstHidden && visualKey(firstHidden);
+	function visualKey(visual: Visual<T>) {
+		return "fileImage" in visual
+			? visual.fileImage.key
+			: bridgeGalleryKey("attachment", visual.attachment.id);
+	}
 	const listLabel = t("ui.teamBridge.attachmentCard.list", {
 		count: (attachments.length || count) + inlineFileImages.length,
 	});
@@ -194,15 +208,12 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 					? attachmentFit(attachment)
 					: "cover",
 			overflow: position === visible - 1 ? overflow : 0,
+			separateOverflow: position === visible - 1 && Boolean(overflowKey),
 		};
 		const hidden = position >= visible;
 		return (
 			<li
-				key={
-					"fileImage" in visual
-						? visual.fileImage.key
-						: `attachment:${visual.attachment.id}`
-				}
+				key={visualKey(visual)}
 				hidden={hidden || undefined}
 				data-bridge-attachment-card={visual.preview ? "preview" : "unavailable"}
 				className={cn(
@@ -210,6 +221,17 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 					!inlineReview && !single && !hidden && cellClass(position, visible),
 				)}
 			>
+				{slot.overflow > 0 && (
+					<InlineImageOverflow
+						count={slot.overflow}
+						file={"fileImage" in visual}
+						onOpen={
+							openOverflow && overflowKey
+								? (button) => openOverflow(overflowKey, button)
+								: undefined
+						}
+					/>
+				)}
 				{/* Native tiles still publish hidden sources. A hidden generic file
 				    never mounts an observer; only its gallery selection can read it. */}
 				{"fileImage" in visual ? (
@@ -224,12 +246,6 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 							count: String(attachments.length),
 						})}
 						copy={t("ui.teamBridge.attachments.unavailable")}
-					/>
-				)}
-				{slot.overflow > 0 && (
-					<InlineImageOverflow
-						count={slot.overflow}
-						file={"fileImage" in visual}
 					/>
 				)}
 			</li>
@@ -421,16 +437,21 @@ const CLASS_MIME = new Map<string, string>([
  * of its neighbours' ordering. A tail that is instead the last few characters of
  * an extension-less name keeps the row's direction: those are letters of the
  * name's own script, and pinning them LTR would print the fragment reversed.
- * D9: text only, never an aria-label, title or id.
+ * D9: the name is text only. A useId-generated reference may point at it,
+ * but replay collects the literal value of title/aria-label/data attributes.
  */
 export function FileNameLabel({
+	id,
 	label,
 	available,
 }: {
+	id?: string;
 	label: string;
 	available: boolean;
 }) {
-	const { head, tail } = splitFileNameTail(label);
+	const name =
+		cleanBridgeFileLabel(label) || t("ui.teamBridge.attachmentCard.file");
+	const { head, tail } = splitFileNameTail(name);
 	return (
 		<span
 			dir="auto"
@@ -440,7 +461,15 @@ export function FileNameLabel({
 				available ? "text-ink" : "text-ink-muted",
 			)}
 		>
+			{/* Flex separates the head and suffix in the accessible name. An
+			    unsplit, also masked text node reads the original name as one. */}
+			{id && (
+				<span id={id} className="sr-only">
+					{name}
+				</span>
+			)}
 			<span
+				aria-hidden={id ? true : undefined}
 				data-file-name-part="head"
 				className="min-w-0 truncate"
 				style={{ unicodeBidi: "isolate" }}
@@ -449,6 +478,7 @@ export function FileNameLabel({
 			</span>
 			{tail && (
 				<span
+					aria-hidden={id ? true : undefined}
 					data-file-name-part="tail"
 					/* Only an extension is direction-free data; see the note above. */
 					dir={tail.startsWith(".") ? "ltr" : undefined}
@@ -460,6 +490,27 @@ export function FileNameLabel({
 			)}
 		</span>
 	);
+}
+
+export function bridgeFileFacts(
+	file: BridgeFileDescriptor,
+	available: boolean,
+) {
+	const name = file.displayName;
+	const extension = name ? extensionOf(name) : null;
+	const kind = CLASS_MIME.has(file.fileClass) ? file.fileClass : "other";
+	/* Use the chat card's `PDF · 2.4 MB` vocabulary, or the server class when
+	 * no extension is known. Don't repeat the title of a nameless File. */
+	const size =
+		available && Number.isSafeInteger(file.size) && file.size > 0
+			? attachmentSizeLabel(file.size)
+			: null;
+	if (!name && kind === "other") return size;
+	const type =
+		name && extension
+			? attachmentTypeLabel(name)
+			: t("ui.teamBridge.fileCard.kind", { kind });
+	return size ? t("ui.chat.attachments.file_meta", { type, size }) : type;
 }
 
 /** The main card action and Save are siblings; neither activates the other. */
@@ -481,18 +532,10 @@ function BridgeFileCard({
 	const card = useRef<HTMLLIElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const refocus = useRef(false);
-	const { phase, view, offersSave, save } = useBridgeFileSave(
-		file,
-		index,
-		readFile,
-		() => {
-			refocus.current = document.activeElement === button.current;
-		},
-	);
-	const available = view === "available";
-	const previewKind =
-		offersSave && getFilePreview ? filePreviewKind(file) : null;
-	const onPreviewFile = previewKind ? getFilePreview?.(previewKind) : undefined;
+	const saveState = useBridgeFileSave(file, index, readFile, () => {
+		refocus.current = document.activeElement === button.current;
+	});
+	const { offersSave } = saveState;
 	/*
 	 * FOCUS STAYS ON THE CARD. A refusal or a too-large answer removes the Save
 	 * button the reader just pressed; without a hand-off, focus would fall to the
@@ -505,29 +548,54 @@ function BridgeFileCard({
 		refocus.current = false;
 		card.current?.focus({ preventScroll: true });
 	}, [offersSave]);
+	return (
+		<BridgeFileCardView
+			file={file}
+			index={index}
+			count={count}
+			width={width}
+			cardRef={card}
+			saveRef={button}
+			saveState={saveState}
+			hasReader={Boolean(readFile)}
+			getFilePreview={getFilePreview}
+		/>
+	);
+}
+
+/** A failed inline player uses the same card without starting a new Save
+ * lifecycle; a Save already in flight is still owned by that player. */
+export function BridgeFileCardView({
+	file,
+	index,
+	count,
+	width,
+	cardRef,
+	saveRef,
+	saveState: { phase, view, offersSave, save },
+	hasReader,
+	getFilePreview,
+	previewIssue,
+}: {
+	file: BridgeFileDescriptor;
+	index: number;
+	count: number;
+	width: number;
+	cardRef: Ref<HTMLLIElement>;
+	saveRef: Ref<HTMLButtonElement>;
+	saveState: ReturnType<typeof useBridgeFileSave>;
+	hasReader: boolean;
+	getFilePreview?: GetFilePreview;
+	previewIssue?: string;
+}) {
+	const nameId = useId();
+	const actionId = useId();
+	const available = view === "available";
+	const previewKind =
+		offersSave && getFilePreview ? filePreviewKind(file) : null;
+	const onPreviewFile = previewKind ? getFilePreview?.(previewKind) : undefined;
 	const name = file.displayName;
-	const extension = name ? extensionOf(name) : null;
-	const kind = CLASS_MIME.has(file.fileClass) ? file.fileClass : "other";
-	/* The chat card's own `PDF · 2.4 MB` vocabulary when the name has an
-	 * extension; otherwise the server class, in words. */
-	const type =
-		name && extension
-			? attachmentTypeLabel(name)
-			: t("ui.teamBridge.fileCard.kind", { kind });
-	/* A nameless card titles itself `File`, and the `other` class words read
-	 * back as that same sentence, so a nameless class-less file printed `File`
-	 * above `File · 25.0 MB` (design D4). Suppress the repeated half; the size is
-	 * the only fact that card holds. */
-	const typeRepeatsTitle = !name && kind === "other";
-	const size =
-		available && Number.isSafeInteger(file.size) && file.size > 0
-			? attachmentSizeLabel(file.size)
-			: null;
-	const facts = typeRepeatsTitle
-		? size
-		: size
-			? t("ui.chat.attachments.file_meta", { type, size })
-			: type;
+	const facts = bridgeFileFacts(file, available);
 	/* The status line says the one thing that is true now, always in the card's
 	 * status ink. An expired, refused or over-ceiling file is a fact about the
 	 * file: `too_large` can never succeed and offers no control, so it takes no
@@ -543,7 +611,7 @@ function BridgeFileCard({
 						? t("ui.teamBridge.fileCard.save_failed")
 						: phase === "too_large"
 							? t("ui.teamBridge.fileCard.too_large")
-							: facts;
+							: (previewIssue ?? facts);
 	/*
 	 * A RETRYABLE failure is marked by its GLYPH, not its words (design round 1,
 	 * D3). `danger` as 11px text on this card's `mediaSurface` fill measured
@@ -559,7 +627,11 @@ function BridgeFileCard({
 	const body = (
 		<span className="min-w-0 flex-1 text-[13px]">
 			{name ? (
-				<FileNameLabel label={name} available={available} />
+				<FileNameLabel
+					id={previewIssue ? nameId : undefined}
+					label={name}
+					available={available}
+				/>
 			) : (
 				<span
 					dir="auto"
@@ -569,6 +641,11 @@ function BridgeFileCard({
 					)}
 				>
 					{t("ui.teamBridge.attachmentCard.file")}
+				</span>
+			)}
+			{previewIssue && facts && (
+				<span className="block truncate text-meta-sm text-ink-dim">
+					{facts}
 				</span>
 			)}
 			{status && (
@@ -584,11 +661,12 @@ function BridgeFileCard({
 	);
 	return (
 		<li
-			ref={card}
+			ref={cardRef}
 			tabIndex={-1}
 			style={{ width }}
 			data-bridge-file-card={view}
-			data-file-save={available && readFile ? phase : undefined}
+			data-bridge-playback={previewIssue ? "unavailable" : undefined}
+			data-file-save={available && hasReader ? phase : undefined}
 			/*
 			 * GROWS, NEVER CLIPS (design round 1, D1). The shared chip is a fixed
 			 * 48px; a file card's status can need two lines (`ru`, and `ur` in the
@@ -647,15 +725,22 @@ function BridgeFileCard({
 			{offersSave && (
 				<button
 					type="button"
-					ref={button}
+					ref={saveRef}
 					/* The image tile's Save, exactly (design round 1, D2). */
 					className={cn(CLUSTER_BUTTON_CLASS, "shrink-0")}
 					/* D9: a position, never the name. The tooltip is the image tile's
 					   own plain "Save as…", the same action through the same dialog. */
-					aria-label={t("ui.teamBridge.fileCard.save", {
-						index: String(index + 1),
-						count: String(count),
-					})}
+					aria-labelledby={
+						previewIssue && name ? `${actionId} ${nameId}` : undefined
+					}
+					aria-label={
+						previewIssue && name
+							? undefined
+							: t("ui.teamBridge.fileCard.save", {
+									index: String(index + 1),
+									count: String(count),
+								})
+					}
 					title={t("ui.chat.image_actions.save_as")}
 					/* Busy, not disabled: a disabled button drops the focus the reader
 					   pressed it with. The press is refused in `save` instead. */
@@ -663,6 +748,11 @@ function BridgeFileCard({
 					aria-disabled={phase === "saving" || undefined}
 					onClick={() => void save()}
 				>
+					{previewIssue && name && (
+						<span id={actionId} className="sr-only">
+							{t("ui.chat.image_actions.save_as")}
+						</span>
+					)}
 					{phase === "saving" ? (
 						<Spinner size="sm" />
 					) : (
@@ -732,7 +822,7 @@ export function BridgeFileGroup({
 			aria-label={t("ui.teamBridge.fileCard.list", {
 				count: cards.length || unseen,
 			})}
-			className="mt-1.5 flex min-w-0 flex-wrap items-start gap-2"
+			className="mt-1.5 flex min-w-0 flex-wrap items-start gap-2 has-[[data-bridge-playback]]:flex-col has-[[data-bridge-playback]]:flex-nowrap"
 		>
 			{cards.length ? (
 				cards

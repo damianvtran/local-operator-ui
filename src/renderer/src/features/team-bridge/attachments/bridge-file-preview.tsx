@@ -1,7 +1,9 @@
+import { TeamBridgeAttachmentError } from "@shared/api/local-operator/team-bridge-api";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { FileViewerState } from "../../chat/components/canvas/file-viewer-state";
 import { decodePreviewText } from "../../chat/utils/decode-preview-text";
 import { MAX_EAGER_READ_BYTES } from "../../chat/utils/preview-byte-limit";
@@ -32,7 +34,40 @@ export type BridgeFilePreviewState =
 	| { status: "unreadable" | "unavailable" | "too_large"; canSave: boolean };
 
 const OPENING = { status: "opening" } as const;
-const UNAVAILABLE = { status: "unavailable", canSave: false } as const;
+export type BridgeRasterRefusal = {
+	status: "unavailable" | "too_large";
+	canSave: false;
+};
+export const FILE_UNAVAILABLE: BridgeRasterRefusal = {
+	status: "unavailable",
+	canSave: false,
+};
+
+// The file reader normalizes oversize to 413 and a rejected byte envelope to
+// 422. Only known transient receipts may offer an explicit retry; some 503s
+// instead mean that no paired reader even has authority to send the request.
+function isRetryableRelay(error: TeamBridgeAttachmentError) {
+	const { status, code } = error;
+	return (
+		(status === 408 ||
+			status === 429 ||
+			status === 502 ||
+			status === 503 ||
+			status === 504) &&
+		(code === undefined ||
+			code === DESKTOP_REFUSAL_CODE.transportFailed ||
+			code === DESKTOP_REFUSAL_CODE.serverUpdating)
+	);
+}
+
+export function isBridgeRasterRefusal(
+	view: BridgeFilePreviewState,
+): view is BridgeRasterRefusal {
+	return (
+		(view.status === "unavailable" || view.status === "too_large") &&
+		!view.canSave
+	);
+}
 const UNREADABLE = { status: "unreadable", canSave: true } as const;
 const TOO_LARGE = { status: "too_large", canSave: true } as const;
 
@@ -77,7 +112,7 @@ export function useBridgeFilePreview(
 			const left = deadline - Date.now();
 			if (left <= 0) {
 				revoke();
-				finish(UNAVAILABLE);
+				finish(FILE_UNAVAILABLE);
 			} else {
 				// Browser timers take a signed 32-bit delay; retention is much longer.
 				timer = setTimeout(expire, Math.min(left, 0x7fffffff));
@@ -94,10 +129,10 @@ export function useBridgeFilePreview(
 		void Promise.resolve()
 			.then(async () => {
 				if (!live) return;
-				if (!mayPreview(current)) return finish(UNAVAILABLE);
+				if (!mayPreview(current)) return finish(FILE_UNAVAILABLE);
 				const bytes = await readFile(file);
 				if (!live) return;
-				if (!mayPreview(current)) return finish(UNAVAILABLE);
+				if (!mayPreview(current)) return finish(FILE_UNAVAILABLE);
 				if (text) {
 					if (bytes.byteLength > MAX_EAGER_READ_BYTES) return finish(TOO_LARGE);
 					const decoded = decodePreviewText(bytes);
@@ -140,21 +175,23 @@ export function useBridgeFilePreview(
 				if (!live || !url) return;
 				if (!mayPreview(current)) {
 					releaseSource();
-					return finish(UNAVAILABLE);
+					return finish(FILE_UNAVAILABLE);
 				}
 				return finish({ status: "image", url });
 			})
 			.catch((error: unknown) => {
 				if (!live) return;
 				releaseSource();
-				// A refused read (including wrong owner or gone) never offers a second
-				// authority or a download. A local format/size failure is different.
-				const status = (error as { status?: unknown } | null)?.status;
-				finish(
-					status === 413
-						? { status: "too_large", canSave: false }
-						: UNAVAILABLE,
-				);
+				// The guarded file lane reports transport/stream outages as 503.
+				// An explicit Save may retry the same bound route, but authority,
+				// expiry and content-envelope refusals never get another action.
+				if (error instanceof TeamBridgeAttachmentError) {
+					if (error.status === 413)
+						return finish({ status: "too_large", canSave: false });
+					if (!text && isRetryableRelay(error))
+						return finish({ status: "unavailable", canSave: true });
+				}
+				return finish(FILE_UNAVAILABLE);
 			});
 		return revoke;
 	}, [current]);
@@ -162,15 +199,19 @@ export function useBridgeFilePreview(
 		? result?.request === current
 			? result.view
 			: OPENING
-		: UNAVAILABLE;
+		: FILE_UNAVAILABLE;
 }
 
 export function BridgeFilePreviewFeedback({
 	state,
 	request,
+	saveDescription,
+	onSaveRefused,
 }: {
 	state: BridgeFilePreviewState;
 	request?: BridgeFilePreviewRequest;
+	saveDescription?: string;
+	onSaveRefused?: () => void;
 }) {
 	useI18nLocale();
 	if (state.status === "opening") {
@@ -188,7 +229,13 @@ export function BridgeFilePreviewFeedback({
 		("canSave" in state && state.canSave);
 	return (
 		<FileViewerState title={bridgePreviewIssue(state.status)}>
-			{canSave && request && <BridgePreviewSave request={request} />}
+			{canSave && request && (
+				<BridgePreviewSave
+					request={request}
+					describedBy={saveDescription}
+					onRefused={onSaveRefused}
+				/>
+			)}
 		</FileViewerState>
 	);
 }
@@ -215,14 +262,37 @@ export function bridgeFileSaveFeedback(
 					: null;
 }
 
-function BridgePreviewSave({
+export function BridgePreviewSave({
 	request: { file, index, readFile },
-}: { request: BridgeFilePreviewRequest }) {
-	const { offersSave, phase, save } = useBridgeFileSave(file, index, readFile);
+	describedBy,
+	onRefused,
+}: {
+	request: BridgeFilePreviewRequest;
+	describedBy?: string;
+	onRefused?: () => void;
+}) {
+	const button = useRef<HTMLButtonElement>(null);
+	const { offersSave, phase, save } = useBridgeFileSave(
+		file,
+		index,
+		readFile,
+		onRefused &&
+			(() => {
+				// The gallery removes an action on a terminal receipt. Keep keyboard
+				// focus in the same dialog, rather than leaving it on the document.
+				if (document.activeElement === button.current)
+					button.current
+						?.closest<HTMLElement>("[role=dialog]")
+						?.focus({ preventScroll: true });
+				onRefused();
+			}),
+	);
 	const status = bridgeFileSaveFeedback(phase);
 	return (
 		<div className="space-y-2">
 			<Button
+				ref={button}
+				aria-describedby={describedBy}
 				size="sm"
 				variant="secondary"
 				aria-disabled={!offersSave || phase === "saving" || undefined}

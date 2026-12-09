@@ -1,12 +1,12 @@
 import { useEverInView } from "@shared/hooks/use-ever-in-view";
 import { t } from "@shared/i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
 	BRIDGE_AUTO_RASTER_MAX_BYTES,
 	type BridgeGalleryImage,
 	canAutoReadRaster,
 } from "./attachment-model";
-import type { BridgeImageSlot } from "./bridge-attachment-group";
+import { type BridgeImageSlot, FileNameLabel } from "./bridge-attachment-group";
 import {
 	type BridgeFilePreviewState,
 	bridgeFileSaveFeedback,
@@ -83,6 +83,7 @@ export function BridgeFileImageTile({
 		if (automatic && seen) admit(binding);
 	}, [automatic, seen, admit, binding]);
 	const trigger = useRef<HTMLButtonElement>(null);
+	const fileNameId = useId();
 	const saveButton = useRef<HTMLButtonElement>(null);
 	const { offersSave, phase, save } = useBridgeFileSave(
 		file,
@@ -103,6 +104,7 @@ export function BridgeFileImageTile({
 			box={slot.box}
 			fit={slot.fit}
 			overflow={slot.overflow}
+			separateOverflow={slot.separateOverflow}
 			label={t("ui.teamBridge.attachments.position", values)}
 			openLabel={t("ui.teamBridge.attachments.open", values)}
 			buttonRef={trigger}
@@ -113,6 +115,14 @@ export function BridgeFileImageTile({
 			}}
 			onDownload={offersSave && allowsSave ? () => void save() : undefined}
 			fileControls={{
+				fileNameId,
+				fileName: (
+					<FileNameLabel
+						id={fileNameId}
+						label={file.displayName ?? ""}
+						available={offersSave}
+					/>
+				),
 				deferred: !view,
 				failure:
 					view && "canSave" in view

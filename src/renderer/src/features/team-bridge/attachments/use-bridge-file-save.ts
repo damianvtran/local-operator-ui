@@ -69,9 +69,10 @@ export function useBridgeFileSave(
 			setPhase("idle");
 		} catch (error) {
 			if (!live.current) return;
-			const status = (error as { status?: unknown } | null)?.status;
+			const receipt = error as { status?: unknown; code?: unknown } | null;
 			const outcome = fileSaveFailure(
-				typeof status === "number" ? status : null,
+				typeof receipt?.status === "number" ? receipt.status : null,
+				receipt?.code,
 			);
 			if (outcome !== "failed") onRefused?.();
 			setPhase(outcome);
