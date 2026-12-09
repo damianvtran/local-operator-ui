@@ -184,6 +184,10 @@ function useRelay(respond) {
 const paint = (child) => act(() => app.render(child));
 const intersect = (target = rootElement.querySelector(cover), visible = true) =>
 	act(() => observers.get(target)([{ target, isIntersecting: visible }]));
+const finishRaster = (worker, bitmap) =>
+	act(() =>
+		worker.dispatchEvent(new MessageEvent("message", { data: bitmap })),
+	);
 
 const noAuthVariants = [
 	["missing member account", () => member({ accountId: undefined })],
@@ -286,22 +290,27 @@ test("audit requires a fresh press under its current owner; a cover is not revie
 	const auditReceipt = receipt({ op: "team_bridge.owner_audit.attachment" });
 	assert.deepEqual(reads, [auditReceipt]);
 	const other = "acct_wrong_cover";
-	await paint(
-		audit({
-			review,
-			scope: {
-				accountId: other,
-				tenantId: tenant,
-				conversationId: room,
-				messageId,
-			},
-		}),
-	);
-	await act(() => pending.resolve(answer()));
-	assert.equal(rootElement.querySelector(cover), null);
+	try {
+		await paint(
+			audit({
+				review,
+				scope: {
+					accountId: other,
+					tenantId: tenant,
+					conversationId: room,
+					messageId,
+				},
+			}),
+		);
+		assert.equal(rootElement.querySelector(cover), null);
+		assert.deepEqual(reads, [auditReceipt]);
+		await act(() => rootElement.querySelector(trigger).click());
+		assert.deepEqual([...reads], [auditReceipt], "no second explicit IPC yet");
+		assert.equal(phase(), "loading");
+	} finally {
+		await act(() => pending.resolve(answer()));
+	}
 	assert.deepEqual(workers, []);
-	assert.deepEqual(reads, [auditReceipt]);
-	await act(() => rootElement.querySelector(trigger).click());
 	assert.deepEqual(reads, [
 		auditReceipt,
 		{ ...auditReceipt, expectedAccountId: other },
@@ -310,27 +319,170 @@ test("audit requires a fresh press under its current owner; a cover is not revie
 	assert.deepEqual(reviewStates, []);
 });
 
-test("one occupied read slot, with queued offscreen rows dropped and late bytes not parsed", async () => {
+test("owner Preview finishes while an abandoned member IPC read is still pending", async () => {
 	const pending = deferred();
-	useRelay(() => pending.promise);
-	await paint(
-		member({
-			message: { ...message, files: [file, { ...file, id: "batt_queued" }] },
-		}),
+	const ownerAccount = "acct_owner_cover";
+	const ownerTenant = "org_owner_cover";
+	const ownerReceipt = receipt({
+		op: "team_bridge.owner_audit.attachment",
+		expectedAccountId: ownerAccount,
+		tenantId: ownerTenant,
+	});
+	useRelay((request) =>
+		request.op === "team_bridge.attachment" ? pending.promise : answer(),
 	);
-	const [first, second] = rootElement.querySelectorAll(cover);
-	await intersect(first);
-	await intersect(second);
-	assert.deepEqual(reads, [receipt()]);
-	await intersect(first, false);
-	await intersect(first);
-	assert.deepEqual(reads, [receipt()]);
-	await intersect(second, false);
-	await paint(member({ accountId: "acct_replaced" }));
-	await act(() => pending.resolve(answer()));
-	assert.deepEqual(reads, [receipt()]);
+	const bitmap = new ImageBitmap();
+	let abandoned;
+	try {
+		await paint(member());
+		abandoned = rootElement.querySelector("canvas");
+		await intersect();
+		assert.deepEqual(reads, [receipt()]);
+		await paint(
+			audit({
+				scope: {
+					accountId: ownerAccount,
+					tenantId: ownerTenant,
+					conversationId: room,
+					messageId,
+				},
+			}),
+		);
+		assert.deepEqual(reads, [receipt()]);
+		await act(() => rootElement.querySelector(trigger).click());
+		assert.deepEqual([...reads], [receipt(), ownerReceipt]);
+		assert.equal(workers.length, 1);
+		await finishRaster(workers[0], bitmap);
+		assert.equal(phase(), "ready");
+		assert.deepEqual(draw, [bitmap]);
+	} finally {
+		await act(() => pending.resolve(answer()));
+	}
+	assert.deepEqual(reads, [receipt(), ownerReceipt]);
+	assert.equal(workers.length, 1);
+	assert.equal(phase(), "ready");
+	assert.deepEqual(draw, [bitmap]);
+	assert.deepEqual([abandoned.width, abandoned.height], [0, 0]);
+});
+
+test("an abandoned eager IPC keeps its slot and never drains offscreen or stale rows", async () => {
+	const pending = deferred();
+	const replacement = "acct_replaced";
+	useRelay((request) =>
+		request.expectedAccountId === replacement ? refusal : pending.promise,
+	);
+	try {
+		await paint(
+			member({
+				message: { ...message, files: [file, { ...file, id: "batt_queued" }] },
+			}),
+		);
+		const [first, second] = rootElement.querySelectorAll(cover);
+		await intersect(first);
+		await intersect(second);
+		assert.deepEqual(reads, [receipt()]);
+		await intersect(first, false);
+		await intersect(first);
+		assert.deepEqual(reads, [receipt()]);
+		await intersect(second, false);
+		assert.equal(second.dataset.bridgePdfCover, "idle");
+		await paint(member({ accountId: replacement }));
+		await intersect();
+		assert.deepEqual([...reads], [receipt()], "no second eager IPC yet");
+		assert.equal(phase(), "loading");
+	} finally {
+		await act(() => pending.resolve(answer()));
+	}
+	assert.deepEqual(reads, [
+		receipt(),
+		receipt({ expectedAccountId: replacement }),
+	]);
 	assert.deepEqual(workers, []);
-	assert.equal(phase(), "idle");
+	assert.equal(phase(), "unavailable");
+});
+
+test("overlapping eager and explicit reads share one raster, discarding a cancelled waiter", async () => {
+	const eager = deferred();
+	const explicit = deferred();
+	const nextId = "batt_next_cover";
+	const nextBytes = new Uint8Array(pdf.length + 1);
+	nextBytes.set(pdf);
+	const ownerReceipt = receipt({ op: "team_bridge.owner_audit.attachment" });
+	useRelay((request) => {
+		if (request.op === "team_bridge.attachment") return eager.promise;
+		return request.attachmentId === nextId
+			? answer(nextBytes)
+			: explicit.promise;
+	});
+	try {
+		await paint(
+			React.createElement(
+				React.Fragment,
+				null,
+				member(),
+				audit({
+					files: [
+						m.toBridgeFileDescriptor(file),
+						m.toBridgeFileDescriptor({
+							...file,
+							id: nextId,
+							size: nextBytes.length,
+						}),
+					],
+				}),
+			),
+		);
+		const [first, next] = rootElement.querySelectorAll(trigger);
+		await intersect();
+		await act(() => first.click());
+		await act(() => next.click());
+		assert.deepEqual([...reads], [receipt(), ownerReceipt]);
+		await act(() => eager.resolve(answer()));
+		assert.equal(workers.length, 1);
+		await act(() => explicit.resolve(answer()));
+		assert.equal(
+			workers.length,
+			1,
+			"no second raster while the eager worker runs",
+		);
+		assert.deepEqual(
+			[...reads],
+			[receipt(), ownerReceipt],
+			"the waiter still owns the explicit lane",
+		);
+
+		await act(() => first.click());
+		assert.deepEqual(reads, [
+			receipt(),
+			ownerReceipt,
+			{ ...ownerReceipt, attachmentId: nextId },
+		]);
+		assert.equal(
+			workers.length,
+			1,
+			"cancelling the waiter did not touch the active worker",
+		);
+		assert.equal(workers[0].terminated, undefined);
+		const firstBitmap = new ImageBitmap();
+		await finishRaster(workers[0], firstBitmap);
+		assert.equal(workers.length, 2);
+		assert.equal(workers[0].terminated, true);
+		assert.deepEqual(new Uint8Array(workers[1].data), nextBytes);
+		const nextBitmap = new ImageBitmap();
+		await finishRaster(workers[1], nextBitmap);
+		assert.deepEqual(draw, [firstBitmap, nextBitmap]);
+		assert.deepEqual(
+			[...rootElement.querySelectorAll(cover)].map(
+				(item) => item.dataset.bridgePdfCover,
+			),
+			["ready", "ready"],
+		);
+	} finally {
+		await act(() => {
+			eager.resolve(refusal);
+			explicit.resolve(refusal);
+		});
+	}
 });
 
 test("a rejected header or oversized response never starts the lazy worker", async () => {
@@ -393,9 +545,7 @@ test("cover bitmap is consumed and released without changing the file or Save", 
 	await intersect();
 	const [worker] = workers;
 	const bitmap = new ImageBitmap();
-	await act(() =>
-		worker.dispatchEvent(new MessageEvent("message", { data: bitmap })),
-	);
+	await finishRaster(worker, bitmap);
 	assert.equal(phase(), "ready");
 	assert.equal(worker.terminated, true);
 	assert.equal(bitmap.closed, true);

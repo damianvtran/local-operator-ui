@@ -44,36 +44,54 @@ export function pdfCoverActivation(
 		: "on-request";
 }
 
-// One read/render per app renderer, even across a room, its open thread, and
-// owner views. An abandoned IPC read still occupies its slot until main replies.
-// Queued offscreen/unmounted rows are removed without starting their reads.
-const queue: (() => Promise<void>)[] = [];
-let running = false;
-function drainQueue() {
-	if (running) return;
-	const next = queue.shift();
-	if (!next) return;
-	running = true;
-	const release = () => {
-		running = false;
-		drainQueue();
+function createCoverQueue() {
+	const normal: (() => Promise<void>)[] = [];
+	const priority: (() => Promise<void>)[] = [];
+	let running = false;
+	const drain = () => {
+		if (running) return;
+		const next = priority.shift() ?? normal.shift();
+		if (!next) return;
+		running = true;
+		void next();
 	};
-	void next().then(release, release);
+	return (signal: AbortSignal, run: () => Promise<void>, prioritize = false) =>
+		new Promise<void>((resolve, reject) => {
+			if (signal.aborted) return resolve();
+			const queue = prioritize ? priority : normal;
+			const discard = () => {
+				const index = queue.indexOf(next);
+				if (index !== -1) queue.splice(index, 1);
+				resolve();
+			};
+			const next = async () => {
+				// Only queued jobs can release on abort. An active read has to
+				// wait for the IPC reply even after its surface is gone.
+				signal.removeEventListener("abort", discard);
+				try {
+					if (!signal.aborted) await run();
+					resolve();
+				} catch (error) {
+					reject(error);
+				} finally {
+					running = false;
+					drain();
+				}
+			};
+			signal.addEventListener("abort", discard, { once: true });
+			queue.push(next);
+			drain();
+		});
 }
 
-function enqueueCover(signal: AbortSignal, run: () => Promise<void>) {
-	const discard = () => {
-		const index = queue.indexOf(next);
-		if (index !== -1) queue.splice(index, 1);
-	};
-	const next = async () => {
-		signal.removeEventListener("abort", discard);
-		if (!signal.aborted) await run();
-	};
-	signal.addEventListener("abort", discard, { once: true });
-	queue.push(next);
-	drainQueue();
-}
+// Per renderer, an automatic read cannot occupy the explicit read lane. Each
+// lane owns at most one input through the raster wait and cleanup, while all
+// surfaces share one worker with priority for queued explicit previews.
+const readLanes = {
+	visible: createCoverQueue(),
+	"on-request": createCoverQueue(),
+};
+const rasterQueue = createCoverQueue();
 
 function CoverSurface({
 	file,
@@ -117,6 +135,27 @@ function CoverSurface({
 			clear();
 			setPhase("unavailable");
 		};
+		const rasterize = async (bytes: Uint8Array, signal: AbortSignal) => {
+			if (!offersPdfCover(boundFile, maxBytes)) return unavailable();
+			const { renderBridgePdfCover } = await import(
+				"./bridge-pdf-cover-renderer"
+			);
+			const bitmap = await renderBridgePdfCover(bytes, signal);
+			try {
+				signal.throwIfAborted();
+				if (!bitmap || !offersPdfCover(boundFile, maxBytes))
+					return unavailable();
+				const context = surface.getContext("2d");
+				if (!context) return unavailable();
+				surface.width = bitmap.width;
+				surface.height = bitmap.height;
+				context.drawImage(bitmap, 0, 0);
+				settled = true;
+				setPhase("ready");
+			} finally {
+				bitmap?.close();
+			}
+		};
 		const start = () => {
 			if (request || settled || disposed) return;
 			const controller = new AbortController();
@@ -124,39 +163,28 @@ function CoverSurface({
 			request = job;
 			const { signal } = controller;
 			setPhase("loading");
-			enqueueCover(signal, async () => {
+			void readLanes[activation](signal, async () => {
 				job.started = true;
-				let bitmap: ImageBitmap | null = null;
-				try {
-					if (!offersPdfCover(boundFile, maxBytes)) return unavailable();
-					const bytes = await readFile(boundFile);
-					signal.throwIfAborted();
-					if (
-						!offersPdfCover(boundFile, maxBytes) ||
-						!hasPdfCoverHeader(bytes, maxBytes)
-					)
-						return unavailable();
-					const { renderBridgePdfCover } = await import(
-						"./bridge-pdf-cover-renderer"
-					);
-					bitmap = await renderBridgePdfCover(bytes, signal);
-					signal.throwIfAborted();
-					if (!bitmap || !offersPdfCover(boundFile, maxBytes))
-						return unavailable();
-					const context = surface.getContext("2d");
-					if (!context) return unavailable();
-					surface.width = bitmap.width;
-					surface.height = bitmap.height;
-					context.drawImage(bitmap, 0, 0);
-					settled = true;
-					setPhase("ready");
-				} catch {
+				if (!offersPdfCover(boundFile, maxBytes)) return unavailable();
+				const bytes = await readFile(boundFile);
+				signal.throwIfAborted();
+				if (
+					!offersPdfCover(boundFile, maxBytes) ||
+					!hasPdfCoverHeader(bytes, maxBytes)
+				)
+					return unavailable();
+				await rasterQueue(
+					signal,
+					() => rasterize(bytes, signal),
+					activation === "on-request",
+				);
+			})
+				.catch(() => {
 					if (!signal.aborted) unavailable();
-				} finally {
-					bitmap?.close();
+				})
+				.finally(() => {
 					if (request === job) request = null;
-				}
-			});
+				});
 		};
 		// Do not leave a cover visible past the recorded deadline if the message
 		// doesn't otherwise rerender. Long retention can exceed a timer's range.
