@@ -17008,6 +17008,26 @@ test("TabRegistry and browser-set-content-rect IPC validate borderRadius, apply 
 	assert.equal(view1.borderRadii.at(-1), 0);
 	assert.equal(isolatedRegistry.presentationContentRect, null);
 
+	// Direct registry calls defensively clamp oversized or invalid borderRadius
+	// to Electron's signed int32 ceiling (`2 ** 31 - 1`) without crashing layout.
+	isolatedRegistry.setContentRect({
+		x: 8,
+		y: 80,
+		width: 900,
+		height: 700,
+		borderRadius: 1e20,
+	});
+	assert.equal(view1.borderRadii.at(-1), 2 ** 31 - 1);
+	isolatedRegistry.setContentRect({
+		x: 8,
+		y: 80,
+		width: 900,
+		height: 700,
+		borderRadius: -0,
+	});
+	assert.equal(Object.is(view1.borderRadii.at(-1), 0), true);
+	isolatedRegistry.setContentRect(null);
+
 	// IPC boundary validates optional borderRadius cleanly.
 	await host.newTab(null);
 	const activeTab = registry.activeTab;
@@ -17046,6 +17066,30 @@ test("TabRegistry and browser-set-content-rect IPC validate borderRadius, apply 
 		});
 		assert.equal(activeTab.view.borderRadii.at(-1), 10);
 
+		// Maximum signed 32-bit int (`2 ** 31 - 1`) is accepted; `-0` normalizes to `+0`.
+		setRect(event, {
+			x: 8,
+			y: 80,
+			width: 800,
+			height: 600,
+			borderRadius: 2 ** 31 - 1,
+		});
+		assert.equal(registry.presentationContentRect.borderRadius, 2 ** 31 - 1);
+		assert.equal(activeTab.view.borderRadii.at(-1), 2 ** 31 - 1);
+
+		setRect(event, {
+			x: 8,
+			y: 80,
+			width: 800,
+			height: 600,
+			borderRadius: -0,
+		});
+		assert.equal(
+			Object.is(registry.presentationContentRect.borderRadius, 0),
+			true,
+		);
+		assert.equal(Object.is(activeTab.view.borderRadii.at(-1), 0), true);
+
 		// Omitting borderRadius clears it back to 0 without error.
 		setRect(event, { x: 8, y: 80, width: 800, height: 600 });
 		assert.deepEqual(registry.presentationContentRect, {
@@ -17056,7 +17100,16 @@ test("TabRegistry and browser-set-content-rect IPC validate borderRadius, apply 
 		});
 		assert.equal(activeTab.view.borderRadii.at(-1), 0);
 
-		for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "10", null]) {
+		for (const bad of [
+			-1,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			2 ** 31,
+			2 ** 31 - 0.4,
+			1e20,
+			"10",
+			null,
+		]) {
 			assert.throws(
 				() =>
 					setRect(event, {

@@ -13,8 +13,11 @@ import type { ReactNode, Ref } from "react";
  *
  * Native `WebContentsView` corners are clipped directly via Electron's
  * `WebContentsView.setBorderRadius` (matching `--workspace-frame-radius`), so
- * neither `/browser` nor Side Canvas needs the old `0.3r` DOM padding moat
- * around the webpage.
+ * neither `/browser` nor Side Canvas (docked or narrow overlay) needs the old
+ * `0.3r` DOM padding moat around the webpage. Because `setBorderRadius` applies
+ * one scalar radius to all four corners on Side Canvas too, `[data-tour-tag="browser-content"]`
+ * mirrors `rounded-(--workspace-frame-radius)` + `overflow-clip` so the live
+ * composite and own-state DOM pages never pop corners when overlays open/close.
  */
 export function BrowserWorkspaceBody({
 	isRoutePage,

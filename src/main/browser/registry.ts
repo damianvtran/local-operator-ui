@@ -206,6 +206,11 @@ export interface TabRef extends SnapshotRef {
 	frameOrigin?: string;
 }
 
+/** Signed 32-bit integer ceiling matching Electron's `WebContentsView.setBorderRadius`
+ * and `Rectangle` bounds (`address-overlay.ts`). Values above this throw `TypeError`
+ * inside Electron's native binding. */
+export const DIP_INT32_MAX = 2 ** 31 - 1;
+
 /** Hard ceiling on concurrently-driven AGENT tabs, mirroring the extension's
  * `MAX_SURFACES = 8` (`extension/src/state.ts:12`).
  *
@@ -1071,9 +1076,15 @@ export class TabRegistry {
 						}
 					: BACKGROUND_VIEWPORT,
 			);
-			const radius =
+			const rawRadius =
 				record.presented && this.contentRect
-					? Math.max(0, Math.round(this.contentRect.borderRadius ?? 0))
+					? this.contentRect.borderRadius
+					: 0;
+			const radius =
+				typeof rawRadius === "number" &&
+				Number.isFinite(rawRadius) &&
+				rawRadius > 0
+					? Math.min(DIP_INT32_MAX, Math.round(rawRadius))
 					: 0;
 			record.view.setBorderRadius?.(radius);
 			record.view.setVisible(record.presented);

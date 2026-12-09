@@ -1006,6 +1006,36 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 [data-browser-viewport-inset="route"] {
 	padding: 0;
 }
+/* Transient browser strips relocated into `/browser`'s outer `[data-browser-route-chrome]`
+ * sit directly above `<WorkspaceFrame variant="browser">`, so suppress their
+ * full-bleed `border-b` (which otherwise cuts across the 8px outer gutters and
+ * draws a hairline above the rounded frame). Semantic washes (`bg-danger-wash`)
+ * align inside the frame's 8px horizontal gutter instead of bleeding edge-to-edge. */
+[data-browser-route-chrome] [data-browser-transient-strip] {
+	border-bottom-width: 0;
+}
+[data-browser-route-chrome]
+	[data-browser-transient-strip][class~="bg-danger-wash"] {
+	margin-inline: var(--workspace-frame-gutter, 8px);
+	margin-block-end: 4px;
+	border-radius: var(--radius-md, 6px);
+}
+/* Opaque `/browser` route omnibox hover (glass off): lifts monotonically on
+ * all 41 dark themes (5% ink into elevated; min ΔE00 2.57, 0 recessions,
+ * resolving `arcade`'s 1.00:1 no-op) and applies a gentle 2% ink step on all
+ * 18 light themes that stays strictly brighter than `surface` (0 polarity flips). */
+html.dark:not([data-glass~="sidebar"]):not([data-glass~="pane"])
+	[data-browser-omnibox][data-surface-ground="surface"]:not(
+		[data-disabled="true"]
+	):not(:has([data-lo-input]:focus-visible)):hover {
+	background-color: color-mix(in srgb, var(--lo-ink) 5%, var(--lo-elevated));
+}
+html:not(.dark):not([data-glass~="sidebar"]):not([data-glass~="pane"])
+	[data-browser-omnibox][data-surface-ground="surface"]:not(
+		[data-disabled="true"]
+	):not(:has([data-lo-input]:focus-visible)):hover {
+	background-color: color-mix(in srgb, var(--lo-ink) 2%, var(--lo-elevated));
+}
 /* The route chrome holds the 40px pill tab strip plus the 40px URL bar on
  * `bg-surface`; reserving both rows while pending keeps 0px vertical shift. */
 :root {

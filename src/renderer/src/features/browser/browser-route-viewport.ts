@@ -1,5 +1,43 @@
 import type { ContentRect } from "./hooks/use-browser-chrome";
 
+/** Signed 32-bit integer ceiling matching Electron's `WebContentsView.setBorderRadius`. */
+const DIP_INT32_MAX = 2 ** 31 - 1;
+const FRAME_RADIUS_FALLBACK = 10;
+
+/**
+ * Resolve the enclosing `[data-workspace-frame]` corner radius in integer DIPs,
+ * or `0` when the browser host is mounted outside a workspace frame.
+ *
+ * Gating on actual `[data-workspace-frame]` containment rather than `isRoutePage`
+ * or `glassSurface` guarantees that narrow overlay Side Canvas sheets — which
+ * still mount inside `<WorkspaceFrame variant="chat">` with `glassSurface = false`
+ * — clip their live `WebContentsView` corners cleanly inside the 10px frame
+ * instead of protruding past the bottom-right corner.
+ */
+export function resolveFrameBorderRadius(element: HTMLElement | null): number {
+	const frame =
+		element?.closest?.<HTMLElement>("[data-workspace-frame]") ?? null;
+	if (!frame) return 0;
+	if (
+		typeof window === "undefined" ||
+		typeof window.getComputedStyle !== "function"
+	) {
+		return FRAME_RADIUS_FALLBACK;
+	}
+	const style = window.getComputedStyle(frame);
+	const customVar = Number.parseFloat(
+		style.getPropertyValue("--workspace-frame-radius"),
+	);
+	if (Number.isFinite(customVar) && customVar >= 0) {
+		return Math.min(DIP_INT32_MAX, Math.round(customVar));
+	}
+	const corner = Number.parseFloat(style.borderTopLeftRadius);
+	if (Number.isFinite(corner) && corner > 0) {
+		return Math.min(DIP_INT32_MAX, Math.round(corner));
+	}
+	return FRAME_RADIUS_FALLBACK;
+}
+
 /** Measure the DOM host and preserve inward containment when rounding to
  * Electron's integer DIPs; withdraw the native view if no box remains.
  * Forward a positive `borderRadius` so Electron clips `WebContentsView`
@@ -18,7 +56,7 @@ export function measureBrowserRouteRect(
 		typeof borderRadius === "number" &&
 		Number.isFinite(borderRadius) &&
 		borderRadius > 0
-			? Math.round(borderRadius)
+			? Math.min(DIP_INT32_MAX, Math.round(borderRadius))
 			: 0;
 	return roundedRadius > 0
 		? { x, y, width, height, borderRadius: roundedRadius }

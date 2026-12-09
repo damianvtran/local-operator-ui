@@ -1942,6 +1942,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			>
 				<div
 					data-browser-omnibox=""
+					data-surface-ground={surfaceGround}
 					data-disabled={disabled ? "true" : undefined}
 					dir="ltr"
 					className={cn(
@@ -1954,7 +1955,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						disabled
 							? "bg-sunken"
 							: surfaceGround === "surface"
-								? "bg-elevated hover:bg-row-hover has-[[data-lo-input]:focus-visible]:bg-elevated"
+								? "bg-elevated"
 								: surfaceGround === "elevated"
 									? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
 									: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
@@ -2133,11 +2134,15 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 							   node must not be a second live region (round 3, U18). Below the
 							   width the sentence can share with typed text it is description
 							   only, never painted over the address. */
-							className={
+							className={cn(
 								narrow
 									? "sr-only"
-									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full bg-elevated px-2 text-meta text-ink-dim @[342px]/addressfield:block"
-							}
+									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full text-meta text-ink-dim @[342px]/addressfield:block",
+								!narrow &&
+									(surfaceGround === "surface"
+										? "bg-surface px-2"
+										: "bg-elevated px-2"),
+							)}
 							data-tour-tag="browser-address-unavailable"
 						>
 							{standingText}

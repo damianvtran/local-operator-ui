@@ -38,6 +38,7 @@ import {
 } from "../../../../../shared/internal-pages";
 import {
 	measureBrowserRouteRect,
+	resolveFrameBorderRadius,
 	trackBrowserRouteRect,
 } from "../browser-route-viewport";
 import {
@@ -735,38 +736,45 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	// Overview Card tier change, or divider movement without changing contentRef
 	// width/height). Both route and embedded hosts therefore share
 	// `measureBrowserRouteRect` (inward integer DIPs + native `borderRadius`
-	// matching `--workspace-frame-radius`, replacing the old `0.3r` padding moat)
-	// and `trackBrowserRouteRect` (rAF diffing that emits zero IPC when bounds
-	// and radius are unchanged, and synchronously reports `null` on unmount so
+	// resolved from actual `[data-workspace-frame]` containment, replacing the
+	// old `0.3r` padding moat in both docked and narrow overlay Side Canvas) and
+	// `trackBrowserRouteRect` (rAF diffing that emits zero IPC when bounds and
+	// radius are unchanged, and synchronously reports `null` on unmount so
 	// switching to any non-browser tab hides the native view).
+	const [inWorkspaceFrame, setInWorkspaceFrame] = useState(isRoutePage);
 	const borderRadiusRef = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-read frame containment and radius when host presentation mode changes.
 	useLayoutEffect(() => {
-		if (!viewportReady || (!isRoutePage && !glassSurface)) {
+		if (!viewportReady) {
 			borderRadiusRef.current = 0;
 			return;
 		}
 		const element = contentRef.current;
-		if (!element) {
-			borderRadiusRef.current = 10;
-			return;
-		}
-		const source =
-			element.closest<HTMLElement>("[data-workspace-frame]") ?? element;
-		const raw = window
-			.getComputedStyle(source)
-			.getPropertyValue("--workspace-frame-radius");
-		const parsed = Number.parseFloat(raw);
-		borderRadiusRef.current =
-			Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : 10;
-	}, [viewportReady, isRoutePage, glassSurface]);
+		const framed = Boolean(element?.closest?.("[data-workspace-frame]"));
+		setInWorkspaceFrame(framed);
+		borderRadiusRef.current = resolveFrameBorderRadius(element);
+	}, [viewportReady, isRoutePage, glassSurface, chromeMode]);
 
 	useLayoutEffect(() => {
 		if (!viewportReady) return;
 		const element = contentRef.current;
 		if (!element) return;
-		// Both the native host and overlay hit tests read the same safe box.
-		const readRect = () =>
-			measureBrowserRouteRect(element, borderRadiusRef.current);
+		// Check live `[data-workspace-frame]` containment directly on `element`
+		// so responsive docked <-> overlay transitions cannot read a stale radius,
+		// while avoiding per-frame `getComputedStyle` calls in steady state.
+		let lastFramed: boolean | null = null;
+		const readRect = () => {
+			const framed = Boolean(element.closest?.("[data-workspace-frame]"));
+			if (framed !== lastFramed) {
+				const changedAfterMount = lastFramed !== null;
+				lastFramed = framed;
+				borderRadiusRef.current = framed
+					? resolveFrameBorderRadius(element)
+					: 0;
+				if (changedAfterMount) setInWorkspaceFrame(framed);
+			}
+			return measureBrowserRouteRect(element, borderRadiusRef.current);
+		};
 		const unregisterRect = registerBrowserViewRect(readRect);
 		const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
 		return () => {
@@ -1497,6 +1505,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			{chrome.error && (
 				<output
 					className="flex items-center gap-2 border-control border-b bg-danger-wash px-3 py-1.5"
+					data-browser-transient-strip=""
 					data-tour-tag="browser-error"
 				>
 					<p className="min-w-0 grow text-body-sm text-ink">{chrome.error}</p>
@@ -1602,10 +1611,18 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					className={cn(
 						"relative min-h-0 min-w-0 grow",
 						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
+						// Match Electron's 4-corner `WebContentsView.setBorderRadius` clip
+						// so `<BrowserLiveComposite>` and own-state DOM pages never pop
+						// between 10px rounded and 0px square when overlays open/close.
+						inWorkspaceFrame && "rounded-(--workspace-frame-radius)",
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.
-						dockFullWidth && "overflow-hidden",
+						// Otherwise use `overflow-clip` (never `overflow-hidden`, which
+						// creates a scroll container) to clip canvas/DOM corners cleanly.
+						dockFullWidth
+							? "overflow-hidden"
+							: inWorkspaceFrame && "overflow-clip",
 					)}
 					data-tour-tag="browser-content"
 					data-titlebar-no-drag=""

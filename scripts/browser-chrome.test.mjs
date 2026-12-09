@@ -4479,9 +4479,26 @@ const SURFACE_ROW_RE = /data-browser-address-row=""[^>]*bg-surface/;
 const SURFACE_ROW_BORDERLESS_RE = /data-browser-address-row=""[^>]*border-0/;
 const SURFACE_ROW_PX2_RE = /data-browser-address-row=""[^>]*px-2(?!\.5)/;
 const SURFACE_OMNIBOX_ELEVATED_RE =
-	/data-browser-omnibox=""[^>]*bg-elevated[^>]*hover:bg-row-hover/;
+	/data-browser-omnibox=""[^>]*data-surface-ground="surface"[^>]*bg-elevated/;
+const SURFACE_OMNIBOX_NO_ROW_HOVER_RE =
+	/data-browser-omnibox=""[^>]*hover:bg-row-hover/;
 const SURFACE_PROGRESS_INSET_RE =
 	/data-browser-load-progress="[^"]*"[^>]*inset-x-3/;
+const OPAQUE_OMNIBOX_DARK_HOVER_RE =
+	/html\.dark:not\(\[data-glass~="sidebar"\]\):not\(\[data-glass~="pane"\]\)\s*\[data-browser-omnibox\]\[data-surface-ground="surface"\]:not\(\s*\[data-disabled="true"\]\s*\):not\(:has\(\[data-lo-input\]:focus-visible\)\):hover\s*\{\s*background-color: color-mix\(in srgb, var\(--lo-ink\) 5%, var\(--lo-elevated\)\);\s*\}/;
+const OPAQUE_OMNIBOX_LIGHT_HOVER_RE =
+	/html:not\(\.dark\):not\(\[data-glass~="sidebar"\]\):not\(\[data-glass~="pane"\]\)\s*\[data-browser-omnibox\]\[data-surface-ground="surface"\]:not\(\s*\[data-disabled="true"\]\s*\):not\(:has\(\[data-lo-input\]:focus-visible\)\):hover\s*\{\s*background-color: color-mix\(in srgb, var\(--lo-ink\) 2%, var\(--lo-elevated\)\);\s*\}/;
+const ROUTE_TRANSIENT_BORDERLESS_RE =
+	/\[data-browser-route-chrome\] \[data-browser-transient-strip\] \{\s*border-bottom-width: 0;\s*\}/;
+const ROUTE_DANGER_STRIP_INSET_RE =
+	/\[data-browser-route-chrome\]\s*\[data-browser-transient-strip\]\[class~="bg-danger-wash"\] \{\s*margin-inline: var\(--workspace-frame-gutter, 8px\);/;
+const STANDING_HINT_SURFACE_RE =
+	/surfaceGround === "surface"\s*\?\s*"bg-surface px-2"\s*:\s*"bg-elevated px-2"/;
+const THEME_BLOCK_RE = /\[data-theme="([^"]+)"\]\s*\{([^}]+)\}/g;
+const LO_SURFACE_HEX_RE = /--lo-surface:\s*(#[0-9a-fA-F]{6})/;
+const LO_ELEVATED_HEX_RE = /--lo-elevated:\s*(#[0-9a-fA-F]{6})/;
+const LO_INK_HEX_RE = /--lo-ink:\s*(#[0-9a-fA-F]{6})/;
+const LO_CANVAS_HEX_RE = /--lo-canvas:\s*(#[0-9a-fA-F]{6})/;
 const EMBEDDED_ROW_TRANSPARENT_RE =
 	/data-browser-address-row=""[^>]*bg-transparent/;
 const EMBEDDED_OMNIBOX_SURFACE_RE =
@@ -4533,6 +4550,11 @@ test("browser chrome blends seamlessly: unified bg-surface on /browser, bg-trans
 	assert.doesNotMatch(routeBar, ROW_HAS_BORDER_RE);
 	assert.match(routeBar, /data-browser-omnibox=""[^>]*max-w-\[740px\]/);
 	assert.match(routeBar, SURFACE_OMNIBOX_ELEVATED_RE);
+	assert.doesNotMatch(
+		routeBar,
+		SURFACE_OMNIBOX_NO_ROW_HOVER_RE,
+		"route omnibox uses monotonic CSS hover instead of hover:bg-row-hover",
+	);
 	assert.match(routeBar, SURFACE_PROGRESS_INSET_RE);
 	assert.match(routeBar, /data-browser-omnibox-display=""/);
 	assert.match(routeBar, /docs\.github\.com/);
@@ -4661,7 +4683,95 @@ test("Wave 1 remediation: omnibox focus scoping, glass/forced-colors scoping, RT
 	assert.match(cssSrc, GLASS_DISABLED_OMNIBOX_RE);
 	assert.match(cssSrc, GLASS_NESTED_CHROME_CLEAR_RE);
 	assert.match(cssSrc, GLASS_SIDEBAR_CHROME_HOVER_RE);
+	assert.match(cssSrc, OPAQUE_OMNIBOX_DARK_HOVER_RE);
+	assert.match(cssSrc, OPAQUE_OMNIBOX_LIGHT_HOVER_RE);
+	assert.match(cssSrc, ROUTE_TRANSIENT_BORDERLESS_RE);
+	assert.match(cssSrc, ROUTE_DANGER_STRIP_INSET_RE);
 	assert.match(cssSrc, FORCED_COLORS_HIDE_DISPLAY_RE);
 	assert.match(cssSrc, FIND_INPUT_FOCUS_RE);
 	assert.match(cssSrc, OMNIBOX_OVERFLOW_MASK_RE);
+	assert.match(urlBarSrc, STANDING_HINT_SURFACE_RE);
+
+	// All 6 transient strips + error bar carry data-browser-transient-strip so
+	// `/browser` suppresses full-bleed border-b and clears neutral bg-surface
+	// strips under both `sidebar` and `pane` Window Glass.
+	for (const stripPath of [
+		"src/renderer/src/features/browser/components/browser-file-transfer-row.tsx",
+		"src/renderer/src/features/browser/components/browser-extensions-page.tsx",
+		"src/renderer/src/features/browser/components/browser-media-permission-prompt.tsx",
+		"src/renderer/src/features/browser/components/browser-passkey-notice.tsx",
+		"src/renderer/src/features/browser/components/browser-consent-bar.tsx",
+		"src/renderer/src/features/browser/components/browser-surface.tsx",
+	]) {
+		const src = shippedSource(stripPath);
+		assert.ok(
+			src.includes('data-browser-transient-strip=""'),
+			`${stripPath} marks transient strip for /browser borderless chrome`,
+		);
+	}
+	assert.ok(
+		shippedSource(
+			"src/renderer/src/features/browser/components/browser-file-transfer-row.tsx",
+		).includes('data-glass-region={refusing ? undefined : "chrome"}'),
+		"refusing file-transfer strip preserves bg-danger-wash while non-refusing clears on glass",
+	);
+});
+
+test("D3: opaque /browser omnibox hover (5% dark / 2% light ink into elevated) never recedes on dark themes or flips below surface on light themes across all 59 palettes", async () => {
+	const { deltaE, lum, toLab } = await import(
+		"../src/shared/theme-engine/color.mjs"
+	);
+	const generated = readFileSync(
+		"src/renderer/src/styles/themes.generated.css",
+		"utf8",
+	);
+	const hexToRgb = (hex) => [
+		Number.parseInt(hex.slice(1, 3), 16),
+		Number.parseInt(hex.slice(3, 5), 16),
+		Number.parseInt(hex.slice(5, 7), 16),
+	];
+	const mixHex = (a, b, pctA) => {
+		const ra = hexToRgb(a);
+		const rb = hexToRgb(b);
+		const t = pctA / 100;
+		const ch = (x, y) =>
+			Math.round(x * t + y * (1 - t))
+				.toString(16)
+				.padStart(2, "0");
+		return `#${ch(ra[0], rb[0])}${ch(ra[1], rb[1])}${ch(ra[2], rb[2])}`;
+	};
+	let count = 0;
+	for (const [, name, body] of generated.matchAll(THEME_BLOCK_RE)) {
+		const surface = body.match(LO_SURFACE_HEX_RE)?.[1];
+		const elevated = body.match(LO_ELEVATED_HEX_RE)?.[1];
+		const ink = body.match(LO_INK_HEX_RE)?.[1];
+		const canvas = body.match(LO_CANVAS_HEX_RE)?.[1];
+		if (!surface || !elevated || !ink || !canvas) continue;
+		count++;
+		const isDark = lum(canvas) < 0.2;
+		const hover = mixHex(ink, elevated, isDark ? 5 : 2);
+		const lSurface = toLab(surface)[0];
+		const lElevated = toLab(elevated)[0];
+		const lHover = toLab(hover)[0];
+		if (isDark) {
+			assert.ok(
+				lHover > lElevated,
+				`${name} (dark): omnibox hover must lift brighter than elevated (${lHover} > ${lElevated})`,
+			);
+			assert.ok(
+				deltaE(elevated, hover) >= 2.0,
+				`${name} (dark): omnibox hover must be perceptible (ΔE00 >= 2.0, got ${deltaE(elevated, hover).toFixed(2)})`,
+			);
+		} else {
+			assert.ok(
+				lHover > lSurface,
+				`${name} (light): omnibox hover must remain brighter than surface (${lHover} > ${lSurface})`,
+			);
+			assert.ok(
+				deltaE(elevated, hover) >= 0.7,
+				`${name} (light): omnibox hover must step visibly off elevated (got ${deltaE(elevated, hover).toFixed(2)})`,
+			);
+		}
+	}
+	assert.equal(count, 59, "verified all 59 shipped palettes");
 });

@@ -77,6 +77,13 @@ test("the route viewport removes the 3px moat, keeps inward DIPs, and forwards n
 		height: 811,
 		borderRadius: 10,
 	});
+	assert.deepEqual(measureBrowserRouteRect(host, 1e20), {
+		x: 9,
+		y: 81,
+		width: 683,
+		height: 811,
+		borderRadius: 2 ** 31 - 1,
+	});
 	for (const ignored of [0, -4, Number.NaN, Number.POSITIVE_INFINITY]) {
 		assert.deepEqual(measureBrowserRouteRect(host, ignored), {
 			x: 9,
@@ -97,6 +104,49 @@ test("the route viewport removes the 3px moat, keeps inward DIPs, and forwards n
 			null,
 		);
 	}
+});
+
+test("resolveFrameBorderRadius gates on actual [data-workspace-frame] containment (covering narrow overlay Side Canvas)", () => {
+	const makeWindow = (radiusVar, cornerPx = "") => ({
+		getComputedStyle: () => ({
+			getPropertyValue: (name) =>
+				name === "--workspace-frame-radius" ? radiusVar : "",
+			borderTopLeftRadius: cornerPx,
+		}),
+	});
+	const frameNode = { id: "workspace-frame" };
+	const insideFrame = {
+		closest: (sel) => (sel === "[data-workspace-frame]" ? frameNode : null),
+	};
+	const outsideFrame = {
+		closest: () => null,
+	};
+
+	const withCssVar = compile(viewportPath, { window: makeWindow("10px") });
+	assert.equal(
+		withCssVar.resolveFrameBorderRadius(insideFrame),
+		10,
+		"embedded surface inside [data-workspace-frame] (including narrow overlay Side Canvas) receives 10px radius",
+	);
+	assert.equal(
+		withCssVar.resolveFrameBorderRadius(outsideFrame),
+		0,
+		"surface mounted outside [data-workspace-frame] receives 0",
+	);
+	assert.equal(withCssVar.resolveFrameBorderRadius(null), 0);
+
+	const withCornerFallback = compile(viewportPath, {
+		window: makeWindow("", "12px"),
+	});
+	assert.equal(withCornerFallback.resolveFrameBorderRadius(insideFrame), 12);
+
+	const withJsdomFallback = compile(viewportPath, {
+		window: makeWindow("", ""),
+	});
+	assert.equal(withJsdomFallback.resolveFrameBorderRadius(insideFrame), 10);
+
+	const withExplicitZero = compile(viewportPath, { window: makeWindow("0px") });
+	assert.equal(withExplicitZero.resolveFrameBorderRadius(insideFrame), 0);
 });
 
 test("the route reports motion and borderRadius changes without resize, shares overlay bounds, and clears on detach", () => {
