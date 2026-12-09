@@ -297,18 +297,15 @@ const STRUCTURAL_CALL_SITES = [
 	},
 	{
 		/*
-		 * The active tab's three edges. The tab takes the page's own ground - `elevated`
-		 * since the drawer's-rung remediation moved the fill and its notch with the
-		 * page - whose step away from the strip's `sunken` is a depth cue rather than a
-		 * marker (1.18-1.55:1 across the palettes), so the `border-control` edge is what
-		 * makes the selected tab survive a glance (design round 3, D18; spec §6).
-		 * Reverting it to `border-transparent` (what the tab looked like as a button) or
-		 * to `hairline` keeps the palette rows green.
+		 * The active browser pill tab in the outer 40px `surface` shell bar:
+		 * borderless `elevated` pill with `font-medium` + `ink` text (matching
+		 * docked Right Canvas active pills), with its fill step off `surface`
+		 * asserted in `PERCEPTIBLE` and `ink` on `elevated` asserted in `CONTROLS`.
 		 */
 		what: "browser active tab edges",
 		file: "src/renderer/src/features/browser/components/browser-tab-strip.tsx",
-		must: "border-control border-x border-t bg-elevated text-ink",
-		why: "the active tab's only marker a glance can find is its `border-control` edge; the fill step to the strip is 1.18-1.55:1 across the palettes - a depth cue, not a boundary - so the edge is the whole marker",
+		must: "bg-elevated font-medium text-ink",
+		why: "the active pill tab separates from the outer `surface` shell bar by its `elevated` fill step and `font-medium` + `ink` label; dropping back to transparent or muted ink would erase the active tab state",
 	},
 	{
 		/*

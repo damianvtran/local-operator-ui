@@ -50,3 +50,24 @@ export function pointerIsAfterTab(
 ): boolean {
 	return direction === "rtl" ? clientX < midpoint : clientX > midpoint;
 }
+
+/**
+ * Snapshot rendered pill widths by tab id on `pointerdown` of a close button
+ * so rapid consecutive closes keep the next close target stationary under the
+ * pointer until the pointer leaves the strip (matching ChatGPT & Right Canvas).
+ */
+export function captureBrowserTabWidthLock(
+	elements: ReadonlyMap<
+		number,
+		{ getBoundingClientRect: () => { width: number } }
+	>,
+): Record<number, number> {
+	const widths: Record<number, number> = {};
+	for (const [tabId, node] of elements.entries()) {
+		const width = Math.round(node.getBoundingClientRect().width);
+		if (width > 0) {
+			widths[tabId] = width;
+		}
+	}
+	return widths;
+}

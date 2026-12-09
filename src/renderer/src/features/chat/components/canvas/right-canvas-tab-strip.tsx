@@ -308,6 +308,20 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 			};
 		}, [updateOverflow]);
 
+		// Translate vertical wheel scroll into horizontal scroll when tabs overflow.
+		useEffect(() => {
+			const el = tablistRef.current;
+			if (!el) return;
+			const onWheel = (event: WheelEvent) => {
+				if (el.scrollWidth <= el.clientWidth) return;
+				if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+				event.preventDefault();
+				el.scrollLeft += event.deltaY;
+			};
+			el.addEventListener("wheel", onWheel, { passive: false });
+			return () => el.removeEventListener("wheel", onWheel);
+		}, []);
+
 		useEffect(() => {
 			if (tabs.length >= 0) {
 				updateOverflow();
@@ -696,14 +710,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 
 		const newTabControl = (
 			<DropdownMenu modal={false}>
-				<Tooltip content={t("ui.canvas.right_strip.new_tab")}>
+				<Tooltip side="top" content={t("ui.canvas.right_strip.new_tab")}>
 					<DropdownMenuTrigger asChild>
 						<Button
 							variant="ghost"
 							size="icon-sm"
 							data-right-canvas-new-tab=""
 							aria-label={t("ui.canvas.right_strip.new_tab")}
-							className="size-7 rounded-sm [&_svg]:size-3.5"
+							className="size-7 rounded-full [&_svg]:size-3.5"
 						>
 							<Plus aria-hidden="true" />
 						</Button>
@@ -774,14 +788,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		);
 
 		const closeCanvasControl = (
-			<Tooltip content={t("ui.canvas.right_strip.close_canvas")}>
+			<Tooltip side="top" content={t("ui.canvas.right_strip.close_canvas")}>
 				<Button
 					variant="ghost"
 					size="icon-sm"
 					data-right-canvas-close=""
 					aria-label={t("ui.canvas.right_strip.close_canvas")}
 					onClick={onCloseCanvas}
-					className="size-7 rounded-sm [&_svg]:size-3.5"
+					className="size-7 rounded-full [&_svg]:size-3.5"
 				>
 					<PanelRightClose aria-hidden="true" className="rtl:-scale-x-100" />
 				</Button>
@@ -874,7 +888,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 										: undefined
 								}
 								className={cn(
-									"group relative flex h-7 min-w-[76px] max-w-[184px] shrink-0 select-none items-center rounded-sm transition-colors",
+									"group relative flex h-7 min-w-[76px] max-w-[184px] shrink-0 select-none items-center rounded-full transition-colors",
 									isActive
 										? isHeaderSurface
 											? "bg-elevated font-medium text-ink"
@@ -910,7 +924,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									}}
 									onKeyDown={(event) => handleTabKeyDown(event, index)}
 									className={cn(
-										"flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start text-body-sm focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
+										"flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-full text-start text-body-sm focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
 										isActive ? "ps-2.5 pe-7" : "px-2.5",
 									)}
 								>
@@ -956,7 +970,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 										handleCloseTab(tab);
 									}}
 									className={cn(
-										"absolute end-0.5 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
+										"absolute end-0.5 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
 										isActive
 											? "opacity-100"
 											: "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",

@@ -554,7 +554,9 @@ function assertFrameGround(route, audit, coverage, tag) {
 		: coverage === "full"
 			? Number(
 					audit.vars[
-						role === "pane" ? "--lo-glass-a-elevated" : "--lo-glass-a-canvas"
+						role === "pane" && route.hash !== "#/browser"
+							? "--lo-glass-a-elevated"
+							: "--lo-glass-a-canvas"
 					],
 				)
 			: 1;
@@ -611,7 +613,7 @@ const EXPECT = {
 		pageSidebar: "surface",
 		canvas: null,
 		content: null,
-		chrome: null,
+		chrome: "surface",
 		panel: null,
 	},
 };
@@ -656,16 +658,16 @@ for (const [themeName, label] of [
 			 * endpoint through the address row so the audit sees that state. */
 			const openLivePage = async () => {
 				await go({ hash: "#/browser", must: ["sidebar"] });
-				/* Until a page is live, the outer band and body are adjacent elevated
-				 * planes. The nested tab strip must stay clear to avoid double alpha.
-				 * A reused app may already be live, making the empty read inapplicable. */
+				/* The outer `[data-browser-route-chrome]` paints continuous shell surface
+				 * glass in BOTH start-page and live states; nested chrome regions stay
+				 * transparent to avoid double alpha. */
 				const startBars = await cdp.ev(String.raw`(() => {
           if (!(document.documentElement.dataset.glass ?? "").split(" ").includes("pane")) return null;
           if (document.querySelector("[data-glass-chrome-live]")) return null;
           const alpha = (c) => { if (!c || c === "transparent") return 0; const m = c.match(/^(?:rgba?\(|color\(srgb )([^)]*)\)$/); if (m) { const parts = m[1].split(/[,\/]\s*|\s+/).filter(Boolean); return parts.length > 3 ? Number(parts[3]) : 1; } return 1; };
           const band = document.querySelector("[data-browser-route-chrome]");
           const nested = [...(band?.querySelectorAll('[data-glass-region="chrome"]') ?? [])];
-          return { band: band ? alpha(getComputedStyle(band).backgroundColor) : null, nested: nested.map((el) => alpha(getComputedStyle(el).backgroundColor)), elevated: Number(getComputedStyle(document.documentElement).getPropertyValue("--lo-glass-a-elevated")) };
+          return { band: band ? alpha(getComputedStyle(band).backgroundColor) : null, nested: nested.map((el) => alpha(getComputedStyle(el).backgroundColor)), surface: Number(getComputedStyle(document.documentElement).getPropertyValue("--lo-glass-a-surface")) };
         })()`);
 				if (startBars !== null) {
 					assert.notEqual(
@@ -674,8 +676,8 @@ for (const [themeName, label] of [
 						`${label}: start page chrome band`,
 					);
 					assert.ok(
-						Math.abs(startBars.band - startBars.elevated) <= TOLERANCE,
-						`${label}: non-live band uses elevated alpha`,
+						Math.abs(startBars.band - startBars.surface) <= TOLERANCE,
+						`${label}: outer route chrome band uses continuous surface alpha`,
 					);
 					assert.ok(
 						startBars.nested.length > 0,

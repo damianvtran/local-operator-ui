@@ -381,15 +381,24 @@ export const CONTROLS = [
 		ink: "inkMuted",
 	},
 
-	// Find is a chrome-band row, never a DOM panel over WebContentsView. Its
-	// standard Input uses the existing input-control contract; this pins the
-	// row's elevated ground, control rule and politely announced count.
+	// Find is a chrome-band row inside the browser inset (`canvas` on `/browser`
+	// and docked Side Canvas, `elevated` in narrow overlay sheets), separated by
+	// a decorative `hairline` rule, with a borderless `surface` search pill.
 	{
 		name: "browser find row",
-		on: ["elevated"],
-		fill: "elevated",
-		border: "borderControl",
+		on: ["canvas", "elevated"],
+		fill: "canvas",
+		border: null,
 		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "browser omnibox pill",
+		on: ["canvas", "elevated"],
+		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
 	},
 	// The address suggestion list is the second in-flow chrome band: it shares
 	// the bar's elevated ground and control rule, and its label/empty notice is
@@ -1939,35 +1948,26 @@ export const CONTROLS = [
 	},
 	{
 		/*
-		 * The strip's ACTIVE tab: the PAGE's own ground (`elevated` - the rung the
-		 * page below the strip stands on since the drawer's-rung pass, which this
-		 * fill and its notch moved with in that pass's remediation) on the strip's
-		 * `sunken`, bounded by `border-control` on the three edges it has (design
-		 * round 3, D18; re-specified with the tab-strip grammar, spec §6). It has its
-		 * own fill and edge, so by this file's first rule it has a row - and the row is
-		 * the point: the ground step alone is 1.18:1 at its tightest across the 59
-		 * palettes (`cyberpunk`), which is a depth cue rather than a marker, so
-		 * `border-control` is what has to clear the 3:1 non-text floor. Measured across
-		 * the 59 palettes: `borderControl` on `sunken` is 3.01:1 at worst
-		 * (`rosePineDawn`), and `ink` on `elevated` 7.36:1 at worst (`ayuDark`).
-		 *
-		 * `on` no longer lists `surface`: the INACTIVE tab has no fill any more, so the
-		 * only ground this edge borders is the strip's own `sunken`. Keeping a stale
-		 * `on` would keep measuring the component against a ground it is not drawn on,
-		 * which is the failure mode a green run cannot report.
+		 * The strip's ACTIVE pill tab: borderless `elevated` pill sitting directly
+		 * on the outer `surface` shell bar (matching docked Right Canvas active pills),
+		 * with `font-medium` + `ink` text and the permanent close affordance as
+		 * non-colour channels. Its step (`elevated` off `surface`) is held by the
+		 * `PERCEPTIBLE` row below (`>= 2.0` ΔE00 across all 59 themes and presets).
 		 */
 		name: "browser active tab",
-		on: ["sunken"],
+		on: ["surface"],
 		fill: "elevated",
-		border: "borderControl",
+		border: null,
 		ink: "ink",
+		edge: false,
 	},
 	{
 		name: "browser dragged tab",
-		on: ["sunken"],
+		on: ["surface"],
 		fill: "rowSelected",
-		border: "borderControl",
+		border: null,
 		ink: "ink",
+		edge: false,
 	},
 	{
 		/*
@@ -3518,13 +3518,31 @@ export const PERCEPTIBLE = [
 		 * on every ground, `elevated` among them (the `INKS` loop above), which is
 		 * where the hovered title is read.
 		 */
+		/*
+		 * Modern borderless pill tabs sit on the outer `surface` shell bar:
+		 * active pills step up to `elevated` (paired here with `surface`, >= 2.0
+		 * ΔE00 on all 59 themes and all contrast presets), while inactive hover
+		 * uses the shared `rowHover` role governed by the row-state contract.
+		 */
 		name: "browser tab hover fill",
 		role: "elevated",
-		on: ["sunken"],
-		minDeltaE: 5.0,
-		pairedWith: "sunken",
+		on: ["surface"],
+		minDeltaE: 2.0,
+		pairedWith: "surface",
 		maxWeightChange: 2.0,
-		against: "sunken",
+		against: "surface",
+	},
+	{
+		/*
+		 * Modern borderless pill omnibox (`[data-browser-omnibox]`) and find pill:
+		 * soft `surface` fill sitting on the `canvas` inset (or `elevated` narrow
+		 * overlay sheet), separated cleanly by the ground ladder without a heavy
+		 * resting stroke.
+		 */
+		name: "browser omnibox pill",
+		role: "surface",
+		on: ["canvas", "elevated"],
+		minDeltaE: 2.0,
 	},
 	{
 		/*

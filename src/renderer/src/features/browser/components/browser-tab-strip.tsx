@@ -50,10 +50,13 @@ import {
 	sessionDisplayName,
 } from "../model/tab-index-model";
 import {
+	captureBrowserTabWidthLock,
 	physicalMoveTarget,
 	physicalScrollEdges,
 	pointerIsAfterTab,
 } from "./browser-tab-direction";
+
+export { captureBrowserTabWidthLock };
 
 /**
  * The tab strip. Design: docs/design/ui-browser-tab.md 6.1 (the controls), 6.2
@@ -514,6 +517,11 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 	const [overflowOpen, setOverflowOpen] = useState(false);
 	const stripRootRef = useRef<HTMLDivElement | null>(null);
 	const scrollerRef = useRef<HTMLDivElement | null>(null);
+	const tabWrapperRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+	const [lockedWidths, setLockedWidths] = useState<Record<
+		number,
+		number
+	> | null>(null);
 	/** The pinned control's own element, so dismissing the list hands focus back to the
 	 * control that opened it — the same contract the actions menu has with its trigger
 	 * (UX round 2, U9). */
@@ -792,6 +800,45 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 	const [viewportWidth, setViewportWidth] = useState(0);
 	const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 	const hasOverflow = scrollEdges.left || scrollEdges.right;
+	const overflowStart =
+		direction === "rtl" ? scrollEdges.right : scrollEdges.left;
+	const overflowEnd =
+		direction === "rtl" ? scrollEdges.left : scrollEdges.right;
+
+	const handleClosePointerDown = useCallback(() => {
+		if (lockedWidths !== null) return;
+		const captured = captureBrowserTabWidthLock(tabWrapperRefs.current);
+		if (Object.keys(captured).length > 0) {
+			setLockedWidths(captured);
+		}
+	}, [lockedWidths]);
+
+	const handleStripPointerLeave = useCallback(() => {
+		if (lockedWidths !== null) {
+			setLockedWidths(null);
+		}
+	}, [lockedWidths]);
+
+	// Release pointer-close width lock if all tabs close.
+	useEffect(() => {
+		if (tabs.length === 0 && lockedWidths !== null) {
+			setLockedWidths(null);
+		}
+	}, [tabs.length, lockedWidths]);
+
+	// Translate vertical wheel scroll into horizontal scroll when tabs overflow.
+	useEffect(() => {
+		const el = scrollerRef.current;
+		if (!el) return;
+		const onWheel = (event: WheelEvent) => {
+			if (el.scrollWidth <= el.clientWidth) return;
+			if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+			event.preventDefault();
+			el.scrollLeft += event.deltaY;
+		};
+		el.addEventListener("wheel", onWheel, { passive: false });
+		return () => el.removeEventListener("wheel", onWheel);
+	}, []);
 	/* Main and overflow headings must describe the SAME contiguous rendered runs.
 	 * Human reordering may interleave A/B/A; whole-conversation counts would put
 	 * the final A tab under B. Never regroup an explicit display preference. */
@@ -1053,47 +1100,21 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 	return (
 		<div
 			ref={stripRootRef}
-			// S4b: ONE continuous hairline under every tab. The page now begins at
-			// this pixel, so a `border-control` boundary would read as a control
-			// edge over content, and the active tab no longer merges into an
-			// elevated toolbar (there is none): its fill plus x/top border is the
-			// whole affordance.
+			onPointerLeave={handleStripPointerLeave}
 			/*
-			 * A CHROME BAND, not a well and not a pane: on glass it wears the app
-			 * sidebar's own paint (`surface` at its floor, raw over the desktop), and
-			 * the active tab's `data-glass-active` overlay sits on it. Under Sidebars
-			 * only nothing selects it and the flat `sunken` track is unchanged.
+			 * Modern borderless pill tab strip sitting directly on the outer shell
+			 * surface (`bg-surface` / raw shell glass on `/browser`), with zero bottom
+			 * divider and zero rigid vertical sticks between tabs.
 			 */
 			data-glass-region="chrome"
-			className="flex flex-col border-hairline border-b bg-sunken"
+			className="flex flex-col bg-transparent"
 			role="tablist"
 			aria-label={t("ui.browser.browser_tab_strip.browser_tabs")}
 			data-tour-tag="browser-tab-strip"
 		>
-			{/* No bottom padding: tabs sit on the strip's rule so the active tab
-			    can interrupt it. Only the conversation pane keeps the top padding. */}
-			{/* THE STRIP'S HEIGHT IS STABLE ACROSS THE EMPTY AND POPULATED CASES
-			    (design round 2, D9). The row's height comes from the tabs in it, so with
-			    none the container collapsed to its own `pt-1` — measured in the app as 5px
-			    against 37px with one tab — and the page below stepped 32px in position AND
-			    in height the moment a tab appeared, which reads as the pane re-laying
-			    itself out for no reason.
-
-			    A MINIMUM rather than a fixed height, and the distinction is load-bearing:
-			    in the populated case the content is already taller than this floor, so
-			    nothing stretches, the rows keep their natural box, and the active tab's
-			    notch (1px at `-bottom-px`, which depends on the row's own bottom edge)
-			    paints exactly where it did. Pinned with `h-9` instead, the rows would be
-			    stretched into a box 1px short of the notch and the notch would be clipped:
-			    that is how a fixed height here failed the proof harness on an earlier
-			    round, and why the floor is what stayed.
-
-			    The remaining step is at most 1px, stated rather than hidden: the floor is
-			    a spacing step and the content's height is font-dependent, so the two agree
-			    to within a pixel rather than exactly. */}
 			<div
 				className={cn(
-					"@container/strip flex min-h-(--browser-tab-track-min) items-stretch gap-0 px-2 pt-1",
+					"@container/strip flex min-h-(--browser-tab-track-min) items-center gap-1 px-2",
 				)}
 				data-browser-tab-track=""
 				data-tour-tag="browser-tab-strip-row"
@@ -1106,7 +1127,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						<Button
 							variant="ghost"
 							size="icon-sm"
-							className="shrink-0 self-center focus-visible:-outline-offset-2!"
+							className="shrink-0 self-center rounded-full focus-visible:-outline-offset-2!"
 							aria-label={
 								direction === "rtl" ? copy.scrollRight : copy.scrollLeft
 							}
@@ -1128,42 +1149,24 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 				<div
 					ref={scrollerRef}
 					data-browser-tab-scroller=""
-					style={{ width: Math.max(1, tabs.length) * 240 }}
+					data-overflow-start={overflowStart ? "true" : undefined}
+					data-overflow-end={overflowEnd ? "true" : undefined}
 					// Focusable so a batch close has somewhere to leave the caret when the
 					// tab it would have returned to is one of the tabs it closed.
 					tabIndex={-1}
-					// `-mb-px` extends the scroll container's clip box 1px down, over the
-					// strip's bottom rule, so the active tab's notch can paint ON that rule
-					// rather than being clipped by the scroll container one pixel above it.
-					//
-					// `@container/strip` is declared on the ROW THAT HOLDS THE WHOLE STRIP —
-					// this scroller, the pinned control and the new-tab button — and the
-					// placement is load-bearing rather than tidy (measured, then re-measured):
-					// on the scroller, the container's width DROPS by the control's own width
-					// the moment the control appears, so the tier the floors read depended on
-					// the control the floors decide — four tabs fitted at the narrow tier,
-					// overflowed again at the middle one, and the strip oscillated between
-					// them, which is how a frame came back with a `+2` control over a strip
-					// whose four rows did fit. The container is now the one box whose width
-					// the control cannot change, so the tiers are a function of the room the
-					// STRIP has and the count below is a function of the room the ROWS have.
-					//
-					// That is also why the narrow tier starts at 672px rather than 576: the
-					// container now includes the control's space, so the pane's own 640 strip
-					// is 640 here where it measured 567 before.
 					className={cn(
 						// A transient caret rest-stop, not an interactive control. Only this
 						// container suppresses its ring; tabs/actions retain inset outlines.
-						"flex min-w-0 flex-[0_1_auto] items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mb-px focus-visible:outline-none!",
+						"flex min-w-0 flex-[0_1_auto] items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:outline-none!",
 					)}
 				>
-					{ordered.map((tab, index) => {
+					{ordered.map((tab) => {
 						const active = tab.tabId === activeTabId;
 						const waitingOrdinal = waiting[tab.tabId];
-						// One identity/menu slot + title + close. Status text does not spend
-						// the title's budget; the complete name remains accessible at every width.
+						const lockedWidth = lockedWidths?.[tab.tabId];
+						// One identity/menu slot + title + overlaid close. Status text does not
+						// spend the title's budget; the complete name remains accessible at every width.
 						const floor = tabFloor(active, 0);
-						const previous = index > 0 ? ordered[index - 1] : null;
 						/**
 						 * The chip this tab leads, when it starts a group and the pool has more than
 						 * one conversation. The name is resolved by the ONE rule for it
@@ -1177,51 +1180,13 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						const groupLabel = group
 							? { ...group, name: groupLabelName(group, sessions) }
 							: null;
-						// The divider belongs to the gap between two inactive tabs: the active
-						// one is continuous with the page, so no rule may run into it — and a tab
-						// that opens a group already has the chip's own rule in front of it, so
-						// two rules in a row would read as a heavier boundary than a group's.
-						const showDivider =
-							previous !== null &&
-							!active &&
-							previous.tabId !== activeTabId &&
-							groupLabel === null;
 						return (
 							<Fragment key={tab.tabId}>
 								{groupLabel && (
-									/*
-									 * THE GROUP CHIP, INSIDE THE SCROLLER, IMMEDIATELY BEFORE THE RUN IT NAMES.
-									 *
-									 * INSIDE, and the placement is load-bearing (design R3): the tiers are
-									 * measured against `@container/strip` on the strip's ROW, and putting a
-									 * label that comes and goes outside the scroller would change that
-									 * container's width - which is the documented cause of the historic
-									 * oscillation ("four tabs fitted at the narrow tier, overflowed again at
-									 * the middle one"). Inside, a label can never move a tier, and it scrolls
-									 * with the run it names, which is what makes it read as a heading rather
-									 * than as a fixed column. It also means the active tab's reveal brings
-									 * its group's label with it for free: the strip already scrolls the active
-									 * tab into view, and the chip is the element before it.
-									 *
-									 * NO FILL, because the grammar here says an inactive tab is TEXT IN THE
-									 * WELL (spec 6) and a label is not a control at all: a filled chip beside
-									 * unfilled tabs would read as the most important thing in the strip.
-									 * The 1px rule after it is the same `bg-hairline` divider the tabs use,
-									 * which is what makes the label look like it belongs to the run rather
-									 * than to the row.
-									 *
-									 * THE COUNT DOES NOT REPLACE THE BAND'S OWN (review round 1, U3/Q3): it used
-									 * to be the reason `Close all tabs in this conversation` carried no number,
-									 * and the chip is drawn only when the pool holds TWO conversations — so in
-									 * the host this feature adds (the pane opened from a sidebar mark, one
-									 * conversation in the pool) the band named no size at all and its most
-									 * destructive item was the only uncounted one. The chip still states the
-									 * run's size where it is drawn; the band counts its own items.
-									 */
 									<div
 										data-tour-tag="browser-tab-group"
 										data-group-id={groupLabel.sessionId ?? ""}
-										className="flex shrink-0 items-center gap-1.5 self-stretch"
+										className="flex shrink-0 items-center gap-1.5"
 									>
 										<MessagesSquare
 											aria-hidden
@@ -1230,16 +1195,6 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										<span
 											className={cn(
 												"shrink-0 text-meta text-ink-dim",
-												/*
-												 * THE ONE LABEL THAT IS A CONSTANT IS THE ONE THAT IS NOT CAPPED (review
-												 * round 1, D6). `max-w-24` is a budget for USER DATA — a session id or a
-												 * title can be any length and truncating one is honest, which is what the
-												 * `title` attribute beside it is for. `"No conversation"` is this file's
-												 * own string: a fixed label that clips to `No conv…` at every width the
-												 * strip has looks like a broken chip rather than a shortened one, and
-												 * nothing about it is unpredictable. So the unattributed run's chip is
-												 * sized by its text, and every named run keeps the cap.
-												 */
 												groupLabel.sessionId === null
 													? "whitespace-nowrap"
 													: "max-w-24 truncate",
@@ -1253,19 +1208,33 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										</span>
 										<span
 											aria-hidden
-											className="my-2 w-px shrink-0 self-stretch bg-hairline"
+											className="my-2 h-3.5 w-px shrink-0 bg-hairline/80"
 										/>
 									</div>
 								)}
-								{showDivider && (
-									<span
-										aria-hidden
-										className="my-2 w-px shrink-0 self-stretch bg-hairline"
-									/>
-								)}
 								<div
+									ref={(node) => {
+										if (node) {
+											tabWrapperRefs.current.set(tab.tabId, node);
+										} else {
+											tabWrapperRefs.current.delete(tab.tabId);
+										}
+									}}
 									data-tab-id={tab.tabId}
+									data-browser-pill-tab=""
+									data-active={active ? "true" : undefined}
+									data-glass-selected={active ? "" : undefined}
 									draggable={Boolean(onReorder)}
+									style={
+										lockedWidth !== undefined
+											? {
+													flexBasis: `${lockedWidth}px`,
+													width: `${lockedWidth}px`,
+													maxWidth: `${lockedWidth}px`,
+													flexShrink: 0,
+												}
+											: undefined
+									}
 									onDragStart={(event) => {
 										if (
 											(event.target as Element).closest(
@@ -1341,48 +1310,26 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											runClose(tab.tabId);
 										}
 									}}
-									data-glass-active={active ? "" : undefined}
 									className={cn(
-										// Two 28px targets, 8px padding, 8px gaps and borders leave
-										// 70px for the actual title at the 144px floor. The menu
-										// trigger doubles as the leading identity slot, not a third slot.
-										"group relative flex border-x border-t border-transparent max-w-60 grow basis-60 items-center gap-1 px-1 text-body-sm rounded-t-sm",
-
+										// Modern 28px borderless pill with concentric 24px identity & close circles.
+										// `shrink-0 max-w-56` + `floor` (`min-w-36`) sizes short tabs snugly at 144px
+										// and lets long titles expand naturally up to 224px without dead air before `+`.
+										"group relative flex h-7 max-w-56 shrink-0 items-center gap-1 rounded-full text-body-sm transition-colors duration-fast",
 										floor,
 										active
-											? "border-control border-x border-t bg-elevated text-ink data-[glass-active]:bg-row-selected"
-											: "text-ink-muted hover:bg-row-hover hover:text-ink",
+											? "bg-elevated font-medium text-ink"
+											: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink",
 										dragging === tab.tabId &&
-											"border-control bg-row-selected hover:bg-row-selected text-ink",
-										// The tab whose actions menu is open keeps a visible selected treatment:
-										// the row is a band under the whole strip, and the only other tie to its
-										// owner was a `:focus-visible` ring, which a mouse click does not paint
-										// (design round 2, D4).
+											"bg-row-selected hover:bg-row-selected text-ink",
+										// The tab whose actions menu is open keeps a visible selected treatment.
 										expandedTabId === tab.tabId &&
 											!active &&
 											"bg-elevated text-ink",
 									)}
 								>
 									{(tab.audible || tab.muted) && onTabAction && (
-										// The mute control (LOH-13 slice C, brief 2.5): a SIBLING
-										// of the label button, never inside it (button-in-button
-										// is invalid markup, the rule the close control already
-										// follows). Shown only while the tab is producing sound
-										// or is muted — a silent tab has nothing to silence.
-										// THE SHARED BUTTON, NOT A RAW `<button>` (design round 1,
-										// D2/D3): the raw form carried its own hover fill
-										// (`row-hover` measured ΔE00 0.00 against the active tab's
-										// `elevated` in arcade and under the contract's 5.0 floor
-										// in 19 of 59 palettes) where every sibling control steps
-										// to `accent-wash`; `Button` ghost, `icon-sm` is that
-										// sibling register. THE TOOLTIP (UX round 1, U3): every
-										// other icon-only control in the strip names itself on
-										// hover; this one did not.
-										// It does not activate the tab: silencing a background
-										// tab must not steal the page being read — the keyboard
-										// path to the same verb is the actions menu's own item
-										// (UX round 1, U4; design round 1, D1).
 										<Tooltip
+											side="top"
 											content={
 												tab.muted
 													? t("ui.browser.browser_tab_strip.unmute_tab")
@@ -1392,6 +1339,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											<Button
 												variant="ghost"
 												size="icon-sm"
+												className="size-6 shrink-0 rounded-full p-0 focus-visible:-outline-offset-2!"
 												aria-label={
 													tab.muted
 														? t("ui.browser.browser_tab_strip.unmute_tab")
@@ -1481,20 +1429,14 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										onClick={(event) =>
 											onActivate(tab.tabId, event.nativeEvent.isTrusted)
 										}
-										/*
-										 * THE CLIP IS ON THE BUTTON, NOT ON THE ROW (review round 6, MAJOR 1). It
-										 * was on the row for one round, and the row is the notch's containing
-										 * block: `overflow: hidden` clips to the padding box, the row has no
-										 * bottom padding or border, and the notch sits at `-bottom-px` - so the
-										 * row-level clip removed it entirely, on every active tab, in every
-										 * theme, and no check noticed. The button holds the overflow-risk
-										 * content (mark, chips, title) and is a SIBLING of the notch, so
-										 * clipping here keeps the guarantee and leaves the notch painting.
-										 */
-										className="flex min-w-0 grow items-center gap-1.5 overflow-hidden py-1.5 text-start focus-visible:-outline-offset-2!"
+										className={cn(
+											"flex h-full min-w-0 grow items-center overflow-hidden rounded-full text-start focus-visible:-outline-offset-2!",
+											active ? "pe-7" : "pe-2.5",
+										)}
 										data-tour-tag="browser-tab"
 									>
 										<span
+											data-browser-tab-label=""
 											className="min-w-0 grow truncate rtl:text-right"
 											title={tab.title}
 											/*
@@ -1511,20 +1453,6 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 											{tab.title}
 										</span>
 									</button>
-									{/*
-									 * THE TAB'S ACTIONS, AS A NATIVE MENU (LOH-13 operator report,
-									 * 2026-10-25). The trigger is still the row's leading identity
-									 * slot; pressing it (or right-clicking the row) asks main to pop a
-									 * native `Menu`, which the OS draws above the `WebContentsView`.
-									 * That is why nothing here registers a pause: the page keeps
-									 * painting behind the menu, which is exactly what the popout
-									 * this replaces could not do.
-									 *
-									 * `aria-haspopup` is explicit because no Radix trigger adds it
-									 * any more, and `aria-expanded` reports the popup's own open
-									 * state while the invoke is pending - the strip's only DOM fact
-									 * about a menu it does not contain.
-									 */}
 									<Button
 										variant="ghost"
 										size="icon-sm"
@@ -1535,7 +1463,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										aria-expanded={
 											expandedTabId === tab.tabId ? true : undefined
 										}
-										className="order-first shrink-0 p-0 focus-visible:-outline-offset-2!"
+										className="order-first ms-0.5 size-6 shrink-0 rounded-full p-0 focus-visible:-outline-offset-2!"
 										tabIndex={active ? 0 : -1}
 										data-tour-tag="browser-tab-menu"
 										onClick={(event) =>
@@ -1549,6 +1477,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										   tab's X, or announcing it N times to a screen reader, would name a
 										   shortcut that closes a different tab. */}
 									<Tooltip
+										side="top"
 										content={
 											<ShortcutText
 												text={
@@ -1572,35 +1501,23 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 												{ title: tab.title },
 											)}
 											aria-keyshortcuts={active ? closeChord.aria : undefined}
+											onPointerDown={handleClosePointerDown}
 											onClick={() => runClose(tab.tabId)}
-											// Rendered for the active tab always and for an inactive one on
-											// hover OR focus-within (§6): a focusable but invisible control
-											// is a keyboard trap of its own, and the row's actions expansion
-											// is the always-reachable path for the mouse. The reveal is an
-											// opacity step, never a layout shift - and on the active tab,
-											// where this control is permanent, it is IN FLOW, so the title
-											// truncates before it instead of running under it (review
-											// round 3, MAJOR). Below `@max-2xl` - below 672px, which
-											// is the pane's own 640 and every width up to the
-											// route's 1160, and not the 576px `@xl` this used to
-											// name before the container moved to the strip's row - the
-											// whole cluster is overlaid instead, for the reason the
-											// container class above states.
 											className={cn(
-												"transition-opacity focus-visible:-outline-offset-2!",
+												"absolute end-0.5 top-1/2 size-6 -translate-y-1/2 rounded-full transition-opacity focus-visible:-outline-offset-2!",
 												active ? "opacity-100" : REVEAL_ON_HOVER_OR_FOCUS,
 											)}
 											tabIndex={active ? 0 : -1}
 											data-tour-tag="browser-tab-close"
 										>
-											<X aria-hidden className="size-3.5" />
+											<X aria-hidden className="size-3" />
 										</Button>
 									</Tooltip>
 									{dropTarget === tab.tabId && dragging !== tab.tabId && (
 										<span
 											aria-hidden
 											className={cn(
-												"pointer-events-none absolute inset-y-1 w-0.5 bg-accent",
+												"pointer-events-none absolute inset-y-1.5 w-0.5 rounded-full bg-accent",
 												dropAfter ? "end-0" : "start-0",
 											)}
 											data-tour-tag="browser-tab-drop-marker"
@@ -1619,7 +1536,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						<Button
 							variant="ghost"
 							size="icon-sm"
-							className="shrink-0 self-center focus-visible:-outline-offset-2!"
+							className="shrink-0 self-center rounded-full focus-visible:-outline-offset-2!"
 							aria-label={
 								direction === "rtl" ? copy.scrollLeft : copy.scrollRight
 							}
@@ -1639,29 +1556,8 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 				)}
 
 				{tabsOffScreen > 0 && (
-					/*
-					 * THE COUNT IS A CHIP, AND IT NAMES ITSELF (design review round 2, U5, ruled):
-					 * this control and the strip's `+` (new tab) used to be two bare plus signs
-					 * distinguished only by whether a digit followed one of them. The count now
-					 * carries the chip grammar the tab chips use (`border-control`, `text-ink-dim`,
-					 * `tabular-nums`) so it reads as a COUNT, it carries no plus of its own (see
-					 * its own note below), and its words are in both channels the ruling names: the
-					 * control's accessible name and its tooltip.
-					 *
-					 * THE WORDS ARE `N not shown`, AND THAT IS D10 (design review round 2). They were
-					 * `N more tabs`, and the reviewer's reading of the pane's own four-tab frame is why
-					 * they changed: THREE titles are readable there while the chip reads `2`, because
-					 * the third row is clipped at its right edge and this count is measured from the
-					 * rows' own boxes — so a tab lying half outside is counted as not shown, which is
-					 * what the measurement above has always meant and what the count exists to
-					 * disclose (the width cost D1's ruling accepted). The SENTENCE therefore gives way
-					 * to the measure rather than the measure to the sentence: "not shown" is exactly
-					 * true of a clipped row and of a hidden one, it is the same sentence the pinned
-					 * list's own heading already carries, and the two channels a reader can compare can
-					 * no longer disagree. What the chip must not do is read as a count of tabs with no
-					 * visible trace, which is what `more tabs` invited beside three readable titles.
-					 */
 					<Tooltip
+						side="top"
 						content={t("ui.browser.browser_tab_strip.all_tabs_unshown", {
 							count: tabsOffScreen,
 						})}
@@ -1669,7 +1565,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						<Button
 							ref={overflowTriggerRef}
 							variant="ghost"
-							size="icon-sm"
+							size="sm"
 							aria-label={t(
 								"ui.browser.browser_tab_strip.all_tabs_unshown_accessible",
 								{ count: tabsOffScreen },
@@ -1677,26 +1573,15 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 							aria-expanded={overflowOpen}
 							onClick={() => setOverflowOpen((open) => !open)}
 							data-tour-tag="browser-tab-overflow"
-							className={cn("shrink-0 gap-1 self-center px-1")}
+							className={cn(
+								"h-7 shrink-0 gap-1 self-center rounded-full px-2 text-meta text-ink-muted hover:text-ink focus-visible:-outline-offset-2!",
+							)}
 						>
-							<ChevronDown aria-hidden="true" />
-							{/*
-							 * THE COUNT IS THE NUMBER, WITHOUT A PLUS, and that is the ruling's point
-							 * rather than a flourish: with `+4` beside the new-tab control's `+`, the
-							 * two still differed by whether a digit followed the plus — one glyph
-							 * apart, which is the sentence U5 is written from. The chip keeps its
-							 * grammar (`border-control`, `ink-dim`, tabular) and keeps its count; what
-							 * it loses is the one character that made it a second plus sign, so the
-							 * only `+` in this corner is the control that opens one more tab. The
-							 * words are still in both read channels, and they are the pinned list's own
-							 * sentence (`All tabs, N not shown`, D10): the control says it in its
-							 * accessible name and in its tooltip, and the list's heading says it above
-							 * the rows it is counting.
-							 */}
+							<ChevronDown aria-hidden="true" className="size-3.5" />
 							<span
 								aria-hidden="true"
 								className={cn(
-									"min-w-6 rounded-sm border border-control px-1 text-center text-meta text-ink-dim tabular-nums",
+									"min-w-5 rounded-full bg-elevated px-1.5 text-center text-meta text-ink-muted tabular-nums",
 								)}
 							>
 								{tabsOffScreen}
@@ -1717,7 +1602,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						<Button
 							variant="ghost"
 							size="icon-sm"
-							className="ms-2 shrink-0 self-center focus-visible:-outline-offset-2!"
+							className="ms-1 shrink-0 self-center rounded-full focus-visible:-outline-offset-2!"
 							aria-label={newTabLabel}
 							aria-keyshortcuts={newChord.aria}
 							onClick={onNewTab}
@@ -1729,29 +1614,6 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 				)}
 			</div>
 			{overflowOpen && (
-				/*
-				 * THE BAND ROW THE PINNED CONTROL OPENS, and the reason it is a row and not
-				 * a menu: a Radix menu anchored in the band paints DOWNWARD into the content
-				 * rect, where the native view wins. Menus now register a MEASURED pause
-				 * (S5), so a crossing panel would hide the page to be readable — an oxymoron
-				 * for a list whose job is to be read BESIDE the page. This row is outside
-				 * that rectangle, so nothing here can be occluded and nothing needs
-				 * suppressing; the strip grows by its height and
-				 * the page's own rectangle shrinks by exactly the same amount, because the
-				 * content element is measured by a `ResizeObserver` and the host re-bounds the
-				 * view. The same trade the dock makes — the page narrows rather than hides —
-				 * and what keeps THIS list a band row: a list to read beside the page is in
-				 * flow; the actions menu, which floats, registers with the overlay policy
-				 * instead (2026-09-28, see the component docstring).
-				 *
-				 * BOUNDED, and that is not cosmetic: 20 tabs of sections would otherwise push
-				 * the page off screen, which is the failure the dock's design exists to avoid
-				 * (design risk 7). `max-h-36` plus the row's own scroll keeps the band a band.
-				 *
-				 * FOCUS MOVES IN ON OPEN AND BACK TO THE TRIGGER ON CLOSE (the effects above),
-				 * so a keyboard user is not dropped to `<body>` by either path — the UX round
-				 * 2 (U9) class of defect, which both of these surfaces answer for.
-				 */
 				<div
 					ref={overflowRowRef}
 					tabIndex={-1}
@@ -1761,16 +1623,9 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 							closeOverflow();
 						}
 					}}
-					className="relative flex flex-col border-control border-t bg-surface py-1 focus:outline-none"
+					className="relative flex flex-col border-hairline border-t bg-surface py-1 focus:outline-none"
 					data-tour-tag="browser-tab-overflow-list"
 				>
-					{/* THE HEADING IS TEXT ONLY, AND THE DISMISS COMES LAST (review round 1, U4):
-					    in DOM order the dismiss used to precede every row, so the first Tab a
-					    keyboard user pressed after opening the list reached the control that
-					    CLOSES it rather than the first tab — and the whole point of the control is
-					    to reach the tabs. It keeps the top-right geometry it had (`absolute`) so
-					    the band's pixels do not move, and it keeps its own place in the tab order
-					    by being the last thing the band renders. */}
 					<div className="flex h-7 items-center px-2">
 						<span className="text-meta text-ink-dim">
 							{t("ui.browser.browser_tab_strip.all_tabs_unshown_accessible", {
@@ -1784,8 +1639,6 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 								key={`${group.sessionId ?? "unattributed"}-${runIndex}`}
 								data-tour-tag="browser-tab-overflow-section"
 							>
-								{/* A section's heading is drawn under the same rule as the strip's
-								    chips: two conversations need naming, one does not. */}
 								{showGroupLabels && (
 									<div className="flex items-center gap-1.5 px-2 pt-1 text-meta text-ink-dim">
 										<MessagesSquare aria-hidden className="size-3.5" />
@@ -1808,7 +1661,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 										}}
 										aria-current={tab.tabId === activeTabId}
 										data-tab-id={tab.tabId}
-										className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-start text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+										className="mx-1.5 flex w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-md px-2 py-1 text-start text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
 										data-tour-tag="browser-tab-overflow-row"
 									>
 										<Check
@@ -1836,50 +1689,13 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 						size="icon-sm"
 						aria-label={t("ui.browser.browser_tab_strip.hide_all_tabs")}
 						onClick={closeOverflow}
-						className="absolute top-1 end-2"
+						className="absolute top-1 end-2 rounded-full"
 						data-tour-tag="browser-tab-overflow-dismiss"
 					>
-						{/* One shape for "this band row goes away": the pinned list is the
-						    only band row that still carries the chevron — the actions menu
-						    dismisses like every menu (Escape, a click away, or the item
-						    itself). */}
 						<ChevronUp aria-hidden className="size-3.5" />
 					</Button>
 				</div>
 			)}
-			{/*
-			 * THE PINNED WAY TO REACH ANY TAB, IN THE BAND (design R4, fix 2).
-			 *
-			 * IT WAS A RADIX DROPDOWN, AND THE MENU WAS THE BUG. A dropdown anchored
-			 * in the band paints DOWNWARD into the content rect, and the native view
-			 * wins there: no z-index beats a native sibling view, and an unregistered
-			 * menu is invisible over the page. So it is a BAND ROW instead — the same
-			 * shape the actions row had before it became a registered popout
-			 * (2026-09-28): the pinned control is the token "the user can always reach
-			 * any tab" is spent on, so it cannot open something that may not be
-			 * visible, at precisely the scale it is for.
-			 *
-			 * SO IT IS A BAND ROW NOW: the strip grows by its height, the page's rect
-			 * shrinks by the same amount (`ResizeObserver` in `browser-surface.tsx`),
-			 * and NOTHING IS OCCLUDED AND NOTHING IS SUPPRESSED. That is the trade the
-			 * dock's design already makes, and the reason the page narrows rather than
-			 * hides — while a menu that floats over the page (the tab actions) hides
-			 * the view and shows the paused note instead, because a floating panel
-			 * cannot take the in-flow trade.
-			 *
-			 * IT IS THE CANVAS'S OWN ANSWER to the same problem (`canvas-tabs.tsx`:
-			 * "scrolling sideways to find a file is a fallback, not the only route"), and
-			 * it sits OUTSIDE the scroller so it cannot itself be scrolled out of reach.
-			 * IT APPEARS ONLY WHEN SOMETHING IS MISSING, AND IT COUNTS (QA round 1, Q2):
-			 * the count is its own text, and a strip that fits draws no control at all -
-			 * which is why the gate is `tabsOffScreen` and not `tabs.length > 1`.
-			 *
-			 * SECTIONED BY CONVERSATION, because at the scale this control exists for
-			 * — 20 tabs over six conversations — a flat list of 20 names is the same
-			 * problem as the strip, one level up. The sections come from the SAME
-			 * grouping the strip renders (`groups`, above), so a tab cannot be in one
-			 * conversation's section here and another's run there.
-			 */}
 		</div>
 	);
 };

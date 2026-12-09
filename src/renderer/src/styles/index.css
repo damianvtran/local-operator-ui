@@ -991,19 +991,24 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 }
 
 /* A native WebContentsView is rectangular and intercepts pointer input
- * outside a DOM clip. Insetting both coordinates by .3r places even its
- * four corners inside the common circle: sqrt(2) * .7r < r. Round bounds
- * inward again when reporting them to Electron; no native view covers the
- * gutter, even when the dock disappears and it reaches the trailing corners. */
+ * outside a DOM clip. The 40px URL bar at the top of the browser frame already
+ * clears the top 10px corners; insetting the viewport host's inline and bottom
+ * edges by .3r places its bottom corners inside the 10px arc: sqrt(2) * .7r < r.
+ * Round bounds inward again when reporting them to Electron so no native view
+ * covers the gutter even when the dock disappears. */
 .workspace-frame[data-workspace-browser] {
-	padding: calc(var(--workspace-frame-radius) * 0.3);
-	background-color: var(--lo-elevated);
+	padding: 0;
+	background-color: var(--lo-canvas);
 }
-/* The route shares the titlebar row, not its vertical clearance. Use the
- * same height above the inset for loading, error and the live chrome. */
+[data-browser-viewport-inset="route"] {
+	padding-inline: calc(var(--workspace-frame-radius) * 0.3);
+	padding-block-end: calc(var(--workspace-frame-radius) * 0.3);
+}
+/* The route shares the 40px titlebar row, matching Chat's `[data-workspace-header]`
+ * so switching Chat <-> Browser never shifts `<WorkspaceFrame>` vertically. */
 :root {
-	--browser-tab-track-min: calc(var(--spacing) * 9);
-	--browser-address-row-h: 37px;
+	--browser-tab-track-min: calc(var(--spacing) * 10);
+	--browser-address-row-h: 40px;
 }
 :is([data-browser-route-chrome], [data-browser-route-pending-chrome]) {
 	--browser-route-tab-track-min: max(
@@ -1013,11 +1018,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	);
 }
 [data-browser-route-pending-chrome] {
-	min-height: calc(
-		var(--browser-route-tab-track-min) +
-		1px +
-		var(--browser-address-row-h)
-	);
+	min-height: var(--browser-route-tab-track-min);
 }
 
 [data-browser-route-chrome] [data-browser-tab-track] {
@@ -1026,7 +1027,6 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	--browser-route-left-column: var(--workspace-sidebar-w, 0px);
 	--browser-route-right-column: 0px;
 	min-height: var(--browser-route-tab-track-min);
-	padding-block-start: var(--spacing);
 	padding-left: max(
 		8px,
 		calc(
@@ -1047,17 +1047,6 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 [data-browser-route-chrome] [data-browser-tab-track]:dir(rtl) {
 	--browser-route-left-column: 0px;
 	--browser-route-right-column: var(--workspace-sidebar-w, 0px);
-}
-/* The inset page owns this edge. The pane's full-width rule would overhang
- * both rounded corners; keep its 1px in the box so no control or page shifts. */
-[data-browser-route-chrome] [data-browser-address-row] {
-	border-block-end-color: transparent;
-}
-[data-browser-route-chrome] [data-tab-id] > [role="tab"] {
-	align-self: stretch;
-	/* The tab keeps its visible top outline. Stretch the label target over
-	 * that 1px border so a press at the top of the tab still selects it. */
-	margin-block-start: -1px;
 }
 
 /* Above the shell's drag overlay, below its navigation buttons. Let the
@@ -2655,6 +2644,15 @@ html [data-lo-ask-list]:focus-visible {
 html [data-right-canvas-tab] button:focus-visible,
 html [data-right-canvas-tab][role="tab"]:focus-visible {
 	outline-offset: -2px;
+}
+html [data-browser-pill-tab] button:focus-visible,
+html [data-browser-pill-tab] [role="tab"]:focus-visible {
+	outline-offset: -2px;
+}
+/* The pill omnibox owns the unified focus outline via `:focus-within`; clear
+ * the inner input's unlayered outline so the pill never renders a double ring. */
+html [data-browser-omnibox] [data-lo-input]:focus-visible {
+	outline: none;
 }
 
 /*
@@ -4483,30 +4481,24 @@ html[data-glass~="pane"] [data-glass-region="composer"] {
 html[data-glass~="pane"] [data-glass-region="chrome"] {
 	background-color: transparent;
 }
-html[data-glass~="pane"] [data-glass-chrome-live] [data-glass-region="chrome"] {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-surface) calc(var(--lo-glass-a-surface) * 100%),
-		transparent
-	);
-}
 /*
- * The ROUTE's outer chrome wrapper paints from y0 through the tab track. The
- * nested strip keeps its chrome role (including the segmented-track exclusion
- * and active-tab stacking contract), but must not lay the same alpha over the
- * wrapper a second time. Pane-hosted strips have no chrome ancestor and keep
- * their existing paint unchanged.
+ * The ROUTE's outer chrome wrapper paints continuous raw shell surface glass
+ * from y0 through the 40px pill tab strip (matching `[data-workspace-header]`
+ * and `.workspace-frame-shell::before` in BOTH non-live and live states).
+ * Nested chrome regions inside the route bar or the browser inset frame stay
+ * transparent so alpha never stacks twice.
  */
 html[data-glass~="pane"]
 	[data-browser-route-chrome]
-	[data-glass-region="chrome"] {
+	[data-glass-region="chrome"],
+html[data-glass~="pane"] [data-workspace-browser] [data-glass-region="chrome"] {
 	background-color: transparent;
 }
 /*
  * A chrome band inside a CONVERSATION's rail pane (the browser opened beside a
  * chat) is not the page's chrome: that pane already owns the alpha, so the bands
  * clear into it rather than stacking a second raw surface over the pane's
- * elevated. Only the route page, whose host is `data-glass-split`, paints raw.
+ * ground. Only the route page, whose host is `data-glass-split`, paints raw.
  */
 html[data-glass~="pane"]
 	[data-glass-region="pane"]:not([data-glass-split])
@@ -4520,24 +4512,41 @@ html[data-glass]
 	[data-browser-route-shell][data-glass-split][data-glass-region="pane"] {
 	background-color: transparent;
 }
+html[data-glass~="sidebar"] [data-browser-route-chrome],
+html[data-glass~="sidebar"] [data-browser-route-pending-chrome],
 html[data-glass~="pane"]
 	[data-browser-route-shell]
 	> [data-browser-route-chrome],
-html[data-glass~="pane"] [data-browser-route-pending-chrome],
-html[data-glass~="pane"]
-	[data-workspace-frame][data-workspace-browser][data-glass-region="pane"] {
+html[data-glass~="pane"] [data-browser-route-pending-chrome] {
 	background-color: color-mix(
 		in srgb,
-		var(--lo-elevated) calc(var(--lo-glass-a-elevated) * 100%),
+		var(--lo-surface) calc(var(--lo-glass-a-surface) * 100%),
 		transparent
 	);
 }
 html[data-glass~="pane"]
-	[data-browser-route-shell][data-glass-chrome-live]
-	> [data-browser-route-chrome] {
+	[data-workspace-frame][data-workspace-browser][data-glass-region="pane"] {
 	background-color: color-mix(
 		in srgb,
-		var(--lo-surface) calc(var(--lo-glass-a-surface) * 100%),
+		var(--lo-canvas) calc(var(--lo-glass-a-canvas) * 100%),
+		transparent
+	);
+}
+/* Pill omnibox and concentric empty-state discs over Window glass: translucent
+ * field veil that blends cleanly with the pane glass instead of opaque holes. */
+html[data-glass~="pane"] [data-browser-omnibox],
+html[data-glass~="pane"] [data-workspace-browser] [data-browser-emblem-disc],
+html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) calc(var(--lo-glass-a-field) * 100%),
+		transparent
+	);
+}
+html[data-glass~="pane"] [data-browser-omnibox]:focus-within {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
 		transparent
 	);
 }
@@ -4854,12 +4863,15 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Active docked Right Canvas tab pill in the outer 40px top bar on Window glass
- * uses the same translucent selected-row ink veil so it blends over shell glass
- * rather than painting an opaque solid slab. */
+/* Active pill tabs in the outer 40px shell top bar (both docked Right Canvas
+ * and `/browser` route) use the same translucent selected-row ink veil as the
+ * left sidebar's active row so they blend seamlessly over shell glass. */
 html[data-glass~="sidebar"]
 	[data-workspace-header]
-	[data-right-canvas-tab][data-glass-selected] {
+	[data-right-canvas-tab][data-glass-selected],
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	[data-browser-pill-tab][data-glass-selected] {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
@@ -5872,31 +5884,39 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-right-canvas-tablist][data-overflow-end="true"]:not(
 			[data-overflow-start="true"]
 		) {
-		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+		mask-image: linear-gradient(
+			to right,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
 	}
 	[data-right-canvas-tablist][data-overflow-start="true"]:not(
 			[data-overflow-end="true"]
 		) {
-		mask-image: linear-gradient(to right, transparent, black 20px);
+		mask-image: linear-gradient(to right, rgb(0 0 0 / 0.2), black 20px);
 	}
 	[data-right-canvas-tablist][data-overflow-start="true"][data-overflow-end="true"] {
 		mask-image: linear-gradient(
 			to right,
-			transparent,
+			rgb(0 0 0 / 0.2),
 			black 20px,
 			black calc(100% - 20px),
-			transparent
+			rgb(0 0 0 / 0.2)
 		);
 	}
 	[data-right-canvas-tablist]:dir(rtl)[data-overflow-end="true"]:not(
 			[data-overflow-start="true"]
 		) {
-		mask-image: linear-gradient(to left, black calc(100% - 20px), transparent);
+		mask-image: linear-gradient(
+			to left,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
 	}
 	[data-right-canvas-tablist]:dir(rtl)[data-overflow-start="true"]:not(
 			[data-overflow-end="true"]
 		) {
-		mask-image: linear-gradient(to left, transparent, black 20px);
+		mask-image: linear-gradient(to left, rgb(0 0 0 / 0.2), black 20px);
 	}
 
 	[data-right-canvas-tab]:not([data-active="true"]):is(:hover, :focus-within)
@@ -5917,6 +5937,68 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 			black calc(100% - 30px),
 			transparent calc(100% - 18px)
 		);
+	}
+
+	/* Browser pill tab strip overflow edge fade & hover-close label fade (LTR + RTL). */
+	[data-browser-tab-scroller][data-overflow-end="true"]:not(
+			[data-overflow-start="true"]
+		) {
+		mask-image: linear-gradient(
+			to right,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
+	}
+	[data-browser-tab-scroller][data-overflow-start="true"]:not(
+			[data-overflow-end="true"]
+		) {
+		mask-image: linear-gradient(to right, rgb(0 0 0 / 0.2), black 20px);
+	}
+	[data-browser-tab-scroller][data-overflow-start="true"][data-overflow-end="true"] {
+		mask-image: linear-gradient(
+			to right,
+			rgb(0 0 0 / 0.2),
+			black 20px,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
+	}
+	[data-browser-tab-scroller]:dir(rtl)[data-overflow-end="true"]:not(
+			[data-overflow-start="true"]
+		) {
+		mask-image: linear-gradient(
+			to left,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
+	}
+	[data-browser-tab-scroller]:dir(rtl)[data-overflow-start="true"]:not(
+			[data-overflow-end="true"]
+		) {
+		mask-image: linear-gradient(to left, rgb(0 0 0 / 0.2), black 20px);
+	}
+	[data-browser-pill-tab]:not([data-active="true"]):is(:hover, :focus-within)
+		[data-browser-tab-label] {
+		mask-image: linear-gradient(
+			to right,
+			black calc(100% - 30px),
+			transparent calc(100% - 18px)
+		);
+	}
+	[data-browser-pill-tab]:dir(rtl):not([data-active="true"]):is(
+			:hover,
+			:focus-within
+		)
+		[data-browser-tab-label] {
+		mask-image: linear-gradient(
+			to left,
+			black calc(100% - 30px),
+			transparent calc(100% - 18px)
+		);
+	}
+	/* Soft right-edge fade for overflowing resting URLs inside the LTR omnibox pill. */
+	[data-browser-omnibox-display] {
+		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
 	}
 
 	/*
@@ -5965,8 +6047,15 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	.lo-dialog-surface {
 		background-image: none;
 	}
+	[data-browser-omnibox],
+	[data-browser-find-input] {
+		border: 1px solid CanvasText;
+	}
 	[data-right-canvas-tablist],
 	[data-right-canvas-tab] [data-right-canvas-tab-label],
+	[data-browser-tab-scroller],
+	[data-browser-pill-tab] [data-browser-tab-label],
+	[data-browser-omnibox-display],
 	[data-session-label-fade],
 	[data-entity-label-fade] {
 		mask-image: none;
