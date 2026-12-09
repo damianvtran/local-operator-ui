@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "نیم شفاف ونڈو",
-	"ui.settings.appearance.window_glass.description": "ایپ کی ونڈو سے آپ کا ڈیسک ٹاپ نظر آتا ہے، جسے سسٹم دھندلا کرتا ہے۔ معاون macOS سسٹمز پر ڈیفالٹ طور پر فعال اور باقی جگہ غیر فعال ہے۔ ہر تھیم پر متن واضح رہتا ہے؛ سلائیڈر کسی بھی تھیم کا متن پڑھنا مشکل ہونے سے پہلے رک جاتا ہے۔",
+	"ui.settings.appearance.window_glass.description": "ایپ کی ونڈو سے آپ کا ڈیسک ٹاپ نظر آتا ہے، جسے سسٹم دھندلا کرتا ہے۔ یہ ڈیفالٹ طور پر غیر فعال ہے؛ جب بھی آپ کا سسٹم اسے سپورٹ کرے، اسے فعال کریں۔ ہر تھیم پر متن واضح رہتا ہے؛ سلائیڈر کسی بھی تھیم کا متن پڑھنا مشکل ہونے سے پہلے رک جاتا ہے۔",
 	"ui.settings.appearance.window_glass.restart_needed": "اس تبدیلی کو لاگو کرنے کے لیے Local Operator دوبارہ شروع کریں۔ تب تک ونڈو کی موجودہ شکل برقرار رہے گی۔",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "نیم شفاف ونڈو دستیاب نہیں کیونکہ آپ کے سسٹم کی رسائی کی ترتیبات میں شفافیت کم کرنا فعال ہے۔ یہ کنٹرول فعال کرنے کے لیے اسے وہاں بند کریں۔",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "نیم شفاف ونڈو کے لیے Windows 11 ورژن 22H2 یا بعد کا درکار ہے۔",

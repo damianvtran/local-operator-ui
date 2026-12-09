@@ -11677,8 +11677,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "eff98e2c0aa19df3f615d8351696c08db0c8d5367002b6a1fad80854186d7dd6",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "5d237785cf7edb7c5074d34fa3e6a1e2237283b43aa8ef7492fbba6968c4806f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -11687,20 +11687,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "task",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "e0f1956153f0-windowglass-es",
+					"instance": "077c78ca1d39-windowglass-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e0f1956153f0-windowglass-es.json",
-					"receipt_sha256": "7259970eae5faec744be1c3593165755122b65af3b78eb0d4a905a88a945d766",
-					"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-es.json",
+					"receipt_sha256": "2196a3b52dd842a50acf9212895b241fb3be5107c875fd7a4efaf92798aff0ff",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: neutral Spanish tú register (actívalo, tu sistema), accurate default-off wording, proper semicolon/colon typography without leading space, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
@@ -11724,6 +11725,29 @@
 							"receipt": "i18n/receipts/ea3629c2a645.json",
 							"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
 							"scope": "Full semantic read; exhaustive mechanical checks."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "eff98e2c0aa19df3f615d8351696c08db0c8d5367002b6a1fad80854186d7dd6",
+					"auditors": [
+						{
+							"agent": "task",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "e0f1956153f0-windowglass-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e0f1956153f0-windowglass-es.json",
+							"receipt_sha256": "7259970eae5faec744be1c3593165755122b65af3b78eb0d4a905a88a945d766",
+							"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
 						}
 					],
 					"status": "audited"
@@ -27010,8 +27034,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "3213527f2d1e5047201aff7751d7bc9f527797b47ba0c01b098a1669cb3c38d1",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "990b7891d6c911d10eb3a6953f2a93396b691064c16e8bb3add36801ec1dabca",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "deepseek/deepseek-flash",
@@ -27020,24 +27044,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"instance": "c30073d4167f",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
+					"instance": "077c78ca1d39-windowglass-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c30073d4167f.json",
-					"receipt_sha256": "384b9a6c0380589c8f2b2dad6f1e929275d213c813d99b564438f82337297c7d",
-					"scope": "Chunk D at 1516984ec99ae09e635b0cb58c4f2e747de1483c; full 206 new keys plus prior408 full coverage retained with typography-only delta.",
-					"note": "Actual automatic quota-fallback model verified; same resumed auditor, not second independent auditor. Nonblocking minors retained as deferred."
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-fr.json",
+					"receipt_sha256": "478051b03ce1286088defa5139ea0f44e3dfcf01a84da3a7fc7188058032dc81",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: vous register (activez-le, votre système), U+202F before ; and :, U+2019 apostrophes, accurate default-off wording, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "3213527f2d1e5047201aff7751d7bc9f527797b47ba0c01b098a1669cb3c38d1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"instance": "c30073d4167f",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c30073d4167f.json",
+							"receipt_sha256": "384b9a6c0380589c8f2b2dad6f1e929275d213c813d99b564438f82337297c7d",
+							"scope": "Chunk D at 1516984ec99ae09e635b0cb58c4f2e747de1483c; full 206 new keys plus prior408 full coverage retained with typography-only delta.",
+							"note": "Actual automatic quota-fallback model verified; same resumed auditor, not second independent auditor. Nonblocking minors retained as deferred."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -42360,8 +42409,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "aa3c7579148fdf31fbb73be7c609e82f738be7565cfeff82349ab38d3579677d",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "c5a04d4a8512da1e970242b705d90c4ae50b414ddc18651ee92838d0457581e4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -42370,20 +42419,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "task",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "04e304d1c2d8-windowglass-hi",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-09",
+					"result": "clean",
+					"instance": "077c78ca1d39-windowglass-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/04e304d1c2d8-windowglass-hi.json",
-					"receipt_sha256": "2796750b45525eb51b0010e5465118f9c6bd8fd5fd07e893cd72081abd4bce83",
-					"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-hi.json",
+					"receipt_sha256": "a90859c96694f99976f788db74168b54f67b4272602ad31adc55ba80a7e1fc77",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: polite आप register (आपके, चालू करें), preserved nukta in डिफ़ॉल्ट and danda full stops, everyday Hindi matching sibling keys, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
@@ -42432,6 +42482,29 @@
 							"receipt_sha256": "7669edd35b9616c1d0b81d73a9cb2c7d8843468980710f3a5169f6552425f727",
 							"scope": "hi ui.settings.appearance.window_glass vs en source — round 3 review-remediation audit on final bytes",
 							"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "aa3c7579148fdf31fbb73be7c609e82f738be7565cfeff82349ab38d3579677d",
+					"auditors": [
+						{
+							"agent": "task",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "04e304d1c2d8-windowglass-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/04e304d1c2d8-windowglass-hi.json",
+							"receipt_sha256": "2796750b45525eb51b0010e5465118f9c6bd8fd5fd07e893cd72081abd4bce83",
+							"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
 						}
 					],
 					"status": "audited"
@@ -57259,8 +57332,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "936759f572a1d2d4d0012df21d4ed59c0a4804c1a7660de422fceffa7efe60e9",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "2246b931c6dfe2427a5da65b513f01954c70c742277dd840c9029a8cdb4ecfa2",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "deepseek/deepseek-flash",
@@ -57270,24 +57343,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"instance": "574208d0389d",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
+					"instance": "077c78ca1d39-windowglass-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/574208d0389d.json",
-					"receipt_sha256": "543b80cfc298f45cda1530dfef825f4ad61d165a4a85fa66763eafd73d1e3a60",
-					"scope": "Prior full audit 69efd21a56e0 plus 65ad12e767..2ee9bcd2f9 remediation delta; unmodified values and source/context bytes retained.",
-					"note": "All original findings fixed in 2ee9bcd2f9. Actual fallback model; copy audit only, not rendered fit or release eligibility."
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-ru.json",
+					"receipt_sha256": "9b053ab5729812696df959d6b1db7fd5b0623b5aaf1c1204729dae39d68cd7df",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: lowercase вы register (включите, ваша система), neuter agreement (выключено/его) matching Полупрозрачное окно, idiomatic wording, consistent ё, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "936759f572a1d2d4d0012df21d4ed59c0a4804c1a7660de422fceffa7efe60e9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"instance": "574208d0389d",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/574208d0389d.json",
+							"receipt_sha256": "543b80cfc298f45cda1530dfef825f4ad61d165a4a85fa66763eafd73d1e3a60",
+							"scope": "Prior full audit 69efd21a56e0 plus 65ad12e767..2ee9bcd2f9 remediation delta; unmodified values and source/context bytes retained.",
+							"note": "All original findings fixed in 2ee9bcd2f9. Actual fallback model; copy audit only, not rendered fit or release eligibility."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -72385,8 +72483,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "073ff3f893b62e70f89054f4da1f9e5904c06c905114d86defefb1490bafd34a",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "3c6db5057c2af119fb13dc2ccd2f87b00572e53874d5eedc9b4f642ccf5d8bd4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.1-sol",
@@ -72395,24 +72493,49 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-19",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "4fef4415bb3f",
+					"instance": "077c78ca1d39-windowglass-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4fef4415bb3f.json",
-					"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
-					"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
-					"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-ur.json",
+					"receipt_sha256": "fc3cd48e7d77b8a1ac0e278157381958d24d46fee5acecb73ac36347262264c3",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: polite آپ register (آپ کا سسٹم, فعال کریں), 100% Urdu punctuation (،۔؛), logical RTL order with zero bidi control characters, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "073ff3f893b62e70f89054f4da1f9e5904c06c905114d86defefb1490bafd34a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-19",
+							"result": "clean",
+							"instance": "4fef4415bb3f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4fef4415bb3f.json",
+							"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
+							"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
+							"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -87712,8 +87835,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "0e44f3c667fea488dcbe5ff17753e4635b90ac1d33d3025c068957367c50199a",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "7641c071dc7e782cbf5c80ba28e669911cde7dded94bdb4bbf54bafbf6a9ef22",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -87722,20 +87845,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "task",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "54a1cbb43a38-windowglass-vi",
+					"instance": "077c78ca1d39-windowglass-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/54a1cbb43a38-windowglass-vi.json",
-					"receipt_sha256": "29f81b0dbf51f5f52d5619e3e9a79459bd16c776dc947290c3099e627367fbe0",
-					"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-vi.json",
+					"receipt_sha256": "fa34246894ae23e2ee3f83109d3ef30676b3b635ebac68e73321c6e052fe2f3b",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: bạn register (hệ thống của bạn), concise direct wording (Mặc định tắt; bật lên...), NFC normalized, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
@@ -87760,6 +87884,29 @@
 							"receipt_sha256": "8d032c3981834cee2a412dca0012528b697b81f214aae00328f79f1b3bb17711",
 							"scope": "full namespace; post-remediation verification of round-1 native audit findings",
 							"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "0e44f3c667fea488dcbe5ff17753e4635b90ac1d33d3025c068957367c50199a",
+					"auditors": [
+						{
+							"agent": "task",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "54a1cbb43a38-windowglass-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/54a1cbb43a38-windowglass-vi.json",
+							"receipt_sha256": "29f81b0dbf51f5f52d5619e3e9a79459bd16c776dc947290c3099e627367fbe0",
+							"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
 						}
 					],
 					"status": "audited"
@@ -103653,8 +103800,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.appearance.window_glass",
-			"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
-			"target_sha256": "744247269862b635db7d06d9588c50bb895063db2427786bbb30c221361991ce",
+			"source_sha256": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+			"target_sha256": "ea935b97748e404fc125886606684f167a5700de7c99dc7668beb758c5c16c7e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -103663,20 +103810,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "task",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-23",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bb87b7e4c3a2-windowglass-zh-cn",
+					"instance": "077c78ca1d39-windowglass-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bb87b7e4c3a2-windowglass-zh-cn.json",
-					"receipt_sha256": "da83f80074b24976afbb1431de63ec9a9d0fc2148f4a31a921c37b7816e50a4d",
-					"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
+					"receipt": "i18n/receipts/077c78ca1d39-windowglass-zh-CN.json",
+					"receipt_sha256": "21353e9854668d0c03f9d7935fea7c8cfa29304692617041bab1dcb9e6e4b1e5",
+					"scope": "Single-pass delta audit of ui.settings.appearance.window_glass.description (+ 27 sibling keys unchanged) @ f88600d360+worktree",
+					"note": "Clean: concise verb-forward mainland Chinese (默认关闭；只要系统支持，随时可以开启。), 100% full-width punctuation, no unnecessary pronouns, all 27 sibling keys untouched."
 				}
 			],
 			"status": "audited",
@@ -103701,6 +103849,29 @@
 							"receipt_sha256": "76bff713ad227dc3b457b96b465a669fb73f33f59fdbfc372b59764b9c241ef7",
 							"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
 							"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d3c6e272273baab454200c41a25b21c451689ae9bf03329aa776dc1cb9f1b33a",
+					"target_sha256": "744247269862b635db7d06d9588c50bb895063db2427786bbb30c221361991ce",
+					"auditors": [
+						{
+							"agent": "task",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "bb87b7e4c3a2-windowglass-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bb87b7e4c3a2-windowglass-zh-cn.json",
+							"receipt_sha256": "da83f80074b24976afbb1431de63ec9a9d0fc2148f4a31a921c37b7816e50a4d",
+							"scope": "PR pending, round 1 @ 5fc0364ec71+catalogues"
 						}
 					],
 					"status": "audited"

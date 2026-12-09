@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "半透明窗口",
-	"ui.settings.appearance.window_glass.description": "让桌面透过应用窗口隐约可见，并由系统进行模糊处理。在支持此效果的macOS上默认开启，其他平台默认关闭。所有主题中的文字都会保持清晰：滑块会在文字难以辨认前限制透明程度。",
+	"ui.settings.appearance.window_glass.description": "让桌面透过应用窗口隐约可见，并由系统进行模糊处理。默认关闭；只要系统支持，随时可以开启。所有主题中的文字都会保持清晰：滑块会在文字难以辨认前限制透明程度。",
 	"ui.settings.appearance.window_glass.restart_needed": "重启Local Operator后生效。在此之前，窗口将保持当前外观。",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "系统辅助功能设置已开启“降低透明度”，因此无法使用半透明窗口。请先在系统设置中将其关闭。",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "半透明窗口需要Windows 11 22H2或更高版本。",

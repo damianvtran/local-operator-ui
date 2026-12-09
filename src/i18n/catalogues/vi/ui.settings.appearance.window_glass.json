@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "Cửa sổ trong mờ",
-	"ui.settings.appearance.window_glass.description": "Cho phép nhìn thấy màn hình nền qua cửa sổ ứng dụng, được hệ thống làm mờ. Mặc định bật trên macOS khi hệ thống hỗ trợ và tắt trên nền tảng khác. Văn bản vẫn dễ đọc ở mọi giao diện: thanh trượt dừng trước mức khiến chữ khó đọc.",
+	"ui.settings.appearance.window_glass.description": "Cho phép nhìn thấy màn hình nền qua cửa sổ ứng dụng, được hệ thống làm mờ. Mặc định tắt; bật lên bất cứ khi nào hệ thống của bạn hỗ trợ. Văn bản vẫn dễ đọc ở mọi giao diện: thanh trượt dừng trước mức khiến chữ khó đọc.",
 	"ui.settings.appearance.window_glass.restart_needed": "Khởi động lại Local Operator để áp dụng thay đổi. Cửa sổ giữ nguyên giao diện hiện tại cho đến lúc đó.",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "Không thể dùng cửa sổ trong mờ vì tùy chọn Giảm độ trong suốt đang bật trong cài đặt trợ năng của hệ thống. Tắt tùy chọn đó để dùng điều khiển này.",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "Cửa sổ trong mờ cần Windows 11 phiên bản 22H2 trở lên.",

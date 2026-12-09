@@ -1,0 +1,27 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"session": "077c78ca-1d39-48e7-9ba1-4dddd3ba34de",
+	"instance": "077c78ca1d39-windowglass-ru",
+	"locale": "ru",
+	"namespace": "ui.settings.appearance.window_glass",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-09",
+	"head": "f88600d360a46fad8e89baa2dd75254b76d2a1f8+worktree",
+	"sha256": {
+		"en": "0ebe97c0b3c0152df1253fb91f9ea0583af105530e464b034036182521ccd38e",
+		"ru": "2246b931c6dfe2427a5da65b513f01954c70c742277dd840c9029a8cdb4ecfa2",
+		"en_context": "a94452454aa98c87cc5542e0fc46590f9015f213bbf9207dc1c8477a089eda7a"
+	},
+	"scope": "Independent single-pass audit of ui.settings.appearance.window_glass.description delta (+ sibling parity check of all 28 keys) on feat/overview-card-compact-ux @ f88600d360+worktree",
+	"audited_keys": [
+		"ui.settings.appearance.window_glass.description"
+	],
+	"findings": [],
+	"notes": "Clean: lowercase вы register (включите, ваша система), neuter agreement (выключено/его) matching Полупрозрачное окно, idiomatic wording, consistent ё, all 27 sibling keys untouched."
+}
