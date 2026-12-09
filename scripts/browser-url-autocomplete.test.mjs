@@ -2637,3 +2637,48 @@ test("Wave 1 remediation (M1): loading progress bar resets immediately on tab sw
 	assert.equal(progressBar()?.firstElementChild?.style.transform, "scaleX(1)");
 	await bundle.cleanup();
 });
+
+test("Wave 2 remediation (W2-1): Copy URL remains rendered in resting mode after typed Enter commit or Escape cancel", async () => {
+	// 1. Typed navigation committed with Enter: Copy URL hides while typing,
+	// then returns once Enter leaves edit mode.
+	const committed = await renderBar({
+		tabId: 1,
+		url: "https://example.com/start",
+	});
+	await type(committed, "https://example.com/next");
+	assert.equal(
+		committed.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		null,
+		"Copy URL hides while actively typing a modified draft",
+	);
+	await key(committed, "Enter");
+	await committed.rerender({
+		tabId: 1,
+		url: "https://example.com/next",
+		loading: false,
+	});
+	assert.ok(
+		committed.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		"Copy URL returns in resting mode after committing a typed navigation with Enter",
+	);
+	await committed.cleanup();
+
+	// 2. Typed draft cancelled with Escape: Copy URL hides while typing,
+	// then returns when Escape cancels the draft.
+	const cancelled = await renderBar({
+		tabId: 2,
+		url: "https://example.com/keep",
+	});
+	await type(cancelled, "https://example.com/abandoned");
+	assert.equal(
+		cancelled.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		null,
+		"Copy URL hides while actively typing before Escape",
+	);
+	await key(cancelled, "Escape");
+	assert.ok(
+		cancelled.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		"Copy URL returns in resting mode after cancelling an edit with Escape",
+	);
+	await cancelled.cleanup();
+});

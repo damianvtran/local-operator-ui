@@ -1646,10 +1646,11 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 		return () => observer?.disconnect();
 	}, [showRichDisplay, value]);
 
-	// Keep quick-copy mounted until the user actually edits the draft (`!edited`)
-	// so forward Tab from the input and Shift+Tab from trailing controls are symmetric.
+	// Hide quick-copy only while actively editing a modified draft (`editing && edited`)
+	// so resting mode (including after typed Enter/Escape/blur) and untouched focus
+	// both keep Copy URL mounted for symmetric Tab / Shift+Tab traversal.
 	const showQuickCopy =
-		!edited &&
+		!(editing && edited) &&
 		!startPage &&
 		!loading &&
 		url.length > 0 &&
