@@ -272,6 +272,10 @@ export interface BrowserSurfaceProps {
 	chromeMode?: "standalone" | "canvas-integrated";
 	/** Whether this surface participates in Window glass (`false` in solid overlay panes). */
 	glassSurface?: boolean;
+	/** Ground role for the inset body, URL bar, find row, and empty states.
+	 * Defaults to `"canvas"` on `/browser` and docked Right Canvas (`glassSurface`),
+	 * and `"elevated"` inside narrow floating overlay sheets (`!isRoutePage && !glassSurface`). */
+	surfaceGround?: "canvas" | "elevated";
 	/** Optional override for the tabpanel `aria-labelledby` when tabs are hosted externally. */
 	externalTabLabelledBy?: string;
 	/** Optional override for the tabpanel element `id` when tabs are hosted externally. */
@@ -308,10 +312,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	onShowAllTabs,
 	chromeMode = "standalone",
 	glassSurface = true,
+	surfaceGround,
 	externalTabLabelledBy,
 	externalTabPanelId,
 }) => {
 	const isCanvasIntegrated = chromeMode === "canvas-integrated";
+	const insetGround: "canvas" | "elevated" =
+		surfaceGround ?? (isRoutePage || glassSurface ? "canvas" : "elevated");
+	const insetBgClass = insetGround === "elevated" ? "bg-elevated" : "bg-canvas";
 	const generatedTabPanelId = useId();
 	const tabPanelId = externalTabPanelId ?? generatedTabPanelId;
 	/**
@@ -1104,32 +1112,34 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<output
 				className={cn(
 					"flex h-full flex-col items-center justify-center gap-3 p-6 text-center",
-					isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
+					isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 				)}
 				aria-live="polite"
 				aria-busy={availability.status !== "unavailable"}
 				data-tour-tag="browser-availability"
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane={
-					isCanvasIntegrated && glassSurface ? "clear" : undefined
-				}
+				data-glass-plane={glassSurface ? "clear" : undefined}
 				data-browser-status={availability.status}
 			>
 				{availability.status === "unavailable" ? (
 					<>
-						<span className="flex items-center gap-2">
-							<AlertTriangle className="size-6 text-warning" />
-							<span className="text-title text-ink">
-								{t("ui.browser.browser_surface.browser_unavailable")}
-							</span>
+						<div
+							className="flex size-12 items-center justify-center rounded-full bg-surface"
+							data-browser-emblem-disc=""
+						>
+							<AlertTriangle aria-hidden className="size-5 text-warning" />
+						</div>
+						<span className="font-medium text-ink text-title tracking-tight">
+							{t("ui.browser.browser_surface.browser_unavailable")}
 						</span>
-						<p className="max-w-sm text-body text-ink-muted">
+						<p className="max-w-sm text-body-sm text-ink-muted">
 							{availability.message}
 						</p>
 						{availability.canRetry ? (
 							<Button
 								variant="primary"
 								size="sm"
+								className="rounded-full px-4"
 								onClick={() => void chrome.retry()}
 								data-tour-tag="browser-availability-retry"
 							>
@@ -1140,7 +1150,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				) : (
 					<>
 						<Spinner size="lg" />
-						<p className="text-body text-ink-muted">
+						<p className="text-body-sm text-ink-muted">
 							{availability.status === "retrying"
 								? t("ui.browser.browser_surface.startup_retry", {
 										attempt: availability.attempt,
@@ -1164,14 +1174,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<div
 				className={cn(
 					"flex h-full items-center justify-center p-6",
-					isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
+					isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 				)}
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane={
-					isCanvasIntegrated && glassSurface ? "clear" : undefined
-				}
+				data-glass-plane={glassSurface ? "clear" : undefined}
 			>
-				<p className="text-body text-ink-muted">
+				<p className="text-body-sm text-ink-muted">
 					{t("ui.browser.browser_surface.the_browser_is_only_available_in_the")}
 				</p>
 			</div>
@@ -1183,48 +1191,310 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		);
 	}
 
+	const insetHeader = (
+		<>
+			{/* THE PERMANENT ADDRESS ROW. Sits flush at the top of the rounded inset
+			    so `/browser` and Side Canvas share the exact same hierarchy:
+			    40px pill tabs in outer shell bar -> rounded inset -> sleek URL bar -> viewport. */}
+			<BrowserUrlBar
+				embedded={isCanvasIntegrated}
+				glassSurface={glassSurface}
+				rootRef={rowRef}
+				inputRef={addressRef}
+				tabId={state?.activeTabId ?? null}
+				url={state?.url ?? ""}
+				pendingUrl={chrome.pendingUrl}
+				loading={Boolean(state?.loading)}
+				canGoBack={Boolean(state?.canGoBack)}
+				canGoForward={Boolean(state?.canGoForward)}
+				disabled={tabs.length === 0}
+				hideForward={rowWidth > 0 && rowWidth < 300}
+				hideHome={rowWidth > 0 && rowWidth < 360}
+				startPage={onStartPage}
+				placeholder={
+					onStartPage
+						? t("ui.browser.browser_new_tab.address_placeholder")
+						: undefined
+				}
+				ownState={browserOwnState}
+				overlayReason={overlayHealth?.reason ?? null}
+				narrow={rowWidth > 0 && rowWidth < 360}
+				surfaceGround={insetGround}
+				centerField={isRoutePage}
+				onNavigate={(url, expectedTabId) =>
+					void chrome.navigate(url, expectedTabId)
+				}
+				onBack={() => void chrome.history("back")}
+				onForward={() => void chrome.history("forward")}
+				onReload={() => void chrome.reload()}
+				onStop={() => void chrome.stop()}
+				onHome={() => void chrome.home()}
+				loadFailure={state?.navFailure ?? null}
+				overlayMode={overlayMode}
+				anchor={anchor}
+				focusRequest={focusRequest}
+				onDismiss={returnBrowserFocus}
+				onCommitted={returnBrowserFocus}
+				menu={
+					<div className="flex shrink-0 items-center gap-0.5">
+						{activePresence && presenceFolded !== "menu" && (
+							<BrowserPresenceControl
+								// Keyed by tab: an optimistic label must not carry over to
+								// the next tab's control.
+								key={activePresence.tabId}
+								presence={activePresence.presence}
+								fold={presenceFolded}
+								onTakeOver={() => chrome.takeOver(activePresence.tabId)}
+								onResume={() => chrome.resumeAgent(activePresence.tabId)}
+							/>
+						)}
+						{!(rowWidth > 0 && rowWidth < 300) && (
+							<span className="relative flex shrink-0 items-center">
+								<Tooltip
+									side="top"
+									align="end"
+									content={t("ui.browser.chrome.approvals")}
+								>
+									<Button
+										ref={approvalsTriggerRef}
+										variant="ghost"
+										size="icon-sm"
+										className={cn(
+											"rounded-full text-ink-muted hover:bg-row-hover hover:text-ink",
+											(queue.count > 0 || approvalsOpen) &&
+												"bg-row-selected text-ink",
+										)}
+										onClick={() => openApprovalsRoute("toolbar")}
+										aria-expanded={approvalsOpen}
+										aria-label={
+											queue.count > 0
+												? t("ui.browser.browser_url_bar.approvals_waiting", {
+														count: queue.count,
+													})
+												: t("ui.browser.chrome.approvals")
+										}
+										data-tour-tag="browser-approvals"
+									>
+										<ShieldCheck aria-hidden className="size-3.5" />
+									</Button>
+								</Tooltip>
+								{queue.count > 0 && (
+									<span className="pointer-events-none absolute -top-0.5 -right-0.5">
+										{/* 2px per side: half the 4px gap above the control, so the
+										    badge's 2px ring stays inside the row (D6b). */}
+										<Badge
+											variant="attention"
+											shape="pill"
+											size="count"
+											className={cn(
+												"ring-2",
+												insetGround === "elevated"
+													? "ring-elevated"
+													: "ring-canvas",
+											)}
+											aria-hidden="true"
+											data-tour-tag="browser-approvals-badge"
+										>
+											{countLabel(queue.count, 99)}
+										</Badge>
+									</span>
+								)}
+							</span>
+						)}
+						{chromeMode === "canvas-integrated" && onShowAllTabs && (
+							<Tooltip
+								side="top"
+								align="end"
+								content={t("ui.browser.browser_surface.show_all_tabs")}
+							>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink"
+									onClick={onShowAllTabs}
+									aria-label={t("ui.browser.browser_surface.show_all_tabs")}
+									data-tour-tag="browser-canvas-all-tabs"
+								>
+									<ExternalLink aria-hidden className="size-3.5" />
+								</Button>
+							</Tooltip>
+						)}
+						<BrowserPageMenu
+							disabled={tabs.length === 0}
+							canGoForward={Boolean(state?.canGoForward)}
+							pageZoom={state?.pageControls?.zoom ?? 1}
+							waitingCount={queue.count}
+							downloadsDir={chrome.state?.transfers?.dir ?? null}
+							showForward={rowWidth > 0 && rowWidth < 300}
+							showHome={rowWidth > 0 && rowWidth < 360}
+							onForward={() => void chrome.history("forward")}
+							onHome={() => void chrome.home()}
+							onFind={() => void openFind("chrome")}
+							onPrint={() => {
+								if (state?.activeTabId != null)
+									void chrome.pageControl(state.activeTabId, "print");
+							}}
+							onResetZoom={() => {
+								if (state?.activeTabId != null)
+									void chrome.pageControl(state.activeTabId, "reset");
+							}}
+							onOpenDownloads={() => void chrome.revealDownloads()}
+							onOpenApprovals={() => openApprovalsRoute("menu")}
+							onDockOpened={() => setDockFocusRequest((n) => n + 1)}
+							triggerRef={pageMenuTriggerRef}
+							showApprovalsFolded={rowWidth > 0 && rowWidth < 300}
+							presenceControl={
+								activePresence && presenceFolded === "menu"
+									? {
+											control: activePresence.presence.control,
+											onTakeOver: () =>
+												void chrome.takeOver(activePresence.tabId),
+											onResume: () =>
+												void chrome.resumeAgent(activePresence.tabId),
+										}
+									: null
+							}
+							canControlPage={!browserOwnState && activeTab !== null}
+							onManageExtensions={openExtensionsPage}
+							surfaceGround={insetGround}
+						/>
+					</div>
+				}
+				// Suggestions are one list for the field: persistent history is
+				// session-agnostic, so there is no display scope to pass.
+				addressHistory={(request) => chrome.addressHistory(request)}
+				onStateChanged={chrome.onStateChanged}
+			/>
+			<BrowserFindRow
+				chrome={chrome}
+				returnToPage={findReturnToPage}
+				surfaceGround={insetGround}
+				embedded={isCanvasIntegrated}
+				glassSurface={glassSurface}
+			/>
+			{state?.pageControls?.notice && (
+				<output
+					aria-live="polite"
+					data-glass-plane={glassSurface ? "clear" : undefined}
+					className={cn(
+						"shrink-0 border-hairline border-b px-3 py-1 text-body-sm text-ink-muted",
+						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
+					)}
+				>
+					{state.pageControls.notice}
+				</output>
+			)}
+			<BrowserFileTransferRow
+				transfers={chrome.state?.transfers}
+				onReveal={() => void chrome.revealDownloads()}
+				tabLabel={(tabId, ownerKind) => {
+					const owner =
+						state?.tabs.find((tab) => tab.tabId === tabId)?.owner ?? ownerKind;
+					return owner === "agent"
+						? t("ui.browser.browser_surface.on_the_agent_s_tab")
+						: t("ui.browser.browser_surface.on_another_tab");
+				}}
+			/>
+			<BrowserExtensionInstallStrip />
+			<BrowserMediaPermissionPrompt
+				view={chrome.state?.mediaPermission}
+				onDecide={(view, decision, trusted) =>
+					void chrome.decideMediaPermission(
+						view.tabId,
+						view.id,
+						decision,
+						trusted,
+					)
+				}
+				onOpenSystemSettings={(view) =>
+					void chrome.openMediaSystemSettings(view.tabId, view.id)
+				}
+				onReturnFocus={() =>
+					void browserBridge()
+						?.focusPage()
+						.catch(() => {})
+				}
+			/>
+			<PasskeyNoticeHost
+				notice={chrome.state?.passkeyNotice}
+				onOpen={(notice) =>
+					void chrome.openPasskeyNotice(notice.tabId, notice.at)
+				}
+				onDismiss={(notice) =>
+					void chrome.dismissPasskeyNotice(notice.tabId, notice.at)
+				}
+				onContinueInUserTab={(notice) =>
+					chrome.continuePasskeyNoticeInUserTab(notice.tabId, notice.at)
+				}
+				restFocus={() => chordRootRef.current?.focus({ preventScroll: true })}
+				onOpenExtensions={
+					activeTab?.owner === "user" ? openExtensionsPage : undefined
+				}
+			/>
+			<BrowserPasskeyContinuedStrip
+				view={chrome.state?.passkeyContinued}
+				onDismiss={(tabId) => void chrome.dismissPasskeyContinued(tabId)}
+			/>
+			{nativeApprovalsCard?.available && (
+				<output
+					aria-live="polite"
+					className="sr-only"
+					data-tour-tag="browser-approvals-announcer"
+				>
+					{approvalsAnnouncement}
+				</output>
+			)}
+			{!nativeApprovalsCard?.available &&
+				(queue.rows.length > 0 || queue.resolved.length > 0) && (
+					<div aria-live="polite">
+						<BrowserConsentBar
+							rows={queue.rows}
+							resolved={queue.resolved}
+							selectedEntryId={selectedRow?.request.entryId ?? null}
+							onSelect={setSelectedEntryId}
+							busy={busy}
+							onDecide={decide}
+							dockOpen={dockOpen}
+							onToggleDock={() => setDockOpen((open) => !open)}
+							headerLabel={approvalHeaderLabel}
+						/>
+					</div>
+				)}
+			{chrome.error && (
+				<output
+					className="flex items-center gap-2 border-control border-b bg-danger-wash px-3 py-1.5"
+					data-tour-tag="browser-error"
+				>
+					<p className="min-w-0 grow text-body-sm text-ink">{chrome.error}</p>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						className="rounded-full"
+						aria-label={t("ui.browser.browser_surface.dismiss")}
+						onClick={() => chrome.dismissError()}
+					>
+						<X aria-hidden className="size-3.5" />
+					</Button>
+				</output>
+			)}
+		</>
+	);
+
 	return (
-		/* The body's ground is the PANE's (`canvas/index.tsx`): this surface is the
-		   inside of the drawer, so it wears the drawer's rung rather than the
-		   conversation's, and the strip/client area above and below are continuous
-		   with it. */
 		<div
 			ref={(node) => {
 				chordRoot(node);
 				chordRootRef.current = node;
 			}}
-			// A programmatic rest-stop, not a control (UX U9): the keyboard close parks
-			// focus here so the chord keeps its owner when the closing tab button
-			// unmounts. `outline-none!` because Chromium counts a scripted `.focus()`
-			// after keyboard input as focus-visible, which drew the app's 2px ring
-			// around the whole pane with nothing actionable inside it. `!` because the
-			// ring is the unlayered `html :focus-visible` rule, which outranks utilities
-			// (docs/branding.md section 8); docs/branding.md / index.css allow
-			// `outline-none` exactly when "focus is moved there programmatically and a
-			// ring would be noise". Every focusable CHILD keeps its own ring.
 			tabIndex={-1}
-			/*
-			 * THE ROUTE HOST IS A FULL-HEIGHT PANEL and the pane host is not. On the
-			 * route the chrome reaches y0 (`panel-flush` cancels the shell's
-			 * ordinary-content pad). The tab track shares the app navigation row,
-			 * leaving horizontal room for the app and native window controls. In the
-			 * slot the enclosing `browser-pane.tsx` column already pads from y0, so
-			 * `h-full` is right and a second pad here would double it. Both hosts stay
-			 * `relative` so the surface's own absolutes never escape to an unrelated
-			 * ancestor.
-			 */
-			className={
+			className={cn(
 				isRoutePage
 					? "panel-flush relative flex min-h-0 flex-1 flex-col outline-none!"
 					: cn(
 							"relative flex h-full min-h-0 flex-col outline-none!",
-							isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
-						)
-			}
-			/* The pane ground of the Browser ROUTE (inside the pane slot the enclosing
-			   `pane` region already owns the alpha and this one is cleared as nested).
-			   `data-glass-split` only on the route host: nothing may paint beneath the
-			   page, or its alpha would be the stack of the backing and the pane. */
+							isCanvasIntegrated ? "bg-transparent" : insetBgClass,
+						),
+			)}
 			data-glass-region={glassSurface ? "pane" : undefined}
 			data-glass-plane={
 				isCanvasIntegrated && glassSurface ? "clear" : undefined
@@ -1234,19 +1504,16 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
 			data-tour-tag={surfaceTag}
 		>
-			{/* One ground for the route's tabs and permanent address row. In a
-			    conversation pane, the enclosing column already owns the alpha. */}
-			<div
-				className={isRoutePage ? "bg-sunken" : undefined}
-				data-glass-region={isRoutePage ? "chrome" : undefined}
-				data-browser-route-chrome={isRoutePage ? "" : undefined}
-			>
-				{/* THE STRIP CONSUMES THESE TWO HANDS, so they are passed through rather than
-			    `void`-ed: a close's own outcome is what bounds its caret restore (review
-			    round 2, A-2), and discarding it here would leave the one caller that needs
-			    the answer with nothing to read. Every other chrome call stays fired-and-
-			    forgotten, which is what `void` says. */}
-				{chromeMode !== "canvas-integrated" && (
+			{/* On `/browser`, `[data-browser-route-chrome]` owns ONLY the 40px outer
+			    shell pill tab strip on `bg-surface` (continuous shell glass), matching
+			    Chat's `[data-workspace-header]`. The URL bar and in-flow bands sit
+			    inside `<WorkspaceFrame variant="browser">` via `BrowserWorkspaceBody`. */}
+			{chromeMode !== "canvas-integrated" && (
+				<div
+					className="bg-surface"
+					data-glass-region={isRoutePage ? "chrome" : undefined}
+					data-browser-route-chrome={isRoutePage ? "" : undefined}
+				>
 					<div className="relative">
 						<BrowserTabStrip
 							tabPanelId={tabPanelId}
@@ -1280,396 +1547,30 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							onShowTabActionsMenu={chrome.showTabActionsMenu}
 						/>
 					</div>
-				)}
-				{/* THE PERMANENT ADDRESS ROW (S5, LOH-13). One 37px in-flow band
-			    between the strip and the page: Back, Forward, Reload/Stop, Home, the
-			    field with its site mark, the fixed 28px Approvals control and the
-			    overflow menu. `rowRef` is the anchor the native suggestion child hangs
-			    from and the width that decides which controls fold; it replaces
-			    `stripRef` because the row is what the list is attached to now. */}
-				<BrowserUrlBar
-					embedded={isCanvasIntegrated}
-					glassSurface={glassSurface}
-					rootRef={rowRef}
-					inputRef={addressRef}
-					tabId={state?.activeTabId ?? null}
-					url={state?.url ?? ""}
-					pendingUrl={chrome.pendingUrl}
-					loading={Boolean(state?.loading)}
-					canGoBack={Boolean(state?.canGoBack)}
-					canGoForward={Boolean(state?.canGoForward)}
-					disabled={tabs.length === 0}
-					hideForward={rowWidth > 0 && rowWidth < 300}
-					hideHome={rowWidth > 0 && rowWidth < 360}
-					startPage={onStartPage}
-					placeholder={
-						onStartPage
-							? t("ui.browser.browser_new_tab.address_placeholder")
-							: undefined
-					}
-					ownState={browserOwnState}
-					overlayReason={overlayHealth?.reason ?? null}
-					narrow={rowWidth > 0 && rowWidth < 360}
-					onNavigate={(url, expectedTabId) =>
-						void chrome.navigate(url, expectedTabId)
-					}
-					onBack={() => void chrome.history("back")}
-					onForward={() => void chrome.history("forward")}
-					onReload={() => void chrome.reload()}
-					onStop={() => void chrome.stop()}
-					onHome={() => void chrome.home()}
-					loadFailure={state?.navFailure ?? null}
-					overlayMode={overlayMode}
-					anchor={anchor}
-					focusRequest={focusRequest}
-					onDismiss={returnBrowserFocus}
-					onCommitted={returnBrowserFocus}
-					menu={
-						<>
-							{/* AGENT PRESENCE, first in the slot: what the agent is doing on
-						    this tab and the one button that pauses or resumes it. Mounted
-						    in every state of an agent-drivable tab and never on the
-						    person's own, so it appears and leaves only with tab activation
-						    or a hand-over. Below 300px it folds into the page menu, at
-						    the width Approvals does. */}
-							{activePresence && presenceFolded !== "menu" && (
-								<BrowserPresenceControl
-									// Keyed by tab: an optimistic label must not carry over to
-									// the next tab's control.
-									key={activePresence.tabId}
-									presence={activePresence.presence}
-									fold={presenceFolded}
-									onTakeOver={() => chrome.takeOver(activePresence.tabId)}
-									onResume={() => chrome.resumeAgent(activePresence.tabId)}
-								/>
-							)}
-							{/* APPROVALS IS A FIXED 28px ROW CONTROL (S5 ruling 1 and 7):
-						    mounted with its space reserved, because a control that appears
-						    and disappears would reflow the field every time an agent asked
-						    for a site. Below a 300px row it FOLDS into ⋯ (round-1 D5): the
-						    field would otherwise fall under its text floor, and the menu
-						    item already carries the count. At this width that item is the
-						    ONLY route into a dock whose 25px column is unreadable; that is
-						    deferred to S6 (D11/U17), not fixed by widening here. Its ring
-						    rides the ROW ground,
-						    not `canvas`, or the halo reads as a lighter box against the
-						    strip it overhangs (D6). */}
-							{!(rowWidth > 0 && rowWidth < 300) && (
-								<span className="relative flex shrink-0 items-center">
-									<Tooltip
-										side="top"
-										align="end"
-										content={t("ui.browser.chrome.approvals")}
-									>
-										<Button
-											ref={approvalsTriggerRef}
-											variant={
-												queue.count > 0 || approvalsOpen ? "outline" : "ghost"
-											}
-											size="icon-sm"
-											className={approvalsOpen ? "bg-row-selected" : undefined}
-											onClick={() => openApprovalsRoute("toolbar")}
-											aria-expanded={approvalsOpen}
-											aria-label={
-												queue.count > 0
-													? t("ui.browser.browser_url_bar.approvals_waiting", {
-															count: queue.count,
-														})
-													: t("ui.browser.chrome.approvals")
-											}
-											data-tour-tag="browser-approvals"
-										>
-											<ShieldCheck aria-hidden className="size-3.5" />
-										</Button>
-									</Tooltip>
-									{queue.count > 0 && (
-										<span className="pointer-events-none absolute -top-0.5 -right-0.5">
-											{/* 2px per side: half the 4px gap above the control, so the
-										    badge's 2px ring stays inside the row (D6b). */}
-											<Badge
-												variant="attention"
-												shape="pill"
-												size="count"
-												className="ring-2 ring-elevated"
-												aria-hidden="true"
-												data-tour-tag="browser-approvals-badge"
-											>
-												{countLabel(queue.count, 99)}
-											</Badge>
-										</span>
-									)}
-								</span>
-							)}
-							{chromeMode === "canvas-integrated" && onShowAllTabs && (
-								<Tooltip
-									side="top"
-									align="end"
-									content={t("ui.browser.browser_surface.show_all_tabs")}
-								>
-									<Button
-										variant="ghost"
-										size="icon-sm"
-										onClick={onShowAllTabs}
-										aria-label={t("ui.browser.browser_surface.show_all_tabs")}
-										data-tour-tag="browser-canvas-all-tabs"
-									>
-										<ExternalLink aria-hidden className="size-3.5" />
-									</Button>
-								</Tooltip>
-							)}
-							<BrowserPageMenu
-								disabled={tabs.length === 0}
-								canGoForward={Boolean(state?.canGoForward)}
-								pageZoom={state?.pageControls?.zoom ?? 1}
-								waitingCount={queue.count}
-								downloadsDir={chrome.state?.transfers?.dir ?? null}
-								showForward={rowWidth > 0 && rowWidth < 300}
-								showHome={rowWidth > 0 && rowWidth < 360}
-								onForward={() => void chrome.history("forward")}
-								onHome={() => void chrome.home()}
-								onFind={() => void openFind("chrome")}
-								onPrint={() => {
-									if (state?.activeTabId != null)
-										void chrome.pageControl(state.activeTabId, "print");
-								}}
-								onResetZoom={() => {
-									if (state?.activeTabId != null)
-										void chrome.pageControl(state.activeTabId, "reset");
-								}}
-								onOpenDownloads={() => void chrome.revealDownloads()}
-								onOpenApprovals={() => openApprovalsRoute("menu")}
-								onDockOpened={() => setDockFocusRequest((n) => n + 1)}
-								triggerRef={pageMenuTriggerRef}
-								showApprovalsFolded={rowWidth > 0 && rowWidth < 300}
-								presenceControl={
-									activePresence && presenceFolded === "menu"
-										? {
-												control: activePresence.presence.control,
-												onTakeOver: () =>
-													void chrome.takeOver(activePresence.tabId),
-												onResume: () =>
-													void chrome.resumeAgent(activePresence.tabId),
-											}
-										: null
-								}
-								canControlPage={!browserOwnState && activeTab !== null}
-								onManageExtensions={openExtensionsPage}
-							/>
-						</>
-					}
-					// Suggestions are one list for the field: persistent history is
-					// session-agnostic, so there is no display scope to pass.
-					addressHistory={(request) => chrome.addressHistory(request)}
-					onStateChanged={chrome.onStateChanged}
-				/>
-			</div>
-			<BrowserFindRow chrome={chrome} returnToPage={findReturnToPage} />
-			{state?.pageControls?.notice && (
-				<output
-					aria-live="polite"
-					data-glass-plane={
-						isCanvasIntegrated && glassSurface ? "clear" : undefined
-					}
-					className={cn(
-						"shrink-0 border-b px-2 py-1 text-body-sm text-ink-muted",
-						isCanvasIntegrated
-							? "border-hairline/40 bg-transparent"
-							: "border-control bg-elevated",
-					)}
-				>
-					{state.pageControls.notice}
-				</output>
-			)}
-			{/* The transfer row sits in the SAME strip as the consent band, and ABOVE
-			    the band deliberately: a refusal is the case a human has
-			    to see, and the band's own visibility is driven by a pending approval, which
-			    a transfer usually does not have. Rendering it as the band's child would
-			    make the row invisible in exactly the common case (§16.4). It is scoped to
-			    the ACTIVE tab by the host (review round 1, D2), so the strip can no longer
-			    narrate a decision taken in another one. */}
-			<BrowserFileTransferRow
-				transfers={chrome.state?.transfers}
-				onReveal={() => void chrome.revealDownloads()}
-				// The tab list lives here, so the WORDS for a decision taken elsewhere do too
-				// (review round 1, D2). An agent's tab is created inactive, so the row keeps
-				// showing the decision and names whose it is rather than dropping it.
-				tabLabel={(tabId, ownerKind) => {
-					// THE TAB LIST FIRST, THE NOTE'S OWN RECORD SECOND (review round 2, U10): a tab
-					// that has been CLOSED has no record here, and "· on another tab" about a tab
-					// that no longer exists is a marker pointing at nothing — the one thing a
-					// marker whose whole job is honesty about whose action this was must not be.
-					// The kind the host recorded with the decision is still true of a closed tab,
-					// so it is what the label falls back to; `null` (the host could not say) keeps
-					// the old wording rather than inventing a kind.
-					const owner =
-						state?.tabs.find((tab) => tab.tabId === tabId)?.owner ?? ownerKind;
-					return owner === "agent"
-						? t("ui.browser.browser_surface.on_the_agent_s_tab")
-						: t("ui.browser.browser_surface.on_another_tab");
-				}}
-			/>
-			{/* A page is waiting for a passkey this browser cannot provide. Under the
-			    transfer row and above the consent band: it is the active tab's own fact
-			    (main scopes it to that tab), and it must not displace a consent request,
-			    which is the more urgent thing a user can be asked. */}
-			{/* U5: download/verify progress + Cancel for a store install, shown
-			    on whatever tab the user is on (normally the store's). */}
-			<BrowserExtensionInstallStrip />
-			{/* A page is asking for the camera/microphone. Main holds the page's
-			    request until this is answered, and grants only on a trusted click
-			    here (see `media-permission-prompt.tsx`). */}
-			<BrowserMediaPermissionPrompt
-				view={chrome.state?.mediaPermission}
-				onDecide={(view, decision, trusted) =>
-					void chrome.decideMediaPermission(
-						view.tabId,
-						view.id,
-						decision,
-						trusted,
-					)
-				}
-				onOpenSystemSettings={(view) =>
-					void chrome.openMediaSystemSettings(view.tabId, view.id)
-				}
-				// U5: a keyboard answer unmounts the focused button; hand the
-				// keyboard back to the page rather than strand it on <body>.
-				onReturnFocus={() =>
-					void browserBridge()
-						?.focusPage()
-						.catch(() => {})
-				}
-			/>
-			<PasskeyNoticeHost
-				notice={chrome.state?.passkeyNotice}
-				onOpen={(notice) =>
-					void chrome.openPasskeyNotice(notice.tabId, notice.at)
-				}
-				onDismiss={(notice) =>
-					void chrome.dismissPasskeyNotice(notice.tabId, notice.at)
-				}
-				onContinueInUserTab={(notice) =>
-					chrome.continuePasskeyNoticeInUserTab(notice.tabId, notice.at)
-				}
-				// The pane's rest-stop (UX U9) once the agent tab's notice, and the
-				// button that had focus, unmount with the switch to the user's tab.
-				restFocus={() => chordRootRef.current?.focus({ preventScroll: true })}
-				onOpenExtensions={
-					activeTab?.owner === "user" ? openExtensionsPage : undefined
-				}
-			/>
-			{/* The user's own tab after "Continue in your own tab": what happens to
-			    the agent's tab, said above the page where it is seen (review Q1/D1). */}
-			<BrowserPasskeyContinuedStrip
-				view={chrome.state?.passkeyContinued}
-				onDismiss={(tabId) => void chrome.dismissPasskeyContinued(tabId)}
-			/>
-			{nativeApprovalsCard?.available && (
-				<output
-					aria-live="polite"
-					className="sr-only"
-					data-tour-tag="browser-approvals-announcer"
-				>
-					{approvalsAnnouncement}
-				</output>
-			)}
-			{/* The band renders while there is anything to say: a live request, or a
-			    resolved row the user is still reading (spec 3.4's bounded memory). One
-			    pending request and no resolved rows is the common case and the tray then
-			    renders the card alone, which is the band the user already knows. */}
-			{/* The band is the kill-switch FALLBACK (S6d): with the native card it is
-			    not mounted at all, so nothing pushes the page down. */}
-			{!nativeApprovalsCard?.available &&
-				(queue.rows.length > 0 || queue.resolved.length > 0) && (
-					// `aria-live` because this band appears without the user's action: the
-					// agent navigated, and the prompt must be announced rather than merely
-					// painted (design 9.2's whole reason for the bar).
-					<div aria-live="polite">
-						<BrowserConsentBar
-							rows={queue.rows}
-							resolved={queue.resolved}
-							selectedEntryId={selectedRow?.request.entryId ?? null}
-							onSelect={setSelectedEntryId}
-							busy={busy}
-							onDecide={decide}
-							dockOpen={dockOpen}
-							onToggleDock={() => setDockOpen((open) => !open)}
-							headerLabel={approvalHeaderLabel}
-						/>
-					</div>
-				)}
-			{chrome.error && (
-				<output
-					className="flex items-center gap-2 border-control border-b bg-danger-wash px-3 py-1.5"
-					data-tour-tag="browser-error"
-				>
-					<p className="min-w-0 grow text-body-sm text-ink">{chrome.error}</p>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						aria-label={t("ui.browser.browser_surface.dismiss")}
-						// An explicit dismissal, rather than a `refresh()` that happened to
-						// succeed: a refusal is the user's to clear once they have read it,
-						// and re-reading the projection must not be able to erase it (R6).
-						onClick={() => chrome.dismissError()}
-					>
-						<X aria-hidden className="size-3.5" />
-					</Button>
-				</output>
+				</div>
 			)}
 
-			{/* The content row: the page area and the dock are FLEX SIBLINGS, so the
-			    content element — and the rectangle reported from it — narrows when the
-			    dock opens. That is the design's whole point (`spec 2`): a native view
-			    cannot be CSS-scaled or overlaid, so the dock is in flow, and the
-			    the geometry tracker above re-reports the new host box. */}
 			<BrowserWorkspaceBody
 				isRoutePage={isRoutePage}
-				glassSurface={glassSurface}
 				dockRowRef={attachDockRow}
+				insetGround={insetGround}
+				glassSurface={glassSurface}
+				header={insetHeader}
 			>
-				{/* The content rect. The native view paints ABOVE this element, so
-				    everything below is visible only while the view is hidden — which is
-				    exactly why the treatment is a page title and one line rather than a
-				    full screen: it is what the user sees in the gap, and looking like a
-				    deliberate paused state is the difference between "a dialog is open"
-				    and "the browser broke" (design 11.3). */}
 				<div
 					ref={contentRef}
-					// `min-w-0` because the content element is now a flex SIBLING of the dock: a
-					// flex item's default `min-width: auto` refuses to shrink below its content, so
-					// the dock would push the column wider instead of narrowing it and the
-					// reported rect would never change (spec §4.2). The 240px floor the design
-					// also names is a PANE-layout decision, not this class's: in a pane narrower
-					// than ~520px the dock takes the whole width and the page is given none
-					// (spec §4.4), which is PR 2's layout to choose.
-					/* The viewport host: the native page view paints over it, so its own
-					   ground is cleared and the pane above owns the alpha. */
 					data-glass-region={
 						isRoutePage || glassSurface ? "pane-leaf" : undefined
 					}
 					className={cn(
 						"relative min-h-0 min-w-0 grow",
-						isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
+						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.
 						dockFullWidth && "overflow-hidden",
 					)}
 					data-tour-tag="browser-content"
-					/* THE PAGE RECT IS NEVER A WINDOW DRAG REGION. Electron answers "is
-					   this point title bar?" from the first view that claims it, with
-					   no z-order, and the shell's view is asked before the page's - so
-					   a shell drag rect that reached under this element would swallow
-					   a person's click on the PAGE as a window drag (and a double-click
-					   would zoom the window) while an agent's CDP clicks still landed,
-					   which is what the operator reported on 0.67.0. Measured on the
-					   built app, no shell rect reaches it today (0 px² in every state,
-					   marker or no marker - `scripts/browser-drag-region-proof.mjs`),
-					   so this is the guard that keeps a future one out: the last rect
-					   laid out over a point wins, and every drag surface the shell has
-					   is laid out before this element. The value inherits, so the one
-					   marker also covers the paused note, the live picture and the
-					   empty states. `scripts/browser-page-drag-regions.test.mjs` pins it. */
 					data-titlebar-no-drag=""
 					id={isCanvasIntegrated ? undefined : tabPanelId}
 					role={isCanvasIntegrated ? undefined : "tabpanel"}
@@ -1689,11 +1590,6 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 								? undefined
 								: newTabLabel
 					}
-					/* The suppression reason on the element that is always here, so a run — or a
-					   support session — reads WHY the page is hidden rather than inferring it
-					   from whatever happens to be on screen. The paused note carries the same
-					   attribute; the failure panel is a different element, and a reason that is
-					   only readable in one of the two states is the state that gets misread. */
 					data-suppressed-by={suppressedBy}
 				>
 					{!state && (
@@ -1705,52 +1601,30 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						</div>
 					)}
 					{state && tabs.length === 0 && (
-						// ONE ACTION, ONE LABEL (design round 3, D19), and the label now names WHERE the
-						// tab will land (design R1): the strip's own `+` carries the same
-						// `aria-label`, so the word the user is told to look for is the word they find
-						// in both branches — and in a conversation it says the tab is this
-						// conversation's, which is the one thing about the action they cannot see.
-						// The EMPHASIS differs between this branch and the next - primary when there
-						// is nothing else to do, outline when the real next move is to pick a tab
-						// above - and that is deliberate rather than an inconsistency to iron out.
-						//
-						// TWO ACTIONS IN THE SCOPED BRANCH, and they are two DIFFERENT actions rather
-						// than the same one twice (spec 7.2): `Show all tabs` widens the LIST and
-						// `New tab` opens a page. The first is the primary one here, because the
-						// state this copy exists for is the half-truth case - three tabs are open
-						// and none of them is this conversation's - and the honest next move there
-						// is to look at what IS open, not to open a fourth. It is rendered only when
-						// the host actually HAS a wider scope to offer, so the route's own empty
-						// state keeps its single action.
 						<div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center @max-[330px]/bpane:px-4">
-							<Globe aria-hidden className="size-6 text-ink-dim" />
+							<div
+								className="flex size-12 items-center justify-center rounded-full bg-surface"
+								data-browser-emblem-disc=""
+							>
+								<Globe aria-hidden className="size-5 text-ink-dim" />
+							</div>
 							{tabScope === "all" ? (
-								<p className="text-body text-ink-muted">
+								<p className="text-body-sm text-ink-muted">
 									{t("ui.browser.browser_surface.no_tabs_are_open")}
 								</p>
 							) : (
-								<p className="text-body text-ink-muted">
+								<p className="text-body-sm text-ink-muted">
 									{t(
 										"ui.browser.browser_surface.no_browser_tabs_in_this_conversation_yet",
 									)}
 								</p>
 							)}
-							{/* `flex-wrap justify-center`: the two buttons are ~282px side by
-							    side and a pane can be 220px (the 800px window, with the panel
-							    rail taking its 44px), where the row clipped both edges
-							    ("Show all tabs" and "New tab in this conversation" cut,
-							    scrollWidth 251 vs clientWidth 220 - design round 2, D13).
-							    Wrapping stacks them only when they do not fit. The side
-							    padding drops from 24 to 16px at the same 330px threshold as the
-							    bar's title shed (`bpane` container, so a route host without the
-							    pane's container is untouched): the 900px window's 320px pane has a
-							    288px content box at 16px, which fits the 282px pair, where 24px
-							    (272px) would have stacked a layout that drew side by side before. */}
 							<div className="flex flex-wrap items-center justify-center gap-2">
 								{tabScope !== "all" && onShowAllTabs && (
 									<Button
 										variant="primary"
 										size="sm"
+										className="rounded-full px-3.5"
 										onClick={onShowAllTabs}
 										data-tour-tag="browser-scope-show-all"
 									>
@@ -1758,14 +1632,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 									</Button>
 								)}
 								<Button
-									variant={tabScope === "all" ? "primary" : "outline"}
+									variant={tabScope === "all" ? "primary" : "tonal"}
 									size="sm"
+									className="rounded-full px-3.5"
 									onClick={() => void chrome.newTab(hostSessionId)}
-									/* Named for the driver: this is the empty host's ONLY way to
-									   open a tab, so it is the control a run has to press to prove
-									   that a tab opened in a conversation is ATTRIBUTED to it (R1).
-									   A tour tag rather than a class, like every other drivable
-									   control here. */
 									data-tour-tag="browser-surface-new-tab"
 								>
 									{newTabLabel}
@@ -1774,18 +1644,20 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						</div>
 					)}
 					{state && tabs.length > 0 && !activeTab && (
-						// A tab can be closed while another is left (the agent's, typically) and the
-						// registry then has no active tab at all: without this the page area is
-						// blank with nothing saying why, and the only way out — pressing a tab in
-						// the strip — is something nothing suggests (review round 2, U4).
-						<div className="flex h-full flex-col items-center justify-center gap-3">
-							<Globe aria-hidden className="size-6 text-ink-dim" />
-							<p className="text-body text-ink-muted">
+						<div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+							<div
+								className="flex size-12 items-center justify-center rounded-full bg-surface"
+								data-browser-emblem-disc=""
+							>
+								<Globe aria-hidden className="size-5 text-ink-dim" />
+							</div>
+							<p className="text-body-sm text-ink-muted">
 								{t("ui.browser.browser_surface.no_tab_is_selected_pick_a_tab")}
 							</p>
 							<Button
-								variant="outline"
+								variant="tonal"
 								size="sm"
+								className="rounded-full px-3.5"
 								onClick={() => void chrome.newTab(hostSessionId)}
 							>
 								{newTabLabel}

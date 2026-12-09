@@ -144,6 +144,7 @@ const RightCanvasBrowserBody: FC<{
 			}
 			chromeMode="canvas-integrated"
 			glassSurface={glassSurface}
+			surfaceGround={glassSurface ? "canvas" : "elevated"}
 			onShowAllTabs={handleShowAllTabs}
 		/>
 	);

@@ -107,8 +107,13 @@ export const BrowserLoadFailure: FC<BrowserLoadFailureProps> = ({
 			className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
 			data-tour-tag="browser-load-failure"
 		>
-			<AlertTriangle aria-hidden className="size-6 text-warning" />
-			<p className="text-title text-ink">
+			<div
+				className="flex size-12 items-center justify-center rounded-full bg-surface"
+				data-browser-emblem-disc=""
+			>
+				<AlertTriangle aria-hidden className="size-5 text-warning" />
+			</div>
+			<p className="font-medium text-ink text-title tracking-tight">
 				{t("ui.browser.browser_load_failure.couldn_t_load_this_page")}
 			</p>
 			{/* THE SKIP IS THE PRODUCT'S RULE, SO THE PRODUCT SAYS IT (UX round 1, U2):
@@ -130,12 +135,13 @@ export const BrowserLoadFailure: FC<BrowserLoadFailureProps> = ({
 			    header comment's rule), and repeating it here — even as plain
 			    text, and even hidden in a tooltip — made a second place that
 			    looked like where the address lives (brief section 2.4). */}
-			<p className="max-w-lg truncate font-mono text-mono-sm text-ink-dim">
+			<p className="max-w-lg truncate font-mono text-ink-dim text-mono-sm">
 				{failure.description}
 			</p>
 			<Button
 				variant="primary"
 				size="sm"
+				className="rounded-full px-4"
 				onClick={onRetry}
 				data-tour-tag="browser-load-failure-retry"
 			>

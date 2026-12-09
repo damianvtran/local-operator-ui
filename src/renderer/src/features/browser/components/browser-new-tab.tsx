@@ -42,19 +42,22 @@ export const BrowserNewTab: FC = () => {
 			{/* The app's own mark, not a Globe glyph: this is the one surface that
 			    is the app introducing itself rather than a state of a page (the
 			    empty and no-tab states keep the Globe, which is about pages). */}
-			<span className="flex items-center gap-2">
-				<BrandMark className="size-8" tone="ink-muted" />
-				<span className="text-title text-ink">
-					{t("ui.browser.browser_new_tab.wordmark")}
-				</span>
+			<div
+				className="flex size-12 items-center justify-center rounded-full bg-surface"
+				data-browser-emblem-disc=""
+			>
+				<BrandMark className="size-6" tone="ink-muted" treatment="engraved" />
+			</div>
+			<span className="font-medium text-ink text-title tracking-tight">
+				{t("ui.browser.browser_new_tab.wordmark")}
 			</span>
-			<p className="max-w-md text-body text-ink-muted">
+			<p className="max-w-sm text-body-sm text-ink-muted">
 				{t("ui.browser.browser_new_tab.enter_an_address_to_open_a_page")}
 			</p>
 			{/* The honest capability line: approvals are the browser's real gate
 			    for agent traffic, and saying so here is the only claim this page
 			    makes about agents — it grants nothing and lists no sites. */}
-			<p className="max-w-md text-body-sm text-ink-dim">
+			<p className="max-w-sm text-ink-dim text-meta">
 				{t("ui.browser.browser_new_tab.agents_can_only_open_sites_you_approve")}
 			</p>
 		</div>

@@ -9,6 +9,8 @@ import {
 	AppWindow,
 	ArrowLeft,
 	ArrowRight,
+	Check,
+	Copy,
 	File,
 	Globe,
 	Home,
@@ -36,6 +38,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { textDirectionFor } from "../../../../../i18n/direction";
 import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
@@ -139,9 +142,8 @@ export type AddressDismissIntent = "escape" | "cancel";
 
 export interface BrowserUrlBarProps {
 	/** True when hosted inside the Right Canvas (`chromeMode="canvas-integrated"`):
-	 * blends the 37px address row onto the host sheet ground (`canvas` docked or
-	 * `elevated` overlay) with a pill field while keeping standalone `/browser`
-	 * chrome unchanged. */
+	 * blends the 40px address row onto the host sheet ground (`canvas` docked or
+	 * `elevated` overlay) while keeping standalone `/browser` chrome unchanged. */
 	embedded?: boolean;
 	/** True when window-glass plane attributes apply (false inside solid overlay sheets). */
 	glassSurface?: boolean;
@@ -205,6 +207,12 @@ export interface BrowserUrlBarProps {
 	onDismiss?: (intent: AddressDismissIntent) => void;
 	/** A commit happened: return focus per the surface's origin rule. */
 	onCommitted?: () => void;
+	/** Ground role behind the address row (`"canvas"` on `/browser` and docked
+	 * Side Canvas, `"elevated"` inside narrow floating overlay sheets). */
+	surfaceGround?: "canvas" | "elevated";
+	/** Center the omnibox pill (`max-w-[740px]`) on wide `/browser` routes while
+	 * letting narrow Side Canvas fill available width. */
+	centerField?: boolean;
 	addressHistory?: (
 		request: AddressHistoryRequest,
 	) => Promise<AddressHistoryResponse>;
@@ -215,6 +223,8 @@ export interface BrowserUrlBarProps {
  * Biome's performance rule is about exactly that. */
 const HTTP_SCHEME = /^https?:\/\//;
 const TRAILING_SLASH = /\/$/;
+const EXPLICIT_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+const PATH_QUERY_HASH = /[/?#]/;
 
 /** The display spelling of a URL: the scheme and a bare trailing slash go. */
 export function displayUrl(url: string): string {
@@ -224,6 +234,29 @@ export function displayUrl(url: string): string {
 		return "";
 	}
 	return url.replace(HTTP_SCHEME, "").replace(TRAILING_SLASH, "");
+}
+
+/**
+ * Split a display URL into its host authority and trailing path/query/hash so
+ * the resting omnibox highlights the host (`text-ink font-medium`) while
+ * calming the path (`text-ink-dim`). Explicit-scheme URLs (`lop://`, `file://`)
+ * and host-only strings stay unified in `host`.
+ */
+export function splitDisplayUrl(display: string): {
+	host: string;
+	rest: string;
+} {
+	if (!display || EXPLICIT_SCHEME.test(display)) {
+		return { host: display, rest: "" };
+	}
+	const match = PATH_QUERY_HASH.exec(display);
+	if (!match || match.index === 0) {
+		return { host: display, rest: "" };
+	}
+	return {
+		host: display.slice(0, match.index),
+		rest: display.slice(match.index),
+	};
 }
 
 /** Whether the typed text has reached `lop://extensions` (or its alias), the
@@ -291,10 +324,13 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 	overlayReason = null,
 	onDismiss,
 	onCommitted,
+	surfaceGround = "canvas",
+	centerField = false,
 	addressHistory,
 	onStateChanged,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
+	const direction = textDirectionFor(locale);
 	/**
 	 * The row's own box. `rootRef` is the surface's anchor handle and the same
 	 * node; keeping an internal ref means the outside-press rule still knows where
@@ -1511,6 +1547,124 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 		if (standingText !== null) setAnnouncement(standingText);
 	}, [standingText]);
 
+	// Asymptotic 2px loading progress bar: advances smoothly toward 90% while a
+	// live navigation is in flight, then snaps to 100% and fades out over 220ms.
+	// Switching tabs resets immediately without flashing completion on the new
+	// tab, and `prefers-reduced-motion` skips the animated tick interval.
+	const [loadProgress, setLoadProgress] = useState(0);
+	const [progressVisible, setProgressVisible] = useState(false);
+	const wasLoadingRef = useRef(false);
+	const lastProgressTabIdRef = useRef(tabId);
+	const isPageLoading = loading && !startPage && !disabled;
+	useEffect(() => {
+		const tabChanged = lastProgressTabIdRef.current !== tabId;
+		lastProgressTabIdRef.current = tabId;
+		const reducedMotion =
+			typeof window !== "undefined" &&
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+		if (isPageLoading) {
+			wasLoadingRef.current = true;
+			setProgressVisible(true);
+			if (reducedMotion) {
+				setLoadProgress(1);
+				return;
+			}
+			setLoadProgress(0.18);
+			const interval = setInterval(() => {
+				setLoadProgress((prev) =>
+					Math.min(0.9, prev + Math.max(0.015, (0.9 - prev) * 0.14)),
+				);
+			}, 120);
+			return () => clearInterval(interval);
+		}
+		if (tabChanged) {
+			wasLoadingRef.current = false;
+			setProgressVisible(false);
+			setLoadProgress(0);
+			return;
+		}
+		if (!wasLoadingRef.current) return;
+		wasLoadingRef.current = false;
+		if (reducedMotion) {
+			setProgressVisible(false);
+			setLoadProgress(0);
+			return;
+		}
+		setLoadProgress(1);
+		const fadeTimer = setTimeout(() => {
+			setProgressVisible(false);
+			setLoadProgress(0);
+		}, 220);
+		return () => clearTimeout(fadeTimer);
+	}, [isPageLoading, tabId]);
+
+	// Hover/focus-revealed quick copy URL feedback inside the omnibox pill.
+	const [copiedUrl, setCopiedUrl] = useState(false);
+	const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const mountedRef = useRef(true);
+	const copyTargetKey = `${tabId ?? "none"}:${url}`;
+	const activeCopyTargetRef = useRef(copyTargetKey);
+	activeCopyTargetRef.current = copyTargetKey;
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (copiedTimerRef.current !== null) {
+				clearTimeout(copiedTimerRef.current);
+				copiedTimerRef.current = null;
+			}
+		};
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset transient copied state when the active tab or URL changes.
+	useEffect(() => {
+		setCopiedUrl(false);
+		if (copiedTimerRef.current !== null) {
+			clearTimeout(copiedTimerRef.current);
+			copiedTimerRef.current = null;
+		}
+	}, [copyTargetKey]);
+
+	const showRichDisplay = !editing && value.length > 0 && !hintPainted;
+	const displayParts = useMemo(
+		() => (showRichDisplay ? splitDisplayUrl(value) : { host: "", rest: "" }),
+		[showRichDisplay, value],
+	);
+	const displayRef = useRef<HTMLSpanElement | null>(null);
+	const [displayOverflowEnd, setDisplayOverflowEnd] = useState(false);
+	// Only mask the trailing edge of the rich URL display when the text actually overflows.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-measure overflow whenever the rendered URL text changes.
+	useEffect(() => {
+		const el = displayRef.current;
+		if (!showRichDisplay || !el) {
+			setDisplayOverflowEnd(false);
+			return;
+		}
+		const measure = () => {
+			const next = el.scrollWidth > el.clientWidth + 1;
+			setDisplayOverflowEnd((prev) => (prev === next ? prev : next));
+		};
+		measure();
+		const observer =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(measure)
+				: null;
+		observer?.observe(el);
+		return () => observer?.disconnect();
+	}, [showRichDisplay, value]);
+
+	// Hide quick-copy only while actively editing a modified draft (`editing && edited`)
+	// so resting mode (including after typed Enter/Escape/blur) and untouched focus
+	// both keep Copy URL mounted for symmetric Tab / Shift+Tab traversal.
+	const showQuickCopy =
+		!(editing && edited) &&
+		!startPage &&
+		!loading &&
+		url.length > 0 &&
+		!hintPainted &&
+		!disabled;
+
 	/**
 	 * THE ONE LISTBOX. The native child paints rows for a presented page and this
 	 * element carries the accessible contract (options, `aria-selected`, the ids
@@ -1648,287 +1802,400 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 	return (
 		<div
 			ref={setRowEl}
-			/* A CHROME BAND, permanent and in flow between the strip and the page:
-			   4px pad + 28px controls + 4px pad + the 1px rule = 37px. The rule is
-			   `border-control` rather than `hairline` because it is the pane's only
-			   separator against a white page. The full route has a framed page edge
-			   instead and keeps the rule's space, not its paint. */
+			/* A CHROME BAND, permanent and in flow at the top of the browser inset:
+			   40px row height holding circular nav controls, the sleek pill omnibox
+			   composer, trailing utility controls, and a 2px asymptotic loading bar.
+			   The bottom edge stays transparent on own-state/empty surfaces so the
+			   bar blends smoothly into the inset, stepping to hairline over live web pages. */
 			data-browser-address-row=""
 			data-glass-region={
 				embedded ? (glassSurface ? "chrome" : undefined) : "chrome"
 			}
 			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
-			className={
+			className={cn(
+				"relative flex h-(--browser-address-row-h) w-full items-center gap-1.5 border-b px-2.5 py-1",
 				embedded
-					? cn(
-							"flex h-(--browser-address-row-h) w-full items-center gap-1 border-b bg-transparent px-2.5 py-1",
-							startPage ? "border-transparent" : "border-hairline/40",
-						)
-					: "flex h-(--browser-address-row-h) w-full items-center gap-1 border-control border-b bg-elevated px-2 py-1"
-			}
+					? "bg-transparent"
+					: surfaceGround === "elevated"
+						? "bg-elevated"
+						: "bg-canvas",
+				ownState || disabled ? "border-transparent" : "border-hairline",
+			)}
 			data-tour-tag="browser-url-bar"
 		>
 			{detailsWanted && (
 				<ExtensionDetailsSource onChange={setExtensionDetails} />
 			)}
-			<Tooltip
-				content={
-					<ShortcutText
-						text={`${browserLabel}: ${t("ui.browser.browser_url_bar.back_shortcut", { shortcut: isolateLtr(back.glyph) })}`}
-					/>
-				}
-			>
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					className={embedded ? "text-ink-muted hover:text-ink" : undefined}
-					aria-label={pageBackLabel}
-					aria-keyshortcuts={back.aria}
-					disabled={disabled || !canGoBack}
-					onClick={onBack}
-					data-tour-tag="browser-back"
-				>
-					<ArrowLeft aria-hidden className="size-4" />
-				</Button>
-			</Tooltip>
-			{!hideForward && (
+			<div className="flex shrink-0 items-center gap-0.5">
 				<Tooltip
+					side="top"
 					content={
 						<ShortcutText
-							text={`${browserLabel}: ${t("ui.browser.browser_url_bar.forward_shortcut", { shortcut: isolateLtr(forward.glyph) })}`}
+							text={`${browserLabel}: ${t("ui.browser.browser_url_bar.back_shortcut", { shortcut: isolateLtr(back.glyph) })}`}
 						/>
 					}
 				>
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
-						aria-label={pageForwardLabel}
-						aria-keyshortcuts={forward.aria}
-						disabled={disabled || !canGoForward}
-						onClick={onForward}
-						data-tour-tag="browser-forward"
+						className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+						aria-label={pageBackLabel}
+						aria-keyshortcuts={back.aria}
+						disabled={disabled || !canGoBack}
+						onClick={onBack}
+						data-tour-tag="browser-back"
 					>
-						<ArrowRight aria-hidden className="size-4" />
+						<ArrowLeft aria-hidden className="size-4" />
 					</Button>
 				</Tooltip>
-			)}
-			{loading ? (
-				<Tooltip content={t("ui.browser.browser_url_bar.stop_loading")}>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
-						aria-label={t("ui.browser.browser_url_bar.stop_loading")}
-						disabled={disabled || startPage}
-						onClick={onStop}
-						data-tour-tag="browser-stop"
-					>
-						<X aria-hidden className="size-4" />
-					</Button>
-				</Tooltip>
-			) : (
-				<Tooltip
-					content={
-						<ShortcutText
-							text={t("ui.browser.browser_url_bar.reload_shortcut", {
-								shortcut: isolateLtr(reload.glyph),
-							})}
-						/>
-					}
-				>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						className={embedded ? "text-ink-muted hover:text-ink" : undefined}
-						aria-label={t("ui.browser.browser_url_bar.reload")}
-						aria-keyshortcuts={reload.aria}
-						disabled={disabled || startPage}
-						onClick={onReload}
-						data-tour-tag="browser-reload"
-					>
-						<RotateCw aria-hidden className="size-4" />
-					</Button>
-				</Tooltip>
-			)}
-			{onHome && !hideHome && (
-				<Tooltip content={t("ui.browser.browser_url_bar.home")} side="top">
-					<Button
-						type="button"
-						size="icon-sm"
-						variant="ghost"
-						className="text-ink-muted hover:bg-control-hover hover:text-ink"
-						aria-label={t("ui.browser.browser_url_bar.home")}
-						disabled={disabled || startPage}
-						onClick={onHome}
-						data-tour-tag="browser-home"
-					>
-						<Home aria-hidden className="size-4" />
-					</Button>
-				</Tooltip>
-			)}
-			<div className="@container/addressfield relative min-w-0 grow">
-				<Tooltip content={siteInfoLabel} side="top">
-					{/* NOT A TAB STOP (round-1 U4): the mark has no action, so it is
-					    described from the field (`aria-describedby`) and keeps its
-					    pointer tooltip, without a keyboard stop between Home and the
-					    field for the same information. */}
-					<span
-						role="img"
-						aria-label={siteInfoLabel}
-						data-site-info={siteInfo.kind}
-						className={cn(
-							"absolute top-1/2 left-2 z-10 flex -translate-y-1/2 items-center",
-							siteInfoWarns ? "text-ink" : "text-ink-muted",
-						)}
-					>
-						<SiteInfoIcon aria-hidden className="size-3.5" />
-					</span>
-				</Tooltip>
-				<span id={siteDescId} className="sr-only">
-					{siteInfoLabel}
-				</span>
-				<Input
-					ref={setInputEl}
-					inputSize="sm"
-					aria-keyshortcuts={address.aria}
-					value={value}
-					disabled={disabled}
-					role="combobox"
-					aria-autocomplete="both"
-					aria-expanded={listVisible}
-					aria-controls={
-						listVisible && suggestions.rows.length > 0 ? listId : undefined
-					}
-					aria-describedby={
-						[
-							siteDescId,
-							hintShown ? unavailableId : null,
-							listVisible && suggestions.rows.length === 0 ? noticeId : null,
-						]
-							.filter(Boolean)
-							.join(" ") || undefined
-					}
-					aria-activedescendant={
-						activeIndex >= 0 && suggestions.rows[activeIndex]
-							? optionId(activeIndex)
-							: undefined
-					}
-					dir="ltr"
-					onChange={change}
-					onKeyDown={keyDown}
-					onSelect={select}
-					onCompositionStart={compositionStart}
-					onCompositionEnd={compositionEnd}
-					onFocus={focus}
-					onBlur={blur}
-					spellCheck={false}
-					autoComplete="off"
-					aria-label={t("ui.browser.browser_url_bar.address")}
-					title={standingTitle}
-					placeholder={
-						loading && !live ? (pendingUrl ?? undefined) : placeholder
-					}
-					data-tour-tag="browser-address"
-					data-address-editing={editing ? "true" : "false"}
-					data-address-loading={autocomplete.loading ? "true" : "false"}
-					data-address-suppressed={suppressed ? "true" : "false"}
-					data-address-candidates={String(suggestions.candidates.length)}
-					data-address-rows={String(suggestions.rows.length)}
-					className={cn(
-						"pr-7 pl-8 focus-visible:outline-offset-1!",
-						embedded &&
-							"rounded-full border-transparent bg-surface hover:bg-surface/90 focus-visible:border-accent/60 focus-visible:bg-surface",
-						editing ? "font-mono text-mono-sm" : "text-ellipsis",
-						/* A LONG ADDRESS MUST NOT RUN UNDER THE HINT (Q5-1): the pill
-						   reserves its own trailing run in the field's CONTENT box, so
-						   the text scrolls in the space that remains. Below the narrow
-						   breakpoint the pill is `sr-only` and needs no reservation. */
-						hintPainted &&
-							/* FIELD width is the gate, not row width (Q5-1): the pill
-							   and its run only exist in a field of at least 342 px; the
-							   clamp keeps a 160 px field floor above that. */
-							"@[342px]/addressfield:pr-[min(378px,max(0px,calc(100%-10rem)))]",
-					)}
-				/>
-				{loading && !editing && (
-					<span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">
-						<Spinner size="xs" />
-					</span>
-				)}
-				{/* TIER 1 IS TOLD, NOT HINTED (UX U5), and the telling lives INSIDE the
-				    field. Beside it was a second control-shaped box that cost the field
-				    width every time the list was unavailable (S4b U5); the permanent row
-				    cannot afford that, and the sentence belongs to the field that still
-				    works. `pointer-events-none` keeps the input clickable underneath. */}
-				{hintShown && (
-					<span
-						id={unavailableId}
-						/* AT reaches it through `aria-describedby`; the suspend copy is
-						   already announced by the field's own status sentence, so this
-						   node must not be a second live region (round 3, U18). Below the
-						   width the sentence can share with typed text it is description
-						   only, never painted over the address. */
-						className={
-							narrow
-								? "sr-only"
-								: "hidden pointer-events-none absolute top-1/2 right-7 max-w-[45%] -translate-y-1/2 truncate rounded-sm bg-elevated px-1 text-meta text-ink-dim @[342px]/addressfield:block"
+				{!hideForward && (
+					<Tooltip
+						side="top"
+						content={
+							<ShortcutText
+								text={`${browserLabel}: ${t("ui.browser.browser_url_bar.forward_shortcut", { shortcut: isolateLtr(forward.glyph) })}`}
+							/>
 						}
-						data-tour-tag="browser-address-unavailable"
 					>
-						{standingText}
-					</span>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+							aria-label={pageForwardLabel}
+							aria-keyshortcuts={forward.aria}
+							disabled={disabled || !canGoForward}
+							onClick={onForward}
+							data-tour-tag="browser-forward"
+						>
+							<ArrowRight aria-hidden className="size-4" />
+						</Button>
+					</Tooltip>
 				)}
-				{domList && listVisible && (
-					/* THE OWN-STATE LIST IS PLAIN DOM, ANCHORED UNDER THE FIELD. A new tab
-					   or a load failure has no native page competing for the pixels (the
-					   start page is DOM and main hides the page view), and main refuses
-					   every native projection there, so the list is an ordinary
-					   absolutely-positioned listbox over the start content: field width,
-					   leaves the flow (the 37px band and the 0px rest-state hold), and
-					   inside `rowEl` so a press on it is INSIDE for the outside-press
-					   rule. It registers no native-view suppression: nothing here touches
-					   the page view. */
-					<div
-						// NO BORDER (2026-11-06). This panel used to take `border-control` because
-						// the hairline measured 1.23:1 against its ground; the stroke is gone with
-						// every other floating surface, and the boundary it drew is now the
-						// contact layer of the one shadow (`shadow-overlay`, see "-- elevation --"
-						// in `styles/index.css`). The press handler is on the CONTAINER so the
-						// header and the padding keep the field's focus too: a press there used
-						// to blur the field and discard the draft (QA Q2).
-						data-lo-floating=""
-						className="absolute start-0 end-0 top-[calc(100%+5px)] z-20 overflow-hidden rounded-md bg-elevated shadow-overlay"
-						data-tour-tag="browser-address-suggestions"
-						data-address-list-placement="dom"
-						onMouseDown={(event) => event.preventDefault()}
+				{loading ? (
+					<Tooltip
+						side="top"
+						content={t("ui.browser.browser_url_bar.stop_loading")}
 					>
-						{suggestions.rows.length > 0 ? (
-							<>
-								<div
-									id={listLabelId}
-									// The full sentence as a title: a failed-read header is two
-									// sentences and the reassuring half is what ellipsis cuts
-									// (design D5).
-									title={listLabel}
-									className="flex h-7 items-center truncate border-hairline border-b px-3 text-meta text-ink-muted"
-								>
-									{listLabel}
-								</div>
-								{listboxEl}
-							</>
-						) : (
-							<p
-								aria-hidden="true"
-								className="px-3 py-2 text-body-sm text-ink-muted"
-							>
-								{listNotice}
-							</p>
-						)}
-					</div>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+							aria-label={t("ui.browser.browser_url_bar.stop_loading")}
+							disabled={disabled || startPage}
+							onClick={onStop}
+							data-tour-tag="browser-stop"
+						>
+							<X aria-hidden className="size-4" />
+						</Button>
+					</Tooltip>
+				) : (
+					<Tooltip
+						side="top"
+						content={
+							<ShortcutText
+								text={t("ui.browser.browser_url_bar.reload_shortcut", {
+									shortcut: isolateLtr(reload.glyph),
+								})}
+							/>
+						}
+					>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+							aria-label={t("ui.browser.browser_url_bar.reload")}
+							aria-keyshortcuts={reload.aria}
+							disabled={disabled || startPage}
+							onClick={onReload}
+							data-tour-tag="browser-reload"
+						>
+							<RotateCw aria-hidden className="size-4" />
+						</Button>
+					</Tooltip>
+				)}
+				{onHome && !hideHome && (
+					<Tooltip content={t("ui.browser.browser_url_bar.home")} side="top">
+						<Button
+							type="button"
+							size="icon-sm"
+							variant="ghost"
+							className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+							aria-label={t("ui.browser.browser_url_bar.home")}
+							disabled={disabled || startPage}
+							onClick={onHome}
+							data-tour-tag="browser-home"
+						>
+							<Home aria-hidden className="size-4" />
+						</Button>
+					</Tooltip>
 				)}
 			</div>
+			<div
+				className={cn(
+					"flex min-w-0 flex-1 items-center",
+					centerField && "justify-center",
+				)}
+			>
+				<div
+					data-browser-omnibox=""
+					data-disabled={disabled ? "true" : undefined}
+					dir="ltr"
+					className={cn(
+						"@container/addressfield relative min-w-0 grow",
+						"group/omnibox flex h-8 items-center rounded-full transition-colors duration-fast",
+						// Scope the pill's outer focus ring strictly to the input (`:focus-visible`,
+						// matching `composer-dock-field` and clearing when tabbing onto Copy URL).
+						"has-[[data-lo-input]:focus-visible]:outline-2 has-[[data-lo-input]:focus-visible]:outline-accent has-[[data-lo-input]:focus-visible]:-outline-offset-1",
+						centerField && "max-w-[740px]",
+						disabled
+							? "bg-sunken"
+							: surfaceGround === "elevated"
+								? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
+								: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
+					)}
+				>
+					<Tooltip content={siteInfoLabel} side="top">
+						{/* NOT A TAB STOP (round-1 U4): the mark has no action, so it is
+						    described from the field (`aria-describedby`) and keeps its
+						    pointer tooltip, without a keyboard stop between Home and the
+						    field for the same information. */}
+						<span
+							role="img"
+							aria-label={siteInfoLabel}
+							data-site-info={siteInfo.kind}
+							className={cn(
+								"absolute top-1/2 left-1 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-full",
+								siteInfoWarns ? "text-ink" : "text-ink-muted",
+								siteInfoWarns && "bg-danger-wash",
+							)}
+						>
+							<SiteInfoIcon aria-hidden className="size-3.5" />
+						</span>
+					</Tooltip>
+					<span id={siteDescId} className="sr-only">
+						{siteInfoLabel}
+					</span>
+					<Input
+						ref={setInputEl}
+						inputSize="sm"
+						aria-keyshortcuts={address.aria}
+						value={value}
+						disabled={disabled}
+						role="combobox"
+						aria-autocomplete="both"
+						aria-expanded={listVisible}
+						aria-controls={
+							listVisible && suggestions.rows.length > 0 ? listId : undefined
+						}
+						aria-describedby={
+							[
+								siteDescId,
+								hintShown ? unavailableId : null,
+								listVisible && suggestions.rows.length === 0 ? noticeId : null,
+							]
+								.filter(Boolean)
+								.join(" ") || undefined
+						}
+						aria-activedescendant={
+							activeIndex >= 0 && suggestions.rows[activeIndex]
+								? optionId(activeIndex)
+								: undefined
+						}
+						dir="ltr"
+						onChange={change}
+						onKeyDown={keyDown}
+						onSelect={select}
+						onCompositionStart={compositionStart}
+						onCompositionEnd={compositionEnd}
+						onFocus={focus}
+						onBlur={blur}
+						spellCheck={false}
+						autoComplete="off"
+						aria-label={t("ui.browser.browser_url_bar.address")}
+						title={standingTitle}
+						placeholder={
+							loading && !live ? (pendingUrl ?? undefined) : placeholder
+						}
+						data-tour-tag="browser-address"
+						data-address-editing={editing ? "true" : "false"}
+						data-address-loading={autocomplete.loading ? "true" : "false"}
+						data-address-suppressed={suppressed ? "true" : "false"}
+						data-address-candidates={String(suggestions.candidates.length)}
+						data-address-rows={String(suggestions.rows.length)}
+						className={cn(
+							"h-full w-full rounded-full border-0 bg-transparent pr-8 pl-8 text-body-sm shadow-none focus-visible:outline-none! disabled:border-0 disabled:bg-transparent",
+							!editing && "text-ellipsis",
+							showRichDisplay &&
+								"text-transparent caret-transparent selection:bg-transparent",
+							/* A LONG ADDRESS MUST NOT RUN UNDER THE HINT (Q5-1): the pill
+							   reserves its own trailing run in the field's CONTENT box, so
+							   the text scrolls in the space that remains. Below the narrow
+							   breakpoint the pill is `sr-only` and needs no reservation. */
+							hintPainted &&
+								/* FIELD width is the gate, not row width (Q5-1): the pill
+								   and its run only exist in a field of at least 342 px; the
+								   clamp keeps a 160 px field floor above that. */
+								"@[342px]/addressfield:pr-[min(378px,max(0px,calc(100%-10rem)))]",
+						)}
+					/>
+					{showRichDisplay && (
+						<span
+							ref={displayRef}
+							aria-hidden="true"
+							data-browser-omnibox-display=""
+							data-overflow-end={displayOverflowEnd ? "true" : undefined}
+							className="pointer-events-none absolute inset-y-0 right-8 left-8 flex select-none items-center overflow-hidden whitespace-nowrap text-body-sm"
+						>
+							<span className="shrink-0 font-medium text-ink">
+								{displayParts.host}
+							</span>
+							{displayParts.rest && (
+								<span className="min-w-0 text-ink-dim">
+									{displayParts.rest}
+								</span>
+							)}
+						</span>
+					)}
+					{loading && !editing && (
+						<span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">
+							<Spinner size="xs" />
+						</span>
+					)}
+					{showQuickCopy && (
+						<Tooltip
+							side="top"
+							content={t("ui.browser.browser_tab_strip.copy_url")}
+						>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.browser.browser_tab_strip.copy_url")}
+								data-tour-tag="browser-address-copy"
+								data-copied={copiedUrl ? "true" : undefined}
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={() => {
+									const write = navigator.clipboard?.writeText;
+									if (!write) return;
+									const copyKey = copyTargetKey;
+									void Promise.resolve()
+										.then(() => write.call(navigator.clipboard, url))
+										.then(() => {
+											if (
+												!mountedRef.current ||
+												activeCopyTargetRef.current !== copyKey
+											) {
+												return;
+											}
+											setCopiedUrl(true);
+											setAnnouncement(t("ui.common.actions.copied"));
+											if (copiedTimerRef.current !== null) {
+												clearTimeout(copiedTimerRef.current);
+											}
+											copiedTimerRef.current = setTimeout(() => {
+												setCopiedUrl(false);
+												copiedTimerRef.current = null;
+											}, 1500);
+										})
+										.catch(() => {});
+								}}
+								className={cn(
+									"absolute top-1/2 right-1 z-10 size-6 -translate-y-1/2 rounded-full text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:-outline-offset-2!",
+									copiedUrl
+										? "pointer-events-auto text-accent opacity-100"
+										: "pointer-events-none opacity-0 group-focus-within/omnibox:pointer-events-auto group-focus-within/omnibox:opacity-100 group-hover/omnibox:pointer-events-auto group-hover/omnibox:opacity-100",
+								)}
+							>
+								{copiedUrl ? (
+									<Check aria-hidden className="size-3.5" />
+								) : (
+									<Copy aria-hidden className="size-3.5" />
+								)}
+							</Button>
+						</Tooltip>
+					)}
+					{/* TIER 1 IS TOLD, NOT HINTED (UX U5), and the telling lives INSIDE the
+					    field. Beside it was a second control-shaped box that cost the field
+					    width every time the list was unavailable (S4b U5); the permanent row
+					    cannot afford that, and the sentence belongs to the field that still
+					    works. `pointer-events-none` keeps the input clickable underneath. */}
+					{hintShown && (
+						<span
+							id={unavailableId}
+							/* AT reaches it through `aria-describedby`; the suspend copy is
+							   already announced by the field's own status sentence, so this
+							   node must not be a second live region (round 3, U18). Below the
+							   width the sentence can share with typed text it is description
+							   only, never painted over the address. */
+							className={
+								narrow
+									? "sr-only"
+									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full bg-elevated px-2 text-meta text-ink-dim @[342px]/addressfield:block"
+							}
+							data-tour-tag="browser-address-unavailable"
+						>
+							{standingText}
+						</span>
+					)}
+					{domList && listVisible && (
+						/* THE OWN-STATE LIST IS PLAIN DOM, ANCHORED UNDER THE OMNIBOX PILL. A new tab
+						   or a load failure has no native page competing for the pixels (the
+						   start page is DOM and main hides the page view), and main refuses
+						   every native projection there, so the list is an ordinary
+						   absolutely-positioned listbox over the start content: field width,
+						   leaves the flow (the 40px band and the 0px rest-state hold), and
+						   inside `rowEl` so a press on it is INSIDE for the outside-press
+						   rule. It registers no native-view suppression: nothing here touches
+						   the page view. */
+						<div
+							dir={direction}
+							data-lo-floating=""
+							className="absolute start-0 end-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-md bg-elevated shadow-overlay"
+							data-tour-tag="browser-address-suggestions"
+							data-address-list-placement="dom"
+							onMouseDown={(event) => event.preventDefault()}
+						>
+							{suggestions.rows.length > 0 ? (
+								<>
+									<div
+										id={listLabelId}
+										// The full sentence as a title: a failed-read header is two
+										// sentences and the reassuring half is what ellipsis cuts
+										// (design D5).
+										title={listLabel}
+										className="flex h-7 items-center truncate border-hairline/70 border-b px-3 text-meta text-ink-muted"
+									>
+										{listLabel}
+									</div>
+									{listboxEl}
+								</>
+							) : (
+								<p
+									aria-hidden="true"
+									className="px-3 py-2 text-body-sm text-ink-muted"
+								>
+									{listNotice}
+								</p>
+							)}
+						</div>
+					)}
+				</div>
+			</div>
 			{menu}
+			{/* Asymptotic 2px loading progress bar anchored flush to the URL row bottom edge. */}
+			<div
+				aria-hidden="true"
+				data-browser-load-progress={progressVisible ? "active" : "idle"}
+				className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
+			>
+				<div
+					className={cn(
+						"h-full w-full origin-left bg-accent transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none rtl:origin-right",
+						progressVisible ? "opacity-100" : "opacity-0",
+					)}
+					style={{ transform: `scaleX(${loadProgress})` }}
+				/>
+			</div>
 			{/* THE ACCESSIBLE LIST lives in the parent and is clipped, never in flow:
 			    the visual rows are the native child, which is `aria-hidden`. One
 			    option per mirrored row keeps `aria-activedescendant` and the row

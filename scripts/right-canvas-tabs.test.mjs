@@ -706,6 +706,12 @@ test("D16 & M1-R4: narrow overlay uses unconstrained preferred width (>= 400px a
 		"ChatContent calls documentsForCanvas(files) directly so dirty-buffer revisions propagate",
 	);
 });
+const BROWSER_EMBEDDED_TRANSPARENT_RE =
+	/embedded\s*\?\s*"bg-transparent"\s*:\s*surfaceGround === "elevated"/;
+const BROWSER_WORKSPACE_EMBEDDED_TRANSPARENT_RE =
+	/isRoutePage\s*\?\s*insetGround === "elevated"\s*\?\s*"bg-elevated"\s*:\s*"bg-canvas"\s*:\s*"bg-transparent/;
+const RIGHT_CANVAS_GROUND_CSS_RE =
+	/\[data-right-canvas\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-canvas\);\s*\}[\s\S]*?\[data-right-canvas\]\[data-canvas-mode="overlay"\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-elevated\);\s*\}/;
 
 test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground across all tabs, blends embedded Console strip, and meets 24px Files clear hit target", () => {
 	const rightCanvasSrc = read(
@@ -723,6 +729,9 @@ test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground 
 	);
 	const browserUrlBarSrc = read(
 		"src/renderer/src/features/browser/components/browser-url-bar.tsx",
+	);
+	const browserFindRowSrc = read(
+		"src/renderer/src/features/browser/components/browser-find-row.tsx",
 	);
 	const browserWorkspaceSrc = read(
 		"src/renderer/src/features/browser/components/browser-workspace.tsx",
@@ -776,7 +785,7 @@ test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground 
 	);
 	assert.match(
 		cssSrc,
-		/\[data-right-canvas\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-canvas\);\s*\}[\s\S]*?\[data-right-canvas\]\[data-canvas-mode="overlay"\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-elevated\);\s*\}/,
+		RIGHT_CANVAS_GROUND_CSS_RE,
 		"styles/index.css must mirror --lo-right-canvas-ground for docked and overlay modes",
 	);
 
@@ -784,8 +793,6 @@ test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground 
 	for (const [label, src] of [
 		["code-review-pane", codeReviewSrc],
 		["console-pane", consoleSrc],
-		["browser-surface", browserSurfaceSrc],
-		["browser-url-bar", browserUrlBarSrc],
 		["canvas/index", canvasIndexSrc],
 	]) {
 		assert.ok(
@@ -797,11 +804,51 @@ test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground 
 			`${label} must gate data-glass-plane='clear' on glassSurface`,
 		);
 	}
+	// Browser surfaces also host the standalone `/browser` route (`bg-canvas` inset),
+	// so embedded Right Canvas mode inherits host ground (`bg-transparent`) and
+	// gates every `data-glass-plane="clear"` on `glassSurface`.
+	for (const [label, src] of [
+		["browser-surface", browserSurfaceSrc],
+		["browser-url-bar", browserUrlBarSrc],
+		["browser-find-row", browserFindRowSrc],
+	]) {
+		assert.ok(
+			!src.includes('data-glass-plane="clear"'),
+			`${label} must gate data-glass-plane='clear' on glassSurface`,
+		);
+	}
+	assert.ok(
+		browserSurfaceSrc.includes(
+			'isCanvasIntegrated ? "bg-transparent" : insetBgClass',
+		),
+		"BrowserSurface must inherit RightCanvas ground (`bg-transparent`) when embedded while preserving `/browser` insetGround",
+	);
+	assert.match(
+		browserUrlBarSrc,
+		BROWSER_EMBEDDED_TRANSPARENT_RE,
+		"BrowserUrlBar must inherit RightCanvas ground (`bg-transparent`) when embedded while preserving `/browser` surfaceGround",
+	);
+	assert.ok(
+		browserUrlBarSrc.includes(
+			'data-glass-plane={embedded && glassSurface ? "clear" : undefined}',
+		),
+		"BrowserUrlBar must omit data-glass-plane='clear' in narrow overlay sheets",
+	);
+	assert.match(
+		browserFindRowSrc,
+		BROWSER_EMBEDDED_TRANSPARENT_RE,
+		"BrowserFindRow must inherit RightCanvas ground (`bg-transparent`) when embedded while preserving `/browser` surfaceGround",
+	);
 	assert.ok(
 		browserWorkspaceSrc.includes(
 			'data-glass-plane={!isRoutePage && glassSurface ? "clear" : undefined}',
 		),
 		"BrowserWorkspaceBody must omit data-glass-plane='clear' in narrow overlay sheets",
+	);
+	assert.match(
+		browserWorkspaceSrc,
+		BROWSER_WORKSPACE_EMBEDDED_TRANSPARENT_RE,
+		"BrowserWorkspaceBody must inherit RightCanvas ground (`bg-transparent`) when embedded while preserving `/browser` insetGround",
 	);
 
 	// Files view: scroller inherits host ground, sticky header tracks --lo-right-canvas-ground, clear button >= 24px (D4)
@@ -857,5 +904,26 @@ test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground 
 			consoleSrc.includes('"bg-row-selected text-ink"') &&
 			consoleSrc.includes('"bg-surface text-ink"'),
 		"D2: embedded Console active tab pill must step cleanly on both docked canvas and overlay elevated grounds",
+	);
+});
+
+const WHEEL_LISTENER_GLOBAL =
+	/addEventListener\("wheel",\s*onWheel,\s*\{\s*passive:\s*false\s*\}/g;
+const RTL_WHEEL_SIGN =
+	/getComputedStyle\(el\)\.direction === "rtl"\s*\?\s*-1\s*:\s*1/;
+
+test("RightCanvasTabStrip registers a single wheel listener with RTL direction inversion", () => {
+	const stripSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx",
+	);
+	assert.equal(
+		(stripSrc.match(WHEEL_LISTENER_GLOBAL) ?? []).length,
+		1,
+		"exactly one wheel listener is attached to tablistRef (no double scroll)",
+	);
+	assert.match(
+		stripSrc,
+		RTL_WHEEL_SIGN,
+		"vertical wheel deltaY inverts under RTL so downward wheel advances forward",
 	);
 });

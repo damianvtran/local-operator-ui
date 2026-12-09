@@ -97,9 +97,13 @@ export function readRouteFrame(document, main, box, roleGround) {
 					)
 				: null;
 	const browserChrome = frameOwner === "browser" ? chrome : null;
-	const browserAddress = browserChrome?.querySelector(
-		"[data-browser-address-row]",
-	);
+	// The URL bar sits inside `<WorkspaceFrame variant="browser">` at the top of
+	// the inset frame so the 10px rounded corners enclose it natively while
+	// `[data-browser-route-chrome]` holds only the 40px outer shell pill tab strip.
+	const browserAddress =
+		frameOwner === "browser"
+			? (frame?.querySelector("[data-browser-address-row]") ?? null)
+			: null;
 	const browserPending =
 		browserChrome?.hasAttribute("data-browser-route-pending-chrome") ?? false;
 	const chromeTail =
@@ -503,10 +507,15 @@ export function checkRouteFrame(
 					!!browserTablist &&
 					!!browserAddress &&
 					near(browserTrack.top, chrome.top) &&
-					(!browserTab || near(browserTab.top, chrome.top + 4)) &&
-					near(browserAddress.top, end(browserTablist)) &&
-					near(end(browserAddress), end(chrome)) &&
-					["transparent", "rgba(0, 0, 0, 0)"].includes(browserAddressRule)));
+					near(end(browserTablist), end(chrome)) &&
+					(!browserTab ||
+						(browserTab.top >= chrome.top - 0.5 &&
+							end(browserTab) <= end(chrome) + 0.5 &&
+							near(
+								browserTab.top - browserTrack.top,
+								end(browserTrack) - end(browserTab),
+							))) &&
+					near(browserAddress.top, frame.top)));
 		check(
 			`${path}: one clearance with route chrome outside and directly above its body frame`,
 			!!main &&

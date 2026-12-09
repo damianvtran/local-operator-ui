@@ -20,7 +20,7 @@ function compile(path, globals = {}) {
 const viewportPath = "features/browser/browser-route-viewport.ts";
 const FRAME_RADIUS = /--workspace-frame-radius: ([\d.]+)px;/;
 const NATIVE_INSET =
-	/padding: calc\(var\(--workspace-frame-radius\) \* ([.\d]+)\);/;
+	/\[data-browser-viewport-inset="route"\]\s*\{[^}]*padding-inline: calc\(var\(--workspace-frame-radius\) \* ([.\d]+)\);\s*padding-block-end: calc\(var\(--workspace-frame-radius\) \* ([.\d]+)\);/;
 
 function frameClock() {
 	let id = 0;
@@ -43,7 +43,12 @@ function frameClock() {
 test("the native DIPs stay strictly inside the shared rounded clip", () => {
 	const css = read("styles/index.css");
 	const radius = Number(css.match(FRAME_RADIUS)[1]);
-	const ratio = Number(css.match(NATIVE_INSET)[1]);
+	const insetMatch = css.match(NATIVE_INSET);
+	assert.ok(insetMatch, "route viewport inset rule is present");
+	const inlineRatio = Number(insetMatch[1]);
+	const blockEndRatio = Number(insetMatch[2]);
+	assert.equal(inlineRatio, blockEndRatio);
+	const ratio = inlineRatio;
 	assert.ok(
 		Math.SQRT2 * (1 - ratio) < 1,
 		"the native corners fit inside the arc",
