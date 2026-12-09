@@ -372,9 +372,9 @@ test("user-content surfaces carry USER_CONTENT_CLASS", () => {
 		"features/chat/components/asks/ask-bar.tsx": 3,
 		// Overview card sections rendering user goals, loops, projects, asks, PRs, files, todos, subagents, jobs.
 		"features/chat/components/overview/overview-goals-loop-sections.tsx": 2,
-		"features/chat/components/overview/overview-projects-asks-sections.tsx": 4,
+		"features/chat/components/overview/overview-projects-asks-sections.tsx": 3,
 		"features/chat/components/overview/overview-prs-files-sections.tsx": 2,
-		"features/chat/components/overview/overview-run-sections.tsx": 4,
+		"features/chat/components/overview/overview-run-sections.tsx": 7,
 		// Withdrawn and menu row boxes, both boundary Move items, draft row box,
 		// pin failure line.
 		"features/chat/components/chat-sidebar.tsx": 6,

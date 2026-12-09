@@ -237,6 +237,16 @@ const mount = async (initial) => {
 	await act(async () => {
 		root.render(element());
 	});
+	// Wakes starts collapsed by default; expand so row cancel controls mount
+	// without calling `.focus()` (which would disturb focus-landing tests).
+	const toggle = container.querySelector('button[aria-expanded="false"]');
+	if (toggle) {
+		await act(async () => {
+			toggle.dispatchEvent(
+				new DOM.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+	}
 	const handles = {
 		/* The root's own container, so a case can nest it under a pane marker. */
 		container,

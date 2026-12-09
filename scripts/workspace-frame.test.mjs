@@ -516,7 +516,7 @@ test("production adapters use the exercised boundaries; embedded Browser stays u
 	const browser = read("features/browser/components/browser-surface.tsx");
 	assert.match(
 		browser,
-		/data-browser-route-chrome=[\s\S]*?<BrowserWorkspaceBody\s+isRoutePage=\{isRoutePage\}\s+dockRowRef=\{attachDockRow\}\s*>/,
+		/data-browser-route-chrome=[\s\S]*?<BrowserWorkspaceBody\s+isRoutePage=\{isRoutePage\}\s+glassSurface=\{glassSurface\}\s+dockRowRef=\{attachDockRow\}\s*>/,
 	);
 	assert.doesNotMatch(
 		renderToStaticMarkup(

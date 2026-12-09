@@ -11,7 +11,7 @@ import {
 	OVERVIEW_SECTION_IDS,
 	type OverviewSectionId,
 	defaultOverviewSectionEnabled,
-} from "@shared/store/ui-preferences-store";
+} from "@shared/store/overview-sections";
 
 export { defaultOverviewSectionEnabled };
 

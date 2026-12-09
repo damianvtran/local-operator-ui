@@ -200,6 +200,16 @@ const mount = async (initial) => {
 	await act(async () => {
 		root.render(element());
 	});
+	// Monitors starts collapsed by default; expand so row cancel controls mount
+	// without disturbing `document.activeElement`.
+	const toggle = container.querySelector('button[aria-expanded="false"]');
+	if (toggle) {
+		await act(async () => {
+			toggle.dispatchEvent(
+				new DOM.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+	}
 	return {
 		rerender: async (updates) => {
 			props = { ...props, ...updates };
