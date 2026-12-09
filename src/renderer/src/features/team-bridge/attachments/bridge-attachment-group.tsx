@@ -2,8 +2,8 @@ import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Spinner } from "@shared/components/common/spinner";
 /**
  * Presentation for images and files, including caller-commissioned Save and
- * optional member Preview. Owner-audit descriptors must never fall through to
- * the member byte relay; this module never chooses a byte route.
+ * preview policy. Owner-audit descriptors must never fall through to the
+ * member byte relay; this module never chooses a byte route.
  * Image names are intentionally generic: the image contract carries no name.
  * Generic FILES (S3b `files[]`) do carry the cleaned uploader name, rendered as
  * visible text only (see `BridgeFileGroup`).
@@ -43,6 +43,11 @@ import {
 	isBridgeRaster,
 	splitFileNameTail,
 } from "./attachment-model";
+import {
+	BridgePdfCover,
+	type BridgePdfCoverAccess,
+	pdfCoverActivation,
+} from "./bridge-pdf-cover";
 import {
 	CLUSTER_BUTTON_CLASS,
 	type InlineImageBox,
@@ -98,6 +103,7 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	fileCount = files.length,
 	readFile,
 	getFilePreview,
+	pdfCover,
 	inlineReview = false,
 }: {
 	attachments: readonly T[];
@@ -113,8 +119,10 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 	fileCount?: number;
 	/** The caller's byte authority for a file's Save; absent offers no Save. */
 	readFile?: ReadBridgeFile;
-	/** Only the member renderer opts in, never audit, holds or scheduled rows. */
+	/** Only the member renderer opts into the full image or text preview. */
 	getFilePreview?: GetFilePreview;
+	/** PDF covers use a separate, inert surface and an explicit caller policy. */
+	pdfCover?: BridgePdfCoverAccess;
 	/** Approval must not count a cropped or hidden grid slot as reviewed. */
 	inlineReview?: boolean;
 }) {
@@ -126,6 +134,7 @@ export function BridgeAttachmentGroup<T extends BridgeAttachmentDescriptor>({
 			compact={compact}
 			readFile={readFile}
 			getFilePreview={getFilePreview}
+			pdfCover={pdfCover}
 		/>
 	);
 	// A count-only audit response confirms presence, not descriptor authority.
@@ -440,6 +449,7 @@ function BridgeFileCard({
 	width,
 	readFile,
 	getFilePreview,
+	pdfCover,
 }: {
 	file: BridgeFileDescriptor;
 	index: number;
@@ -447,6 +457,7 @@ function BridgeFileCard({
 	width: number;
 	readFile?: ReadBridgeFile;
 	getFilePreview?: GetFilePreview;
+	pdfCover?: BridgePdfCoverAccess;
 }) {
 	const card = useRef<HTMLLIElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
@@ -463,6 +474,10 @@ function BridgeFileCard({
 	const previewKind =
 		offersSave && getFilePreview ? filePreviewKind(file) : null;
 	const onPreviewFile = previewKind ? getFilePreview?.(previewKind) : undefined;
+	const cover =
+		pdfCover && readFile && offersSave
+			? pdfCoverActivation(file, pdfCover.activation)
+			: null;
 	/*
 	 * FOCUS STAYS ON THE CARD. A refusal or a too-large answer removes the Save
 	 * button the reader just pressed; without a hand-off, focus would fall to the
@@ -569,6 +584,7 @@ function BridgeFileCard({
 			className={cn(
 				CHIP_CLASS,
 				"h-auto min-h-12 gap-2.5 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus",
+				cover && "flex-wrap",
 			)}
 		>
 			<span className={cn(CHIP_TILE_CLASS, "text-ink-muted")}>
@@ -640,14 +656,28 @@ function BridgeFileCard({
 					)}
 				</button>
 			)}
+			{cover && pdfCover && readFile && (
+				<BridgePdfCover
+					key={JSON.stringify([
+						pdfCover.scopeKey,
+						cover,
+						file.id,
+						file.size,
+						file.expiresAt,
+					])}
+					file={file}
+					readFile={readFile}
+					activation={cover}
+				/>
+			)}
 		</li>
 	);
 }
 
 /**
  * Generic files (S3b) as cards: a class glyph, the cleaned name, `TYPE · size`,
- * and Save when the caller provides a byte reader. The member view can also
- * commission a local preview; the audit/hold/scheduled callers do not.
+ * and Save when the caller provides a byte reader. PDF covers are opt-in per
+ * caller: eager for small visible member files, otherwise only on a press.
  *
  * AUTHORITY STAYS WITH THE CALLER. `readFile` is the member relay in a thread
  * and the owner-audit relay in the audit; this module never picks a route. With
@@ -667,12 +697,14 @@ export function BridgeFileGroup({
 	compact = false,
 	readFile,
 	getFilePreview,
+	pdfCover,
 }: {
 	files: readonly BridgeFileDescriptor[];
 	count?: number;
 	compact?: boolean;
 	readFile?: ReadBridgeFile;
 	getFilePreview?: GetFilePreview;
+	pdfCover?: BridgePdfCoverAccess;
 }) {
 	useI18nLocale();
 	if (files.length === 0 && !(count > 0)) return null;
@@ -694,6 +726,7 @@ export function BridgeFileGroup({
 						width={width}
 						readFile={readFile}
 						getFilePreview={getFilePreview}
+						pdfCover={pdfCover}
 					/>
 				))
 			) : (

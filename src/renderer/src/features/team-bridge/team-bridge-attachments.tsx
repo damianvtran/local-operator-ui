@@ -761,11 +761,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 		() => (message.files ?? []).map(toBridgeFileDescriptor),
 		[message.files],
 	);
-	// Both buttons commission the exact same bound byte route, once pressed.
-	// Keep the captured account and tenant; never substitute an ambient viewer.
+	// Save, supported file actions and visible PDF covers use the same bound
+	// byte route. Keep the captured scope; never substitute an ambient viewer.
 	const readFile = useMemo(
 		() =>
-			tenantId && accountId && conversationId
+			tenantId && accountId && conversationId && messageId
 				? (file: { id: string }) =>
 						TeamBridgeApi.fileBytes({
 							tenantId,
@@ -888,6 +888,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				files={files}
 				fileCount={fileCount}
 				readFile={readFile}
+				pdfCover={
+					scope && readFile
+						? { activation: "visible", scopeKey: scope }
+						: undefined
+				}
 				getFilePreview={
 					readFile
 						? (kind) =>
