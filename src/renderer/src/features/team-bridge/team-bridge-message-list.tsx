@@ -25,7 +25,10 @@ import { InlineDataBody } from "./inline-data-receipt";
 import { TeamBridgeMessageLinkPreviews } from "./link-preview/team-bridge-message-link-previews";
 import { useMessageMentions } from "./mentions/use-message-mentions";
 import { TeamBridgeAlertCardContainer } from "./team-bridge-alert-card";
-import { teamBridgeAlertCard } from "./team-bridge-alert-model";
+import {
+	teamBridgeAlertCard,
+	teamBridgeAlertResolution,
+} from "./team-bridge-alert-model";
 import {
 	type TeamBridgeArrivalIdentity,
 	teamBridgeArrivalStreamKey,
@@ -254,6 +257,8 @@ export type TeamBridgeRowPresentation = {
 
 export const TeamBridgeMessageList: FC<{
 	messages: readonly TeamBridgeMessage[];
+	/** Only the thread's reply list may opt into recovery presentation. */
+	threadRoot?: TeamBridgeMessage | null;
 	labelFor: (sender: TeamBridgeMessage["sender"]) => string | null;
 	profileFor?: (
 		sender: TeamBridgeMessage["sender"],
@@ -337,6 +342,7 @@ export const TeamBridgeMessageList: FC<{
 	onLoadOlder?: () => void;
 }> = ({
 	messages,
+	threadRoot,
 	labelFor,
 	profileFor,
 	onMessagePerson,
@@ -513,6 +519,7 @@ export const TeamBridgeMessageList: FC<{
 					local={row.local}
 					delivery={row.delivery}
 					message={item.message}
+					threadRoot={threadRoot}
 					/* The divider restarts the run: the first message under "N new
 							 messages" always shows its author, as Slack and Discord do
 						  (agent review round 1, m1). */
@@ -989,6 +996,7 @@ type ReactionContext = {
  */
 const MessageRow: FC<{
 	message: TeamBridgeMessage;
+	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
 	label: string | null;
 	member?: TeamBridgeDirectoryMember;
@@ -1063,6 +1071,7 @@ const ReactableMessageRow: FC<
 
 type MessageRowProps = {
 	message: TeamBridgeMessage;
+	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
 	label: string | null;
 	member?: TeamBridgeDirectoryMember;
@@ -1091,6 +1100,7 @@ type MessageRowProps = {
 
 const MessageRowView: FC<MessageRowProps> = ({
 	message,
+	threadRoot,
 	continuation,
 	label: callerLabel,
 	member: callerMember,
@@ -1206,12 +1216,8 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(!agent || member.agent),
 	);
 	const messagePerson = () => onMessagePerson?.(message.sender);
-	/*
-	 * AN ALERT ROOT IS A CARD (Team Integrations RFC §10 item 4). Only an
-	 * integration-origin root carrying `alert_meta` qualifies; its deterministic
-	 * body still renders through the one prose renderer, inside the card.
-	 */
-	const alertCard = teamBridgeAlertCard(message);
+	const resolution = teamBridgeAlertResolution(message, threadRoot);
+	const alertCard = resolution ?? teamBridgeAlertCard(message);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
 	const bodyNode: ReactNode =
 		message.body === null ||
@@ -1247,7 +1253,9 @@ const MessageRowView: FC<MessageRowProps> = ({
 			 * stylesheet keeps styling every other markdown surface in the app.
 			 */
 			<InlineDataBody
-				body={message.body}
+				/* Strip only from displayed prose. The underlying message keeps
+				   its full raw body for history and any raw-text consumers. */
+				body={resolution?.body ?? message.body}
 				renderText={(text) => (
 					<TeamBridgeMarkdown
 						/* `transition-colors` is restored rather than the comment rewritten: the
