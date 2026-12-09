@@ -5554,151 +5554,153 @@ export const ChatSidebar = memo(function ChatSidebar({
 				}}
 			>
 				{/*
-				 * FLUSH-LEFT LABEL REGION (§8.4): zero reserved left remote gutter and
-				 * zero placeholder avatar box so every local and remote row starts on one
-				 * calm vertical line. Custom 16px agent pictures render only when present.
-				 * On hover/focus/menu-open, CSS `mask-image` fades the trailing edge of
-				 * this container cleanly over both solid and glass surfaces with zero
-				 * title reflow.
+				 * FULL-WIDTH INNER ROW CONTENT MASK (§8.4): wraps BOTH the title region
+				 * and `[data-session-trailing]` so `[data-session-label-fade]` always
+				 * spans 100% of the button's content width (never shrunk by trailing
+				 * timestamps/peer status, avoiding double-subtraction in LTR & RTL)
+				 * while keeping `<button data-chat-row>`'s `:focus-visible` ring unclipped.
 				 */}
 				<span
 					data-session-label-fade=""
 					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
 				>
-					<ChatSessionPicture row={row} />
-					<ChatRowTitle
-						text={conversationTitleForDisplay(row.title)}
-						className={unseenCompletion ? "font-medium text-ink" : undefined}
-					/>
-				</span>
-				{/*
-				 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
-				 * 1. Optional single quiet context tag (voice, team initials, agent
-				 *    binding, unsent, search-in-conversation, quiet archive mark, or
-				 *    tag-mode pin indicator);
-				 * 2. Remote indicator ONLY on remote rows (zero px on local rows);
-				 * 3. Settings-intent dot inline ONLY while pending/failed;
-				 * 4. Single rightmost slot: blocking/active/asks/unread status OR quiet
-				 *    relative timestamp for settled read rows.
-				 * Fades out cleanly under the overlaid hover rail (`opacity-0`) with
-				 * zero horizontal reflow.
-				 */}
-				<span
-					data-session-trailing=""
-					className={cn(
-						"ms-auto flex shrink-0 items-center gap-1.5 ps-2 transition-opacity duration-fast ease-out-quart",
-						menuEnabled &&
-							"group-hover:pointer-events-none group-hover:opacity-0 group-has-[:focus-visible]:pointer-events-none group-has-[:focus-visible]:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
-						menuOpen && "pointer-events-none opacity-0",
-					)}
-				>
-					{voiceEnabled && activeVoiceSessionId === row.session_id && (
-						<VoiceRowMarker sessionId={row.session_id} />
-					)}
-					{!hasPeerStatusText &&
-						trailing === "team" &&
-						teamMark(teamLabelFor(teamName(row)), teamName(row))}
-					{!hasPeerStatusText &&
-						trailing === "binding" &&
-						(row.binding?.team ? (
-							teamMark(teamLabelFor(row.binding.team), row.binding.team)
-						) : (
-							<span className="max-w-[96px] shrink-0 truncate text-meta text-ink-muted">
-								· {bindingDisplayName(row)}
-							</span>
-						))}
-					{trailing === "not_sent" && (
-						<span className="shrink-0 text-meta text-ink-muted">
-							· {t("ui.chat.sidebar.row.not_sent")}
-						</span>
-					)}
-					{trailing === "conversation" && (
-						<span
-							aria-hidden="true"
-							className="shrink-0 whitespace-nowrap text-meta text-ink-muted"
-						>
-							· {t("ui.chat.sidebar.row.in_conversation")}
-						</span>
-					)}
-					{archiveEnabled && archived && (
-						<Archive
-							aria-hidden="true"
-							className="size-3 shrink-0 text-ink-dim"
+					<span className="flex min-w-0 flex-1 items-center gap-1.5">
+						<ChatSessionPicture row={row} />
+						<ChatRowTitle
+							text={conversationTitleForDisplay(row.title)}
+							className={unseenCompletion ? "font-medium text-ink" : undefined}
 						/>
-					)}
-					{pinned && groupBy === "tag" && !nested && (
-						<Pin
-							aria-hidden="true"
-							data-session-tag-pin=""
-							className="size-[11px] shrink-0 text-ink-dim"
-						/>
-					)}
-					{remote && (
-						<ChatRemoteMark
-							unreachable={row.link_down === true || row.reachable === false}
-						/>
-					)}
-					<ChatSettingsIntentMark sessionId={row.session_id} />
-					{peerUncertain ? (
-						<>
-							<span
-								className="max-w-[76px] shrink-0 truncate text-meta text-ink-dim"
-								title={peerUncertain}
-							>
-								{peerUncertain}
-							</span>
-							<ChatSessionStatus
-								row={row}
-								nowSeconds={listNow / 1000}
-								variant="row"
-							/>
-						</>
-					) : row.link_down === true ? (
-						<>
-							<span
-								className={cn(
-									"max-w-[76px] shrink-0 truncate text-meta",
-									row.link_reconnecting === true
-										? "text-ink-dim"
-										: "text-warning",
-								)}
-								title={peerLinkDownLabel(row, listNow / 1000)}
-							>
-								{peerLinkDownVisibleLabel(row, listNow / 1000)}
-							</span>
-							<ChatSessionStatus
-								row={row}
-								nowSeconds={listNow / 1000}
-								variant="row"
-							/>
-						</>
-					) : statusReplacesMeta ? (
-						<>
-							<ChatAsksOutstanding row={row} open={openAsks} />
-							<ChatSessionStatus
-								row={row}
-								nowSeconds={listNow / 1000}
-								variant="row"
-							/>
-						</>
-					) : (
-						<>
-							<ChatSessionStatus
-								row={row}
-								nowSeconds={listNow / 1000}
-								variant="row"
-							/>
-							{!isRunningRow(row) && relativeTime(row, listNow, view.basis) && (
-								<span
-									aria-hidden="true"
-									data-session-time
-									className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
-								>
-									{relativeTime(row, listNow, view.basis)}
+					</span>
+					{/*
+					 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
+					 * 1. Optional single quiet context tag (voice, team initials, agent
+					 *    binding, unsent, search-in-conversation, quiet archive mark, or
+					 *    tag-mode pin indicator);
+					 * 2. Remote indicator ONLY on remote rows (zero px on local rows);
+					 * 3. Settings-intent dot inline ONLY while pending/failed;
+					 * 4. Single rightmost slot: blocking/active/asks/unread status OR quiet
+					 *    relative timestamp for settled read rows.
+					 * Fades out cleanly under the overlaid hover rail (`opacity-0`) with
+					 * zero horizontal reflow.
+					 */}
+					<span
+						data-session-trailing=""
+						className={cn(
+							"ms-auto flex shrink-0 items-center gap-1.5 ps-2 transition-opacity duration-fast ease-out-quart",
+							menuEnabled &&
+								"group-hover:pointer-events-none group-hover:opacity-0 group-has-[:focus-visible]:pointer-events-none group-has-[:focus-visible]:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0",
+							menuOpen && "pointer-events-none opacity-0",
+						)}
+					>
+						{voiceEnabled && activeVoiceSessionId === row.session_id && (
+							<VoiceRowMarker sessionId={row.session_id} />
+						)}
+						{!hasPeerStatusText &&
+							trailing === "team" &&
+							teamMark(teamLabelFor(teamName(row)), teamName(row))}
+						{!hasPeerStatusText &&
+							trailing === "binding" &&
+							(row.binding?.team ? (
+								teamMark(teamLabelFor(row.binding.team), row.binding.team)
+							) : (
+								<span className="max-w-[96px] shrink-0 truncate text-meta text-ink-muted">
+									· {bindingDisplayName(row)}
 								</span>
-							)}
-						</>
-					)}
+							))}
+						{trailing === "not_sent" && (
+							<span className="shrink-0 text-meta text-ink-muted">
+								· {t("ui.chat.sidebar.row.not_sent")}
+							</span>
+						)}
+						{trailing === "conversation" && (
+							<span
+								aria-hidden="true"
+								className="shrink-0 whitespace-nowrap text-meta text-ink-muted"
+							>
+								· {t("ui.chat.sidebar.row.in_conversation")}
+							</span>
+						)}
+						{archiveEnabled && archived && (
+							<Archive
+								aria-hidden="true"
+								className="size-3 shrink-0 text-ink-dim"
+							/>
+						)}
+						{pinned && groupBy === "tag" && !nested && (
+							<Pin
+								aria-hidden="true"
+								data-session-tag-pin=""
+								className="size-[11px] shrink-0 text-ink-dim"
+							/>
+						)}
+						{remote && (
+							<ChatRemoteMark
+								unreachable={row.link_down === true || row.reachable === false}
+							/>
+						)}
+						<ChatSettingsIntentMark sessionId={row.session_id} />
+						{peerUncertain ? (
+							<>
+								<span
+									className="max-w-[76px] shrink-0 truncate text-meta text-ink-dim"
+									title={peerUncertain}
+								>
+									{peerUncertain}
+								</span>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : row.link_down === true ? (
+							<>
+								<span
+									className={cn(
+										"max-w-[76px] shrink-0 truncate text-meta",
+										row.link_reconnecting === true
+											? "text-ink-dim"
+											: "text-warning",
+									)}
+									title={peerLinkDownLabel(row, listNow / 1000)}
+								>
+									{peerLinkDownVisibleLabel(row, listNow / 1000)}
+								</span>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : statusReplacesMeta ? (
+							<>
+								<ChatAsksOutstanding row={row} open={openAsks} />
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+							</>
+						) : (
+							<>
+								<ChatSessionStatus
+									row={row}
+									nowSeconds={listNow / 1000}
+									variant="row"
+								/>
+								{!isRunningRow(row) &&
+									relativeTime(row, listNow, view.basis) && (
+										<span
+											aria-hidden="true"
+											data-session-time
+											className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
+										>
+											{relativeTime(row, listNow, view.basis)}
+										</span>
+									)}
+							</>
+						)}
+					</span>
 				</span>
 				{/* Accessible clauses kept outside the visual fade cluster so screen readers always announce full row metadata. */}
 				{archiveEnabled && archived && (
@@ -6516,21 +6518,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 					>
 						<span
 							data-entity-label-fade=""
-							className="flex min-w-0 flex-1 items-center gap-2 [@media(hover:none)]:pe-8"
+							className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
 						>
-							{kind === "team" ? (
-								<TeamMonogram name={displayName} />
-							) : (
-								<EntityMark agentId={localId ?? null} glyph={Bot} />
-							)}
-							<span
-								className="min-w-0 flex-1 truncate text-ink"
-								title={nameTitle}
-							>
-								{displayName}
+							<span className="flex min-w-0 flex-1 items-center gap-2">
+								{kind === "team" ? (
+									<TeamMonogram name={displayName} />
+								) : (
+									<EntityMark agentId={localId ?? null} glyph={Bot} />
+								)}
+								<span
+									className="min-w-0 flex-1 truncate text-ink"
+									title={nameTitle}
+								>
+									{displayName}
+								</span>
 							</span>
+							{restCue}
 						</span>
-						{restCue}
 					</button>
 					{badge > 0 && (
 						<span className="sr-only">{groupBadgeLabel(badge)}</span>

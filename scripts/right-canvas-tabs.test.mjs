@@ -496,11 +496,15 @@ test("structural invariants: single integrated BrowserSurface mount, memo isolat
 		/data-glass-region=\{glassSurface \? "canvas" : undefined\}/,
 	);
 
-	// D1/D2/D8: Outline focus rings (never stripped box-shadow rings), 24px close button, active tab clearance.
+	// D1/D2/D8: Outline focus rings (never stripped box-shadow rings), unlayered inset focus offset, 24px close button, active tab clearance.
 	assert.doesNotMatch(stripSrc, /focus-visible:ring-/);
 	assert.match(
 		stripSrc,
 		/focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2/,
+	);
+	assert.match(
+		cssSrc,
+		/html \[data-right-canvas-tab\] button:focus-visible,\s*html \[data-right-canvas-tab\]\[role="tab"\]:focus-visible \{\s*outline-offset: -2px;\s*\}/,
 	);
 	assert.match(stripSrc, /isActive \? "ps-2\.5 pe-7" : "px-2\.5"/);
 	assert.match(

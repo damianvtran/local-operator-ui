@@ -2646,6 +2646,18 @@ html [data-lo-ask-list]:focus-visible {
 }
 
 /*
+ * Right Canvas tab buttons and close buttons live inside the horizontal
+ * scrollport (`[data-right-canvas-tablist]`, `overflow-x-auto overflow-y-hidden`).
+ * Drawing the 2px accent ring inset (`outline-offset: -2px`) in this unlayered
+ * block outranks the global `html :focus-visible { outline-offset: 2px }` rule
+ * above so top and bottom focus strokes are never clipped vertically.
+ */
+html [data-right-canvas-tab] button:focus-visible,
+html [data-right-canvas-tab][role="tab"]:focus-visible {
+	outline-offset: -2px;
+}
+
+/*
  * `outline-none` is deliberately NOT reversed here.
  *
  * The tempting fix for Tailwind v4's `outline-none` (which pins
@@ -5864,10 +5876,13 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 
 	/*
 	 * Calm Left Sidebar overlaid hover rail mask (`redesign-spec.md` §8.2–§8.3):
-	 * fades the trailing edge of the row's label container cleanly to transparent
-	 * BEFORE the overlaid `[Grip] [Archive] [⋮]` or `[Chevron] [⋮]` rail starts,
-	 * with zero title reflow and zero opaque gradient seam over Window glass.
-	 * Flips direction in RTL and stands down on touch devices (`@media (hover: none)`).
+	 * `[data-session-label-fade]` and `[data-entity-label-fade]` wrap the full
+	 * inner row content (both title AND trailing slot/restCue inside the button's
+	 * `px-2` / 8px trailing pad) so `100%` is always the true full row content
+	 * width (`rowWidth - 16px`), never shrunk by trailing metadata (`[data-session-trailing]`),
+	 * and `<button data-chat-row>` keeps an unclipped `:focus-visible` outline.
+	 * `+ 8px` offsets `pe-2` so the mask hits `transparent` 2px BEFORE the overlaid
+	 * `[Grip] [Archive] [⋮]` / `[Chevron] [⋮]` rail starts in both LTR and RTL.
 	 */
 	@media (hover: hover) {
 		[data-session-row]:is(:hover, :has(:focus-visible), [data-menu-open="true"])
@@ -5876,8 +5891,8 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 			[data-entity-label-fade] {
 			mask-image: linear-gradient(
 				to right,
-				black calc(100% - var(--row-hover-fade, 58px) - 16px),
-				transparent calc(100% - var(--row-hover-fade, 58px))
+				black calc(100% - var(--row-hover-fade, 58px) - 8px),
+				transparent calc(100% - var(--row-hover-fade, 58px) + 8px)
 			);
 		}
 		[data-session-row]:dir(rtl):is(
@@ -5894,8 +5909,8 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 			[data-entity-label-fade] {
 			mask-image: linear-gradient(
 				to left,
-				black calc(100% - var(--row-hover-fade, 58px) - 16px),
-				transparent calc(100% - var(--row-hover-fade, 58px))
+				black calc(100% - var(--row-hover-fade, 58px) - 8px),
+				transparent calc(100% - var(--row-hover-fade, 58px) + 8px)
 			);
 		}
 	}

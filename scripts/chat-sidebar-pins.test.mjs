@@ -1022,3 +1022,34 @@ test("M1: hoisted session menu skips stealing focus in onCloseAutoFocus when an 
 		);
 	}
 });
+
+test("D5-R2: sidebar hover mask wraps full inner row width (including trailing slot) without double-subtracting", () => {
+	const source = read(SIDEBAR);
+	const fadeStart = source.indexOf('data-session-label-fade=""');
+	const trailingAt = source.indexOf('data-session-trailing=""', fadeStart);
+	const srOnlyAt = source.indexOf(
+		"Accessible clauses kept outside the visual fade cluster",
+		trailingAt,
+	);
+	assert.ok(
+		fadeStart !== -1 && trailingAt > fadeStart && srOnlyAt > trailingAt,
+		"data-session-label-fade must wrap both title and data-session-trailing inside the row button",
+	);
+	const fadeCloseBeforeTrailing = source
+		.slice(fadeStart, trailingAt)
+		.match(/<\/span>/g);
+	const fadeOpenBeforeTrailing = source
+		.slice(fadeStart, trailingAt)
+		.match(/<span\b/g);
+	assert.ok(
+		(fadeOpenBeforeTrailing?.length ?? 0) >
+			(fadeCloseBeforeTrailing?.length ?? 0),
+		"data-session-label-fade must remain open around data-session-trailing so its width equals full row content width",
+	);
+	const css = read("src/renderer/src/styles/index.css");
+	assert.match(
+		css,
+		/transparent calc\(100% - var\(--row-hover-fade, 58px\) \+ 8px\)/,
+		"mask stop compensates for button pe-2 (8px) so hover mask stops 2px before the action rail in LTR and RTL",
+	);
+});
