@@ -1,0 +1,24 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"instance": "12543e0854f3-vi",
+	"date": "2026-12-09",
+	"locale": "vi",
+	"namespace": "ui.chat",
+	"status": "passed",
+	"independence": "Independent i18n-auditor (session 12543e08-54f3-4060-8ebe-123230b09574); did not translate or edit these strings (translator ran in session 21a40790-59e9-4609-ab0b-8aa0ce97a824). Translator model not stated in brief, so same-family status is not known.",
+	"references": {
+		"glossary": "damianvtran/local-operator i18n/glossary.md",
+		"style_guide": "damianvtran/local-operator i18n/style-guides/vi.md"
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"worktree": "feat-inline-quote-composer (head 135b929a9d303812be3546b7b15fe7b7749f8a1a, base 083d10ce4c)",
+	"sha256": {
+		"en": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+		"vi": "b209b5c59cbe505bae22d02284b19967d271d438f31cadce9b0200601df165e7"
+	},
+	"findings": [],
+	"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30",
+	"checked": "keys ui.chat.reply.quoted_text and ui.chat.reply.remove_quote audited against en/ui.chat.json + context sidecar, glossary, vi style guide, quote-chip.tsx, and sibling ui.chat*/ui.canvas/ui.chat.pickers quote strings; key-set parity (233/233); 0 duplicates; exact {text}/{snippet} ICU placeholders; unconjugated verb Gỡ + trích dẫn/văn bản matching Gỡ trả lời; sentence case; no space before ASCII colon; precomposed NFC verified; 0 bidi/control chars"
+}

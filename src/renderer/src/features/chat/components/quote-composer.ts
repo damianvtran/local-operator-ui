@@ -39,7 +39,7 @@ export const QUOTE_CLIPBOARD_MIME = "application/x-lo-quotes";
 export const QUOTE_DRAG_MIME = "application/x-lo-quote-drag";
 
 /** Prefix shared by every inline quote marker; used for O(1) fast-path skips. */
-export const QUOTE_MARKER_PREFIX = `[Quote${QUOTE_NBSP}#`;
+export const QUOTE_MARKER_PREFIX = `[Quote${QUOTE_NBSP}#`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
 
 const QUOTE_MARKER_INDEX_RE = /\[Quote\u00A0#(\d+):/g;
 const QUOTE_MARKER_RE = /\[Quote\u00A0#(\d+):\u00A0\u201C([^\u201D]*)\u201D\]/g;
@@ -83,7 +83,7 @@ export function formatQuoteMarker(index: number, text: string): string {
 	const nbspSnippet = snippet
 		.replace(/ /g, QUOTE_NBSP)
 		.replace(/-/g, QUOTE_NBHYPHEN);
-	return `[Quote${QUOTE_NBSP}#${index}:${QUOTE_NBSP}${QUOTE_OPEN}${nbspSnippet}${QUOTE_CLOSE}]`;
+	return `[Quote${QUOTE_NBSP}#${index}:${QUOTE_NBSP}${QUOTE_OPEN}${nbspSnippet}${QUOTE_CLOSE}]`; // i18n: ignore locale-invariant internal textarea marker grammar hidden behind QuoteChip; localizing would break cross-locale draft binding and regex matching
 }
 
 /**
