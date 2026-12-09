@@ -7971,6 +7971,11 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view_model.credits": undefined;
 	"ui.chat.pickers.usage_view_model.d_ago": { trunc: number };
 	"ui.chat.pickers.usage_view_model.exhausted": undefined;
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_allowance_unknown": undefined;
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhausted_until_reset": {
+		countdown: string;
+	};
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhaustion_observed": undefined;
 	"ui.chat.pickers.usage_view_model.h_ago": { hours: number };
 	"ui.chat.pickers.usage_view_model.just_now": undefined;
 	"ui.chat.pickers.usage_view_model.last_known": undefined;
@@ -13024,6 +13029,10 @@ export type MessageParams = {
 	"ui.providers.connect_provider_card.use_a_model_on_this_computer": undefined;
 	"ui.providers.connect_provider_dialog.connect_a_model_provider": undefined;
 	"ui.providers.connect_provider_dialog.your_agents_need_a_model_to_think": undefined;
+	"ui.providers.google_ai_ultra.selected_account": undefined;
+	"ui.providers.google_ai_ultra.sign_in_with_google": undefined;
+	"ui.providers.google_ai_ultra.switch_failed": undefined;
+	"ui.providers.google_ai_ultra.use_account": undefined;
 	"ui.providers.phone.account": { identity: string; id: string };
 	"ui.providers.phone.account_unlabeled": { id: string };
 	"ui.providers.phone.action.activate": { amount: string };
@@ -15819,6 +15828,39 @@ export type MessageParams = {
 	};
 	"ui.teamBridge.threadRow.last": { when: string; time: string };
 	"ui.teamBridge.threadRow.unread_badge": { count: number; label: string };
+	"ui.teamBridge.vault.card.canceled_hint": undefined;
+	"ui.teamBridge.vault.card.confirm_freeze": undefined;
+	"ui.teamBridge.vault.card.confirm_freeze_aria": { last4: string };
+	"ui.teamBridge.vault.card.confirm_prompt_announced": { last4: string };
+	"ui.teamBridge.vault.card.fallback_name": undefined;
+	"ui.teamBridge.vault.card.freeze": undefined;
+	"ui.teamBridge.vault.card.freeze_aria": { last4: string };
+	"ui.teamBridge.vault.card.freeze_failed": undefined;
+	"ui.teamBridge.vault.card.freezing": undefined;
+	"ui.teamBridge.vault.card.freezing_announced": { last4: string };
+	"ui.teamBridge.vault.card.frozen_announced": { last4: string };
+	"ui.teamBridge.vault.card.keep_active": undefined;
+	"ui.teamBridge.vault.card.keep_active_aria": { last4: string };
+	"ui.teamBridge.vault.card.open_console_aria": { last4: string };
+	"ui.teamBridge.vault.card.open_history_aria": { last4: string };
+	"ui.teamBridge.vault.card.pill_group_label": { last4: string };
+	"ui.teamBridge.vault.card.spend_limit_only": {
+		interval: string;
+		limit: string;
+	};
+	"ui.teamBridge.vault.card.spend_per_authorization": { limit: string };
+	"ui.teamBridge.vault.card.spend_remaining": {
+		interval: string;
+		remaining: string;
+		limit: string;
+	};
+	"ui.teamBridge.vault.card.spend_remaining_tooltip": undefined;
+	"ui.teamBridge.vault.card.spend_single_use": undefined;
+	"ui.teamBridge.vault.card.spend_single_use_cap": { limit: string };
+	"ui.teamBridge.vault.card.status_active": undefined;
+	"ui.teamBridge.vault.card.status_canceled": undefined;
+	"ui.teamBridge.vault.card.status_frozen": undefined;
+	"ui.teamBridge.vault.card.view_history": undefined;
 	"ui.teamBridge.vault.picker.add_in_console": undefined;
 	"ui.teamBridge.vault.picker.back": undefined;
 	"ui.teamBridge.vault.picker.disabled_body": undefined;
@@ -15827,6 +15869,8 @@ export type MessageParams = {
 	"ui.teamBridge.vault.picker.empty_vaults": undefined;
 	"ui.teamBridge.vault.picker.error": undefined;
 	"ui.teamBridge.vault.picker.frozen_body": undefined;
+	"ui.teamBridge.vault.picker.item_card_canceled": undefined;
+	"ui.teamBridge.vault.picker.item_card_frozen": undefined;
 	"ui.teamBridge.vault.picker.item_expired": undefined;
 	"ui.teamBridge.vault.picker.item_frozen": undefined;
 	"ui.teamBridge.vault.picker.item_staged": undefined;
@@ -15845,6 +15889,7 @@ export type MessageParams = {
 	"ui.teamBridge.vault.picker.trigger": undefined;
 	"ui.teamBridge.vault.picker.unnamed_vault": undefined;
 	"ui.teamBridge.vault.picker.vault_item_count": { count: number };
+	"ui.teamBridge.vault.pill.available_title": { name: string };
 	"ui.teamBridge.vault.pill.conversation_disabled": undefined;
 	"ui.teamBridge.vault.pill.does_not_expire": undefined;
 	"ui.teamBridge.vault.pill.expired": { name: string };
@@ -15862,6 +15907,7 @@ export type MessageParams = {
 	"ui.teamBridge.vault.pill.no_access_hint": undefined;
 	"ui.teamBridge.vault.pill.not_found": undefined;
 	"ui.teamBridge.vault.pill.open_console": undefined;
+	"ui.teamBridge.vault.pill.paused": undefined;
 	"ui.teamBridge.vault.staged.list_label": undefined;
 	"ui.teamBridge.vault.staged.no_schedule": undefined;
 	"ui.teamBridge.vault.staged.remove": undefined;

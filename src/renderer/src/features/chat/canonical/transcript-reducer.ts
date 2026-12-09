@@ -92,6 +92,8 @@ import {
 	type JournalOrderRead,
 	type JournalPosition,
 	type SourceCoordinate,
+	isLiveOnlyId,
+	isReusableComposeId,
 	journalOrderedRecords,
 	preserveJournalOrderMeta,
 	receiveJournalOrder,
@@ -2678,7 +2680,15 @@ function upsert(
 					// since (the hop `scripts/stream-order-live.test.mjs` pins).
 					...(current.sourceAdmissionAnchor &&
 					!mergedRecord.sourceAdmissionAnchor
-						? { sourceAdmissionAnchor: current.sourceAdmissionAnchor }
+						? {
+								sourceAdmissionAnchor: current.sourceAdmissionAnchor,
+								...(current.sourceAdmissionProofFallback !== undefined
+									? {
+											sourceAdmissionProofFallback:
+												current.sourceAdmissionProofFallback,
+										}
+									: {}),
+							}
 						: {}),
 					// The continuation stamp is the row's for the same reason.
 					...(current.sourcePrecedes && !mergedRecord.sourcePrecedes
@@ -2704,6 +2714,8 @@ function upsert(
 			current.journalSeq === next.journalSeq &&
 			current.sourceEntryId === next.sourceEntryId &&
 			current.sourceAdmissionAnchor === next.sourceAdmissionAnchor &&
+			current.sourceAdmissionProofFallback ===
+				next.sourceAdmissionProofFallback &&
 			current.sourcePrecedes === next.sourcePrecedes &&
 			(current.kind !== "assistant" ||
 				(next.kind === "assistant" && current.streaming === next.streaming)) &&
@@ -6084,6 +6096,19 @@ export function applyHistoryPage(
 					: undefined);
 			if (precedes !== undefined && record.sourcePrecedes !== precedes)
 				record = { ...record, sourcePrecedes: precedes };
+			// The owner replaces the sent body, not its live ordering witness. A
+			// partial tail page can know this ordinal while older rows still cannot rank.
+			if (
+				!options.peerSource &&
+				!state.journalPeerSource &&
+				record.kind === "user" &&
+				previous?.kind === "user" &&
+				previous.sourceAdmissionAnchor !== undefined
+			)
+				record = {
+					...record,
+					sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
+				};
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -6960,15 +6985,6 @@ export function applyHistorySpan(
 // ------------------------------------------------------------------- seal
 
 /**
- * Ids the app mints for rows that are NOT journal entries (`local:` notes,
- * `notice:`/`retry:`/`subagent:` stream notices, the live `compaction:` line).
- * Paging can never bring one back, so a seal must never be the thing that
- * removes it. (`tool:<call_id>` is deliberately absent: it is a journal row
- * keyed by call id, and is judged by its phase instead.)
- */
-const LIVE_ONLY_ID = /^(?:local|notice|retry|subagent|compaction):/;
-
-/**
  * Whether paging can bring this row back: a row the journal owns, as opposed to
  * one only this viewer holds. A user echo still awaiting its owner row, a
  * streaming answer, a call that has not settled and the app's own notices are
@@ -6984,7 +7000,7 @@ export function isDurableOwnerRow(record: TranscriptRecord): boolean {
 		case "tool":
 			return record.phase === "done";
 		default:
-			return !LIVE_ONLY_ID.test(record.id);
+			return !isLiveOnlyId(record.id);
 	}
 }
 
@@ -10134,10 +10150,33 @@ export function appendPendingUser(
 	 * seal would be the same message shown as two shapes.
 	 */
 	const skill = skillOf(text);
+	// The repair GET can learn this request's ordinal before the preceding
+	// arrivals' ordinals. Give gapSafeCoordinates the same predecessor witness
+	// that other live rows have, so the first fact cannot jump the send above
+	// the unplaced history and out of the visible tail. Skip renderer-only ids,
+	// reusable compose slots, and other held sends (the owner may deliver this
+	// one before a still-queued draft).
+	let predecessorId: string | undefined;
+	if (state.journalMode && !state.journalPeerSource) {
+		for (let position = state.records.length - 1; position >= 0; position--) {
+			const row = state.records[position];
+			if (
+				isPendingEcho(row) ||
+				isLiveOnlyId(row.id) ||
+				isReusableComposeId(row.id)
+			)
+				continue;
+			predecessorId = row.id;
+			break;
+		}
+	}
 	return upsert(state, {
 		kind: "user",
 		id,
 		ts: monotonicStamp(state, now),
+		...(predecessorId !== undefined
+			? { sourceAdmissionAnchor: predecessorId }
+			: {}),
 		text,
 		images,
 		...(documents.length ? { documents } : {}),

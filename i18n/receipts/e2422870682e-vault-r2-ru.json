@@ -1,0 +1,31 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"session": "e2422870-682e-4029-aaf1-2e19869278d5",
+	"instance": "e2422870682e-vault-r2-ru",
+	"locale": "ru",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"pr": "damianvtran/local-operator-ui#2279",
+	"head": "d277ca12bb14e5cc4cdb2b71ec4cbf322027eef9",
+	"sha256": {
+		"en": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+		"ru": "56a00e15be4937de866d7122dd9659d2cfaca108d57f371f6f6d4e435ac0cb0d",
+		"en_context": "eb37970f51334d3a10c1372c7e64244cca5e3fffda2c48bf7c926d095ba41ae3"
+	},
+	"scope": "Wave 2 independent delta audit of ui.teamBridge.vault remediation (picker.plan_required_body fix + all 4 PR #2279 delta keys) at d277ca12bb14",
+	"audited_keys": [
+		"ui.teamBridge.vault.pill.available_title",
+		"ui.teamBridge.vault.pill.paused",
+		"ui.teamBridge.vault.picker.plan_required_title",
+		"ui.teamBridge.vault.picker.plan_required_body"
+	],
+	"findings": [],
+	"notes": "Wave 2 clean: RU-1 fixed (\"повысить тариф\" in plan_required_body); all 4 changed keys in ui.teamBridge.vault verified idiomatic, вы/infinitive, matches тариф Team, консоль, secret."
+}

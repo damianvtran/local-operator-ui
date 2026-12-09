@@ -292,6 +292,34 @@ const base = {
 	now: NOW,
 };
 
+const ultraReports = [
+	report({
+		provider: "google-ai-ultra",
+		identity: "personal@example.test",
+		fetched_at: 0,
+		state: "unavailable",
+	}),
+	report({
+		provider: "google-ai-ultra",
+		identity: "work@example.test",
+		fetched_at: NOW - MINUTE,
+		state: "unavailable",
+	}),
+];
+
+export const UltraPassiveUsage: Story = {
+	args: {
+		...base,
+		payload: payload(ultraReports),
+		passiveOnly: true,
+		onFetchLive: undefined,
+	},
+};
+
+export const UltraMixedUsage: Story = {
+	args: { ...base, payload: payload([...ultraReports, openai]) },
+};
+
 /**
  * The main case: four providers, eight windows, every status present.
  *

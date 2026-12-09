@@ -12,6 +12,8 @@ export type JournalPosition = {
 	 * first placed row - not a fabricated own entry coordinate, not a timestamp.
 	 */
 	sourceAdmissionAnchor?: string;
+	/** Stable predecessor at admission when the paint anchor is a reusable slot. */
+	sourceAdmissionProofFallback?: string;
 	/**
 	 * The row this one was LOADED IN FRONT OF: set by a continuation page
 	 * (`applyHistoryPage`'s `pagedBefore`) on the rows it adds, naming the row that
@@ -53,6 +55,14 @@ export const journalOrderRead = (state: TranscriptState): JournalOrderRead => ({
 });
 const ordinal = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+const LIVE_ONLY_ID = /^(?:local|notice|retry|subagent|compaction):/;
+/** Renderer-minted projections with no owner position under this identity. */
+export const isLiveOnlyId = (id: string): boolean => LIVE_ONLY_ID.test(id);
+
+/** Compose slots repeat across steps; only a promoted call id names the call. */
+export const isReusableComposeId = (id: string): boolean =>
+	id.startsWith("tool:compose:");
 
 /**
  * The domain is equality-only. Only an authoritative snapshot/reconcile may
@@ -281,9 +291,10 @@ export function rememberJournalCalls(
  * where the row it followed ranks, however the wakes interleave. No timestamp
  * is read: a placed row ranks by `journal_seq`, an unplaced one by the chain.
  *
- * A pending local echo is never stamped and ends a chain: its own position is
- * unproved, so replies behind it stay in the provisional block until the source
- * places the send (the rule the previous stamping loop also kept).
+ * A pending echo ends an arrival chain until the source places it, so replies
+ * stay in the provisional block. A local send can already carry its own
+ * predecessor witness for `gapSafeCoordinates` to use after acknowledgment;
+ * that witness does not rank the echo or its replies while it is provisional.
  *
  * SELF-HEALING: an anchor whose row left the list (a retired compose
  * placeholder, a removed ask row) names nothing, so the row is re-stamped
@@ -295,6 +306,7 @@ export function rememberJournalCalls(
 function stampArrival(
 	records: TranscriptRecord[],
 	placed: (record: TranscriptRecord) => boolean,
+	local = false,
 ): boolean {
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
@@ -328,7 +340,11 @@ function stampArrival(
 		// state written before this rule (a paint cache) heals on its next rank.
 		if (record.sourcePrecedes !== undefined) {
 			if (record.sourceAdmissionAnchor !== undefined) {
-				const { sourceAdmissionAnchor: _arrival, ...loaded } = record;
+				const {
+					sourceAdmissionAnchor: _arrival,
+					sourceAdmissionProofFallback: _proof,
+					...loaded
+				} = record;
 				records[i] = loaded;
 				changed = true;
 			}
@@ -341,12 +357,41 @@ function stampArrival(
 			(record.sourceAdmissionAnchor === undefined ||
 				!ids.has(record.sourceAdmissionAnchor))
 		) {
-			records[i] = { ...record, sourceAdmissionAnchor: previous.id };
+			records[i] = stampBehind(record, previous, local);
 			changed = true;
 		}
 		previous = records[i];
 	}
 	return changed;
+}
+
+function proofPredecessor(record: TranscriptRecord): string | undefined {
+	const anchor = record.sourceAdmissionAnchor;
+	return anchor !== undefined && isReusableComposeId(anchor)
+		? record.sourceAdmissionProofFallback
+		: anchor;
+}
+
+function stampBehind(
+	record: TranscriptRecord,
+	previous: TranscriptRecord,
+	local: boolean,
+): TranscriptRecord {
+	// The slot still anchors provisional paint. For durable proof, remember the
+	// stable row that preceded *this* slot rather than following a later call
+	// that happens to reuse its index. This preserves any real gap behind it.
+	const fallback =
+		local && isReusableComposeId(previous.id)
+			? proofPredecessor(previous)
+			: undefined;
+	return {
+		...record,
+		sourceAdmissionAnchor: previous.id,
+		...(fallback !== undefined ||
+		record.sourceAdmissionProofFallback !== undefined
+			? { sourceAdmissionProofFallback: fallback }
+			: {}),
+	};
 }
 
 /**
@@ -602,11 +647,13 @@ function precedesFloor(
  * (QA round 2 N1). Keep the coordinate as a fact, but rank the live arrival by
  * its chain until all earlier arrivals in that chain are placed. Durable rows
  * loaded without an arrival anchor keep their authoritative order immediately.
- * This never changes body provenance or source facts in the peer lane.
+ * Only local order can step past renderer-only projections. Peer facts still
+ * wait on the raw arrival chain, without changing body provenance or facts.
  */
 function gapSafeCoordinates(
 	byId: ReadonlyMap<string, TranscriptRecord>,
 	raw: (record: TranscriptRecord | undefined) => number | undefined,
+	{ local = false }: { local?: boolean } = {},
 ): (record: TranscriptRecord | undefined) => number | undefined {
 	const ready = new Map<string, boolean>();
 	return (record) => {
@@ -622,16 +669,19 @@ function gapSafeCoordinates(
 				complete = ready.get(at.id) === true;
 				break;
 			}
-			if (seen.has(at.id) || raw(at) === undefined) {
+			if (
+				seen.has(at.id) ||
+				(raw(at) === undefined && !(local && isLiveOnlyId(at.id)))
+			) {
 				complete = false;
 				break;
 			}
 			seen.add(at.id);
 			path.push(at.id);
-			at =
-				at.sourceAdmissionAnchor === undefined
-					? undefined
-					: byId.get(at.sourceAdmissionAnchor);
+			const predecessor: string | undefined = local
+				? proofPredecessor(at)
+				: at.sourceAdmissionAnchor;
+			at = predecessor === undefined ? undefined : byId.get(predecessor);
 		}
 		for (const id of path) ready.set(id, complete);
 		return complete ? own : undefined;
@@ -838,10 +888,10 @@ function tryTailAppendFastPath(
 			!state.index.has(nextTail.sourceAdmissionAnchor)
 		) {
 			if (meta.lastArrivalPrevId !== undefined) {
-				nextTail = {
-					...nextTail,
-					sourceAdmissionAnchor: meta.lastArrivalPrevId,
-				};
+				const previous =
+					state.records[state.index.get(meta.lastArrivalPrevId) ?? -1];
+				if (!previous) return null;
+				nextTail = stampBehind(nextTail, previous, true);
 			}
 		} else if (nextTail.sourceAdmissionAnchor !== meta.lastArrivalPrevId) {
 			// Explicit anchor onto an earlier row may place this row before the tail.
@@ -930,15 +980,18 @@ export function journalOrderedRecords(
 	// An unplaced row keeps the slot its ARRIVAL gave it; see `stampArrival`.
 	const isPlaced = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, isPlaced)) changed = true;
+	if (stampArrival(records, isPlaced, true)) changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
-	const seqOf = gapSafeCoordinates(byId, (record) =>
-		record !== undefined &&
-		record.journalGeneration === generation &&
-		ordinal(record.journalSeq)
-			? record.journalSeq
-			: undefined,
+	const seqOf = gapSafeCoordinates(
+		byId,
+		(record) =>
+			record !== undefined &&
+			record.journalGeneration === generation &&
+			ordinal(record.journalSeq)
+				? record.journalSeq
+				: undefined,
+		{ local: true },
 	);
 	const rankPlaced = (record: TranscriptRecord) => seqOf(record) !== undefined;
 	const loaded = anyLoaded ? loadedOrder(records, seqOf) : undefined;

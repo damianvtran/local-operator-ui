@@ -134,6 +134,7 @@ let currentProvider = "anthropic";
 let retainedReply = null;
 let retainedRead = null;
 let retainedReads = 0;
+let ultraAccounts = null;
 const ok = (result) => ({ status: 200, body: { result } });
 globalThis.window.api = {
 	desktop: {
@@ -158,13 +159,36 @@ globalThis.window.api = {
 						},
 					});
 				case "accounts.list":
+					if (ultraAccounts) {
+						ultraAccounts.reads++;
+						if (ultraAccounts.readGate) await ultraAccounts.readGate;
+						const failure = ultraAccounts.readFailure;
+						if (failure) {
+							ultraAccounts.readFailure = null;
+							return failure;
+						}
+					}
 					return ok({
-						accounts: [],
+						accounts: ultraAccounts?.rows ?? [],
 						radient_login: {
 							state: verdictState,
 							credential_id: verdictState === "ok" ? 7 : null,
 						},
 					});
+				case "accounts.select":
+					assert.ok(
+						ultraAccounts,
+						"only the Ultra panel should select accounts",
+					);
+					ultraAccounts.writes.push(request);
+					return ultraAccounts.select(request.accountId);
+				case "accounts.remove":
+					assert.ok(
+						ultraAccounts?.remove,
+						"only a confirmed account row may sign out",
+					);
+					ultraAccounts.writes.push(request);
+					return ultraAccounts.remove(request.accountId);
 				case "providers.list":
 					return ok({ providers: CENSUS });
 				case "config.get":
@@ -181,6 +205,7 @@ globalThis.window.api = {
 					ops.push({ op: "auth.key", provider: request.provider });
 					return ok(keyReply);
 				case "auth.start":
+					ultraAccounts?.signIns.push(request);
 					if (retainedReply) {
 						return ok(
 							snapshot("starting", {
@@ -342,6 +367,23 @@ CENSUS.push({
 		},
 	],
 });
+CENSUS.push({
+	...CENSUS.find((row) => row.id === "openai"),
+	id: "google-ai-ultra",
+	storage_id: "google-ai-ultra",
+	name: "Google AI Ultra",
+	brand: "Google AI Ultra",
+	auth_methods: [
+		{
+			id: "google-ai-ultra",
+			method_id: "google-ai-ultra",
+			label: "Sign in with Google",
+			kind: "browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+	],
+});
 const rowFor = (id) => CENSUS.find((row) => row.id === id);
 
 const mount = async (t, onChangeModel) => {
@@ -434,6 +476,429 @@ const trackedTest = (name, body) =>
 			throw error;
 		}
 	});
+
+const ultraRow = (id, label, extra = {}) => ({
+	id,
+	provider: "google-ai-ultra",
+	type: "oauth",
+	source: "oauth",
+	state: "configured",
+	identity_label: label,
+	...extra,
+});
+const installUltraAccounts = (t, rows, select) => {
+	const fixture = { rows, select, reads: 0, writes: [], signIns: [] };
+	ultraAccounts = fixture;
+	t.after(() => {
+		ultraAccounts = null;
+	});
+	return fixture;
+};
+const accountRow = (mounted, label) =>
+	[...mounted.container.querySelectorAll("li")].find((row) =>
+		row.textContent.includes(label),
+	);
+const accountRowText = (mounted, label) =>
+	accountRow(mounted, label)?.textContent;
+const accountButton = (mounted, label, action) =>
+	[...accountRow(mounted, label).querySelectorAll("button")].find(
+		(button) => button.textContent === action,
+	);
+const clickAccountButton = async (mounted, label, action) => {
+	const button = accountButton(mounted, label, action);
+	assert.ok(button, `${label}: ${action} must be available`);
+	button.focus();
+	await act(async () => button.click());
+};
+
+trackedTest(
+	"Ultra selects B only on a matching receipt; failures keep A and redact details",
+	async (t) => {
+		const foreign = ultraRow(77, "elsewhere@example.test", {
+			provider: "openai",
+			selected: true,
+		});
+		const rows = [
+			ultraRow(41, "first@example.test", { selected: true }),
+			ultraRow(42, "second@example.test", {
+				selected: false,
+				refresh: "secret-fixture",
+			}),
+			foreign,
+			ultraRow(78, "key@example.test", {
+				source: "api_key",
+				type: "api_key",
+				selected: false,
+			}),
+		];
+		let attempt = 0;
+		const fixture = installUltraAccounts(t, rows, (id) => {
+			attempt++;
+			if (attempt === 1)
+				return { status: 404, body: { detail: "raw-provider-secret" } };
+			if (attempt === 2) return ok({ id: 999, selected: true });
+			fixture.rows = rows.map((row) =>
+				row.id === 41 || row.id === 42
+					? { ...row, selected: row.id === id }
+					: row,
+			);
+			return ok({ id, selected: true });
+		});
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "ultra");
+		await waitFor(
+			() => accountRowText(mounted, "second@example.test"),
+			"Ultra accounts",
+		);
+		const keys = [
+			["desktop", "auth", "providers"],
+			["desktop", "models", false],
+			["desktop", "models", true],
+		];
+		for (const key of keys) mounted.client.setQueryData(key, "cached");
+		const readBeforeSwitch = fixture.reads;
+		const button = () =>
+			[...mounted.container.querySelectorAll("button")].find((node) =>
+				node.textContent.includes("Use account"),
+			);
+		assert.match(
+			accountRowText(mounted, "first@example.test"),
+			/Selected account/,
+		);
+		assert.doesNotMatch(
+			mounted.text(),
+			/elsewhere@example|key@example|secret-fixture/,
+		);
+		assert.ok(button());
+
+		for (let i = 0; i < 2; i++) {
+			await clickButton(mounted, "Use account");
+			await waitFor(
+				() => mounted.text().includes("Could not switch accounts."),
+				"localized selection failure",
+			);
+			assert.match(
+				accountRowText(mounted, "first@example.test"),
+				/Selected account/,
+			);
+			assert.match(
+				accountRowText(mounted, "second@example.test"),
+				/Use account/,
+			);
+			assert.doesNotMatch(mounted.text(), /raw-provider-secret/);
+			assert.equal(fixture.reads, readBeforeSwitch);
+			for (const key of keys)
+				assert.equal(mounted.client.getQueryState(key).isInvalidated, false);
+		}
+
+		button().focus();
+		await clickButton(mounted, "Use account");
+		await waitFor(
+			() =>
+				accountRowText(mounted, "second@example.test")?.includes(
+					"Selected account",
+				),
+			"confirmed B selection",
+		);
+		await waitFor(
+			() => fixture.reads > readBeforeSwitch,
+			"post-write account status read",
+		);
+		assert.match(accountRowText(mounted, "first@example.test"), /Use account/);
+		assert.equal(document.activeElement.textContent, "Selected account");
+		assert.match(
+			document.activeElement.closest("li").textContent,
+			/second@example\.test/,
+		);
+		assert.doesNotMatch(mounted.text(), /Could not switch accounts/);
+		assert.deepEqual(
+			fixture.writes,
+			Array.from({ length: 3 }, () => ({
+				op: "accounts.select",
+				accountId: 42,
+			})),
+		);
+		assert.equal(fixture.rows[2], foreign);
+		assert.deepEqual(
+			mounted.client.getQueryData(["desktop", "auth", "accounts"])[2],
+			foreign,
+		);
+		for (const key of keys)
+			assert.equal(mounted.client.getQueryState(key).isInvalidated, true);
+	},
+);
+
+trackedTest(
+	"Expired Ultra rows offer browser sign-in instead of selecting a dead grant",
+	async (t) => {
+		const selected = "selected@example.test";
+		const expired = "expired@example.test";
+		const healthy = "healthy@example.test";
+		const fixture = installUltraAccounts(
+			t,
+			[
+				ultraRow(41, selected, { selected: true, state: "sign_in_required" }),
+				ultraRow(42, expired, { selected: false, state: "sign_in_required" }),
+				ultraRow(43, healthy, { selected: false }),
+			],
+			() => assert.fail("reauthentication must not select an account"),
+		);
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "expired");
+		await waitFor(
+			() => accountRow(mounted, expired),
+			"the expired account rows",
+		);
+		assert.match(
+			accountRowText(mounted, selected),
+			/Selected account.*Sign in again/,
+		);
+		assert.match(accountRowText(mounted, expired), /Sign in again/);
+		assert.doesNotMatch(
+			accountRowText(mounted, expired),
+			/Use account|Selected account/,
+		);
+		assert.match(accountRowText(mounted, healthy), /Use account/);
+		await clickAccountButton(mounted, expired, "Sign in again");
+		assert.deepEqual(fixture.signIns, [
+			{ op: "auth.start", provider: "google-ai-ultra" },
+		]);
+		assert.deepEqual(fixture.writes, []);
+		assert.match(accountRowText(mounted, selected), /Selected account/);
+		assert.doesNotMatch(accountRowText(mounted, healthy), /Selected account/);
+	},
+);
+
+trackedTest(
+	"Ultra sign-out confirms one named account and adopts the actual selected survivor",
+	async (t) => {
+		const a = "first@example.test";
+		const b = "second@example.test";
+		const c = "third@example.test";
+		const fixture = installUltraAccounts(
+			t,
+			[
+				ultraRow(41, a, { selected: true }),
+				ultraRow(42, b, { selected: false, state: "sign_in_required" }),
+				ultraRow(43, c, { selected: false }),
+			],
+			() => assert.fail("sign-out must not select another account"),
+		);
+		const gate = Promise.withResolvers();
+		t.after(gate.resolve);
+		let refusal = true;
+		fixture.remove = (id) => {
+			if (refusal) {
+				refusal = false;
+				return { status: 404, body: { detail: "private refusal fixture" } };
+			}
+			const wasSelected = fixture.rows.find((row) => row.id === id).selected;
+			fixture.rows = fixture.rows.filter((row) => row.id !== id);
+			if (wasSelected)
+				fixture.rows = fixture.rows.map((row, index) => ({
+					...row,
+					selected: index === 0,
+				}));
+			if (id === 41) fixture.readGate = gate.promise;
+			return ok({ id });
+		};
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "sign-out");
+		await waitFor(() => accountRow(mounted, b), "signed-in rows");
+
+		await clickAccountButton(mounted, b, "Sign out…");
+		assert.match(
+			accountRowText(mounted, b),
+			/Sign out of second@example\.test\?/,
+		);
+		assert.equal(document.activeElement, accountButton(mounted, b, "Keep"));
+		assert.deepEqual(fixture.writes, []);
+		await clickAccountButton(mounted, b, "Keep");
+		assert.equal(
+			document.activeElement,
+			accountButton(mounted, b, "Sign out…"),
+		);
+		assert.deepEqual(fixture.writes, []);
+
+		await clickAccountButton(mounted, b, "Sign out…");
+		await clickAccountButton(mounted, b, "Sign out");
+		await waitFor(
+			() => mounted.text().includes("Sign-out did not complete."),
+			"safe sign-out refusal",
+		);
+		assert.doesNotMatch(mounted.text(), /private refusal fixture/);
+		assert.match(accountRowText(mounted, a), /Selected account/);
+		await clickAccountButton(mounted, b, "Sign out");
+		await waitFor(
+			() => accountRow(mounted, a) && !accountRow(mounted, b),
+			"second account absent from the re-read",
+		);
+		assert.match(accountRowText(mounted, a), /Selected account/);
+		assert.doesNotMatch(accountRowText(mounted, c), /Selected account/);
+
+		const before = fixture.reads;
+		await clickAccountButton(mounted, a, "Sign out…");
+		await clickAccountButton(mounted, a, "Sign out");
+		await waitFor(() => fixture.reads > before, "the post-delete census");
+		assert.equal(accountRow(mounted, a), undefined);
+		assert.equal(accountRow(mounted, c), undefined);
+		gate.resolve();
+		await waitFor(
+			() => accountRowText(mounted, c)?.includes("Selected account"),
+			"actual selected survivor",
+		);
+		assert.equal(accountRow(mounted, a), undefined);
+		assert.deepEqual(
+			fixture.writes,
+			[42, 42, 41].map((accountId) => ({
+				op: "accounts.remove",
+				accountId,
+				confirmed: true,
+			})),
+		);
+		assert.deepEqual(fixture.signIns, []);
+	},
+);
+
+trackedTest(
+	"Ultra acknowledges a successful DELETE before census recovery and never repeats it",
+	async (t) => {
+		const removed = "removed@example.test";
+		const survivor = "survivor@example.test";
+		const other = "other@example.test";
+		const fixture = installUltraAccounts(
+			t,
+			[
+				ultraRow(41, removed, { selected: true }),
+				ultraRow(42, other, { selected: false }),
+				ultraRow(43, survivor, { selected: false }),
+			],
+			() => assert.fail("never choose a survivor on the client's behalf"),
+		);
+		const unavailable = Promise.withResolvers();
+		t.after(unavailable.resolve);
+		fixture.remove = (id) => {
+			fixture.rows = [
+				ultraRow(42, other, { selected: false }),
+				ultraRow(43, survivor, { selected: true }),
+			];
+			fixture.readGate = unavailable.promise;
+			fixture.readFailure = {
+				status: 503,
+				body: { detail: "private census fixture" },
+			};
+			return ok({ id });
+		};
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "sign-out recovery");
+		await waitFor(() => accountRow(mounted, removed), "initial census");
+		const initialReads = fixture.reads;
+		await clickAccountButton(mounted, removed, "Sign out…");
+		await clickAccountButton(mounted, removed, "Sign out");
+		await waitFor(() => fixture.reads > initialReads, "unverified census");
+		const heading = mounted.find("section[aria-labelledby] h3");
+		assert.equal(document.activeElement, heading);
+		assert.doesNotMatch(
+			mounted.text(),
+			/removed@example|survivor@example|Keep|Selected account/,
+		);
+
+		unavailable.resolve();
+		const retryButton = () =>
+			[...mounted.container.querySelectorAll("button")].find(
+				(button) => button.textContent === "Retry",
+			);
+		await waitFor(retryButton, "read-only recovery after census 503");
+		assert.ok(mounted.find('[role="alert"]'));
+		assert.doesNotMatch(
+			mounted.text(),
+			/private census fixture|Sign-out did not complete/,
+		);
+		assert.equal(document.activeElement, heading);
+		const failedReads = fixture.reads;
+		const retry = retryButton();
+		retry.focus();
+		await act(async () => retry.click());
+		await waitFor(() => accountRow(mounted, survivor), "fresh surviving rows");
+		assert.equal(fixture.reads, failedReads + 1);
+		assert.equal(retryButton(), undefined);
+		assert.equal(mounted.find('[role="alert"]'), null);
+		assert.equal(document.activeElement, heading);
+		assert.equal(accountRow(mounted, removed), undefined);
+		assert.match(accountRowText(mounted, survivor), /Selected account/);
+		assert.doesNotMatch(accountRowText(mounted, other), /Selected account/);
+		assert.equal(
+			accountButton(mounted, survivor, "Sign out…").getAttribute(
+				"aria-disabled",
+			),
+			null,
+		);
+		assert.equal(
+			accountButton(mounted, other, "Use account").getAttribute(
+				"aria-disabled",
+			),
+			null,
+		);
+		await clickAccountButton(mounted, survivor, "Sign out…");
+		assert.match(
+			accountRowText(mounted, survivor),
+			/Sign out of survivor@example\.test\?/,
+		);
+		await clickAccountButton(mounted, survivor, "Keep");
+		assert.deepEqual(fixture.writes, [
+			{ op: "accounts.remove", accountId: 41, confirmed: true },
+		]);
+	},
+);
+
+trackedTest(
+	"Older cores hide the Ultra picker and normal Google browser sign-in still starts",
+	async (t) => {
+		const fixture = installUltraAccounts(
+			t,
+			[ultraRow(41, "legacy@example.test")],
+			() => {
+				assert.fail("an old core must not be sent an account selection");
+			},
+		);
+		const mounted = await mount(t);
+		const accountKey = ["desktop", "auth", "accounts"];
+		const { promise, resolve } = Promise.withResolvers();
+		fixture.readGate = promise;
+		t.after(resolve);
+		mounted.client.setQueryData(accountKey, [
+			ultraRow(41, "prior-core@example.test", { selected: false }),
+		]);
+		await mounted.render("google-ai-ultra", "older-core");
+		assert.doesNotMatch(mounted.text(), /prior-core@example|Use account/);
+		resolve();
+		await waitFor(
+			() =>
+				mounted.client.getQueryData(accountKey)?.[0]?.identity_label ===
+				"legacy@example.test",
+			"old core's account list",
+		);
+		assert.doesNotMatch(
+			mounted.text(),
+			/legacy@example|Use account|Selected account/,
+		);
+		await clickButton(mounted, "Sign in with Google");
+		assert.deepEqual(fixture.signIns, [
+			{ op: "auth.start", provider: "google-ai-ultra" },
+		]);
+
+		// A supported Ultra row in the shared cache is not an action on OpenAI.
+		mounted.client.setQueryData(accountKey, [
+			ultraRow(41, "ultra@example.test", { selected: false }),
+		]);
+		await mounted.render("openai", "other-provider");
+		assert.doesNotMatch(
+			mounted.text(),
+			/ultra@example|Use account|Selected account|Sign in with Google/,
+		);
+		assert.deepEqual(fixture.writes, []);
+	},
+);
 
 // Exact trusted backend template; only the record IDs are synthetic.
 const RETAINED_NOTICE = [

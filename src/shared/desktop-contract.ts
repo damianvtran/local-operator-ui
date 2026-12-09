@@ -4581,6 +4581,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z.object({ op: z.literal("accounts.list") }).strict(),
 	z
 		.object({
+			op: z.literal("accounts.select"),
+			// A stored row ID must survive the renderer and URL without rounding.
+			accountId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+		})
+		.strict(),
+	z
+		.object({
 			op: z.literal("accounts.remove"),
 			accountId: z.number().int().positive(),
 			confirmed: z.literal(true),
@@ -5485,6 +5492,18 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("vault.vault.items"),
 			vault_id: vaultId,
+		})
+		.strict(),
+	/*
+	 * Monotone-reducing emergency freeze for one virtual card (RFC v2 §3.5).
+	 * Deliberately omitted from `READ_ONLY_OPS` (POST mutation); unfreeze,
+	 * cancel, reveal, and item writes remain permanently absent here.
+	 */
+	z
+		.object({
+			op: z.literal("vault.item.freeze_card"),
+			vault_id: vaultId,
+			item_id: vaultItemId,
 		})
 		.strict(),
 	/*
@@ -10673,6 +10692,23 @@ export type DesktopProvider = {
 	/** Stored credential rows; the same count as `stored_credentials`, named for the logout rows. */
 	account_count?: number;
 };
+/** Redacted row from `accounts.list` (`GET /v1/auth/status`). */
+export type StoredAccount = {
+	id: number;
+	provider: string;
+	type: string;
+	identity_label: string;
+	source: string;
+	state: string;
+	/** Present only on cores that offer selection for this account. */
+	selected?: boolean;
+};
+
+export const accountSelectionResultSchema = z.object({
+	id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+	selected: z.literal(true),
+});
+
 export type AuthOperation = {
 	id: string;
 	provider: string;
@@ -13235,6 +13271,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return { path: "/v1/auth/providers", method: "GET" };
 		case "accounts.list":
 			return { path: "/v1/auth/status", method: "GET" };
+		case "accounts.select":
+			return {
+				path: `/v1/auth/accounts/${request.accountId}/select`,
+				method: "POST",
+			};
 		case "accounts.remove":
 			return {
 				path: `/v1/auth/accounts/${request.accountId}`,
@@ -13897,6 +13938,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/vault/vaults/${encodeURIComponent(request.vault_id)}/items`,
 				method: "GET",
+			};
+		case "vault.item.freeze_card":
+			return {
+				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/freeze-card`,
+				method: "POST",
 			};
 		/*
 		 * The same status route `agent_messages.status` reads, under the bridge

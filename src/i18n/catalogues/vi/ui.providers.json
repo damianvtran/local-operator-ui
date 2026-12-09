@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}: {brand}",
 	"ui.providers.provider_detail.code_expiry": "Mã hết hạn sau {minutes, plural, other {{minutes, number, ::group-off} phút}}",
 	"ui.providers.provider_detail.link_expiry": "Liên kết hết hạn sau {minutes, plural, other {{minutes, number, ::group-off} phút}}",
-	"ui.providers.provider_detail.sign_in_again": "Đăng nhập lại"
+	"ui.providers.provider_detail.sign_in_again": "Đăng nhập lại",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "Đăng nhập bằng Google",
+	"ui.providers.google_ai_ultra.use_account": "Dùng tài khoản này",
+	"ui.providers.google_ai_ultra.selected_account": "Tài khoản đã chọn",
+	"ui.providers.google_ai_ultra.switch_failed": "Không thể đổi tài khoản."
 }

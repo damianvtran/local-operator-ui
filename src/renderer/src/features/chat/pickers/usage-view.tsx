@@ -41,6 +41,7 @@ import { PickerHost } from "./picker-host";
 import type { MachinePanelContext } from "./picker-registry";
 import { setResetState, useResetStates } from "./reset-attempts";
 import {
+	GOOGLE_AI_ULTRA_PROVIDER,
 	type LimitRow,
 	type ProviderBlock,
 	type ResetAccount,
@@ -72,6 +73,8 @@ import {
 	statusTone,
 } from "./usage-view-model";
 import { errorText } from "./use-picker-backend";
+
+const GOOGLE_AI_ULTRA_NAME = "Google AI Ultra";
 
 /**
  * Tint per tone. Roles, never colours — the theme decides what `success` is.
@@ -444,7 +447,9 @@ export const ProviderBlockView: FC<{
 					tabIndex={-1}
 					className="font-medium text-body-sm text-ink"
 				>
-					{block.report.provider}
+					{block.report.provider === GOOGLE_AI_ULTRA_PROVIDER
+						? GOOGLE_AI_ULTRA_NAME
+						: block.report.provider}
 				</h3>
 				{block.report.identity && (
 					<span className="truncate text-ink-muted text-meta">
@@ -881,11 +886,14 @@ export type UsageDialogProps = {
 	loading?: boolean;
 	/** The query's own message; rendered in place of the table. */
 	error?: string | null;
-	/** A live fetch is in flight: the action says so instead of spinning. */
+	/** A local check or live fetch is in flight. */
 	fetching?: boolean;
 	/** Whether the user has explicitly asked for live numbers. */
 	asked?: boolean;
-	onFetchLive: () => void;
+	/** The scope can show observations but has no live quota action. */
+	passiveOnly?: boolean;
+	/** Omitted until the local census licenses a probe, or for passive scopes. */
+	onFetchLive?: () => void;
 	/**
 	 * What the last completed ask did, or null before the first one settles.
 	 *
@@ -924,6 +932,7 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 	error = null,
 	fetching = false,
 	asked = false,
+	passiveOnly = false,
 	onFetchLive,
 	outcome = null,
 	now,
@@ -1065,23 +1074,30 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 					 * the one the wait switched off (UX U1, second half). A read the user
 					 * did not start must not block the control they did.
 					 */}
-					<Button
-						ref={actionRef}
-						className={cn("ms-auto")}
-						variant="ghost"
-						size="sm"
-						type="button"
-						onClick={onFetchLive}
-						disabled={asked && fetching}
-					>
-						{fetching
-							? asked
-								? t("ui.chat.pickers.usage_view.asking_providers")
-								: t("ui.chat.pickers.usage_view.checking_provider_usage")
-							: asked
-								? t("ui.chat.pickers.usage_view.ask_providers_again")
-								: t("ui.chat.pickers.usage_view.ask_providers_now")}
-					</Button>
+					{onFetchLive && (
+						<Button
+							ref={actionRef}
+							className={cn("ms-auto")}
+							variant="ghost"
+							size="sm"
+							type="button"
+							onClick={onFetchLive}
+							disabled={asked && fetching}
+						>
+							{fetching
+								? asked
+									? t("ui.chat.pickers.usage_view.asking_providers")
+									: t("ui.chat.pickers.usage_view.checking_provider_usage")
+								: asked
+									? t("ui.chat.pickers.usage_view.ask_providers_again")
+									: t("ui.chat.pickers.usage_view.ask_providers_now")}
+						</Button>
+					)}
+					{fetching && !onFetchLive && !passiveOnly && (
+						<span className="ms-auto text-ink-muted text-meta">
+							{t("ui.chat.pickers.usage_view.checking_provider_usage")}
+						</span>
+					)}
 				</div>
 			}
 			body={
@@ -1127,9 +1143,11 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 					 */
 					payload && reports.length === 0 ? (
 						<p className={cn("text-body-sm text-ink-muted")}>
-							{t(
-								"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro",
-							)}
+							{passiveOnly
+								? t("ui.chat.pickers.usage_view.usage_unavailable")
+								: t(
+										"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro",
+									)}
 						</p>
 					) : reports.length === 0 ? (
 						/* No answer yet and nothing to show: the in-flight state, which the
@@ -1176,6 +1194,20 @@ const CLOCK_TICK_MS = 30_000;
  * answer remains distinct; only the explicit ask bypasses the backend cache.
  */
 export type UsageQueryMode = "cached" | "auto" | "ask";
+
+const isPassiveUsage = (payload: UsagePayload) =>
+	// Core's census knows about queryable accounts that have no cached report.
+	// Only infer from report rows for legacy replies that omit the capability.
+	typeof payload.probe_available === "boolean"
+		? !payload.probe_available
+		: payload.reports.some(
+				(row) => row.provider === GOOGLE_AI_ULTRA_PROVIDER,
+			) &&
+			payload.reports.every(
+				(row) =>
+					row.provider === GOOGLE_AI_ULTRA_PROVIDER ||
+					row.provider === "meta-muse",
+			);
 
 /**
  * A payload the view keeps rendering after the read that produced it settled.
@@ -1241,8 +1273,10 @@ export const usageQueryOptions = (
 			desktopResult<UsagePayload>({
 				op: "usage.get",
 				provider,
-				live: mode !== "cached",
-				refresh: mode === "ask",
+				// A scoped Ultra read only opens the local observation store. In an
+				// unscoped request core excludes Ultra from its provider probe path.
+				live: provider !== GOOGLE_AI_ULTRA_PROVIDER && mode !== "cached",
+				refresh: provider !== GOOGLE_AI_ULTRA_PROVIDER && mode === "ask",
 			}),
 		/*
 		 * Opening `/usage` must re-check even if an earlier open left a recent
@@ -1403,10 +1437,21 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * invisible (review R1/Q1). `auto` from the first render means the option is
 	 * consulted on the one path that reads it.
 	 */
-	const [mode, setMode] = useState<UsageQueryMode>("auto");
-	const [askId, setAskId] = useState(0);
+	const [ask, setAsk] = useState<{
+		provider: string | undefined;
+		id: number;
+	} | null>(null);
 	const provider = action.args.trim() || undefined;
-	const usage = useQuery(usageQueryOptions(provider, mode, askId));
+	const scopedPassive = provider === GOOGLE_AI_ULTRA_PROVIDER;
+	const askId = !scopedPassive && ask && ask.provider === provider ? ask.id : 0;
+	const mode = askId ? "ask" : "auto";
+	const queryClient = useQueryClient();
+	const censusOptions = usageQueryOptions(provider, "cached");
+	const [passiveLive, setPassiveLive] = useState<{
+		askId: number;
+		revision: number;
+		census: number;
+	} | null>(null);
 	/*
 	 * The cached snapshot, as its OWN query rather than as the key the view
 	 * starts on.
@@ -1419,7 +1464,82 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * (review Q2/D1/U1), which is worse than the branch it replaced. Kept as a
 	 * second query it simply stays mounted, and its answer is adopted below.
 	 */
-	const snapshot = useQuery(usageQueryOptions(provider, "cached"));
+	const snapshot = useQuery({
+		...censusOptions,
+		// A previous mount's local rows can't license the next mount's probe.
+		...(provider === undefined
+			? { refetchOnMount: "always" as const, staleTime: 0 }
+			: {}),
+		enabled: !scopedPassive,
+	});
+	const cached = snapshot.data;
+	const passiveCensus =
+		provider === undefined && !!cached && isPassiveUsage(cached);
+	// A stale payload can paint the table, but an errored, pending, or
+	// placeholder census can't authorize a vendor request.
+	const freshCensus =
+		snapshot.isSuccess &&
+		snapshot.isFetchedAfterMount &&
+		!snapshot.isPlaceholderData &&
+		snapshot.fetchStatus === "idle";
+	const censusRevision =
+		queryClient.getQueryState(censusOptions.queryKey)?.dataUpdateCount ?? 0;
+	const canProbe =
+		!scopedPassive &&
+		(provider !== undefined ||
+			(freshCensus &&
+				!passiveCensus &&
+				passiveLive?.census !== censusRevision));
+	const readUsage = scopedPassive || canProbe;
+	const liveOptions = usageQueryOptions(provider, mode, askId);
+	const liveState = queryClient.getQueryState(liveOptions.queryKey);
+	const usage = useQuery({
+		...liveOptions,
+		// Focus may renew the census, but must not start an unscoped probe
+		// against the old census before the replacement read comes back.
+		...(provider === undefined ? { refetchOnWindowFocus: false } : {}),
+		// Renewing the census never replays a settled explicit ask.
+		enabled:
+			readUsage &&
+			(provider !== undefined ||
+				mode !== "ask" ||
+				!liveState ||
+				liveState.status === "pending"),
+	});
+	const passiveReply =
+		provider === undefined &&
+		usage.isSuccess &&
+		!usage.isPlaceholderData &&
+		usage.fetchStatus === "idle" &&
+		isPassiveUsage(usage.data);
+	const replyRevision = liveState?.dataUpdateCount ?? 0;
+	// The provider set can change between census and probe. A passive reply
+	// revokes that census once, even for byte-identical updates; only a new
+	// successful census can license another probe.
+	const newPassiveReply =
+		passiveReply &&
+		usage.isFetchedAfterMount &&
+		(passiveLive?.askId !== askId || passiveLive.revision !== replyRevision);
+	const passiveAnswer =
+		provider === undefined &&
+		(newPassiveReply || passiveLive?.census === censusRevision);
+	useEffect(() => {
+		if (newPassiveReply)
+			setPassiveLive({
+				askId,
+				revision: replyRevision,
+				census: censusRevision,
+			});
+	}, [newPassiveReply, askId, replyRevision, censusRevision]);
+	const usageData =
+		provider !== undefined ||
+		(usage.isFetchedAfterMount &&
+			!usage.isPlaceholderData &&
+			(passiveReply ? passiveAnswer : canProbe))
+			? usage.data
+			: undefined;
+	const passive = scopedPassive || passiveCensus || passiveAnswer;
+	const offerProbe = canProbe && !passiveAnswer;
 
 	/*
 	 * THE RESET SURFACE.
@@ -1444,7 +1564,6 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * attempt at a time" is a property of the login being charged, not of the
 	 * panel.
 	 */
-	const queryClient = useQueryClient();
 	const resetStates = useResetStates();
 	/*
 	 * The cache key the panel is reading RIGHT NOW, held as a ref because a reset's
@@ -1628,9 +1747,8 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 		// Give every user action a new query identity so repeat clicks always
 		// cross the bridge, even when the last forced result is still fresh. The
 		// module sequence also prevents a close/reopen from reusing that key.
-		setAskId(nextUsageAskId());
-		setMode("ask");
-	}, []);
+		setAsk({ provider, id: nextUsageAskId() });
+	}, [provider]);
 
 	/*
 	 * Report each settled ask once. Keyed on `dataUpdatedAt`/`errorUpdatedAt`,
@@ -1656,12 +1774,7 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	} = usage;
 	const settledAt = Math.max(dataUpdatedAt, errorUpdatedAt);
 	useEffect(() => {
-		/*
-		 * `mode` alone guards this, and a separate `askedRef` used to sit here:
-		 * the mode only ever advances (`auto` → `ask`) and never returns, so the
-		 * ref's first clause could not be the deciding one (review R6).
-		 */
-		if (mode !== "ask") return;
+		if (mode !== "ask" || !offerProbe || passiveReply) return;
 		if (isError) {
 			setOutcome({
 				tone: "error",
@@ -1691,7 +1804,16 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			tone: "info",
 			text: t("ui.chat.pickers.usage_view.providers_answered"),
 		});
-	}, [mode, settledAt, isError, error, failureCount, failureReason]);
+	}, [
+		mode,
+		offerProbe,
+		passiveReply,
+		settledAt,
+		isError,
+		error,
+		failureCount,
+		failureReason,
+	]);
 
 	/*
 	 * The last payload that actually arrived, kept so a failed read cannot blank
@@ -1729,14 +1851,32 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	const lastGood = useRef<HeldUsage | null>(null);
 	const held =
 		lastGood.current?.provider === provider ? lastGood.current : null;
-	if (usage.data)
-		lastGood.current = { provider, payload: usage.data, live: true };
-	else if (snapshot.data && !held?.live)
-		lastGood.current = { provider, payload: snapshot.data, live: false };
-	const payload = usage.data ?? adoptedPayload(lastGood.current, provider);
+	if (usageData)
+		lastGood.current = { provider, payload: usageData, live: true };
+	// A renewed census replaces a superseded passive reply, and a fresh
+	// passive census drops vendor rows the preceding live read still held.
+	else if (
+		cached &&
+		(!held?.live ||
+			(freshCensus && (passiveCensus || (passiveReply && !passiveAnswer))))
+	)
+		lastGood.current = { provider, payload: cached, live: false };
+	const displayed = usageData ?? adoptedPayload(lastGood.current, provider);
+	// Core sets `source` from the request mode, not from which vendors ran.
+	const payload =
+		passive && displayed?.source === "live"
+			? { ...displayed, source: "cached" }
+			: displayed;
 
 	/* The failure that has nothing to hide behind, so it becomes the body. */
-	const bodyError = usage.isError && !payload ? errorText(usage.error) : null;
+	const bodyError =
+		readUsage && usage.isError && !payload
+			? passive
+				? t("ui.chat.pickers.usage_view.usage_unavailable")
+				: errorText(usage.error)
+			: !payload && snapshot.isError
+				? errorText(snapshot.error)
+				: null;
 
 	/*
 	 * A clock that moves, so an open dialog's countdowns stay true. State rather
@@ -1758,15 +1898,18 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			// honest report of "no data of this key's own yet". It stays true for
 			// the whole cold open under the automatic check, which is why the
 			// last-known snapshot is what actually paints the table there.
-			loading={usage.isLoading}
+			loading={usage.isLoading || snapshot.isLoading}
 			// An error with numbers still on screen is reported by the action's
 			// receipt, not by replacing the table the user is reading. With nothing
 			// to show, the error IS the body.
 			error={bodyError}
 			// react-query dedupes a second click, but the label has to say so too.
-			fetching={usage.isFetching}
-			asked={mode === "ask"}
-			onFetchLive={askLive}
+			fetching={
+				(readUsage && usage.isFetching) || (!readUsage && snapshot.isFetching)
+			}
+			asked={mode === "ask" && offerProbe && !passiveReply}
+			passiveOnly={passive}
+			onFetchLive={offerProbe ? askLive : undefined}
 			// A previous round's receipt is suppressed while a fetch is out: the
 			// button already says "Asking providers", and the old receipt beside it
 			// would be reporting a round that is no longer the current one.
@@ -1781,6 +1924,8 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			// beneath it printed the provider's sentence twice in a row.
 			outcome={
 				mode !== "ask" ||
+				!offerProbe ||
+				passiveReply ||
 				(usage.isFetching && usage.failureCount === 0) ||
 				(bodyError !== null && outcome?.tone === "error")
 					? null

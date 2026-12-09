@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}：{brand}",
 	"ui.providers.provider_detail.code_expiry": "验证码将在{minutes, plural, other {{minutes, number, ::group-off} min}}后过期",
 	"ui.providers.provider_detail.link_expiry": "链接将在{minutes, plural, other {{minutes, number, ::group-off} min}}后过期",
-	"ui.providers.provider_detail.sign_in_again": "重新登录"
+	"ui.providers.provider_detail.sign_in_again": "重新登录",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "使用Google登录",
+	"ui.providers.google_ai_ultra.use_account": "使用此账户",
+	"ui.providers.google_ai_ultra.selected_account": "已选账户",
+	"ui.providers.google_ai_ultra.switch_failed": "无法切换账户。"
 }

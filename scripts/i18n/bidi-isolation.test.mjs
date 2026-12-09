@@ -629,3 +629,35 @@ test("a raw wire rung quoted in a draft confirmation is localized (no English to
 		locale.setLocale("en", "backend");
 	}
 });
+
+test("symbol-only currency arguments ($500.00, €49.00, £10.00, ¥500) are isolated in RTL catalogues (UR-1 / D3)", () => {
+	assert.equal(bidi.needsIsolation("$500.00"), true);
+	assert.equal(bidi.needsIsolation("€49.00"), true);
+	assert.equal(bidi.needsIsolation("£10.00"), true);
+	assert.equal(bidi.needsIsolation("¥500"), true);
+	assert.equal(bidi.needsIsolation("500"), false);
+
+	const key = "fx.currency_cap";
+	messages.registerCatalogue("ur", {
+		[key]: "کل {limit} میں سے {remaining} باقی",
+	});
+	messages.registerCatalogue("en", {
+		[key]: "{remaining} left of {limit} lifetime",
+	});
+	const urOut = run(key, {
+		limit: "$500.00",
+		remaining: "$342.00\u00a0USD",
+	});
+	assert.equal(
+		urOut,
+		`کل ${FSI}$500.00${PDI} میں سے ${FSI}$342.00\u00a0USD${PDI} باقی`,
+	);
+	assert.equal(
+		messages.translate(
+			key,
+			{ limit: "$500.00", remaining: "$342.00\u00a0USD" },
+			"en",
+		),
+		"$342.00\u00a0USD left of $500.00 lifetime",
+	);
+});
