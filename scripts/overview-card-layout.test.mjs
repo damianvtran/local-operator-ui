@@ -1880,8 +1880,13 @@ test("Monitors, Wakes, and MCP (including with issues) start collapsed by defaul
 		"collapsed MCP header must show danger issue badge",
 	);
 	assert.ok(
-		mcpBtn?.querySelector('[aria-label="MCP · 1 issue"]'),
-		"collapsed MCP danger count must carry issue aria-label/title",
+		mcpBtn?.querySelector('span[aria-hidden="true"][title="MCP · 1 issue"]'),
+		"collapsed MCP danger count must carry visual aria-hidden pill with title",
+	);
+	assert.equal(
+		mcpBtn?.querySelector("span.sr-only")?.textContent,
+		"MCP · 1 issue",
+		"collapsed MCP danger count must announce issue summary via sr-only span",
 	);
 	assert.doesNotMatch(
 		mcpSection.textContent ?? "",
@@ -2167,5 +2172,369 @@ test("New Chat splash applies vertical optical-center counterbalance and balance
 	assert.match(
 		draftTarget,
 		/data-lo-splash-target-group=""\s+className="flex w-full flex-col items-center gap-2"/,
+	);
+});
+
+test("Overview subagent rows render single-line calm rows with zero unhovered clock ticks and rich hover card (LTR, RTL, click dismissal, failed badge)", async (t) => {
+	const origSetInterval = window.setInterval;
+	const origClearInterval = window.clearInterval;
+	const activeIntervals = new Set();
+	let nextTimerId = 9000;
+	let intervalStarts = 0;
+	window.setInterval = (...args) => {
+		intervalStarts += 1;
+		const id = nextTimerId++;
+		activeIntervals.add(id);
+		void args;
+		return id;
+	};
+	window.clearInterval = (id) => {
+		activeIntervals.delete(id);
+	};
+
+	const origClientWidth = Object.getOwnPropertyDescriptor(
+		document.documentElement,
+		"clientWidth",
+	);
+	const origClientHeight = Object.getOwnPropertyDescriptor(
+		document.documentElement,
+		"clientHeight",
+	);
+	Object.defineProperty(document.documentElement, "clientWidth", {
+		configurable: true,
+		value: 1280,
+	});
+	Object.defineProperty(document.documentElement, "clientHeight", {
+		configurable: true,
+		value: 800,
+	});
+
+	const prevLocale = mod.currentLocale();
+	try {
+		const nowMs = 1_700_000_060_000;
+		const details = mod.deriveRunDetails(
+			{
+				todos: [],
+				jobs: [
+					{
+						id: "sub-live",
+						type: "task",
+						status: "running",
+						label: "Investigate flaky build pipeline",
+						agent_role: "reviewer",
+						model_label: "claude-sonnet-4-5",
+						session_id: "child-session-live",
+						start_time: 1_700_000_000,
+						usage: { context_tokens: 42_000 },
+						context_window: 100_000,
+						direct_cost: 0.12,
+						latest_details: { progress: "running bash" },
+					},
+					{
+						id: "sub-fail",
+						type: "task",
+						status: "failed",
+						label: "Broken migration check",
+						agent_role: "coder",
+						model_label: "gpt-5.4",
+						session_id: "child-session-fail",
+						start_time: 1_700_000_000,
+						settled_at: 1_700_000_018,
+						error_text: "AssertionError: migration checksum mismatch",
+					},
+				],
+				wakes: [],
+				monitors: [],
+			},
+			nowMs,
+		);
+
+		let openedId = null;
+		const { host } = await mountOverview(
+			t,
+			createElement(mod.OverviewSubagentsSection, {
+				details,
+				sessionId: "s-sub-hover",
+				childrenOpenable: true,
+				onOpenSubagent: (id) => {
+					openedId = id;
+				},
+			}),
+		);
+
+		// Zero 1Hz intervals while unhovered
+		assert.equal(
+			intervalStarts,
+			0,
+			"unhovered Overview subagent list must start ZERO 1Hz interval ticks",
+		);
+		assert.equal(activeIntervals.size, 0);
+
+		const liveBtn = host.querySelector(
+			'[data-overview-subagent-row="sub-live"] button',
+		);
+		assert.ok(liveBtn);
+		assert.equal(
+			liveBtn.getAttribute("title"),
+			null,
+			"subagent trigger must omit native title tooltip so it never collides with hover card",
+		);
+		const labelSpan = liveBtn.querySelector('span[dir="auto"]');
+		assert.ok(labelSpan, "subagent label must carry dir='auto'");
+		assert.equal(labelSpan.textContent, "Investigate flaky build pipeline");
+		// Row stays strictly single-line: no inline NumberRun or DetailLine text
+		assert.ok(
+			!(liveBtn.textContent ?? "").includes("reviewer"),
+			"role must not clutter inline Overview subagent row",
+		);
+		assert.ok(
+			!(liveBtn.textContent ?? "").includes("42%"),
+			"context % must not clutter inline Overview subagent row",
+		);
+		assert.ok(
+			!(liveBtn.textContent ?? "").includes("bash"),
+			"second-line activity must not clutter inline Overview subagent row",
+		);
+
+		let anchorLeft = 960;
+		liveBtn.getBoundingClientRect = () =>
+			new globalThis.DOMRect(anchorLeft, 220, 280, 28);
+
+		// Focusing opens the floating hover card after openDelay (220ms) and mounts useChildRowClock
+		await act(async () => {
+			liveBtn.focus();
+			await new Promise((resolve) => setTimeout(resolve, 280));
+		});
+		const card = document.querySelector(
+			'[data-overview-subagent-hover-card="sub-live"]',
+		);
+		assert.ok(card, "focusing Overview subagent row must open hover card");
+		assert.equal(card.getAttribute("data-lo-floating"), "");
+		assert.equal(card.getAttribute("data-side"), "left");
+		const cardText = card.textContent ?? "";
+		assert.ok(cardText.includes("Investigate flaky build pipeline"));
+		assert.ok(cardText.includes("reviewer"));
+		assert.ok(cardText.includes("42%"));
+		assert.ok(cardText.includes("$0.12"));
+		assert.ok(cardText.includes("claude-sonnet-4-5"));
+		assert.ok(cardText.includes("running bash"));
+		assert.equal(
+			activeIntervals.size,
+			1,
+			"mounted hover card for a running subagent must start exactly one 1Hz interval",
+		);
+
+		// Clicking the row dismisses the hover card immediately, clears its interval, and opens the subagent
+		await act(async () => {
+			liveBtn.click();
+		});
+		assert.equal(openedId, "sub-live");
+		assert.equal(
+			document.querySelector('[data-overview-subagent-hover-card="sub-live"]'),
+			null,
+			"clicking Overview subagent row must dismiss its hover card immediately",
+		);
+		assert.equal(
+			activeIntervals.size,
+			0,
+			"dismissing hover card must clear its 1Hz interval immediately",
+		);
+
+		// Failed subagent hover card displays danger status chip + verbatim monospace errorLine + zero interval
+		const failBtn = host.querySelector(
+			'[data-overview-subagent-row="sub-fail"] button',
+		);
+		assert.ok(failBtn);
+		failBtn.getBoundingClientRect = () =>
+			new globalThis.DOMRect(960, 252, 280, 28);
+		const startsBeforeFail = intervalStarts;
+		await act(async () => {
+			failBtn.focus();
+			await new Promise((resolve) => setTimeout(resolve, 280));
+		});
+		const failCard = document.querySelector(
+			'[data-overview-subagent-hover-card="sub-fail"]',
+		);
+		assert.ok(failCard);
+		const failBadge = failCard.querySelector(
+			'[data-overview-subagent-status="failed"]',
+		);
+		assert.ok(failBadge);
+		assert.ok(failBadge.className.includes("text-danger"));
+		assert.ok(
+			(failCard.textContent ?? "").includes(
+				"AssertionError: migration checksum mismatch",
+			),
+		);
+		assert.equal(
+			intervalStarts,
+			startsBeforeFail,
+			"settled failed subagent hover card must not start a clock interval",
+		);
+
+		// RTL locale anchors subagent hover card on the inline-start side ("right")
+		anchorLeft = 16;
+		await act(async () => {
+			mod.setLocale("ur");
+		});
+		await act(async () => {
+			failBtn.blur();
+			liveBtn.focus();
+			await new Promise((resolve) => setTimeout(resolve, 280));
+		});
+		const rtlCard = document.querySelector(
+			'[data-overview-subagent-hover-card="sub-live"]',
+		);
+		assert.ok(rtlCard);
+		assert.equal(rtlCard.getAttribute("data-side"), "right");
+		await act(async () => {
+			liveBtn.click();
+		});
+	} finally {
+		window.setInterval = origSetInterval;
+		window.clearInterval = origClearInterval;
+		await act(async () => {
+			mod.setLocale(prevLocale);
+		});
+		if (origClientWidth) {
+			Object.defineProperty(
+				document.documentElement,
+				"clientWidth",
+				origClientWidth,
+			);
+		} else {
+			Reflect.deleteProperty(document.documentElement, "clientWidth");
+		}
+		if (origClientHeight) {
+			Object.defineProperty(
+				document.documentElement,
+				"clientHeight",
+				origClientHeight,
+			);
+		} else {
+			Reflect.deleteProperty(document.documentElement, "clientHeight");
+		}
+	}
+});
+
+test("OverviewSectionHeader resetKey suppresses close-linger chevron on session switches while keeping manual collapse linger", async (t) => {
+	const { host, render } = await mountOverview(
+		t,
+		createElement(mod.OverviewSectionHeader, {
+			title: "Subagents",
+			collapsible: true,
+			expanded: true,
+			resetKey: "session-a",
+			onToggle: () => {},
+		}),
+	);
+	const chevron = () =>
+		host
+			.querySelector("[data-overview-section-chevron]")
+			?.getAttribute("data-overview-section-chevron");
+	assert.equal(chevron(), "open");
+
+	// Session switch (resetKey changes while expanded flips true -> false) skips "closing" linger
+	await render(
+		createElement(mod.OverviewSectionHeader, {
+			title: "Subagents",
+			collapsible: true,
+			expanded: false,
+			resetKey: "session-b",
+			onToggle: () => {},
+		}),
+	);
+	assert.equal(
+		chevron(),
+		"idle",
+		"session switch resetKey change must jump directly to idle without firing close-linger",
+	);
+
+	// Manual expand -> collapse within the same session still fires "closing" linger
+	await render(
+		createElement(mod.OverviewSectionHeader, {
+			title: "Subagents",
+			collapsible: true,
+			expanded: true,
+			resetKey: "session-b",
+			onToggle: () => {},
+		}),
+	);
+	assert.equal(chevron(), "open");
+	await render(
+		createElement(mod.OverviewSectionHeader, {
+			title: "Subagents",
+			collapsible: true,
+			expanded: false,
+			resetKey: "session-b",
+			onToggle: () => {},
+		}),
+	);
+	assert.equal(chevron(), "closing");
+});
+
+test("Overview MCP issues badge uses aria-hidden visual pill + sr-only summary and PR/File labels carry dir='auto'", async (t) => {
+	const mcpMount = await mountOverview(
+		t,
+		createElement(mod.OverviewMcpSection, {
+			sessionId: "s-mcp-a11y",
+			servers: [
+				{
+					name: "github",
+					status: "auth_required",
+					problem: true,
+					toolCount: null,
+					scope: "user",
+					transport: "http",
+					error: "token expired",
+					authUrl: null,
+					reauthCommand: null,
+				},
+				{
+					name: "slack",
+					status: "connected",
+					problem: false,
+					toolCount: 4,
+					scope: "user",
+					transport: "stdio",
+					error: null,
+					authUrl: null,
+					reauthCommand: null,
+				},
+			],
+			grantRunning: false,
+			remedy: {
+				grant: () => {},
+				reauth: () => {},
+				openSettings: () => {},
+				busyName: null,
+			},
+		}),
+	);
+	const mcpBtn = mcpMount.host.querySelector("[data-overview-mcp-summary]");
+	assert.ok(mcpBtn);
+	assert.equal(
+		mcpBtn.querySelector("span[aria-label]"),
+		null,
+		"role-less span inside MCP button must not carry aria-label",
+	);
+	const visualPill = mcpBtn.querySelector('span[aria-hidden="true"]');
+	const srSummary = mcpBtn.querySelector("span.sr-only");
+	assert.ok(visualPill);
+	assert.ok(srSummary);
+	assert.match(srSummary.textContent ?? "", /1/);
+
+	const prsFilesSrc = read(
+		"src/renderer/src/features/chat/components/overview/overview-prs-files-sections.tsx",
+	);
+	assert.match(
+		prsFilesSrc,
+		/<PrStateIcon row=\{row\} \/>\s*<span dir="auto" className="min-w-0 flex-1 truncate">/,
+		"D3: Overview PR title span must carry dir='auto'",
+	);
+	assert.match(
+		prsFilesSrc,
+		/<FileText[\s\S]*?\/>\s*<span dir="auto" className="min-w-0 flex-1 truncate">/,
+		"D3: Overview file name span must carry dir='auto'",
 	);
 });

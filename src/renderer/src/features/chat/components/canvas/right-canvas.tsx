@@ -32,6 +32,7 @@ import {
 } from "@shared/store/canvas-store";
 import type { ConsoleCommandIntent } from "@shared/store/ui-preferences-store";
 import {
+	type CSSProperties,
 	type FC,
 	memo,
 	useCallback,
@@ -55,6 +56,7 @@ import { CanvasProjectsViewer } from "./canvas-projects-viewer";
 import { Canvas } from "./index";
 import { browserTabsForCanvasSync } from "./right-canvas-strip-model";
 import { RightCanvasSubagentBody } from "./right-canvas-subagent-body";
+import { RightCanvasSurfaceContext } from "./right-canvas-surface-context";
 import {
 	RightCanvasTabStrip,
 	rightCanvasPanelId,
@@ -62,6 +64,12 @@ import {
 } from "./right-canvas-tab-strip";
 
 const EMPTY_TABS: readonly RightCanvasTab[] = [];
+const DOCKED_GROUND_STYLE = {
+	"--lo-right-canvas-ground": "var(--lo-canvas)",
+} as CSSProperties;
+const OVERLAY_GROUND_STYLE = {
+	"--lo-right-canvas-ground": "var(--lo-elevated)",
+} as CSSProperties;
 
 /**
  * Memoized null-rendering bridge that projects conversation-scoped browser tabs
@@ -312,7 +320,16 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 			if (!activeSubagentTabId) return;
 			closeCanvasTab(conversationId, activeSubagentTabId);
 		}, [activeSubagentTabId, closeCanvasTab, conversationId]);
-		const glassSurface = ground === "glass";
+		const isOverlay = showTabStrip;
+		const glassSurface = ground === "glass" && !isOverlay;
+		const surfaceContextValue = useMemo(
+			() => ({
+				inRightCanvas: true,
+				glassSurface,
+				isOverlay,
+			}),
+			[glassSurface, isOverlay],
+		);
 
 		// Unclaimed Escape closes the Right Canvas for non-console tabs whose inner
 		// content does not already own Escape (console terminal Escape belongs to
@@ -352,174 +369,180 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 			: undefined;
 
 		return (
-			<section
-				aria-label={t("ui.canvas.shell.canvas")}
-				data-right-canvas=""
-				data-active-tab-kind={activeTab?.kind ?? "none"}
-				data-glass-region={ground === "glass" ? "pane" : undefined}
-				className={cn(
-					"flex h-full min-h-0 flex-col",
-					showTabStrip ? "bg-elevated" : "bg-canvas",
-				)}
-			>
-				{showTabStrip && (
-					<RightCanvasTabStrip
-						surface="overlay"
-						conversationId={conversationId}
-						sessionId={sessionId ?? null}
-						consoleOwner={consoleOwner}
-						tabs={tabs}
-						activeTabId={activeTab?.id ?? null}
-						projectsCapable={projectsCapable}
-						codeNeedsAttention={codeNeedsAttention}
-						subagentRowsById={subagentRowsById}
-						onCloseCanvas={onCloseCanvas}
-					/>
-				)}
-
-				<div
-					role="tabpanel"
-					id={activePanelId}
-					aria-labelledby={activeTabButtonId}
-					data-right-canvas-body={activeTab?.kind ?? "empty"}
-					className="flex min-h-0 flex-1 flex-col overflow-hidden"
+			<RightCanvasSurfaceContext.Provider value={surfaceContextValue}>
+				<section
+					aria-label={t("ui.canvas.shell.canvas")}
+					data-right-canvas=""
+					data-canvas-mode={isOverlay ? "overlay" : "docked"}
+					data-active-tab-kind={activeTab?.kind ?? "none"}
+					data-glass-region={glassSurface ? "pane" : undefined}
+					data-glass-plane={glassSurface ? "clear" : undefined}
+					style={isOverlay ? OVERLAY_GROUND_STYLE : DOCKED_GROUND_STYLE}
+					className={cn(
+						"flex h-full min-h-0 flex-col",
+						isOverlay ? "bg-elevated" : "bg-canvas",
+					)}
 				>
-					{activeTab?.kind === "browser" && (
-						<RightCanvasBrowserBody
-							activeTab={activeTab}
-							sessionId={sessionId ?? null}
-							glassSurface={glassSurface}
-						/>
-					)}
-
-					{(activeTab?.kind === "document" ||
-						activeTab?.kind === "files" ||
-						activeTab?.kind === "variables" ||
-						activeTab?.kind === "goals") && (
-						<Canvas
-							embedded={true}
-							embeddedView={
-								activeTab.kind === "document" ? "documents" : activeTab.kind
-							}
-							activeDocumentId={
-								activeTab.kind === "document" ? activeTab.documentId : null
-							}
-							initialDocuments={documents}
-							onChangeActiveDocument={handleChangeActiveDocument}
-							onClose={onCloseCanvas}
-							onCloseDocument={onCloseDocument}
+					{showTabStrip && (
+						<RightCanvasTabStrip
+							surface="overlay"
 							conversationId={conversationId}
-							sessionId={sessionId}
-							filesSourceReady={filesSourceReady}
-							turnTerminal={turnTerminal}
-							agentId={agentId}
-							currentWorkingDirectory={currentWorkingDirectory}
-							fileCount={fileCount}
-							fileIndex={fileIndex}
-							attachments={attachments}
-							scan={scan}
-							goalHistory={goalHistory}
-							goalHistoryTruncated={goalHistoryTruncated}
-							goalCapable={goalCapable}
-							goalPresent={goalPresent}
-							onOpenProjectTab={handleOpenProjectTab}
+							sessionId={sessionId ?? null}
+							consoleOwner={consoleOwner}
+							tabs={tabs}
+							activeTabId={activeTab?.id ?? null}
+							projectsCapable={projectsCapable}
+							codeNeedsAttention={codeNeedsAttention}
+							subagentRowsById={subagentRowsById}
+							onCloseCanvas={onCloseCanvas}
 						/>
 					)}
 
-					{activeTab?.kind === "console" && (
-						<ConsolePane
-							embedded={true}
-							sessionId={
-								consoleSessionId !== undefined
-									? consoleSessionId
-									: (sessionId ?? null)
-							}
-							draft={draft}
-							onClose={onCloseCanvas}
-							allowCommandSubmit={allowCommandSubmit}
-						/>
-					)}
+					<div
+						role="tabpanel"
+						id={activePanelId}
+						aria-labelledby={activeTabButtonId}
+						data-right-canvas-body={activeTab?.kind ?? "empty"}
+						className="flex min-h-0 flex-1 flex-col overflow-hidden"
+					>
+						{activeTab?.kind === "browser" && (
+							<RightCanvasBrowserBody
+								activeTab={activeTab}
+								sessionId={sessionId ?? null}
+								glassSurface={glassSurface}
+							/>
+						)}
 
-					{activeTab?.kind === "code-review" &&
-						(codeReviewNotice !== null ? (
-							<div
-								data-slot-pane-notice={codeReviewNotice.kind}
-								data-glass-plane="clear"
-								className={cn(
-									"flex min-h-0 flex-1 flex-col",
-									showTabStrip ? "bg-elevated" : "bg-canvas",
-								)}
-							>
-								<EmptyState
-									title={codeReviewNotice.title}
-									description={codeReviewNotice.detail ?? ""}
-								/>
-							</div>
-						) : sessionId ? (
-							<CodeReviewPane
+						{(activeTab?.kind === "document" ||
+							activeTab?.kind === "files" ||
+							activeTab?.kind === "variables" ||
+							activeTab?.kind === "goals") && (
+							<Canvas
 								embedded={true}
-								sessionId={sessionId}
-								sessionLive={sessionLive}
+								glassSurface={glassSurface}
+								embeddedView={
+									activeTab.kind === "document" ? "documents" : activeTab.kind
+								}
+								activeDocumentId={
+									activeTab.kind === "document" ? activeTab.documentId : null
+								}
+								initialDocuments={documents}
+								onChangeActiveDocument={handleChangeActiveDocument}
 								onClose={onCloseCanvas}
-							/>
-						) : (
-							<EmptyState
-								title={t("ui.canvas.right_strip.tab.code_review")}
-								description={t(
-									"ui.canvas.shell.start_a_conversation_with_an_agent_to_see_the_files_and_variables_it_is",
-								)}
-							/>
-						))}
-
-					{activeTab?.kind === "project" &&
-						(activeTab.projectId !== null ? (
-							<div
-								data-canvas-project-detail=""
-								className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-3 py-4 [scrollbar-gutter:stable]"
-							>
-								<ProjectDetailScreen
-									key={activeTab.projectId}
-									projectKey={activeTab.projectId}
-									nowMs={projectDetailNowMs}
-									embedded={projectEmbeddedConfig}
-								/>
-							</div>
-						) : (
-							<CanvasProjectsViewer
-								key={sessionId ?? "draft"}
-								sessionId={sessionId}
+								onCloseDocument={onCloseDocument}
 								conversationId={conversationId}
+								sessionId={sessionId}
+								filesSourceReady={filesSourceReady}
+								turnTerminal={turnTerminal}
+								agentId={agentId}
+								currentWorkingDirectory={currentWorkingDirectory}
+								fileCount={fileCount}
+								fileIndex={fileIndex}
+								attachments={attachments}
+								scan={scan}
+								goalHistory={goalHistory}
+								goalHistoryTruncated={goalHistoryTruncated}
+								goalCapable={goalCapable}
+								goalPresent={goalPresent}
 								onOpenProjectTab={handleOpenProjectTab}
 							/>
-						))}
+						)}
 
-					{activeTab?.kind === "subagent" && (
-						<RightCanvasSubagentBody
-							key={activeTab.childId}
-							childId={activeTab.childId}
-							conversationId={conversationId}
-							details={runDetails}
-							sessionId={sessionId ?? null}
-							pulses={pulses}
-							childrenOpenable={childrenOpenable}
-							messagingEnabled={messagingEnabled}
-							busyDefault={busyDefault}
-							olderTransportDown={olderTransportDown}
-							paneWidth={paneWidth}
-							glassSurface={glassSurface}
-							onOpenChild={handleOpenSubagentTab}
-							onCloseTab={handleCloseActiveSubagentTab}
-						/>
-					)}
+						{activeTab?.kind === "console" && (
+							<ConsolePane
+								embedded={true}
+								glassSurface={glassSurface}
+								surfaceGround={isOverlay ? "elevated" : "canvas"}
+								sessionId={
+									consoleSessionId !== undefined
+										? consoleSessionId
+										: (sessionId ?? null)
+								}
+								draft={draft}
+								onClose={onCloseCanvas}
+								allowCommandSubmit={allowCommandSubmit}
+							/>
+						)}
 
-					{!activeTab && (
-						<EmptyState
-							title={t("ui.canvas.right_strip.empty_title")}
-							description={t("ui.canvas.right_strip.empty_detail")}
-						/>
-					)}
-				</div>
-			</section>
+						{activeTab?.kind === "code-review" &&
+							(codeReviewNotice !== null ? (
+								<div
+									data-slot-pane-notice={codeReviewNotice.kind}
+									data-glass-plane={glassSurface ? "clear" : undefined}
+									className="flex min-h-0 flex-1 flex-col bg-transparent"
+								>
+									<EmptyState
+										title={codeReviewNotice.title}
+										description={codeReviewNotice.detail ?? ""}
+									/>
+								</div>
+							) : sessionId ? (
+								<CodeReviewPane
+									embedded={true}
+									glassSurface={glassSurface}
+									sessionId={sessionId}
+									sessionLive={sessionLive}
+									onClose={onCloseCanvas}
+								/>
+							) : (
+								<EmptyState
+									title={t("ui.canvas.right_strip.tab.code_review")}
+									description={t(
+										"ui.canvas.shell.start_a_conversation_with_an_agent_to_see_the_files_and_variables_it_is",
+									)}
+								/>
+							))}
+
+						{activeTab?.kind === "project" &&
+							(activeTab.projectId !== null ? (
+								<div
+									data-canvas-project-detail=""
+									className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-3 py-4 [scrollbar-gutter:stable]"
+								>
+									<ProjectDetailScreen
+										key={activeTab.projectId}
+										projectKey={activeTab.projectId}
+										nowMs={projectDetailNowMs}
+										embedded={projectEmbeddedConfig}
+									/>
+								</div>
+							) : (
+								<CanvasProjectsViewer
+									key={sessionId ?? "draft"}
+									sessionId={sessionId}
+									conversationId={conversationId}
+									onOpenProjectTab={handleOpenProjectTab}
+								/>
+							))}
+
+						{activeTab?.kind === "subagent" && (
+							<RightCanvasSubagentBody
+								key={activeTab.childId}
+								childId={activeTab.childId}
+								conversationId={conversationId}
+								details={runDetails}
+								sessionId={sessionId ?? null}
+								pulses={pulses}
+								childrenOpenable={childrenOpenable}
+								messagingEnabled={messagingEnabled}
+								busyDefault={busyDefault}
+								olderTransportDown={olderTransportDown}
+								paneWidth={paneWidth}
+								glassSurface={glassSurface}
+								onOpenChild={handleOpenSubagentTab}
+								onCloseTab={handleCloseActiveSubagentTab}
+							/>
+						)}
+
+						{!activeTab && (
+							<EmptyState
+								title={t("ui.canvas.right_strip.empty_title")}
+								description={t("ui.canvas.right_strip.empty_detail")}
+							/>
+						)}
+					</div>
+				</section>
+			</RightCanvasSurfaceContext.Provider>
 		);
 	},
 );

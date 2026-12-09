@@ -5,16 +5,18 @@ import type { ReactNode, Ref } from "react";
 /** Browser chrome is a sibling. The conversation's Browser is not a route. */
 export function BrowserWorkspaceBody({
 	isRoutePage,
+	glassSurface = true,
 	dockRowRef,
 	children,
 }: {
 	isRoutePage: boolean;
+	glassSurface?: boolean;
 	dockRowRef: Ref<HTMLDivElement>;
 	children: ReactNode;
 }) {
 	const dockRow = (
 		<div
-			data-glass-plane={!isRoutePage ? "clear" : undefined}
+			data-glass-plane={!isRoutePage && glassSurface ? "clear" : undefined}
 			className={cn(
 				"flex min-h-0 grow",
 				!isRoutePage &&

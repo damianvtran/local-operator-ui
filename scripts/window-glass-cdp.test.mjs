@@ -298,13 +298,10 @@ before(async () => {
 	userData = join(root, "ud");
 	mkdirSync(userData, { recursive: true });
 	/*
-	 * AN EXPLICIT OFF, because the product default is now ON on a capable Mac.
-	 * The suite's first phase is the shipped OPAQUE look ("no attribute, every
-	 * point opaque"), which is now what a user who chose OFF gets; seeding the
-	 * choice keeps that phase measuring the look it names instead of silently
-	 * auditing a default-on window. The later phases enable glass through the
-	 * real IPC row, so the default path itself is covered by the unit suites and
-	 * a fresh-profile boot is left to QA's real-path pass.
+	 * Pin an explicit OFF baseline before phase 1 ("no attribute, every point
+	 * opaque"). Window glass defaults to OFF on fresh profiles, and seeding
+	 * `enabled: false` keeps phase 1 deterministic before later phases toggle
+	 * glass on through the real IPC path.
 	 */
 	writeFileSync(
 		join(userData, "window-glass.json"),

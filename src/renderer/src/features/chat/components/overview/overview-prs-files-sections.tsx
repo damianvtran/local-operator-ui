@@ -176,6 +176,7 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 					count={displayTotal}
 					collapsible
 					expanded={expanded}
+					resetKey={sessionId ?? null}
 					onToggle={toggle}
 				/>
 				{expanded && (
@@ -204,7 +205,7 @@ export const OverviewPrsSection: FC<OverviewPrsSectionProps> = memo(
 													className={cn(OVERVIEW_ROW_CLASS, USER_CONTENT_CLASS)}
 												>
 													<PrStateIcon row={row} />
-													<span className="min-w-0 flex-1 truncate">
+													<span dir="auto" className="min-w-0 flex-1 truncate">
 														{label}
 													</span>
 													<span className="shrink-0 text-ink-dim text-meta tabular-nums">
@@ -277,6 +278,7 @@ export const OverviewFilesSection: FC<OverviewFilesSectionProps> = memo(
 					count={highlightedRows.length}
 					collapsible
 					expanded={expanded}
+					resetKey={sessionId ?? null}
 					onToggle={toggle}
 				/>
 				{expanded && (
@@ -303,7 +305,7 @@ export const OverviewFilesSection: FC<OverviewFilesSectionProps> = memo(
 												aria-hidden="true"
 												className="size-3.5 shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 											/>
-											<span className="min-w-0 flex-1 truncate">
+											<span dir="auto" className="min-w-0 flex-1 truncate">
 												{row.name}
 											</span>
 											{subtitle && (

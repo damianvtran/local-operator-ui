@@ -706,3 +706,156 @@ test("D16 & M1-R4: narrow overlay uses unconstrained preferred width (>= 400px a
 		"ChatContent calls documentsForCanvas(files) directly so dirty-buffer revisions propagate",
 	);
 });
+
+test("M1/D1/D2/D4: narrow overlay Right Canvas keeps unified bg-elevated ground across all tabs, blends embedded Console strip, and meets 24px Files clear hit target", () => {
+	const rightCanvasSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
+	);
+	const cssSrc = read("src/renderer/src/styles/index.css");
+	const codeReviewSrc = read(
+		"src/renderer/src/features/code-review/components/code-review-pane.tsx",
+	);
+	const consoleSrc = read(
+		"src/renderer/src/features/console/components/console-pane.tsx",
+	);
+	const browserSurfaceSrc = read(
+		"src/renderer/src/features/browser/components/browser-surface.tsx",
+	);
+	const browserUrlBarSrc = read(
+		"src/renderer/src/features/browser/components/browser-url-bar.tsx",
+	);
+	const browserWorkspaceSrc = read(
+		"src/renderer/src/features/browser/components/browser-workspace.tsx",
+	);
+	const finderSrc = read(
+		"src/renderer/src/features/chat/components/canvas/finder-files-view.tsx",
+	);
+	const canvasIndexSrc = read(
+		"src/renderer/src/features/chat/components/canvas/index.tsx",
+	);
+	const fileViewerStateSrc = read(
+		"src/renderer/src/features/chat/components/canvas/file-viewer-state.tsx",
+	);
+	const markdownEditorSrc = read(
+		"src/renderer/src/features/chat/components/canvas/wysiwyg-markdown-editor.tsx",
+	);
+	const previewFiles = [
+		"src/renderer/src/features/chat/components/canvas/audio-preview.tsx",
+		"src/renderer/src/features/chat/components/canvas/image-preview.tsx",
+		"src/renderer/src/features/chat/components/canvas/video-preview.tsx",
+		"src/renderer/src/features/chat/components/canvas/pdf-preview.tsx",
+		"src/renderer/src/features/chat/components/canvas/html-preview.tsx",
+		"src/renderer/src/features/chat/components/canvas/spreadsheet-preview.tsx",
+	];
+
+	// Host declares data-canvas-mode, gates glassSurface on !isOverlay, and publishes --lo-right-canvas-ground
+	assert.ok(
+		rightCanvasSrc.includes(
+			'const glassSurface = ground === "glass" && !isOverlay;',
+		),
+		"RightCanvas must disable glassSurface in narrow overlay mode",
+	);
+	assert.ok(
+		rightCanvasSrc.includes(
+			'data-canvas-mode={isOverlay ? "overlay" : "docked"}',
+		),
+		"RightCanvas must emit data-canvas-mode for docked vs overlay CSS ground rules",
+	);
+	assert.ok(
+		rightCanvasSrc.includes(
+			'data-glass-plane={glassSurface ? "clear" : undefined}',
+		),
+		"RightCanvas must emit data-glass-plane='clear' only when docked glass is active",
+	);
+	assert.ok(
+		rightCanvasSrc.includes('"--lo-right-canvas-ground": "var(--lo-canvas)"') &&
+			rightCanvasSrc.includes(
+				'"--lo-right-canvas-ground": "var(--lo-elevated)"',
+			),
+		"RightCanvas must set --lo-right-canvas-ground for docked canvas and overlay elevated modes",
+	);
+	assert.match(
+		cssSrc,
+		/\[data-right-canvas\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-canvas\);\s*\}[\s\S]*?\[data-right-canvas\]\[data-canvas-mode="overlay"\]\s*\{\s*--lo-right-canvas-ground:\s*var\(--lo-elevated\);\s*\}/,
+		"styles/index.css must mirror --lo-right-canvas-ground for docked and overlay modes",
+	);
+
+	// Embedded tab bodies inherit host ground (`bg-transparent`) and gate `data-glass-plane="clear"` on glassSurface
+	for (const [label, src] of [
+		["code-review-pane", codeReviewSrc],
+		["console-pane", consoleSrc],
+		["browser-surface", browserSurfaceSrc],
+		["browser-url-bar", browserUrlBarSrc],
+		["canvas/index", canvasIndexSrc],
+	]) {
+		assert.ok(
+			!src.includes("bg-canvas"),
+			`${label} must not hardcode bg-canvas over narrow overlay sheets`,
+		);
+		assert.ok(
+			!src.includes('data-glass-plane="clear"'),
+			`${label} must gate data-glass-plane='clear' on glassSurface`,
+		);
+	}
+	assert.ok(
+		browserWorkspaceSrc.includes(
+			'data-glass-plane={!isRoutePage && glassSurface ? "clear" : undefined}',
+		),
+		"BrowserWorkspaceBody must omit data-glass-plane='clear' in narrow overlay sheets",
+	);
+
+	// Files view: scroller inherits host ground, sticky header tracks --lo-right-canvas-ground, clear button >= 24px (D4)
+	assert.ok(
+		finderSrc.includes("min-h-0 flex-1 overflow-auto bg-transparent px-3 pb-3"),
+		"FinderFilesView scroller must inherit host sheet ground",
+	);
+	assert.ok(
+		finderSrc.includes(
+			"sticky top-0 z-10 h-8 bg-[var(--lo-right-canvas-ground,var(--lo-canvas))]",
+		),
+		"FinderFilesView sticky section header must track --lo-right-canvas-ground",
+	);
+	assert.ok(
+		!finderSrc.includes('data-glass-plane="clear"'),
+		"FinderFilesView must gate data-glass-plane='clear' on glassSurface",
+	);
+	assert.ok(
+		finderSrc.includes(
+			"absolute end-1 inline-flex size-6 items-center justify-center",
+		),
+		"D4: Files search clear button must meet 24x24px (size-6) target size",
+	);
+
+	// Previews & viewer chrome never drop overlay sheets to bg-canvas or leak unconditional data-glass-plane='clear'
+	assert.ok(!fileViewerStateSrc.includes("bg-canvas"));
+	assert.ok(
+		markdownEditorSrc.includes(
+			'inRightCanvas ? "bg-transparent" : "bg-canvas"',
+		),
+		"WysiwygMarkdownEditor must inherit RightCanvas sheet ground while preserving standalone bg-canvas",
+	);
+	assert.ok(!markdownEditorSrc.includes('data-glass-plane="clear"'));
+	for (const path of previewFiles) {
+		const src = read(path);
+		assert.ok(
+			!src.includes('data-glass-plane="clear"'),
+			`${path} must gate data-glass-plane='clear' on glassSurface`,
+		);
+		assert.ok(
+			!src.includes("bg-canvas"),
+			`${path} must not hardcode bg-canvas over narrow overlay sheets`,
+		);
+	}
+
+	// D2 + Reviewer Minor #4: embedded Console surface tab strip and starting banner blend onto host ground
+	assert.ok(
+		consoleSrc.includes("border-hairline/40 bg-transparent"),
+		"D2: embedded Console tab strip and starting banner must blend transparently onto host ground",
+	);
+	assert.ok(
+		consoleSrc.includes('resolvedGround === "elevated"') &&
+			consoleSrc.includes('"bg-row-selected text-ink"') &&
+			consoleSrc.includes('"bg-surface text-ink"'),
+		"D2: embedded Console active tab pill must step cleanly on both docked canvas and overlay elevated grounds",
+	);
+});

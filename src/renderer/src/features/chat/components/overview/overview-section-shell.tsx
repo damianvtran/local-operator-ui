@@ -91,6 +91,7 @@ export const OverviewSectionHeader = ({
 	countTone = "neutral",
 	collapsible = false,
 	expanded = true,
+	resetKey,
 	onToggle,
 	trailing,
 	"data-overview-mcp-summary": mcpSummary,
@@ -100,15 +101,23 @@ export const OverviewSectionHeader = ({
 	countTone?: "neutral" | "accent" | "danger";
 	collapsible?: boolean;
 	expanded?: boolean;
+	/** Reset chevron transition tracking when switching sessions so an automatic
+	 * `true -> false` collapse on navigation never triggers the 450ms close-linger animation. */
+	resetKey?: string | null;
 	onToggle?: () => void;
 	trailing?: ReactNode;
 	"data-overview-mcp-summary"?: "";
 }) => {
 	const isCollapsible = Boolean(collapsible && onToggle);
+	const [prevResetKey, setPrevResetKey] = useState(resetKey);
 	const [prevExpanded, setPrevExpanded] = useState(expanded);
 	const [justClosed, setJustClosed] = useState(false);
 
-	if (prevExpanded !== expanded) {
+	if (prevResetKey !== resetKey) {
+		setPrevResetKey(resetKey);
+		setPrevExpanded(expanded);
+		setJustClosed(false);
+	} else if (prevExpanded !== expanded) {
 		setPrevExpanded(expanded);
 		setJustClosed(isCollapsible && prevExpanded && !expanded);
 	}

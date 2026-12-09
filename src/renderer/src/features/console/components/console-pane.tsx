@@ -166,6 +166,10 @@ export interface ConsolePaneProps {
 	 * strip, omitting the redundant outer 40px close chrome and OS caption inset.
 	 */
 	embedded?: boolean;
+	/** True when window-glass planes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
+	/** Host sheet ground when embedded so active pills step cleanly off both `canvas` and `elevated`. */
+	surfaceGround?: "canvas" | "elevated";
 }
 
 export const ConsolePane: FC<ConsolePaneProps> = ({
@@ -174,7 +178,10 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	onClose,
 	allowCommandSubmit,
 	embedded = false,
+	glassSurface = true,
+	surfaceGround,
 }) => {
+	const resolvedGround = surfaceGround ?? (embedded ? "canvas" : "elevated");
 	/*
 	 * THE CONSOLE'S OWNER, WHICH IS NOT ALWAYS A CONVERSATION.
 	 *
@@ -1214,7 +1221,9 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 					// The pane owns the capability-gated glass ground. Clear the
 					// terminal's padding/run-off too, not just xterm's cell viewport;
 					// without effective pane coverage the solid sunken fill remains.
-					data-glass-region="pane-leaf"
+					data-glass-region={
+						!embedded || glassSurface ? "pane-leaf" : undefined
+					}
 					data-console-box=""
 					onKeyDownCapture={announceEndedInput}
 				>
@@ -1333,11 +1342,11 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				 * 420px rather than overprinting or spilling the Close control.
 				 */
 				"relative flex h-full flex-col @container/consolepane",
-				embedded ? "bg-canvas" : "bg-elevated",
+				embedded ? "bg-transparent" : "bg-elevated",
 				!embedded && "panel-top-pad",
 			)}
 			data-glass-region={embedded ? undefined : "pane"}
-			data-glass-plane={embedded ? "clear" : undefined}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			data-tour-tag="console-pane"
 		>
 			{/*
@@ -1603,9 +1612,15 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 			    and its visible styling change while a create runs. */}
 			<output
 				aria-live="polite"
+				data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 				className={cn(
 					creating && surfaces.length > 0
-						? "shrink-0 border-hairline border-b bg-surface px-3 py-1 text-ink-muted text-meta"
+						? cn(
+								"shrink-0 border-b px-3 py-1 text-ink-muted text-meta",
+								embedded
+									? "border-hairline/40 bg-transparent"
+									: "border-hairline bg-surface",
+							)
 						: "sr-only",
 				)}
 				data-tour-tag="console-starting"
@@ -1668,10 +1683,16 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				<div
 					/* A tab strip is chrome, not a track: clear on glass, with the
 					 * selected surface's pill taking the selected ink overlay
-					 * (styles/index.css, window glass round 3). */
-					data-glass-plane="clear"
+					 * (styles/index.css, window glass round 3). When embedded inside
+					 * RightCanvas, blend transparently onto the host sheet ground
+					 * (`canvas` docked or `elevated` overlay) instead of cutting a
+					 * contrasting `bg-surface` stripe across the pane. */
+					data-glass-plane={!embedded || glassSurface ? "clear" : undefined}
 					className={cn(
-						"flex shrink-0 items-center gap-1 overflow-x-auto border-hairline border-b bg-surface px-2 py-1",
+						"flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1",
+						embedded
+							? "border-hairline/40 bg-transparent"
+							: "border-hairline bg-surface",
 					)}
 					role="tablist"
 					aria-label={t("ui.console.pane.surfaces")}
@@ -1693,10 +1714,17 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 							 */
 							<div
 								key={row.surface}
+								data-glass-selected={
+									isActive && (!embedded || glassSurface) ? "" : undefined
+								}
 								className={cn(
 									"group flex h-7 shrink-0 items-center rounded-md",
 									isActive
-										? "bg-elevated text-ink"
+										? embedded
+											? resolvedGround === "elevated"
+												? "bg-row-selected text-ink"
+												: "bg-surface text-ink"
+											: "bg-elevated text-ink"
 										: "text-ink-muted hover:bg-row-hover",
 								)}
 								data-surface={row.surface}

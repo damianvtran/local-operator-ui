@@ -18,6 +18,7 @@ import {
 	OpenInOsButton,
 	ViewerChrome,
 } from "./file-viewer-state";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 /**
  * An image the agent touched, in the panel rather than in another application.
@@ -81,6 +82,7 @@ const ArtifactImagePreview: FC<{ document: CanvasDocument }> = ({
 	document,
 }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const artifact = document.artifact;
 	const source = useAttachmentSource(
 		{
@@ -99,8 +101,10 @@ const ArtifactImagePreview: FC<{ document: CanvasDocument }> = ({
 	return (
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
-			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-canvas")}
+			data-glass-plane={glassSurface ? "clear" : undefined}
+			className={cn(
+				"flex h-full min-h-0 w-full flex-1 flex-col bg-transparent",
+			)}
 		>
 			<ViewerChrome>
 				{artifact ? (
@@ -170,6 +174,7 @@ const ArtifactImagePreview: FC<{ document: CanvasDocument }> = ({
 
 const PathImagePreview: FC<{ document: CanvasDocument }> = ({ document }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const state = useFileBlobUrl(document.path, {
 		remoteDevice: document.remote?.deviceName,
 		mtimeMs: document.lastAgentModified,
@@ -215,8 +220,10 @@ const PathImagePreview: FC<{ document: CanvasDocument }> = ({ document }) => {
 		   bar. */
 		<div
 			/* The pane owns the ground; a viewer body is a plane, not a second one. */
-			data-glass-plane="clear"
-			className={cn("flex h-full min-h-0 w-full flex-1 flex-col bg-canvas")}
+			data-glass-plane={glassSurface ? "clear" : undefined}
+			className={cn(
+				"flex h-full min-h-0 w-full flex-1 flex-col bg-transparent",
+			)}
 		>
 			<ViewerChrome path={document.path}>
 				{/*

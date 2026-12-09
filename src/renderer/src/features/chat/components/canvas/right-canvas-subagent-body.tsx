@@ -140,11 +140,8 @@ export const RightCanvasSubagentBody: FC<RightCanvasSubagentBodyProps> = memo(
 			return (
 				<div
 					data-right-canvas-subagent="unavailable"
-					data-glass-plane="clear"
-					className={cn(
-						"flex min-h-0 flex-1 flex-col",
-						glassSurface ? "bg-canvas" : "bg-elevated",
-					)}
+					data-glass-plane={glassSurface ? "clear" : undefined}
+					className="flex min-h-0 flex-1 flex-col bg-transparent"
 				>
 					<EmptyState
 						title={t("ui.canvas.right_strip.subagent_unavailable")}

@@ -49,6 +49,7 @@ import {
 
 const COPY_FEEDBACK_MS = 1500;
 const LEADING_AT = /^@+/;
+const SAFE_HTTP_HREF = /^https?:\/\//i;
 const STANDARD_HOSTS = new Set([
 	"github.com",
 	"www.github.com",
@@ -384,10 +385,11 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 		};
 	}, []);
 
-	const hasHref = href.trim().length > 0;
+	const trimmedHref = href.trim();
+	const hasSafeHref = SAFE_HTTP_HREF.test(trimmedHref);
 	const handleCopy = useCallback(() => {
-		if (!hasHref) return;
-		void copyUrlToClipboard(href).then((ok) => {
+		if (!hasSafeHref) return;
+		void copyUrlToClipboard(trimmedHref).then((ok) => {
 			if (!ok || !mountedRef.current) return;
 			setCopied(true);
 			if (copyTimerRef.current !== null) {
@@ -399,7 +401,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 				copyTimerRef.current = null;
 			}, COPY_FEEDBACK_MS);
 		});
-	}, [hasHref, href]);
+	}, [hasSafeHref, trimmedHref]);
 
 	const handleTriggerClick = useCallback(() => {
 		if (closeOnTriggerClick && controlledOpen === undefined && isOpen) {
@@ -410,7 +412,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 	const handleTriggerKeyDown = useCallback(
 		(event: ReactKeyboardEvent<HTMLElement>) => {
 			if (
-				hasHref &&
+				hasSafeHref &&
 				(event.metaKey || event.ctrlKey) &&
 				!event.altKey &&
 				!event.shiftKey &&
@@ -426,7 +428,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 				copyButtonRef.current?.focus();
 			}
 		},
-		[hasHref, handleCopy, isOpen],
+		[hasSafeHref, handleCopy, isOpen],
 	);
 
 	const handleTriggerFocus = useCallback(
@@ -540,9 +542,9 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 				>
 					<div className={cn("flex items-center gap-1.5")}>
 						<ForgeGlyph forge={identity.forge} />
-						{hasHref ? (
+						{hasSafeHref ? (
 							<a
-								href={href}
+								href={trimmedHref}
 								target="_blank"
 								rel="noopener noreferrer"
 								dir="ltr"
@@ -574,7 +576,7 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 								</span>
 							</span>
 						)}
-						{hasHref && (
+						{hasSafeHref && (
 							<button
 								ref={copyButtonRef}
 								type="button"
@@ -697,9 +699,9 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 							</p>
 						) : notice ? (
 							<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
-						) : hasHref ? (
+						) : hasSafeHref ? (
 							<a
-								href={href}
+								href={trimmedHref}
 								target="_blank"
 								rel="noopener noreferrer"
 								className={cn(

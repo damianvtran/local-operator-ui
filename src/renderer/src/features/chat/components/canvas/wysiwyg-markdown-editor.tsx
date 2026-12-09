@@ -54,6 +54,7 @@ import {
 } from "./document-buffers";
 import { isDocumentDirty } from "./file-freshness";
 import { InlineEdit } from "./inline-edit";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 import type { MarkdownEditorCodec } from "./source-preserving-markdown";
 import { InsertImageDialog } from "./wysiwyg/insert-image-dialog";
 import type { LinkDialogData } from "./wysiwyg/insert-link-dialog";
@@ -460,6 +461,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	 */
 
 	const locale = useI18nLocale();
+	const { inRightCanvas, glassSurface } = useRightCanvasSurface();
 	const [content, setContent] = useState(() =>
 		draft ? document.content : (bufferText(document.id) ?? document.content),
 	);
@@ -2024,13 +2026,14 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		<div
 			/* A PLANE, NOT A GROUND: the pane owns the alpha; see the Files scroller's
 			 * note and styles/index.css (window glass round 3). */
-			data-glass-plane="clear"
+			data-glass-plane={glassSurface ? "clear" : undefined}
 			className={cn(
 				// A query container, so the toolbar can respond to how wide the
 				// canvas panel has been dragged rather than to the window. A
 				// viewport breakpoint is the wrong instrument inside a resizable
 				// dock: it reports 1440px while the panel is 400px.
-				"@container relative flex h-full w-full flex-col overflow-hidden bg-canvas",
+				"@container relative flex h-full w-full flex-col overflow-hidden",
+				inRightCanvas ? "bg-transparent" : "bg-canvas",
 			)}
 		>
 			{/*
@@ -2070,7 +2073,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			<div
 				/* A BAND: the document's toolbar masks nothing, so it takes the field
 				 * overlay rather than a second ground. */
-				data-glass-plane="band"
+				data-glass-plane={glassSurface ? "band" : undefined}
 				className={cn(
 					// Groups are 8px apart and members 4px apart — both tier-one
 					// values from the 4px ramp, so the rhythm alone carries the
@@ -2080,7 +2083,8 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 					// is below it, so it belongs to the document rather than to the
 					// panel chrome above. The hairline is what stops it reading as
 					// content.
-					"border-hairline/50 border-b bg-canvas px-3",
+					"border-hairline/50 border-b px-3",
+					inRightCanvas ? "bg-transparent" : "bg-canvas",
 				)}
 			>
 				<TextStyleDropdown
@@ -2302,11 +2306,12 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				ref={editorContentRef}
 				/* The document body is the pane's content plane: clear on glass, so the
 				 * pane's single ground shows through (styles/index.css, round 3). */
-				data-glass-plane="clear"
+				data-glass-plane={glassSurface ? "clear" : undefined}
 				className={cn(
 					// 24px at the panel's narrowest, 32px once there is room. The old
 					// flat 32px took 64px of a 400px panel.
-					"flex-1 overflow-y-auto bg-canvas px-6 py-6 @min-[560px]:px-8 @min-[560px]:py-8",
+					"flex-1 overflow-y-auto px-6 py-6 @min-[560px]:px-8 @min-[560px]:py-8",
+					inRightCanvas ? "bg-transparent" : "bg-canvas",
 					editorProseClasses,
 				)}
 			>

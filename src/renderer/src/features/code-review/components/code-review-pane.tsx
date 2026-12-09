@@ -55,6 +55,8 @@ export type CodeReviewPaneProps = {
 	nowMs?: number;
 	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
 	embedded?: boolean;
+	/** True when window-glass planes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 };
 
 /**
@@ -110,6 +112,8 @@ export type CodeReviewPaneBodyProps = {
 	rootRef?: Ref<HTMLDivElement>;
 	/** Hosted inside unified `RightCanvas`, omitting outer pane close chrome. */
 	embedded?: boolean;
+	/** True when window-glass planes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 };
 
 /** One group of rows under its header (§4): `Opened`, `Mentioned`. */
@@ -152,6 +156,7 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 	pendingRevealMs,
 	rootRef,
 	embedded = false,
+	glassSurface = true,
 }) => {
 	useI18nLocale();
 	const cooling = coolingClauses(data?.cooling, nowMs);
@@ -162,12 +167,12 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 			ref={rootRef}
 			data-code-review-pane=""
 			data-glass-region={embedded ? undefined : "pane"}
-			data-glass-plane={embedded ? "clear" : undefined}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			aria-label={t("ui.code_review.code_review_pane.code_review")}
 			tabIndex={-1}
 			className={cn(
 				"flex h-full flex-col",
-				embedded ? "bg-canvas" : "bg-elevated",
+				embedded ? "bg-transparent" : "bg-elevated",
 			)}
 		>
 			<div
@@ -361,6 +366,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 	onClose,
 	nowMs,
 	embedded = false,
+	glassSurface = true,
 }) => {
 	const query = useCodeRequests(sessionId, { visible: true, sessionLive });
 	const refresh = useRefreshCodeRequests(sessionId);
@@ -554,6 +560,7 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 			nowMs={clock}
 			rootRef={rootRef}
 			embedded={embedded}
+			glassSurface={glassSurface}
 		/>
 	);
 };

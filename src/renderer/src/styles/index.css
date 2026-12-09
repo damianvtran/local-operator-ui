@@ -5470,6 +5470,16 @@ html:not([data-glass]) [data-workspace-shell]:has([data-chat-workspace]) {
 	> [data-glass-region="pane"] {
 	background: transparent;
 }
+/* Unified ground token for embedded Right Canvas surfaces (such as sticky
+ * headers and loading scrims that must stay opaque): docked panes share the
+ * inset's `canvas` ground while narrow floating overlay sheets stay solid
+ * `elevated` from tab strip to bottom without dropping back to `canvas`. */
+[data-right-canvas] {
+	--lo-right-canvas-ground: var(--lo-canvas);
+}
+[data-right-canvas][data-canvas-mode="overlay"] {
+	--lo-right-canvas-ground: var(--lo-elevated);
+}
 [data-workspace-inset] .chrome-reserve-trailing {
 	display: none;
 }

@@ -138,10 +138,13 @@ export interface AddressFocusRequest {
 export type AddressDismissIntent = "escape" | "cancel";
 
 export interface BrowserUrlBarProps {
-	/** True when hosted inside the docked Right Canvas (`chromeMode="canvas-integrated"`):
-	 * blends the 37px address row into `bg-canvas` with a recessed pill field while keeping
-	 * standalone `/browser` chrome unchanged. */
+	/** True when hosted inside the Right Canvas (`chromeMode="canvas-integrated"`):
+	 * blends the 37px address row onto the host sheet ground (`canvas` docked or
+	 * `elevated` overlay) with a pill field while keeping standalone `/browser`
+	 * chrome unchanged. */
 	embedded?: boolean;
+	/** True when window-glass plane attributes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 	/** The row root, for the surface's anchor measurement (the native suggestion
 	 * child hangs from this box). Its own element rather than a wrapper so the
 	 * "exactly one element between strip and page" predicate is literally true. */
@@ -258,6 +261,7 @@ const ExtensionDetailsSource: FC<{
 
 export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 	embedded = false,
+	glassSurface = true,
 	rootRef,
 	inputRef,
 	tabId,
@@ -1650,11 +1654,14 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			   separator against a white page. The full route has a framed page edge
 			   instead and keeps the rule's space, not its paint. */
 			data-browser-address-row=""
-			data-glass-region="chrome"
+			data-glass-region={
+				embedded ? (glassSurface ? "chrome" : undefined) : "chrome"
+			}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			className={
 				embedded
 					? cn(
-							"flex h-(--browser-address-row-h) w-full items-center gap-1 border-b bg-canvas px-2.5 py-1",
+							"flex h-(--browser-address-row-h) w-full items-center gap-1 border-b bg-transparent px-2.5 py-1",
 							startPage ? "border-transparent" : "border-hairline/40",
 						)
 					: "flex h-(--browser-address-row-h) w-full items-center gap-1 border-control border-b bg-elevated px-2 py-1"

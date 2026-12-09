@@ -1104,13 +1104,15 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<output
 				className={cn(
 					"flex h-full flex-col items-center justify-center gap-3 p-6 text-center",
-					isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+					isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
 				)}
 				aria-live="polite"
 				aria-busy={availability.status !== "unavailable"}
 				data-tour-tag="browser-availability"
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
+				data-glass-plane={
+					isCanvasIntegrated && glassSurface ? "clear" : undefined
+				}
 				data-browser-status={availability.status}
 			>
 				{availability.status === "unavailable" ? (
@@ -1162,10 +1164,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<div
 				className={cn(
 					"flex h-full items-center justify-center p-6",
-					isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+					isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
 				)}
 				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
-				data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
+				data-glass-plane={
+					isCanvasIntegrated && glassSurface ? "clear" : undefined
+				}
 			>
 				<p className="text-body text-ink-muted">
 					{t("ui.browser.browser_surface.the_browser_is_only_available_in_the")}
@@ -1214,7 +1218,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					? "panel-flush relative flex min-h-0 flex-1 flex-col outline-none!"
 					: cn(
 							"relative flex h-full min-h-0 flex-col outline-none!",
-							isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+							isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
 						)
 			}
 			/* The pane ground of the Browser ROUTE (inside the pane slot the enclosing
@@ -1222,6 +1226,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			   `data-glass-split` only on the route host: nothing may paint beneath the
 			   page, or its alpha would be the stack of the backing and the pane. */
 			data-glass-region={glassSurface ? "pane" : undefined}
+			data-glass-plane={
+				isCanvasIntegrated && glassSurface ? "clear" : undefined
+			}
 			data-glass-split={isRoutePage ? "" : undefined}
 			data-browser-route-shell={isRoutePage ? "" : undefined}
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
@@ -1282,6 +1289,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    `stripRef` because the row is what the list is attached to now. */}
 				<BrowserUrlBar
 					embedded={isCanvasIntegrated}
+					glassSurface={glassSurface}
 					rootRef={rowRef}
 					inputRef={addressRef}
 					tabId={state?.activeTabId ?? null}
@@ -1459,11 +1467,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			{state?.pageControls?.notice && (
 				<output
 					aria-live="polite"
-					data-glass-plane={isCanvasIntegrated ? "clear" : undefined}
+					data-glass-plane={
+						isCanvasIntegrated && glassSurface ? "clear" : undefined
+					}
 					className={cn(
 						"shrink-0 border-b px-2 py-1 text-body-sm text-ink-muted",
 						isCanvasIntegrated
-							? "border-hairline/40 bg-canvas"
+							? "border-hairline/40 bg-transparent"
 							: "border-control bg-elevated",
 					)}
 				>
@@ -1614,6 +1624,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    the geometry tracker above re-reports the new host box. */}
 			<BrowserWorkspaceBody
 				isRoutePage={isRoutePage}
+				glassSurface={glassSurface}
 				dockRowRef={attachDockRow}
 			>
 				{/* The content rect. The native view paints ABOVE this element, so
@@ -1633,10 +1644,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					// (spec §4.4), which is PR 2's layout to choose.
 					/* The viewport host: the native page view paints over it, so its own
 					   ground is cleared and the pane above owns the alpha. */
-					data-glass-region="pane-leaf"
+					data-glass-region={
+						isRoutePage || glassSurface ? "pane-leaf" : undefined
+					}
 					className={cn(
 						"relative min-h-0 min-w-0 grow",
-						isCanvasIntegrated ? "bg-canvas" : "bg-elevated",
+						isCanvasIntegrated ? "bg-transparent" : "bg-elevated",
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.

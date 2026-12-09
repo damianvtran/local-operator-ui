@@ -1181,3 +1181,45 @@ test("CodeRequestRowHoverCard resolves custom self-hosted identities, marks user
 		"user-content fields inside PR hover card must carry USER_CONTENT_CLASS",
 	);
 });
+
+test("CodeRequestRowHoverCard refuses non-http(s) URLs by rendering plain text without anchor or copy control", async () => {
+	for (const unsafeUrl of [
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"data:text/html,<script>alert(1)</script>",
+	]) {
+		const unsafeRow = makeRow({
+			url: unsafeUrl,
+			link_only: true,
+			summary: null,
+			fetch_state: "ready",
+		});
+		renderInto(
+			React.createElement(
+				CodeRequestRowHoverCard,
+				{
+					row: unsafeRow,
+					open: true,
+				},
+				React.createElement("button", { type: "button" }, "Unsafe PR"),
+			),
+		);
+		const card = document.querySelector("[data-lo-floating]");
+		assert.ok(card, `hover card must still mount for ${unsafeUrl}`);
+		assert.equal(
+			card.querySelectorAll("a").length,
+			0,
+			`must render zero <a> elements for unsafe scheme: ${unsafeUrl}`,
+		);
+		assert.equal(
+			card.querySelectorAll("button").length,
+			0,
+			`must omit copy button for unsafe scheme: ${unsafeUrl}`,
+		);
+		assert.ok(
+			(card.textContent ?? "").includes("damianvtran/local-operator-ui#2176"),
+			"must still display plain-text identity for unsafe URL rows",
+		);
+		await unmountAll();
+	}
+});

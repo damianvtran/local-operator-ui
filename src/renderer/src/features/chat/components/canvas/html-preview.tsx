@@ -7,6 +7,7 @@ import { cn } from "@shared/lib/utils";
 import { type FC, memo, useCallback, useMemo, useState } from "react";
 import type { CanvasDocument } from "../../types/canvas";
 import { CodeEditor } from "./code-editor";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 import { useSignedStaticUrl } from "./use-signed-static-url";
 
 /**
@@ -117,6 +118,7 @@ const HtmlPreviewComponent: FC<HtmlPreviewProps> = ({
 	conversationId,
 }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const [isEditMode, setIsEditMode] = useState(false);
 
 	const handleToggleMode = useCallback(() => {
@@ -169,10 +171,10 @@ const HtmlPreviewComponent: FC<HtmlPreviewProps> = ({
 			<div
 				/* A BAND: the viewer's mode bar takes the field overlay, not a
 				 * second ground inside the pane. */
-				data-glass-plane="band"
+				data-glass-plane={glassSurface ? "band" : undefined}
 				className={cn(
 					"flex min-h-8 items-center justify-end gap-1",
-					"border-hairline/50 border-b bg-canvas px-2 py-1.5",
+					"border-hairline/50 border-b bg-transparent px-2 py-1.5",
 				)}
 			>
 				<Button

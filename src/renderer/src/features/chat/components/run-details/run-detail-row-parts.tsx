@@ -254,9 +254,14 @@ export const SubagentRowBody = ({
 export const NumberRun = ({
 	row,
 	includeModel = false,
+	wrap = false,
+	className,
 }: {
 	row: SubagentRow;
 	includeModel?: boolean;
+	/** Allow facts to wrap cleanly inside narrow floating cards instead of truncating the model string. */
+	wrap?: boolean;
+	className?: string;
 }) => {
 	const figures: Array<{ key: string; text: string; tabular?: boolean }> = [];
 	if (row.role) figures.push({ key: "role", text: row.role });
@@ -276,7 +281,9 @@ export const NumberRun = ({
 	return (
 		<span
 			className={cn(
-				"flex min-w-0 shrink-0 items-baseline gap-1 text-meta text-ink-muted",
+				"flex min-w-0 items-baseline gap-1 text-meta text-ink-muted",
+				wrap ? "flex-wrap gap-y-0.5" : "shrink-0",
+				className,
 			)}
 		>
 			{figures.map((figure, index) => (
@@ -286,8 +293,10 @@ export const NumberRun = ({
 						className={cn(
 							figure.tabular && "tabular-nums",
 							// The model is a machine string on a row that otherwise holds
-							// figures, so it must not claim a column: it truncates.
-							figure.key === "model" && "max-w-32 truncate",
+							// figures, so on single-line rows it truncates; wrapped cards
+							// let the full model string flow cleanly.
+							figure.key === "model" && !wrap && "max-w-32 truncate",
+							figure.key === "model" && wrap && "break-all",
 						)}
 						title={figure.key === "model" ? figure.text : undefined}
 					>

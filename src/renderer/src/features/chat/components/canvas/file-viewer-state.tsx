@@ -5,6 +5,7 @@ import { isRemoteFilePath } from "@shared/lib/remote-file-path";
 import { cn } from "@shared/lib/utils";
 import { FileUp } from "lucide-react";
 import type { FC, ReactNode } from "react";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 /**
  * What a file viewer shows when it has no picture to show.
  *
@@ -38,31 +39,35 @@ export const FileViewerState: FC<FileViewerStateProps> = ({
 	detail,
 	quiet = false,
 	children,
-}) => (
-	/* The state is the pane's own body, so it wears the PANE's ground
-	   (`canvas/index.tsx`) — the drawer's rung — rather than the conversation's
-	   `canvas`: it was the ambient body the pane's root was, one layer down. */
-	<div
-		data-glass-region="pane-leaf"
-		className={cn(
-			"flex h-full flex-col items-center justify-center gap-2 bg-transparent p-6 text-center",
-		)}
-	>
-		<p
-			className={cn(quiet ? "text-body-sm text-ink-dim" : "text-body text-ink")}
+}) => {
+	const { glassSurface } = useRightCanvasSurface();
+	return (
+		/* The state inherits the host sheet ground (`canvas` docked or `elevated`
+		   overlay) cleanly. */
+		<div
+			data-glass-region={glassSurface ? "pane-leaf" : undefined}
+			className={cn(
+				"flex h-full flex-col items-center justify-center gap-2 bg-transparent p-6 text-center",
+			)}
 		>
-			{title}
-		</p>
-		{detail ? (
-			<p className={cn("max-w-96 break-all text-mono-sm text-ink-dim")}>
-				{detail}
+			<p
+				className={cn(
+					quiet ? "text-body-sm text-ink-dim" : "text-body text-ink",
+				)}
+			>
+				{title}
 			</p>
-		) : null}
-		{children ? (
-			<div className={cn("mt-2 flex items-center gap-2")}>{children}</div>
-		) : null}
-	</div>
-);
+			{detail ? (
+				<p className={cn("max-w-96 break-all text-mono-sm text-ink-dim")}>
+					{detail}
+				</p>
+			) : null}
+			{children ? (
+				<div className={cn("mt-2 flex items-center gap-2")}>{children}</div>
+			) : null}
+		</div>
+	);
+};
 
 /**
  * The action every viewer's dead end offers: hand the file to the OS.
@@ -130,6 +135,7 @@ export const ViewerChrome: FC<{
 	children?: ReactNode;
 }> = ({ path, children }) => {
 	useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	// A `remote-file:` identifier is no path to hand the OS (I3-1), and a
 	// `data:` document has no file at all.
 	const openable =
@@ -144,11 +150,11 @@ export const ViewerChrome: FC<{
 			 * `bg-surface` here was the remaining opaque island the surface pass set
 			 * out to remove - live reading `rgb(43,39,33)` with no alpha. The band
 			 * treatment is the same one the document freshness bar and sticky headers
-			 * wear: the field overlay on glass, the flat role off it. */
-			data-glass-plane="band"
+			 * wear: the field overlay on glass, transparent host ground off it. */
+			data-glass-plane={glassSurface ? "band" : undefined}
 			className={cn(
 				"flex min-h-8 shrink-0 items-center justify-end gap-2",
-				"border-hairline/50 border-b bg-canvas px-4 py-1.5",
+				"border-hairline/50 border-b bg-transparent px-4 py-1.5",
 			)}
 		>
 			{children}

@@ -3,9 +3,9 @@
  *
  * Three-tier layout driven by `ChatContent`'s `ResizeObserver` on `chatColumnRef`:
  * - `gutter`  (`>= 1456px`): absolute top-right over natural empty margin
- *   (`bg-surface rounded-md`, `data-glass-block=""`, zero border, zero shadow).
+ *   (`bg-surface rounded-md`, `data-glass-panel="subtle"`, zero border, zero shadow).
  * - `sibling` (`820–1455px`): in-flow 304px rail beside the transcript column
- *   (`bg-surface rounded-md`, `data-glass-block=""`, zero border, zero shadow).
+ *   (`bg-surface rounded-md`, `data-glass-panel="subtle"`, zero border, zero shadow).
  * - `overlay` (`< 820px`): floating top-right sheet (`data-lo-floating=""`,
  *   `bg-elevated shadow-overlay rounded-md`, zero border, zero second shadow).
  *

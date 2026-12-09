@@ -16,7 +16,7 @@
  * - Keyboard shortcuts (`1–9`, arrows, `Enter`, `Escape`) bind strictly on the
  *   `[data-lo-ask-bar]` element — never on `window` — and stand down for editable
  *   inputs/textareas and portalled overlays so composer typing is never stolen.
- * - Borderless `bg-surface` ground-step card (`data-glass-block=""`, `rounded-md`,
+ * - Borderless `bg-surface` ground-step card (`data-glass-panel="subtle"`, `rounded-md`,
  *   zero `border`, zero `shadow-overlay`) using only `primary`, `tonal`, `ghost`
  *   buttons (`docs/branding.md` §2).
  */

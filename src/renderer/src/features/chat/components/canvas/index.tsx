@@ -15,7 +15,14 @@ import {
 	PanelRightClose,
 	Target,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+	type CSSProperties,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import type { FC } from "react";
 import { formatNumber } from "../../../../../../i18n/format";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
@@ -58,6 +65,9 @@ import { tabFollowingClose } from "./tab-selection";
  * stable value rather than a new one per paint.
  */
 const EMPTY_GOAL_HISTORY: CanonicalGoalHistoryEntry[] = [];
+const STANDALONE_GROUND_STYLE = {
+	"--lo-right-canvas-ground": "var(--lo-elevated)",
+} as CSSProperties;
 
 type CanvasProps = {
 	/** Unresolved source metadata is not permission to read cached remote paths. */
@@ -225,6 +235,8 @@ type CanvasProps = {
 	 * active unified tab directly.
 	 */
 	embedded?: boolean;
+	/** True when window-glass plane attributes apply (false inside solid overlay sheets). */
+	glassSurface?: boolean;
 	/** Forced view mode when `embedded` is true. */
 	embeddedView?: CanvasViewMode;
 	/** Callback when clicking a linked project inside an embedded chooser tab. */
@@ -494,6 +506,7 @@ const CanvasComponent: FC<CanvasProps> = ({
 	goalCapable = false,
 	goalPresent = false,
 	embedded = false,
+	glassSurface = true,
 	embeddedView,
 	onOpenProjectTab,
 }) => {
@@ -852,7 +865,8 @@ const CanvasComponent: FC<CanvasProps> = ({
 			data-tour-tag="canvas-container"
 			data-canvas-shortcuts
 			data-glass-region={embedded ? undefined : "pane"}
-			data-glass-plane={embedded ? "clear" : undefined}
+			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
+			style={!embedded ? STANDALONE_GROUND_STYLE : undefined}
 			className={cn(
 				"flex min-h-0 flex-1 flex-col",
 				embedded ? "bg-transparent" : "bg-elevated",

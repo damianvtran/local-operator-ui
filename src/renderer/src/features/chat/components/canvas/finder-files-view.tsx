@@ -79,6 +79,7 @@ import {
 	finderOriginal,
 	useFinderThumbnail,
 } from "./finder-thumbnails";
+import { useRightCanvasSurface } from "./right-canvas-surface-context";
 
 const sortLabels = {
 	recent: () => t("ui.canvas.files.recent"),
@@ -197,6 +198,7 @@ export function FinderFilesView({
 	attachments = NO_ATTACHMENTS,
 }: Props) {
 	const locale = useI18nLocale();
+	const { glassSurface } = useRightCanvasSurface();
 	const selectedId = useCanvasStore(
 		(state) => state.conversations[conversationId]?.selectedTabId,
 	);
@@ -584,7 +586,7 @@ export function FinderFilesView({
 							aria-label={t("ui.canvas.files.search")}
 							className={cn(
 								"h-8 w-full min-w-0 rounded-md border-transparent bg-surface ps-8 text-body-sm placeholder:text-ink-dim hover:bg-surface/90 focus-visible:border-accent/60 focus-visible:bg-surface",
-								query ? "pe-7" : "pe-2.5",
+								query ? "pe-8" : "pe-2.5",
 							)}
 							onChange={(event) => setQuery(event.target.value)}
 							onKeyDown={(event) => {
@@ -611,7 +613,7 @@ export function FinderFilesView({
 									setQuery("");
 									search.current?.focus();
 								}}
-								className="absolute end-1.5 inline-flex size-5 items-center justify-center rounded-sm text-ink-dim transition-colors hover:text-ink"
+								className="absolute end-1 inline-flex size-6 items-center justify-center rounded-sm text-ink-dim transition-colors hover:text-ink"
 							>
 								<X aria-hidden="true" className="size-3.5" />
 							</button>
@@ -852,9 +854,9 @@ export function FinderFilesView({
 				 * rows' state overlays are rebound to ink inside a covered pane, so the
 				 * list needs no fill of its own (styles/index.css, window glass round 3).
 				 */
-				data-glass-plane="clear"
+				data-glass-plane={glassSurface ? "clear" : undefined}
 				data-lo-pane-edge-cues="bottom"
-				className={cn("min-h-0 flex-1 overflow-auto bg-canvas px-3 pb-3")}
+				className={cn("min-h-0 flex-1 overflow-auto bg-transparent px-3 pb-3")}
 				onScroll={readScroll}
 				onKeyDown={(event) => {
 					if (
@@ -975,8 +977,10 @@ export function FinderFilesView({
 									 * the scroller's content never reached this header in the first
 									 * place.
 									 */
-									data-glass-plane="band-backdrop"
-									className={cn("sticky top-0 z-10 h-8 bg-canvas")}
+									data-glass-plane={glassSurface ? "band-backdrop" : undefined}
+									className={cn(
+										"sticky top-0 z-10 h-8 bg-[var(--lo-right-canvas-ground,var(--lo-canvas))]",
+									)}
 								>
 									<button
 										type="button"

@@ -103,6 +103,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 						title={t("ui.chat.overview.section.projects")}
 						collapsible
 						expanded={expanded}
+						resetKey={sessionId ?? null}
 						onToggle={toggle}
 					/>
 					{expanded && (
@@ -158,6 +159,7 @@ export const OverviewProjectsSection: FC<OverviewProjectsSectionProps> = memo(
 					count={rows.length}
 					collapsible
 					expanded={expanded}
+					resetKey={sessionId ?? null}
 					onToggle={toggle}
 				/>
 				{expanded && (
@@ -257,6 +259,7 @@ export const OverviewAsksSection: FC<OverviewAsksSectionProps> = memo(
 					count={activeAsksCount > 0 ? activeAsksCount : undefined}
 					collapsible
 					expanded={expanded}
+					resetKey={sessionId ?? null}
 					onToggle={toggle}
 					trailing={
 						deadlineShort ? (
