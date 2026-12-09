@@ -918,11 +918,12 @@ test("U2: restageDraft carrying non-empty text re-arms on subsequent typing and 
 		"utf8",
 	);
 	assert.ok(
-		composerSrc.includes("if (applied.buffer) onComposerInput?.();"),
+		composerSrc.includes("if (finalBuffer) onComposerInput?.();"),
 		"textarea onChange must fire onComposerInput on any non-empty buffer",
 	);
 	assert.ok(
-		!composerSrc.includes("if (!newMessage && applied.buffer)"),
+		!composerSrc.includes("if (!newMessage && applied.buffer)") &&
+			!composerSrc.includes("if (!newMessage && finalBuffer)"),
 		"empty-only textarea guard must be removed so re-arm works after drops/restage",
 	);
 });

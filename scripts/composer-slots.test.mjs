@@ -674,7 +674,10 @@ test("the dictated door closes the three paths that would run the words as somet
 	);
 	assert.match(run, /dictated && isTyping\(capture\)\) return false/);
 	assert.match(run, /if \(dictated\) return false;\s*\n\s*void applyPlan/);
-	assert.match(run, /dictated\) \{\s*\n\s*if \(secretAsk && looksLikeSecret/);
+	assert.match(
+		run,
+		/dictated\) \{\s*\n(?:\s*const typed = stripQuoteMarkers\(newMessage, replies\)\.trim\(\);\s*\n)?\s*if \(secretAsk && (?:typed && )?looksLikeSecret/,
+	);
 });
 
 test("the held box and its reservation are gone from the tree", () => {
