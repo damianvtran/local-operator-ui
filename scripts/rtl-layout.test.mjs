@@ -185,7 +185,7 @@ test("technical and directional surfaces keep their physical semantics", () => {
 		"src/renderer/src/features/browser/components/browser-url-bar.tsx",
 	);
 	assert.match(address, /dir="ltr"/);
-	assert.match(address, /pr-7 pl-8/);
+	assert.match(address, /pr-8 pl-8/);
 	const timeline = source(
 		"src/renderer/src/features/projects/components/project-timeline.tsx",
 	);

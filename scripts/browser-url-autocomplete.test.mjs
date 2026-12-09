@@ -2468,3 +2468,217 @@ test("U1: lop:// text matching several pages with no row active is refused local
 		dom.window.api = undefined;
 	}
 });
+
+const COPIED_ANNOUNCEMENT = /^Copied$/;
+
+test("Wave 1 remediation (U1/C4/C5): Copy URL handles rejection safely, guards stale tab resolves, stays reachable before edits, and announces success", async () => {
+	const previousClipboard = dom.window.navigator.clipboard;
+	const unhandled = [];
+	const onUnhandled = (reason) => unhandled.push(reason);
+	process.on("unhandledRejection", onUnhandled);
+	try {
+		// 1. Rejected clipboard write: no unhandled rejection, no copied icon or announcement.
+		Object.defineProperty(dom.window.navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: () => Promise.reject(new Error("clipboard denied")),
+			},
+		});
+		const rejected = await renderBar();
+		const copyBtnRejected = rejected.container.querySelector(
+			'[data-tour-tag="browser-address-copy"]',
+		);
+		assert.ok(copyBtnRejected, "Copy URL renders at rest on live URL");
+		await act(async () => {
+			copyBtnRejected.click();
+		});
+		await flush();
+		assert.equal(unhandled.length, 0, "clipboard rejection never escapes");
+		assert.equal(
+			copyBtnRejected.getAttribute("data-copied"),
+			null,
+			"rejected copy must not flip to copied check state",
+		);
+		assert.ok(
+			![...rejected.container.querySelectorAll('[role="status"]')].some(
+				(node) => COPIED_ANNOUNCEMENT.test((node.textContent ?? "").trim()),
+			),
+			"rejected copy must not announce Copied",
+		);
+		await rejected.cleanup();
+
+		// 2. Stale resolve after tab switch: must not flip newly activated tab to copied.
+		let resolveStale;
+		Object.defineProperty(dom.window.navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: () =>
+					new Promise((resolve) => {
+						resolveStale = resolve;
+					}),
+			},
+		});
+		const stale = await renderBar({
+			tabId: 1,
+			url: "https://example.com/first",
+		});
+		const staleBtn = stale.container.querySelector(
+			'[data-tour-tag="browser-address-copy"]',
+		);
+		assert.ok(staleBtn);
+		await act(async () => {
+			staleBtn.click();
+		});
+		await stale.rerender({ tabId: 2, url: "https://example.com/second" });
+		await act(async () => {
+			resolveStale();
+		});
+		await flush();
+		const afterSwitchBtn = stale.container.querySelector(
+			'[data-tour-tag="browser-address-copy"]',
+		);
+		assert.ok(afterSwitchBtn);
+		assert.equal(
+			afterSwitchBtn.getAttribute("data-copied"),
+			null,
+			"late clipboard resolve from previous tab must not mark new tab copied",
+		);
+		await stale.cleanup();
+
+		// 3. Successful copy + !edited symmetry (stays mounted on focus, hides once typed).
+		const copied = [];
+		Object.defineProperty(dom.window.navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: async (text) => {
+					copied.push(text);
+				},
+			},
+		});
+		const ok = await renderBar({ tabId: 7, url: "https://example.com/docs" });
+		await act(async () => {
+			ok.input.focus();
+		});
+		await flush();
+		const focusedBtn = ok.container.querySelector(
+			'[data-tour-tag="browser-address-copy"]',
+		);
+		assert.ok(
+			focusedBtn,
+			"Copy URL stays mounted while focused before any edit so Tab order is symmetric",
+		);
+		await act(async () => {
+			focusedBtn.click();
+		});
+		await flush();
+		assert.deepEqual(copied, ["https://example.com/docs"]);
+		assert.equal(
+			focusedBtn.getAttribute("data-copied"),
+			"true",
+			"successful copy flips icon to copied check state",
+		);
+		assert.ok(
+			[...ok.container.querySelectorAll('[role="status"]')].some((node) =>
+				COPIED_ANNOUNCEMENT.test((node.textContent ?? "").trim()),
+			),
+			"successful copy announces ui.common.actions.copied on the polite live region",
+		);
+		await type(ok, "https://example.com/edited");
+		assert.equal(
+			ok.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+			null,
+			"Copy URL hides once the user edits the address draft",
+		);
+		await ok.cleanup();
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+		Object.defineProperty(dom.window.navigator, "clipboard", {
+			configurable: true,
+			value: previousClipboard,
+		});
+	}
+});
+
+test("Wave 1 remediation (M1): loading progress bar resets immediately on tab switch without completion flash", async () => {
+	const bundle = await renderBar({ tabId: 1, loading: true });
+	const progressBar = () =>
+		bundle.container.querySelector("[data-browser-load-progress]");
+	assert.equal(
+		progressBar()?.getAttribute("data-browser-load-progress"),
+		"active",
+		"loading tab activates the progress bar",
+	);
+
+	// Switching to an idle tab resets immediately rather than flashing completion.
+	await bundle.rerender({ tabId: 2, loading: false });
+	assert.equal(
+		progressBar()?.getAttribute("data-browser-load-progress"),
+		"idle",
+		"switching from a loading tab to an idle tab clears progress immediately",
+	);
+	assert.equal(
+		progressBar()?.firstElementChild?.style.transform,
+		"scaleX(0)",
+		"progress transform resets to 0 on tab change",
+	);
+
+	// Finishing a load on the SAME tab snaps to 1 before fading out.
+	await bundle.rerender({ tabId: 2, loading: true });
+	assert.equal(
+		progressBar()?.getAttribute("data-browser-load-progress"),
+		"active",
+	);
+	await bundle.rerender({ tabId: 2, loading: false });
+	assert.equal(
+		progressBar()?.getAttribute("data-browser-load-progress"),
+		"active",
+		"same-tab load completion holds visible briefly for the 100% completion snap",
+	);
+	assert.equal(progressBar()?.firstElementChild?.style.transform, "scaleX(1)");
+	await bundle.cleanup();
+});
+
+test("Wave 2 remediation (W2-1): Copy URL remains rendered in resting mode after typed Enter commit or Escape cancel", async () => {
+	// 1. Typed navigation committed with Enter: Copy URL hides while typing,
+	// then returns once Enter leaves edit mode.
+	const committed = await renderBar({
+		tabId: 1,
+		url: "https://example.com/start",
+	});
+	await type(committed, "https://example.com/next");
+	assert.equal(
+		committed.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		null,
+		"Copy URL hides while actively typing a modified draft",
+	);
+	await key(committed, "Enter");
+	await committed.rerender({
+		tabId: 1,
+		url: "https://example.com/next",
+		loading: false,
+	});
+	assert.ok(
+		committed.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		"Copy URL returns in resting mode after committing a typed navigation with Enter",
+	);
+	await committed.cleanup();
+
+	// 2. Typed draft cancelled with Escape: Copy URL hides while typing,
+	// then returns when Escape cancels the draft.
+	const cancelled = await renderBar({
+		tabId: 2,
+		url: "https://example.com/keep",
+	});
+	await type(cancelled, "https://example.com/abandoned");
+	assert.equal(
+		cancelled.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		null,
+		"Copy URL hides while actively typing before Escape",
+	);
+	await key(cancelled, "Escape");
+	assert.ok(
+		cancelled.container.querySelector('[data-tour-tag="browser-address-copy"]'),
+		"Copy URL returns in resting mode after cancelling an edit with Escape",
+	);
+	await cancelled.cleanup();
+});

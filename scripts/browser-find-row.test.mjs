@@ -84,7 +84,7 @@ test("source guard: find/zoom live in the page menu, which pauses the page while
 		popout >= 0 && find > popout && viewport > find,
 		"the permanent address row and the find row precede the native viewport",
 	);
-	assert.match(row, /className="@container\/bfind flex shrink-0 flex-wrap/);
+	assert.match(row, /"@container\/bfind flex shrink-0 flex-wrap/);
 	assert.doesNotMatch(row + menu, /useSuppressBrowserViewWhileReaching/);
 });
 

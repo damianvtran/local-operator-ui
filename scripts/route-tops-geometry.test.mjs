@@ -127,26 +127,21 @@ function fixture(
 							owner === "chat" && fullscreen ? mainPad : 0,
 							192,
 							600,
-							owner === "chat" ? 32 : 78,
+							owner === "chat" ? 32 : 40,
 						),
 					),
 				);
 	if (owner === "browser" && !pending) {
 		const tablist = append(
 			chrome,
-			make({ role: "tablist" }, rect(0, 192, 600, 41)),
+			make({ role: "tablist" }, rect(0, 192, 600, 40)),
 		);
 		const track = append(
 			tablist,
 			make({ "data-browser-tab-track": "" }, rect(0, 192, 600, 40)),
 		);
-		append(track, make({ role: "tab" }, rect(4, 200, 180, 36)));
-		append(
-			chrome,
-			make({ "data-browser-address-row": "" }, rect(41, 192, 600, 37), {
-				borderBottomColor: transparent,
-			}),
-		);
+		// 28px pill centered inside the 40px outer shell track (6px top + 6px bottom).
+		append(track, make({ role: "tab" }, rect(6, 200, 180, 28)));
 	}
 	const sidebarWidth = owner === "split" && !fallback && !hideSidebar ? 130 : 0;
 	const sidebar =
@@ -212,6 +207,16 @@ function fixture(
 			{ paddingTop: `${fullHeight ? insetPad : 0}px` },
 		),
 	);
+	if (owner === "browser" && !pending) {
+		append(
+			frame,
+			make(
+				{ "data-browser-address-row": "" },
+				rect(frameTop, shellLeft + 8, shellWidth - 16, 40),
+				{ borderBottomColor: transparent },
+			),
+		);
+	}
 	const panes = fullHeight ? [...(sidebar ? [sidebar] : []), body] : [];
 	if (fullHeight) {
 		const { left, width } = body.bounds;
@@ -378,14 +383,14 @@ test("a second clearance, detached chrome, or widened gutter fails geometry", ()
 	]);
 });
 
-test("Browser preserves one spacing step above the tab hit area and no gap before the address row", () => {
-	for (const selector of [
-		"[data-browser-tab-track]",
-		'[role="tab"]',
-		"[data-browser-address-row]",
+test("Browser keeps the 40px outer pill tab strip flush at y0 and the URL row flush at frame.top", () => {
+	for (const [scope, selector] of [
+		["chrome", "[data-browser-tab-track]"],
+		["chrome", '[role="tab"]'],
+		["frame", "[data-browser-address-row]"],
 	]) {
 		const f = fixture("browser");
-		f.chrome.querySelector(selector).bounds.top += 4;
+		f[scope].querySelector(selector).bounds.top += 4;
 		assert.deepEqual(
 			failures("browser", f),
 			[
@@ -396,11 +401,9 @@ test("Browser preserves one spacing step above the tab hit area and no gap befor
 	}
 });
 
-test("Browser rejects the pane's visible full-width separator above the rounded page", () => {
+test("Browser rejects an address row detached above or below frame.top", () => {
 	const f = fixture("browser");
-	f.chrome.querySelector(
-		"[data-browser-address-row]",
-	).fixtureStyle.borderBottomColor = surface;
+	f.frame.querySelector("[data-browser-address-row]").bounds.top -= 2;
 	assert.deepEqual(failures("browser", f), [
 		"/browser: one clearance with route chrome outside and directly above its body frame",
 	]);
@@ -414,9 +417,15 @@ test("Browser status chrome may consume a row, but not a gap before the body", (
 		make({ "data-tour-tag": "browser-error" }, rect(top, 192, 600, 24)),
 	);
 	f.shell.before(row);
-	for (const el of [f.shell, f.frame]) {
+	for (const el of [
+		f.shell,
+		f.frame,
+		f.frame.querySelector("[data-browser-address-row]"),
+	]) {
 		el.bounds.top += row.bounds.height;
-		el.bounds.height -= row.bounds.height;
+		if (el !== f.frame.querySelector("[data-browser-address-row]")) {
+			el.bounds.height -= row.bounds.height;
+		}
 	}
 	assert.deepEqual(failures("browser", f), []);
 	row.bounds.top += 1;

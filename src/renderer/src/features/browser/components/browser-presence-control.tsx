@@ -172,6 +172,7 @@ export const BrowserPresenceControl: FC<BrowserPresenceControlProps> = ({
 					<Button
 						variant="secondary"
 						size={fold === "icon" ? "icon-sm" : "sm"}
+						className="rounded-full"
 						onClick={toggle}
 						aria-label={fold === "icon" ? t(label) : undefined}
 						data-tour-tag="browser-presence-toggle"

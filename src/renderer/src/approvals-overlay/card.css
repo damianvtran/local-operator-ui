@@ -98,7 +98,7 @@ html[data-opaque="1"] #approvals-card {
 .card-review {
 	appearance: none;
 	border: 1px solid var(--lo-border-control);
-	border-radius: 8px;
+	border-radius: 9999px;
 	background: transparent;
 	color: var(--lo-ink-muted);
 	font: inherit;
@@ -266,9 +266,9 @@ html[data-opaque="1"] #approvals-card {
 	margin-top: 8px;
 	width: 100%;
 	min-height: 28px;
-	padding: 5px 10px;
+	padding: 5px 12px;
 	border: 1px solid var(--lo-accent);
-	border-radius: 8px;
+	border-radius: 9999px;
 	background: var(--lo-accent);
 	color: var(--lo-on-accent);
 	font: inherit;
@@ -330,9 +330,9 @@ html[data-opaque="1"] #approvals-card {
 	appearance: none;
 	width: 100%;
 	min-height: 28px;
-	padding: 5px 8px;
+	padding: 5px 10px;
 	border: 1px solid var(--lo-border-control);
-	border-radius: 8px;
+	border-radius: 10px;
 	background: transparent;
 	color: var(--lo-ink);
 	font: inherit;
@@ -396,9 +396,9 @@ html[dir="rtl"] .card-review::after {
 	align-items: flex-start;
 	gap: 2px;
 	width: 100%;
-	padding: 6px 8px;
+	padding: 6px 10px;
 	border: 1px solid var(--lo-border-control);
-	border-radius: 8px;
+	border-radius: 10px;
 	background: transparent;
 	color: var(--lo-ink);
 	font: inherit;

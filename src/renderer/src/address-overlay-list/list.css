@@ -47,8 +47,8 @@ body {
 	height: 100%;
 	overflow: hidden;
 	background: var(--lo-elevated);
-	/* The dock's bottom rule (1px control) is part of the block, not the rows. */
-	border-bottom: 1px solid var(--lo-control);
+	/* Subtle bottom separator matching the modernized inset browser chrome. */
+	border-bottom: 1px solid var(--lo-hairline);
 }
 
 #address-list-header {
@@ -98,6 +98,7 @@ body {
 	padding: 0 12px;
 	overflow: hidden;
 	background: transparent;
+	transition: background-color 120ms ease-out;
 }
 
 .lo-row:hover {

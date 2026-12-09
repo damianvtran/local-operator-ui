@@ -9,6 +9,7 @@ import {
 } from "@shared/components/ui/dropdown-menu";
 import { t } from "@shared/i18n";
 import { chordCaption } from "@shared/keymap/keymap-chord";
+import { cn } from "@shared/lib/utils";
 import {
 	chordPlatform,
 	navigationShortcutLabel,
@@ -102,6 +103,8 @@ export interface BrowserPageMenuProps {
 	canControlPage: boolean;
 	/** "Manage extensions": opens lop://extensions in the current tab. */
 	onManageExtensions: () => void;
+	/** Toolbar ground behind the trigger so the folded badge halo blends cleanly. */
+	surfaceGround?: "canvas" | "elevated";
 }
 
 export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
@@ -125,6 +128,7 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 	presenceControl = null,
 	canControlPage,
 	onManageExtensions,
+	surfaceGround = "canvas",
 }) => {
 	const [open, setOpen] = useState(false);
 	// Extensions (design §4.3): the quick list lives here; management is the
@@ -195,7 +199,7 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 							ref={triggerRef}
 							variant="ghost"
 							size="icon-sm"
-							className="relative shrink-0"
+							className="relative shrink-0 rounded-full text-ink-muted hover:bg-row-hover hover:text-ink"
 							aria-label={pageMenuLabel}
 							disabled={disabled}
 							data-tour-tag="browser-page-menu"
@@ -207,7 +211,12 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 										variant="attention"
 										shape="pill"
 										size="count"
-										className="ring-2 ring-elevated"
+										className={cn(
+											"ring-2",
+											surfaceGround === "elevated"
+												? "ring-elevated"
+												: "ring-canvas",
+										)}
 										aria-hidden="true"
 										data-tour-tag="browser-approvals-folded-badge"
 									>

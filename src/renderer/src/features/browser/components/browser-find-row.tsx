@@ -3,7 +3,8 @@ import { isolateLtr, t } from "@shared/i18n";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { chordCaption } from "@shared/keymap/keymap-chord";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { cn } from "@shared/lib/utils";
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
 import type { BrowserChrome } from "../hooks/use-browser-chrome";
 
@@ -15,7 +16,12 @@ import type { BrowserChrome } from "../hooks/use-browser-chrome";
 export function BrowserFindRow({
 	chrome,
 	returnToPage,
-}: { chrome: BrowserChrome; returnToPage?: RefObject<boolean> }) {
+	surfaceGround = "canvas",
+}: {
+	chrome: BrowserChrome;
+	returnToPage?: RefObject<boolean>;
+	surfaceGround?: "canvas" | "elevated";
+}) {
 	useI18nLocale();
 	const find = chrome.state?.pageControls?.find;
 	const tabId = find?.tabId;
@@ -66,7 +72,11 @@ export function BrowserFindRow({
 	return (
 		<div
 			data-tour-tag="browser-find-row"
-			className="@container/bfind flex shrink-0 flex-wrap items-center gap-2 border-control border-b bg-elevated px-2 py-1"
+			data-glass-region="chrome"
+			className={cn(
+				"@container/bfind flex shrink-0 flex-wrap items-center gap-2 border-hairline border-b px-2.5 py-1",
+				surfaceGround === "elevated" ? "bg-elevated" : "bg-canvas",
+			)}
 			onKeyDown={(event) => {
 				if (event.nativeEvent.isComposing || event.key !== "Escape") return;
 				event.preventDefault();
@@ -74,29 +84,37 @@ export function BrowserFindRow({
 				void close();
 			}}
 		>
-			<Input
-				ref={input}
-				aria-label={t("ui.browser.browser_find_row.find_in_page")}
-				placeholder={t("ui.browser.browser_find_row.find_in_page")}
-				// A native editor draft, not a value bounced through asynchronous IPC:
-				// React's controlled-value restore could otherwise lose the next key
-				// before main acknowledges the previous one. Tab identity remounts it;
-				// closing removes it, so drafts cannot leak across tabs/reopens.
-				key={find.tabId}
-				defaultValue={find.query}
-				maxLength={4096}
-				className="min-w-32 max-w-72 flex-1 focus-visible:outline-offset-1!"
-				onChange={(event) =>
-					void chrome.pageControl(find.tabId, "search", event.target.value)
-				}
-				onKeyDown={(event) => {
-					if (event.nativeEvent.isComposing) return;
-					if (event.key === "Enter") {
-						event.preventDefault();
-						void step(!event.shiftKey);
+			<div className="relative min-w-32 max-w-72 flex-1">
+				<Search
+					aria-hidden
+					className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-dim"
+				/>
+				<Input
+					ref={input}
+					inputSize="sm"
+					data-browser-find-input=""
+					aria-label={t("ui.browser.browser_find_row.find_in_page")}
+					placeholder={t("ui.browser.browser_find_row.find_in_page")}
+					// A native editor draft, not a value bounced through asynchronous IPC:
+					// React's controlled-value restore could otherwise lose the next key
+					// before main acknowledges the previous one. Tab identity remounts it;
+					// closing removes it, so drafts cannot leak across tabs/reopens.
+					key={find.tabId}
+					defaultValue={find.query}
+					maxLength={4096}
+					className="h-7 w-full rounded-full border-0 bg-surface pe-3 ps-7 text-body-sm focus-visible:-outline-offset-1!"
+					onChange={(event) =>
+						void chrome.pageControl(find.tabId, "search", event.target.value)
 					}
-				}}
-			/>
+					onKeyDown={(event) => {
+						if (event.nativeEvent.isComposing) return;
+						if (event.key === "Enter") {
+							event.preventDefault();
+							void step(!event.shiftKey);
+						}
+					}}
+				/>
+			</div>
 			<output
 				aria-live="polite"
 				aria-atomic="true"
@@ -119,7 +137,7 @@ export function BrowserFindRow({
 			</output>
 			{/* Keep controls together; the longest recovery message yields a row in
 			    a narrow pane instead of stealing the editor/Close target's width. */}
-			<div className="order-2 flex shrink-0 items-center gap-2 @max-[480px]/bfind:order-1">
+			<div className="order-2 flex shrink-0 items-center gap-1 @max-[480px]/bfind:order-1">
 				<Tooltip
 					side="top"
 					content={
@@ -133,6 +151,7 @@ export function BrowserFindRow({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink"
 						aria-label={t("ui.browser.browser_find_row.previous_match")}
 						aria-keyshortcuts={previousChord.aria}
 						disabled={!find.query || find.pending}
@@ -154,6 +173,7 @@ export function BrowserFindRow({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink"
 						aria-label={t("ui.browser.browser_find_row.next_match")}
 						aria-keyshortcuts={nextChord.aria}
 						disabled={!find.query || find.pending}
@@ -175,6 +195,7 @@ export function BrowserFindRow({
 					<Button
 						variant="ghost"
 						size="icon-sm"
+						className="rounded-full text-ink-muted hover:bg-row-hover hover:text-ink"
 						aria-label={t("ui.browser.browser_find_row.close_find")}
 						aria-keyshortcuts={closeChord.aria}
 						onClick={() => void close()}

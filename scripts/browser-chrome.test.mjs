@@ -80,7 +80,8 @@ const PROBE = `
 	import { BrowserApprovalsTray, defaultApprovalHeaderLabel, paneApprovalHeaderLabel } from "./src/renderer/src/features/browser/components/browser-approvals-tray";
 	import { BrowserApprovalsDock } from "./src/renderer/src/features/browser/components/browser-approvals-dock";
 	import { approvalsDockFullWidth, approvalsDockClasses, APPROVALS_DOCK_FULL_WIDTH_MAX } from "./src/renderer/src/features/browser/model/approvals-dock-layout";
-	import { BrowserTabStrip, stateChips, tabFloor } from "./src/renderer/src/features/browser/components/browser-tab-strip";
+	import { BrowserTabStrip, captureBrowserTabWidthLock, stateChips, tabFloor } from "./src/renderer/src/features/browser/components/browser-tab-strip";
+	import { BrowserUrlBar, displayUrl, splitDisplayUrl } from "./src/renderer/src/features/browser/components/browser-url-bar";
 	import { approvalRows, approvalScopeLabel, liveApprovalCount, liveRequests, originOfUrl, reconcileResolved, remainingLabel, requestsInScope, waitingOrdinals, RESOLVED_KEEP } from "./src/renderer/src/features/browser/model/approval-queue-model";
 	import { closeConversationIntent, closeFailedIntent, closeOthersIntent, closeToTheRightIntent, groupTabsBySession, pooledTabs, scopeFromKey, scopeKey, sessionDisplayName, summariseConversations, tabsBySession, tabsInScope } from "./src/renderer/src/features/browser/model/tab-index-model";
 	import { BrowserLoadFailure, loadFailureSentence } from "./src/renderer/src/features/browser/components/browser-load-failure";
@@ -113,6 +114,10 @@ const PROBE = `
 		BrowserApprovalsTray,
 		BrowserApprovalsDock,
 		approvalsDockFullWidth,
+		BrowserUrlBar,
+		captureBrowserTabWidthLock,
+		displayUrl,
+		splitDisplayUrl,
 		approvalsDockClasses,
 		APPROVALS_DOCK_FULL_WIDTH_MAX,
 		BrowserTabStrip,
@@ -3019,16 +3024,16 @@ test("the pinned strip control appears only when a tab is off screen, and counts
 	// carries the tab chips' own grammar, and the new-tab control is bounded by its edge.
 	assert.ok(
 		strip.includes(
-			'"min-w-6 rounded-sm border border-control px-1 text-center text-meta text-ink-dim tabular-nums"',
+			'"min-w-5 rounded-full bg-elevated px-1.5 text-center text-meta text-ink-muted tabular-nums"',
 		),
-		"the count is drawn in the chip grammar",
+		"the count is drawn as a borderless tonal pill rather than a boxy bordered chip",
 	);
 	assert.ok(
 		strip.includes('variant="ghost"') &&
 			strip.includes(
-				'className="ms-2 shrink-0 self-center focus-visible:-outline-offset-2!"',
+				'className="ms-1 shrink-0 self-center rounded-full focus-visible:-outline-offset-2!"',
 			),
-		"the new-tab control shares toolbar ghost grammar and keeps a logical inline-start gap",
+		"the new-tab control shares circular ghost grammar and keeps a logical inline-start gap",
 	);
 	assert.ok(
 		/aria-label=\{t\(\s*"ui\.browser\.browser_tab_strip\.all_tabs_unshown_accessible",\s*\{\s*count: tabsOffScreen,?\s*\},?\s*\)\}/.test(
@@ -4238,7 +4243,7 @@ test("the unavailable sentence is announced and does not name implementation sta
 		bar.includes('? "sr-only"'),
 		"below the width it can share, the sentence is description only (U18)",
 	);
-	assert.ok(bar.includes("bg-elevated px-1"));
+	assert.ok(bar.includes("bg-elevated px-2"));
 	const hint = bar.slice(
 		bar.indexOf("hintShown && ("),
 		bar.indexOf("hintShown && (") + 1200,
@@ -4329,4 +4334,252 @@ test("the start/failure page stays non-controllable while an overlay is open (Q3
 		/approvalsTriggerRef\.current \?\? pageMenuTriggerRef\.current/,
 		"band-empty handoff must reach the folded trigger too",
 	);
+});
+
+test("splitDisplayUrl emphasizes host authority and dims path/query/hash while keeping scheme URLs whole", () => {
+	const { splitDisplayUrl } = mod;
+	assert.deepEqual(splitDisplayUrl(""), { host: "", rest: "" });
+	assert.deepEqual(splitDisplayUrl("docs.github.com/en/actions?foo=1#top"), {
+		host: "docs.github.com",
+		rest: "/en/actions?foo=1#top",
+	});
+	assert.deepEqual(splitDisplayUrl("example.com"), {
+		host: "example.com",
+		rest: "",
+	});
+	assert.deepEqual(splitDisplayUrl("example.com?q=hello"), {
+		host: "example.com",
+		rest: "?q=hello",
+	});
+	assert.deepEqual(splitDisplayUrl("example.com#section"), {
+		host: "example.com",
+		rest: "#section",
+	});
+	assert.deepEqual(splitDisplayUrl("[::1]:8080/health?ok=1"), {
+		host: "[::1]:8080",
+		rest: "/health?ok=1",
+	});
+	assert.deepEqual(splitDisplayUrl("127.0.0.1:3000/api"), {
+		host: "127.0.0.1:3000",
+		rest: "/api",
+	});
+	assert.deepEqual(splitDisplayUrl("lop://extensions"), {
+		host: "lop://extensions",
+		rest: "",
+	});
+	assert.deepEqual(splitDisplayUrl("lop://extensions/abc123"), {
+		host: "lop://extensions/abc123",
+		rest: "",
+	});
+	assert.deepEqual(splitDisplayUrl("file:///Users/demo/index.html"), {
+		host: "file:///Users/demo/index.html",
+		rest: "",
+	});
+});
+
+test("browser pill tabs lock widths on close pointerdown, translate wheel scroll, and render borderless active pills", () => {
+	const { captureBrowserTabWidthLock, BrowserTabStrip } = mod;
+	const widths = captureBrowserTabWidthLock(
+		new Map([
+			[1, { getBoundingClientRect: () => ({ width: 184.4 }) }],
+			[2, { getBoundingClientRect: () => ({ width: 162.7 }) }],
+			[3, { getBoundingClientRect: () => ({ width: 0 }) }],
+		]),
+	);
+	assert.deepEqual(widths, { 1: 184, 2: 163 });
+
+	const stripSource = shippedSource(
+		"src/renderer/src/features/browser/components/browser-tab-strip.tsx",
+	);
+	assert.match(stripSource, /onPointerLeave=\{handleStripPointerLeave\}/);
+	assert.match(stripSource, /onPointerDown=\{handleClosePointerDown\}/);
+	assert.match(stripSource, /el\.addEventListener\("wheel", onWheel/);
+
+	const markup = render(
+		el(BrowserTabStrip, {
+			tabs: [
+				{
+					tabId: 1,
+					url: "https://example.com/docs",
+					title: "Example Docs",
+					active: true,
+					owner: "user",
+					loading: false,
+					failed: false,
+					restored: false,
+					handedOver: false,
+					sessionId: null,
+					audible: false,
+					muted: false,
+				},
+				{
+					tabId: 2,
+					url: "https://github.com",
+					title: "GitHub",
+					active: false,
+					owner: "user",
+					loading: false,
+					failed: false,
+					restored: false,
+					handedOver: false,
+					sessionId: null,
+					audible: false,
+					muted: false,
+				},
+			],
+			activeTabId: 1,
+			waiting: {},
+			onActivate: () => {},
+			onClose: () => Promise.resolve(true),
+			onCloseTabs: () => Promise.resolve(true),
+			onNewTab: () => {},
+			onHandOver: () => {},
+			onRevokeHandOver: () => {},
+		}),
+	);
+	assert.match(markup, /data-browser-pill-tab=""[^>]*data-active="true"/);
+	assert.match(markup, /rounded-full[^>]*bg-elevated font-medium text-ink/);
+	assert.match(markup, /max-w-56 shrink-0/);
+	assert.doesNotMatch(markup, /data-browser-tab-scroller=""[^>]*style=/);
+	assert.doesNotMatch(markup, /rounded-t-sm/);
+	assert.doesNotMatch(markup, /border-control border-x border-t/);
+	assert.match(markup, /data-browser-tab-label=""/);
+	const rightStripSource = shippedSource(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx",
+	);
+	assert.match(
+		rightStripSource,
+		/addEventListener\("wheel",\s*onWheel,\s*\{\s*passive:\s*false\s*\}/,
+	);
+});
+
+const WHEEL_LISTENER_RE =
+	/addEventListener\("wheel",\s*onWheel,\s*\{\s*passive:\s*false\s*\}/g;
+const RTL_WHEEL_SIGN_RE =
+	/getComputedStyle\(el\)\.direction === "rtl"\s*\?\s*-1\s*:\s*1/;
+const OMNIBOX_INPUT_FOCUS_RE =
+	/has-\[\[data-lo-input\]:focus-visible\]:outline-2/;
+const GLASS_OMNIBOX_SCOPED_RE =
+	/html\[data-glass~="pane"\]\s*:is\(\[data-workspace-browser\],\s*\[data-glass-region="pane"\]\)\s*\[data-browser-omnibox\]:not\(\[data-disabled="true"\]\)/;
+const GLASS_SIDEBAR_CHROME_HOVER_RE =
+	/html\[data-glass~="sidebar"\] \[data-browser-route-chrome\],\s*html\[data-glass~="sidebar"\] \[data-workspace-header\],/;
+const FORCED_COLORS_HIDE_DISPLAY_RE =
+	/@media \(forced-colors: active\) \{[\s\S]*?\[data-browser-omnibox-display\] \{\s*display: none;\s*\}/;
+const FIND_INPUT_FOCUS_RE =
+	/html \[data-browser-find-input\]:focus-visible \{\s*outline-color: var\(--color-accent\);\s*outline-offset: -1px;\s*\}/;
+const OMNIBOX_OVERFLOW_MASK_RE =
+	/\[data-browser-omnibox-display\]\[data-overflow-end="true"\] \{\s*mask-image: linear-gradient\(/;
+
+test("browser inset ground blends on bg-canvas for /browser and docked Side Canvas, and bg-elevated for narrow overlays", () => {
+	const { BrowserUrlBar } = mod;
+	const baseProps = {
+		tabId: 1,
+		url: "https://docs.github.com/en/actions?foo=1",
+		pendingUrl: null,
+		loading: false,
+		canGoBack: true,
+		canGoForward: false,
+		disabled: false,
+		onNavigate: () => {},
+		onBack: () => {},
+		onForward: () => {},
+		onReload: () => {},
+		onStop: () => {},
+		overlayMode: "suspend",
+		anchor: null,
+	};
+	const canvasBar = render(
+		el(BrowserUrlBar, {
+			...baseProps,
+			surfaceGround: "canvas",
+			centerField: true,
+		}),
+	);
+	assert.match(canvasBar, /data-browser-address-row=""[^>]*bg-canvas/);
+	assert.match(canvasBar, /data-browser-omnibox=""[^>]*max-w-\[740px\]/);
+	assert.match(canvasBar, /data-browser-omnibox-display=""/);
+	assert.match(canvasBar, /docs\.github\.com/);
+	assert.match(canvasBar, /\/en\/actions\?foo=1/);
+	assert.match(canvasBar, /data-tour-tag="browser-address-copy"/);
+
+	const overlayBar = render(
+		el(BrowserUrlBar, {
+			...baseProps,
+			surfaceGround: "elevated",
+			centerField: false,
+		}),
+	);
+	assert.match(overlayBar, /data-browser-address-row=""[^>]*bg-elevated/);
+	assert.doesNotMatch(overlayBar, /max-w-\[740px\]/);
+
+	const surfaceSource = shippedSource(
+		"src/renderer/src/features/browser/components/browser-surface.tsx",
+	);
+	assert.match(
+		surfaceSource,
+		/surfaceGround \?\? \(isRoutePage \|\| glassSurface \? "canvas" : "elevated"\)/,
+	);
+	const rightCanvasSource = shippedSource(
+		"src/renderer/src/features/chat/components/canvas/right-canvas.tsx",
+	);
+	assert.match(
+		rightCanvasSource,
+		/surfaceGround=\{glassSurface \? "canvas" : "elevated"\}/,
+	);
+});
+
+test("Wave 1 remediation: omnibox focus scoping, glass/forced-colors scoping, RTL wheel, and uniform emblems", () => {
+	const urlBarSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-url-bar.tsx",
+	);
+	const tabStripSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-tab-strip.tsx",
+	);
+	const newTabSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-new-tab.tsx",
+	);
+	const cssSrc = shippedSource("src/renderer/src/styles/index.css");
+
+	assert.match(urlBarSrc, OMNIBOX_INPUT_FOCUS_RE);
+	assert.ok(
+		!urlBarSrc.includes("focus-within:outline-2"),
+		"omnibox outer ring is scoped to [data-lo-input]:focus-visible, never focus-within",
+	);
+	assert.ok(
+		!urlBarSrc.includes('editing ? "font-mono text-mono-sm"'),
+		"omnibox input keeps consistent text-body-sm between resting and editing",
+	);
+	assert.ok(
+		urlBarSrc.includes("pr-8 pl-8 text-body-sm"),
+		"omnibox input applies text-body-sm directly regardless of editing state",
+	);
+	assert.ok(
+		urlBarSrc.includes('data-disabled={disabled ? "true" : undefined}'),
+		"omnibox publishes data-disabled so glass rules leave disabled inputs untouched",
+	);
+	assert.ok(
+		urlBarSrc.includes("pointer-events-none opacity-0"),
+		"hidden Copy URL button ignores clicks until hovered or focused",
+	);
+	assert.match(tabStripSrc, RTL_WHEEL_SIGN_RE);
+	assert.equal(
+		(tabStripSrc.match(WHEEL_LISTENER_RE) ?? []).length,
+		1,
+		"BrowserTabStrip registers exactly one wheel listener",
+	);
+	assert.ok(
+		tabStripSrc.includes(
+			"border-hairline border-t bg-transparent py-1 focus:outline-none",
+		),
+		"overflow tab drawer inherits chrome surface transparently",
+	);
+	assert.ok(
+		newTabSrc.includes('treatment="engraved"'),
+		"Start Page emblem uses engraved BrandMark inside the size-12 disc",
+	);
+	assert.match(cssSrc, GLASS_OMNIBOX_SCOPED_RE);
+	assert.match(cssSrc, GLASS_SIDEBAR_CHROME_HOVER_RE);
+	assert.match(cssSrc, FORCED_COLORS_HIDE_DISPLAY_RE);
+	assert.match(cssSrc, FIND_INPUT_FOCUS_RE);
+	assert.match(cssSrc, OMNIBOX_OVERFLOW_MASK_RE);
 });
