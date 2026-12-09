@@ -36,7 +36,11 @@ scope/allocation and review convergence; it does not relax validation.
 
 **[Branding and design system](docs/branding.md) is the design contract.** Read
 it before changing any visual surface, and read § 7 before touching anything
-that renders agent output. See also the [workspace checklist](docs/AGENTS.md).
+that renders agent output. See also the [workspace checklist](docs/AGENTS.md)
+and the blended-inset surface specs:
+[Library](docs/design/library.md),
+[Markdown WYSIWYG editor](docs/design/wysiwyg-editor.md), and
+[Notifications](docs/design/notifications.md).
 
 - **Name roles, never colours.** Use semantic tokens (`bg-surface`,
   `text-ink-muted`, `border-control`) — never hex values or `theme.palette.*` in
@@ -70,9 +74,17 @@ that renders agent output. See also the [workspace checklist](docs/AGENTS.md).
   must not alter Window glass coverage.
 - **Use one [Shared inset](docs/branding.md#shared-inset-for-primary-pages)**
   for the primary workspace, not a card per column. Keep edge-to-edge rails,
-  title-bar controls, and inner scroll cues distinct.
-- Write copy in sentence case (Shared inset sidebar group labels use uppercase
-  CSS presentation only). Monospace is machine voice only.
+  title-bar controls, and inner scroll cues distinct. Primary pages
+  (Notifications, Library) stay borderless on `bg-canvas` with `ghost`/`tonal`
+  controls, zero horizontal divider walls, and no empty placeholder docks.
+- **Window glass is off by default** (`defaultEnabled: false`, opt-in on macOS;
+  [Window glass](docs/branding.md#window-glass-translucency-off-by-default-opt-in-where-supported)).
+  In-flow glass panels use `data-glass-panel="subtle"` (palette-derived recessed
+  lane tone, never over-bright ink veils), and `.workspace-frame` plus
+  scroll-masked lists keep `isolation: isolate` to prevent vibrancy tearing.
+- Write copy in sentence case (including `SidebarSectionHeading` — quiet
+  `font-normal text-ink-dim text-meta`, no uppercase transform). Monospace is
+  machine voice only.
 
 ### Where colour comes from
 
@@ -103,12 +115,16 @@ to nested content. Trim redundant route headings, not selected-item or
 conversation context, instructions, or feedback.
 
 Share the frame, not the page layout: keep pane grounds, sticky bands, focus,
-and local scroll ownership. Chat's tabs and Browser's tab/address rails stay
-outside their own body frame; the outlet never wraps those bodies again. Team
-Bridge mounts its left rail in the shell and takes the outlet frame on the
-right. Browser reports a rectangular host fully inside the rounded clip, not
-rounded native hit testing. Keep the embedded Chat Browser unchanged. Source
-checks are not rendered or native verification.
+and local scroll ownership. Keep Notifications and Library borderless on
+`bg-canvas` (no permanent Library left filter rail, no empty right placeholder
+dock, spacing + `data-lo-pane-edge-cues` instead of toolbar `border-b` rules).
+Chat's outer 40px header (`[data-workspace-header]`, plus docked Right Canvas
+pill tabs) and Browser's tab/address rails stay outside their own body frame;
+the outlet never wraps those bodies again. Team Bridge mounts its left rail in
+the shell and takes the outlet frame on the right. Browser clips its live
+`WebContentsView` directly via native `setBorderRadius` matching
+`--workspace-frame-radius`. Keep the embedded Chat Browser inside Chat's
+`<WorkspaceFrame>`. Source checks are not rendered or native verification.
 
 ### Panels run to the window edge
 
@@ -145,14 +161,23 @@ legacy routes, not columns inside a Shared inset.
 ### Shared inset chat workspace
 
 Follow the [Shared inset design contract](docs/branding.md#shared-inset-chat-workspace).
-Keep native chat chrome edge-to-edge; inset only the shared chat and docked
-inspector frame below it. Use the shared clearance once. Do not add panel seams,
-card backing, a border, or shadow to that shell. Keep tabs in the OS titlebar;
-preserve drag exclusions, hit areas, focus, and pinned-lane behavior. Keep
-Teams/Agents launchers and group headings consistent with the conversation list,
-transcript fades in the scroller, and the Nested dock matte without changing its
-geometry or glass coverage. Treat auto-cleanup as an opt-in design pending Core
-verification, not a shipped guarantee.
+Keep native chat chrome edge-to-edge in the single borderless 40px outer
+`[data-workspace-header]` band (avatar/title/inline rename + minimal trailing
+controls; zero heavy top workspace tab strip and zero right icon panel rail).
+Inset the shared chat and docked Right Canvas frame below it, using the shared
+clearance once with no panel seams, card backing, border, or shell shadow. When
+Right Canvas is docked, blend it onto `bg-canvas` (solid) or
+`data-glass-region="pane"` (glass) and promote its floating pill tabs into
+`[data-workspace-header-canvas-tabs]` above the canvas column, preserving drag
+exclusions, hit areas, and focus. Keep `<CanonicalTranscript>` full width so
+transcript and composer stay dead-center (`centerDeltaPx = 0`) with the
+scrollbar flush at the far trailing edge, render `OverviewCard` as an
+always-floating top-right surface (`gutter` / `balanced` / `overlay` +
+ephemeral canvas space-yield), and keep `CheckpointRail` user-only ticks on the
+inline-start edge (`start-3`). Keep sidebar glyphs neutral (`text-ink-dim`),
+rows and Teams/Agents launchers muted (`text-ink-muted`), section headings in
+sentence case, transcript fades in the scroller, and the Nested dock matte
+without changing its geometry or glass coverage.
 
 Use the [Shared inset evidence](docs/branding.md#shared-inset-evidence) checks
 for visual changes; hidden renderer captures do not prove native clicks or drag.

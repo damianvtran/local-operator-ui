@@ -1,7 +1,16 @@
 # Agent notes — workspace layout and chrome
 
 Use this checklist alongside the [branding contract](branding.md), which owns
-geometry, material and interaction rationale.
+geometry, material and interaction rationale, and the surface specs under
+`docs/design/`:
+
+- [Library](design/library.md) — blended-inset gallery shell, editorial masonry
+  cards, rich preview tiers, compact list view, detail viewer, Info drawer, and
+  caching/query budgets.
+- [Markdown WYSIWYG editor](design/wysiwyg-editor.md) — shared full-bleed
+  editor across Library Detail, Right Canvas, and Settings System Prompt.
+- [Notifications](design/notifications.md) — shipped v0.72.0 borderless
+  Notifications layout (`#2303`, `#2306`).
 
 ## Primary workspace and rails
 
@@ -10,45 +19,74 @@ geometry, material and interaction rationale.
   and Notifications share that boundary, not a common layout. Settings and
   Agents frame only their content, with even gutters beside their edge-to-edge
   secondary rails. Do not nest frames, add canvas backing, outline layout
-  regions or turn columns into a card grid.
-- **Keep the app sidebar full height.** At an edge-to-edge rail, the box that
-  paints the ground also owns title-bar clearance, outside the scroller. Use
-  the shared rail top cue (`data-lo-sidebar-edge-cues` in the app sidebar),
-  not an inset band or a border. A legacy flush join may have one `PanelEdge`;
-  no seam where an inset gutter already separates the grounds. Library's
-  filter rail is local to its frame, not window-edge chrome.
+  regions, add arbitrary horizontal divider walls (`border-b`) under toolbars,
+  or turn layout columns into a card grid.
+- **Borderless inset primary pages.** Notifications and Library paint directly
+  on seamless `bg-canvas` inside `WorkspaceFrame` with `PageHeader
+  variant="compact"` (`sr-only` h1) and quiet `ghost` / `tonal` toolbar
+  controls. Do not add a permanent left filter rail on Library (filters live in
+  a compact top toolbar popover), hide empty right docks until an asset is
+  selected, and never stack metadata walls underneath Library grid cards (keep
+  metadata in compact list rows and collapsible Info drawers).
+- **Keep the app sidebar full height and visually calm.** At an edge-to-edge
+  rail, the box that paints the ground also owns title-bar clearance, outside
+  the scroller. Use the shared rail top cue (`data-lo-sidebar-edge-cues` in the
+  app sidebar), not an inset band or a border. A legacy flush join may have one
+  `PanelEdge`; no seam where an inset gutter already separates the grounds.
+  Navigation icons rest neutral in `text-ink-dim`, conversation and launcher
+  rows rest in `text-ink-muted` without cards or pills, and
+  `SidebarSectionHeading` renders in quiet sentence case (`font-normal
+  text-ink-dim text-meta`, no uppercase CSS transform).
 - **Fade the inner scroll edges, not the frame.** Use `data-lo-pane-edge-cues`
-  for the paired cues where content can scroll further; use the bottom-only
-  variant for a pinned top header and keep controls out of the mask. Chat uses
-  its own transcript cue and keeps the composer outside the scroller. When the
-  Library detail cannot fit beside its list, replace the list instead of
-  floating the dock over it.
+  for the paired cues where content can scroll further; use `="bottom"` when a
+  pinned top section header would be dimmed (for example Notifications sticky
+  group bands) and keep controls out of the mask. Chat uses its own transcript
+  cue and keeps the composer outside the scroller. Never put `transition-*` or
+  `animate-*` on a scroll container (`scripts/scrollbar-activity.test.mjs`).
+  When Library or Notifications detail cannot fit beside its list, replace the
+  list instead of floating the dock over it.
 
-## Title bar, sidebar rows and composer
+## Minimal top chrome, Overview card, WYSIWYG and composer
 
-- **Tabs above Chat's inset controls.** Integrated chrome keeps native drag
-  space and reserves `no-drag` for full interactive hit areas. Test mouse and
-  keyboard separately. Native Browser owns its tab/address chrome; don't add
-  the Chat strip to other routes. Keep editable conversation context where
-  supported and trim redundant route headings, not meaningful titles.
-- **Quiet, visible states.** Workspace selectors and icon buttons rest without
-  paper or stroke. Keep hover and focus visible without moving rows or controls.
-  The [Chat tab rule](branding.md#shared-inset-chat-workspace) describes the
-  selected-only fill and no-rail target tracked in #2109; don't apply the
-  nested glass-pane tab rule to the title bar. Preserve separate pinned and
-  regular lanes, bounded overflow, keyboard moves and safe tab cleanup.
-- **Align sidebar sections.** Teams and Agents share `SidebarSectionHeading`,
-  label inset and spacing with Today and Running. Uppercase only the visual
-  group label. Align leading content and trailing hover/focus actions without
-  reflow, and keep launcher actions separate from history/manage actions. The
-  [conversation row target](branding.md#shared-inset-chat-workspace) calls for
-  one persistent selection fill, brighter dark hover and independent focus;
-  the sidebar follow-up is separate from #2109.
+- **Minimal 40px outer workspace header (`[data-workspace-header]`).** Chat
+  keeps its conversation avatar/title/inline rename and minimal trailing
+  controls in the outer 40px band directly above `.workspace-frame`, with zero
+  heavy top workspace tab bar and zero right icon panel rail (both retired in
+  v0.70.0). Leave empty space draggable (`data-titlebar-drag`) and reserve
+  `data-titlebar-no-drag` for full interactive hit areas. When Right Canvas is
+  docked, promote its floating pill tabs (`RightCanvasTabStrip surface="header"`)
+  into `[data-workspace-header-canvas-tabs]` directly above the docked canvas
+  column; blend the docked canvas onto `bg-canvas` (solid) or
+  `data-glass-region="pane"` (glass). Native Browser owns its separate outer
+  tab/address chrome and native `WebContentsView.setBorderRadius` clipping.
+- **Centered chat inset, floating Overview card, and left checkpoint ticks.**
+  Keep `<CanonicalTranscript>` full width inside the inset so the transcript
+  and composer remain dead-center (`centerDeltaPx = 0`) and the scrollbar stays
+  flush at the far trailing edge. Render `OverviewCard` as an always-floating
+  264px top-right surface (`end-3.5`, `gutter` / `balanced` / `overlay` tiers)
+  that yields ephemerally when narrow, when Right Canvas overlays, or on an
+  empty New Chat splash — with `ghost`/`tonal` controls, hover-reveal right
+  chevrons, single-line subagent/PR rows with hover cards, and collapsed
+  secondary sections (`monitors`, `wakes`, `mcp`). Keep `CheckpointRail` user
+  ticks on the inline-start edge (`start-3`), user turns only.
+- **Shared Markdown WYSIWYG.** Blend the editor seamlessly (`surface="transparent"`
+  in Library Detail and docked Right Canvas; single plate in Settings System
+  Prompt) with zero double-boxed scrollers, clickable full-bleed inline gutters,
+  a slim borderless toolbar (`ghost` `TextStyleDropdown`), one unified
+  borderless floating `SelectionBubbleToolbar` (`data-lo-floating` +
+  `shadow-overlay`), and a `/` `SlashCommandMenu`.
+- **Quiet, visible states and opt-in Window glass.** Workspace chrome controls
+  rest without paper or stroke; keep hover and `:focus-visible` outlines clear
+  without moving rows or controls, and suppress `:active` flashes on
+  `aria-disabled` ghost/tonal controls. Window glass is **off by default** on
+  new installs (opt-in on macOS): use `data-glass-panel="subtle"` for calm
+  in-flow glass panels and preserve `isolation: isolate` on `.workspace-frame`
+  and scroll-masked lists.
 - **Keep the [Nested dock](branding.md#composer-the-nested-dock) matte in Chat.**
   Status above; context shelf and writing well in one dock; staged files and
-  draft actions in the editor. Frost/gloss is subtle and must not change the
-  glass coverage or add a resting or focus frame. Keep visible caret and
-  control focus.
+  draft actions in the editor. Frost/gloss is subtle, strips specular ridges
+  and drop halos over glass, and must not change glass coverage or add a
+  resting or focus frame. Keep visible caret and control focus.
 
 For public asset reuse, follow the [signature helix](branding.md#signature-helix-optional-brand-motion)
 contract: optional decorative motion with a complete static fallback.
