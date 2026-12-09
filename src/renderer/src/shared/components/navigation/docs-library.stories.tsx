@@ -29,31 +29,72 @@
  */
 
 import "../../../styles/index.css";
-import type { DesktopResponse } from "../../../../../shared/desktop-contract";
+import type {
+	DesktopCodeRequestRow,
+	DesktopResponse,
+} from "../../../../../shared/desktop-contract";
 import type {
 	DesktopNotificationItem,
 	DesktopProject,
 } from "../../../../../shared/desktop-control-contract";
+import type {
+	CanonicalFrontendState,
+	DesktopChildStatus,
+	DesktopChildTranscriptPage,
+	PendingAsk,
+} from "../../../../../shared/desktop-session-contract";
 // The shim installs window.api for every story here.
 import "@features/chat/components/story-electron-shim";
 import { AgentHubPage } from "@features/agent-hub/agent-hub-page";
 import { AgentsPage } from "@features/agents/components/agents-page";
+import { type AskDraft, askQueueView } from "@features/chat/ask-queue";
 import { CanonicalTranscript } from "@features/chat/canonical/canonical-transcript";
+import type { SessionFile } from "@features/chat/canonical/session-files";
 import type {
 	TranscriptRecord,
 	TranscriptState,
 } from "@features/chat/canonical/transcript-reducer";
-import { RightCanvasSubagentBody } from "@features/chat/components/canvas/right-canvas-subagent-body";
-import { ChatHeader } from "@features/chat/components/chat-header";
-import { deriveRunDetails } from "@features/chat/components/run-details/run-detail-model";
-import * as runFixtures from "@features/chat/components/run-details/run-details.fixtures";
-import type { Message } from "@features/chat/types/message";
+import type { FileIndexState } from "@features/chat/canonical/use-session-files";
+import type { UserAttachmentsState } from "@features/chat/canonical/use-user-attachments";
 import {
-	FIXTURE_NOW_MS as CODE_REVIEW_NOW_MS,
+	CHAT_COLUMN_CONTAINER,
+	CHAT_COLUMN_INSET,
+	CHAT_MEASURE,
+} from "@features/chat/chat-measure";
+import {
+	CANVAS_PANE_MIN_PX,
+	CHAT_SEAM_INSET_PX,
+	RIGHT_SLOT_MAX_PX,
+} from "@features/chat/chat-sidebar-layout";
+import { AskBar } from "@features/chat/components/asks/ask-bar";
+import { RightCanvas } from "@features/chat/components/canvas/right-canvas";
+import { RightCanvasTabStrip } from "@features/chat/components/canvas/right-canvas-tab-strip";
+import { ChatHeader } from "@features/chat/components/chat-header";
+import type { HeaderIdentityData } from "@features/chat/components/chat-header-identity";
+import { ChatWorkspace } from "@features/chat/components/chat-workspace";
+import {
+	OverviewCard,
+	isOverviewYieldedToCanvas,
+	resolveOverviewCardTier,
+} from "@features/chat/components/overview";
+import type { JobControls } from "@features/chat/components/run-details/job-controls-model";
+import {
+	type McpServerRow,
+	type SubagentRow,
+	deriveMcpServers,
+	deriveRunDetails,
+} from "@features/chat/components/run-details/run-detail-model";
+import * as runFixtures from "@features/chat/components/run-details/run-details.fixtures";
+import type { McpRemedyControls } from "@features/chat/components/run-details/use-mcp-remedy";
+import type { MonitorControls } from "@features/chat/components/run-details/use-monitor-controls";
+import type { WakeControls } from "@features/chat/components/run-details/use-wake-controls";
+import type { AidaWakeIdentity } from "@features/chat/components/run-details/wake-controls-model";
+import type { Message } from "@features/chat/types/message";
+import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
+import {
 	list as codeRequestList,
 	populatedRows as codeRequestRows,
 } from "@features/code-review/code-review-fixtures";
-import { CodeReviewPaneBody } from "@features/code-review/components/code-review-pane";
 import { MeshPage } from "@features/mesh/mesh-page";
 import { NotificationsPage } from "@features/notifications/components/notifications-page";
 import { createNotificationFixture } from "@features/notifications/notifications-fixture";
@@ -72,10 +113,20 @@ import type {
 } from "@shared/api/local-operator/wakes-api";
 import { ChatLayout } from "@shared/components/common/chat-layout";
 import { PaneSlot } from "@shared/components/common/pane-slot";
+import { ResizableDivider } from "@shared/components/common/resizable-divider";
+import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import { MessageInput } from "@shared/components/composer/message-input";
 import { SidebarNavigation } from "@shared/components/navigation/sidebar-navigation";
 import { apiConfig } from "@shared/config/api-config";
+import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	CODE_REVIEW_CANVAS_TAB,
+	FILES_CANVAS_TAB,
+	type RightCanvasTab,
+	createSubagentCanvasTab,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
 	resolveRightSlotWidth,
@@ -87,9 +138,9 @@ import { Contrast } from "lucide-react";
 import {
 	type FC,
 	type ReactNode,
-	type RefObject,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -99,7 +150,6 @@ import {
 	blurProgrammaticFocus,
 	captureHoldVerdict,
 } from "./docs-capture-hold";
-import { marketingGlass } from "./docs-glass-backdrop";
 
 /* ------------------------------------------------------------------ the world */
 
@@ -274,7 +324,7 @@ const TEAMS: ReusableTeam[] = [
 		instructions:
 			"One slice at a time. Implementation hands to review before QA runs, and QA's matrix is attached to the release notes.",
 		project:
-			"Ship the 0.62 desktop release: the scheduler fixes, the hub's org scope, and the mesh tab's move flow.",
+			"Ship the 0.70 desktop release: the Overview card, unified Right Canvas, and above-composer Ask Bar.",
 	},
 	{
 		id: "team-docs-pod",
@@ -285,7 +335,7 @@ const TEAMS: ReusableTeam[] = [
 		members: [{ role: "reviewer", kind: "agent", count: 1 }],
 		instructions:
 			"Every screenshot in the docs must be re-taken against the current build before a release is announced.",
-		project: "Refresh the docs site screenshots for the 0.62 release.",
+		project: "Refresh the docs site screenshots for the 0.70 release.",
 	},
 ];
 
@@ -498,30 +548,6 @@ const FLEET_ASKS = [
 	}),
 ];
 
-/** The catalogue the fleet drawer names its groups from (title, then folder). */
-const FLEET_CATALOGUE = [
-	{
-		session_id: "3f9c1a2b4d5e",
-		title: "Reconcile the March invoices",
-		cwd: "/workspace/invoices",
-	},
-	{
-		session_id: "5a6b7c8d9e0f",
-		title: "Vendor contract renewal",
-		cwd: "/workspace/contracts",
-	},
-	{
-		session_id: "2b3c4d5e6f70",
-		title: "Migrate the deploy script",
-		cwd: "/workspace/atlas",
-	},
-	{
-		session_id: "7c1f2e3d4a5b",
-		title: "Quarterly revenue model",
-		cwd: "/workspace/finance-models",
-	},
-];
-
 /**
  * The review pane's ledger for this world. The rows are the shipped fixture's
  * own shapes (lanes, CI, relation) re-pointed at a fictional repository, because
@@ -530,8 +556,9 @@ const FLEET_CATALOGUE = [
  */
 const REVIEW_REQUESTS = (() => {
 	const [template] = codeRequestRows();
-	const minutes = (ago: number) =>
-		Math.floor((CODE_REVIEW_NOW_MS - ago * 60_000) / 1000);
+	// Anchor relative to NOW because RightCanvas mounts live `CodeReviewPane`,
+	// which formats updated timestamps against `Date.now()`.
+	const minutes = (minutesAgo: number) => Math.floor(ago(minutesAgo) / 1000);
 	const request = (
 		number: number,
 		title: string,
@@ -623,6 +650,274 @@ const REVIEW_REQUESTS = (() => {
 	]);
 })();
 
+/** Realistic child transcripts served to `RightCanvasSubagentBody` via `subagents.transcript`. */
+const SUBAGENT_CHILD_PAGES: Record<string, DesktopChildTranscriptPage> = {
+	"job-reconcile": runFixtures.childPage({
+		includeTool: true,
+		includeOperatorRow: true,
+	}),
+	"job-summarise": runFixtures.childPage({
+		includeTool: true,
+		finalResult:
+			"Drafted `reports/unpaid-march.md` with Contoso (4,820.00) and Fabrikam (1,150.00), flagging the two pending rows separately.",
+	}),
+};
+
+const SUBAGENT_CHILD_STATUS: DesktopChildStatus = {
+	job_id: "job-reconcile",
+	status: "running",
+	live: true,
+	paused: false,
+	resumable: false,
+	streaming: true,
+	queued_steers: 0,
+	input_ready: true,
+	model: {
+		provider: "openai",
+		model_id: "gpt-5",
+		label: "gpt-5",
+	},
+	effort: "medium",
+	effort_choices: ["low", "medium", "high"],
+	audio_capable: false,
+	session_id: "a1b2c3d4e5f6",
+};
+
+const highlightedFile = (
+	id: string,
+	path: string,
+	name: string,
+	kind: string,
+	minutesAgo: number,
+): SessionFile => ({
+	id,
+	ref: { type: "path", path },
+	name,
+	kind,
+	size_bytes: 2_480,
+	created_at: Math.floor(ago(minutesAgo) / 1000),
+	modified_at: Math.floor(ago(minutesAgo) / 1000),
+	origin: "tool_write",
+	highlighted: true,
+	highlight_why: "written",
+	first_seq: 1,
+	last_seq: 2,
+	first_ts: ago(minutesAgo),
+	last_ts: ago(minutesAgo),
+	exists: true,
+	session: {
+		id: "3f9c1a2b4d5e",
+		role: "self",
+		child_id: null,
+		label: null,
+	},
+});
+
+const fileIndexOf = (rows: SessionFile[]): FileIndexState => ({
+	mode: "index",
+	state: "ready",
+	rows,
+	total: rows.length,
+	statComplete: true,
+	error: null,
+	coveredBytes: 4096,
+	totalBytes: 4096,
+	loadedRows: rows.length,
+	pendingTotal: 0,
+});
+
+const DEFAULT_HIGHLIGHTED_FILES: FileIndexState = fileIndexOf([
+	highlightedFile(
+		"f-report",
+		"/workspace/invoices/reports/unpaid-march.md",
+		"unpaid-march.md",
+		"markdown",
+		4,
+	),
+	highlightedFile(
+		"f-csv",
+		"/workspace/invoices/invoices/march.csv",
+		"march.csv",
+		"csv",
+		12,
+	),
+]);
+
+const MEDIA_HIGHLIGHTED_FILES: FileIndexState = fileIndexOf([
+	highlightedFile(
+		"f-chart",
+		"/workspace/invoices/reports/outstanding-march.png",
+		"outstanding-march.png",
+		"image",
+		3,
+	),
+	highlightedFile(
+		"f-report",
+		"/workspace/invoices/reports/unpaid-march.md",
+		"unpaid-march.md",
+		"markdown",
+		5,
+	),
+]);
+
+const DEFAULT_MCP_SERVERS: readonly McpServerRow[] = deriveMcpServers(
+	runFixtures.mcpAllConnected(),
+);
+
+const DEFAULT_RUN_DETAILS = (() => {
+	const base = runFixtures.bothInFlight();
+	const sys = runFixtures.monitorsAndWakes();
+	return deriveRunDetails({
+		...base,
+		monitors: (sys.monitors ?? []).slice(0, 1),
+		wakes: (sys.wakes ?? []).slice(0, 2),
+	});
+})();
+
+const makeFrontendState = (
+	over: Partial<CanonicalFrontendState> = {},
+): CanonicalFrontendState => ({
+	state_version: 1,
+	session_id: "3f9c1a2b4d5e",
+	epoch: EPOCH,
+	sequence: 12,
+	history_cursor: null,
+	live_events: [],
+	queued_steering: [],
+	cwd: "/workspace/invoices",
+	conversation_title: "Reconcile the March invoices",
+	conversation_title_user_set: true,
+	conversation_title_forked: false,
+	goal: "",
+	active_agent: "",
+	active_team: "",
+	selected_model: {
+		provider: "openai",
+		model_id: "gpt-5",
+		display_name: "gpt-5",
+		reasoning: true,
+		reasoning_effort: "medium",
+		reasoning_efforts: ["low", "medium", "high"],
+		reasoning_default_effort: "medium",
+		context_window: 400_000,
+	},
+	effective_model: {
+		provider: "openai",
+		model_id: "gpt-5",
+		display_name: "gpt-5",
+		reasoning: true,
+		reasoning_effort: "medium",
+		reasoning_efforts: ["low", "medium", "high"],
+		reasoning_default_effort: "medium",
+		context_window: 400_000,
+	},
+	streaming: false,
+	generation: 1,
+	pending_gate: null,
+	asks: [],
+	asks_open: 0,
+	asks_truncated: false,
+	todos: [],
+	jobs: [],
+	wakes: [],
+	monitors: [],
+	mcp_servers: [],
+	model_catalogue: [],
+	context_tokens: 19_200,
+	context_is_estimate: false,
+	context_window: 400_000,
+	context_breakdown: null,
+	cumulative_parent_cost: null,
+	subagent_cost: null,
+	cost_knowledge: "unknown",
+	active_duration_s: 74,
+	activity_started_at: null,
+	...over,
+});
+
+/** Open queued asks for this session, mounted in the above-composer `<AskBar>` and Overview. */
+const SESSION_ASKS: PendingAsk[] = [
+	{
+		ask_id: "a-pending",
+		status: "open",
+		created_at: ago(4),
+		expires_at: NOW + 26 * 60_000,
+		timeout_s: 1800,
+		urgent: false,
+		questions: [
+			{
+				id: "q-pending",
+				question: "Two Contoso rows are marked pending. Count them as unpaid?",
+				options: [
+					{
+						label: "Count as unpaid",
+						description: "Include the 2,510.00 pending balance in the total",
+					},
+					{
+						label: "Leave them out",
+						description: "Keep them flagged separately until confirmed",
+					},
+				],
+				multi: false,
+			},
+		],
+	},
+	{
+		ask_id: "a-ledger",
+		status: "open",
+		created_at: ago(2),
+		expires_at: NOW + 28 * 60_000,
+		timeout_s: 1800,
+		urgent: false,
+		questions: [
+			{
+				id: "q-ledger",
+				question:
+					"The audit found 4 rows that differ from the ledger. Fix the export or report only?",
+				options: [{ label: "Fix the export" }, { label: "Report only" }],
+				multi: false,
+			},
+		],
+	},
+];
+
+const NOOP_MCP_REMEDY: McpRemedyControls = {
+	press: () => {},
+	pressKey: async () => true,
+	cancel: () => {},
+	reload: async () => true,
+	pendingName: null,
+	refusalFor: () => null,
+	failureFor: () => null,
+	clearFailure: () => {},
+};
+const NOOP_MONITOR_CONTROLS: MonitorControls = {
+	cancel: async () => ({ ok: true }),
+};
+const NOOP_WAKE_CONTROLS: WakeControls = {
+	cancel: async () => ({ ok: true }),
+};
+const NOOP_JOB_CONTROLS: JobControls = {
+	cancel: async () => ({ ok: true }),
+};
+const STORY_WAKE_AIDA: AidaWakeIdentity = {
+	capability: true,
+	statusResolved: true,
+	sessionId: null,
+	name: "Aida",
+};
+const EMPTY_USER_ATTACHMENTS: UserAttachmentsState = {
+	state: "ready",
+	capable: true,
+	items: [],
+	complete: true,
+	truncated: false,
+	verdicts: "none",
+	retry: () => {},
+};
+const EMPTY_FILE_INDEX: FileIndexState = fileIndexOf([]);
+const NOOP_ASK_DRAFTS: Readonly<Record<string, AskDraft>> = {};
+
 type BridgeRequest = {
 	op: string;
 	q?: string;
@@ -698,6 +993,12 @@ const installWorldBridge = () => {
 						 */
 						agents_config: 1,
 						session_interrupt: 1,
+						/* v0.70 shell capabilities: Overview Projects/PRs, Right Canvas subagent reader/composer, AskBar dismiss. */
+						projects_by_session: 1,
+						code_requests: 1,
+						subagent_transcript: 1,
+						subagent_messaging: 1,
+						ask_dismiss: 1,
 					},
 				});
 			// These legacy callers consume CRUD envelopes, unlike the catalogue
@@ -835,6 +1136,40 @@ const installWorldBridge = () => {
 					project: { ...hit, milestones: [], updates: [], linked_sessions: [] },
 				});
 			}
+			case "projects.for_session": {
+				const sid = String(request.sessionId ?? "");
+				const linked = sid === "3f9c1a2b4d5e" ? [PROJECTS[1]] : [];
+				return ok({ session_id: sid, projects: linked });
+			}
+			case "code_requests.list":
+				return ok(REVIEW_REQUESTS);
+			case "subagents.transcript": {
+				const childId = String(request.childId ?? "job-reconcile");
+				const page =
+					SUBAGENT_CHILD_PAGES[childId] ??
+					SUBAGENT_CHILD_PAGES["job-reconcile"];
+				return ok(page);
+			}
+			case "subagents.status": {
+				const childId = String(request.childId ?? "job-reconcile");
+				return ok({ ...SUBAGENT_CHILD_STATUS, job_id: childId });
+			}
+			case "mcp.list":
+				return ok({ servers: runFixtures.mcpAllConnected(), operations: [] });
+			case "commands.entities":
+				return ok({ entities: [] });
+			case "sessions.files":
+				return ok({
+					state: "ready",
+					revision: 1,
+					total: 0,
+					counts: {},
+					rows: [],
+					next_cursor: null,
+					cursor_reset: false,
+					stat_complete: true,
+					scan: { covered_bytes: 0, total_bytes: 0 },
+				});
 			case "wakes.list":
 				return ok({
 					entries: WAKES,
@@ -900,6 +1235,245 @@ const installWorldBridge = () => {
 	const api = page.api ?? {};
 	page.api = api;
 	api.desktop = { request: handler, feed: notifications.feed };
+};
+
+/* ------------------------------------------- team-run-hero world (README) */
+
+const TEAM_RUN_SESSION_ID = "8e4b2c1d9a0f";
+const TEAM_RUN_CONVERSATION_ID = `session/${TEAM_RUN_SESSION_ID}`;
+
+const TEAM_RUN_TEAMS: ReusableTeam[] = [
+	{
+		id: "team-product",
+		name: "product-team",
+		description:
+			"Owns checkout, billing, and customer-facing product flows from design through tests.",
+		manager: "architect",
+		members: [
+			{ role: "coder", kind: "agent", count: 2 },
+			{ role: "reviewer", kind: "agent", count: 1 },
+		],
+		instructions:
+			"Split UI state, copy/accessibility, and regression coverage into parallel slices and merge once all checks pass.",
+		project:
+			"Checkout recovery: preserve customer address and shipping choice when a card is declined.",
+	},
+	...TEAMS,
+];
+
+const TEAM_RUN_PROJECT: DesktopProject = {
+	id: "p-checkout",
+	name: "Checkout recovery",
+	description:
+		"Preserve customer details and offer calm inline recovery on declined card retries",
+	owner: null,
+	team: "product-team",
+	title: null,
+	status: "active",
+	tags: ["checkout", "payments"],
+	start_date: "2026-03-08",
+	target_date: "2026-03-22",
+	completed_at: null,
+	estimate: 5,
+	estimate_unit: "points",
+	milestones_completed: 2,
+	milestones_total: 4,
+	sessions: 3,
+	live_sessions: 1,
+	progress_stale: false,
+	progress_updated_at: Math.floor(ago(25) / 1000),
+	updated_at: Math.floor(ago(4) / 1000),
+};
+
+const TEAM_RUN_CODE_ROWS: DesktopCodeRequestRow[] = (() => {
+	const [template] = codeRequestRows();
+	const [agentLane] = template.lanes ?? [];
+	return [
+		{
+			...template,
+			key: "gh:418",
+			number: 418,
+			url: "https://github.com/northwind/checkout/pull/418",
+			project: "northwind/checkout",
+			lanes: agentLane
+				? [{ ...agentLane, round: 1, state: "pending", reviewed_head: null }]
+				: [],
+			fetched_at: Math.floor(ago(1) / 1000),
+			summary: template.summary
+				? {
+						...template.summary,
+						title: "fix(checkout): preserve form state on declined card retry",
+						state: "open",
+						draft: false,
+						head_sha: "c841f90e2b1d",
+						updated_at: Math.floor(ago(4) / 1000),
+						ci: {
+							status: "passing",
+							total: 18,
+							passed: 18,
+							failed: 0,
+							pending: 0,
+						},
+						comments: 2,
+					}
+				: template.summary,
+		},
+	];
+})();
+
+const TEAM_RUN_HIGHLIGHTED_FILES: FileIndexState = fileIndexOf([
+	highlightedFile(
+		"f-payment-form",
+		"/workspace/checkout/src/checkout/payment-form.tsx",
+		"payment-form.tsx",
+		"code",
+		4,
+	),
+	highlightedFile(
+		"f-retry-state",
+		"/workspace/checkout/src/checkout/retry-state.ts",
+		"retry-state.ts",
+		"code",
+		2,
+	),
+]);
+
+const TEAM_RUN_DETAILS = (() => {
+	const nowSeconds = runFixtures.FIXTURE_NOW_MS / 1000;
+	const sys = runFixtures.monitorsAndWakes();
+	const [baseA, baseB] = runFixtures.bothInFlight().jobs;
+	return deriveRunDetails({
+		nowMs: runFixtures.FIXTURE_NOW_MS,
+		jobs: [
+			{
+				...baseA,
+				id: "job-preserve-details",
+				label: "Preserve entered details",
+				agent_role: "coder",
+				start_time: nowSeconds - 84,
+				latest_details: {
+					progress: "Scoping onPaymentError to card fields only",
+				},
+				usage: { context_tokens: 48_200 },
+				direct_cost: 0.14,
+			},
+			{
+				...baseB,
+				id: "job-retry-state",
+				label: "Design the retry state",
+				agent_role: "designer",
+				start_time: nowSeconds - 52,
+				latest_details: {
+					progress: "Updating inline recovery banner and focus order",
+				},
+				usage: { context_tokens: 24_600 },
+				direct_cost: 0.06,
+			},
+			{
+				...baseB,
+				id: "job-test-retry",
+				label: "Test checkout retry",
+				agent_role: "reviewer",
+				start_time: nowSeconds - 31,
+				latest_details: {
+					progress: "Adding declined-card & network-timeout tests",
+				},
+				usage: { context_tokens: 19_400 },
+				direct_cost: 0.05,
+			},
+		],
+		todos: [],
+		monitors: (sys.monitors ?? []).slice(0, 1),
+		wakes: [],
+	});
+})();
+
+const TEAM_RUN_ROSTER = (): WireRow[] => [
+	row(TEAM_RUN_SESSION_ID, "Checkout recovery", Math.floor(ago(1) / 1000), {
+		pinned: true,
+		binding: { agent: null, team: "product-team" },
+		status: { code: "busy", label: "Working" },
+		status_revision: 5,
+	}),
+	row("7c1f2e3d4a5b", "Quarterly revenue model", Math.floor(ago(120) / 1000), {
+		pinned: true,
+	}),
+	row(
+		"3f9c1a2b4d5e",
+		"Reconcile the March invoices",
+		Math.floor(ago(40) / 1000),
+	),
+	row("5a6b7c8d9e0f", "Billing webhook retries", Math.floor(ago(180) / 1000)),
+	row(
+		"2b3c4d5e6f70",
+		"Migrate the deploy script",
+		Math.floor(ago(3 * 1440) / 1000),
+		{
+			status: { code: "complete", label: "Complete" },
+			status_revision: 4,
+		},
+	),
+];
+
+const installTeamRunWorldBridge = () => {
+	installWorldBridge();
+	const page = window as unknown as {
+		api?: {
+			desktop?: {
+				request: (r: BridgeRequest) => Promise<DesktopResponse>;
+				feed?: unknown;
+			};
+		};
+	};
+	const base = page.api?.desktop;
+	if (!base) return;
+	const teamRows = TEAM_RUN_ROSTER();
+	const allProjects = [TEAM_RUN_PROJECT, ...PROJECTS];
+	const baseRequest = base.request;
+	base.request = async (request: BridgeRequest): Promise<DesktopResponse> => {
+		switch (request.op) {
+			case "sessions.list":
+				return ok({ sessions: teamRows, truncated: false });
+			case "sessions.search": {
+				const q = (request.q ?? "").toLocaleLowerCase();
+				return ok({
+					query: request.q ?? "",
+					limit: 100,
+					sessions: teamRows.filter((entry) =>
+						entry.name.toLocaleLowerCase().includes(q),
+					),
+				});
+			}
+			case "teams.list":
+				return ok({
+					teams: TEAM_RUN_TEAMS.map((team) => ({
+						id: team.id,
+						name: team.name,
+						description: team.description,
+						manager: team.manager,
+						members: team.members,
+					})),
+				});
+			case "teams.get": {
+				const hit = TEAM_RUN_TEAMS.find((team) => team.name === request.name);
+				if (hit) return ok(hit);
+				return baseRequest(request);
+			}
+			case "projects.list":
+				return ok({ projects: allProjects });
+			case "projects.for_session": {
+				const sid = String(request.sessionId ?? "");
+				return ok({
+					session_id: sid,
+					projects: sid === TEAM_RUN_SESSION_ID ? [TEAM_RUN_PROJECT] : [],
+				});
+			}
+			case "code_requests.list":
+				return ok(codeRequestList(TEAM_RUN_CODE_ROWS));
+			default:
+				return baseRequest(request);
+		}
+	};
 };
 
 /**
@@ -1091,14 +1665,14 @@ const NONEMPTY: Message[] = [
 
 /* ---------------------------------------------------------------- the frames */
 
-/** The chrome state Storybook has no main process for; see `docs-hero`. */
+/** The chrome state Storybook has no main process for; matches `useWindowChrome`. */
 const useMacChrome = () => {
 	useLayoutEffect(() => {
 		const root = document.documentElement;
 		root.dataset.chromeMode = "integrated";
 		root.dataset.chromePlatform = "mac";
-		root.dataset.chromeLeading = "traffic-lights";
-		root.dataset.chromeTrailing = "none";
+		root.dataset.chromeLeading = "true";
+		root.dataset.chromeTrailing = "false";
 		return () => {
 			delete root.dataset.chromeMode;
 			delete root.dataset.chromePlatform;
@@ -1118,58 +1692,10 @@ const useStagedDraft = (conversationId: string, draft: string) => {
 	}, [conversationId, draft]);
 };
 
-/** The chat column: header, transcript, composer. */
-const ConversationColumn: FC<{
-	records: TranscriptRecord[];
-	containerRef: RefObject<HTMLDivElement>;
-}> = ({ records, containerRef }) => {
-	return (
-		<div className="flex h-full min-h-0 w-0 min-w-[480px] flex-1 flex-col overflow-hidden">
-			<ChatHeader
-				agentName="Core"
-				description="Invoices workspace · on this machine"
-				onOpenOptions={() => undefined}
-			/>
-			<div className="flex min-h-0 grow flex-col px-6 pt-4">
-				<CanonicalTranscript
-					transcript={transcriptOf(records)}
-					frontend={null}
-					gate={null}
-					waiting={false}
-					starting={false}
-					loadingOlder={false}
-					onLoadOlder={async () => true}
-					containerRef={containerRef}
-					isSmallView={false}
-					status="live"
-					failure={null}
-					awaitingHydration={false}
-					conversationId={CONVERSATION_ID}
-					onReconnect={() => {}}
-				/>
-			</div>
-			<div className="shrink-0 px-6 pb-6 pt-0">
-				<MessageInput
-					isLoading={false}
-					messages={NONEMPTY}
-					conversationId={CONVERSATION_ID}
-					onSendMessage={async () => true}
-				/>
-			</div>
-		</div>
-	);
-};
-
 /**
- * A route every right-slot pane can draw on: the three facts the app's own
- * `chat-content` publishes on a conversation route. This shell mounts its pane
- * directly rather than through `chat-content`, the app's only publisher, so it
- * states the route it simulates - the same reason `shell.stories.tsx`'s frame
- * does, and without it the lane's stop would fall back to 0. Both objects are
- * inline rather than the store's constants because the before half of an
- * evidence pair swaps `origin/main`'s store module under these stories; an
- * import the old module lacks would fail that bundle (see
- * `docs/evidence/shell-app-shell/slot-release-before/README.md`).
+ * A route every right-slot pane can draw on: the facts `chat-content` publishes
+ * on a conversation route so Right Canvas width resolution and Overview work
+ * identically to the shipped desktop app.
  */
 const DRAWABLE_ROUTE = {
 	mounted: true,
@@ -1181,55 +1707,159 @@ const EMPTY_ROUTE = {
 } as const;
 
 /**
- * The app shell with the REAL sidebar, wrapping a conversation column and an
- * optional right pane - the `docs-hero` frame, parameterized.
+ * Real v0.70.2 desktop shell: `ChatLayout` (with integrated 40px top bar and
+ * calm `SidebarNavigation`) + `<ChatWorkspace>` (`ChatHeader` in the outer 40px
+ * bar + `<WorkspaceFrame variant="chat">`), compact `<OverviewCard>` top-right
+ * inside the inset, optional above-composer `<AskBar>`, and real docked
+ * `<RightCanvas>` with outer-bar pill `<RightCanvasTabStrip>`.
  */
 const AppShell: FC<{
+	conversationId?: string;
+	sessionId?: string;
+	title?: string;
+	cwd?: string;
 	records?: TranscriptRecord[];
+	frontend?: CanonicalFrontendState | null;
+	identity?: HeaderIdentityData | null;
 	runPanelWidth?: number;
-	rightPane?: "run" | "review" | "asks" | null;
-	/** The rail's own counts, for a scene whose subject is one of its triggers. */
-	rail?: {
-		askCount?: number;
-		askScope?: "session" | "fleet";
-		codeOpened?: number;
-		codeMentioned?: number;
-	};
-	/** A scene's own run-details state; the shared hero fixture when passed none. */
-	details?: ReturnType<typeof deriveRunDetails>;
+	rightPane?: "subagent" | "review" | null;
+	rightCanvasTabs?: readonly RightCanvasTab[];
+	activeRightCanvasTabId?: string | null;
+	details?: ReturnType<typeof deriveRunDetails> | null;
+	mcpServers?: readonly McpServerRow[];
+	codeRows?: readonly DesktopCodeRequestRow[];
+	indexedFiles?: FileIndexState;
+	canvasFileCount?: number | null;
+	asks?: readonly PendingAsk[];
+	fleetAsksOutstanding?: number;
+	overviewOpen?: boolean;
+	outletFullHeight?: boolean;
 	children?: ReactNode;
 }> = ({
+	conversationId = CONVERSATION_ID,
+	sessionId = "3f9c1a2b4d5e",
+	title = "Reconcile the March invoices",
+	cwd = "/workspace/invoices",
 	records,
-	/*
-	 * 0 is the shared width's UNSET state, i.e. the slot's one default
-	 * (`DEFAULT_RIGHT_SLOT_WIDTH`) - what a profile that never dragged a divider
-	 * sees. It used to be the run panel's own 420 default, stored as if dragged.
-	 */
+	frontend,
+	identity = null,
 	runPanelWidth = 0,
 	rightPane = null,
-	details = deriveRunDetails(runFixtures.bothInFlight()),
+	rightCanvasTabs,
+	activeRightCanvasTabId = null,
+	details = DEFAULT_RUN_DETAILS,
+	mcpServers = DEFAULT_MCP_SERVERS,
+	codeRows = REVIEW_REQUESTS.rows,
+	indexedFiles = DEFAULT_HIGHLIGHTED_FILES,
+	canvasFileCount = 4,
+	asks,
+	fleetAsksOutstanding = 0,
+	overviewOpen = true,
+	outletFullHeight = false,
 	children,
 }) => {
 	const rowRef = useRef<HTMLDivElement | null>(null);
+	const chatColumnRef = useRef<HTMLDivElement | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
+	const [chatColWidth, setChatColWidth] = useState(0);
+	const [askDrafts, setAskDrafts] = useState<Record<string, AskDraft>>({});
+
+	const effectiveFrontend = useMemo(
+		() =>
+			frontend !== undefined
+				? frontend
+				: makeFrontendState({
+						session_id: sessionId,
+						cwd,
+						conversation_title: title,
+						...(asks ? { asks: [...asks], asks_open: asks.length } : {}),
+					}),
+		[frontend, sessionId, cwd, title, asks],
+	);
+
+	const askView = useMemo(
+		() => askQueueView(effectiveFrontend, undefined, sessionId),
+		[effectiveFrontend, sessionId],
+	);
+	const openAskRows = useMemo(
+		() => askView.rows.filter((row) => row.canAnswer),
+		[askView.rows],
+	);
+
+	const effectiveTabs = useMemo<readonly RightCanvasTab[]>(() => {
+		if (rightCanvasTabs) return rightCanvasTabs;
+		if (rightPane === "subagent") {
+			const first = details?.subagents[0];
+			const second = details?.subagents[1];
+			return [
+				createSubagentCanvasTab(
+					first?.id ?? "job-reconcile",
+					first?.label ?? "Audit the March invoices",
+				),
+				...(second ? [createSubagentCanvasTab(second.id, second.label)] : []),
+			];
+		}
+		if (rightPane === "review") {
+			return [CODE_REVIEW_CANVAS_TAB, FILES_CANVAS_TAB];
+		}
+		return [];
+	}, [rightCanvasTabs, rightPane, details]);
+
+	const effectiveActiveTabId =
+		activeRightCanvasTabId ?? effectiveTabs[0]?.id ?? null;
+
 	useLayoutEffect(() => {
-		const node = rowRef.current;
-		if (!node) return;
-		const measure = () => setRowWidth(node.getBoundingClientRect().width);
+		const rowNode = rowRef.current;
+		const chatNode = chatColumnRef.current;
+		if (!rowNode && !chatNode) return;
+		const measure = () => {
+			if (rowNode) setRowWidth(rowNode.getBoundingClientRect().width);
+			if (chatNode) setChatColWidth(chatNode.getBoundingClientRect().width);
+		};
 		measure();
 		const observer = new ResizeObserver(measure);
-		observer.observe(node);
+		if (rowNode) observer.observe(rowNode);
+		if (chatNode) observer.observe(chatNode);
 		return () => observer.disconnect();
 	}, []);
+
 	useLayoutEffect(() => {
+		const rightCanvasOpen = rightPane !== null;
 		useUiPreferencesStore.setState({
-			isRightCanvasOpen: rightPane === "run" || rightPane === "review",
-			isAskDrawerOpen: rightPane === "asks",
-			askDrawerScope: rightPane === "asks" ? "fleet" : "session",
+			isSidebarCollapsed: false,
+			overviewCardOpen: overviewOpen,
+			overviewCardMinimized: false,
+			overviewCardSections: {},
+			isRightCanvasOpen: rightCanvasOpen,
+			isAskDrawerOpen: false,
+			askDrawerScope: "session",
 			rightSlotWidth: runPanelWidth,
 			rightSlotRoute: DRAWABLE_ROUTE,
 		});
+		useCanonicalSessionsStore.setState({
+			activeSessionId: sessionId,
+			activeDraftKey: null,
+		});
+		if (rightCanvasOpen && effectiveTabs.length > 0) {
+			useCanvasStore.setState((state) => ({
+				conversations: {
+					...state.conversations,
+					[conversationId]: {
+						...(state.conversations[conversationId] ?? {
+							isOpen: true,
+							openTabs: [],
+							selectedTabId: null,
+							files: [],
+							mentionedFiles: [],
+						}),
+						isOpen: true,
+						tabs: [...effectiveTabs],
+						activeTabId: effectiveActiveTabId,
+					},
+				},
+			}));
+		}
 		return () => {
 			useUiPreferencesStore.setState({
 				isRightCanvasOpen: false,
@@ -1238,76 +1868,290 @@ const AppShell: FC<{
 				rightSlotRoute: EMPTY_ROUTE,
 			});
 		};
-	}, [rightPane, runPanelWidth]);
+	}, [
+		rightPane,
+		runPanelWidth,
+		overviewOpen,
+		conversationId,
+		sessionId,
+		effectiveTabs,
+		effectiveActiveTabId,
+	]);
+
 	const slotWidth = useUiPreferencesStore((state) =>
 		resolveRightSlotWidth(rowWidth, state),
 	);
+	const rightPaneDocked = rightPane !== null;
+	// Before the first ResizeObserver pass, pick the honest resting tier so
+	// OverviewCard never flashes hidden on frame 1 at 1280px.
+	const overviewTier =
+		chatColWidth > 0
+			? resolveOverviewCardTier(chatColWidth, null)
+			: rightPaneDocked
+				? "overlay"
+				: "sibling";
+	const overviewYielded = isOverviewYieldedToCanvas({
+		rightCanvasOpen: rightPaneDocked,
+		tier: overviewTier,
+	});
+
+	const subagentRowsById = useMemo(() => {
+		const map = new Map<string, SubagentRow>();
+		if (!details) return map;
+		for (const item of details.lineage) map.set(item.id, item);
+		for (const item of details.subagents) {
+			if (!map.has(item.id)) map.set(item.id, item);
+		}
+		return map;
+	}, [details]);
+
+	const codeTotal = codeRows.length;
+	const codeNeedsAttention = codeRows.some(
+		(item) => item.summary?.ci?.status === "failure",
+	);
+
+	const dockedCanvasHeaderSlot = rightPaneDocked ? (
+		<RightCanvasTabStrip
+			surface="header"
+			conversationId={conversationId}
+			sessionId={sessionId}
+			consoleOwner={sessionId}
+			tabs={effectiveTabs}
+			activeTabId={effectiveActiveTabId}
+			projectsCapable={true}
+			codeNeedsAttention={codeNeedsAttention}
+			subagentRowsById={subagentRowsById}
+			onCloseCanvas={() => undefined}
+		/>
+	) : null;
+
+	const workspaceHeader = (
+		<ChatHeader
+			agentName={title}
+			sessionId={sessionId}
+			canvasConversationId={conversationId}
+			consoleOwner={sessionId}
+			dockedCanvasHeaderSlot={dockedCanvasHeaderSlot}
+			dockedCanvasWidth={rightPaneDocked ? slotWidth : null}
+			runDetails={details}
+			mcpServers={mcpServers}
+			openAsksCount={askView.waiting}
+			fleetAsksCount={fleetAsksOutstanding}
+			overviewYielded={overviewYielded}
+			onOpenOptions={() => undefined}
+		/>
+	);
+
+	const fileIndexForCanvas = useMemo(
+		() => ({
+			...indexedFiles,
+			refresh: () => {},
+			localReadAllowed: true,
+			remote: false,
+		}),
+		[indexedFiles],
+	);
+
 	return (
 		<div className="relative flex h-screen flex-col overflow-hidden">
 			<ChatLayout
 				sidebar={<SidebarNavigation />}
+				insetRouteBody
+				showDesktopNavigation
 				content={
-					/* `canvas-backing` as `app.tsx` marks its own `<main>`: under glass this
-					   element paints the content column's canvas at the shipped alpha and
-					   the page grounds inside go clear. Without it the column had no
-					   backing at all. With glass off no rule matches it. */
-					<main
-						data-glass-region="canvas-backing"
-						className="flex min-w-0 grow flex-col overflow-hidden"
-					>
-						<div
-							ref={rowRef}
-							className="flex h-full min-h-0 w-full overflow-hidden"
+					children ? (
+						<main
+							data-workspace-outlet=""
+							data-workspace-full-height={outletFullHeight ? "" : undefined}
+							className="panel-top-pad flex grow flex-col overflow-hidden"
 						>
-							{children ?? (
-								<ConversationColumn
-									records={records ?? []}
-									containerRef={containerRef}
-								/>
+							{!outletFullHeight && (
+								<div data-workspace-top-band="" aria-hidden="true" />
 							)}
-							{rightPane === "run" && (
-								<PaneSlot
-									width={slotWidth}
-									minWidth={420}
-									tourTag="run-panel-dock"
-								>
-									<RightCanvasSubagentBody
-										childId={details.subagents[0]?.id ?? "subagent-1"}
-										conversationId="docs-story-conversation"
-										details={details}
-										sessionId="3f9c1a2b4d5e"
-										pulses={{}}
-										childrenOpenable
-										messagingEnabled={false}
-										busyDefault="steer"
-										olderTransportDown={false}
-										paneWidth={slotWidth}
-										onOpenChild={() => undefined}
-										onCloseTab={() => undefined}
-									/>
-								</PaneSlot>
-							)}
-							{rightPane === "review" && (
-								<PaneSlot width={slotWidth} minWidth={420}>
-									<CodeReviewPaneBody
-										phase="ready"
-										data={REVIEW_REQUESTS}
-										refreshing={false}
-										onRefresh={() => undefined}
-										onClose={() => undefined}
-										nowMs={CODE_REVIEW_NOW_MS}
-									/>
-								</PaneSlot>
-							)}
-							{/*
-							 * NO ASKS PANE HERE, ON PURPOSE. The fleet ask drawer is
-							 * `ChatLayout`'s own (it mounts `FleetAskDrawer` whenever the
-							 * store says `isAskDrawerOpen` with scope `fleet`, which the
-							 * effect above sets for `rightPane === "asks"`). Mounting a
-							 * second one in this row painted two drawers side by side.
-							 */}
-						</div>
-					</main>
+							<WorkspaceFrame inset={!outletFullHeight}>
+								{children}
+							</WorkspaceFrame>
+						</main>
+					) : (
+						<main
+							data-workspace-outlet=""
+							data-glass-region="canvas-backing"
+							className="panel-top-pad flex grow flex-col overflow-hidden"
+						>
+							<CodeRequestsProvider rows={codeRows}>
+								<ChatWorkspace header={workspaceHeader}>
+									<div
+										ref={rowRef}
+										data-tour-tag="pane-row"
+										className="relative flex min-h-0 w-full flex-1 flex-row overflow-clip"
+									>
+										<div
+											ref={chatColumnRef}
+											data-tour-tag="chat-column"
+											className="relative h-full w-0 min-w-[480px] flex-1"
+										>
+											<div
+												data-glass-region="canvas"
+												style={
+													rightPaneDocked
+														? { paddingInlineEnd: CHAT_SEAM_INSET_PX }
+														: undefined
+												}
+												className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
+											>
+												<div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
+													<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+														<CanonicalTranscript
+															transcript={transcriptOf(records ?? [])}
+															frontend={effectiveFrontend}
+															gate={null}
+															waiting={false}
+															starting={false}
+															loadingOlder={false}
+															onLoadOlder={async () => true}
+															containerRef={containerRef}
+															isSmallView={false}
+															status="live"
+															failure={null}
+															awaitingHydration={false}
+															hydrationProven={true}
+															conversationId={conversationId}
+															onReconnect={() => {}}
+														/>
+														{openAskRows.length > 0 && (
+															<div
+																className={cn(
+																	CHAT_COLUMN_CONTAINER,
+																	CHAT_COLUMN_INSET,
+																	"w-full shrink-0 pt-2",
+																)}
+															>
+																<AskBar
+																	className={CHAT_MEASURE}
+																	sessionId={sessionId}
+																	openRows={openAskRows}
+																	expanded={true}
+																	onSetExpanded={() => {}}
+																	drafts={askDrafts}
+																	onDraftChange={(askId, next) =>
+																		setAskDrafts((prev) => ({
+																			...prev,
+																			[askId]: next,
+																		}))
+																	}
+																	onAnswer={() => {}}
+																	onDecline={() => {}}
+																	onDismiss={() => {}}
+																/>
+															</div>
+														)}
+														<MessageInput
+															isLoading={false}
+															messages={NONEMPTY}
+															conversationId={conversationId}
+															cwd={cwd}
+															paneHasSession={true}
+															sessionStatus={{ frontend: effectiveFrontend }}
+															onSendMessage={async () => true}
+															autoFocus={false}
+														/>
+													</div>
+													<OverviewCard
+														tier={overviewTier}
+														yieldedToCanvas={overviewYielded}
+														conversationId={conversationId}
+														sessionId={sessionId}
+														cwd={cwd}
+														consoleOwner={sessionId}
+														identity={identity}
+														frontend={effectiveFrontend}
+														runDetails={details}
+														mcpServers={mcpServers}
+														mcpGrantRunning={false}
+														mcpRemedy={NOOP_MCP_REMEDY}
+														monitorControls={NOOP_MONITOR_CONTROLS}
+														wakeControls={NOOP_WAKE_CONTROLS}
+														jobControls={NOOP_JOB_CONTROLS}
+														wakeAida={STORY_WAKE_AIDA}
+														childrenOpenable={true}
+														askView={askView}
+														askExpanded={openAskRows.length > 0}
+														sessionUnreadUpdates={0}
+														fleetAsksOutstanding={fleetAsksOutstanding}
+														indexedFiles={indexedFiles}
+														canvasFileCount={canvasFileCount}
+														codeRows={codeRows}
+														codeTotal={codeTotal}
+														codeNeedsAttention={codeNeedsAttention}
+														projectsCapable={true}
+														onOpenBrowser={() => {}}
+														onOpenConsole={() => {}}
+														onOpenFiles={() => {}}
+														onOpenIndexedFile={() => {}}
+														onOpenCodeReview={() => {}}
+														onOpenProject={() => {}}
+														onOpenGoalsHistory={() => {}}
+														onOpenSubagent={() => {}}
+														onToggleAsks={() => {}}
+														onOpenFleetAsks={() => {}}
+													/>
+												</div>
+											</div>
+										</div>
+										{rightPaneDocked && (
+											<>
+												<ResizableDivider
+													sidebarWidth={slotWidth}
+													onSidebarWidthChange={() => {}}
+													minWidth={CANVAS_PANE_MIN_PX}
+													maxWidth={RIGHT_SLOT_MAX_PX}
+													side="left"
+													label="Resize workspace pane"
+												/>
+												<PaneSlot
+													width={slotWidth}
+													minWidth={CANVAS_PANE_MIN_PX}
+													tourTag="canvas-dock"
+													data-canvas-mode="docked"
+												>
+													<RightCanvas
+														conversationId={conversationId}
+														sessionId={sessionId}
+														consoleOwner={sessionId}
+														currentWorkingDirectory={cwd}
+														ground="glass"
+														paneWidth={slotWidth}
+														documents={[]}
+														fileCount={canvasFileCount}
+														filesSourceReady={true}
+														fileIndex={fileIndexForCanvas}
+														attachments={EMPTY_USER_ATTACHMENTS}
+														scan={null}
+														goalHistory={[]}
+														goalHistoryTruncated={false}
+														goalCapable={false}
+														goalPresent={false}
+														onCloseDocument={() => {}}
+														sessionLive={true}
+														codeNeedsAttention={codeNeedsAttention}
+														projectsCapable={true}
+														runDetails={details}
+														pulses={{}}
+														childrenOpenable={true}
+														messagingEnabled={true}
+														busyDefault="steer"
+														olderTransportDown={false}
+														onCloseCanvas={() => {}}
+														showTabStrip={false}
+													/>
+												</PaneSlot>
+											</>
+										)}
+									</div>
+								</ChatWorkspace>
+							</CodeRequestsProvider>
+						</main>
+					)
 				}
 			/>
 		</div>
@@ -1346,25 +2190,19 @@ const RouteTo = ({ path, children }: { path: string; children: ReactNode }) => {
 /**
  * Expand one tool receipt by name, the way a reader opens one (the row's own
  * disclosure is the only control; `CanonicalTranscript` takes no start-open
- * prop). Holds the shutter until the detail is actually painted.
+ * prop). Opens any collapsed settled-turn summary bar first if the tool row is
+ * tucked inside one, centers the opened row so it is never scrolled out of the
+ * viewport, and sets `data-capture-failed` if the row never appears.
  */
 const ExpandReceipt = ({ marker }: { marker: string }) => {
 	useEffect(() => {
-		document.documentElement.dataset.capturePending = "1";
+		const root = document.documentElement;
+		root.dataset.capturePending = "1";
+		delete root.dataset.captureFailed;
+		const started = Date.now();
 		let done = false;
 		const timer = window.setInterval(() => {
 			if (done) return;
-			const triggers = Array.from(
-				document.querySelectorAll<HTMLButtonElement>(
-					'[data-record-kind="tool"] button[aria-expanded="false"]',
-				),
-			);
-			const target = triggers.find((trigger) =>
-				(
-					trigger.closest('[data-record-kind="tool"]')?.textContent ?? ""
-				).includes(marker),
-			);
-			target?.click();
 			const open = Array.from(
 				document.querySelectorAll<HTMLButtonElement>(
 					'[data-record-kind="tool"] button[aria-expanded="true"]',
@@ -1375,14 +2213,46 @@ const ExpandReceipt = ({ marker }: { marker: string }) => {
 				).includes(marker),
 			);
 			if (open) {
+				open
+					.closest('[data-record-kind="tool"]')
+					?.scrollIntoView({ block: "nearest" });
 				done = true;
-				document.documentElement.removeAttribute("data-capture-pending");
+				root.removeAttribute("data-capture-pending");
+				window.clearInterval(timer);
+				return;
+			}
+			const triggers = Array.from(
+				document.querySelectorAll<HTMLButtonElement>(
+					'[data-record-kind="tool"] button[aria-expanded="false"]',
+				),
+			);
+			const target = triggers.find((trigger) =>
+				(
+					trigger.closest('[data-record-kind="tool"]')?.textContent ?? ""
+				).includes(marker),
+			);
+			if (target) {
+				target.click();
+				return;
+			}
+			// A settled turn may collapse its calls under a turn-summary disclosure;
+			// expand it the same way a reader does so the tool row mounts.
+			document
+				.querySelector<HTMLButtonElement>(
+					'[data-turn-summary] button[aria-expanded="false"]',
+				)
+				?.click();
+			if (Date.now() - started > 20_000) {
+				done = true;
+				root.dataset.captureFailed = `receipt-not-expanded:${marker}`;
+				root.removeAttribute("data-capture-pending");
 				window.clearInterval(timer);
 			}
 		}, 100);
 		return () => {
 			window.clearInterval(timer);
-			document.documentElement.removeAttribute("data-capture-pending");
+			root.removeAttribute("data-capture-pending");
+			delete root.dataset.captureFailed;
 		};
 	}, [marker]);
 	return null;
@@ -1473,7 +2343,7 @@ const TOOLS_CONVERSATION: TranscriptRecord[] = [
 	}),
 	assistant(
 		"a0",
-		"The export is loaded and the unpaid rows are grouped. Two rows are marked `pending` rather than `unpaid` — I am treating those as invoiced but not yet due and will flag them in the report.",
+		"Export loaded and grouped. Two Contoso rows are marked `pending`; I'll flag them separately in the report.",
 		12,
 	),
 	tool({
@@ -1497,7 +2367,7 @@ const TOOLS_CONVERSATION: TranscriptRecord[] = [
 	}),
 	assistant(
 		"a1",
-		"Two customers are outstanding at the end of March: **Contoso** — 4,820.00, and **Fabrikam** — 1,150.00, for **5,970.00** in total. Two Contoso rows are marked `pending` rather than `unpaid` and I have left them out of the total until you say otherwise. The write-up is at `reports/unpaid-march.md`, and a reviewer is checking the arithmetic.",
+		"Two customers are outstanding for March: **Contoso** (4,820.00) and **Fabrikam** (1,150.00), totaling **5,970.00**. The summary is written to `reports/unpaid-march.md`.",
 		10,
 	),
 ];
@@ -1617,39 +2487,31 @@ export const Subagents: Story = {
 
 const SubagentsScene = () => {
 	useMacChrome();
-	useLayoutEffect(() => {
-		useUiPreferencesStore.setState({
-			isRightCanvasOpen: true,
-			rightSlotWidth: 480,
-			rightSlotRoute: DRAWABLE_ROUTE,
-		});
-		return () => {
-			useUiPreferencesStore.setState({
-				isRightCanvasOpen: false,
-				rightSlotWidth: 0,
-				rightSlotRoute: EMPTY_ROUTE,
-			});
-		};
-	}, []);
 	/*
-	 * 480 rather than the slot's default: the run pane IS this row's subject, so it
-	 * is held at one narrower width, the same one `media-in-conversation` passes.
+	 * 480 rather than the slot's default: the docked Right Canvas subagent tab
+	 * (reader + direct composer) IS this row's subject, while the outer 40px
+	 * header bar holds the pill RightCanvasTabStrip above it.
 	 */
 	return (
-		<AppShell
-			records={SUBAGENT_CONVERSATION}
-			rightPane="run"
-			runPanelWidth={480}
-			details={SUBAGENT_DETAILS}
-		/>
+		<>
+			<TextHold
+				text="Three of the four match the ledger"
+				failure="subagent-reader-not-loaded"
+				within="document"
+			/>
+			<AppShell
+				records={SUBAGENT_CONVERSATION}
+				rightPane="subagent"
+				runPanelWidth={480}
+				details={SUBAGENT_DETAILS}
+			/>
+		</>
 	);
 };
 
 /* -- 3. Teams: the release-crew roster, sidebar Teams section visible ------ */
 
 export const Teams: Story = {
-	/* Marketing scenes show the shipped glass over a stand-in desktop. */
-	...marketingGlass,
 	render: () => {
 		installWorldBridge();
 		installFetch();
@@ -1663,7 +2525,7 @@ const TeamsScene = () => {
 	   and caret over the model table (design round 4 D11). */
 	useEffect(() => blurProgrammaticFocus(document), []);
 	return (
-		<AppShell>
+		<AppShell outletFullHeight>
 			<RouteTo path="/agents?kind=team&name=release-crew">
 				<AgentsPage />
 			</RouteTo>
@@ -1684,7 +2546,7 @@ export const Agents: Story = {
 const AgentsScene = () => {
 	useMacChrome();
 	return (
-		<AppShell>
+		<AppShell outletFullHeight>
 			<RouteTo path="/agents?kind=agent&name=coder">
 				<AgentsPage />
 			</RouteTo>
@@ -2338,12 +3200,11 @@ const installMeshBridge = () => {
 };
 
 export const Mesh: Story = {
-	...marketingGlass,
 	render: () => {
 		installMeshBridge();
 		return (
 			/* A `<main>` backing like the app's, so glass paints the canvas at its
-			   shipped alpha; with glass off no rule matches and `bg-canvas` holds. */
+			   shipped alpha when opted in; with v0.70's default-off glass `bg-canvas` holds. */
 			<main
 				data-glass-region="canvas-backing"
 				className="flex h-screen flex-col bg-canvas p-6"
@@ -2402,13 +3263,13 @@ const MediaScene = () => {
 		"Draft the reminder email to Contoso and show it to me before it sends.",
 	);
 	return (
-		<>
-			<AppShell
-				records={MEDIA_CONVERSATION}
-				rightPane="run"
-				runPanelWidth={480}
-			/>
-		</>
+		<AppShell
+			records={MEDIA_CONVERSATION}
+			details={null}
+			codeRows={[]}
+			indexedFiles={MEDIA_HIGHLIGHTED_FILES}
+			canvasFileCount={2}
+		/>
 	);
 };
 
@@ -2507,39 +3368,23 @@ export const ChatTrace: Story = {
 };
 
 const ChatTraceScene = () => {
-	const containerRef = useRef<HTMLDivElement>(null);
+	useMacChrome();
 	return (
-		<PageFrame>
-			<div
-				ref={containerRef}
-				className="mx-auto flex h-full w-full max-w-[900px] flex-col overflow-hidden px-8 py-6"
-			>
-				<CanonicalTranscript
-					transcript={transcriptOf(TRACE_CONVERSATION)}
-					frontend={null}
-					gate={null}
-					waiting={false}
-					starting={false}
-					loadingOlder={false}
-					onLoadOlder={async () => true}
-					containerRef={containerRef}
-					isSmallView={false}
-					status="live"
-					failure={null}
-					awaitingHydration={false}
-					conversationId={`${CONVERSATION_ID}-trace`}
-					onReconnect={() => {}}
-				/>
-			</div>
+		<>
 			<ExpandReceipt marker="reconcile.py" />
-		</PageFrame>
+			<AppShell
+				records={TRACE_CONVERSATION}
+				details={null}
+				codeRows={REVIEW_REQUESTS.rows.slice(0, 2)}
+				indexedFiles={DEFAULT_HIGHLIGHTED_FILES}
+			/>
+		</>
 	);
 };
 
 /* -- 12. Notifications: what the other conversations reported --------------- */
 
 export const Notifications: Story = {
-	...marketingGlass,
 	render: () => {
 		installWorldBridge();
 		installFetch();
@@ -2608,7 +3453,7 @@ const NotificationsScene = () => {
 				text="Audit finished: 452 ledger rows checked"
 				failure="notifications-not-listed"
 			/>
-			<AppShell rail={{ askCount: FLEET_ASKS.length, askScope: "fleet" }}>
+			<AppShell fleetAsksOutstanding={FLEET_ASKS.length}>
 				<RouteTo path="/notifications">
 					{/* A page ground like the page's own: clear under glass, so the
 					    shell's backing owns the one canvas alpha. */}
@@ -2624,42 +3469,24 @@ const NotificationsScene = () => {
 	);
 };
 
-/* -- 13. Asks: every conversation's open questions in one drawer ------------ */
+/* -- 13. Asks: queued questions in the above-composer Ask Bar + Overview --- */
 
 const PARALLEL_CONVERSATION: TranscriptRecord[] = [
 	user(
 		"u1",
-		"Reconcile the March invoices in `invoices/march.csv` and have the work checked before you write the summary.",
+		"Reconcile the March invoices in `invoices/march.csv` and flag anything unclear before writing the summary.",
 		65,
 	),
-	tool({
-		id: "call-read",
-		ts: at(64),
-		toolName: "read",
-		intent: "Reading the March invoice export",
-		args: { path: "invoices/march.csv" },
-		output:
-			"date,customer,amount,status\n2026-03-02,Northwind Traders,1240.00,paid\n2026-03-05,Contoso,2310.00,unpaid\n2026-03-09,Fabrikam,1150.00,unpaid\n",
-		durationS: 0.04,
-	}),
-	tool({
-		id: "call-sum",
-		ts: at(64),
-		toolName: "bash",
-		intent: "Summing the unpaid rows by customer",
-		args: { command: "python reconcile.py --group customer" },
-		output: "customer\nContoso    4820.00\nFabrikam   1150.00",
-		durationS: 1.3,
-	}),
 	assistant(
 		"a0",
-		"The export is loaded and the unpaid rows are grouped: **Contoso** owes 4,820.00 and **Fabrikam** 1,150.00. A reviewer is auditing those figures against the ledger export while a writer drafts the summary, and two of them have a question for you before they go further.",
+		"Loaded `invoices/march.csv`: **Contoso** owes 4,820.00 and **Fabrikam** 1,150.00. Two subagents are checking the ledger and drafting the report — both paused with a question before continuing.",
 		63,
 	),
 ];
 
+const ASKS_DETAILS = deriveRunDetails(runFixtures.bothInFlight());
+
 export const Asks: Story = {
-	...marketingGlass,
 	render: () => {
 		installWorldBridge();
 		installFetch();
@@ -2669,32 +3496,24 @@ export const Asks: Story = {
 
 const AsksScene = () => {
 	useMacChrome();
-	useEffect(() => {
-		const before = useCanonicalSessionsStore.getState().sessions;
-		useCanonicalSessionsStore.setState({ sessions: [...FLEET_CATALOGUE] });
-		return () => {
-			useCanonicalSessionsStore.setState({ sessions: before });
-		};
-	}, []);
 	return (
 		<>
 			<TextHold
-				text="Use last quarter's churn rate"
-				failure="fleet-asks-not-listed"
-				// The drawer is ChatLayout's, outside this story's <main>.
-				within="document"
+				text="Two Contoso rows are marked pending"
+				failure="session-asks-not-listed"
 			/>
 			<AppShell
 				records={PARALLEL_CONVERSATION}
-				rightPane="asks"
-				runPanelWidth={480}
-				rail={{ askCount: FLEET_ASKS.length, askScope: "fleet" }}
+				asks={SESSION_ASKS}
+				fleetAsksOutstanding={FLEET_ASKS.length}
+				details={ASKS_DETAILS}
+				codeRows={REVIEW_REQUESTS.rows.slice(0, 2)}
 			/>
 		</>
 	);
 };
 
-/* -- 14. Review pane: the conversation's pull requests beside it ------------ */
+/* -- 14. Review pane: Code Review docked in the unified Right Canvas ------- */
 
 const REVIEW_CONVERSATION: TranscriptRecord[] = [
 	user(
@@ -2719,7 +3538,6 @@ const REVIEW_CONVERSATION: TranscriptRecord[] = [
 ];
 
 export const ReviewPane: Story = {
-	...marketingGlass,
 	render: () => {
 		installWorldBridge();
 		installFetch();
@@ -2733,28 +3551,56 @@ const ReviewPaneScene = () => {
 	   sentence in the composer the review pane narrows. */
 	useStagedDraft(CONVERSATION_ID, "Merge #212 once QA signs off.");
 	return (
-		<AppShell
-			records={REVIEW_CONVERSATION}
-			rightPane="review"
-			runPanelWidth={520}
-			rail={{ codeOpened: 3, codeMentioned: 1 }}
-		/>
+		<>
+			<TextHold
+				text="migrate the deploy script to the release runner"
+				failure="review-pane-not-listed"
+				within="document"
+			/>
+			<AppShell
+				title="Migrate the deploy script"
+				records={REVIEW_CONVERSATION}
+				rightPane="review"
+				runPanelWidth={520}
+			/>
+		</>
 	);
 };
 
 /**
- * The shell kit, for `docs-app-hero.stories.tsx`: the hero is the same window
- * over the same world, so it reuses these rather than restating them. One
- * object so the meta's `excludeStories` names one export, and Storybook does
- * not list the helpers as stories.
+ * The shell kit, for `docs-app-hero.stories.tsx` and `docs-memory.stories.tsx`:
+ * the hero, team-run hero and memory scenes share this desktop shell and world
+ * so they reuse these rather than restating them. One object so the meta's
+ * `excludeStories` names one export, and Storybook does not list helpers as stories.
  */
 export const docsLibraryKit = {
 	AppShell,
 	CONVERSATION_ID,
+	DEFAULT_HIGHLIGHTED_FILES,
+	DEFAULT_MCP_SERVERS,
+	DEFAULT_RUN_DETAILS,
+	EMPTY_FILE_INDEX,
+	NOOP_ASK_DRAFTS,
+	NOOP_JOB_CONTROLS,
+	NOOP_MCP_REMEDY,
+	NOOP_MONITOR_CONTROLS,
+	NOOP_WAKE_CONTROLS,
+	REVIEW_REQUESTS,
+	STORY_WAKE_AIDA,
+	TEAM_RUN_CODE_ROWS,
+	TEAM_RUN_CONVERSATION_ID,
+	TEAM_RUN_DETAILS,
+	TEAM_RUN_HIGHLIGHTED_FILES,
+	TEAM_RUN_SESSION_ID,
 	assistant,
 	at,
+	codeRequestRows,
+	fileIndexOf,
+	highlightedFile,
 	installFetch,
+	installTeamRunWorldBridge,
 	installWorldBridge,
+	makeFrontendState,
 	tool,
 	useMacChrome,
 	useStagedDraft,

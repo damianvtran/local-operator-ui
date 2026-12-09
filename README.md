@@ -23,10 +23,10 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./resources/readme/team-run-hero-2x-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="./resources/readme/team-run-hero-2x-light.webp">
-    <img alt="Local Operator showing the Product team in the sidebar, the manager dividing checkout recovery work among three agents, and the message composer below." src="./resources/readme/team-run-hero-2x-light.webp" width="840">
+    <img alt="Local Operator showing the Product team in the sidebar, the manager splitting checkout recovery across three parallel agents, the compact Overview card on the right, and the message composer below." src="./resources/readme/team-run-hero-2x-light.webp" width="840">
   </picture>
   <br />
-  <sub>Staged Local Operator demo: the Product team splits checkout recovery across three agents.</sub>
+  <sub>Staged Local Operator demo: the Product team splits checkout recovery across three agents in parallel, tracked in the Overview card.</sub>
 </p>
 
 <br />
@@ -82,41 +82,41 @@ The Local Operator backend is bundled with the application and is installed auto
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/chat-trace-light.webp" alt="Light theme: a conversation showing tool rows, a blocked risky action, and a question the agent asked." width="420"> | <img src="./resources/readme/chat-trace-dark.webp" alt="Dark theme: the same conversation." width="420"> |
+| <img src="./resources/readme/chat-trace-light.webp" alt="Light theme: the desktop shell with an expanded tool receipt showing the command and output, follow-up turn, and the Overview card on the right." width="420"> | <img src="./resources/readme/chat-trace-dark.webp" alt="Dark theme: the same conversation." width="420"> |
 
-<sub><code>chat</code> — a working agent's tool rows, a blocked risky action, and the question it asked before continuing.</sub>
+<sub><code>chat</code> — every file read, command, and output stays inspectable in the conversation alongside the Overview card.</sub>
 
 ### Subagents
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/subagents-light.webp" alt="Light theme: the run details panel, two subagents running with their elapsed time and cost, a third child queued behind the capacity gate, and the shared to-do list." width="420"> | <img src="./resources/readme/subagents-dark.webp" alt="Dark theme: the same run details panel." width="420"> |
+| <img src="./resources/readme/subagents-light.webp" alt="Light theme: a live subagent docked in the Right Canvas with tabs in the top bar, an inline steer from the user, live progress, and a direct subagent composer." width="420"> | <img src="./resources/readme/subagents-dark.webp" alt="Dark theme: the same docked subagent view." width="420"> |
 
-<sub><code>subagents</code> — two helpers working one request, each with its own elapsed time, context use and cost, and the next child queued behind the capacity gate.</sub>
+<sub><code>subagents</code> — open any running subagent in the Right Canvas to read its transcript, steer it directly, or switch tabs in the top bar.</sub>
 
 ### Teams
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/teams-light.webp" alt="Light theme: the agents and teams page, with the release-crew roster: its manager agent, members and collaboration instructions." width="420"> | <img src="./resources/readme/teams-dark.webp" alt="Dark theme: the same teams page." width="420"> |
+| <img src="./resources/readme/teams-light.webp" alt="Light theme: the Agents and Teams page showing the release-crew roster, manager, model and effort table, and background change composer." width="420"> | <img src="./resources/readme/teams-dark.webp" alt="Dark theme: the same teams page." width="420"> |
 
-<sub><code>teams</code> — agents grouped under a manager, with a roster, collaboration instructions and a project brief.</sub>
+<sub><code>teams</code> — agents grouped under a manager, with a roster, model overrides, and natural-language team updates.</sub>
 
 ### Media in a conversation
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/media-in-conversation-light.webp" alt="Light theme: a conversation holding a pasted chart and a bar chart the agent plotted, rendered under the tool row that made it." width="420"> | <img src="./resources/readme/media-in-conversation-dark.webp" alt="Dark theme: the same conversation." width="420"> |
+| <img src="./resources/readme/media-in-conversation-light.webp" alt="Light theme: a conversation holding a pasted chart and a bar chart the agent plotted inline, with generated files listed in the Overview card." width="420"> | <img src="./resources/readme/media-in-conversation-dark.webp" alt="Dark theme: the same conversation." width="420"> |
 
-<sub><code>media</code> — a chart pasted in by hand and one the agent plotted, both rendered inline in the transcript.</sub>
+<sub><code>media</code> — a pasted chart and one the agent plotted, rendered inline in the transcript with files surfaced in the Overview card.</sub>
 
 ### Agent hub
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/agent-hub-light.webp" alt="Light theme: the agent hub with categories and a grid of community agents." width="420"> | <img src="./resources/readme/agent-hub-dark.webp" alt="Dark theme: the agent hub grid." width="420"> |
+| <img src="./resources/readme/agent-hub-light.webp" alt="Light theme: the Agent Hub showing the Aster Labs workspace, categories, and a grid of shared agents." width="420"> | <img src="./resources/readme/agent-hub-dark.webp" alt="Dark theme: the Agent Hub grid." width="420"> |
 
-<sub><code>agent hub</code> — community agents you can browse and download, by category.</sub>
+<sub><code>agent hub</code> — browse and install shared agents and teams across the public hub or your organization.</sub>
 
 ### Schedules
 
@@ -130,7 +130,7 @@ The Local Operator backend is bundled with the application and is installed auto
 
 | Light | Dark |
 | :---: | :---: |
-| <img src="./resources/readme/projects-board-light.webp" alt="Light theme: the projects board with active, paused, and done columns." width="420"> | <img src="./resources/readme/projects-board-dark.webp" alt="Dark theme: the projects board." width="420"> |
+| <img src="./resources/readme/projects-board-light.webp" alt="Light theme: the Projects board with Planning, Active, QA, Validation, and Done columns." width="420"> | <img src="./resources/readme/projects-board-dark.webp" alt="Dark theme: the Projects board." width="420"> |
 
 <sub><code>projects</code> — workstreams you and your agents track across sessions, as a board or a timeline.</sub>
 
