@@ -192,6 +192,23 @@ export const MAX_AUTO_ATTEMPTS = 3;
 export const MAX_CHAIN_FETCH = 4;
 
 /**
+ * Full viewports of older history kept above the resting tail viewport so the
+ * screen stays full and "Load earlier messages" stays at least one screen up.
+ */
+export const BACKFILL_VIEWPORTS = 1;
+
+/** Minimum overflow above the viewport required to satisfy automatic backfill. */
+export const backfillOverflowPx = (clientHeight: number): number =>
+	clientHeight > 0 ? Math.ceil(clientHeight * BACKFILL_VIEWPORTS) : 0;
+
+/**
+ * Durable pages one automatic viewport+buffer backfill episode may fetch.
+ * Bounded at or below `MAX_ACT_ASKS` so condensed conversations reliably fill
+ * the viewport plus buffer without unbounded network loops.
+ */
+export const MAX_BACKFILL_FETCH = 8;
+
+/**
  * Consecutive INVISIBLE reveals one act may chain (loader-continuity 1b).
  *
  * THE REVEAL IN THE READER'S CURRENCY. Rule 2 spends one round trip per act,
@@ -329,6 +346,12 @@ export type PagingState = {
 	 * scroller is still not scrollable. Bounded by the chain counters.
 	 */
 	continuation: boolean;
+	/**
+	 * An automatic viewport+buffer backfill episode is active while the reader is
+	 * resting at the tail on an underfilled transcript. Cleared immediately on
+	 * any reader input, failure/abort, tail departure, exhaustion, or bound hit.
+	 */
+	backfilling: boolean;
 	/** A demand has been spent at the hard top; see rule 4. */
 	clampLatched: boolean;
 	/**
@@ -491,9 +514,18 @@ export type PagingGeometry = {
 	/** Durable pages remain on the backend. */
 	hasMore: boolean;
 	scrollable: boolean;
+	/**
+	 * Whether the scroller holds less than the automatic backfill buffer above
+	 * the viewport (`scrollHeight - clientHeight < backfillOverflowPx(clientHeight)`).
+	 * Optional so callers/tests that omit it keep `!scrollable` semantics.
+	 */
+	underfilled?: boolean;
 	/** The reader is at, and following, the newest row. */
 	followingTail: boolean;
 };
+
+const isUnderfilled = (geo: PagingGeometry): boolean =>
+	geo.underfilled ?? !geo.scrollable;
 
 export const initialPagingState = (): PagingState => ({
 	armed: false,
@@ -501,6 +533,7 @@ export const initialPagingState = (): PagingState => ({
 	retained: false,
 	busy: false,
 	continuation: false,
+	backfilling: false,
 	clampLatched: false,
 	actFetchSpent: false,
 	travelledSinceLatch: false,
@@ -575,6 +608,7 @@ export const noteInput = (
 					? 0
 					: state.revealsThisAct,
 			continuation: false,
+			backfilling: false,
 			clampLatched: false,
 			// The travel the release below is earned by belongs to the latch, and
 			// the reader has just left the wall: there is nothing left to release.
@@ -642,6 +676,7 @@ export const noteInput = (
 			? input.travelledPx >= TRAVEL_MIN_PX
 			: state.actTravelled || input.travelledPx >= TRAVEL_MIN_PX,
 		continuation: false,
+		backfilling: false,
 		// Only the press (not a subsequent ordinary input) gets the tail exception.
 		deliberate: Boolean(state.deliberate),
 		turnedAround: false,
@@ -745,11 +780,13 @@ export const noteInput = (
 				...state,
 				armed: true,
 				pressDemand: true,
+				backfilling: false,
 				lastInputAt: input.at,
 			};
 		}
 		return {
 			...state,
+			backfilling: false,
 			lastInputAt: input.at,
 		};
 	}
@@ -769,6 +806,7 @@ const spend = (
 		deliberate: false,
 		busy: true,
 		continuation: false,
+		backfilling: state.backfilling,
 		// Latch only when an INPUT demand was spent against the top edge. Two
 		// conditions, each load-bearing:
 		//
@@ -810,8 +848,11 @@ const spend = (
 		// get the wrong way round (review round 1, R1-8).
 		pageWidenOwed: state.pageWidenOwed && action !== "widen",
 		// Rule 2's act budget, latched by a ROUND TRIP. A widen is the reader's own
-		// rows being shown to them and spends nothing from the budget.
-		actFetchSpent: action === "fetch" ? true : state.actFetchSpent,
+		// rows being shown to them and spends nothing from the budget. Automatic
+		// backfill is bounded by `MAX_BACKFILL_FETCH` / `MAX_ACT_ASKS` and must not
+		// pre-spend a subsequent reader gesture's act fetch budget.
+		actFetchSpent:
+			action === "fetch" && !state.backfilling ? true : state.actFetchSpent,
 		chainWiden: action === "widen" ? state.chainWiden + 1 : state.chainWiden,
 		chainFetch: action === "fetch" ? state.chainFetch + 1 : state.chainFetch,
 		/*
@@ -880,6 +921,20 @@ export const slotClaimsLoad = (
 	now: number,
 ): boolean => {
 	if (state.busy || state.pageWidenOwed) return true;
+	if (state.backfilling) {
+		const growth: PagingAction =
+			geo.hiddenRows > 0 ? "widen" : geo.hasMore ? "fetch" : "none";
+		if (growth === "none" || !geo.followingTail || !isUnderfilled(geo)) {
+			return false;
+		}
+		if (state.revealsThisAct >= MAX_CHAIN_REVEALS) return false;
+		if (growth === "widen") return state.chainWiden < MAX_CHAIN_WIDEN;
+		return (
+			state.actAsks < MAX_ACT_ASKS &&
+			state.chainFetch < MAX_BACKFILL_FETCH &&
+			state.failures < MAX_AUTO_ATTEMPTS
+		);
+	}
 	if (!state.armed) return false;
 	if (!spendWindows(geo).inZone) return false;
 	/*
@@ -948,7 +1003,7 @@ export function spendWindows(
 }
 
 const retirePending = (state: PagingState): PagingState =>
-	state.armed || state.continuation || state.pageWidenOwed
+	state.armed || state.continuation || state.pageWidenOwed || state.backfilling
 		? {
 				...state,
 				armed: false,
@@ -956,6 +1011,7 @@ const retirePending = (state: PagingState): PagingState =>
 				pressDemand: false,
 				continuation: false,
 				pageWidenOwed: false,
+				backfilling: false,
 			}
 		: state;
 
@@ -986,6 +1042,50 @@ export const decide = (
 		return { action: "none", state: retirePending(state) };
 	}
 
+	const revealsLeft = state.revealsThisAct < MAX_CHAIN_REVEALS;
+	const underfilled = isUnderfilled(geo);
+	if (state.backfilling) {
+		if (!geo.followingTail || !underfilled) {
+			// Filled past the viewport+buffer target or the reader moved off the
+			// tail: retire backfill cleanly and let ordinary rules handle any input.
+			return decide(
+				{
+					...state,
+					backfilling: false,
+					continuation: false,
+					pageWidenOwed: false,
+					chainInvisible: 0,
+				},
+				geo,
+				now,
+			);
+		}
+		const asksLeft = state.actAsks < MAX_ACT_ASKS;
+		const bound =
+			revealsLeft &&
+			(growth === "widen"
+				? state.chainWiden < MAX_CHAIN_WIDEN
+				: asksLeft &&
+					state.chainFetch < MAX_BACKFILL_FETCH &&
+					state.failures < MAX_AUTO_ATTEMPTS);
+		if (bound) {
+			return spend(
+				{ ...state, pageWidenOwed: false, continuation: false },
+				growth,
+				geo,
+			);
+		}
+		return {
+			action: "none",
+			state: {
+				...state,
+				backfilling: false,
+				continuation: false,
+				pageWidenOwed: false,
+			},
+		};
+	}
+
 	// A reader pinned to the newest row is reading the present. Growing the past
 	// under them is at best invisible and at worst drags them; either way they
 	// did not ask.
@@ -1014,7 +1114,6 @@ export const decide = (
 	// delivered their page.
 	// Rule 6 and ordinary continuations share the act's reveal ceiling. A debt
 	// bypasses the tail only if the debt door below can pay it with a local widen.
-	const revealsLeft = state.revealsThisAct < MAX_CHAIN_REVEALS;
 	const canPayWiden =
 		state.pageWidenOwed &&
 		growth === "widen" &&
@@ -1468,6 +1567,7 @@ export const noteSettled = (
 			(pageWidenOwed ||
 				(invisible && state.chainInvisible + 1 < MAX_CHAIN_INVISIBLE) ||
 				!state.retained),
+		backfilling: state.backfilling && !state.turnedAround && !state.retained,
 	};
 };
 
@@ -1499,6 +1599,7 @@ export const noteFailed = (state: PagingState): PagingState => ({
 	retained: false,
 	turnedAround: false,
 	continuation: false,
+	backfilling: false,
 	actFetchSpent: false,
 	// Nothing landed, so nothing is owed. A rule-6 widen here would spend the
 	// reader's trust on rows the failure did not produce.
@@ -1537,6 +1638,7 @@ export const noteAborted = (state: PagingState): PagingState => ({
 	retained: false,
 	turnedAround: false,
 	continuation: false,
+	backfilling: false,
 	actFetchSpent: false,
 	pageWidenOwed: false,
 });

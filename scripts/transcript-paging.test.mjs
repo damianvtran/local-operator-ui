@@ -35,10 +35,12 @@ const paging = await import(
 );
 const {
 	ANCHOR_EPSILON_PX,
+	BACKFILL_VIEWPORTS,
 	INVISIBLE_GROWTH_MIN_PX,
 	INVISIBLE_GROWTH_FRACTION,
 	INVISIBLE_PAINT_MIN_ROWS,
 	MAX_ACT_ASKS,
+	MAX_BACKFILL_FETCH,
 	MAX_CHAIN_INVISIBLE,
 	MAX_CHAIN_REVEALS,
 	MAX_CHAIN_WIDEN,
@@ -50,6 +52,7 @@ const {
 	TRAVEL_MIN_PX,
 	anchorDrift,
 	anchorDriftForCurrentInput,
+	backfillOverflowPx,
 	decide,
 	initialPagingState,
 	isExhausted,
@@ -2281,4 +2284,153 @@ test("D2: actTravelled needs TRAVEL_MIN_PX of proof, not one pixel", () => {
 		"none",
 		"and the stop-door stays shut for it",
 	);
+});
+
+test("automatic backfill targets one full viewport of overflow above the resting screen", () => {
+	assert.equal(BACKFILL_VIEWPORTS, 1);
+	assert.equal(backfillOverflowPx(0), 0);
+	assert.equal(backfillOverflowPx(800), 800);
+	assert.equal(backfillOverflowPx(750.2), 751);
+	assert.ok(MAX_BACKFILL_FETCH <= MAX_ACT_ASKS);
+});
+
+test("backfilling widens local rows before fetching durable pages even when scrollable at the tail", () => {
+	let state = { ...initialPagingState(), backfilling: true };
+	const underfilledWithHidden = geo({
+		scrollable: true,
+		underfilled: true,
+		followingTail: true,
+		distanceFromTopPx: 200,
+		hiddenRows: 40,
+		hasMore: true,
+	});
+	assert.equal(
+		slotClaimsLoad(state, underfilledWithHidden, 0),
+		true,
+		"slot claims load while backfill can widen",
+	);
+	const first = decide(state, underfilledWithHidden, 0);
+	assert.equal(first.action, "widen");
+	assert.equal(first.state.backfilling, true);
+	assert.equal(first.state.clampLatched, false);
+
+	state = noteSettled(first.state, { network: false, paintedDelta: 20 });
+	assert.equal(state.backfilling, true);
+
+	const underfilledNoHidden = geo({
+		scrollable: true,
+		underfilled: true,
+		followingTail: true,
+		distanceFromTopPx: 400,
+		hiddenRows: 0,
+		hasMore: true,
+	});
+	assert.equal(slotClaimsLoad(state, underfilledNoHidden, 10), true);
+	const second = decide(state, underfilledNoHidden, 10);
+	assert.equal(second.action, "fetch");
+	assert.equal(second.state.backfilling, true);
+	assert.equal(
+		second.state.actFetchSpent,
+		false,
+		"automatic backfill does not pre-spend a reader act's fetch budget",
+	);
+
+	state = noteSettled(second.state, {
+		network: true,
+		hiddenRowsAfter: 0,
+		paintedDelta: 20,
+	});
+	const filled = geo({
+		scrollable: true,
+		underfilled: false,
+		followingTail: true,
+		distanceFromTopPx: 900,
+		hiddenRows: 0,
+		hasMore: true,
+	});
+	assert.equal(slotClaimsLoad(state, filled, 20), false);
+	const third = decide(state, filled, 20);
+	assert.equal(third.action, "none");
+	assert.equal(third.state.backfilling, false);
+});
+
+test("backfilling is bounded by MAX_BACKFILL_FETCH and yields immediately to reader input, failure, or abort", () => {
+	let state = { ...initialPagingState(), backfilling: true };
+	const underfilled = geo({
+		scrollable: true,
+		underfilled: true,
+		followingTail: true,
+		distanceFromTopPx: 100,
+		hiddenRows: 0,
+		hasMore: true,
+	});
+	let fetches = 0;
+	for (let i = 0; i < MAX_BACKFILL_FETCH + 4; i += 1) {
+		const step = decide(state, underfilled, i * 10);
+		state = step.state;
+		if (step.action === "none") break;
+		assert.equal(step.action, "fetch");
+		fetches += 1;
+		state = noteSettled(state, { network: true, paintedDelta: 2 });
+	}
+	assert.equal(fetches, MAX_BACKFILL_FETCH);
+	assert.equal(state.backfilling, false);
+	assert.equal(slotClaimsLoad(state, underfilled, 999), false);
+
+	// Reader input in any direction cancels backfill immediately.
+	const active = { ...initialPagingState(), backfilling: true };
+	assert.equal(wheelUp(active, 50).backfilling, false);
+	assert.equal(
+		noteInput(active, {
+			direction: "down",
+			continuous: true,
+			deliberate: false,
+			atHardTop: false,
+			travelledPx: 20,
+			at: 50,
+		}).backfilling,
+		false,
+	);
+	assert.equal(
+		noteInput(active, {
+			direction: "up",
+			continuous: false,
+			deliberate: "history-control",
+			atHardTop: false,
+			travelledPx: 0,
+			at: 50,
+		}).backfilling,
+		false,
+	);
+	// Clamped press also clears backfilling.
+	assert.equal(
+		noteInput(
+			{ ...active, clampLatched: true, lastInputAt: 40 },
+			{
+				direction: "up",
+				continuous: true,
+				deliberate: false,
+				atHardTop: true,
+				travelledPx: 0,
+				at: 50,
+			},
+		).backfilling,
+		false,
+	);
+	// Failure and abort clear backfilling.
+	assert.equal(noteFailed({ ...active, busy: true }).backfilling, false);
+	assert.equal(noteAborted({ ...active, busy: true }).backfilling, false);
+	// Leaving the tail exits backfilling cleanly.
+	const offTail = decide(
+		active,
+		geo({
+			scrollable: true,
+			underfilled: true,
+			followingTail: false,
+			distanceFromTopPx: 100,
+		}),
+		60,
+	);
+	assert.equal(offTail.action, "none");
+	assert.equal(offTail.state.backfilling, false);
 });

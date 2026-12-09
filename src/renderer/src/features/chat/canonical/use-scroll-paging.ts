@@ -13,12 +13,14 @@ import type { OlderHistoryState } from "./older-history-slot";
 import {
 	type AnchorSample,
 	HARD_TOP_PX,
+	MAX_AUTO_ATTEMPTS,
 	type PagingGeometry,
 	type PagingState,
 	SETTLE_MS,
 	TAIL_EPS_PX,
 	anchorDrift,
 	anchorDriftForCurrentInput,
+	backfillOverflowPx,
 	decide,
 	initialPagingState,
 	noteAborted,
@@ -365,7 +367,20 @@ export function useScrollPaging({
 	const state = useRef<PagingState>(initialPagingState());
 	// Bumped by the session-change reset below; see the guard on the ask's outcome.
 	const sessionEpoch = useRef(0);
-	const opening = useRef({ pending: true, ready: false });
+	// Committed backfill eligibility (`openingPresentation === "ready"` with
+	// proven, non-pending, non-failed rows). Updated in `useLayoutEffect` so an
+	// abandoned render never starts backfill.
+	const backfillReady = useRef(false);
+	// Anti-spin episode ledger: when a backfill episode ends while still
+	// underfilled (hit budget, failed, or aborted), record the geometry so
+	// unchanged renders do not spin. Cleared as soon as geometry shrinks, the
+	// viewport grows, history appears, failure clears, or the view resets.
+	const backfillStoppedAt = useRef<{
+		clientHeight: number;
+		scrollHeight: number;
+		hiddenRows: number;
+		hasMore: boolean;
+	} | null>(null);
 	// The slot's rendered state is the only thing this hook publishes, so it is
 	// the only thing that re-renders the transcript. Everything else lives in
 	// refs: a demand arming or a settle timer firing must not repaint a list
@@ -445,6 +460,7 @@ export function useScrollPaging({
 	const live = useRef({
 		hiddenRows,
 		hasMore,
+		loadingOlder,
 		onWiden,
 		onLoadOlder,
 		onLoadOlderOutcome,
@@ -454,6 +470,7 @@ export function useScrollPaging({
 	live.current = {
 		hiddenRows,
 		hasMore,
+		loadingOlder,
 		onWiden,
 		onLoadOlder,
 		onLoadOlderOutcome,
@@ -546,12 +563,15 @@ export function useScrollPaging({
 		// of the content is what is left of the overflow after the reader's own
 		// displacement.
 		const fromTail = Math.abs(scrollTop);
+		const overflowPx = Math.max(0, scrollHeight - clientHeight);
 		return {
 			distanceFromTopPx: Math.max(0, scrollHeight - clientHeight - fromTail),
 			clientHeight,
 			hiddenRows: live.current.hiddenRows,
 			hasMore: live.current.hasMore,
 			scrollable: scrollHeight - clientHeight > 1,
+			underfilled:
+				clientHeight > 0 && overflowPx < backfillOverflowPx(clientHeight),
 			followingTail: fromTail <= TAIL_EPS_PX,
 		};
 	}, [containerRef]);
@@ -879,28 +899,9 @@ export function useScrollPaging({
 		if (pump.current) return;
 		pump.current = requestAnimationFrame(() => {
 			pump.current = 0;
+			const el = containerRef.current;
 			const geo = measure();
-			if (!geo) return;
-			if (
-				opening.current.pending &&
-				opening.current.ready &&
-				geo.clientHeight > 0
-			) {
-				// Clause L gets one chance on the first authoritative paint, not on
-				// the empty skeleton or a later resize. A full first paint spends the
-				// chance without starting a chain. The pump still owns all growth.
-				opening.current.pending = false;
-				if (
-					!geo.scrollable &&
-					geo.followingTail &&
-					!navigating.current &&
-					!flying.current &&
-					!state.current.busy &&
-					(geo.hiddenRows > 0 || geo.hasMore)
-				) {
-					state.current = { ...state.current, continuation: true };
-				}
-			}
+			if (!el || !geo) return;
 			/*
 			 * ONE clock for the decision and for the paint it drives (agent review
 			 * round 1, R1-1). `decide` and `slotClaimsLoad` both read `now` against
@@ -911,8 +912,93 @@ export function useScrollPaging({
 			 * provably identical.
 			 */
 			const frameNow = performance.now();
+			const stopped = backfillStoppedAt.current;
+			if (stopped !== null) {
+				const clearStop =
+					!geo.underfilled ||
+					el.scrollHeight < stopped.scrollHeight - 1 ||
+					geo.clientHeight > stopped.clientHeight + 1 ||
+					(!stopped.hasMore && geo.hasMore) ||
+					(stopped.hiddenRows === 0 && geo.hiddenRows > 0);
+				if (clearStop) {
+					backfillStoppedAt.current = null;
+				}
+			}
+			if (
+				state.current.backfilling &&
+				!state.current.busy &&
+				(!backfillReady.current || navigating.current || flying.current)
+			) {
+				state.current = {
+					...state.current,
+					backfilling: false,
+					continuation: false,
+					pageWidenOwed: false,
+				};
+			}
+			if (
+				state.current.backfilling &&
+				!state.current.busy &&
+				live.current.loadingOlder
+			) {
+				setRevealInFlight(true);
+				return;
+			}
+			let backfillDeferred = false;
+			const canBackfill =
+				backfillReady.current &&
+				!live.current.loadingOlder &&
+				!state.current.backfilling &&
+				!state.current.busy &&
+				!state.current.armed &&
+				!state.current.retained &&
+				!state.current.pageWidenOwed &&
+				!navigating.current &&
+				!flying.current &&
+				state.current.failures < MAX_AUTO_ATTEMPTS &&
+				geo.clientHeight > 0 &&
+				geo.followingTail &&
+				geo.underfilled === true &&
+				(geo.hiddenRows > 0 || geo.hasMore) &&
+				backfillStoppedAt.current === null;
+			if (canBackfill) {
+				if (
+					Number.isFinite(state.current.lastInputAt) &&
+					frameNow - state.current.lastInputAt < SETTLE_MS
+				) {
+					// Never fight an active reader gesture; re-check once input settles.
+					backfillDeferred = true;
+				} else {
+					state.current = {
+						...state.current,
+						backfilling: true,
+						continuation: false,
+						chainWiden: 0,
+						chainFetch: 0,
+						chainInvisible: 0,
+						actAsks: 0,
+						revealsThisAct: 0,
+						actFetchSpent: false,
+					};
+				}
+			}
+			const wasBackfilling = state.current.backfilling;
 			const { action, state: next } = decide(state.current, geo, frameNow);
 			state.current = next;
+			if (
+				wasBackfilling &&
+				!next.backfilling &&
+				action === "none" &&
+				geo.underfilled === true &&
+				(geo.hiddenRows > 0 || geo.hasMore)
+			) {
+				backfillStoppedAt.current = {
+					clientHeight: geo.clientHeight,
+					scrollHeight: el.scrollHeight,
+					hiddenRows: geo.hiddenRows,
+					hasMore: geo.hasMore,
+				};
+			}
 			/*
 			 * The slot's paint follows the policy's own view of what is on its way:
 			 * a reveal just dispatched, one in flight, one owed, or a demand that is
@@ -953,7 +1039,8 @@ export function useScrollPaging({
 			setRevealInFlight(
 				action !== "none" || slotClaimsLoad(next, geo, frameNow),
 			);
-			const waitsForSettle = next.armed || next.pageWidenOwed;
+			const waitsForSettle =
+				next.armed || next.pageWidenOwed || backfillDeferred;
 			if (!waitsForSettle && settleTimer.current) {
 				// Another frame already answered or retired the demand. The old
 				// wakeup cannot contribute to this act (or the next one).
@@ -964,10 +1051,8 @@ export function useScrollPaging({
 				// An armed demand waiting only on the settle debounce needs someone to
 				// ask again once the debounce expires: no further input is coming, by
 				// definition of having settled. So does a rule-6 debt whose landing
-				// decide fell inside the debounce (round-1 review F1): the widen that
-				// shows the just-fetched rows is owed to the reader NOW, and without
-				// this it waited for the next arbitrary event — input, a resize, a
-				// content change — while the slot sat on "Loading earlier messages".
+				// decide fell inside the debounce (round-1 review F1), or an eligible
+				// backfill waiting for recent reader input to settle.
 				if (waitsForSettle && !settleTimer.current) {
 					settleTimer.current = window.setTimeout(() => {
 						settleTimer.current = 0;
@@ -976,7 +1061,9 @@ export function useScrollPaging({
 				}
 				return;
 			}
-			holdAnchor();
+			// Backfill only runs while pinned to the tail, where column-reverse keeps
+			// `scrollTop === 0` without a top-row anchor hold.
+			if (!next.backfilling) holdAnchor();
 			if (action === "widen") {
 				const before = live.current.hiddenRows;
 				/*
@@ -1123,11 +1210,30 @@ export function useScrollPaging({
 			// A generation rather than the key itself: A -> B -> A returns to an equal
 			// key with a policy state that was reset twice in between.
 			const askedFor = sessionEpoch.current;
+			const dispatchedBackfill = next.backfilling;
 			const commitBefore = commitSeq.current;
+			const recordBackfillStop = () => {
+				if (!dispatchedBackfill) return;
+				const currentEl = containerRef.current;
+				if (!currentEl) return;
+				const currentGeo = measure();
+				if (
+					currentGeo?.underfilled &&
+					(currentGeo.hiddenRows > 0 || currentGeo.hasMore)
+				) {
+					backfillStoppedAt.current = {
+						clientHeight: currentGeo.clientHeight,
+						scrollHeight: currentEl.scrollHeight,
+						hiddenRows: currentGeo.hiddenRows,
+						hasMore: currentGeo.hasMore,
+					};
+				}
+			};
 			void ask().then((outcome) => {
 				if (sessionEpoch.current !== askedFor) return;
 				if (outcome.kind === "failed") {
 					state.current = noteFailed(state.current);
+					recordBackfillStop();
 					/*
 					 * A failure is the present fact again, so a reveal that had
 					 * superseded an earlier one no longer speaks for this state: the
@@ -1141,6 +1247,7 @@ export function useScrollPaging({
 				}
 				if (outcome.kind !== "applied") {
 					state.current = noteAborted(state.current);
+					recordBackfillStop();
 					requestAnimationFrame(schedule);
 					return;
 				}
@@ -1230,9 +1337,6 @@ export function useScrollPaging({
 			continuous: boolean,
 			deliberate: PagingState["deliberate"] = false,
 		) => {
-			// A reader who has already acted owns pagination, even if the first
-			// authoritative page has not caught up with their input yet.
-			opening.current.pending = false;
 			const el = containerRef.current;
 			const at = performance.now();
 			const geo = measure();
@@ -1333,7 +1437,7 @@ export function useScrollPaging({
 	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
-		opening.current.pending = true;
+		backfillStoppedAt.current = null;
 		anchor.current = {
 			sample: null,
 			until: 0,
@@ -1364,7 +1468,7 @@ export function useScrollPaging({
 	}, [sessionKey, viewEpoch]);
 
 	const hasOpeningRows = rowCount > 0;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new view owns a fresh opening even if its presentation matches the old view's
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-evaluate backfill on view identity changes too
 	useLayoutEffect(() => {
 		// Publish the committed presentation, not a render that React might
 		// abandon. The frame measures geometry after the pane's restore effects.
@@ -1372,15 +1476,12 @@ export function useScrollPaging({
 			openingPresentation === "ready" &&
 			hydrationProven &&
 			hasOpeningRows &&
-			!historyReadPending;
-		opening.current.ready = ready;
-		if (
-			openingPresentation === "skip" ||
-			(ready && (loadingOlder || olderFailed))
-		) {
-			opening.current.pending = false;
+			!historyReadPending &&
+			!olderFailed;
+		backfillReady.current = ready;
+		if ((ready && !loadingOlder) || (!ready && state.current.backfilling)) {
+			schedule();
 		}
-		if (ready && opening.current.pending) schedule();
 	}, [
 		sessionKey,
 		viewEpoch,
@@ -1408,8 +1509,16 @@ export function useScrollPaging({
 	 * moment the local rows run out and the ask behind them fails, which is the
 	 * honest statement of the backend being down.
 	 */
+	const prevOlderFailed = useRef(olderFailed);
 	useEffect(() => {
-		if (olderFailed) setFailureSuperseded(false);
+		if (olderFailed) {
+			setFailureSuperseded(false);
+		} else if (prevOlderFailed.current) {
+			// A failure cleared (e.g. reader retried or transport recovered): allow a
+			// fresh backfill episode if the pane is still underfilled.
+			backfillStoppedAt.current = null;
+		}
+		prevOlderFailed.current = olderFailed;
 	}, [olderFailed]);
 
 	/*
@@ -1643,7 +1752,7 @@ export function useScrollPaging({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: values are read through a ref by design
 	useEffect(() => {
 		schedule();
-	}, [schedule, hiddenRows, hasMore]);
+	}, [schedule, hiddenRows, hasMore, rowCount]);
 
 	/*
 	 * Correct the anchor BEFORE the browser paints the rows that moved it.

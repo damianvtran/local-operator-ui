@@ -38,6 +38,8 @@ const bootstrapDOM = new JSDOM("<!doctype html>", {
 });
 const { window } = bootstrapDOM;
 const originals = new Map();
+const rafQueue = [];
+let nextRafId = 1;
 const shims = {
 	window,
 	document: window.document,
@@ -53,8 +55,15 @@ const shims = {
 	localStorage: window.localStorage,
 	navigator: window.navigator,
 	getComputedStyle: window.getComputedStyle.bind(window),
-	requestAnimationFrame: () => 0,
-	cancelAnimationFrame: () => {},
+	requestAnimationFrame: (callback) => {
+		const id = nextRafId++;
+		rafQueue.push({ id, callback });
+		return id;
+	},
+	cancelAnimationFrame: (id) => {
+		const idx = rafQueue.findIndex((entry) => entry.id === id);
+		if (idx >= 0) rafQueue.splice(idx, 1);
+	},
 	IS_REACT_ACT_ENVIRONMENT: true,
 	ResizeObserver: class {
 		observe() {}
@@ -72,6 +81,14 @@ const shims = {
 		dispatchEvent: () => false,
 	}),
 };
+const flushFrames = (rounds = 4) => {
+	for (let r = 0; r < rounds && rafQueue.length > 0; r += 1) {
+		const batch = rafQueue.splice(0);
+		act(() => {
+			for (const entry of batch) entry.callback(0);
+		});
+	}
+};
 for (const [key, value] of Object.entries(shims)) {
 	originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
 	Object.defineProperty(globalThis, key, {
@@ -82,6 +99,8 @@ for (const [key, value] of Object.entries(shims)) {
 }
 /* `useMediaQuery` inside the working line reads the jsdom window's, not the global. */
 window.matchMedia ??= shims.matchMedia;
+window.requestAnimationFrame = shims.requestAnimationFrame;
+window.cancelAnimationFrame = shims.cancelAnimationFrame;
 const { createRoot } = await import("react-dom/client");
 after(() => {
 	bootstrapDOM.window.close();
@@ -141,11 +160,13 @@ await unlink(bundlePath);
 
 const TS = 1_760_000_000_000;
 
-const transcriptOf = (records, hasMore = false) => ({
+const transcriptOf = (records, hasMore = false, viewEpoch = 0) => ({
 	records,
 	index: new Map(records.map((record, position) => [record.id, position])),
 	generation: 1,
-	oldestId: null,
+	viewEpoch,
+	oldestId: records[0]?.id ?? null,
+	oldestTs: records[0]?.ts ?? 0,
 	hasMore,
 	argsByCall: new Map(),
 });
@@ -183,15 +204,19 @@ const element = (records, over = {}) =>
 		QueryClientProvider,
 		{ client: queryClient },
 		h(CanonicalTranscript, {
-			transcript: transcriptOf(records, over.hasMore),
+			frontend: over.frontend ?? null,
+			pagingSessionId: over.pagingSessionId,
+			pagingNewSession: over.pagingNewSession,
+			restoredScroll: over.restoredScroll,
+			transcript: transcriptOf(records, over.hasMore, over.viewEpoch ?? 0),
 			gate: null,
-			waiting: false,
+			waiting: over.waiting ?? false,
 			loadingOlder: over.loadingOlder ?? false,
 			olderFailed: over.olderFailed ?? false,
 			olderTransportDown: over.olderTransportDown,
 			hydrationProven: over.hydrationProven ?? true,
-			onLoadOlder: async () => true,
-			containerRef: { current: null },
+			onLoadOlder: over.onLoadOlder ?? (async () => true),
+			containerRef: over.containerRef ?? { current: null },
 			isSmallView: false,
 			status: over.status ?? "live",
 			failure: null,
@@ -212,15 +237,22 @@ const mount = (records, over = {}) => {
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const root = createRoot(container);
-	act(() => root.render(element(records, over)));
+	const containerRef = over.containerRef ?? { current: null };
+	let currentRecords = records;
+	let currentOver = { ...over, containerRef };
+	act(() => root.render(element(currentRecords, currentOver)));
 	return {
 		container,
+		containerRef,
 		// The snapshot's commit: same pane, the rows now the owner's and the paint's
 		// own claim withdrawn.
-		confirm: (next = {}, nextRecords = records) => {
-			act(() => root.render(element(nextRecords, { ...over, ...next })));
+		confirm: (next = {}, nextRecords = currentRecords) => {
+			currentRecords = nextRecords;
+			currentOver = { ...currentOver, ...next };
+			act(() => root.render(element(currentRecords, currentOver)));
 		},
 		unmount: () => {
+			rafQueue.length = 0;
 			act(() => root.unmount());
 			container.remove();
 		},
@@ -455,4 +487,225 @@ test("a heavy transcript the cache cannot keep whole lands bottom-packed", () =>
 		`the column that paints this suffix must be bottom-packed: got \`${column(container)?.className}\``,
 	);
 	unmount();
+});
+
+test("reconnect frontend:null -> same session_id preserves widened window while switch A->B and /clear reset synchronously", (t) => {
+	// Disable DOM virtualization in this jsdom test (which has no layout engine to
+	// match mocked scrollHeight against estimated slot heights) so DOM presence
+	// reflects CanonicalTranscript's exact `windowSize` slice.
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => window.localStorage.removeItem("canonicalTranscriptDomWindow"));
+
+	// 120 rows = 60 turns, so initial WINDOW (60) hides turn 0 (`old-user:0`).
+	const sessionA = withEarlierTurns(59);
+	const sessionB = Array.from({ length: 50 }, (_, i) => [
+		userRecord(`b-user:${i}`),
+		answerRecord(`b-answer:${i}`),
+	]).flat();
+	const { container, containerRef, confirm, unmount } = mount(sessionA, {
+		frontend: { session_id: "session-a" },
+		pagingSessionId: "session-a",
+	});
+	t.after(unmount);
+	assert.equal(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		null,
+		"initial window hides rows beyond WINDOW (60)",
+	);
+
+	// Widen the window via the real Load earlier messages button.
+	const scroller = containerRef.current;
+	assert.ok(scroller, "scroller ref attached");
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 800 },
+		scrollHeight: { configurable: true, value: 1600 },
+		scrollTop: { configurable: true, writable: true, value: -800 },
+	});
+	const loadButton = Array.from(container.querySelectorAll("button")).find(
+		(b) => LOAD_EARLIER.test(b.textContent ?? ""),
+	);
+	assert.ok(loadButton, "Load earlier messages control renders");
+	act(() => loadButton.click());
+	flushFrames(6);
+	assert.ok(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		"after widening, the oldest turn is visible",
+	);
+
+	// Reconnect gap flips frontend to null and then restores the same session_id.
+	confirm({ frontend: null, status: "connecting" });
+	assert.ok(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		"reconnect gap (frontend: null) must not unload windowSize back to WINDOW",
+	);
+	confirm({ frontend: { session_id: "session-a" }, status: "live" });
+	assert.ok(
+		container.querySelector('[data-record-id="old-user:0"]'),
+		"reconnect snapshot for the same session keeps all widened turns mounted",
+	);
+
+	// Genuine conversation switch A -> B synchronously resets windowSize to WINDOW.
+	scroller.scrollTop = 0;
+	confirm(
+		{
+			frontend: { session_id: "session-b" },
+			pagingSessionId: "session-b",
+		},
+		sessionB,
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="b-user:0"]'),
+		null,
+		"genuine switch A -> B re-windows synchronously to WINDOW (60)",
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="b-user:19"]'),
+		null,
+		"row 38 (just older than WINDOW=60) is excluded",
+	);
+	assert.ok(
+		container.querySelector('[data-record-id="b-user:20"]'),
+		"row 40 (first row inside WINDOW=60) is mounted",
+	);
+	assert.ok(
+		container.querySelector('[data-record-id="b-answer:49"]'),
+		"newest rows of session B are mounted",
+	);
+
+	// Widen session B, then simulate /clear (viewEpoch 0 -> 1).
+	scroller.scrollTop = -800;
+	const loadB = Array.from(container.querySelectorAll("button")).find((b) =>
+		LOAD_EARLIER.test(b.textContent ?? ""),
+	);
+	assert.ok(loadB);
+	act(() => loadB.click());
+	flushFrames(6);
+	assert.ok(
+		container.querySelector('[data-record-id="b-user:0"]'),
+		"session B widened",
+	);
+	confirm({ viewEpoch: 1 }, sessionB);
+	assert.equal(
+		container.querySelector('[data-record-id="b-user:0"]'),
+		null,
+		"/clear (viewEpoch bump) resets windowSize cleanly to WINDOW",
+	);
+});
+
+test("live-tail growth and in-window expansion keep earlier turns mounted without swallowing loadOlder prepends", (t) => {
+	// Start with 10 visible turns (20 rows, well within WINDOW 60).
+	const initial = Array.from({ length: 10 }, (_, i) => [
+		userRecord(`turn-u:${i}`),
+		answerRecord(`turn-a:${i}`),
+	]).flat();
+	const { container, confirm, unmount } = mount(initial, {
+		frontend: { session_id: "live-session" },
+		pagingSessionId: "live-session",
+	});
+	t.after(unmount);
+	assert.ok(container.querySelector('[data-record-id="turn-u:0"]'));
+
+	// Append a heavy 70-row live turn (user + 68 tools + answer) at the tail,
+	// pushing total past WINDOW (60) to 90 rows, then settle it.
+	const heavyTurn = [
+		userRecord("heavy-user"),
+		...Array.from({ length: 68 }, (_, i) =>
+			heavyToolRecord(`heavy-t:${i}`, 32),
+		),
+		answerRecord("heavy-answer"),
+	];
+	confirm({ waiting: true }, [...initial, ...heavyTurn]);
+	assert.ok(
+		container.querySelector('[data-record-id="turn-u:0"]'),
+		"live-tail appends must not evict earlier visible turns",
+	);
+	confirm({ waiting: false }, [...initial, ...heavyTurn]);
+	assert.ok(
+		container.querySelector('[data-record-id="turn-u:0"]'),
+		"settling and collapsing the heavy turn keeps earlier visible turns mounted",
+	);
+
+	// In-window span expansion inserts 50 rows AFTER the oldest mounted row.
+	const expanded = [
+		initial[0],
+		...Array.from({ length: 50 }, (_, i) => heavyToolRecord(`span-t:${i}`, 16)),
+		...initial.slice(1),
+		...heavyTurn,
+	];
+	confirm({}, expanded);
+	assert.ok(
+		container.querySelector('[data-record-id="turn-u:0"]'),
+		"in-window span expansion retains the oldest mounted turn",
+	);
+
+	// A durable loadOlder prepend inserts 80 older rows BEFORE `turn-u:0`.
+	// Those prepended rows must land in `hidden` (not be swallowed by tail retention).
+	const olderPage = Array.from({ length: 40 }, (_, i) => [
+		userRecord(`prep-u:${i}`),
+		answerRecord(`prep-a:${i}`),
+	]).flat();
+	confirm({}, [...olderPage, ...expanded]);
+	assert.ok(
+		container.querySelector('[data-record-id="turn-u:0"]'),
+		"previously mounted anchor row stays mounted",
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="prep-u:0"]'),
+		null,
+		"loadOlder prepends before the mounted anchor land in hidden instead of being swallowed",
+	);
+	assert.match(column(container).textContent, LOAD_EARLIER);
+});
+
+test("pagingNewSession backfills once older history exists while restoredScroll.pinned=false stays skipped", (t) => {
+	let newChatLoads = 0;
+	const newChat = mount(SHORT, {
+		frontend: { session_id: "draft-promoted" },
+		pagingSessionId: "draft-promoted",
+		pagingNewSession: true,
+		hasMore: true,
+		onLoadOlder: async () => {
+			newChatLoads += 1;
+			return true;
+		},
+	});
+	t.after(newChat.unmount);
+	const scroller = newChat.containerRef.current;
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 800 },
+		scrollHeight: { configurable: true, value: 400 },
+		scrollTop: { configurable: true, writable: true, value: 0 },
+	});
+	newChat.confirm({ hasMore: true });
+	flushFrames(4);
+	assert.equal(
+		newChatLoads,
+		1,
+		"a chat created in this window still backfills once older history exists",
+	);
+
+	let restoredLoads = 0;
+	const restored = mount(SHORT, {
+		frontend: { session_id: "restored-session" },
+		pagingSessionId: "restored-session",
+		restoredScroll: { pinned: false, id: "user:1", offset: 40 },
+		hasMore: true,
+		onLoadOlder: async () => {
+			restoredLoads += 1;
+			return true;
+		},
+	});
+	t.after(restored.unmount);
+	Object.defineProperties(restored.containerRef.current, {
+		clientHeight: { configurable: true, value: 800 },
+		scrollHeight: { configurable: true, value: 400 },
+		scrollTop: { configurable: true, writable: true, value: 0 },
+	});
+	restored.confirm({ hasMore: true });
+	flushFrames(4);
+	assert.equal(
+		restoredLoads,
+		0,
+		"restoredScroll.pinned === false skips automatic backfill",
+	);
 });

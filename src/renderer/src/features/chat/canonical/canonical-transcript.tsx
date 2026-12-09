@@ -450,6 +450,44 @@ import {
 
 const WINDOW = 60;
 const WINDOW_STEP = 60;
+/**
+ * Upper bound on automatic live-tail window retention so long open sessions
+ * keep already-visible turns mounted across live appends/span expansions while
+ * DOM virtualization keeps mounted DOM nodes constant.
+ */
+const MAX_LIVE_TAIL_WINDOW = 2000;
+
+/**
+ * Find a previously mounted anchor row in `rows` in O(1) for the common tail
+ * append (`hintIndex`) and head prepend (`hintIndex + delta`) paths, falling
+ * back to a scan only when earlier edits shifted indices.
+ */
+function findMountedAnchorIndex(
+	rows: readonly Row[],
+	anchorId: string,
+	hintIndex: number,
+	prevTotal: number,
+): number {
+	if (
+		hintIndex >= 0 &&
+		hintIndex < rows.length &&
+		rows[hintIndex].record.id === anchorId
+	) {
+		return hintIndex;
+	}
+	const shifted = hintIndex + (rows.length - prevTotal);
+	if (
+		shifted >= 0 &&
+		shifted < rows.length &&
+		rows[shifted].record.id === anchorId
+	) {
+		return shifted;
+	}
+	for (let i = 0; i < rows.length; i += 1) {
+		if (rows[i].record.id === anchorId) return i;
+	}
+	return -1;
+}
 
 /*
  * THE ROW BODY'S STYLE, HOISTED SO IT HAS ONE IDENTITY (remote-lag close-out).
@@ -5521,8 +5559,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * forgets its entries through `forgetWatchedRun`/`forgetTurnCollapseOpen`,
 	 * which is an explicit event rather than an absent sample.
 	 */
-	const conversationKey = useRef(sessionId);
-	if (sessionId !== null) conversationKey.current = sessionId;
+	const rawIdentity =
+		pagingSessionId !== undefined ? (pagingSessionId ?? sessionId) : sessionId;
+	const conversationKey = useRef(rawIdentity);
+	if (rawIdentity !== null) conversationKey.current = rawIdentity;
 	const conversation = conversationKey.current;
 	const transcriptEpoch = useRef(transcript.viewEpoch);
 	transcriptEpoch.current = transcript.viewEpoch;
@@ -5632,8 +5672,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? remoteOwnedId(state.sessions, state.placementFacts, bridgeSessionId)
 			: false,
 	);
-	if (recovered.current.session !== sessionId) {
-		recovered.current = { session: sessionId, anchors: new Set() };
+	if (recovered.current.session !== conversation) {
+		recovered.current = { session: conversation, anchors: new Set() };
 	}
 	const painted = useMemo(
 		() =>
@@ -5891,8 +5931,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// conversation and then a short one leaves the short one mounting every row
 	// it has, and the paging state would be reasoning about a window that
 	// belongs to the previous transcript.
-	const [windowSession, setWindowSession] = useState(sessionId);
+	const [windowSession, setWindowSession] = useState(conversation);
+	const [windowEpoch, setWindowEpoch] = useState(transcript.viewEpoch);
 	const [windowSize, setWindowSize] = useState(WINDOW);
+	// Oldest row mounted in the last committed view for this `(conversation,
+	// viewEpoch)`. Used during render to retain already-visible turns when new
+	// rows append at the tail or expand in-window, without swallowing rows
+	// prepended before the anchor by `loadOlder`.
+	const mountedAnchorRef = useRef<{
+		conversation: string | null;
+		viewEpoch: TranscriptState["viewEpoch"];
+		startId: string | null;
+		index: number;
+		total: number;
+	}>({
+		conversation,
+		viewEpoch: transcript.viewEpoch,
+		startId: null,
+		index: 0,
+		total: 0,
+	});
 	/* The completion walk's budget, KEYED BY THE RUN it is walking (1b/B): the
 	 * run under the window's top edge owns the pages spent on it, so a
 	 * conversation that outlives its first walk can still complete the bars of
@@ -5908,11 +5966,53 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		viewEpoch: TranscriptState["viewEpoch"];
 		identity: InternalEpisodeIdentitySnapshot;
 	} | null>(null);
-	if (windowSession !== sessionId) {
-		setWindowSession(sessionId);
+	let resetWindow = false;
+	if (
+		(windowSession !== null && windowSession !== conversation) ||
+		windowEpoch !== transcript.viewEpoch
+	) {
+		setWindowSession(conversation);
+		setWindowEpoch(transcript.viewEpoch);
 		setWindowSize(WINDOW);
 		alignWalk.current = initialAlignWalkState();
 		announcedPlan.current = null;
+		mountedAnchorRef.current = {
+			conversation,
+			viewEpoch: transcript.viewEpoch,
+			startId: null,
+			index: 0,
+			total: 0,
+		};
+		resetWindow = true;
+	} else if (windowSession !== conversation) {
+		// Adopting the first non-null id (mount / draft admission) keeps the
+		// current window intact instead of unloading visible rows.
+		setWindowSession(conversation);
+	}
+	if (!resetWindow && !missing && !holdFiltering && rows.length > 0) {
+		const anchor = mountedAnchorRef.current;
+		if (
+			anchor.startId !== null &&
+			anchor.viewEpoch === transcript.viewEpoch &&
+			(anchor.conversation === conversation || anchor.conversation === null)
+		) {
+			const startIdx = findMountedAnchorIndex(
+				rows,
+				anchor.startId,
+				anchor.index,
+				anchor.total,
+			);
+			if (startIdx >= 0) {
+				const retainedSize = rows.length - startIdx;
+				const cappedTarget = Math.min(
+					retainedSize,
+					Math.max(windowSize, MAX_LIVE_TAIL_WINDOW),
+				);
+				if (cappedTarget > windowSize) {
+					setWindowSize(cappedTarget);
+				}
+			}
+		}
 	}
 	/*
 	 * THE FOLD-OPEN REGISTRY, keyed to the conversation and reset the same
@@ -6024,7 +6124,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		>;
 		priorQgMountKeys: Map<string, string>;
 	}>({
-		sessionId,
+		sessionId: conversation,
 		viewEpoch: transcript.viewEpoch,
 		evidence: captureInternalEpisodeIdentity([], new Set()),
 		priorQgTailKeys: new Map(),
@@ -6033,11 +6133,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// A changed clear epoch invalidates evidence; an unchanged epoch proves
 	// NOTHING about hydration, adoption, row order or segmentation continuity.
 	if (
-		internalEpisodeKeys.current.sessionId !== sessionId ||
+		internalEpisodeKeys.current.sessionId !== conversation ||
 		internalEpisodeKeys.current.viewEpoch !== transcript.viewEpoch
 	)
 		internalEpisodeKeys.current = {
-			sessionId,
+			sessionId: conversation,
 			viewEpoch: transcript.viewEpoch,
 			evidence: captureInternalEpisodeIdentity([], new Set()),
 			priorQgTailKeys: new Map(),
@@ -6843,6 +6943,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		filterHeld: holdFiltering,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
+	useLayoutEffect(() => {
+		if (missing || holdPlaceholder || holdFiltering || visible.length === 0) {
+			mountedAnchorRef.current = {
+				conversation,
+				viewEpoch: transcript.viewEpoch,
+				startId: null,
+				index: 0,
+				total: 0,
+			};
+			return;
+		}
+		mountedAnchorRef.current = {
+			conversation,
+			viewEpoch: transcript.viewEpoch,
+			startId: visible[0]?.record.id ?? null,
+			index: total - visible.length,
+			total,
+		};
+	}, [
+		conversation,
+		holdFiltering,
+		holdPlaceholder,
+		missing,
+		total,
+		transcript.viewEpoch,
+		visible,
+	]);
 	// Only a committed, paintable view can lend its layout to a durable receipt.
 	// An abandoned render, a different route or a history reset cannot claim it.
 	useLayoutEffect(() => {
@@ -7094,8 +7221,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const pageMatchesSelection =
 		pagingSessionId === undefined ||
 		(pagingSessionId !== null && sessionId === pagingSessionId);
+	const hasOlderHistory = Boolean(transcript.hasMore) || hidden > 0;
 	const openingPresentation =
-		pagingNewSession || restoredScroll?.pinned === false
+		restoredScroll?.pinned === false || (pagingNewSession && !hasOlderHistory)
 			? "skip"
 			: pageMatchesSelection &&
 					showOlderHistory &&
@@ -8108,7 +8236,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		internalEpisodeKeys.current = {
-			sessionId,
+			sessionId: conversation,
 			viewEpoch: transcript.viewEpoch,
 			evidence: captureInternalEpisodeIdentity(
 				episodes.map((segment) => ({
@@ -8138,7 +8266,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		performance.clearMarks("lop:transcript:plan:end");
 		performance.clearMeasures("lop:transcript:plan");
 		return plan;
-	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
+	}, [collapseKey, conversation, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
 	// Auto-hydrate visible unhydrated bars whose key is already remembered open
 	// in `openRuns` (e.g. restored from `turn-collapse-open.ts` after a paint
