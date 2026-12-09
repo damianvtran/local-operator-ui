@@ -1761,6 +1761,25 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 }
 
 /*
+ * Balanced Overview tier (`1180px..1389px` inset width): `ChatContent` sets
+ * `data-overview-balanced="true"` and narrows `--lo-chat-measure` symmetrically
+ * on the chat host so transcript & composer stay dead-center in the full inset
+ * with a `12px` gap before the floating `264px` top-right Overview card.
+ *
+ * Bounding `[data-lo-composer-band]` to `calc(var(--lo-chat-measure) + 48px)`
+ * (`px-6` = `48px` horizontal inset) keeps the composer box at exact
+ * `--lo-chat-measure` width, centered in the inset, and reports the narrowed
+ * measure on its `@container/chatcol` container so `SessionStatusStrip`'s
+ * `SHED_RUNGS` shed cleanly without clipping — while `<CanonicalTranscript>`
+ * keeps its full-width `@container/chatcol` so `<CheckpointRail>` remains
+ * visible on the inline-start edge.
+ */
+[data-overview-balanced="true"] [data-lo-composer-band] {
+	max-width: calc(var(--lo-chat-measure) + 48px);
+	margin-inline: auto;
+}
+
+/*
  * The single token source for everything already ported to Tailwind.
  *
  * Colour comes in as `var(--lo-*)`, defined per theme in themes.generated.css

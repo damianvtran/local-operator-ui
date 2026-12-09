@@ -286,6 +286,11 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 			"one liveness element, and it is the top mark",
 		);
 		assert.equal(marks[0].getAttribute("aria-hidden"), "true");
+		assert.ok(
+			marks[0].className.includes("ms-1") &&
+				marks[0].className.includes("me-auto"),
+			"building mark aligns to the inline-start edge",
+		);
 
 		await rail.render({
 			checkpoints: [checkpoint({ id: "u1", seq: 10 })],
@@ -368,6 +373,15 @@ test("only user checkpoints render (completions are excluded defensively) at the
 			assert.ok(bar.className.includes("h-[1.5px]"), "the dash is 1.5px tall");
 			assert.ok(bar.className.includes("w-3"), "and 12px wide");
 			assert.ok(
+				bar.className.includes("ms-1") && bar.className.includes("me-auto"),
+				"the dash aligns to the inline-start edge",
+			);
+			assert.ok(
+				bar.className.includes("origin-left") &&
+					bar.className.includes("rtl:origin-right"),
+				"the dash scales inward from the inline-start edge",
+			);
+			assert.ok(
 				bar.className.includes("scale-x-50"),
 				"rest dash scales down to 6px",
 			);
@@ -380,12 +394,10 @@ test("only user checkpoints render (completions are excluded defensively) at the
 		/* The pointer must reach the ticks and nothing else on the rail. */
 		assert.ok(rail.rail().className.includes("pointer-events-none"));
 		assert.ok(ticks[0].className.includes("pointer-events-auto"));
-		/* Default clearance sits at end-3; gutter clearance shifts to end-[308px]. */
-		assert.ok(rail.rail().className.includes("end-3"));
+		/* Rail sits along the inline-start edge (left in LTR, right in RTL). */
+		assert.ok(rail.rail().className.includes("start-3"));
+		assert.equal(rail.rail().className.includes("end-3"), false);
 		assert.equal(rail.rail().hasAttribute("data-rail-clear-overview"), false);
-		await rail.render({ checkpoints, clearOverviewGutter: true });
-		assert.ok(rail.rail().className.includes("end-[308px]"));
-		assert.equal(rail.rail().hasAttribute("data-rail-clear-overview"), true);
 
 		const dense = Array.from({ length: 267 }, (_, index) =>
 			checkpoint({
@@ -448,6 +460,68 @@ test("the memoised rail repaints on a live locale change (review round 1, M3)", 
 			rail.tick("u1").getAttribute("aria-label"),
 			"Aller à votre message du tour 3 sur 3",
 			"the rail kept its language after the locale changed",
+		);
+	} finally {
+		await rail.close();
+		setLocale("en");
+	}
+});
+
+test("hover/focus popover opens inward (right in LTR, left in RTL) with no collision flip", async () => {
+	const rail = await mountRail({
+		checkpoints: [
+			checkpoint({ id: "u1", turn: 1, seq: 0, text: "inward preview" }),
+		],
+	});
+	try {
+		/*
+		 * Give jsdom a spacious 1400x900 viewport and place the tick in the center
+		 * (x=700..724) so Floating UI's flip() middleware has >600px on both sides
+		 * and cannot mask a wrong `side` prop via edge-collision flipping.
+		 */
+		Object.defineProperty(rail.document.documentElement, "clientWidth", {
+			configurable: true,
+			value: 1400,
+		});
+		Object.defineProperty(rail.document.documentElement, "clientHeight", {
+			configurable: true,
+			value: 900,
+		});
+		const tick = rail.tick("u1");
+		tick.getBoundingClientRect = () => ({
+			x: 700,
+			y: 400,
+			top: 400,
+			left: 700,
+			right: 724,
+			bottom: 408,
+			width: 24,
+			height: 8,
+			toJSON() {
+				return this;
+			},
+		});
+
+		await rail.focusTick("u1");
+		const ltrCard = rail.dialog();
+		assert.ok(ltrCard, "LTR focus opens the preview tooltip");
+		assert.equal(
+			ltrCard.getAttribute("data-side"),
+			"right",
+			"LTR popover opens inward to the right of the left-edge rail",
+		);
+
+		await act(async () => {
+			setLocale("ur");
+		});
+		await rail.flush();
+		await rail.focusTick("u1");
+		const rtlCard = rail.dialog();
+		assert.ok(rtlCard, "RTL focus opens the preview tooltip");
+		assert.equal(
+			rtlCard.getAttribute("data-side"),
+			"left",
+			"RTL popover opens inward to the left of the right-edge rail",
 		);
 	} finally {
 		await rail.close();

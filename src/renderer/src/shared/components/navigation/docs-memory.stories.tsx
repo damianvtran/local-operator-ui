@@ -66,7 +66,10 @@ import {
 } from "@features/chat/chat-measure";
 import { ChatHeader } from "@features/chat/components/chat-header";
 import { ChatWorkspace } from "@features/chat/components/chat-workspace";
-import { OverviewCard } from "@features/chat/components/overview";
+import {
+	OverviewCard,
+	resolveOverviewBalancedMeasure,
+} from "@features/chat/components/overview";
 import { QuestionDock } from "@features/chat/components/trace/question-dock";
 import type { Message } from "@features/chat/types/message";
 import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
@@ -305,6 +308,7 @@ const MemoryPane: FC<{
 	canvasFileCount = null,
 }) => {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const overviewHostRef = useRef<HTMLDivElement>(null);
 	const rawSessionId = sessionId.split("/")[1] ?? sessionId;
 	const frontend = useMemo(
 		() =>
@@ -328,6 +332,23 @@ const MemoryPane: FC<{
 			overviewCardSections: {},
 			isRightCanvasOpen: false,
 		});
+	}, []);
+	useLayoutEffect(() => {
+		const host = overviewHostRef.current;
+		if (!host) return;
+		const sync = () => {
+			const width = host.getBoundingClientRect().width;
+			if (width > 0) {
+				host.style.setProperty(
+					"--lo-chat-measure",
+					`${resolveOverviewBalancedMeasure(width)}px`,
+				);
+			}
+		};
+		sync();
+		const observer = new ResizeObserver(sync);
+		observer.observe(host);
+		return () => observer.disconnect();
 	}, []);
 
 	const workspaceHeader = (
@@ -354,61 +375,61 @@ const MemoryPane: FC<{
 			<CodeRequestsProvider rows={codeRows}>
 				<ChatWorkspace header={workspaceHeader}>
 					<div
+						ref={overviewHostRef}
 						data-glass-region="canvas"
-						className="flex h-full min-h-0 grow flex-row overflow-hidden bg-canvas"
+						data-overview-balanced="true"
+						className="relative flex h-full min-h-0 grow flex-col overflow-hidden bg-canvas"
 					>
-						<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-							<CanonicalTranscript
-								transcript={transcriptOf(records)}
-								frontend={frontend}
-								gate={gate}
-								waiting={false}
-								starting={false}
-								loadingOlder={false}
-								onLoadOlder={async () => true}
-								containerRef={containerRef}
-								isSmallView={false}
-								status="live"
-								failure={null}
-								awaitingHydration={false}
-								hydrationProven={true}
-								conversationId={sessionId}
-								onReconnect={() => {}}
-							/>
-							{gate && (
-								<div
-									className={cn(
-										CHAT_COLUMN_CONTAINER,
-										CHAT_COLUMN_INSET,
-										"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
-									)}
-								>
-									{/* No session behind a story: answering is a no-op. */}
-									<QuestionDock
-										className={CHAT_MEASURE}
-										gate={gate}
-										answering={false}
-										answer={null}
-										onAnswer={() => {}}
-										sessionId={sessionId}
-									/>
-								</div>
-							)}
-							<MessageInput
-								isLoading={false}
-								messages={NONEMPTY}
-								conversationId={sessionId}
-								cwd="/workspace/invoices"
-								paneHasSession={true}
-								sessionStatus={{ frontend }}
-								onSendMessage={async () => true}
-								// The composer focuses itself by default, which paints a caret
-								// into a still frame (design D2).
-								autoFocus={false}
-							/>
-						</div>
+						<CanonicalTranscript
+							transcript={transcriptOf(records)}
+							frontend={frontend}
+							gate={gate}
+							waiting={false}
+							starting={false}
+							loadingOlder={false}
+							onLoadOlder={async () => true}
+							containerRef={containerRef}
+							isSmallView={false}
+							status="live"
+							failure={null}
+							awaitingHydration={false}
+							hydrationProven={true}
+							conversationId={sessionId}
+							onReconnect={() => {}}
+						/>
+						{gate && (
+							<div
+								className={cn(
+									CHAT_COLUMN_CONTAINER,
+									CHAT_COLUMN_INSET,
+									"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
+								)}
+							>
+								{/* No session behind a story: answering is a no-op. */}
+								<QuestionDock
+									className={CHAT_MEASURE}
+									gate={gate}
+									answering={false}
+									answer={null}
+									onAnswer={() => {}}
+									sessionId={sessionId}
+								/>
+							</div>
+						)}
+						<MessageInput
+							isLoading={false}
+							messages={NONEMPTY}
+							conversationId={sessionId}
+							cwd="/workspace/invoices"
+							paneHasSession={true}
+							sessionStatus={{ frontend }}
+							onSendMessage={async () => true}
+							// The composer focuses itself by default, which paints a caret
+							// into a still frame (design D2).
+							autoFocus={false}
+						/>
 						<OverviewCard
-							tier="sibling"
+							tier="balanced"
 							yieldedToCanvas={false}
 							conversationId={sessionId}
 							sessionId={rawSessionId}

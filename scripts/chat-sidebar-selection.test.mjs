@@ -1812,7 +1812,7 @@ const ROW_STATE_GROUNDS = [
 					"src/renderer/src/features/chat/components/overview/overview-card.tsx",
 					'data-overview-card="expanded"',
 				),
-				{ tier: "sibling", isGutter: false, isOverlay: false },
+				{ tier: "balanced", isGutter: false, isOverlay: false },
 			),
 		groundFile:
 			"src/renderer/src/features/chat/components/overview/overview-card.tsx",

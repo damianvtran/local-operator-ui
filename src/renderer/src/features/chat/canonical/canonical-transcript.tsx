@@ -1149,12 +1149,6 @@ export type CanonicalTranscriptProps = {
 	 * session handle to hand it, and a failure notice with no action is what
 	 * this surface is being fixed to stop showing.
 	 */
-	/**
-	 * When true, an expanded gutter `<OverviewCard>` occupies the trailing
-	 * `304px` (`end-2` + `296px` card width), so shift `<CheckpointRail>`
-	 * inline-start clear of it (`end-[308px]`).
-	 */
-	checkpointRailClearOverview?: boolean;
 	onReconnect: () => void;
 	/**
 	 * Where the missing notice's way out goes: the ROUTE move, owned by the page
@@ -5501,7 +5495,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	labelHoldLate,
 	labelMarked,
 	refusedAttachments = NO_REFUSALS,
-	checkpointRailClearOverview = false,
 	onReconnect,
 	onStartNewChat,
 }) => {
@@ -10158,7 +10151,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					building={checkpoints.building}
 					loadedIds={loadedCheckpointIds}
 					activeId={activeCheckpointId}
-					clearOverviewGutter={checkpointRailClearOverview}
 					/*
 					 * The callback itself, not an inline arrow (UI perf audit A6): the rail
 					 * is `memo`ised, and a fresh arrow each render would break the prop
