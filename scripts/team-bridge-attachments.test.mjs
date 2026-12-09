@@ -4508,26 +4508,71 @@ test("member preview: mixed carousel starts on the pressed file, wraps through m
 		);
 		const plot = filePreviewButton(view.element, "plot");
 		const dialog = () => document.querySelector(LIGHTBOX);
+		const strip = () =>
+			dialog().querySelector("[data-bridge-gallery-filmstrip]");
+		const slots = () => [...strip().querySelectorAll("button")];
+		const picture = () => dialog().querySelector("[data-image-viewport] img");
+		const feedback = () =>
+			dialog().querySelector("[data-bridge-gallery-feedback]");
+		const assertPosition = (index) => {
+			const position = `Image ${index} of 4`;
+			assert.equal(dialog().querySelector("h2").textContent, position);
+			assert.equal(
+				dialog().querySelector("[data-bridge-gallery-position]").textContent,
+				position,
+			);
+			assert.deepEqual(
+				[...strip().querySelectorAll('[aria-current="true"]')],
+				[slots()[index - 1]],
+			);
+			assert.ok(
+				slots()[index - 1].closest("li").classList.contains("ring-ink"),
+			);
+		};
 		plot.focus();
 		await press(plot);
-		assert.equal(dialog().querySelector("h2").textContent, "Image 3 of 4");
-		assert.ok(dialog().textContent.includes(m.t("ui.common.viewer.opening")));
-		assert.deepEqual(fileReads(), [
-			{
-				op: "team_bridge.attachment",
-				mode: "file",
-				tenantId: "tnt_1",
-				expectedAccountId: "acct_a",
-				conversationId: "bcv_1",
-				messageId: "bmsg_mixed",
-				attachmentId: "f_plot",
-			},
-		]);
+		assertPosition(3);
+		const loadingSurface = feedback();
+		assert.ok(loadingSurface.classList.contains("bg-sunken"));
+		assert.ok(
+			loadingSurface.textContent.includes(m.t("ui.common.viewer.opening")),
+		);
+		assert.equal(picture(), null, "no previous image flashes while loading");
+		assert.deepEqual(
+			slots().map((tile) => tile.getAttribute("aria-label")),
+			[1, 2, 3, 4].map((index) =>
+				m.t("ui.chat.canonical.lightbox.show_image", { index, count: 4 }),
+			),
+		);
+		assert.equal(
+			slots()[0].querySelector("img").src,
+			view.element.querySelector("img").src,
+			"the strip reuses the resolved native URL",
+		);
+		assert.deepEqual(
+			slots()
+				.slice(1)
+				.map((tile) => tile.textContent),
+			["2", "3", "4"],
+		);
+		assert.equal(strip().querySelectorAll("img").length, 1);
+		const scopedRead = {
+			op: "team_bridge.attachment",
+			mode: "file",
+			tenantId: "tnt_1",
+			expectedAccountId: "acct_a",
+			conversationId: "bcv_1",
+			messageId: "bmsg_mixed",
+		};
+		const plotRead = { ...scopedRead, attachmentId: "f_plot" };
+		const wrongRead = { ...scopedRead, attachmentId: "f_wrong" };
+		assert.deepEqual(fileReads(), [plotRead]);
 		await act(async () => resolvePlot(previewBytes(PNG)));
-		const plotUrl = dialog().querySelector("img").getAttribute("src");
+		const plotUrl = picture().getAttribute("src");
+		assert.equal(slots()[2].querySelector("img").src, plotUrl);
 		assert.ok(liveUrls.has(plotUrl));
 		await pressPreviewKey(dialog(), "ArrowLeft");
-		assert.equal(dialog().querySelector("h2").textContent, "Image 2 of 4");
+		assertPosition(2);
 		assert.ok(
 			dialog().querySelector('[data-attachment-placeholder="unavailable"]'),
 		);
@@ -4536,20 +4581,31 @@ test("member preview: mixed carousel starts on the pressed file, wraps through m
 			false,
 			"leaving a local preview revokes its URL",
 		);
+		assert.equal(slots()[2].querySelector("img"), null);
 		await press(control(dialog(), "Previous image"));
-		assert.equal(dialog().querySelector("h2").textContent, "Image 1 of 4");
-		await press(control(dialog(), "Previous image"));
-		assert.equal(dialog().querySelector("h2").textContent, "Image 4 of 4");
-		assert.ok(dialog().textContent.includes(m.t("ui.canvas.files.unreadable")));
+		assertPosition(1);
+		assert.ok(picture());
+
+		// A non-adjacent thumbnail jump authorizes that exact file, not its
+		// neighbors. Failed slots still have a selectable/current control.
+		await press(slots()[3]);
+		assertPosition(4);
+		assert.ok(feedback().classList.contains("bg-sunken"));
+		assert.ok(
+			feedback().textContent.includes(m.t("ui.canvas.files.unreadable")),
+		);
 		assert.equal(
-			dialog().querySelector("img"),
-			null,
-			"SVG bytes cannot become a raster blob",
+			feedback().querySelector("button").textContent,
+			m.t("ui.chat.image_actions.save_as"),
 		);
-		assert.deepEqual(
-			fileReads().map((request) => request.attachmentId),
-			["f_plot", "f_wrong"],
-		);
+		assert.equal(picture(), null, "SVG bytes cannot become a raster blob");
+		assert.equal(slots()[3].querySelector("img"), null);
+		assert.deepEqual(fileReads(), [plotRead, wrongRead]);
+		await press(control(dialog(), "Next image"));
+		assertPosition(1);
+		await press(control(dialog(), "Previous image"));
+		assertPosition(4);
+		assert.deepEqual(fileReads(), [plotRead, wrongRead, wrongRead]);
 		await pressPreviewKey(dialog(), "Escape");
 		await settle();
 		assert.equal(dialog(), null);
@@ -4559,6 +4615,11 @@ test("member preview: mixed carousel starts on the pressed file, wraps through m
 		assert.ok(dialog().querySelector("img"));
 		assert.equal(control(dialog(), "Previous image"), undefined);
 		assert.equal(control(dialog(), "Next image"), undefined);
+		assert.equal(strip(), null);
+		assert.equal(
+			dialog().querySelector("[data-bridge-gallery-position]"),
+			null,
+		);
 		assert.equal(fileReads().at(-1).messageId, "bmsg_neighbor");
 	} finally {
 		await view.close();
@@ -4632,6 +4693,39 @@ const memberPage = (files) =>
 			message({ id: "bmsg_member_canvas", conversation_id: dmRow.id, files }),
 		],
 	});
+
+test("member preview: pending and eligibility gates can reopen the same page without restoring its Canvas", async () => {
+	mediaCalls = [];
+	mediaAnswer = () => previewBytes(new TextEncoder().encode("# Ready receipt"));
+	const ready = memberPage([previewFile("f_gate", "gate-notes.md")]);
+	const pending = { ...ready, gatePending: true };
+	const ineligible = { ...ready, eligibility: "plan_required" };
+	const view = await mountPage(pending);
+	try {
+		const canvas = () => view.element.querySelector(ATTACHMENT_CANVAS);
+		const card = () => filePreviewButton(view.element, "gate-notes");
+		assert.equal(card(), undefined);
+		assert.equal(fileReads().length, 0);
+		await view.render(ready);
+		for (const gate of [pending, ineligible]) {
+			await press(card());
+			assert.ok(canvas().textContent.includes("Ready receipt"));
+			await view.render(gate);
+			assert.equal(canvas(), null);
+			assert.equal(card(), undefined);
+			await view.render(ready);
+			assert.ok(card(), "the same page and file are ready again");
+			assert.equal(canvas(), null, "returning must not reopen a gated preview");
+		}
+		assert.equal(
+			fileReads().length,
+			2,
+			"only the two explicit opens read bytes",
+		);
+	} finally {
+		await view.close();
+	}
+});
 
 test("member preview: Markdown uses one passive Canvas, restores focus and keeps a sibling Save", async () => {
 	const name = "ملاحظات سرية.md";

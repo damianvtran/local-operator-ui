@@ -5,21 +5,12 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { FileText, PanelRightClose } from "lucide-react";
-import {
-	Suspense,
-	createContext,
-	lazy,
-	useCallback,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { Suspense, lazy, useLayoutEffect, useRef } from "react";
 import { TeamBridgeMarkdown } from "../team-bridge-markdown";
+import type { BridgeAttachmentCanvasSelection } from "./bridge-attachment-canvas-state";
 import { FileNameLabel } from "./bridge-attachment-group";
 import {
 	BridgeFilePreviewFeedback,
-	type BridgeFilePreviewRequest,
 	useBridgeFilePreview,
 } from "./bridge-file-preview";
 
@@ -28,66 +19,6 @@ const ReadOnlyCanvasText = lazy(() =>
 		(module) => ({ default: module.ReadOnlyCanvasText }),
 	),
 );
-
-type TextSelection = BridgeFilePreviewRequest & {
-	scope: string;
-	owner: string;
-	trigger: HTMLButtonElement;
-};
-
-type CanvasControls = {
-	scope: string | null;
-	selection: TextSelection | null;
-	show: (next: TextSelection) => void;
-	discard: (owner: string) => void;
-};
-
-export const BridgeAttachmentCanvasContext =
-	createContext<CanvasControls | null>(null);
-
-export function bridgePreviewScope(
-	accountId: string | null | undefined,
-	tenantId: string | null | undefined,
-	conversationId: string | null | undefined,
-): string | null {
-	return accountId && tenantId && conversationId
-		? JSON.stringify([accountId, tenantId, conversationId])
-		: null;
-}
-
-/** One host for timeline and thread. A row can open only in the scoped page
- * it was rendered under, and retracts its own selection on invalidation. */
-export function useBridgeAttachmentCanvas(scope: string | null) {
-	const [stored, setSelection] = useState<TextSelection | null>(null);
-	const selection = stored?.scope === scope ? stored : null;
-	const restore = useRef<HTMLButtonElement | null>(null);
-	const show = useCallback(
-		(next: TextSelection) => {
-			if (next.scope === scope) setSelection(next);
-		},
-		[scope],
-	);
-	const discard = useCallback((owner: string) => {
-		setSelection((previous) => (previous?.owner === owner ? null : previous));
-	}, []);
-	const close = () => {
-		restore.current = selection?.trigger ?? null;
-		setSelection(null);
-	};
-	useLayoutEffect(() => {
-		if (selection) return;
-		if (stored) setSelection(null);
-		// A contained overlay hides its originating row until this commit.
-		const button = restore.current;
-		restore.current = null;
-		if (button?.isConnected) button.focus({ preventScroll: true });
-	}, [selection, stored]);
-	const controls = useMemo(
-		() => ({ scope, selection, show, discard }),
-		[scope, selection, show, discard],
-	);
-	return { controls, close };
-}
 
 // Dock only when the conversation (and an already-open thread) still have
 // useful reading widths. Below that, cover their area, not the route's rail or
@@ -123,7 +54,7 @@ export function BridgeAttachmentCanvas({
 	inlineRail,
 	dock,
 }: {
-	selection: TextSelection;
+	selection: BridgeAttachmentCanvasSelection;
 	onClose: () => void;
 	inlineRail: boolean;
 	dock: string;

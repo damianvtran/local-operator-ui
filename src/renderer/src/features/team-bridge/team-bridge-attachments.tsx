@@ -43,6 +43,7 @@ import {
 	retain,
 	revokeBlobUrl,
 } from "@shared/lib/blob-url-cache";
+import { wrapGroupIndex } from "@shared/lib/image-viewer-model";
 import { cn } from "@shared/lib/utils";
 import {
 	AlertCircle,
@@ -81,7 +82,7 @@ import {
 import {
 	BridgeAttachmentCanvasContext,
 	bridgePreviewScope,
-} from "./attachments/bridge-attachment-canvas";
+} from "./attachments/bridge-attachment-canvas-state";
 import {
 	BridgeAttachmentGroup,
 	type BridgeImageSlot,
@@ -91,6 +92,7 @@ import {
 	BridgeFilePreviewFeedback,
 	useBridgeFilePreview,
 } from "./attachments/bridge-file-preview";
+import { BridgeImageFilmstrip } from "./attachments/bridge-image-filmstrip";
 import {
 	type InlineImageBox,
 	InlineImageFailure,
@@ -868,7 +870,7 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 	const walk = (step: number) =>
 		setOpen((previous) => {
 			const index = gallery.findIndex((image) => image.key === previous);
-			return index < 0 ? null : gallery[(index + step + count) % count].key;
+			return index < 0 ? null : gallery[wrapGroupIndex(index, count, step)].key;
 		});
 	const fileCount = Math.max(files.length, message.file_count ?? 0);
 	if (attachments.length === 0 && fileCount === 0) return null;
@@ -926,7 +928,17 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				restoreFocusTo={restore}
 				fallback={
 					rasterRequest ? (
-						<BridgeFilePreviewFeedback state={raster} request={rasterRequest} />
+						// Unlike the Canvas, the lightbox reserves space but paints no
+						// ground for feedback. Keep its copy and actions off the scrim.
+						<AttachmentFrame
+							data-bridge-gallery-feedback=""
+							className="min-h-40 w-60"
+						>
+							<BridgeFilePreviewFeedback
+								state={raster}
+								request={rasterRequest}
+							/>
+						</AttachmentFrame>
 					) : (
 						<Placeholder
 							kind="unavailable"
@@ -942,6 +954,21 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 								count,
 								onPrev: () => walk(-1),
 								onNext: () => walk(1),
+								filmstrip: (
+									<BridgeImageFilmstrip
+										images={gallery}
+										index={activeIndex}
+										onSelect={setOpen}
+										sourceFor={(entry) => {
+											// The strip never commissions a read: native bytes are
+											// already inline, and only the selected file owns a URL.
+											if (entry.source === "file")
+												return entry.key === active.key ? src : undefined;
+											const source = nativeSources.get(entry.id);
+											return source?.state === "ready" ? source.url : undefined;
+										}}
+									/>
+								),
 							}
 						: undefined
 				}

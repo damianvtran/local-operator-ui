@@ -101,11 +101,13 @@ import {
 } from "../team-bridge-trial/team-bridge-trial-paused";
 import {
 	BridgeAttachmentCanvas,
-	BridgeAttachmentCanvasContext,
 	bridgeAttachmentCanvasLayout,
+} from "./attachments/bridge-attachment-canvas";
+import {
+	BridgeAttachmentCanvasContext,
 	bridgePreviewScope,
 	useBridgeAttachmentCanvas,
-} from "./attachments/bridge-attachment-canvas";
+} from "./attachments/bridge-attachment-canvas-state";
 import { TeamBridgeMentionProvider } from "./mentions";
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
 import { TeamBridgeAddMembersView } from "./team-bridge-add-members";
@@ -2991,6 +2993,18 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		selfAccountId ? JSON.stringify([selfAccountId, scope]) : null,
 		target ? draftTargetKey(target) : null,
 	);
+	// Keep the hook mounted across gate transitions, but revoke its scope so
+	// a preview from before the gate cannot reappear when the same view returns.
+	const attachmentCanvas = useBridgeAttachmentCanvas(
+		!gatePending &&
+			!eligibility &&
+			!ownerAudit?.active &&
+			!quickView &&
+			!metadataOnlySelected &&
+			!selectedOrganizationUnknown
+			? bridgePreviewScope(selfAccountId, shown?.tenant_id, shown?.id)
+			: null,
+	);
 
 	/*
 	 * THE EARLY STATES STILL OWN THE COLUMN. On this route the shell has already
@@ -3997,14 +4011,6 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		</>
 	);
 
-	const attachmentCanvas = useBridgeAttachmentCanvas(
-		!ownerAudit?.active &&
-			!quickView &&
-			!metadataOnlySelected &&
-			!selectedOrganizationUnknown
-			? bridgePreviewScope(selfAccountId, shown?.tenant_id, shown?.id)
-			: null,
-	);
 	const attachmentSelection = attachmentCanvas.controls.selection;
 	const attachmentLayout = bridgeAttachmentCanvasLayout(
 		!railHosted,

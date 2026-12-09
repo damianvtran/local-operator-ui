@@ -2549,14 +2549,44 @@ const previewReply = {
 	files: [previewFile("bf_launch_reply", "thread-receipt.txt", "text")],
 } satisfies TeamBridgeMessage;
 
+const galleryNeighbors = Array.from({ length: 8 }, (_, index) =>
+	previewFile(`bf_gallery_${index + 1}`, `gallery-${index + 1}.png`, "other"),
+);
+const galleryPreviewRoot = {
+	...previewRoot,
+	files: [
+		previewFile("bf_gallery_unreadable", "unreadable.png", "other"),
+		...galleryNeighbors,
+		previewFile("bf_launch_plot", "launch-plot.png", "other"),
+	],
+};
+type GalleryRead = Extract<
+	DesktopMediaRequest,
+	{ op: "team_bridge.attachment" }
+>;
+
 function AttachmentPreviewStory({
 	narrow = false,
 	withoutAccount = false,
+	galleryReads,
 	...args
-}: TeamBridgePageViewProps & { narrow?: boolean; withoutAccount?: boolean }) {
+}: TeamBridgePageViewProps & {
+	narrow?: boolean;
+	withoutAccount?: boolean;
+	galleryReads?: GalleryRead[];
+}) {
 	const [target, setTarget] = useState(args.target);
+	const root = galleryReads ? galleryPreviewRoot : previewRoot;
 	useLayoutEffect(() => {
 		const previous = window.api;
+		// A held reply leaves a deterministic loading frame in the interaction
+		// story and is released on teardown; normal fixtures still settle at once.
+		let releasePlot: (() => void) | undefined;
+		const plotReady = galleryReads
+			? new Promise<void>((resolve) => {
+					releasePlot = resolve;
+				})
+			: undefined;
 		const media = async (
 			input: DesktopMediaRequest,
 		): Promise<DesktopMediaResponse> => {
@@ -2565,14 +2595,15 @@ function AttachmentPreviewStory({
 				kind: "error",
 				detail: "Not a bound fixture attachment.",
 			} as const;
+			if (input.op !== "team_bridge.attachment") return missing;
+			if (input.mode === "file") galleryReads?.push(input);
 			if (
-				input.op !== "team_bridge.attachment" ||
 				input.expectedAccountId !== self ||
 				input.tenantId !== dm.tenant_id ||
 				input.conversationId !== dm.id
 			)
 				return missing;
-			const row = [previewRoot, previewNeighbor, previewReply].find(
+			const row = [root, previewNeighbor, previewReply].find(
 				(message) => message.id === input.messageId,
 			);
 			const id = input.attachmentId;
@@ -2580,15 +2611,17 @@ function AttachmentPreviewStory({
 			if (
 				!(modeFile
 					? row?.files.some((file) => file.id === id && file.state === "bound")
-					: row === previewRoot && id === "batt_launch_native")
+					: row === root && id === "batt_launch_native")
 			)
 				return missing;
+			if (id === "bf_launch_plot") await plotReady;
 			const png =
 				id === "batt_launch_native"
 					? SHOT_WIDE_B64
 					: id === "bf_launch_plot"
 						? SHOT_GREEN_B64
-						: id === "bf_launch_single"
+						: id === "bf_launch_single" ||
+								galleryNeighbors.some((file) => file.id === id)
 							? SHOT_RED_B64
 							: null;
 			const text =
@@ -2603,7 +2636,7 @@ function AttachmentPreviewStory({
 				? Uint8Array.from(atob(png), (char) => char.charCodeAt(0))
 				: text
 					? new TextEncoder().encode(text)
-					: id === "bf_launch_invalid"
+					: id === "bf_launch_invalid" || id === "bf_gallery_unreadable"
 						? Uint8Array.of(0xc3, 0x28)
 						: null;
 			return data
@@ -2621,8 +2654,9 @@ function AttachmentPreviewStory({
 		} as typeof window.api;
 		return () => {
 			window.api = previous;
+			releasePlot?.();
 		};
-	}, []);
+	}, [galleryReads, root]);
 	return (
 		<div className={narrow ? "max-w-[800px]" : undefined}>
 			<InTheShell>
@@ -2634,13 +2668,13 @@ function AttachmentPreviewStory({
 						onTarget={setTarget}
 						messages={
 							target?.type === "conversation" && target.id === dm.id
-								? [messages[0], previewRoot, previewNeighbor]
+								? [messages[0], root, previewNeighbor]
 								: []
 						}
 						threadsCapabilityState="enabled"
 						renderThreadPane={(thread, close) => (
 							<TeamBridgeThreadPaneView
-								root={previewRoot}
+								root={root}
 								replies={[previewReply]}
 								state="ready"
 								labelFor={(sender) => sender.display_label}
@@ -2669,6 +2703,54 @@ export const AttachmentPreviewsNarrow: Story = {
 };
 export const AttachmentPreviewsNoAccount: Story = {
 	render: (args) => <AttachmentPreviewStory {...args} withoutAccount />,
+};
+export const AttachmentGalleryNavigation: Story = {
+	loaders: [() => ({ galleryReads: [] as GalleryRead[] })],
+	render: (args, { loaded }) => (
+		<AttachmentPreviewStory {...args} galleryReads={loaded.galleryReads} />
+	),
+	play: async ({ canvasElement, loaded }) => {
+		const reads: readonly GalleryRead[] = loaded.galleryReads;
+		const receipt = (attachmentId: string): GalleryRead => ({
+			op: "team_bridge.attachment",
+			mode: "file",
+			expectedAccountId: self,
+			tenantId: dm.tenant_id,
+			conversationId: dm.id,
+			messageId: galleryPreviewRoot.id,
+			attachmentId,
+		});
+		await expect(reads).toEqual([]);
+		await userEvent.click(
+			within(canvasElement).getByRole("button", {
+				name: (label) => label.includes("unreadable"),
+			}),
+		);
+		const gallery = within(await within(document.body).findByRole("dialog"));
+		const failure = await gallery.findByText(t("ui.canvas.files.unreadable"));
+		await expect(failure.closest("[data-bridge-gallery-feedback]")).toHaveClass(
+			"bg-sunken",
+		);
+		await expect(
+			gallery.getByRole("button", { name: t("ui.chat.image_actions.save_as") }),
+		).toBeVisible();
+		const slots = within(gallery.getByRole("list")).getAllByRole("button");
+		await expect(slots).toHaveLength(11);
+		await expect(slots[1]).toHaveAttribute("aria-current", "true");
+		await expect(reads).toEqual([receipt("bf_gallery_unreadable")]);
+
+		await userEvent.click(slots[10]);
+		const loading = await gallery.findByText(t("ui.common.viewer.opening"));
+		await expect(loading.closest("[data-bridge-gallery-feedback]")).toHaveClass(
+			"bg-sunken",
+		);
+		await expect(slots[10]).toHaveAttribute("aria-current", "true");
+		await expect(slots[1]).not.toHaveAttribute("aria-current");
+		await expect(reads).toEqual([
+			receipt("bf_gallery_unreadable"),
+			receipt("bf_launch_plot"),
+		]);
+	},
 };
 
 export const ThreadSummaryRow: Story = {
