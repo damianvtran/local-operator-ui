@@ -6084,6 +6084,19 @@ export function applyHistoryPage(
 					: undefined);
 			if (precedes !== undefined && record.sourcePrecedes !== precedes)
 				record = { ...record, sourcePrecedes: precedes };
+			// The owner replaces the sent body, not its live ordering witness. A
+			// partial tail page can know this ordinal while older rows still cannot rank.
+			if (
+				!options.peerSource &&
+				!state.journalPeerSource &&
+				record.kind === "user" &&
+				previous?.kind === "user" &&
+				previous.sourceAdmissionAnchor !== undefined
+			)
+				record = {
+					...record,
+					sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
+				};
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -10134,10 +10147,27 @@ export function appendPendingUser(
 	 * seal would be the same message shown as two shapes.
 	 */
 	const skill = skillOf(text);
+	// The repair GET can learn this request's ordinal before the preceding
+	// arrivals' ordinals. Give gapSafeCoordinates the same predecessor witness
+	// that other live rows have, so the first fact cannot jump the send above
+	// the unplaced history and out of the visible tail. Skip other held sends:
+	// the owner may deliver this one before a still-queued draft.
+	let predecessorId: string | undefined;
+	if (state.journalMode && !state.journalPeerSource) {
+		for (let position = state.records.length - 1; position >= 0; position--) {
+			const row = state.records[position];
+			if (isPendingEcho(row)) continue;
+			predecessorId = row.id;
+			break;
+		}
+	}
 	return upsert(state, {
 		kind: "user",
 		id,
 		ts: monotonicStamp(state, now),
+		...(predecessorId !== undefined
+			? { sourceAdmissionAnchor: predecessorId }
+			: {}),
 		text,
 		images,
 		...(documents.length ? { documents } : {}),

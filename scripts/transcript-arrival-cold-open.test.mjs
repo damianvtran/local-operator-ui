@@ -101,6 +101,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { paintPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -138,8 +139,14 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT, CanonicalTranscript } =
-	await import(bundlePath.href);
+const {
+	applyEvent,
+	applyHistoryPage,
+	EMPTY_TRANSCRIPT,
+	CanonicalTranscript,
+	paintPendingSend,
+	useCanonicalSessionStream,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 
 /* ------------------------------- fixtures ------------------------------- */
@@ -209,11 +216,11 @@ const flush = async () => {
 	}
 };
 
-const mount = async (t) => {
+const mount = async (t, Pane = CanonicalTranscript) => {
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
 	const root = createRoot(container);
 	t.after(async () => {
@@ -224,9 +231,7 @@ const mount = async (t) => {
 		container,
 		render: async (next) => {
 			await act(async () =>
-				root.render(
-					h(QueryClientProvider, { client }, h(CanonicalTranscript, next)),
-				),
+				root.render(h(QueryClientProvider, { client }, h(Pane, next))),
 			);
 			await flush();
 		},
@@ -243,6 +248,244 @@ const arrivingTexts = (container) =>
 	[...container.querySelectorAll(ARRIVAL)].map((node) => node.textContent);
 
 /* --------------------------------- tests -------------------------------- */
+
+test("an existing conversation paints a sent row before and through the owner's acknowledgment", async (t) => {
+	let view;
+	function Session() {
+		view = useCanonicalSessionStream(
+			FRONTEND.session_id,
+			true,
+			true,
+			FRONTEND.session_id,
+			{ journalOrder: true },
+		);
+		return h(CanonicalTranscript, {
+			...props(view.frontend ?? view.heldFrontend, []),
+			transcript: view.transcript,
+			status: view.status,
+			waiting:
+				view.frontend?.streaming ?? view.heldFrontend?.streaming ?? false,
+		});
+	}
+	const { container, render } = await mount(t, Session);
+	// jsdom has no layout; model the real reverse-flex tail with a viewport and
+	// slot heights. Spacers participate so the production DOM window stays on.
+	const height = 400;
+	const rect = (y, h) => new window.DOMRect(0, y, 800, h);
+	const nodeHeight = (node) =>
+		node.hasAttribute("data-lo-transcript-spacer")
+			? Number.parseFloat(node.style.height)
+			: 72;
+	const prototype = window.HTMLElement.prototype;
+	const realRect = prototype.getBoundingClientRect;
+	const realHeight = Object.getOwnPropertyDescriptor(
+		window.Element.prototype,
+		"clientHeight",
+	).get;
+	const geometry = t.mock.method(
+		prototype,
+		"getBoundingClientRect",
+		function () {
+			if (this.hasAttribute("data-lo-canonical-transcript"))
+				return rect(0, height);
+			if (this.hasAttribute("data-lo-transcript-entries")) {
+				const h = Array.from(this.children).reduce(
+					(sum, child) => sum + nodeHeight(child),
+					0,
+				);
+				return rect(height - h - 36, h);
+			}
+			if (this.hasAttribute("data-lo-entry-key")) {
+				let y = this.parentElement.getBoundingClientRect().top;
+				for (
+					let node = this.previousElementSibling;
+					node;
+					node = node.previousElementSibling
+				)
+					y += nodeHeight(node);
+				return rect(y, nodeHeight(this));
+			}
+			return realRect.call(this);
+		},
+	);
+	Object.defineProperty(prototype, "clientHeight", {
+		configurable: true,
+		get() {
+			return this.hasAttribute("data-lo-canonical-transcript")
+				? height
+				: realHeight.call(this);
+		},
+	});
+	t.after(() => {
+		geometry.mock.restore();
+		Reflect.deleteProperty(prototype, "clientHeight");
+	});
+	const id = "00000000-0000-4000-8000-000000000001";
+	const text = "Synthetic just-sent message.";
+	const generation = "synthetic-generation";
+	const entries = Array.from({ length: 50 }, (_, i) => [
+		user(`Synthetic message ${i}`),
+		answer(`Synthetic final answer ${i}`),
+	]).flat();
+	const durableText = `${text} Confirmed fixture body.`;
+	const durable = { ...user(durableText), id, journal_seq: entries.length + 1 };
+	const frame = (seq, type, payload) => ({
+		session_id: FRONTEND.session_id,
+		epoch: "bridge",
+		seq,
+		type,
+		payload,
+	});
+	const snapshot = (seq, entries, streaming, state = "ready") =>
+		frame(seq, "snapshot", {
+			frontend: {
+				epoch: "owner",
+				sequence: seq,
+				snapshot: {
+					...FRONTEND,
+					epoch: "owner",
+					sequence: seq,
+					live_events: [],
+					streaming,
+				},
+			},
+			history: {
+				entries,
+				has_more: false,
+				cursor_missing: false,
+				journal_generation: generation,
+				journal_order_state: state,
+			},
+		});
+	const ok = (result) => ({ status: 200, body: { result } });
+	const repair = Promise.withResolvers();
+	let sought = 0;
+	let receive;
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "config.get") return ok({ values: {} });
+				if (request.op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				if (request.op === "sessions.history")
+					return ok(snapshot(2, [], false, "building").payload.history);
+				if (request.op !== "sessions.get") return ok({});
+				if (!request.orderIds?.includes(id))
+					return ok(snapshot(2, [], false, "building"));
+				sought += 1;
+				return ok(await repair.promise);
+			},
+			stream: {
+				subscribe: (_args, onEvent) => {
+					receive = onEvent;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+	t.after(() => {
+		repair.resolve(snapshot(2, [], false, "building"));
+		Reflect.deleteProperty(window, "api");
+	});
+	const deliver = async (...frames) => {
+		await act(async () => {
+			for (const f of frames)
+				receive({ kind: "data", data: JSON.stringify(f) });
+		});
+		await flush();
+	};
+	const sentRows = () => container.querySelectorAll(`[data-record-id="${id}"]`);
+	const thinking = () => container.querySelector("[data-lo-working-line]");
+	await render({});
+	await deliver(
+		frame(1, "open", { subscription_id: "initial", gap: false }),
+		snapshot(2, entries, false, "building"),
+	);
+	assert.equal(
+		container.querySelector("[data-lo-dom-window]").dataset.loDomWindow,
+		"on",
+	);
+	assert.equal(sentRows().length, 0);
+	assert.equal(thinking(), null);
+
+	await act(async () =>
+		paintPendingSend(FRONTEND.session_id, { id, text, images: [] }),
+	);
+	await flush();
+	assert.equal(sentRows().length, 1, "the echo paints before owner status");
+	const row = sentRows()[0];
+	assert.ok(row.textContent.includes(text));
+	assert.equal(view.transcript.records.at(-1).id, id);
+	assert.equal(
+		sought,
+		1,
+		"the actual renderer GET requests the echo's ordinal",
+	);
+
+	await deliver(
+		frame(3, "event", {
+			type: "message_start",
+			message: { id, role: "user", content: [{ text }] },
+		}),
+		frame(4, "frontend.update", {
+			epoch: "owner",
+			sequence: 4,
+			changes: { streaming: true },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		}),
+	);
+	assert.ok(thinking()?.textContent.includes("Thinking"));
+	assert.equal(sentRows().length, 1);
+	assert.equal(
+		sentRows()[0],
+		row,
+		"owner start uses the same node as the echo",
+	);
+
+	await act(async () => repair.resolve(snapshot(4, [durable], true)));
+	await flush();
+	assert.equal(
+		view.transcript.records[view.transcript.index.get(id)].journalSeq,
+		durable.journal_seq,
+	);
+	assert.ok(thinking()?.textContent.includes("Thinking"));
+	assert.equal(
+		sentRows().length,
+		1,
+		"an order-only acknowledgment must not displace the sent row from the window",
+	);
+	assert.equal(view.transcript.records.at(-1).id, id);
+	assert.ok(
+		!row.textContent.includes(durableText),
+		"the repair was facts only",
+	);
+
+	await deliver(
+		frame(5, "open", { subscription_id: "reconnect", gap: true }),
+		snapshot(6, [durable], true),
+	);
+	assert.equal(sentRows().length, 1);
+	assert.equal(
+		sentRows()[0],
+		row,
+		"the reconnect's durable body keeps the already visible row",
+	);
+	assert.ok(row.textContent.includes(durableText));
+
+	await deliver(
+		frame(7, "event", {
+			type: "journal_order_ready",
+			journal_generation: generation,
+			rows: entries.map(({ id }, index) => ({ id, journal_seq: index + 1 })),
+		}),
+	);
+	assert.deepEqual(
+		view.transcript.records.map(({ id }) => id),
+		[...entries, durable].map(({ id }) => id),
+	);
+	assert.equal(sentRows().length, 1);
+});
 
 test("a cold-opened mid-turn conversation's history does not arrive when its id lands with it", async (t) => {
 	const { container, render } = await mount(t);

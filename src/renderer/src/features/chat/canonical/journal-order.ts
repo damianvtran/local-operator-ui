@@ -281,9 +281,10 @@ export function rememberJournalCalls(
  * where the row it followed ranks, however the wakes interleave. No timestamp
  * is read: a placed row ranks by `journal_seq`, an unplaced one by the chain.
  *
- * A pending local echo is never stamped and ends a chain: its own position is
- * unproved, so replies behind it stay in the provisional block until the source
- * places the send (the rule the previous stamping loop also kept).
+ * A pending echo ends an arrival chain until the source places it, so replies
+ * stay in the provisional block. A local send can already carry its own
+ * predecessor witness for `gapSafeCoordinates` to use after acknowledgment;
+ * that witness does not rank the echo or its replies while it is provisional.
  *
  * SELF-HEALING: an anchor whose row left the list (a retired compose
  * placeholder, a removed ask row) names nothing, so the row is re-stamped
