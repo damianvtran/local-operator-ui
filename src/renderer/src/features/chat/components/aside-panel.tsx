@@ -318,6 +318,7 @@ const AsideQuestion: FC<{ question: string }> = ({ question }) => {
 						// biome-ignore lint/suspicious/noArrayIndexKey: positional segments parsed deterministically from `question`
 						key={index}
 						mode="inline"
+						surface="sunken"
 						small
 						snippet={quoteSnippet(segment.text)}
 						fullText={segment.text}

@@ -100,6 +100,8 @@ export type QuoteChipLayerProps = {
 	fieldRef: RefObject<HTMLTextAreaElement | null>;
 	/** Active textarea selection so chips spanned by a selection highlight. */
 	fieldSelection: { start: number; end: number };
+	/** True while the textarea itself holds focus (clears selection outline on Tab/blur). */
+	fieldFocused: boolean;
 	/** True while the user is dragging a text selection inside the textarea. */
 	selectingInField: boolean;
 	isInputDisabled: boolean;
@@ -126,6 +128,7 @@ export const QuoteChipLayer = ({
 	mirrorRef,
 	fieldRef,
 	fieldSelection,
+	fieldFocused,
 	selectingInField,
 	isInputDisabled,
 	onClear,
@@ -179,6 +182,9 @@ export const QuoteChipLayer = ({
 		}
 		const measure = () => {
 			const frame = mirror.getBoundingClientRect();
+			const rawLineHeight = Number.parseFloat(
+				getComputedStyle(field).lineHeight,
+			);
 			const held = document.activeElement;
 			heldControlRef.current =
 				held instanceof HTMLElement &&
@@ -200,12 +206,24 @@ export const QuoteChipLayer = ({
 				) {
 					continue;
 				}
+				// Expand vertical coverage slightly inside the field's line box so tall
+				// fallback descenders (e.g. Urdu/Arabic) and Chromium's `::selection`
+				// highlight band are fully covered beneath the chip while preserving a
+				// clean gap between consecutive wrapped lines.
+				const lineHeight =
+					Number.isFinite(rawLineHeight) && rawLineHeight > 0
+						? rawLineHeight
+						: rect.height + 5;
+				const expandedHeight = Math.min(rect.height + 5, lineHeight - 0.5);
+				const extraTop = Math.max(0, (expandedHeight - rect.height) / 2);
+				const rawTop =
+					mirror.offsetTop + rect.top - frame.top + mirror.scrollTop;
 				next.push({
 					planIndex: Number(run.dataset.quoteRun),
 					left: mirror.offsetLeft + rect.left - frame.left + mirror.scrollLeft,
-					top: mirror.offsetTop + rect.top - frame.top + mirror.scrollTop,
+					top: Math.max(0, rawTop - extraTop),
 					width: rect.width,
-					height: rect.height,
+					height: expandedHeight,
 				});
 			}
 			setBoxes((prev) => (sameBoxes(prev, next) ? prev : next));
@@ -287,6 +305,7 @@ export const QuoteChipLayer = ({
 					if (!segment || segment.kind !== "quote") return null;
 					const { span } = segment;
 					const selected =
+						fieldFocused &&
 						fieldSelection.start !== fieldSelection.end &&
 						fieldSelection.start <= span.start &&
 						fieldSelection.end >= span.end;

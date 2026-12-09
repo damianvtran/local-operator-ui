@@ -5500,7 +5500,7 @@ test("the submit path cannot re-decide what a draft is", async () => {
 		`expected the plan to be consulted from both Enter and the form submit, found ${plans.length} call site(s)`,
 	);
 	assert.ok(
-		/const planForDraft = useCallback\([\s\S]{0,4200}?planFor\(draft, at\)/.test(
+		/const planForDraft = useCallback\([\s\S]{0,4200}?planFor\((?:draft|maskedDraft), at\)/.test(
 			composer,
 		),
 		"`planForDraft` no longer delegates to `planFor`, so the two submit entry points consult an exception with no planner behind it",

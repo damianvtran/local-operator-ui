@@ -234,6 +234,80 @@ export function maskQuoteMarkers(
 	return out;
 }
 
+export type QuotePlaceholderEntry = {
+	placeholder: string;
+	span: QuoteSpan;
+};
+
+/**
+ * Replace every backed inline quote marker with a unique, collision-free,
+ * identifier-safe placeholder of identical UTF-16 length (`LOQ<nonce>_<i>_...Z`).
+ *
+ * Used by `planForDraft` so slash planners (`whole`, `splice`, `reassemble`)
+ * preserve exact caret offsets, never trigger sigils inside quoted text, and
+ * can re-hydrate markers in ANY order (even when `reassemble` moves a later
+ * line's `/btw` and its quote ahead of an earlier line's quote).
+ */
+export function buildQuotePlaceholders(
+	buffer: string,
+	spans: readonly QuoteSpan[],
+): { masked: string; entries: QuotePlaceholderEntry[] } {
+	if (spans.length === 0) return { masked: buffer, entries: [] };
+	let nonce = 0;
+	// i18n: ignore internal non-rendered slash-planner placeholder prefix
+	let prefix = `_loq${nonce}_`;
+	while (buffer.includes(prefix)) {
+		nonce += 1;
+		// i18n: ignore internal non-rendered slash-planner placeholder prefix
+		prefix = `_loq${nonce}_`;
+	}
+	let masked = "";
+	let at = 0;
+	const entries: QuotePlaceholderEntry[] = [];
+	for (let i = 0; i < spans.length; i += 1) {
+		const span = spans[i];
+		if (span.start < at) continue;
+		if (span.start > at) masked += buffer.slice(at, span.start);
+		const len = span.end - span.start;
+		const head = `${prefix}${i}_`;
+		let placeholder: string;
+		if (head.length + 1 <= len) {
+			placeholder = `${head}${"_".repeat(len - head.length - 1)}z`;
+		} else {
+			// Defensive fallback (real markers are >= 14 chars).
+			placeholder = head.slice(0, len);
+		}
+		entries.push({ placeholder, span });
+		masked += placeholder;
+		at = span.end;
+	}
+	if (at < buffer.length) masked += buffer.slice(at);
+	return { masked, entries };
+}
+
+/**
+ * Order-independently re-hydrate quote placeholders created by
+ * `buildQuotePlaceholders` back into either raw composer markers (`"marker"`)
+ * or wire `<reply-to>...</reply-to>` blocks (`"reply-to"`).
+ */
+export function restoreQuotePlaceholders(
+	text: string,
+	entries: readonly QuotePlaceholderEntry[],
+	mode: "marker" | "reply-to",
+): string {
+	if (entries.length === 0 || text.length === 0) return text;
+	let out = text;
+	for (const { placeholder, span } of entries) {
+		if (!out.includes(placeholder)) continue;
+		const replacement =
+			mode === "reply-to"
+				? `<reply-to>${span.reply.text}</reply-to>`
+				: span.marker;
+		out = out.split(placeholder).join(replacement);
+	}
+	return out;
+}
+
 /**
  * Compute the exact removal window `[removeStart, removeEnd)` for a single span
  * so adjacent horizontal whitespace collapses cleanly without stranding double
@@ -585,12 +659,24 @@ export function reconcileQuoteEdit(
 	const nextEditEnd = nextBuffer.length - suffix;
 
 	// Collect surviving partial remnants in `nextBuffer` coordinates.
+	const delta = nextBuffer.length - prevBuffer.length;
 	const remnants: { start: number; end: number }[] = [];
 	for (const span of prevSpans) {
 		// Completely outside the edited region: untouched.
 		if (span.end <= prevEditStart || span.start >= prevEditEnd) continue;
 		// Completely deleted inside the edited region: no remnant left.
 		if (prevEditStart <= span.start && span.end <= prevEditEnd) continue;
+		// If this exact marker still survives intact at its original start or at
+		// its edit-shifted start, the edit happened beside the chip (e.g. typing
+		// `[` or pasting `[foo]` immediately before `[Quote #N: ...]`), not inside
+		// it — common-prefix scanning simply stepped across shared leading chars.
+		if (
+			nextBuffer.startsWith(span.marker, span.start) ||
+			(span.start + delta >= 0 &&
+				nextBuffer.startsWith(span.marker, span.start + delta))
+		) {
+			continue;
+		}
 
 		const hasLeft = span.start < prevEditStart && prevEditStart < span.end;
 		const hasRight = prevEditEnd > span.start && prevEditEnd < span.end;

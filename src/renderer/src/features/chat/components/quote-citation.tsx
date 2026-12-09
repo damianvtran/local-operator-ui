@@ -1,7 +1,11 @@
-import { type FC, type ReactNode, createContext, useContext } from "react";
+import { type ReactNode, createContext, useContext } from "react";
+import type { Components } from "react-markdown";
 import type { InlineQuoteEntry } from "../utils/reply-utils";
 import { QuoteChip } from "./quote-chip";
-import { quoteIndexFromHref } from "./quote-citation-remark";
+import {
+	INLINE_QUOTE_VERIFIED_ATTR,
+	quoteIndexFromHref,
+} from "./quote-citation-remark";
 
 /**
  * Per-render provenance table of real `<reply-to>` blocks extracted from a
@@ -12,26 +16,32 @@ export const InlineQuotesContext = createContext<
 	readonly InlineQuoteEntry[] | undefined
 >(undefined);
 
-type QuoteAnchorFallbackProps = {
-	href?: string;
-	title?: string;
-	children?: ReactNode;
-};
+type QuoteAnchorFallback = Exclude<Components["a"], string | undefined>;
 
 /**
  * Anchor override factory that upgrades verified `#lo-quote/<index>` links into
  * inline `<QuoteChip>` components and delegates every other link to `fallback`.
  *
  * Anti-spoofing provenance gate: renders a `<QuoteChip>` only when
- * `InlineQuotesContext` holds a quote at `index` AND both the link's text
- * (`children`) and `title` match `quote.snippet` and `quote.text` verbatim.
+ * `remarkInlineQuotes` stamped the non-authorable `data-lo-quote-verified`
+ * property on the node AND `InlineQuotesContext` holds a matching quote at
+ * `index` whose `snippet` and `text` match `children` and `title` verbatim.
+ *
+ * Composed OUTSIDE `citationAwareAnchor` in `markdown-renderer.tsx` so the
+ * `data-lo-quote-verified` prop injected by `remark-rehype` reaches this gate
+ * directly rather than being stripped by an outer wrapper that forwards only
+ * `{ href, title, children }`.
  */
 export const quoteAwareAnchor =
-	(fallback: FC<QuoteAnchorFallbackProps>): FC<QuoteAnchorFallbackProps> =>
-	({ href, title, children }) => {
+	(fallback: QuoteAnchorFallback): Components["a"] =>
+	(props) => {
+		const { href, title, children } = props;
+		const verified = (props as Record<string, unknown>)[
+			INLINE_QUOTE_VERIFIED_ATTR
+		];
 		const quotes = useContext(InlineQuotesContext);
 		const index = quoteIndexFromHref(href);
-		if (index !== null && quotes && quotes.length > 0) {
+		if (verified === "true" && index !== null && quotes && quotes.length > 0) {
 			const quote = quotes[index];
 			const label =
 				typeof children === "string"
@@ -57,7 +67,7 @@ export const quoteAwareAnchor =
 		const Fallback = fallback;
 		return (
 			<Fallback href={href} title={title}>
-				{children}
+				{children as ReactNode}
 			</Fallback>
 		);
 	};

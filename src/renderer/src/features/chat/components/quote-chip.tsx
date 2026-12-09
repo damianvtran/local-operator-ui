@@ -27,6 +27,13 @@ export type QuoteChipProps = {
 	 * `"inline"` paints in-flow inside a sent user message or aside question.
 	 */
 	mode: "composer" | "inline";
+	/**
+	 * Host surface tone. `"sunken"` lifts the light-mode chip fill to
+	 * `elevated` (via `.lo-chip-surface-on-sunken`) so chips mounted inside
+	 * `bg-sunken` hosts such as `/btw`'s `AsideQuestion` keep >= 6.07 ΔE00
+	 * step off their ground across every light palette.
+	 */
+	surface?: "default" | "sunken";
 	/** Matches the compact composer/aside type step (`text-body-sm`). */
 	small?: boolean;
 	/** True in composer mode when the textarea selection spans this chip. */
@@ -51,6 +58,7 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 	snippet,
 	fullText,
 	mode,
+	surface = "default",
 	small = false,
 	selected = false,
 	onClear,
@@ -77,16 +85,30 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 			className={cn(
 				"inline-flex max-w-full items-center gap-1.5 px-2 text-ink",
 				QUOTE_CHIP_ROLE,
+				surface === "sunken" && "lo-chip-surface-on-sunken",
 				small ? "text-body-sm" : "text-body",
-				mode === "inline" && "align-middle",
+				// 14px * 1.3 = 18.2px inside the 21.7px `text-body` line box yields
+				// 3.5px vertical clearance between consecutive wrapped inline chips,
+				// and `align-baseline` paired with `self-baseline` on the snippet
+				// span aligns the chip's text baseline cleanly with sibling prose.
+				mode === "inline" && "align-baseline leading-[1.3]",
 				mode === "composer" &&
 					selected &&
-					"outline-2 outline-accent -outline-offset-2",
+					"outline-2 outline-accent -outline-offset-1",
 				className,
 			)}
 		>
 			<Quote aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
-			<span className="min-w-0 flex-1 truncate">{snippet}</span>
+			<span
+				dir="auto"
+				aria-hidden={mode === "inline" ? true : undefined}
+				className={cn(
+					"min-w-0 flex-1 truncate",
+					mode === "inline" && "self-baseline",
+				)}
+			>
+				{snippet}
+			</span>
 			{onClear && (
 				<button
 					type="button"
@@ -101,13 +123,13 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 						event.stopPropagation();
 						onClear();
 					}}
-					className="pointer-events-auto -mr-1 flex shrink-0 cursor-pointer items-center rounded-xs p-0.5 text-ink-muted hover:bg-elevated hover:text-ink focus-visible:outline-offset-1! active:bg-surface"
+					className="pointer-events-auto -me-1 flex shrink-0 cursor-pointer items-center rounded-xs p-0.5 text-ink-muted hover:bg-elevated hover:text-ink focus-visible:outline-offset-1! active:bg-surface"
 				>
 					<X aria-hidden="true" className="size-3" />
 				</button>
 			)}
 			{mode === "inline" && (
-				<span className="sr-only">
+				<span className="sr-only select-none">
 					{t("ui.chat.reply.quoted_text", { text: fullText })}
 				</span>
 			)}

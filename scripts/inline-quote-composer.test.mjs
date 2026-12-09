@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import {
+	deltaE,
+	mixOklab,
+	over,
+	ratio,
+} from "../src/shared/theme-engine/color.mjs";
+import { loadPalettes } from "./palette-source.mjs";
+
+const ON_SUNKEN_DARK_MIX_RE =
+	/color-mix\(in oklab, var\(--lo-ink\) ([\d.]+)%, var\(--lo-elevated\)\)/;
+const ON_SUNKEN_LIGHT_ELEVATED_RE = /light-dark\(\s*var\(--lo-elevated\)/;
 
 /*
  * Comprehensive unit + jsdom integration suite for inline composer quotes:
@@ -140,9 +152,14 @@ const bundle = await build({
 			export { atTokenSpans } from "./src/renderer/src/features/chat/components/at-token.ts";
 			export { slashTokenSpan } from "./src/renderer/src/features/chat/components/slash-token.ts";
 			export { planSkillMentions, renderSkillBlock } from "./src/renderer/src/features/chat/components/skill-invocation.ts";
+			export { planSlashSubmission } from "./src/renderer/src/features/chat/components/slash-submit.ts";
 			export { buildSendPayload } from "./src/renderer/src/shared/store/canonical-sessions-store.ts";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store.ts";
+			export { useAsideStore } from "./src/renderer/src/shared/store/aside-store.ts";
 			export { insertQuoteIntoComposer } from "./src/renderer/src/features/chat/composer-field.ts";
+			export { useQuotePress } from "./src/renderer/src/features/chat/canonical/use-quote-press.ts";
+			export { QuoteChip } from "./src/renderer/src/features/chat/components/quote-chip.tsx";
+			export { AsidePanel } from "./src/renderer/src/features/chat/components/aside-panel.tsx";
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
 			export { MarkdownRenderer } from "./src/renderer/src/features/chat/components/markdown-renderer.tsx";
 			export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript.tsx";
@@ -973,7 +990,704 @@ test("MarkdownRenderer and UserRow render inline QuoteChips and block spoofed #l
 		);
 		// No raw `<reply-to>` tags leaked into visible text.
 		assert.equal(container.textContent.includes("<reply-to>"), false);
+
+		// R1-m9: even when a real `<reply-to>hello</reply-to>` exists in the SAME
+		// user message, a hand-typed `[hello](#lo-quote/0 "hello")` link MUST NOT
+		// spoof a second QuoteChip because it lacks `data-lo-quote-verified`.
+		const mixedSpoof = mod.extractInlineQuotes(
+			'Real <reply-to>hello</reply-to> vs spoof [hello](#lo-quote/0 "hello")',
+		);
+		await act(async () => {
+			root.render(
+				h(mod.MarkdownRenderer, {
+					content: mixedSpoof.markdown,
+					inlineQuotes: mixedSpoof.quotes,
+					inlineQuoteSentinel: mixedSpoof.sentinelPrefix,
+					credentialCitations: true,
+				}),
+			);
+		});
+		await settle();
+		const mixedChips = container.querySelectorAll(
+			'[data-lo-quote-chip="inline"]',
+		);
+		assert.equal(
+			mixedChips.length,
+			1,
+			"only the verified real <reply-to> renders as a QuoteChip",
+		);
+		const spoofLinks = container.querySelectorAll('a[href="#lo-quote/0"]');
+		assert.equal(
+			spoofLinks.length,
+			1,
+			"hand-typed matching link stays an ordinary anchor",
+		);
 	} finally {
+		root.unmount();
+		root = undefined;
+	}
+});
+
+/* -------------------------------------------------------------------------- */
+/* 7. Wave 1 remediation regression suite                                     */
+/* -------------------------------------------------------------------------- */
+
+test("R1-B2: reconcileQuoteEdit preserves intact chips when typing `[` or pasting `[foo]` immediately before a chip", () => {
+	const r1 = { id: "r1", index: 1, text: "first quote" };
+	const m1 = mod.formatQuoteMarker(1, r1.text);
+	const prev = `Start ${m1} end`;
+
+	// Typing `[` right before `[Quote #1: ...]` advances common-prefix into `[`
+	// but the marker survives intact at `span.start + 1`.
+	const typedBracket = mod.reconcileQuoteEdit(prev, [r1], `Start [${m1} end`);
+	assert.equal(typedBracket.repaired, false);
+	assert.equal(typedBracket.nextBuffer, `Start [${m1} end`);
+
+	// Pasting `[foo]` right before `[Quote #1: ...]` preserves the intact chip.
+	const pastedBracket = mod.reconcileQuoteEdit(
+		prev,
+		[r1],
+		`Start [foo]${m1} end`,
+	);
+	assert.equal(pastedBracket.repaired, false);
+	assert.equal(pastedBracket.nextBuffer, `Start [foo]${m1} end`);
+
+	// Deleting a duplicate `[` immediately before `[Quote #1: ...]` also preserves it.
+	const deletedDuplicateBracket = mod.reconcileQuoteEdit(
+		`Start [${m1} end`,
+		[r1],
+		prev,
+	);
+	assert.equal(deletedDuplicateBracket.repaired, false);
+	assert.equal(deletedDuplicateBracket.nextBuffer, prev);
+
+	// Genuine partial corruption inside the marker still strips cleanly.
+	const corrupted = mod.reconcileQuoteEdit(
+		prev,
+		[r1],
+		`Start ${m1.slice(0, 10)} end`,
+	);
+	assert.equal(corrupted.repaired, true);
+	assert.equal(corrupted.nextBuffer, "Start end");
+});
+
+test("R1-M4: buildQuotePlaceholders + restoreQuotePlaceholders preserve quotes across slash reassemble and /btw", () => {
+	const r1 = { id: "r1", index: 1, text: "first paragraph context" };
+	const r2 = { id: "r2", index: 2, text: "second paragraph detail" };
+	const m1 = mod.formatQuoteMarker(1, r1.text);
+	const m2 = mod.formatQuoteMarker(2, r2.text);
+
+	// Reassemble: `${m1}\n/btw ${m2}` moves `/btw ${m2}` ahead of `${m1}`.
+	const draft = `${m1}\n/btw ${m2}`;
+	const spans = mod.findQuoteSpans(draft, [r1, r2]);
+	const { masked, entries } = mod.buildQuotePlaceholders(draft, spans);
+	assert.equal(masked.length, draft.length);
+	const plan = mod.planSlashSubmission({
+		draft: masked,
+		caret: masked.length,
+		commandNames: new Set(["btw"]),
+		promptCommands: new Set(["btw"]),
+		valueArgumentCommands: new Set(),
+		nameListCommands: new Set(),
+		enabled: true,
+		gesture: "pick",
+	});
+	assert.equal(plan.kind, "reassemble");
+	const restoredReassemble = mod.restoreQuotePlaceholders(
+		plan.text,
+		entries,
+		"marker",
+	);
+	assert.equal(restoredReassemble, `/btw ${m2} ${m1}`);
+	assert.equal(restoredReassemble.includes("____"), false);
+
+	// Whole `/btw ${m1} explain`: expands ONLY indexed inline quote markers.
+	const btwDraft = `/btw ${m1} explain`;
+	const btwSpans = mod.findQuoteSpans(btwDraft, [
+		r1,
+		{ id: "legacy", text: "unrelated legacy" },
+	]);
+	const btwMasked = mod.buildQuotePlaceholders(btwDraft, btwSpans);
+	const btwPlan = mod.planSlashSubmission({
+		draft: btwMasked.masked,
+		caret: btwMasked.masked.length,
+		commandNames: new Set(["btw"]),
+		promptCommands: new Set(["btw"]),
+		valueArgumentCommands: new Set(),
+		nameListCommands: new Set(),
+		enabled: true,
+	});
+	assert.equal(btwPlan.kind, "whole");
+	const expandedArgs = mod.restoreQuotePlaceholders(
+		btwPlan.command.args,
+		btwMasked.entries,
+		"reply-to",
+	);
+	assert.equal(expandedArgs, `<reply-to>${r1.text}</reply-to> explain`);
+
+	// Collision avoidance if user text literally contains `_loq0_`.
+	const collisionDraft = `_loq0_ ${m1}`;
+	const colSpans = mod.findQuoteSpans(collisionDraft, [r1]);
+	const colBuilt = mod.buildQuotePlaceholders(collisionDraft, colSpans);
+	assert.equal(colBuilt.entries[0].placeholder.startsWith("_loq1_"), true);
+	assert.equal(
+		mod.restoreQuotePlaceholders(colBuilt.masked, colBuilt.entries, "marker"),
+		collisionDraft,
+	);
+});
+
+test("R1-B3: quoting + pasting a secret triggers secretConfirm with clean secret value while quote-only drafts do not", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const convId = "conv-secret-quote-guard";
+	const sent = [];
+	const filled = [];
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+
+	try {
+		mod.useConversationInputStore.getState().clearComposer(convId);
+		await act(async () => {
+			root.render(
+				h(
+					mod.QueryClientProvider,
+					{ client },
+					h(mod.MessageInput, {
+						isLoading: false,
+						conversationId: convId,
+						messages: [{ id: "m0", role: "system", timestamp: new Date(0) }],
+						secretAsk: {
+							key: "ask-1:api_key",
+							fillable: true,
+							onOpen: () => false,
+							onFill: async (value, key) => {
+								filled.push({ value, key });
+								return "sent";
+							},
+						},
+						onSendMessage: async (payload) => {
+							sent.push(payload);
+							return true;
+						},
+					}),
+				),
+			);
+		});
+		await settle();
+		const textarea = container.querySelector('textarea[aria-label="Message"]');
+
+		// Insert a quote and append a realistic API key.
+		await act(async () => {
+			mod.insertQuoteIntoComposer(convId, {
+				text: "Please provide your API key",
+			});
+		});
+		await settle();
+		const m1 = mod.formatQuoteMarker(1, "Please provide your API key");
+		const apiKey = "sk-live-9X7kM2pQ4rT8vW1zA6bC3dE5fG";
+		await act(async () => {
+			setTextareaValue(textarea, `${m1} ${apiKey}`);
+		});
+		await settle();
+
+		// Pressing Enter must arm secretConfirm (NOT send plaintext).
+		await act(async () => {
+			textarea.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await settle();
+		assert.equal(sent.length, 0, "API key with quote must not send plaintext");
+		const confirmFieldset = container.querySelector("fieldset");
+		assert.ok(confirmFieldset, "secretConfirm fieldset stays mounted");
+
+		// Clicking primary "Put in secret field" passes ONLY the clean API key.
+		const primaryBtn = confirmFieldset.querySelector("button");
+		assert.ok(primaryBtn, "secretConfirm primary button present");
+		await act(async () => {
+			primaryBtn.click();
+		});
+		await settle();
+		assert.deepEqual(filled, [{ value: apiKey, key: "ask-1:api_key" }]);
+		assert.equal(textarea.value, "");
+		assert.equal(
+			(
+				mod.useConversationInputStore.getState().inputByConversation[convId]
+					?.replies ?? []
+			).length,
+			0,
+			"inline quote cleared with filled secret",
+		);
+	} finally {
+		restoreRects();
+		root.unmount();
+		root = undefined;
+	}
+});
+
+test("R1-M1 + R1-M5: focused hover-quote via useQuotePress preserves caret and same-tick double insert keeps both quotes", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const convId = "conv-hover-and-rapid";
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+
+	let removeAllRangesCalls = 0;
+	const origGetSelection = window.getSelection.bind(window);
+	let activeTextarea = null;
+
+	const HoverQuoteHarness = () => {
+		const turnRef = React.useRef(null);
+		const onQuote = mod.useQuotePress(
+			convId,
+			turnRef,
+			() => "hovered link target",
+		);
+		return h(
+			"div",
+			null,
+			h(
+				"div",
+				{ ref: turnRef, "data-record-id": "rec-hover" },
+				h(
+					"button",
+					{ type: "button", id: "hover-quote-btn", onClick: onQuote },
+					"Quote",
+				),
+			),
+			h(mod.MessageInput, {
+				isLoading: false,
+				conversationId: convId,
+				messages: [{ id: "m0", role: "system", timestamp: new Date(0) }],
+				onSendMessage: async () => true,
+			}),
+		);
+	};
+
+	try {
+		window.getSelection = () => ({
+			rangeCount: 0,
+			isCollapsed: true,
+			toString: () => "",
+			removeAllRanges: () => {
+				removeAllRangesCalls += 1;
+				// Simulate Chromium resetting a focused textarea's caret to 0 if called.
+				if (activeTextarea && document.activeElement === activeTextarea) {
+					activeTextarea.setSelectionRange(0, 0);
+				}
+			},
+		});
+		mod.useConversationInputStore.getState().clearComposer(convId);
+		await act(async () => {
+			root.render(h(mod.QueryClientProvider, { client }, h(HoverQuoteHarness)));
+		});
+		await settle();
+		const textarea = container.querySelector('textarea[aria-label="Message"]');
+		activeTextarea = textarea;
+
+		// Focus textarea, type "Start end", keep focus at caret 5.
+		await act(async () => {
+			textarea.focus();
+			setTextareaValue(textarea, "Start end", 5);
+		});
+		await settle();
+		assert.equal(document.activeElement, textarea);
+
+		// Hover-quote (no DOM selection) inserts at caret 5 without calling removeAllRanges().
+		await act(async () => {
+			container.querySelector("#hover-quote-btn").click();
+		});
+		await settle();
+		assert.equal(
+			removeAllRangesCalls,
+			0,
+			"hover-quote with no highlight must never call removeAllRanges()",
+		);
+		const m1 = mod.formatQuoteMarker(1, "hovered link target");
+		assert.equal(textarea.value, `Start ${m1} end`);
+
+		// R1-M5: two same-tick insertQuoteIntoComposer calls before React commit
+		// produce #2 and #3 in sequence without clobbering #2.
+		await act(async () => {
+			mod.insertQuoteIntoComposer(convId, { text: "rapid first" });
+			mod.insertQuoteIntoComposer(convId, { text: "rapid second" });
+		});
+		await settle();
+		const m2 = mod.formatQuoteMarker(2, "rapid first");
+		const m3 = mod.formatQuoteMarker(3, "rapid second");
+		assert.equal(textarea.value, `Start ${m1} ${m2} ${m3} end`);
+		assert.equal(
+			(
+				mod.useConversationInputStore.getState().inputByConversation[convId]
+					?.replies ?? []
+			).length,
+			3,
+		);
+	} finally {
+		window.getSelection = origGetSelection;
+		restoreRects();
+		root.unmount();
+		root = undefined;
+	}
+});
+
+test("R1-M2: quoting during active masked /credential capture keeps live secret intact and mints cleanly on Enter", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const convId = "conv-credential-and-quote";
+	const sent = [];
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+
+	try {
+		mod.useConversationInputStore.getState().clearComposer(convId);
+		await act(async () => {
+			root.render(
+				h(
+					mod.QueryClientProvider,
+					{ client },
+					h(mod.MessageInput, {
+						isLoading: false,
+						conversationId: convId,
+						messages: [{ id: "m0", role: "system", timestamp: new Date(0) }],
+						onSendMessage: async (payload) => {
+							sent.push(payload);
+							return true;
+						},
+					}),
+				),
+			);
+		});
+		await settle();
+		const textarea = container.querySelector('textarea[aria-label="Message"]');
+
+		// Arm `/credential `, open the masked span via caret/space, then type a 9-char secret.
+		await act(async () => {
+			textarea.focus();
+			setTextareaValue(textarea, "/credential", 11);
+		});
+		await settle();
+		await act(async () => {
+			setTextareaValue(textarea, "/credential ", 12);
+		});
+		await settle();
+		for (const ch of "s3cr3tK3y") {
+			await act(async () => {
+				textarea.dispatchEvent(
+					new window.KeyboardEvent("keydown", {
+						key: ch,
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+		}
+		await settle();
+		assert.equal(
+			textarea.value,
+			"/credential \u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+		);
+
+		// Insert an inline quote while masked credential capture is actively open.
+		await act(async () => {
+			mod.insertQuoteIntoComposer(convId, {
+				text: "rotate this token in staging",
+			});
+		});
+		await settle();
+		const m1 = mod.formatQuoteMarker(1, "rotate this token in staging");
+		assert.equal(
+			textarea.value,
+			`/credential \u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 ${m1} `,
+		);
+		// Caret stays at the masked span's end so Enter still mints the secret.
+		assert.equal(textarea.selectionStart, 21);
+
+		// Press Enter to mint the credential without losing the quote.
+		await act(async () => {
+			textarea.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await settle();
+		assert.equal(
+			textarea.value.includes("[Credential #1, 9 chars]"),
+			true,
+			"Enter minted the live credential cleanly",
+		);
+		assert.equal(
+			textarea.value.includes(m1),
+			true,
+			"inline quote marker survived credential mint",
+		);
+		assert.equal(
+			sent.length,
+			0,
+			"first Enter minted credential, did not submit",
+		);
+	} finally {
+		restoreRects();
+		root.unmount();
+		root = undefined;
+	}
+});
+
+test("R1-M3: switching from convA to empty convB never resurrects convB graveyard entries from convA's outgoing text", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const convA = "conv-switch-source-a";
+	const convB = "conv-switch-target-b";
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+
+	try {
+		const store = mod.useConversationInputStore.getState();
+		store.clearComposer(convA);
+		store.clearComposer(convB);
+		const sharedText = "shared quoted sentence across chats";
+		const m1 = mod.formatQuoteMarker(1, sharedText);
+		// Seed convB's graveyard with a matching marker, while convB's own draft is empty.
+		mod.rememberQuoteGraveyard(convB, [
+			{ id: "b-grave-1", index: 1, text: sharedText },
+		]);
+		// Seed convA with an active draft containing `m1`.
+		store.setCurrentInput(convA, `Draft in A ${m1} `);
+		store.syncInlineReplies(convA, [{ id: "a-1", index: 1, text: sharedText }]);
+
+		const renderFor = (conversationId) =>
+			h(
+				mod.QueryClientProvider,
+				{ client },
+				h(mod.MessageInput, {
+					isLoading: false,
+					conversationId,
+					messages: [{ id: "m0", role: "system", timestamp: new Date(0) }],
+					onSendMessage: async () => true,
+				}),
+			);
+
+		await act(async () => {
+			root.render(renderFor(convA));
+		});
+		await settle();
+
+		// Switch the same mounted MessageInput instance from convA -> empty convB.
+		await act(async () => {
+			root.render(renderFor(convB));
+		});
+		await settle();
+
+		assert.equal(
+			(
+				mod.useConversationInputStore.getState().inputByConversation[convB]
+					?.replies ?? []
+			).length,
+			0,
+			"empty convB must not resurrect graveyard replies from convA's outgoing buffer",
+		);
+	} finally {
+		restoreRects();
+		root.unmount();
+		root = undefined;
+	}
+});
+
+test("D1/D2/D4/D5/R1-m10: QuoteChip bidi, accessibility, logical spacing, and focus-gated selection outline", async () => {
+	const restoreRects = installFakeQuoteRects();
+	const convId = "conv-design-gates";
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+
+	try {
+		// Inline QuoteChip checks: dir=auto, aria-hidden on visible snippet,
+		// select-none on sr-only, baseline alignment & tight leading, on-sunken class.
+		await act(async () => {
+			root.render(
+				h(mod.QuoteChip, {
+					mode: "inline",
+					surface: "sunken",
+					snippet: "ہیلو دنیا",
+					fullText: "ہیلو دنیا مکمل متن",
+				}),
+			);
+		});
+		const inlineChip = container.querySelector('[data-lo-quote-chip="inline"]');
+		assert.ok(inlineChip);
+		assert.equal(
+			inlineChip.className.includes("lo-chip-surface-on-sunken"),
+			true,
+		);
+		assert.equal(inlineChip.className.includes("leading-[1.3]"), true);
+		assert.equal(inlineChip.className.includes("align-baseline"), true);
+		const snippetSpan = inlineChip.querySelector('[dir="auto"]');
+		assert.ok(snippetSpan, "visible snippet carries dir=auto");
+		assert.equal(snippetSpan.getAttribute("aria-hidden"), "true");
+		const srSpan = inlineChip.querySelector(".sr-only");
+		assert.ok(srSpan, "sr-only full quote present");
+		assert.equal(srSpan.className.includes("select-none"), true);
+
+		// Composer QuoteChip + QuoteChipLayer focus-gated selection (D2) + logical -me-1 (D4).
+		mod.useConversationInputStore.getState().clearComposer(convId);
+		await act(async () => {
+			root.render(
+				h(
+					mod.QueryClientProvider,
+					{ client },
+					h(mod.MessageInput, {
+						isLoading: false,
+						conversationId: convId,
+						messages: [{ id: "m0", role: "system", timestamp: new Date(0) }],
+						onSendMessage: async () => true,
+					}),
+				),
+			);
+		});
+		await settle();
+		const textarea = container.querySelector('textarea[aria-label="Message"]');
+		await act(async () => {
+			textarea.focus();
+			textarea.dispatchEvent(
+				new window.FocusEvent("focusin", { bubbles: true }),
+			);
+			mod.insertQuoteIntoComposer(convId, { text: "selectable chip text" });
+		});
+		await settle();
+
+		const removeBtn = container.querySelector("[data-quote-chip-remove]");
+		assert.ok(removeBtn);
+		assert.equal(removeBtn.className.includes("-me-1"), true);
+		assert.equal(removeBtn.className.includes("-mr-1"), false);
+
+		// Select the entire chip while textarea is focused -> accent outline appears.
+		const m1 = mod.formatQuoteMarker(1, "selectable chip text");
+		await act(async () => {
+			textarea.setSelectionRange(0, m1.length);
+			document.dispatchEvent(new window.Event("selectionchange"));
+		});
+		await settle();
+		const composerChip = container.querySelector(
+			'[data-lo-quote-chip="composer"]',
+		);
+		assert.ok(composerChip);
+		assert.equal(
+			composerChip.className.includes("outline-accent"),
+			true,
+			"selected chip shows accent outline while textarea is focused",
+		);
+
+		// Tabbing onto the chip's remove button blurs the textarea -> accent outline clears.
+		await act(async () => {
+			textarea.dispatchEvent(
+				new window.FocusEvent("focusout", { bubbles: true }),
+			);
+			removeBtn.focus();
+		});
+		await settle();
+		assert.equal(
+			composerChip.className.includes("outline-accent"),
+			false,
+			"selected accent outline clears immediately when textarea loses focus",
+		);
+	} finally {
+		restoreRects();
+		root.unmount();
+		root = undefined;
+	}
+});
+
+test("D3: .lo-chip-surface-on-sunken clears ΔE00 >= 3.9 off sunken and ink/accent >= 4.5 across all 59 palettes, and AsidePanel applies it", async () => {
+	const css = readFileSync("src/renderer/src/styles/index.css", "utf8");
+	const start = css.indexOf(".lo-chip-surface-on-sunken {");
+	assert.ok(start > 0, ".lo-chip-surface-on-sunken rule exists in index.css");
+	const block = css.slice(start, css.indexOf("\n}\n", start));
+	assert.match(block, ON_SUNKEN_LIGHT_ELEVATED_RE);
+	const darkMatch = ON_SUNKEN_DARK_MIX_RE.exec(block);
+	assert.ok(darkMatch, "dark on-sunken mix read from CSS");
+	const darkShare = Number(darkMatch[1]) / 100;
+
+	const palettes = loadPalettes();
+	assert.ok(palettes.length >= 50);
+	const failures = [];
+	for (const { id, palette } of palettes) {
+		const fill =
+			palette.mode === "dark"
+				? mixOklab(palette.ink, palette.elevated, darkShare)
+				: palette.elevated;
+		const step = deltaE(fill, palette.sunken);
+		if (step < 3.9) {
+			failures.push(`${id}: ΔE00 off sunken = ${step.toFixed(2)} (< 3.9)`);
+		}
+		if (palette.mode === "light") {
+			for (const stop of [
+				fill,
+				over("#ffffff", fill, 0.2),
+				over("#ffffff", fill, 0.3),
+			]) {
+				if (ratio(palette.ink, stop) < 4.5) {
+					failures.push(`${id}: light ink < 4.5 on sunken chip sheen`);
+				}
+				if (ratio(palette.accent, stop) < 4.5) {
+					failures.push(`${id}: light accent < 4.5 on sunken chip sheen`);
+				}
+			}
+		}
+	}
+	assert.deepEqual(failures, []);
+
+	// Verify AsidePanel's AsideQuestion actually renders `<QuoteChip surface="sunken">`.
+	const container = document.getElementById("root");
+	container.innerHTML = "";
+	root = createRoot(container);
+	const sid = "aside-sunken-quote-test";
+	try {
+		mod.useAsideStore.setState({
+			streams: {
+				"t-1": {
+					text: "Answer text",
+					streaming: false,
+					settled: true,
+					error: null,
+				},
+			},
+			attached: {
+				[sid]: {
+					turns: [
+						{
+							asideId: "t-1",
+							question: "<reply-to>quoted aside passage</reply-to> why?",
+						},
+					],
+					notice: null,
+				},
+			},
+		});
+		await act(async () => {
+			root.render(
+				h(mod.AsidePanel, {
+					sessionId: sid,
+					sessionStreaming: false,
+				}),
+			);
+		});
+		await settle();
+		const asideChip = container.querySelector('[data-lo-quote-chip="inline"]');
+		assert.ok(asideChip, "AsidePanel rendered inline QuoteChip");
+		assert.equal(
+			asideChip.className.includes("lo-chip-surface-on-sunken"),
+			true,
+			"AsideQuestion applies lo-chip-surface-on-sunken",
+		);
+	} finally {
+		mod.useAsideStore.getState().detachAside(sid);
 		root.unmount();
 		root = undefined;
 	}

@@ -16,6 +16,13 @@ import type { MdastNode } from "./credential-citation-remark";
 
 export const INLINE_QUOTE_HREF_PREFIX = "#lo-quote/";
 
+/** Non-authorable hast attribute stamped exclusively by `remarkInlineQuotes`. */
+export const INLINE_QUOTE_VERIFIED_ATTR = "data-lo-quote-verified";
+
+type QuoteMdastNode = MdastNode & {
+	data?: { hProperties?: Record<string, string> };
+};
+
 const QUOTE_INDEX_DIGITS = /^\d+$/;
 
 export function quoteHref(index: number): string {
@@ -92,12 +99,18 @@ export const remarkInlineQuotes =
 							value: source.slice(cursor, match.index),
 						});
 					}
-					next.push({
+					const linkNode: QuoteMdastNode = {
 						type: "link",
 						url: quoteHref(quote.index),
 						title: quote.text,
+						data: {
+							hProperties: {
+								[INLINE_QUOTE_VERIFIED_ATTR]: "true",
+							},
+						},
 						children: [{ type: "text", value: quote.snippet }],
-					});
+					};
+					next.push(linkNode);
 					cursor = match.index + match[0].length;
 				}
 				pattern.lastIndex = 0;

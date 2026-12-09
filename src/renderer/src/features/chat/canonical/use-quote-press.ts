@@ -76,9 +76,6 @@ export function useQuotePress(
 			turnRef.current
 				?.closest("[data-record-id]")
 				?.getAttribute("data-record-id") ?? undefined;
-		// The highlight has been answered; leaving it lit over text that is now
-		// also in the composer reads as two live selections.
-		window.getSelection()?.removeAllRanges();
 		/*
 		 * THE PRESS INSERTS INLINE AT THE TRACKED CURSOR AND HANDS THE CARET BACK
 		 * (design round 1, D2; UX round 1, U1; QA round 1, Q1).
@@ -93,5 +90,12 @@ export function useQuotePress(
 			text,
 			sourceRecordId,
 		});
+		// Only clear a real transcript highlight — and ONLY after inserting,
+		// because calling `removeAllRanges()` before reading the composer's live
+		// selection resets a focused `<textarea>`'s caret to 0 in Chromium
+		// (breaking hover-quote via `LinkToolkit` while the composer holds focus).
+		if (selection !== null) {
+			window.getSelection()?.removeAllRanges();
+		}
 	}, [conversationId, turnRef, fallbackText]);
 }
