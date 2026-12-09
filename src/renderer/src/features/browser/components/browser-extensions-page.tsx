@@ -404,7 +404,11 @@ export const BrowserExtensionInstallStrip: FC = () => {
 	const { installing, busy, cancelInstall } = useBrowserExtensions();
 	if (!installing.length) return null;
 	return (
-		<div className="flex flex-col gap-1 border-control border-b bg-surface px-3 py-1.5">
+		<div
+			data-browser-transient-strip=""
+			data-glass-region="chrome"
+			className="flex flex-col gap-1 border-control border-b bg-surface px-3 py-1.5"
+		>
 			{installing.map((install) => (
 				<div key={install.id} className="flex items-center gap-3">
 					<Download aria-hidden className="size-4 shrink-0 text-ink-muted" />

@@ -19,8 +19,8 @@ function compile(path, globals = {}) {
 
 const viewportPath = "features/browser/browser-route-viewport.ts";
 const FRAME_RADIUS = /--workspace-frame-radius: ([\d.]+)px;/;
-const NATIVE_INSET =
-	/\[data-browser-viewport-inset="route"\]\s*\{[^}]*padding-inline: calc\(var\(--workspace-frame-radius\) \* ([.\d]+)\);\s*padding-block-end: calc\(var\(--workspace-frame-radius\) \* ([.\d]+)\);/;
+const NATIVE_ZERO_INSET =
+	/\[data-browser-viewport-inset="route"\]\s*\{\s*padding:\s*0;\s*\}/;
 
 function frameClock() {
 	let id = 0;
@@ -40,46 +40,116 @@ function frameClock() {
 	};
 }
 
-test("the native DIPs stay strictly inside the shared rounded clip", () => {
+test("the route viewport removes the 3px moat, keeps inward DIPs, and forwards native borderRadius", () => {
 	const css = read("styles/index.css");
 	const radius = Number(css.match(FRAME_RADIUS)[1]);
-	const insetMatch = css.match(NATIVE_INSET);
-	assert.ok(insetMatch, "route viewport inset rule is present");
-	const inlineRatio = Number(insetMatch[1]);
-	const blockEndRatio = Number(insetMatch[2]);
-	assert.equal(inlineRatio, blockEndRatio);
-	const ratio = inlineRatio;
-	assert.ok(
-		Math.SQRT2 * (1 - ratio) < 1,
-		"the native corners fit inside the arc",
+	assert.equal(radius, 10);
+	assert.match(
+		css,
+		NATIVE_ZERO_INSET,
+		"route viewport inset uses padding: 0 now that WebContentsView.setBorderRadius clips corners natively",
 	);
 	const { measureBrowserRouteRect } = compile(viewportPath);
-	const pad = radius * ratio;
 	const rect = {
-		left: 8.25 + pad,
-		top: 78.5 + pad,
-		right: 692.75 - pad,
-		bottom: 892.1 - pad,
+		left: 8.25,
+		top: 80.5,
+		right: 692.75,
+		bottom: 892.1,
 	};
 	const host = { getBoundingClientRect: () => rect };
 	assert.deepEqual(measureBrowserRouteRect(host), {
-		x: 12,
-		y: 82,
-		width: 677,
-		height: 807,
+		x: 9,
+		y: 81,
+		width: 683,
+		height: 811,
 	});
+	assert.deepEqual(measureBrowserRouteRect(host, radius), {
+		x: 9,
+		y: 81,
+		width: 683,
+		height: 811,
+		borderRadius: 10,
+	});
+	assert.deepEqual(measureBrowserRouteRect(host, 9.6), {
+		x: 9,
+		y: 81,
+		width: 683,
+		height: 811,
+		borderRadius: 10,
+	});
+	assert.deepEqual(measureBrowserRouteRect(host, 1e20), {
+		x: 9,
+		y: 81,
+		width: 683,
+		height: 811,
+		borderRadius: 2 ** 31 - 1,
+	});
+	for (const ignored of [0, -4, Number.NaN, Number.POSITIVE_INFINITY]) {
+		assert.deepEqual(measureBrowserRouteRect(host, ignored), {
+			x: 9,
+			y: 81,
+			width: 683,
+			height: 811,
+		});
+	}
 	for (const axis of ["right", "bottom"]) {
 		const start = axis === "right" ? rect.left : rect.top;
 		assert.equal(
-			measureBrowserRouteRect({
-				getBoundingClientRect: () => ({ ...rect, [axis]: start }),
-			}),
+			measureBrowserRouteRect(
+				{
+					getBoundingClientRect: () => ({ ...rect, [axis]: start }),
+				},
+				radius,
+			),
 			null,
 		);
 	}
 });
 
-test("the route reports motion without resize, shares overlay bounds, and clears on detach", () => {
+test("resolveFrameBorderRadius gates on actual [data-workspace-frame] containment (covering narrow overlay Side Canvas)", () => {
+	const makeWindow = (radiusVar, cornerPx = "") => ({
+		getComputedStyle: () => ({
+			getPropertyValue: (name) =>
+				name === "--workspace-frame-radius" ? radiusVar : "",
+			borderTopLeftRadius: cornerPx,
+		}),
+	});
+	const frameNode = { id: "workspace-frame" };
+	const insideFrame = {
+		closest: (sel) => (sel === "[data-workspace-frame]" ? frameNode : null),
+	};
+	const outsideFrame = {
+		closest: () => null,
+	};
+
+	const withCssVar = compile(viewportPath, { window: makeWindow("10px") });
+	assert.equal(
+		withCssVar.resolveFrameBorderRadius(insideFrame),
+		10,
+		"embedded surface inside [data-workspace-frame] (including narrow overlay Side Canvas) receives 10px radius",
+	);
+	assert.equal(
+		withCssVar.resolveFrameBorderRadius(outsideFrame),
+		0,
+		"surface mounted outside [data-workspace-frame] receives 0",
+	);
+	assert.equal(withCssVar.resolveFrameBorderRadius(null), 0);
+
+	const withCornerFallback = compile(viewportPath, {
+		window: makeWindow("", "12px"),
+	});
+	assert.equal(withCornerFallback.resolveFrameBorderRadius(insideFrame), 12);
+
+	const withJsdomFallback = compile(viewportPath, {
+		window: makeWindow("", ""),
+	});
+	assert.equal(withJsdomFallback.resolveFrameBorderRadius(insideFrame), 10);
+
+	const withExplicitZero = compile(viewportPath, { window: makeWindow("0px") });
+	assert.equal(withExplicitZero.resolveFrameBorderRadius(insideFrame), 0);
+});
+
+test("the route reports motion and borderRadius changes without resize, shares overlay bounds, and clears on detach", () => {
 	const clock = frameClock();
 	const { measureBrowserRouteRect, trackBrowserRouteRect } = compile(
 		viewportPath,
@@ -93,12 +163,20 @@ test("the route reports motion without resize, shares overlay bounds, and clears
 	);
 	const painted = [];
 	let rect = { left: 10, top: 20, right: 110, bottom: 120 };
+	let radius = 10;
 	const readRect = () =>
-		measureBrowserRouteRect({ getBoundingClientRect: () => rect });
+		measureBrowserRouteRect({ getBoundingClientRect: () => rect }, radius);
 	const release = registerBrowserViewRect(readRect);
 	const stop = trackBrowserRouteRect(readRect, (value) => painted.push(value));
 	const overlay = { x: 7, y: 20, width: 3, height: 4 };
 	try {
+		assert.deepEqual(painted.at(-1), {
+			x: 10,
+			y: 20,
+			width: 100,
+			height: 100,
+			borderRadius: 10,
+		});
 		assert.equal(
 			overlapsBrowserView(overlay),
 			false,
@@ -108,11 +186,34 @@ test("the route reports motion without resize, shares overlay bounds, and clears
 		assert.equal(
 			painted.length,
 			1,
-			"an unchanged rectangle does not send an update",
+			"an unchanged rectangle and radius do not send an update",
 		);
+		radius = 0;
+		assert.equal(clock.advance(), 1);
+		assert.equal(
+			painted.length,
+			2,
+			"a borderRadius change emits an update even when bounds stay identical",
+		);
+		assert.deepEqual(painted.at(-1), { x: 10, y: 20, width: 100, height: 100 });
+		radius = 10;
+		assert.equal(clock.advance(), 1);
+		assert.deepEqual(painted.at(-1), {
+			x: 10,
+			y: 20,
+			width: 100,
+			height: 100,
+			borderRadius: 10,
+		});
 		rect = { ...rect, left: 9, right: 109 };
 		assert.equal(clock.advance(), 1);
-		assert.deepEqual(painted.at(-1), { x: 9, y: 20, width: 100, height: 100 });
+		assert.deepEqual(painted.at(-1), {
+			x: 9,
+			y: 20,
+			width: 100,
+			height: 100,
+			borderRadius: 10,
+		});
 		assert.equal(
 			overlapsBrowserView(overlay),
 			true,
@@ -128,7 +229,13 @@ test("the route reports motion without resize, shares overlay bounds, and clears
 		assert.equal(overlapsBrowserView(overlay), false);
 		rect = { ...rect, right: 109 };
 		clock.advance();
-		assert.deepEqual(painted.at(-1), { x: 9, y: 20, width: 100, height: 100 });
+		assert.deepEqual(painted.at(-1), {
+			x: 9,
+			y: 20,
+			width: 100,
+			height: 100,
+			borderRadius: 10,
+		});
 	} finally {
 		release();
 		stop();

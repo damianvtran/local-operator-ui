@@ -22,7 +22,7 @@ export function BrowserFindRow({
 }: {
 	chrome: BrowserChrome;
 	returnToPage?: RefObject<boolean>;
-	surfaceGround?: "canvas" | "elevated";
+	surfaceGround?: "canvas" | "surface" | "elevated";
 	embedded?: boolean;
 	glassSurface?: boolean;
 }) {
@@ -81,12 +81,15 @@ export function BrowserFindRow({
 			}
 			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			className={cn(
-				"@container/bfind flex shrink-0 flex-wrap items-center gap-2 border-hairline border-b px-2.5 py-1",
+				"@container/bfind flex shrink-0 flex-wrap items-center gap-2 border-0 py-1",
+				surfaceGround === "surface" ? "px-2" : "px-2.5",
 				embedded
 					? "bg-transparent"
 					: surfaceGround === "elevated"
 						? "bg-elevated"
-						: "bg-canvas",
+						: surfaceGround === "surface"
+							? "bg-surface"
+							: "bg-canvas",
 			)}
 			onKeyDown={(event) => {
 				if (event.nativeEvent.isComposing || event.key !== "Escape") return;
@@ -113,7 +116,10 @@ export function BrowserFindRow({
 					key={find.tabId}
 					defaultValue={find.query}
 					maxLength={4096}
-					className="h-7 w-full rounded-full border-0 bg-surface pe-3 ps-7 text-body-sm focus-visible:-outline-offset-1!"
+					className={cn(
+						"h-7 w-full rounded-full border-0 pe-3 ps-7 text-body-sm focus-visible:-outline-offset-1!",
+						surfaceGround === "surface" ? "bg-elevated" : "bg-surface",
+					)}
 					onChange={(event) =>
 						void chrome.pageControl(find.tabId, "search", event.target.value)
 					}

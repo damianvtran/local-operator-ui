@@ -127,7 +127,7 @@ function fixture(
 							owner === "chat" && fullscreen ? mainPad : 0,
 							192,
 							600,
-							owner === "chat" ? 32 : 40,
+							owner === "chat" ? 32 : 80,
 						),
 					),
 				);
@@ -142,6 +142,12 @@ function fixture(
 		);
 		// 28px pill centered inside the 40px outer shell track (6px top + 6px bottom).
 		append(track, make({ role: "tab" }, rect(6, 200, 180, 28)));
+		append(
+			chrome,
+			make({ "data-browser-address-row": "" }, rect(40, 192, 600, 40), {
+				borderBottomWidth: "0px",
+			}),
+		);
 	}
 	const sidebarWidth = owner === "split" && !fallback && !hideSidebar ? 130 : 0;
 	const sidebar =
@@ -207,16 +213,6 @@ function fixture(
 			{ paddingTop: `${fullHeight ? insetPad : 0}px` },
 		),
 	);
-	if (owner === "browser" && !pending) {
-		append(
-			frame,
-			make(
-				{ "data-browser-address-row": "" },
-				rect(frameTop, shellLeft + 8, shellWidth - 16, 40),
-				{ borderBottomColor: transparent },
-			),
-		);
-	}
 	const panes = fullHeight ? [...(sidebar ? [sidebar] : []), body] : [];
 	if (fullHeight) {
 		const { left, width } = body.bounds;
@@ -383,14 +379,14 @@ test("a second clearance, detached chrome, or widened gutter fails geometry", ()
 	]);
 });
 
-test("Browser keeps the 40px outer pill tab strip flush at y0 and the URL row flush at frame.top", () => {
-	for (const [scope, selector] of [
-		["chrome", "[data-browser-tab-track]"],
-		["chrome", '[role="tab"]'],
-		["frame", "[data-browser-address-row]"],
+test("Browser keeps the 40px outer pill tab strip and borderless 40px URL row flush inside route chrome", () => {
+	for (const selector of [
+		"[data-browser-tab-track]",
+		'[role="tab"]',
+		"[data-browser-address-row]",
 	]) {
 		const f = fixture("browser");
-		f[scope].querySelector(selector).bounds.top += 4;
+		f.chrome.querySelector(selector).bounds.top += 4;
 		assert.deepEqual(
 			failures("browser", f),
 			[
@@ -401,10 +397,17 @@ test("Browser keeps the 40px outer pill tab strip flush at y0 and the URL row fl
 	}
 });
 
-test("Browser rejects an address row detached above or below frame.top", () => {
-	const f = fixture("browser");
-	f.frame.querySelector("[data-browser-address-row]").bounds.top -= 2;
-	assert.deepEqual(failures("browser", f), [
+test("Browser rejects a detached or bordered address row", () => {
+	const detached = fixture("browser");
+	detached.chrome.querySelector("[data-browser-address-row]").bounds.top -= 2;
+	assert.deepEqual(failures("browser", detached), [
+		"/browser: one clearance with route chrome outside and directly above its body frame",
+	]);
+	const bordered = fixture("browser");
+	bordered.chrome.querySelector(
+		"[data-browser-address-row]",
+	).fixtureStyle.borderBottomWidth = "1px";
+	assert.deepEqual(failures("browser", bordered), [
 		"/browser: one clearance with route chrome outside and directly above its body frame",
 	]);
 });
@@ -417,15 +420,9 @@ test("Browser status chrome may consume a row, but not a gap before the body", (
 		make({ "data-tour-tag": "browser-error" }, rect(top, 192, 600, 24)),
 	);
 	f.shell.before(row);
-	for (const el of [
-		f.shell,
-		f.frame,
-		f.frame.querySelector("[data-browser-address-row]"),
-	]) {
+	for (const el of [f.shell, f.frame]) {
 		el.bounds.top += row.bounds.height;
-		if (el !== f.frame.querySelector("[data-browser-address-row]")) {
-			el.bounds.height -= row.bounds.height;
-		}
+		el.bounds.height -= row.bounds.height;
 	}
 	assert.deepEqual(failures("browser", f), []);
 	row.bounds.top += 1;

@@ -6,15 +6,18 @@ import type { ReactNode, Ref } from "react";
  * Browser body inside the shared workspace inset (`isRoutePage = true`) or the
  * embedded Side Canvas (`isRoutePage = false`).
  *
- * On `/browser`, `<WorkspaceFrame variant="browser">` encloses the URL bar,
- * transient in-flow bands (`header`), and the native `WebContentsView` host
- * (`dockRow`) so the 10px top rounded corners wrap the URL bar seamlessly while
- * only the 40px pill tab strip sits outside in the shell bar.
+ * On `/browser`, `[data-browser-route-chrome]` owns the outer `bg-surface` tab
+ * strip, URL bar, and transient strips while `<WorkspaceFrame variant="browser">`
+ * wraps only the viewport row (`dockRow`), so the 10px rounded frame clips
+ * directly around the live webpage.
  *
- * Native `WebContentsView` corner clearance (`0.3r`, `Math.SQRT2 * (1 - 0.3) < 1`)
- * is applied directly on `[data-browser-viewport-inset]` (`padding-inline` +
- * `padding-block-end` on `/browser`; `padding-inline-end` + `padding-block-end`
- * in Side Canvas) because the 40px URL bar already clears the top 10px corners.
+ * Native `WebContentsView` corners are clipped directly via Electron's
+ * `WebContentsView.setBorderRadius` (matching `--workspace-frame-radius`), so
+ * neither `/browser` nor Side Canvas (docked or narrow overlay) needs the old
+ * `0.3r` DOM padding moat around the webpage. Because `setBorderRadius` applies
+ * one scalar radius to all four corners on Side Canvas too, `[data-tour-tag="browser-content"]`
+ * mirrors `rounded-(--workspace-frame-radius)` + `overflow-clip` so the live
+ * composite and own-state DOM pages never pop corners when overlays open/close.
  */
 export function BrowserWorkspaceBody({
 	isRoutePage,
@@ -42,7 +45,7 @@ export function BrowserWorkspaceBody({
 					? insetGround === "elevated"
 						? "bg-elevated"
 						: "bg-canvas"
-					: "bg-transparent [padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
+					: "bg-transparent",
 			)}
 			ref={dockRowRef}
 		>

@@ -44,6 +44,10 @@ export interface ContentRect {
 	y: number;
 	width: number;
 	height: number;
+	/** Corner clip radius in DIPs applied via `WebContentsView.setBorderRadius`
+	 * while presented so the native view matches `--workspace-frame-radius`
+	 * without a DOM padding moat. */
+	borderRadius?: number;
 }
 
 /** The post-layout observation the fourth constructor callback receives.
@@ -201,6 +205,11 @@ export interface TabRef extends SnapshotRef {
 	/** The frame document's origin, reported back as `frame_origin`. */
 	frameOrigin?: string;
 }
+
+/** Signed 32-bit integer ceiling matching Electron's `WebContentsView.setBorderRadius`
+ * and `Rectangle` bounds (`address-overlay.ts`). Values above this throw `TypeError`
+ * inside Electron's native binding. */
+export const DIP_INT32_MAX = 2 ** 31 - 1;
 
 /** Hard ceiling on concurrently-driven AGENT tabs, mirroring the extension's
  * `MAX_SURFACES = 8` (`extension/src/state.ts:12`).
@@ -1027,7 +1036,15 @@ export class TabRegistry {
 	get presentationContentRect(): ContentRect | null {
 		const rect = this.contentRect;
 		return rect
-			? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+			? {
+					x: rect.x,
+					y: rect.y,
+					width: rect.width,
+					height: rect.height,
+					...(rect.borderRadius !== undefined
+						? { borderRadius: rect.borderRadius }
+						: {}),
+				}
 			: null;
 	}
 
@@ -1050,8 +1067,26 @@ export class TabRegistry {
 			const isActive = record === active;
 			record.presented = isActive && this.visible && this.contentRect !== null;
 			record.view.setBounds(
-				isActive && this.contentRect ? this.contentRect : BACKGROUND_VIEWPORT,
+				isActive && this.contentRect
+					? {
+							x: this.contentRect.x,
+							y: this.contentRect.y,
+							width: this.contentRect.width,
+							height: this.contentRect.height,
+						}
+					: BACKGROUND_VIEWPORT,
 			);
+			const rawRadius =
+				record.presented && this.contentRect
+					? this.contentRect.borderRadius
+					: 0;
+			const radius =
+				typeof rawRadius === "number" &&
+				Number.isFinite(rawRadius) &&
+				rawRadius > 0
+					? Math.min(DIP_INT32_MAX, Math.round(rawRadius))
+					: 0;
+			record.view.setBorderRadius?.(radius);
 			record.view.setVisible(record.presented);
 			this.onPresentation(record.view, record.presented);
 		}
@@ -1068,6 +1103,9 @@ export class TabRegistry {
 							y: rect.y,
 							width: rect.width,
 							height: rect.height,
+							...(rect.borderRadius !== undefined
+								? { borderRadius: rect.borderRadius }
+								: {}),
 						}
 					: null,
 				revision: this.layoutRevision,

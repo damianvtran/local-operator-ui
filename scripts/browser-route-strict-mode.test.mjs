@@ -125,8 +125,8 @@ test("the Browser route rejoins its rect transport after React 18 StrictMode rep
 		React.createElement(BrowserPage),
 	);
 	const overlay = { x: 10, y: 20, width: 1, height: 1 };
-	const first = { x: 10, y: 20, width: 100, height: 100 };
-	const moved = { x: 11, y: 20, width: 130, height: 100 };
+	const first = { x: 10, y: 20, width: 100, height: 100, borderRadius: 10 };
+	const moved = { x: 11, y: 20, width: 130, height: 100, borderRadius: 10 };
 	const seen = (step) => t.diagnostic(`${step}: ${JSON.stringify(delivered)}`);
 	const expectRect = (step, expected) => {
 		seen(step);
@@ -136,6 +136,11 @@ test("the Browser route rejoins its rect transport after React 18 StrictMode rep
 		await act(async () => root.render(route));
 		const readyNode = document.querySelector(viewport);
 		assert.ok(readyNode, "ready DOM is attached");
+		assert.ok(
+			readyNode.className.includes("rounded-(--workspace-frame-radius)") &&
+				readyNode.className.includes("overflow-clip"),
+			"content viewport mirrors WorkspaceFrame 4-corner rounding so composite/DOM matches native setBorderRadius",
+		);
 		assert.equal(overlapsBrowserView(overlay), true);
 		await act(async () => {
 			advance();

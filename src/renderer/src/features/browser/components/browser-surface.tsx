@@ -38,6 +38,7 @@ import {
 } from "../../../../../shared/internal-pages";
 import {
 	measureBrowserRouteRect,
+	resolveFrameBorderRadius,
 	trackBrowserRouteRect,
 } from "../browser-route-viewport";
 import {
@@ -319,6 +320,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	const isCanvasIntegrated = chromeMode === "canvas-integrated";
 	const insetGround: "canvas" | "elevated" =
 		surfaceGround ?? (isRoutePage || glassSurface ? "canvas" : "elevated");
+	const chromeGround: "canvas" | "surface" | "elevated" = isRoutePage
+		? "surface"
+		: insetGround;
 	const insetBgClass = insetGround === "elevated" ? "bg-elevated" : "bg-canvas";
 	const generatedTabPanelId = useId();
 	const tabPanelId = externalTabPanelId ?? generatedTabPanelId;
@@ -731,16 +735,46 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	// ResizeObserver alone misses position-only x/y shifts (sidebar collapse,
 	// Overview Card tier change, or divider movement without changing contentRef
 	// width/height). Both route and embedded hosts therefore share
-	// `measureBrowserRouteRect` (inward integer containment inside `.workspace-frame`
-	// + its 0.3r bottom-end corner inset) and `trackBrowserRouteRect` (rAF diffing
-	// that emits zero IPC when bounds are unchanged and synchronously reports
-	// `null` on unmount so switching to any non-browser tab hides the native view).
+	// `measureBrowserRouteRect` (inward integer DIPs + native `borderRadius`
+	// resolved from actual `[data-workspace-frame]` containment, replacing the
+	// old `0.3r` padding moat in both docked and narrow overlay Side Canvas) and
+	// `trackBrowserRouteRect` (rAF diffing that emits zero IPC when bounds and
+	// radius are unchanged, and synchronously reports `null` on unmount so
+	// switching to any non-browser tab hides the native view).
+	const [inWorkspaceFrame, setInWorkspaceFrame] = useState(isRoutePage);
+	const borderRadiusRef = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-read frame containment and radius when host presentation mode changes.
+	useLayoutEffect(() => {
+		if (!viewportReady) {
+			borderRadiusRef.current = 0;
+			return;
+		}
+		const element = contentRef.current;
+		const framed = Boolean(element?.closest?.("[data-workspace-frame]"));
+		setInWorkspaceFrame(framed);
+		borderRadiusRef.current = resolveFrameBorderRadius(element);
+	}, [viewportReady, isRoutePage, glassSurface, chromeMode]);
+
 	useLayoutEffect(() => {
 		if (!viewportReady) return;
 		const element = contentRef.current;
 		if (!element) return;
-		// Both the native host and overlay hit tests read the same safe box.
-		const readRect = () => measureBrowserRouteRect(element);
+		// Check live `[data-workspace-frame]` containment directly on `element`
+		// so responsive docked <-> overlay transitions cannot read a stale radius,
+		// while avoiding per-frame `getComputedStyle` calls in steady state.
+		let lastFramed: boolean | null = null;
+		const readRect = () => {
+			const framed = Boolean(element.closest?.("[data-workspace-frame]"));
+			if (framed !== lastFramed) {
+				const changedAfterMount = lastFramed !== null;
+				lastFramed = framed;
+				borderRadiusRef.current = framed
+					? resolveFrameBorderRadius(element)
+					: 0;
+				if (changedAfterMount) setInWorkspaceFrame(framed);
+			}
+			return measureBrowserRouteRect(element, borderRadiusRef.current);
+		};
 		const unregisterRect = registerBrowserViewRect(readRect);
 		const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
 		return () => {
@@ -1193,9 +1227,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 
 	const insetHeader = (
 		<>
-			{/* THE PERMANENT ADDRESS ROW. Sits flush at the top of the rounded inset
-			    so `/browser` and Side Canvas share the exact same hierarchy:
-			    40px pill tabs in outer shell bar -> rounded inset -> sleek URL bar -> viewport. */}
+			{/* THE PERMANENT ADDRESS ROW. On `/browser` it sits inside the unified
+			    `bg-surface` `[data-browser-route-chrome]` shell bar right below the
+			    pill tabs, flowing borderlessly into the rounded webpage frame; in
+			    Side Canvas it blends transparently onto the sheet ground. */}
 			<BrowserUrlBar
 				embedded={isCanvasIntegrated}
 				glassSurface={glassSurface}
@@ -1219,7 +1254,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				ownState={browserOwnState}
 				overlayReason={overlayHealth?.reason ?? null}
 				narrow={rowWidth > 0 && rowWidth < 360}
-				surfaceGround={insetGround}
+				surfaceGround={chromeGround}
 				centerField={isRoutePage}
 				onNavigate={(url, expectedTabId) =>
 					void chrome.navigate(url, expectedTabId)
@@ -1288,9 +1323,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 											size="count"
 											className={cn(
 												"ring-2",
-												insetGround === "elevated"
-													? "ring-elevated"
-													: "ring-canvas",
+												chromeGround === "surface"
+													? "ring-surface"
+													: chromeGround === "elevated"
+														? "ring-elevated"
+														: "ring-canvas",
 											)}
 											aria-hidden="true"
 											data-tour-tag="browser-approvals-badge"
@@ -1356,7 +1393,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							}
 							canControlPage={!browserOwnState && activeTab !== null}
 							onManageExtensions={openExtensionsPage}
-							surfaceGround={insetGround}
+							surfaceGround={chromeGround}
 						/>
 					</div>
 				}
@@ -1368,17 +1405,22 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			<BrowserFindRow
 				chrome={chrome}
 				returnToPage={findReturnToPage}
-				surfaceGround={insetGround}
+				surfaceGround={chromeGround}
 				embedded={isCanvasIntegrated}
 				glassSurface={glassSurface}
 			/>
 			{state?.pageControls?.notice && (
 				<output
 					aria-live="polite"
+					data-glass-region={isRoutePage ? "chrome" : undefined}
 					data-glass-plane={glassSurface ? "clear" : undefined}
 					className={cn(
-						"shrink-0 border-hairline border-b px-3 py-1 text-body-sm text-ink-muted",
-						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
+						"shrink-0 border-0 px-3 py-1 text-body-sm text-ink-muted",
+						isRoutePage
+							? "bg-surface"
+							: isCanvasIntegrated
+								? "bg-transparent"
+								: insetBgClass,
 					)}
 				>
 					{state.pageControls.notice}
@@ -1463,6 +1505,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			{chrome.error && (
 				<output
 					className="flex items-center gap-2 border-control border-b bg-danger-wash px-3 py-1.5"
+					data-browser-transient-strip=""
 					data-tour-tag="browser-error"
 				>
 					<p className="min-w-0 grow text-body-sm text-ink">{chrome.error}</p>
@@ -1504,13 +1547,15 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
 			data-tour-tag={surfaceTag}
 		>
-			{/* On `/browser`, `[data-browser-route-chrome]` owns ONLY the 40px outer
-			    shell pill tab strip on `bg-surface` (continuous shell glass), matching
-			    Chat's `[data-workspace-header]`. The URL bar and in-flow bands sit
-			    inside `<WorkspaceFrame variant="browser">` via `BrowserWorkspaceBody`. */}
+			{/* On `/browser`, `[data-browser-route-chrome]` owns the entire outer
+			    chrome stack on `bg-surface` (continuous shell glass): the 40px pill
+			    tab strip, the borderless 40px URL bar, and any transient strips.
+			    `<WorkspaceFrame variant="browser">` then wraps only the viewport
+			    row (`dockRow`), so the rounded 10px corners clip directly around
+			    the webpage with no horizontal hairline or darker bar band. */}
 			{chromeMode !== "canvas-integrated" && (
 				<div
-					className="bg-surface"
+					className="flex shrink-0 flex-col bg-surface"
 					data-glass-region={isRoutePage ? "chrome" : undefined}
 					data-browser-route-chrome={isRoutePage ? "" : undefined}
 				>
@@ -1547,6 +1592,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							onShowTabActionsMenu={chrome.showTabActionsMenu}
 						/>
 					</div>
+					{isRoutePage && insetHeader}
 				</div>
 			)}
 
@@ -1555,7 +1601,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				dockRowRef={attachDockRow}
 				insetGround={insetGround}
 				glassSurface={glassSurface}
-				header={insetHeader}
+				header={isRoutePage ? undefined : insetHeader}
 			>
 				<div
 					ref={contentRef}
@@ -1565,10 +1611,18 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					className={cn(
 						"relative min-h-0 min-w-0 grow",
 						isCanvasIntegrated ? "bg-transparent" : insetBgClass,
+						// Match Electron's 4-corner `WebContentsView.setBorderRadius` clip
+						// so `<BrowserLiveComposite>` and own-state DOM pages never pop
+						// between 10px rounded and 0px square when overlays open/close.
+						inWorkspaceFrame && "rounded-(--workspace-frame-radius)",
 						// At full width the content is displaced to zero: clip its own
 						// states so a centered empty/failure message cannot paint over the
 						// panel that displaced it. The panel is in flow, not on top.
-						dockFullWidth && "overflow-hidden",
+						// Otherwise use `overflow-clip` (never `overflow-hidden`, which
+						// creates a scroll container) to clip canvas/DOM corners cleanly.
+						dockFullWidth
+							? "overflow-hidden"
+							: inWorkspaceFrame && "overflow-clip",
 					)}
 					data-tour-tag="browser-content"
 					data-titlebar-no-drag=""

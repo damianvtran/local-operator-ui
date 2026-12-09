@@ -175,6 +175,10 @@ export interface NavigationHistoryLike {
 		height: number;
 	}): void;
 	setVisible(visible: boolean): void;
+	/** Optional so a fake view in a test need not model rounded clipping.
+	 * Production is Electron's `WebContentsView`, whose native `setBorderRadius`
+	 * clips the view to `--workspace-frame-radius` without a DOM padding moat. */
+	setBorderRadius?(radius: number): void;
 	/** Optional so a fake view in a test need not model geometry. The driver reads
 	 * it to explain a capture that cannot happen (see `screenshot`). */
 	getBounds?(): { x: number; y: number; width: number; height: number };

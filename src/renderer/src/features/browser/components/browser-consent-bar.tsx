@@ -59,6 +59,8 @@ export const BrowserConsentBar: FC<BrowserConsentBarProps> = (props) => {
 			// A control boundary, so `border-control` and not `hairline` (design 11.2):
 			// this band's edge is what separates "an agent is asking" from the page's
 			// chrome below it, so it is structural and carries the 3:1 floor.
+			data-browser-transient-strip=""
+			data-glass-region="chrome"
 			className="flex flex-col gap-2 border-control border-b bg-surface px-3 py-2"
 			aria-label={t("ui.browser.browser_consent_bar.site_approval_request")}
 			data-tour-tag="browser-consent-bar"

@@ -751,10 +751,17 @@ left-column portal and early Back; the conversation/thread replacement stays
 inside the right-hand frame.
 Chat mounts its body after workspace tabs and keeps `canvas-content` as the
 only body paint; its loading and route-error arms use the same boundary. The
-native Browser route mounts its body after its tab/address chrome and reports
-one rectangular viewport inset far enough to clear the rounded corners. The
-native view does not inherit CSS clipping, and the embedded Chat Browser does
-not adopt this route frame.
+native Browser route mounts its body after its outer `surface` tab/address
+chrome (`[data-browser-route-chrome]`) and clips the live `WebContentsView`
+directly via Electron's `WebContentsView.setBorderRadius` (matching
+`--workspace-frame-radius`, replacing the retired `0.3r` DOM padding moat).
+The embedded Side Canvas Browser stays inside Chat's `<WorkspaceFrame>` (both
+docked and in narrow overlays) without adopting the route frame, and shares
+native `setBorderRadius` clipping whenever enclosed by `[data-workspace-frame]`;
+because Electron's `setBorderRadius` applies a single scalar radius across all
+four corners, `[data-tour-tag="browser-content"]` mirrors
+`rounded-(--workspace-frame-radius)` + `overflow-clip` so `<BrowserLiveComposite>`
+and own-state DOM pages match the live native view without corner popping.
 
 **Evidence.** Switch routes in one window at standard and narrow sizes, including
 direct details, Back, enabled/disabled destinations and first versus settled

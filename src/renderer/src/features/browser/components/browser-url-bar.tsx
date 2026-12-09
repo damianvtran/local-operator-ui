@@ -207,9 +207,10 @@ export interface BrowserUrlBarProps {
 	onDismiss?: (intent: AddressDismissIntent) => void;
 	/** A commit happened: return focus per the surface's origin rule. */
 	onCommitted?: () => void;
-	/** Ground role behind the address row (`"canvas"` on `/browser` and docked
-	 * Side Canvas, `"elevated"` inside narrow floating overlay sheets). */
-	surfaceGround?: "canvas" | "elevated";
+	/** Ground role behind the address row (`"surface"` in `/browser`'s outer
+	 * shell chrome, `"canvas"` in docked Side Canvas, `"elevated"` inside narrow
+	 * floating overlay sheets). */
+	surfaceGround?: "canvas" | "surface" | "elevated";
 	/** Center the omnibox pill (`max-w-[740px]`) on wide `/browser` routes while
 	 * letting narrow Side Canvas fill available width. */
 	centerField?: boolean;
@@ -1802,24 +1803,27 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 	return (
 		<div
 			ref={setRowEl}
-			/* A CHROME BAND, permanent and in flow at the top of the browser inset:
-			   40px row height holding circular nav controls, the sleek pill omnibox
-			   composer, trailing utility controls, and a 2px asymptotic loading bar.
-			   The bottom edge stays transparent on own-state/empty surfaces so the
-			   bar blends smoothly into the inset, stepping to hairline over live web pages. */
+			/* A CHROME BAND, permanent and in flow between the tab strip and the
+			   page: 40px row height holding circular nav controls, the sleek pill
+			   omnibox composer, trailing utility controls, and a 2px asymptotic
+			   loading bar. Completely borderless (`border-0`) on both `/browser`
+			   (`bg-surface`, matching the outer shell chrome) and Side Canvas so
+			   no horizontal hairline cuts across the top of the webpage. */
 			data-browser-address-row=""
 			data-glass-region={
 				embedded ? (glassSurface ? "chrome" : undefined) : "chrome"
 			}
 			data-glass-plane={embedded && glassSurface ? "clear" : undefined}
 			className={cn(
-				"relative flex h-(--browser-address-row-h) w-full items-center gap-1.5 border-b px-2.5 py-1",
+				"relative flex h-(--browser-address-row-h) w-full items-center gap-1.5 border-0 py-1",
+				surfaceGround === "surface" ? "px-2" : "px-2.5",
 				embedded
 					? "bg-transparent"
 					: surfaceGround === "elevated"
 						? "bg-elevated"
-						: "bg-canvas",
-				ownState || disabled ? "border-transparent" : "border-hairline",
+						: surfaceGround === "surface"
+							? "bg-surface"
+							: "bg-canvas",
 			)}
 			data-tour-tag="browser-url-bar"
 		>
@@ -1938,6 +1942,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			>
 				<div
 					data-browser-omnibox=""
+					data-surface-ground={surfaceGround}
 					data-disabled={disabled ? "true" : undefined}
 					dir="ltr"
 					className={cn(
@@ -1949,9 +1954,11 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						centerField && "max-w-[740px]",
 						disabled
 							? "bg-sunken"
-							: surfaceGround === "elevated"
-								? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
-								: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
+							: surfaceGround === "surface"
+								? "bg-elevated"
+								: surfaceGround === "elevated"
+									? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
+									: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
 					)}
 				>
 					<Tooltip content={siteInfoLabel} side="top">
@@ -2127,11 +2134,15 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 							   node must not be a second live region (round 3, U18). Below the
 							   width the sentence can share with typed text it is description
 							   only, never painted over the address. */
-							className={
+							className={cn(
 								narrow
 									? "sr-only"
-									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full bg-elevated px-2 text-meta text-ink-dim @[342px]/addressfield:block"
-							}
+									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full text-meta text-ink-dim @[342px]/addressfield:block",
+								!narrow &&
+									(surfaceGround === "surface"
+										? "bg-surface px-2"
+										: "bg-elevated px-2"),
+							)}
 							data-tour-tag="browser-address-unavailable"
 						>
 							{standingText}
@@ -2182,11 +2193,17 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 				</div>
 			</div>
 			{menu}
-			{/* Asymptotic 2px loading progress bar anchored flush to the URL row bottom edge. */}
+			{/* Asymptotic 2px loading progress bar anchored flush to the URL row
+			    bottom edge. On `/browser`'s `bg-surface` shell chrome, inset it past
+			    the 8px side gutters so it stays cleanly aligned inside the rounded
+			    webpage frame top edge. */}
 			<div
 				aria-hidden="true"
 				data-browser-load-progress={progressVisible ? "active" : "idle"}
-				className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
+				className={cn(
+					"pointer-events-none absolute bottom-0 h-0.5 overflow-hidden",
+					surfaceGround === "surface" ? "inset-x-3" : "inset-x-0",
+				)}
 			>
 				<div
 					className={cn(

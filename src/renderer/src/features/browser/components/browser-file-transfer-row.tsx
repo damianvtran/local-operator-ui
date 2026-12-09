@@ -173,6 +173,8 @@ export const BrowserFileTransferRow: FC<BrowserFileTransferRowProps> = ({
 		<output
 			aria-live="polite"
 			aria-label={t("ui.browser.browser_file_transfer_row.file_transfer")}
+			data-browser-transient-strip=""
+			data-glass-region={refusing ? undefined : "chrome"}
 			data-tour-tag="browser-file-transfer-row"
 			className={
 				refusing

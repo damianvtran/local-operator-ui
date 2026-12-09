@@ -125,6 +125,8 @@ export const BrowserMediaPermissionPrompt: FC<
 		<output
 			aria-live="polite"
 			aria-label={label}
+			data-browser-transient-strip=""
+			data-glass-region="chrome"
 			data-tour-tag="browser-media-permission"
 			data-media-permission-kind={view.kind}
 			onKeyDown={onKeyDown}
