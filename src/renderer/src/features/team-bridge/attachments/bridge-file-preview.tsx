@@ -1,10 +1,10 @@
-import { FileViewerState } from "@features/chat/components/canvas/file-viewer-state";
-import { decodePreviewText } from "@features/chat/utils/decode-preview-text";
-import { MAX_EAGER_READ_BYTES } from "@features/chat/utils/viewer-routing";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useLayoutEffect, useState } from "react";
+import { FileViewerState } from "../../chat/components/canvas/file-viewer-state";
+import { decodePreviewText } from "../../chat/utils/decode-preview-text";
+import { MAX_EAGER_READ_BYTES } from "../../chat/utils/preview-byte-limit";
 import {
 	type BridgeFileDescriptor,
 	type BridgeFilePreviewKind,
