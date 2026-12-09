@@ -12,7 +12,17 @@ const dom = new JSDOM("<!doctype html><div id='root'></div>", {
 });
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
-globalThis.HTMLElement = dom.window.HTMLElement;
+for (const name of [
+	"HTMLElement",
+	"Element",
+	"Node",
+	"NodeFilter",
+	"MutationObserver",
+	"CustomEvent",
+	"HTMLInputElement",
+	"getComputedStyle",
+])
+	globalThis[name] = dom.window[name];
 globalThis.localStorage = dom.window.localStorage;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
@@ -271,6 +281,80 @@ test("member cover reads only after intersection, using the exact tuple; 404 is 
 		"Save remains available independently",
 	);
 	assert.deepEqual(workers, []);
+});
+
+test("member PDF covers coexist with the inline gallery and playable fallback", async (t) => {
+	const png = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+		"base64",
+	);
+	const image = {
+		...file,
+		id: "batt_cover_plot",
+		class: "other",
+		display_name: "Synthetic plot.png",
+		size: png.length,
+	};
+	const video = {
+		...file,
+		id: "batt_cover_video",
+		class: "other",
+		display_name: "Synthetic clip.mp4",
+	};
+	// JSDOM has no raster decoder. Keep the real signature, binding, URL and
+	// gallery paths; make the playable's valid relay response fail its own sniff.
+	const prototype = dom.window.Image.prototype;
+	const decode = Object.getOwnPropertyDescriptor(prototype, "decode");
+	Object.defineProperty(prototype, "decode", {
+		configurable: true,
+		value: async () => {},
+	});
+	t.after(() => {
+		if (decode) Object.defineProperty(prototype, "decode", decode);
+		else Reflect.deleteProperty(prototype, "decode");
+	});
+	useRelay(({ attachmentId }) => answer(attachmentId === image.id ? png : pdf));
+	await paint(member({ message: { ...message, files: [file, image, video] } }));
+	const paper = rootElement.querySelector(cover);
+	assert.ok(paper, "the PDF uses a default card with a cover");
+	assert.match(
+		paper.closest("[data-bridge-file-card]").textContent,
+		filenamePattern,
+	);
+	assert.deepEqual(reads, []);
+	await intersect(paper);
+	await finishRaster(workers[0], new ImageBitmap());
+	assert.equal(phase(), "ready");
+
+	const openImage = rootElement.querySelector(
+		"button[data-attachment-reserved][aria-describedby]",
+	);
+	await act(() => openImage.click());
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.equal(dialog.querySelector("h2").textContent, "Image 1 of 1");
+	assert.ok(dialog.querySelector("[data-image-viewport] img"));
+	await act(() =>
+		dialog.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		),
+	);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+
+	await act(() =>
+		rootElement.querySelector('[data-bridge-playback="idle"] button').click(),
+	);
+	const fallback = rootElement.querySelector(
+		'[data-bridge-file-card][data-bridge-playback="unavailable"]',
+	);
+	assert.equal(fallback.querySelector(cover), null);
+	assert.deepEqual([...rootElement.querySelectorAll(cover)], [paper]);
+	assert.equal(phase(), "ready");
+	assert.equal(workers.length, 1);
+	assert.deepEqual(reads, [
+		receipt(),
+		receipt({ attachmentId: image.id }),
+		receipt({ attachmentId: video.id }),
+	]);
 });
 
 test("audit requires a fresh press under its current owner; a cover is not review evidence", async () => {

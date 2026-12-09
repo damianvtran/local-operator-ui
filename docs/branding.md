@@ -437,7 +437,7 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   panel reads on every theme. A `0 0 0 1px` ring is not a substitute: zero blur
   makes it a border drawn with a shadow.
 - **The finish does not change the panel's material.** Keep the existing
-  [Window glass](#window-glass-translucency-on-by-default-where-supported)
+  [Window glass](#window-glass-translucency-off-by-default-opt-in-where-supported)
   coverage, contrast preferences and opacity exceptions. Menus, popovers,
   anchored composer pickers, tooltips and select lists that use glass
   stay translucent with a 12px backdrop blur (#1706); the finish must not add
@@ -664,7 +664,7 @@ it are separate surfaces and follow the floating-surface rules.
   caret in ordinary themes, focus-visible outlines on controls and a local
   field outline in forced colours. In the [Shared inset](#shared-inset-chat-workspace),
   keep the same geometry with less frost and specular highlight. That matte finish is
-  not a change to [Window glass](#window-glass-translucency-on-by-default-where-supported)
+  not a change to [Window glass](#window-glass-translucency-off-by-default-opt-in-where-supported)
   coverage or permission to add opaque backing over glass.
 - **Keep the reader's place.** Anchor the dock through drafting and sending.
   Follow the transcript's existing scroll policy: an optimistic echo may
@@ -691,8 +691,8 @@ at the route body boundary; see `.workspace-frame` in the
 [shared stylesheet](../src/renderer/src/styles/index.css). The ordinary frame
 has 8px paired logical inline gutters, an 8px bottom gutter and 10px corners,
 without a border, `PanelEdge`, shadow or second backing. App navigation stays
-full-height; it and the native controls, drag surfaces, shell panel rail and
-Fleet Asks sit outside the inset. The gutter replaces a shell seam where it
+full-height; it and the native controls, drag surfaces, outer workspace header,
+and Fleet Asks sit outside the inset. The gutter replaces a shell seam where it
 separates the two grounds, not on a legacy flush join. It continues shell
 `surface` (at the sidebar's glass alpha when covered) in the exposed gutters
 and corners only. Bare native material there reads as an outline; filling
@@ -705,7 +705,8 @@ clearance before the frame. Where present, that band is painted in the
 gutter's own role and colour (the shell/tab `surface`, at the sidebar's glass
 alpha when covered) — never left as bare window material — so the inset reads
 the same at the top as at the other edges. Leave the unused integrated band
-draggable; ordinary routes do not gain Chat's workspace tabs. Settings
+draggable; ordinary routes do not gain Chat's outer workspace header or Right
+Canvas pill tabs. Settings
 (including subsection links) and Agents (including saved-agent detail)
 explicitly use a full-height split variant:
 the secondary navigation sidebar runs full height from y0 to the bottom on
@@ -733,14 +734,64 @@ empty/error messages and the actual controls. A conversation title you can read
 and rename on supported layouts is context, not a duplicate route heading.
 If there is no toolbar, don't leave an empty title row.
 
+**Borderless inset primary pages.** Primary routes (Notifications, Library,
+Projects, Schedules, Agent Hub, Mesh, Team Bridge) paint on one seamless
+`bg-canvas` ground inside `<WorkspaceFrame>`. Do not introduce box-in-box stacks,
+permanent route-local left filter rails, empty placeholder right docks, or
+arbitrary horizontal divider walls between toolbars and scrolling content.
+Separate the top control band from scrolling content with spacing and
+scroll-driven `[data-lo-pane-edge-cues]` fades rather than a `border-b` rule.
+Route-local toolbar controls, filters, and secondary actions default to quiet
+borderless `ghost` or `tonal` buttons rather than bordered `secondary` plates,
+reserving `primary` for the single main action and `bg-row-selected` / ink steps
+for active filter state. Notifications ships this pattern on `main`
+([Notifications design spec](./design/notifications.md)); Library's rail/dock
+retirement is an incoming target contract
+([Library design spec](./design/library.md)).
+
+**Editorial cards and content-first previews (target design contract, incoming
+for Library).** Media and artifact galleries target content-first cards with
+content-aware aspect ratios rather than uniform placeholder icon tiles: portrait
+(`4:5`) for documents, Markdown, PDF, code, and plain text; landscape (`16:9`)
+for spreadsheets, presentations, HTML, and video; clamped natural aspect
+(`0.65..1.8`) headerless full-bleed for images; and compact (`16:7`) tactile
+waveform cards for audio. Do not stack metadata walls underneath grid cards —
+tuck full metadata, descriptions, tags, file paths, and provenance into compact
+list rows and collapsible info drawers. Single-line card headers reveal floating
+hover actions via a logical right-edge CSS gradient fade mask (flipped in RTL)
+so action buttons never shift or jump card titles.
+
+**Blended Markdown WYSIWYG surfaces (target design contract, incoming).** Shared
+rich-text Markdown editing across Library Detail, docked Right Canvas, and
+Settings System Prompt builds on the shipped `inRightCanvas` / gated
+`data-glass-plane` / `data-undo-scope` / logical table padding pins and targets
+one seamless surface (`surface="transparent"` when blended into an inset canvas
+or docked pane, `surface="canvas"` standalone) with zero `bg-canvas`-in-`bg-sunken`
+double boxes and strictly one scroller. Target geometry makes inline gutters
+part of the clickable writing surface (`padding-inline: max(24px, calc((100% -
+720px) / 2))` in reading measure), pinning the scrollbar to the far trailing
+edge while clicks in either margin focus the document. Target chrome stays
+quiet: a slim borderless inline toolbar with a ghost text-style trigger, one
+unified borderless floating `SelectionBubbleToolbar` (`data-lo-floating` +
+`shadow-overlay`) combining formatting and AI/action tools, and a `/`
+`SlashCommandMenu`. Target prose adopts a distinct 6-level heading scale, dotted
+muted editing links, vertical-borderless horizontal-hairline tables (preserving
+logical `pe-4` / `:last-child:pe-0`), hairline start-border blockquotes, and
+glass-safe translucent ink washes for inline code and code blocks. See
+[WYSIWYG editor design spec](./design/wysiwyg-editor.md).
+
 **Share geometry, not an alpha layer.** Off stays solid. Sidebars only keeps
 its sidebar coverage and solid page/pane grounds. Full app keeps the existing
 page/pane coverage. Ordinary pages use the frame's `canvas-backing`; full-height
 split routes (Settings, Agents) paint the full-height sidebar with
 `page-sidebar` and the evenly padded content `WorkspaceFrame` itself with
-`canvas-content` so there is strictly one alpha-owning canvas layer. Library
-keeps its nested split inside the ordinary outlet frame. No new paint behind
-those regions and no opaque sticky band as a fix for double alpha.
+`canvas-content` so there is strictly one alpha-owning canvas layer. On `main`,
+Library currently uses `data-glass-split` for its nested left filter rail and
+detail dock inside the ordinary outlet frame; the incoming Library redesign
+targets `data-glass-region="canvas"` across its full-width blended inset and
+conditional `data-glass-split` only while a docked detail pane is mounted beside
+the gallery. No new paint behind those regions and no opaque sticky band as a
+fix for double alpha.
 
 **Placement.** Agent Hub, Schedules, Projects, Library, Notifications, enabled
 Mesh and Team Bridge use the outlet frame, including full-page details.
@@ -749,8 +800,9 @@ content column beside their full-height secondary sidebar (and wrap their
 pending/error states in the same full-height frame). Team Bridge keeps the same
 left-column portal and early Back; the conversation/thread replacement stays
 inside the right-hand frame.
-Chat mounts its body after workspace tabs and keeps `canvas-content` as the
-only body paint; its loading and route-error arms use the same boundary. The
+Chat mounts its body after its outer 40px workspace header (`[data-workspace-header]`)
+and keeps `canvas-content` as the only body paint; its loading and route-error
+arms use the same boundary. The
 native Browser route mounts its body after its outer `surface` tab/address
 chrome (`[data-browser-route-chrome]`) and clips the live `WebContentsView`
 directly via Electron's `WebContentsView.setBorderRadius` (matching
@@ -850,8 +902,8 @@ native clearance inside its panes rather than above the frame.
 - **A scrolling rail must clear its top edge.** Keep title-bar clearance
   outside the scroller and use a scroll-driven top cue so rows dissolve under
   that edge after scrolling, never dimming the first row at the top endpoint.
-  The app sidebar and Library filter rail use `[data-lo-sidebar-edge-cues]`;
-  full-height Settings and Agents secondary lists use `[data-lo-pane-edge-cues]`.
+  The app sidebar uses `[data-lo-sidebar-edge-cues]`; full-height Settings and
+  Agents secondary lists use `[data-lo-pane-edge-cues]`.
   The shared stylesheet supplies a bottom cue as well where the scroller uses
   that rule. The top clearance of a rail is distinct from the paired inner
   cues of a primary workspace.
@@ -859,17 +911,19 @@ native clearance inside its panes rather than above the frame.
   ends above it; content never paints underneath it.
 - **Narrow windows replace, they do not overlay.** A detail rail that cannot
   fit beside the content at its minimum width becomes the full-width route view;
-  the content and filter rail step aside. The filter rail collapses into its
-  sheet below 1200px. A panel never floats over another panel's content. The one
+  the list steps aside. A panel never floats over another panel's content. The one
   exception is the transient Ask drawer below its dock breakpoint: replacing the
   transcript there would take the question's context away with it, so the drawer
   is a right-anchored sheet over the chat row - scrim over the row only, an
   opaque `elevated` ground, the covered content `inert` while it is up, and the
-  sidebar and panel rail still reachable - and it is the case the one drawer
+  sidebar still reachable - and it is the case the one drawer
   shadow is for.
 
-Library's filter rail and asset dock are inside one Shared inset, with local
-scroll and narrow detail replacement, not at the window edge.
+Library currently mounts its route-local filter rail and asset dock inside one
+Shared inset, with local scroll and narrow detail replacement, not at the window
+edge; the incoming [Library target spec](./design/library.md) retires the left
+filter rail into a compact top toolbar popover and hides the right dock until an
+asset is selected.
 `scripts/lane-leading.test.mjs` keeps the edge-to-edge clearance and the inset
 split rules distinct; `scripts/panel-top-inset.test.mjs` forbids private
 clearance calculations, and `scripts/workspace-frame.test.mjs` checks the
@@ -877,93 +931,108 @@ route inventory and body boundary.
 
 ### Shared inset chat workspace
 
-- **One inner frame, not an inset window.** Keep the chat shell's native chrome
-  edge-to-edge. Below the titlebar, the chat and docked inspector share one
-  boundary (an 8px side and bottom gutter, a 10px corner radius). Use the shell's
-  shared titlebar clearance once, not `panel-top-pad` again inside the frame.
-  Tone and spacing separate the shell, sidebar, rail and workspace: no outlining
-  border, `PanelEdge` seams, extra card/backing or shell shadow. These Chat-specific rules build on the shared primary-page inset; they
-  are not a new palette or a ban on content cards, native menus, or necessary
-  focus and forced-colors boundaries.
-- **Selected-only tab fill is the design target.** Inactive tabs rest clear and
-  take a quiet hover tone. Give only the selected tab a slightly stronger
-  `row-selected`-based fill, full-strength ink and medium title weight; keep
-  the programmatic current state. No bottom rail, underline or accent marker.
-  [Desktop #2109](https://github.com/damianvtran/local-operator-ui/pull/2109)
-  tracks the implementation; this target is not a claim about released builds.
-  A subtle frost or sheen may follow the existing chrome material, but do not
-  stack a track, card or opaque backing beneath it.
-- **Split navigation from context.** The Chat workspace tabs sit above the
-  framed body and its controls. Native Browser has its own tab/address chrome
-  and viewport; it does not use Chat's tabs. Keep the readable title and inline
-  rename when supported in the [Chat header](../src/renderer/src/features/chat/components/chat-header.tsx),
-  even though the tab also names the conversation. Do not add resting shadows
-  to Team/Agent/Device selectors or icon buttons. These
-  workspace chrome buttons rest transparent and borderless. Keep focus-visible
-  outlines, a non-colour selected cue and the existing hit areas.
-- **Mark the selected tab by brightening alone.** Give it a ground of
-  `row-selected` with 4% `ink` mixed in, full `ink` and weight 500, and no
-  bottom rail, underline or accent indicator (operator, 2026-11-25: the rail
-  "looks super dated"). The ink mix keeps it distinct from a hovered
-  neighbour's `row-hover` now the rail is gone (about 1.17:1 dark, 1.13:1
-  light, against 1.04:1 for bare `row-selected`). Scope it to the tab rule; do
-  not change a theme token for it.
-  [`scripts/workspace-tabs.test.mjs`](../scripts/workspace-tabs.test.mjs) fails
-  if a rail returns or the ground reverts to bare `row-selected`.
-- **Use the actual OS titlebar band where integrated chrome is available.**
-  Fit the tabs between the existing native exclusion zones and leave empty
-  space draggable. Respect the physical caption controls in RTL. Use the shell's
-  `data-titlebar-drag` region for empty space and `data-titlebar-no-drag` for
-  complete interactive hit areas, including tab lanes, title/rename and the
-  overflow control. Native window drag is not tab reordering. Keep the strip
-  above the inset when the platform does not integrate it.
-- **Keep tab actions local and the strip usable under overflow.**
-  [`WorkspaceTabs`](../src/renderer/src/features/chat/components/workspace-tabs.tsx)
-  gives pinned and regular tabs separate bounded scroll lanes and the strip a
-  distinct overflow menu. Keep per-tab actions distinct from strip actions.
-  Preserve keyboard navigation and focus handoff; reorder within a lane by
-  drag or accessible move actions, and cross lanes only by explicit pin/unpin.
-- **Tab close only removes workspace membership.** Keep the conversation, its
-  draft and its runtime. Automatic cleanup is opt-in for inactive regular tabs
-  confirmed at rest. Pinned tabs never auto-close; if rest cannot be confirmed,
-  keep the tab open. This is the intended cleanup contract; end-to-end
-  verification against Core is pending.
+- **One inner frame, minimal top chrome.** Keep the chat shell's native chrome
+  edge-to-edge above `.workspace-frame` (8px side and bottom gutters, 10px
+  corner radius, no outlining border, `PanelEdge` seams, extra card/backing or
+  shell shadow). Chat uses a single borderless 40px outer
+  [`[data-workspace-header]`](../src/renderer/src/features/chat/components/chat-header.tsx)
+  band holding only the conversation identity (avatar/title/inline rename),
+  overflow menu, Overview toggle, and Right Canvas toggle — with zero heavy top
+  workspace tab strip and zero right icon panel rail (both retired in v0.70.0).
+  Open horizontal space in `[data-workspace-header]` carries
+  `data-titlebar-drag` while interactive clusters opt out via
+  `data-titlebar-no-drag`, respecting physical OS caption exclusions in LTR and
+  RTL. Workspace chrome buttons rest transparent and borderless (`ghost`), with
+  visible `:focus-visible` outlines and preserved hit areas. Use the shell's
+  shared clearance once, never `panel-top-pad` again inside the frame.
+- **Outer-bar pill tabs for docked Right Canvas.** When Right Canvas is docked
+  beside Chat inside the shared inset, it blends onto `bg-canvas` (solid) or
+  `data-glass-region="pane"` (glass) and promotes its tab strip into the outer
+  40px `[data-workspace-header-canvas-tabs]` slot directly above the canvas
+  column ([`RightCanvasTabStrip`](../src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx)
+  with `surface="header"`). Tabs render as floating pills separated from close
+  by a flexible window-drag spacer; inactive pills rest clear and the active
+  pill marks itself with a quiet `row-selected` tint (on glass, the translucent
+  selected-row ink veil rather than an opaque plate) with no bottom rail or
+  accent underline. When narrow, Right Canvas opens as a solid `bg-elevated`
+  overlay sheet carrying its own inline pill strip (`surface="overlay"`). Native
+  Browser owns its separate outer tab/address chrome (`[data-browser-route-chrome]`)
+  and native rounded `WebContentsView` clipping.
+- **Centered conversation inset, left checkpoint ticks, and far-right scrollbar.**
+  `<CanonicalTranscript>` always spans 100% of the chat inset width so the
+  transcript and Nested dock stay dead-center (`centerDeltaPx = 0`) regardless
+  of whether the floating top-right Overview card is open, and the scrollbar
+  always sits flush at the far inline-end edge of the inset. Subtle turn
+  navigation ticks live on the inline-start edge (`start-3` / `12px`, left in
+  LTR, right in RTL) via
+  [`CheckpointRail`](../src/renderer/src/features/chat/canonical/checkpoint-rail.tsx):
+  user turns only (zero background turn naming), 12x1.5px dashes on a fixed 8px
+  pitch, quiet ink-disabled to ink-muted hover/active ramp, inward-opening
+  preview tooltip (`side="right"` in LTR, `side="left"` in RTL), hiding cleanly
+  below a 900px chat column. Top and bottom scroll fades appear only while more
+  content can scroll past that edge, clear at endpoints, and never cover the
+  composer or controls.
+- **Floating top-right Overview card.**
+  [`OverviewCard`](../src/renderer/src/features/chat/components/overview/overview-card.tsx)
+  is always floating (`264px` wide at `end-3.5` = `14px`, leaving a `6px` gap
+  before the `8px` far-right scrollbar — never an in-flow sibling flex column)
+  across three responsive tiers on `chatColumnRef` with `12px` hysteresis
+  ([`overview-card-layout.ts`](../src/renderer/src/features/chat/components/overview/overview-card-layout.ts)):
+  - `gutter` (`>= 1390px`, exit `< 1378px`): full `810px` centered measure
+    clears the floating card naturally by `>= 12px`; card renders on `bg-surface`
+    (`data-glass-panel="subtle"` on glass), zero border, zero shadow.
+  - `balanced` (`1180..1389px`, exit `< 1168px`, re-enter `>= 1192px`): same
+    floating `264px` surface while `--lo-chat-measure` narrows symmetrically
+    (`600..809px`) so transcript and composer stay dead-center (`centerDeltaPx = 0`)
+    with `12px` clearance before the card.
+  - `overlay` (`< 1180px`, exit `>= 1192px`): yielded by default until peeked as
+    a floating `data-lo-floating` `bg-elevated shadow-overlay` sheet (zero border).
+  Overview ephemerally yields (hides without mutating persisted open/minimized
+  preferences) whenever narrow (`overlay`), when Right Canvas opens in overlay
+  mode, or on an empty New Chat splash, restoring automatically once space
+  returns. Internal chrome stays muted (`ghost`/`tonal` controls only, never
+  bordered `secondary`/`outline`): collapsible section headers omit leading
+  chevrons and reveal a right-edge `ChevronRight` on hover/focus (or while open,
+  with a 450ms close linger); subagent and PR rows stay single-line (`h-7`) with
+  floating `HoverCard` detail popovers (subagent elapsed clocks tick only while
+  hovered); secondary system sections (`monitors`, `wakes`, `mcp`) start
+  collapsed by default, active work sections auto-expand only when active count
+  is greater than zero, and `todos` is disabled by default in sparse overrides.
+- **Calm muted sidebar and chrome contrast hierarchy.** Navigation icons
+  ([`SidebarNavigation`](../src/renderer/src/shared/components/navigation/sidebar-navigation.tsx))
+  rest neutral in `text-ink-dim`, stepping to `text-ink-muted` on hover and
+  `text-ink` only when active; conversation rows and Teams/Agents launchers
+  ([`ChatSidebar`](../src/renderer/src/features/chat/components/chat-sidebar.tsx))
+  rest in `text-ink-muted` with no resting card, pill, or fill and step to
+  `text-ink` on hover. Teams and Agents share
+  [`SidebarSectionHeading`](../src/renderer/src/features/chat/components/sidebar-section-heading.tsx)
+  with Today, Running, and conversation groups in quiet sentence case
+  (`font-normal text-ink-dim text-meta`, no uppercase tracking). Hover and
+  keyboard focus reveal row context triggers over a full-width row mask without
+  shifting labels or changing row height. The active conversation carries one
+  persistent `row-selected`-family fill with an independent `:focus-visible`
+  outline, never stacked layers, a border, or an accent rail.
 - **Keep the transcript edges honest and the dock matte.** Fade each transcript
   edge only while more content can scroll past that edge. Empty or short
   transcripts have no fade, the adjacent edge clears at its endpoint, and
   composer, focused content and controls stay clear of the mask. Apply the
   [Nested dock's matte treatment](#composer-the-nested-dock) without changing
   dock geometry or the coverage of **Off**, **Sidebars only** or **Full app**.
-- **Teams and Agents are quiet launchers.** Make the avatar/name a clearly
-  actionable but unobtrusive way to launch a targeted draft. Keep history,
-  edit/manage and Hub subscription (where available) distinct. No resting row
-  fill, cards or pills. Use the same `SidebarSectionHeading` primitive,
-  typography, inset and spacing within and between sections as Today, Running
-  and the other conversation groups. Match their uppercase display on the
-  group label only, not in translation strings or on a containing section.
-  Align leading labels/avatars and trailing action slots with conversation
-  rows; hover and keyboard focus can reveal actions without moving labels or
-  changing row height. Keep the alignment and resting styles independent of
-  the active route. See the shared
-  [`SidebarSectionHeading`](../src/renderer/src/features/chat/components/sidebar-section-heading.tsx)
-  and [app sidebar](../src/renderer/src/features/chat/components/chat-sidebar.tsx).
-- **Conversation row selection (design target; implementation is a follow-up).**
-  Give the current conversation a persistent rounded background in the same
-  visual family as row hover, but distinguish selection from a hovered
-  neighbour. Make the hover fill brighter and easy to see in dark themes.
-  Paint one fill, not stacked layers, a border or an accent rail. Keep
-  `aria-current` and an independent `:focus-visible` outline that shows on both
-  selected and unselected rows. This is the sidebar row rule, separate from
-  the title-bar tab treatment tracked in #2109.
 
 #### Shared inset evidence
 
-Compare rendered standard, narrow and RTL layouts: measure heading insets and
-row gaps, and check bounded overflow and titlebar control hit geometry. Use the
+Compare rendered standard, narrow and RTL layouts: measure heading insets,
+`centerDeltaPx = 0` transcript/composer alignment across Overview tiers, far-right
+scrollbar placement, and titlebar control hit geometry. Use the
 [renderer driver](agent-driver.md) for frames and geometry,
 [`scripts/window-glass-cdp.test.mjs`](../scripts/window-glass-cdp.test.mjs) for
-coverage geometry, [`scripts/workspace-tabs.test.mjs`](../scripts/workspace-tabs.test.mjs)
-for tab behavior, and [`scripts/chat-sidebar-sections.test.mjs`](../scripts/chat-sidebar-sections.test.mjs)
+coverage geometry, [`scripts/right-canvas-tabs.test.mjs`](../scripts/right-canvas-tabs.test.mjs)
+for docked outer-bar pills and blended pane grounds,
+[`scripts/overview-card-layout.test.mjs`](../scripts/overview-card-layout.test.mjs)
+for Overview tiers and space-yield,
+[`scripts/checkpoint-rail.test.mjs`](../scripts/checkpoint-rail.test.mjs) for
+inline-start user ticks, and
+[`scripts/chat-sidebar-sections.test.mjs`](../scripts/chat-sidebar-sections.test.mjs)
 for sidebar structure. A hidden Electron capture proves renderer behavior, not
 native pointer delivery or dragging: check clicks and empty-space drag in the
 actual OS titlebar before claiming native coverage.
@@ -1523,18 +1592,51 @@ against a future MUI version rather than remembered.
 
 ---
 
-### Window glass (translucency, on by default where supported)
+### Window glass (translucency, off by default, opt-in where supported)
 
 Settings > Appearance can make the window translucent: the OS draws the blur
-(macOS vibrancy) and the app paints its grounds at an alpha over it. On macOS it
-is on by default at 80% where the machine can composite it; Windows 11
-`backgroundMaterial` and Linux are off and greyed with the reason (unverified /
-no native blur), and an explicit OFF or Reduce transparency keeps the shipped
-look. Where glass is off or gated, nothing below applies and the shipped look is
-byte for byte unchanged. The decision lives in `src/shared/window-glass.ts`; the floors in
+(macOS vibrancy) and the app paints its grounds at an alpha over it. Window
+glass is **off by default on new installs** across all platforms
+(`defaultEnabled: false` in `src/shared/window-glass.ts`) so the app starts on
+the crisp solid blended-inset ground. On macOS, users can opt in live where the
+machine can composite vibrancy (defaulting to 80% intensity once enabled);
+Windows 11 `backgroundMaterial` and Linux stay off and greyed with the reason
+(unverified / no native blur), and Reduce transparency keeps the solid look.
+Where glass is off or gated, nothing below applies and the shipped look is byte
+for byte unchanged. The decision lives in `src/shared/window-glass.ts`; the floors in
 `src/shared/window-glass-floors.json`, derived by `scripts/derive-glass-floors.mjs`
 and asserted on all 59 palettes by `scripts/contrast-contract.mjs` ("window glass"
 and "glass row / text field / focus ring" rows). Never hand-lower a floor: re-derive.
+
+**Luminance-clamped subtle panels and tear-free isolation.** In-flow interactive
+surfaces on canvas glass (Overview card, AskBar) opt into
+`data-glass-panel="subtle"`, painting the palette-derived recessed lane tone
+(`--lo-glass-lane-tone` at `--lo-glass-a-lane`, receding toward `sunken` on dark
+palettes and lifting softly toward `surface` on light palettes, with an inset
+`hairline` edge) instead of an over-bright white ink veil, keeping row hovers
+alive inside. Over glass, `.composer-dock` strips its solid-mode specular ridge
+and exterior drop halo so neither bleeds muddy grey or over-brightens the dock.
+`.workspace-frame` and every scroll-masked list (`[data-lo-sidebar-edge-cues]`,
+`[data-lo-pane-edge-cues]`, `[data-workspace-inset] [data-lo-canonical-transcript]`)
+establish `isolation: isolate` so backdrop blurs and scroll-driven edge masks
+never bleed past rounded corners or tear against macOS vibrancy.
+
+**Blended inset coverage for Notifications, Right Canvas, Library, and WYSIWYG.**
+On `main`, Notifications paints `data-glass-region="canvas"` directly, docked
+Right Canvas blends on `bg-canvas` when opaque and `data-glass-region="pane"`
+when glass is active (with its outer-bar active tab pill using the translucent
+selected-row ink veil rather than an opaque slab, and narrow Right Canvas
+overlays rendering solid `bg-elevated`), and the shared Markdown WYSIWYG gates
+`data-glass-plane="clear"` strictly on active glass
+(`data-glass-plane={glassSurface ? "clear" : undefined}`). On `main`, Library
+currently wears unconditional `data-glass-split` while its left `page-sidebar`
+filter rail remains shipped (see below); once the incoming
+[Library](./design/library.md) and
+[WYSIWYG editor](./design/wysiwyg-editor.md) target specs land, Library will
+paint `data-glass-region="canvas"` across its full-width blended inset and apply
+`data-glass-split` only while a docked `data-glass-region="pane"` detail is
+open, and WYSIWYG inline code (`bg-ink/[0.06]`) and code blocks (`bg-ink/[0.04]`)
+will render with translucent ink washes across light, dark, and glass grounds.
 
 **Two coverages, and what each one is.** *Sidebars only* makes the navigation columns
 glass (the app sidebar, the right-hand panel rail, the collapsed strip, the status band
@@ -1555,8 +1657,10 @@ region nested inside one of the same kind is cleared, so the alpha is painted on
 Grounds of the same role stacked each carrying alpha COMPOUND (0.82 over 0.82 is
 0.97), which is the seam between a sidebar's nav block and its list pane.
 
-**Pages that own separate regional grounds** (Settings, Agents, Library and the
-legacy Browser route) must not paint the route backing under those regions
+**Pages that own separate regional grounds** (Settings, Agents, Library on
+`main` while its `page-sidebar` filter rail remains shipped — conditional on
+docked detail in the incoming [Library target spec](./design/library.md) — and
+the legacy Browser route) must not paint the route backing under those regions
 (measured in review: a 0.67 column over a 0.59 backing read 0.86). Such a page marks
 its root `data-glass-split`; under glass, the backing and root paint nothing, and the column
 paints the RAW alpha over the desktop (so it equals the app sidebar beside it), and only
@@ -2144,6 +2248,26 @@ A short checklist, in the order that catches problems earliest.
    border, add it to `CONTROLS` in the contrast script.
 9. Screenshot it in `localOperatorLight` and `localOperatorDark` at minimum. The
    light themes are where contrast defects hide.
+
+### Feature surface specs
+
+Read the matching surface contract before modifying these blended-inset routes
+or shared editors:
+
+- [Library](./design/library.md) *(target design spec, incoming)* —
+  blended-inset gallery shell, editorial `@container` masonry cards, rich
+  additive preview tiers, compact list view, blended detail viewer, collapsible
+  Info drawer, and LRU/query performance budget.
+- [Markdown WYSIWYG editor](./design/wysiwyg-editor.md) *(target design spec,
+  incoming)* — shared full-bleed editor contract across Library Detail, Right
+  Canvas, and Settings System Prompt, including clickable inline gutters,
+  unified floating `SelectionBubbleToolbar`, `/` `SlashCommandMenu`, editorial
+  typography, and preserved source-guard invariants.
+- [Notifications](./design/notifications.md) *(shipped)* — borderless
+  Notifications layout shipped in `v0.72.0` (`#2303`) with follow-up text-only
+  `Esc` hint polish (`#2306`) on `main`, locked `40px` toolbar, `0px` LTR/RTL
+  spine alignment, recessed `From` metadata card, narrow sticky header geometry,
+  and inert `aria-disabled` `:active` suppression.
 
 ### Disclosure
 

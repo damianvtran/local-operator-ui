@@ -26,6 +26,7 @@ export function useBridgeFileSave(
 	index: number,
 	readFile: ReadBridgeFile | undefined,
 	onRefused?: () => void,
+	onDetachedReadRefused?: () => void,
 ) {
 	const [phase, setPhase] = useState<SavePhase>("idle");
 	// A second press can arrive before React commits the busy state.
@@ -68,13 +69,17 @@ export function useBridgeFileSave(
 			);
 			setPhase("idle");
 		} catch (error) {
-			if (!live.current) return;
-			const status = (error as { status?: unknown } | null)?.status;
+			if (!live.current && !onDetachedReadRefused) return;
+			const receipt = error as { status?: unknown; code?: unknown } | null;
 			const outcome = fileSaveFailure(
-				typeof status === "number" ? status : null,
+				typeof receipt?.status === "number" ? receipt.status : null,
+				receipt?.code,
 			);
-			if (outcome !== "failed") onRefused?.();
-			setPhase(outcome);
+			// A source may outlive its Save button. An opted-in owner can still
+			// retire that binding, without reviving local state or writing to disk.
+			if (outcome !== "failed")
+				(live.current ? onRefused : onDetachedReadRefused)?.();
+			if (live.current) setPhase(outcome);
 		} finally {
 			inFlight.current = false;
 		}
