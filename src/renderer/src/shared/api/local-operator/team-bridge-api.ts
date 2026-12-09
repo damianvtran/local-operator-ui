@@ -803,6 +803,34 @@ export const TeamBridgeApi = {
 		return served;
 	},
 
+	/**
+	 * Edit one of the signed-in person's own messages. Answers the hub's edit
+	 * response (`{message, revision}`), passed through unparsed: the caller only
+	 * needs to know it landed and then re-reads history, which is parsed there.
+	 * Refusals arrive as `DesktopControlError` codes the editor words:
+	 * `edit_not_permitted` (403), `edit_window_closed` / `edit_conflict` (409).
+	 * An unchanged body is the hub's 200 no-op.
+	 */
+	async editMessage(input: {
+		conversationId: string;
+		messageId: string;
+		body: string;
+		expectedRevision: number;
+		clientRef: string;
+		tenantId: string;
+		expectedAccountId: string;
+	}): Promise<unknown> {
+		return desktopResult<unknown>({
+			op: "team_bridge.messages.edit",
+			conversation_id: input.conversationId,
+			message_id: input.messageId,
+			body: input.body,
+			expected_revision: input.expectedRevision,
+			client_ref: input.clientRef,
+			...(await teamBridgeWriteOwner(input.expectedAccountId, input.tenantId)),
+		});
+	},
+
 	async rename(
 		conversationId: string,
 		name: string,

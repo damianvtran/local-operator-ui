@@ -211,6 +211,7 @@ import enUiTeamBridgeHolds from "./catalogues/en/ui.teamBridge.holds.json";
 import enUiTeamBridgeHoldsBatch from "./catalogues/en/ui.teamBridge.holdsBatch.json";
 import enUiTeamBridge from "./catalogues/en/ui.teamBridge.json";
 import enUiTeamBridgeLeave from "./catalogues/en/ui.teamBridge.leave.json";
+import enUiTeamBridgeMessageEdit from "./catalogues/en/ui.teamBridge.messageEdit.json";
 import enUiTeamBridgeRename from "./catalogues/en/ui.teamBridge.rename.json";
 import enUiTeamBridgeThreadRow from "./catalogues/en/ui.teamBridge.threadRow.json";
 import enUiTeamBridgeVault from "./catalogues/en/ui.teamBridge.vault.json";
@@ -409,6 +410,7 @@ import esUiTeamBridgeHolds from "./catalogues/es/ui.teamBridge.holds.json";
 import esUiTeamBridgeHoldsBatch from "./catalogues/es/ui.teamBridge.holdsBatch.json";
 import esUiTeamBridge from "./catalogues/es/ui.teamBridge.json";
 import esUiTeamBridgeLeave from "./catalogues/es/ui.teamBridge.leave.json";
+import esUiTeamBridgeMessageEdit from "./catalogues/es/ui.teamBridge.messageEdit.json";
 import esUiTeamBridgeRename from "./catalogues/es/ui.teamBridge.rename.json";
 import esUiTeamBridgeThreadRow from "./catalogues/es/ui.teamBridge.threadRow.json";
 import esUiTeamBridgeVault from "./catalogues/es/ui.teamBridge.vault.json";
@@ -607,6 +609,7 @@ import frUiTeamBridgeHolds from "./catalogues/fr/ui.teamBridge.holds.json";
 import frUiTeamBridgeHoldsBatch from "./catalogues/fr/ui.teamBridge.holdsBatch.json";
 import frUiTeamBridge from "./catalogues/fr/ui.teamBridge.json";
 import frUiTeamBridgeLeave from "./catalogues/fr/ui.teamBridge.leave.json";
+import frUiTeamBridgeMessageEdit from "./catalogues/fr/ui.teamBridge.messageEdit.json";
 import frUiTeamBridgeRename from "./catalogues/fr/ui.teamBridge.rename.json";
 import frUiTeamBridgeThreadRow from "./catalogues/fr/ui.teamBridge.threadRow.json";
 import frUiTeamBridgeVault from "./catalogues/fr/ui.teamBridge.vault.json";
@@ -805,6 +808,7 @@ import hiUiTeamBridgeHolds from "./catalogues/hi/ui.teamBridge.holds.json";
 import hiUiTeamBridgeHoldsBatch from "./catalogues/hi/ui.teamBridge.holdsBatch.json";
 import hiUiTeamBridge from "./catalogues/hi/ui.teamBridge.json";
 import hiUiTeamBridgeLeave from "./catalogues/hi/ui.teamBridge.leave.json";
+import hiUiTeamBridgeMessageEdit from "./catalogues/hi/ui.teamBridge.messageEdit.json";
 import hiUiTeamBridgeRename from "./catalogues/hi/ui.teamBridge.rename.json";
 import hiUiTeamBridgeThreadRow from "./catalogues/hi/ui.teamBridge.threadRow.json";
 import hiUiTeamBridgeVault from "./catalogues/hi/ui.teamBridge.vault.json";
@@ -1003,6 +1007,7 @@ import ruUiTeamBridgeHolds from "./catalogues/ru/ui.teamBridge.holds.json";
 import ruUiTeamBridgeHoldsBatch from "./catalogues/ru/ui.teamBridge.holdsBatch.json";
 import ruUiTeamBridge from "./catalogues/ru/ui.teamBridge.json";
 import ruUiTeamBridgeLeave from "./catalogues/ru/ui.teamBridge.leave.json";
+import ruUiTeamBridgeMessageEdit from "./catalogues/ru/ui.teamBridge.messageEdit.json";
 import ruUiTeamBridgeRename from "./catalogues/ru/ui.teamBridge.rename.json";
 import ruUiTeamBridgeThreadRow from "./catalogues/ru/ui.teamBridge.threadRow.json";
 import ruUiTeamBridgeVault from "./catalogues/ru/ui.teamBridge.vault.json";
@@ -1201,6 +1206,7 @@ import urUiTeamBridgeHolds from "./catalogues/ur/ui.teamBridge.holds.json";
 import urUiTeamBridgeHoldsBatch from "./catalogues/ur/ui.teamBridge.holdsBatch.json";
 import urUiTeamBridge from "./catalogues/ur/ui.teamBridge.json";
 import urUiTeamBridgeLeave from "./catalogues/ur/ui.teamBridge.leave.json";
+import urUiTeamBridgeMessageEdit from "./catalogues/ur/ui.teamBridge.messageEdit.json";
 import urUiTeamBridgeRename from "./catalogues/ur/ui.teamBridge.rename.json";
 import urUiTeamBridgeThreadRow from "./catalogues/ur/ui.teamBridge.threadRow.json";
 import urUiTeamBridgeVault from "./catalogues/ur/ui.teamBridge.vault.json";
@@ -1399,6 +1405,7 @@ import viUiTeamBridgeHolds from "./catalogues/vi/ui.teamBridge.holds.json";
 import viUiTeamBridgeHoldsBatch from "./catalogues/vi/ui.teamBridge.holdsBatch.json";
 import viUiTeamBridge from "./catalogues/vi/ui.teamBridge.json";
 import viUiTeamBridgeLeave from "./catalogues/vi/ui.teamBridge.leave.json";
+import viUiTeamBridgeMessageEdit from "./catalogues/vi/ui.teamBridge.messageEdit.json";
 import viUiTeamBridgeRename from "./catalogues/vi/ui.teamBridge.rename.json";
 import viUiTeamBridgeThreadRow from "./catalogues/vi/ui.teamBridge.threadRow.json";
 import viUiTeamBridgeVault from "./catalogues/vi/ui.teamBridge.vault.json";
@@ -1597,6 +1604,7 @@ import zhCNUiTeamBridgeHolds from "./catalogues/zh-CN/ui.teamBridge.holds.json";
 import zhCNUiTeamBridgeHoldsBatch from "./catalogues/zh-CN/ui.teamBridge.holdsBatch.json";
 import zhCNUiTeamBridge from "./catalogues/zh-CN/ui.teamBridge.json";
 import zhCNUiTeamBridgeLeave from "./catalogues/zh-CN/ui.teamBridge.leave.json";
+import zhCNUiTeamBridgeMessageEdit from "./catalogues/zh-CN/ui.teamBridge.messageEdit.json";
 import zhCNUiTeamBridgeRename from "./catalogues/zh-CN/ui.teamBridge.rename.json";
 import zhCNUiTeamBridgeThreadRow from "./catalogues/zh-CN/ui.teamBridge.threadRow.json";
 import zhCNUiTeamBridgeVault from "./catalogues/zh-CN/ui.teamBridge.vault.json";
@@ -1798,6 +1806,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeHoldsBatch,
 	...enUiTeamBridge,
 	...enUiTeamBridgeLeave,
+	...enUiTeamBridgeMessageEdit,
 	...enUiTeamBridgeRename,
 	...enUiTeamBridgeThreadRow,
 	...enUiTeamBridgeVault,
@@ -2004,6 +2013,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeHoldsBatch,
 		...esUiTeamBridge,
 		...esUiTeamBridgeLeave,
+		...esUiTeamBridgeMessageEdit,
 		...esUiTeamBridgeRename,
 		...esUiTeamBridgeThreadRow,
 		...esUiTeamBridgeVault,
@@ -2204,6 +2214,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeHoldsBatch,
 		...frUiTeamBridge,
 		...frUiTeamBridgeLeave,
+		...frUiTeamBridgeMessageEdit,
 		...frUiTeamBridgeRename,
 		...frUiTeamBridgeThreadRow,
 		...frUiTeamBridgeVault,
@@ -2404,6 +2415,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeHoldsBatch,
 		...hiUiTeamBridge,
 		...hiUiTeamBridgeLeave,
+		...hiUiTeamBridgeMessageEdit,
 		...hiUiTeamBridgeRename,
 		...hiUiTeamBridgeThreadRow,
 		...hiUiTeamBridgeVault,
@@ -2604,6 +2616,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeHoldsBatch,
 		...ruUiTeamBridge,
 		...ruUiTeamBridgeLeave,
+		...ruUiTeamBridgeMessageEdit,
 		...ruUiTeamBridgeRename,
 		...ruUiTeamBridgeThreadRow,
 		...ruUiTeamBridgeVault,
@@ -2804,6 +2817,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeHoldsBatch,
 		...urUiTeamBridge,
 		...urUiTeamBridgeLeave,
+		...urUiTeamBridgeMessageEdit,
 		...urUiTeamBridgeRename,
 		...urUiTeamBridgeThreadRow,
 		...urUiTeamBridgeVault,
@@ -3004,6 +3018,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeHoldsBatch,
 		...viUiTeamBridge,
 		...viUiTeamBridgeLeave,
+		...viUiTeamBridgeMessageEdit,
 		...viUiTeamBridgeRename,
 		...viUiTeamBridgeThreadRow,
 		...viUiTeamBridgeVault,
@@ -3204,6 +3219,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeHoldsBatch,
 		...zhCNUiTeamBridge,
 		...zhCNUiTeamBridgeLeave,
+		...zhCNUiTeamBridgeMessageEdit,
 		...zhCNUiTeamBridgeRename,
 		...zhCNUiTeamBridgeThreadRow,
 		...zhCNUiTeamBridgeVault,
@@ -15807,6 +15823,23 @@ export type MessageParams = {
 	"ui.teamBridge.leave.back_shortcut": { shortcut: string };
 	"ui.teamBridge.leave.name": undefined;
 	"ui.teamBridge.leave.name_attention": { count: number };
+	"ui.teamBridge.messageEdit.action": undefined;
+	"ui.teamBridge.messageEdit.action_named": { author: string; time: string };
+	"ui.teamBridge.messageEdit.cancel": undefined;
+	"ui.teamBridge.messageEdit.edited": undefined;
+	"ui.teamBridge.messageEdit.edited_tooltip": { time: string };
+	"ui.teamBridge.messageEdit.error.conflict": undefined;
+	"ui.teamBridge.messageEdit.error.failed": undefined;
+	"ui.teamBridge.messageEdit.error.not_permitted": undefined;
+	"ui.teamBridge.messageEdit.error.window_closed": undefined;
+	"ui.teamBridge.messageEdit.field_label": { author: string; time: string };
+	"ui.teamBridge.messageEdit.holds.edited_chip": undefined;
+	"ui.teamBridge.messageEdit.holds.superseded": undefined;
+	"ui.teamBridge.messageEdit.key_hint": undefined;
+	"ui.teamBridge.messageEdit.latest_label": undefined;
+	"ui.teamBridge.messageEdit.no_notify_hint": undefined;
+	"ui.teamBridge.messageEdit.save": undefined;
+	"ui.teamBridge.messageEdit.saving": undefined;
 	"ui.teamBridge.rename.cancel": undefined;
 	"ui.teamBridge.rename.description": { kind: string };
 	"ui.teamBridge.rename.error.archived": { kind: string };

@@ -1,0 +1,65 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "0bae70481cc4",
+	"team": "lopdev (task: independent i18n auditor, delta re-audit)",
+	"instance": "0bae70481cc4-msgedit-vi",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-91345d8f7e18",
+		"job": "91345d8f7e18",
+		"label": "delta translation (round-1 remediation)",
+		"model": "anthropic/claude-opus-5-5",
+		"original_namespace_translator": "coder-77090e5978c0"
+	},
+	"locale": "vi",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "1e0b3f4123a0103234b67419b02b1e30d2934e7b",
+	"previous_audit": "a00c34c09b05 (commit 5fb1bcb771)",
+	"sha256": {
+		"en": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+		"vi": "c8b0e580454ac9066ad298ab93d4bf99044a0badeadf73772cc3e4d64fd3882b"
+	},
+	"context_sha256": "908f4cbad8fd8f6cbfb6bb3f05e1596639d0a4ca2759af457188efafdcd3ac35",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_style_revision_note": "i18n/glossary.md and i18n/style-guides/ unchanged from that revision to core origin/main 618a558ba6 (git diff empty).",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"scope": "Re-audit of the PR #2280 delta in ui.teamBridge.messageEdit: error.conflict (changed), latest_label, saving, key_hint, action_named, field_label (new); action (context note only, target re-read). Checked against en + updated context sidecar, the core glossary and the vi style guide, ui.teamBridge.composer.hint (key-name pattern), other Saving… labels app-wide, and the fixes of audit a00c34c09b05. action_named/field_label rendered with Intl dateStyle full + timeStyle short, the options team-bridge-message-list.tsx passes. Unchanged keys re-hashed only. Placeholders byte-exact, zero bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"names_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [
+		{
+			"id": "VI-D1",
+			"severity": "MAJOR",
+			"key": "ui.teamBridge.messageEdit.action_named, ui.teamBridge.messageEdit.field_label",
+			"en": "…, sent {time}",
+			"was": "…, gửi lúc {time}",
+			"now": "…, gửi {time}",
+			"problem": "The vi full date-time already begins with \"lúc\" (Intl.DateTimeFormat(\"vi\", {dateStyle:\"full\", timeStyle:\"short\"}) renders \"lúc 11:40 Thứ Ba, 8 tháng 12, 2026\"), so both accessible names read \"gửi lúc lúc 11:40 …\" - the same defect VI-1 of audit a00c34c09b05 fixed in edited_tooltip.",
+			"commit": "this commit"
+		},
+		{
+			"id": "VI-D2",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.error.conflict",
+			"en": "Save again to replace it with your text.",
+			"was": "Hãy lưu lại để thay thế bằng nội dung của bạn.",
+			"now": "Hãy lưu lần nữa để thay thế phiên bản đó bằng nội dung của bạn.",
+			"problem": "\"lưu lại\" commonly reads as plain \"save (keep)\", not \"save again\" (the earlier audited copy said \"lưu lần nữa\"), and \"thay thế bằng\" had no object, so what gets replaced was lost. Now names the replaced version, as the context note asks (say plainly that saving replaces the newest version).",
+			"commit": "this commit"
+		}
+	],
+	"notes": "Delta re-audit: chỉnh sửa kept (a00c34c09b05). VI-D1 MAJOR fixed: gửi lúc {time} doubled lúc (vi full date starts with lúc). VI-D2 fixed: conflict lưu lại -> lưu lần nữa, names the replaced version."
+}

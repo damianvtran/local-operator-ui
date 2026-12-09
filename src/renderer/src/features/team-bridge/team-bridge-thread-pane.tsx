@@ -32,7 +32,10 @@ import {
 } from "./team-bridge-attachments";
 import { isAttachmentNotFound } from "./team-bridge-attachments-model";
 import { TeamBridgeFilesStrip } from "./team-bridge-files-strip";
-import { TeamBridgeMessageList } from "./team-bridge-message-list";
+import {
+	type TeamBridgeMessageEditContext,
+	TeamBridgeMessageList,
+} from "./team-bridge-message-list";
 import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-gate";
 import {
 	type ThreadTarget,
@@ -105,6 +108,8 @@ export type ThreadPaneProps = {
 	 * reply-in-thread.
 	 */
 	reactionContext?: { accountId: string; tenantId: string; disabled?: boolean };
+	/** The author's inline edit, under the timeline's rule (root and replies). */
+	editContext?: TeamBridgeMessageEditContext;
 	/** Story/capture seed only: show the rows' toolbars without hover. */
 	forceToolbar?: boolean;
 	olderError?: boolean;
@@ -181,6 +186,7 @@ function TeamBridgeThreadPaneBody({
 	onMore,
 	onRead,
 	reactionContext,
+	editContext,
 	forceToolbar,
 	tenantId,
 	conversationId,
@@ -430,6 +436,7 @@ function TeamBridgeThreadPaneBody({
 						accountId={accountId}
 						density="compact"
 						reactionContext={reactionContext}
+						editContext={editContext}
 						forceToolbar={forceToolbar}
 					/>
 				)}
@@ -514,6 +521,7 @@ function TeamBridgeThreadPaneBody({
 							tenantId={tenantId}
 							density="compact"
 							reactionContext={reactionContext}
+							editContext={editContext}
 							forceToolbar={forceToolbar}
 						/>
 					)}
@@ -676,6 +684,7 @@ export type ThreadPaneMountProps = {
 	onMessagePerson?: ThreadPaneProps["onMessagePerson"];
 	onClose: () => void;
 	reactionContext?: ThreadPaneProps["reactionContext"];
+	editContext?: ThreadPaneProps["editContext"];
 	/* The account captured with this pane binds both its reads and its replies
 	   to the same signed-in owner. A missing owner cannot dispatch either. */
 	accountId: string;
@@ -700,6 +709,7 @@ function TeamBridgeThreadPaneMount({
 	onMessagePerson,
 	onClose,
 	reactionContext,
+	editContext,
 	accountId,
 	attachmentCapability,
 	filesCapability,
@@ -871,6 +881,7 @@ function TeamBridgeThreadPaneMount({
 			scrollHostRef={scrollHostRef}
 			pinnedGetterRef={pinnedGetterRef}
 			reactionContext={reactionContext}
+			editContext={editContext}
 		/>
 	);
 }

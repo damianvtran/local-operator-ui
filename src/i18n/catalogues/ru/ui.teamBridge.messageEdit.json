@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "Изменить сообщение",
+	"ui.teamBridge.messageEdit.save": "Сохранить",
+	"ui.teamBridge.messageEdit.cancel": "Отмена",
+	"ui.teamBridge.messageEdit.edited": "(изменено)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "Изменено: {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "При изменении новые уведомления не отправляются.",
+	"ui.teamBridge.messageEdit.error.window_closed": "Это сообщение больше нельзя изменить. Время на изменение истекло.",
+	"ui.teamBridge.messageEdit.error.conflict": "Это сообщение было изменено в другом месте. Последняя версия показана ниже, а ваш текст остался в поле. Сохраните снова, чтобы заменить её своим текстом.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "Вы не можете изменить это сообщение.",
+	"ui.teamBridge.messageEdit.error.failed": "Не удалось сохранить изменение. Попробуйте ещё раз.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "Изменено",
+	"ui.teamBridge.messageEdit.holds.superseded": "Отправитель изменил это сообщение после того, как оно было задержано. Вместо него проверьте изменённую версию.",
+	"ui.teamBridge.messageEdit.latest_label": "Последняя версия",
+	"ui.teamBridge.messageEdit.saving": "Сохранение…",
+	"ui.teamBridge.messageEdit.key_hint": "Enter — сохранить, Shift+Enter — новая строка, Esc — отмена.",
+	"ui.teamBridge.messageEdit.action_named": "Изменить сообщение от {author}, отправлено: {time}",
+	"ui.teamBridge.messageEdit.field_label": "Изменение сообщения от {author}, отправлено: {time}"
+}
