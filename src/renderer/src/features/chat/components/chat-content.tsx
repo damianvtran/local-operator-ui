@@ -2269,9 +2269,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			rightSlotWidth,
 			tabFloor: activeTabFloor,
 		});
+		// Narrow overlay sheets do not share the row with the 480px chat floor, so
+		// pass the unconstrained preferred width (`rowWidth: 0`) rather than the
+		// dock-clamped `canvasWidth` (which drops to `paneRowWidth - 480` below 880px).
+		const overlayPreferredWidth = resolveRightCanvasWidth({
+			rowWidth: 0,
+			rightSlotWidth,
+			tabFloor: activeTabFloor,
+		});
 		const rightCanvasOverlay = askPanePresentation(
 			paneRowWidth || Number.MAX_SAFE_INTEGER,
-			canvasWidth,
+			overlayPreferredWidth,
 		);
 
 		useLayoutEffect(() => {
@@ -2539,7 +2547,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const readAskApprovalSessionId = useCallback(() => sessionId, [sessionId]);
 
 		const canvasTabs = canvasState?.tabs ?? EMPTY_CANVAS_TABS;
-		const canvasDocuments = useMemo(() => documentsForCanvas(files), [files]);
+		// Call directly (not wrapped in `useMemo([files])`) so `document-buffers.ts`'s
+		// O(1) `(documents === files && revision === projectionRevision)` cache sees
+		// dirty-buffer edits across tab switches without stale memoization.
+		const canvasDocuments = documentsForCanvas(files);
 		const subagentRowsById = useMemo(() => {
 			const map = new Map<string, SubagentRow>();
 			if (!runDetails) return map;

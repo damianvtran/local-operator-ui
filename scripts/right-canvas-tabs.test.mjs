@@ -68,6 +68,7 @@ const bundle = await build({
 				useUiPreferencesStore,
 			} from "./src/renderer/src/shared/store/ui-preferences-store";
 			export {
+				askPanePresentation,
 				canvasDockWidth,
 				canvasPaneMode,
 			} from "./src/renderer/src/features/chat/chat-sidebar-layout";
@@ -110,6 +111,7 @@ const {
 	useCanvasStore,
 	resolveRightCanvasWidth,
 	useUiPreferencesStore,
+	askPanePresentation,
 	canvasPaneMode,
 	browserTabIdsFromCanvasTabs,
 	browserTabsForCanvasSync,
@@ -663,5 +665,44 @@ test("overview card and sidebar headers use calm low-cognitive-load muted tones"
 	assert.ok(
 		sidebarSrc.includes("text-body-sm text-ink-muted leading-5"),
 		"Resting unselected sidebar rows sit calmly in text-ink-muted until hovered or selected",
+	);
+});
+
+const OVERLAY_PREFERRED_WIDTH_WIRING =
+	/const overlayPreferredWidth = resolveRightCanvasWidth\(\{\s*rowWidth: 0,\s*rightSlotWidth,\s*tabFloor: activeTabFloor,\s*\}\);\s*const rightCanvasOverlay = askPanePresentation\(\s*paneRowWidth \|\| Number\.MAX_SAFE_INTEGER,\s*overlayPreferredWidth,\s*\);/;
+const STALE_DOCUMENTS_USE_MEMO =
+	/useMemo\(\(\) => documentsForCanvas\(files\),\s*\[files\]\)/;
+
+test("D16 & M1-R4: narrow overlay uses unconstrained preferred width (>= 400px at 564px) and documentsForCanvas preserves projectionRevision cache", () => {
+	// At 840x760 (paneRowWidth = 564px), dock-clamped canvasWidth collapses to 84px,
+	// whereas the unconstrained overlay preferred width (`rowWidth: 0` -> 640px)
+	// yields a 516px overlay sheet + 48px dismiss scrim (`ASK_SHEET_SCRIM_GUTTER_PX`).
+	const dockClamped = resolveRightCanvasWidth({
+		rowWidth: 564,
+		rightSlotWidth: 0,
+		tabFloor: 400,
+	});
+	assert.equal(dockClamped, 84);
+	const overlayPreferred = resolveRightCanvasWidth({
+		rowWidth: 0,
+		rightSlotWidth: 0,
+		tabFloor: 400,
+	});
+	const presentation = askPanePresentation(564, overlayPreferred);
+	assert.equal(presentation.mode, "overlay");
+	assert.equal(presentation.width, 516);
+	assert.ok(presentation.width >= 400);
+	assert.equal(presentation.scrimmed, true);
+
+	const chatContentSrc = read(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+	);
+	assert.match(chatContentSrc, OVERLAY_PREFERRED_WIDTH_WIRING);
+	assert.doesNotMatch(chatContentSrc, STALE_DOCUMENTS_USE_MEMO);
+	assert.ok(
+		chatContentSrc.includes(
+			"const canvasDocuments = documentsForCanvas(files);",
+		),
+		"ChatContent calls documentsForCanvas(files) directly so dirty-buffer revisions propagate",
 	);
 });
