@@ -963,13 +963,13 @@ test("a switch re-windows in the same render, and never from an effect again", (
 	);
 	assert.match(
 		transcript,
-		/if \(windowSession !== sessionId\) \{[\s\S]{0,160}setWindowSize\(WINDOW\)/,
-		"the window reset is decided during render, in the switch's own commit",
+		/if \(\s*\(windowSession !== null && windowSession !== conversation\) \|\|\s*windowEpoch !== transcript\.viewEpoch\s*\) \{[\s\S]{0,220}setWindowSize\(WINDOW\)/,
+		"the window reset is decided during render on sticky conversation switches or viewEpoch clears",
 	);
 	assert.doesNotMatch(
 		transcript,
-		/useEffect\(\(\) => \{\s*setWindowSize\(WINDOW\);\s*\}, \[sessionId\]\)/,
-		"the reset must not move back into an effect on sessionId",
+		/useEffect\(\(\) => \{\s*setWindowSize\(WINDOW\);\s*\}, \[(sessionId|conversation)\]\)/,
+		"the reset must not move back into an effect on sessionId or conversation",
 	);
 });
 

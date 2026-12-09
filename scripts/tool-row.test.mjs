@@ -7224,7 +7224,7 @@ test("a pure locale switch repaints condensed bar headers: the collapse memo is 
 	);
 	assert.match(
 		source,
-		/\}, \[collapseKey, sessionId, transcript\.viewEpoch, locale\]\);/,
+		/\}, \[collapseKey, conversation, transcript\.viewEpoch, locale\]\);/,
 		"collapse is keyed on the locale",
 	);
 });
