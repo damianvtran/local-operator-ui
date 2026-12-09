@@ -586,24 +586,38 @@ const GoogleAiUltraAccounts: FC<{
 	const keepButton = useRef<HTMLButtonElement>(null);
 	const [confirmId, setConfirmId] = useState<number | null>(null);
 	const [busyId, setBusyId] = useState<number | null>(null);
-	const [failed, setFailed] = useState<"select" | "remove" | "census" | null>(
+	const [failed, setFailed] = useState<"select" | "remove" | null>(null);
+	const [removed, setRemoved] = useState<{ id: number; reads: number } | null>(
 		null,
 	);
+	// A cached flag from a previous core must not license a write while this
+	// mount is still waiting for the current core's status.
+	const currentRows =
+		accounts.isSuccess && accounts.isFetchedAfterMount ? accounts.data : null;
+	const needsCensus =
+		removed !== null &&
+		(!currentRows ||
+			(queryClient.getQueryState(desktopKeys.accounts)?.dataUpdateCount ?? 0) <=
+				removed.reads ||
+			currentRows.some((row) => row.id === removed.id));
+	const censusFailed = needsCensus && busyId === null;
+	useEffect(() => {
+		if (removed && !needsCensus) setRemoved(null);
+	}, [removed, needsCensus]);
 	useEffect(() => {
 		if (confirmId !== null) keepButton.current?.focus();
 		else if (focusAfterRemoval.current) {
-			focusAfterRemoval.current = false;
+			// While the read is unresolved, only catch focus the removed row lost.
 			if (document.activeElement === document.body)
 				(heading.current ?? panel.current)?.focus();
+			else if (needsCensus) return;
+			focusAfterRemoval.current = false;
 		}
-	}, [confirmId, panel]);
-	// A cached flag from a previous core must not license a write while this
-	// mount is still waiting for the current core's status.
-	const rows =
-		accounts.isSuccess && accounts.isFetchedAfterMount
-			? accounts.data.filter(selectableUltraAccount)
-			: [];
-	if (!rows.length && !failed) return null;
+	}, [confirmId, needsCensus, panel]);
+	const rows = needsCensus
+		? []
+		: (currentRows?.filter(selectableUltraAccount) ?? []);
+	if (!rows.length && !failed && !needsCensus) return null;
 	const locked = busyId !== null || confirmId !== null;
 
 	const select = async (account: StoredAccount, button: HTMLButtonElement) => {
@@ -664,7 +678,7 @@ const GoogleAiUltraAccounts: FC<{
 		pending.current = account.id;
 		setBusyId(account.id);
 		setFailed(null);
-		let removed = false;
+		let acknowledged = false;
 		try {
 			const receipt = await desktopResult<{ id: number }>({
 				op: "accounts.remove",
@@ -675,21 +689,22 @@ const GoogleAiUltraAccounts: FC<{
 				setFailed("remove");
 				return;
 			}
-			removed = true;
+			acknowledged = true;
 			focusAfterRemoval.current = document.activeElement === button;
-			await queryClient.cancelQueries({ queryKey: desktopKeys.accounts });
-			// A deletion may change the selected row. Only core's fresh census
-			// can say which account is now selected; do not appoint a replacement.
-			const current = await accounts.refetch({ throwOnError: true });
-			if (!current.data || current.data.some((row) => row.id === account.id)) {
-				setFailed("census");
-				return;
-			}
+			// DELETE is done even if the ensuing read fails. Hide stale rows
+			// until core confirms the surviving accounts and its selected row.
 			setConfirmId(null);
+			setRemoved({
+				id: account.id,
+				reads:
+					queryClient.getQueryState(desktopKeys.accounts)?.dataUpdateCount ?? 0,
+			});
+			await queryClient.cancelQueries({ queryKey: desktopKeys.accounts });
+			await accounts.refetch();
 		} catch {
-			setFailed(removed ? "census" : "remove");
+			if (!acknowledged) setFailed("remove");
 		} finally {
-			if (removed) {
+			if (acknowledged) {
 				void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
 				void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
 			}
@@ -833,7 +848,7 @@ const GoogleAiUltraAccounts: FC<{
 					);
 				})}
 			</ul>
-			{failed && (
+			{(failed || censusFailed) && (
 				<p role="alert" className={cn("text-danger text-meta")}>
 					{failed === "select"
 						? t("ui.providers.google_ai_ultra.switch_failed")
@@ -841,6 +856,25 @@ const GoogleAiUltraAccounts: FC<{
 							? t("ui.providers.provider_grid.sign_out_did_not_complete")
 							: t("ui.common.errors.desktop_transport_failed")}
 				</p>
+			)}
+			{censusFailed && (
+				<div>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						aria-disabled={accounts.isFetching || undefined}
+						aria-busy={accounts.isFetching || undefined}
+						onClick={(event) => {
+							if (accounts.isFetching) return;
+							focusAfterRemoval.current =
+								document.activeElement === event.currentTarget;
+							void accounts.refetch({ cancelRefetch: false });
+						}}
+					>
+						{t("ui.providers.provider_grid.retry")}
+					</Button>
+				</div>
 			)}
 		</section>
 	);

@@ -162,6 +162,11 @@ globalThis.window.api = {
 					if (ultraAccounts) {
 						ultraAccounts.reads++;
 						if (ultraAccounts.readGate) await ultraAccounts.readGate;
+						const failure = ultraAccounts.readFailure;
+						if (failure) {
+							ultraAccounts.readFailure = null;
+							return failure;
+						}
 					}
 					return ok({
 						accounts: ultraAccounts?.rows ?? [],
@@ -725,7 +730,7 @@ trackedTest(
 		assert.match(accountRowText(mounted, a), /Selected account/);
 		await clickAccountButton(mounted, b, "Sign out");
 		await waitFor(
-			() => !accountRow(mounted, b),
+			() => accountRow(mounted, a) && !accountRow(mounted, b),
 			"second account absent from the re-read",
 		);
 		assert.match(accountRowText(mounted, a), /Selected account/);
@@ -735,8 +740,8 @@ trackedTest(
 		await clickAccountButton(mounted, a, "Sign out…");
 		await clickAccountButton(mounted, a, "Sign out");
 		await waitFor(() => fixture.reads > before, "the post-delete census");
-		assert.match(accountRowText(mounted, a), /Selected account/);
-		assert.doesNotMatch(accountRowText(mounted, c), /Selected account/);
+		assert.equal(accountRow(mounted, a), undefined);
+		assert.equal(accountRow(mounted, c), undefined);
 		gate.resolve();
 		await waitFor(
 			() => accountRowText(mounted, c)?.includes("Selected account"),
@@ -752,6 +757,97 @@ trackedTest(
 			})),
 		);
 		assert.deepEqual(fixture.signIns, []);
+	},
+);
+
+trackedTest(
+	"Ultra acknowledges a successful DELETE before census recovery and never repeats it",
+	async (t) => {
+		const removed = "removed@example.test";
+		const survivor = "survivor@example.test";
+		const other = "other@example.test";
+		const fixture = installUltraAccounts(
+			t,
+			[
+				ultraRow(41, removed, { selected: true }),
+				ultraRow(42, other, { selected: false }),
+				ultraRow(43, survivor, { selected: false }),
+			],
+			() => assert.fail("never choose a survivor on the client's behalf"),
+		);
+		const unavailable = Promise.withResolvers();
+		t.after(unavailable.resolve);
+		fixture.remove = (id) => {
+			fixture.rows = [
+				ultraRow(42, other, { selected: false }),
+				ultraRow(43, survivor, { selected: true }),
+			];
+			fixture.readGate = unavailable.promise;
+			fixture.readFailure = {
+				status: 503,
+				body: { detail: "private census fixture" },
+			};
+			return ok({ id });
+		};
+		const mounted = await mount(t);
+		await mounted.render("google-ai-ultra", "sign-out recovery");
+		await waitFor(() => accountRow(mounted, removed), "initial census");
+		const initialReads = fixture.reads;
+		await clickAccountButton(mounted, removed, "Sign out…");
+		await clickAccountButton(mounted, removed, "Sign out");
+		await waitFor(() => fixture.reads > initialReads, "unverified census");
+		const heading = mounted.find("section[aria-labelledby] h3");
+		assert.equal(document.activeElement, heading);
+		assert.doesNotMatch(
+			mounted.text(),
+			/removed@example|survivor@example|Keep|Selected account/,
+		);
+
+		unavailable.resolve();
+		const retryButton = () =>
+			[...mounted.container.querySelectorAll("button")].find(
+				(button) => button.textContent === "Retry",
+			);
+		await waitFor(retryButton, "read-only recovery after census 503");
+		assert.ok(mounted.find('[role="alert"]'));
+		assert.doesNotMatch(
+			mounted.text(),
+			/private census fixture|Sign-out did not complete/,
+		);
+		assert.equal(document.activeElement, heading);
+		const failedReads = fixture.reads;
+		const retry = retryButton();
+		retry.focus();
+		await act(async () => retry.click());
+		await waitFor(() => accountRow(mounted, survivor), "fresh surviving rows");
+		assert.equal(fixture.reads, failedReads + 1);
+		assert.equal(retryButton(), undefined);
+		assert.equal(mounted.find('[role="alert"]'), null);
+		assert.equal(document.activeElement, heading);
+		assert.equal(accountRow(mounted, removed), undefined);
+		assert.match(accountRowText(mounted, survivor), /Selected account/);
+		assert.doesNotMatch(accountRowText(mounted, other), /Selected account/);
+		assert.equal(
+			accountButton(mounted, survivor, "Sign out…").getAttribute(
+				"aria-disabled",
+			),
+			null,
+		);
+		assert.equal(
+			accountButton(mounted, other, "Use account").getAttribute(
+				"aria-disabled",
+			),
+			null,
+		);
+		await clickAccountButton(mounted, survivor, "Sign out…");
+		assert.match(
+			accountRowText(mounted, survivor),
+			/Sign out of survivor@example\.test\?/,
+		);
+		await clickAccountButton(mounted, survivor, "Keep");
+		assert.deepEqual(fixture.writes, [
+			{ op: "accounts.remove", accountId: 41, confirmed: true },
+		]);
 	},
 );
 

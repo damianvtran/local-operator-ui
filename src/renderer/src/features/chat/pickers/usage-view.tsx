@@ -1195,6 +1195,20 @@ const CLOCK_TICK_MS = 30_000;
  */
 export type UsageQueryMode = "cached" | "auto" | "ask";
 
+const isPassiveUsage = (payload: UsagePayload) =>
+	// Core's census knows about queryable accounts that have no cached report.
+	// Only infer from report rows for legacy replies that omit the capability.
+	typeof payload.probe_available === "boolean"
+		? !payload.probe_available
+		: payload.reports.some(
+				(row) => row.provider === GOOGLE_AI_ULTRA_PROVIDER,
+			) &&
+			payload.reports.every(
+				(row) =>
+					row.provider === GOOGLE_AI_ULTRA_PROVIDER ||
+					row.provider === "meta-muse",
+			);
+
 /**
  * A payload the view keeps rendering after the read that produced it settled.
  *
@@ -1423,10 +1437,21 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * invisible (review R1/Q1). `auto` from the first render means the option is
 	 * consulted on the one path that reads it.
 	 */
-	const [requestedMode, setMode] = useState<UsageQueryMode>("auto");
-	const [askId, setAskId] = useState(0);
+	const [ask, setAsk] = useState<{
+		provider: string | undefined;
+		id: number;
+	} | null>(null);
 	const provider = action.args.trim() || undefined;
 	const scopedPassive = provider === GOOGLE_AI_ULTRA_PROVIDER;
+	const askId = !scopedPassive && ask && ask.provider === provider ? ask.id : 0;
+	const mode = askId ? "ask" : "auto";
+	const queryClient = useQueryClient();
+	const censusOptions = usageQueryOptions(provider, "cached");
+	const [passiveLive, setPassiveLive] = useState<{
+		askId: number;
+		revision: number;
+		census: number;
+	} | null>(null);
 	/*
 	 * The cached snapshot, as its OWN query rather than as the key the view
 	 * starts on.
@@ -1440,7 +1465,7 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * second query it simply stays mounted, and its answer is adopted below.
 	 */
 	const snapshot = useQuery({
-		...usageQueryOptions(provider, "cached"),
+		...censusOptions,
 		// A previous mount's local rows can't license the next mount's probe.
 		...(provider === undefined
 			? { refetchOnMount: "always" as const, staleTime: 0 }
@@ -1448,32 +1473,73 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 		enabled: !scopedPassive,
 	});
 	const cached = snapshot.data;
-	const passive =
-		scopedPassive ||
-		(provider === undefined &&
-			(cached?.probe_available === false ||
-				(cached?.probe_available == null &&
-					cached?.reports.some(
-						(row) => row.provider === GOOGLE_AI_ULTRA_PROVIDER,
-					) &&
-					cached.reports.every(
-						(row) =>
-							row.provider === GOOGLE_AI_ULTRA_PROVIDER ||
-							row.provider === "meta-muse",
-					))));
-	// A passive-only cache must not masquerade as a vendor reply. Consult the
-	// local census first; core's flag also sees queryable but uncached logins.
+	const passiveCensus =
+		provider === undefined && !!cached && isPassiveUsage(cached);
+	// A stale payload can paint the table, but an errored, pending, or
+	// placeholder census can't authorize a vendor request.
+	const freshCensus =
+		snapshot.isSuccess &&
+		snapshot.isFetchedAfterMount &&
+		!snapshot.isPlaceholderData &&
+		snapshot.fetchStatus === "idle";
+	const censusRevision =
+		queryClient.getQueryState(censusOptions.queryKey)?.dataUpdateCount ?? 0;
 	const canProbe =
-		!passive && (provider !== undefined || snapshot.isFetchedAfterMount);
-	const mode = canProbe ? requestedMode : "auto";
+		!scopedPassive &&
+		(provider !== undefined ||
+			(freshCensus &&
+				!passiveCensus &&
+				passiveLive?.census !== censusRevision));
 	const readUsage = scopedPassive || canProbe;
+	const liveOptions = usageQueryOptions(provider, mode, askId);
+	const liveState = queryClient.getQueryState(liveOptions.queryKey);
 	const usage = useQuery({
-		...usageQueryOptions(provider, mode, askId),
-		enabled: readUsage,
+		...liveOptions,
+		// Focus may renew the census, but must not start an unscoped probe
+		// against the old census before the replacement read comes back.
+		...(provider === undefined ? { refetchOnWindowFocus: false } : {}),
+		// Renewing the census never replays a settled explicit ask.
+		enabled:
+			readUsage &&
+			(provider !== undefined ||
+				mode !== "ask" ||
+				!liveState ||
+				liveState.status === "pending"),
 	});
-	const usageData = readUsage ? usage.data : undefined;
+	const passiveReply =
+		provider === undefined &&
+		usage.isSuccess &&
+		!usage.isPlaceholderData &&
+		usage.fetchStatus === "idle" &&
+		isPassiveUsage(usage.data);
+	const replyRevision = liveState?.dataUpdateCount ?? 0;
+	// The provider set can change between census and probe. A passive reply
+	// revokes that census once, even for byte-identical updates; only a new
+	// successful census can license another probe.
+	const newPassiveReply =
+		passiveReply &&
+		usage.isFetchedAfterMount &&
+		(passiveLive?.askId !== askId || passiveLive.revision !== replyRevision);
 	const passiveAnswer =
-		provider === undefined && usageData?.probe_available === false;
+		provider === undefined &&
+		(newPassiveReply || passiveLive?.census === censusRevision);
+	useEffect(() => {
+		if (newPassiveReply)
+			setPassiveLive({
+				askId,
+				revision: replyRevision,
+				census: censusRevision,
+			});
+	}, [newPassiveReply, askId, replyRevision, censusRevision]);
+	const usageData =
+		provider !== undefined ||
+		(usage.isFetchedAfterMount &&
+			!usage.isPlaceholderData &&
+			(passiveReply ? passiveAnswer : canProbe))
+			? usage.data
+			: undefined;
+	const passive = scopedPassive || passiveCensus || passiveAnswer;
+	const offerProbe = canProbe && !passiveAnswer;
 
 	/*
 	 * THE RESET SURFACE.
@@ -1498,7 +1564,6 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	 * attempt at a time" is a property of the login being charged, not of the
 	 * panel.
 	 */
-	const queryClient = useQueryClient();
 	const resetStates = useResetStates();
 	/*
 	 * The cache key the panel is reading RIGHT NOW, held as a ref because a reset's
@@ -1682,9 +1747,8 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 		// Give every user action a new query identity so repeat clicks always
 		// cross the bridge, even when the last forced result is still fresh. The
 		// module sequence also prevents a close/reopen from reusing that key.
-		setAskId(nextUsageAskId());
-		setMode("ask");
-	}, []);
+		setAsk({ provider, id: nextUsageAskId() });
+	}, [provider]);
 
 	/*
 	 * Report each settled ask once. Keyed on `dataUpdatedAt`/`errorUpdatedAt`,
@@ -1710,12 +1774,7 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 	} = usage;
 	const settledAt = Math.max(dataUpdatedAt, errorUpdatedAt);
 	useEffect(() => {
-		/*
-		 * `mode` alone guards this, and a separate `askedRef` used to sit here:
-		 * the mode only ever advances (`auto` → `ask`) and never returns, so the
-		 * ref's first clause could not be the deciding one (review R6).
-		 */
-		if (mode !== "ask" || passiveAnswer) return;
+		if (mode !== "ask" || !offerProbe || passiveReply) return;
 		if (isError) {
 			setOutcome({
 				tone: "error",
@@ -1747,7 +1806,8 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 		});
 	}, [
 		mode,
-		passiveAnswer,
+		offerProbe,
+		passiveReply,
 		settledAt,
 		isError,
 		error,
@@ -1793,11 +1853,20 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 		lastGood.current?.provider === provider ? lastGood.current : null;
 	if (usageData)
 		lastGood.current = { provider, payload: usageData, live: true };
-	// A local-only read supersedes a previous mount's live data when the new
-	// census says those vendors are no longer eligible.
-	else if (snapshot.data && (!held?.live || !readUsage))
-		lastGood.current = { provider, payload: snapshot.data, live: false };
-	const payload = usageData ?? adoptedPayload(lastGood.current, provider);
+	// A renewed census replaces a superseded passive reply, and a fresh
+	// passive census drops vendor rows the preceding live read still held.
+	else if (
+		cached &&
+		(!held?.live ||
+			(freshCensus && (passiveCensus || (passiveReply && !passiveAnswer))))
+	)
+		lastGood.current = { provider, payload: cached, live: false };
+	const displayed = usageData ?? adoptedPayload(lastGood.current, provider);
+	// Core sets `source` from the request mode, not from which vendors ran.
+	const payload =
+		passive && displayed?.source === "live"
+			? { ...displayed, source: "cached" }
+			: displayed;
 
 	/* The failure that has nothing to hide behind, so it becomes the body. */
 	const bodyError =
@@ -1805,7 +1874,9 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			? passive
 				? t("ui.chat.pickers.usage_view.usage_unavailable")
 				: errorText(usage.error)
-			: null;
+			: !payload && snapshot.isError
+				? errorText(snapshot.error)
+				: null;
 
 	/*
 	 * A clock that moves, so an open dialog's countdowns stay true. State rather
@@ -1836,9 +1907,9 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			fetching={
 				(readUsage && usage.isFetching) || (!readUsage && snapshot.isFetching)
 			}
-			asked={mode === "ask" && canProbe && !passiveAnswer}
-			passiveOnly={passive || passiveAnswer}
-			onFetchLive={canProbe && !passiveAnswer ? askLive : undefined}
+			asked={mode === "ask" && offerProbe && !passiveReply}
+			passiveOnly={passive}
+			onFetchLive={offerProbe ? askLive : undefined}
 			// A previous round's receipt is suppressed while a fetch is out: the
 			// button already says "Asking providers", and the old receipt beside it
 			// would be reporting a round that is no longer the current one.
@@ -1853,7 +1924,8 @@ export const UsageView: FC<MachinePanelContext> = ({ onClose, action }) => {
 			// beneath it printed the provider's sentence twice in a row.
 			outcome={
 				mode !== "ask" ||
-				passiveAnswer ||
+				!offerProbe ||
+				passiveReply ||
 				(usage.isFetching && usage.failureCount === 0) ||
 				(bodyError !== null && outcome?.tone === "error")
 					? null

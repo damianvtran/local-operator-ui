@@ -772,6 +772,168 @@ test("unscoped Ultra-only use reads just the fresh census, even after a mixed mo
 	}
 });
 
+const passiveUltraReport = {
+	...payload().reports[0],
+	provider: "google-ai-ultra",
+	identity: "ultra@example.test",
+	fetched_at: 0,
+	limits: [],
+};
+
+const censusKey = () => usageQueryOptions(undefined, "cached").queryKey;
+const unavailableCensus = {
+	status: 503,
+	body: { detail: "Census unavailable" },
+};
+const ultraUnknown = /Google AI Ultra.*Monthly allowance unknown/;
+const falseProviderReceipt = /Ask providers|Providers answered|Live report/;
+
+test("an unscoped cached 503 never licenses a probe, with or without a stale mixed cache", async () => {
+	for (const warm of [false, true]) {
+		const client = newClient();
+		const before = requests.length;
+		if (warm) {
+			client.setQueryData(censusKey(), payload());
+			client.setQueryData(
+				usageQueryOptions(undefined, "auto").queryKey,
+				payload("live"),
+			);
+		}
+		respond = async (request) =>
+			request.live
+				? {
+						status: 200,
+						body: {
+							result: { ...payload("live"), reports: [passiveUltraReport] },
+						},
+					}
+				: unavailableCensus;
+		const view = await mountUsage(client);
+		try {
+			await view.settle();
+			assertRequestModeCounts(requests.slice(before), {
+				cached: 1,
+				auto: 0,
+				ask: 0,
+			});
+			assert.equal(view.actionLabel(), "");
+			assert.doesNotMatch(view.text(), falseProviderReceipt);
+			assert.doesNotMatch(view.text(), /No usage reports/);
+			if (warm) assert.match(view.text(), /anthropic/);
+		} finally {
+			await view.unmount();
+			client.clear();
+		}
+	}
+});
+
+test("a legacy Ultra-only probe after account removal revokes the mixed census until renewal", async () => {
+	const client = newClient();
+	const before = requests.length;
+	let mixed = true;
+	let failCensus = false;
+	respond = async (request) => {
+		if (!request.live && failCensus) return unavailableCensus;
+		return {
+			status: 200,
+			body: {
+				result: {
+					...payload(request.live ? "live" : "cached"),
+					reports: mixed
+						? [passiveUltraReport, ...payload().reports]
+						: [passiveUltraReport],
+				},
+			},
+		};
+	};
+	let view = await mountUsage(client);
+	try {
+		await view.settle();
+		await view.settle();
+		await view.clickAction();
+		await view.settle();
+		assert.match(view.text(), /Providers answered/);
+		mixed = false;
+		await view.clickAction();
+		await view.settle();
+		assert.match(view.text(), ultraUnknown);
+		assert.doesNotMatch(view.text(), falseProviderReceipt);
+		assert.doesNotMatch(view.text(), /anthropic/);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 1,
+			auto: 1,
+			ask: 2,
+		});
+
+		// Only a new successful census can lift the passive reply's veto. It
+		// must never replay the earlier ask or bring back that ask's receipt.
+		mixed = true;
+		await act(async () => client.refetchQueries({ queryKey: censusKey() }));
+		await view.settle();
+		assert.equal(view.actionLabel(), "Ask providers now");
+		assert.doesNotMatch(view.text(), /Providers answered/);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 2,
+			auto: 1,
+			ask: 2,
+		});
+
+		await view.unmount();
+		failCensus = true;
+		view = await mountUsage(client);
+		await view.settle();
+		assert.equal(view.actionLabel(), "");
+		assert.doesNotMatch(view.text(), falseProviderReceipt);
+		assertRequestModeCounts(requests.slice(before), {
+			cached: 3,
+			auto: 1,
+			ask: 2,
+		});
+	} finally {
+		await view.unmount();
+		client.clear();
+	}
+});
+
+test("a passive automatic reply blocks the ask for both current and legacy cores", async () => {
+	for (const probe_available of [false, undefined]) {
+		const client = newClient();
+		const before = requests.length;
+		const muse = { ...passiveUltraReport, provider: "meta-muse" };
+		respond = async (request) => ({
+			status: 200,
+			body: {
+				result: request.live
+					? {
+							...payload("live"),
+							probe_available,
+							reports:
+								probe_available === false
+									? [passiveUltraReport, ...payload().reports]
+									: [passiveUltraReport, muse],
+						}
+					: payload(),
+			},
+		});
+		const view = await mountUsage(client);
+		try {
+			await view.settle();
+			await view.settle();
+			assert.match(view.text(), ultraUnknown);
+			assert.equal(view.actionLabel(), "");
+			assert.doesNotMatch(view.text(), falseProviderReceipt);
+			assertRequestModeCounts(requests.slice(before), {
+				cached: 1,
+				auto: 1,
+				ask: 0,
+			});
+		} finally {
+			await view.unmount();
+			client.clear();
+		}
+	}
+});
+
 test("unscoped Ultra plus a cold queryable login retains automatic and forced probes", async () => {
 	const client = newClient();
 	const before = requests.length;
