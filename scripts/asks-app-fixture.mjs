@@ -254,15 +254,17 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		message: "Synthetic desktop result.",
 		result,
 	});
+	/*
+	 * `long` serves the four-decision ask consistently across SSE, aggregate GET
+	 * (`/v1/desktop/asks`) and session GET (`/v1/desktop/sessions/:id`) so a
+	 * modern Ask Bar reading from either source never sees the short `ci-ask`
+	 * while running the long-ask scroll scenario.
+	 */
+	const servedAsk = () => (mode === "long" ? longAsk : ask);
 	function sendSnapshot(res, id) {
 		const claimless = CLAIMLESS_MODES.has(mode);
-		/*
-		 * `long` serves the four-decision ask the scroll case measures; every other mode
-		 * keeps the single-question fixture it has always served.
-		 */
-		const served = mode === "long" ? longAsk : ask;
 		res.write(
-			`data: ${JSON.stringify(sessionSnapshot(id, mode === "empty" ? null : served, sequence, claimless))}\n\n`,
+			`data: ${JSON.stringify(sessionSnapshot(id, mode === "empty" ? null : servedAsk(), sequence, claimless))}\n\n`,
 		);
 	}
 	const server = createServer(async (req, res) => {
@@ -372,7 +374,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			 */
 			if (mode === "slow")
 				await new Promise((resumed) => setTimeout(resumed, 1500));
-			return json(envelope({ asks: mode === "empty" ? [] : [ask] }));
+			return json(envelope({ asks: mode === "empty" ? [] : [servedAsk()] }));
 		}
 		if (path === "/v1/desktop/sessions")
 			return json(
@@ -415,7 +417,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				envelope(
 					sessionSnapshot(
 						match[1],
-						mode === "empty" ? null : ask,
+						mode === "empty" ? null : servedAsk(),
 						sequence,
 						CLAIMLESS_MODES.has(mode),
 					),

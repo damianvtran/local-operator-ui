@@ -35,6 +35,7 @@ import {
 	CONTROL_REUSE_PARTS,
 	askScrollControlClaims,
 	assertControlPresent,
+	assertModernAskBarFooter,
 	controlArchivePaths,
 	controlElectronPlan,
 	controlPredatesAskScrollFix,
@@ -42,11 +43,14 @@ import {
 	controlReusePlan,
 	describeMainPreloadReuse,
 	describePressRead,
+	legHasAskBarFromEnv,
 	pressWhenActionable,
 	probeCommit,
+	promisedFramesFor,
 	railCloseAssertion,
 	railCloseReading,
 	resolveAsksControl,
+	revisionHasAskBar,
 } from "./asks-app-regression.mjs";
 import { categoryOf, flagsFor } from "./ci-scope.mjs";
 
@@ -222,6 +226,10 @@ function stubDriveContext(leg, { restoreOnRailClose = false } = {}) {
 		presses,
 		ctx: {
 			kind: leg,
+			env:
+				leg === "control"
+					? { ASKS_CONTROL_HAS_ASK_BAR: "0" }
+					: { ASKS_CANDIDATE_HAS_ASK_BAR: "0" },
 			cdp: { evaluate: async () => null },
 			wait: async () => {},
 			fixtureMode: async () => {},
@@ -361,83 +369,72 @@ test("every case declares what it drives and the frames it promises", () => {
 			typeof scenario.purpose === "string" && scenario.purpose.length > 60,
 			`${name} declares no purpose a reviewer could read`,
 		);
-		/*
-		 * THE PROMISE IS PER LEG, and the control leg's list is a SUBSET of the
-		 * candidate's: a control is a real historical revision, so a case whose
-		 * candidate-only steps photograph closers that revision predates would be
-		 * promising the control frames it cannot take - a red run for a correct case.
-		 */
-		for (const leg of legs) {
-			const promised = scenario.frames[leg];
-			assert(
-				Array.isArray(promised) && promised.length > 0,
-				`${name} promises no frames for the ${leg} leg`,
-			);
-			for (const label of promised)
-				assert.equal(
-					typeof label,
-					"string",
-					`${name} promises a non-string frame`,
-				);
-			assert(
-				!promised.includes("acceptance"),
-				`${name} must not promise the acceptance row: the runner pushes it, so promising it would make the runner's own check circular`,
-			);
-		}
-		for (const label of scenario.frames.control ?? [])
-			assert(
-				scenario.frames.candidate.includes(label),
-				`${name} promises the control leg a frame (${label}) the candidate does not take, so the two legs are not the same drive`,
-			);
-		/*
-		 * AND EVERY LABEL A DRIVE CAPTURES IS PROMISED, PER LEG. A label nobody promised
-		 * means the promise list has drifted from the drive - the failure mode the
-		 * runner's own check cannot see, because it only asks whether the promised labels
-		 * appeared. Comments are stripped first: a prose line naming `frame("...")` is not
-		 * a capture, and reading them made this scan answer about the file's commentary
-		 * instead of its steps (round 1, N2).
-		 */
-		const drive = scenario.drive
-			.toString()
-			.replace(/\/\*[\s\S]*?\*\//g, "")
-			.replace(/^\s*\/\/.*$/gm, "");
-		const captured = (text) =>
-			[...text.matchAll(/frame\("([^"]+)"\)|closed\("([^"]+)"/g)].map(
-				(match) => match[1] ?? match[2],
-			);
-		/*
-		 * A LEG'S OBLIGATION IS WHAT IT PROMISES: the shared steps run on BOTH legs, so
-		 * every label they capture must be promised by both, while the candidate-only
-		 * block runs on one leg and needs the candidate's list alone (round 1, Q-2).
-		 * Splitting on the drive's own gate keeps this about the steps rather than about
-		 * a second copy of the drive.
-		 */
-		const gate = drive.indexOf('kind === "candidate"');
-		const shared = gate === -1 ? drive : drive.slice(0, gate);
-		/*
-		 * ONE ASSERTION PER LABEL, NAMING THE LEGS THAT LACK IT (round 2, Q-5). The
-		 * nested loop this replaces carried a candidate-side arm that could never fire:
-		 * the subset check above pins control ⊆ candidate, so a shared label missing from
-		 * control is the only case the loop can reach, and by the time it reaches the
-		 * candidate it has already established the label is there. Computing the missing
-		 * legs keeps the direction enforced without an arm that is dead by construction.
-		 */
-		for (const label of captured(shared)) {
-			const missing = legs.filter(
-				(leg) => !scenario.frames[leg].includes(label),
-			);
-			assert.equal(
-				missing.length,
-				0,
-				`${name}: a shared step captures ${JSON.stringify(label)} without promising it to ${missing.join(" and ")}`,
-			);
-		}
-		if (gate !== -1)
-			for (const label of captured(drive.slice(gate)))
+		const checkDrivePromises = (fn, frameTable, scopeLabel) => {
+			for (const leg of legs) {
+				const promised = frameTable[leg];
 				assert(
-					scenario.frames.candidate.includes(label),
-					`${name} captures ${JSON.stringify(label)} in a candidate-only step without promising it`,
+					Array.isArray(promised) && promised.length > 0,
+					`${scopeLabel} promises no frames for the ${leg} leg`,
 				);
+				for (const label of promised)
+					assert.equal(
+						typeof label,
+						"string",
+						`${scopeLabel} promises a non-string frame`,
+					);
+				assert(
+					!promised.includes("acceptance"),
+					`${scopeLabel} must not promise the acceptance row: the runner pushes it, so promising it would make the runner's own check circular`,
+				);
+			}
+			for (const label of frameTable.control ?? [])
+				assert(
+					frameTable.candidate.includes(label),
+					`${scopeLabel} promises the control leg a frame (${label}) the candidate does not take, so the two legs are not the same drive`,
+				);
+			const drive = fn
+				.toString()
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/^\s*\/\/.*$/gm, "");
+			const captured = (text) =>
+				[...text.matchAll(/frame\("([^"]+)"\)|closed\("([^"]+)"/g)].map(
+					(match) => match[1] ?? match[2],
+				);
+			const gate = drive.indexOf('kind === "candidate"');
+			const shared = gate === -1 ? drive : drive.slice(0, gate);
+			for (const label of captured(shared)) {
+				const missing = legs.filter((leg) => !frameTable[leg].includes(label));
+				assert.equal(
+					missing.length,
+					0,
+					`${scopeLabel}: a shared step captures ${JSON.stringify(label)} without promising it to ${missing.join(" and ")}`,
+				);
+			}
+			if (gate !== -1)
+				for (const label of captured(drive.slice(gate)))
+					assert(
+						frameTable.candidate.includes(label),
+						`${scopeLabel} captures ${JSON.stringify(label)} in a candidate-only step without promising it`,
+					);
+		};
+		if (scenario.modernDrive) {
+			checkDrivePromises(
+				scenario.drive,
+				scenario.surfaceFrames
+					? scenario.surfaceFrames.drawer
+					: scenario.frames,
+				`${name}[drawer]`,
+			);
+			checkDrivePromises(
+				scenario.modernDrive,
+				scenario.surfaceFrames
+					? scenario.surfaceFrames["ask-bar"]
+					: scenario.frames,
+				`${name}[ask-bar]`,
+			);
+		} else {
+			checkDrivePromises(scenario.drive, scenario.frames, name);
+		}
 	}
 	/*
 	 * The asks case's frames stay where the QA howto and the review threads point
@@ -798,6 +795,36 @@ test("real loopback fixture refuses credentials and writes and serves canonical 
 		assert.equal(
 			(await fetch(`${fixture.url}/v1/desktop/asks`, { headers })).status,
 			503,
+		);
+		fixture.setMode("long");
+		const longAggregate = await (
+			await fetch(`${fixture.url}/v1/desktop/asks`, { headers })
+		).json();
+		assert.equal(
+			longAggregate.result.asks[0]?.ask_id,
+			"ci-ask-long",
+			"long mode must serve ci-ask-long on GET /v1/desktop/asks consistently with SSE",
+		);
+		assert.equal(longAggregate.result.asks[0]?.questions.length, 4);
+		const longSession = await (
+			await fetch(`${fixture.url}/v1/desktop/sessions/${ASK_SESSION_IDS[0]}`, {
+				headers,
+			})
+		).json();
+		assert.equal(
+			longSession.result.payload.frontend.snapshot.asks[0]?.ask_id,
+			"ci-ask-long",
+			"long mode must serve ci-ask-long on GET /v1/desktop/sessions/:id consistently with SSE",
+		);
+		assert.equal(
+			(
+				await fetch(
+					`${fixture.url}/v1/desktop/sessions/${ASK_SESSION_IDS[0]}/answers`,
+					{ method: "POST", headers },
+				)
+			).status,
+			405,
+			"answer writes stay forbidden on the read-only synthetic fixture",
 		);
 	} finally {
 		await fixture.close();
@@ -1677,4 +1704,881 @@ test("asks-scroll control claims: a pre-fix control keeps every defect claim, a 
 			block.includes(`if (controlClaims.${claim})`),
 			`control claim ${claim} is not gated`,
 		);
+});
+
+test("revisionHasAskBar routes modern Ask Bar vs historical drawer independently of #1901", () => {
+	const has = (rev) =>
+		spawnSync("git", ["cat-file", "-e", `${rev}^{commit}`], { cwd: REPO })
+			.status === 0;
+	assert.equal(
+		revisionHasAskBar("HEAD", REPO),
+		true,
+		"HEAD carries the modern above-composer Ask Bar (data-lo-ask-bar)",
+	);
+	if (has("f44200f9d0dfb686ee1acc1223bcda12c9d17a27")) {
+		assert.equal(
+			revisionHasAskBar("f44200f9d0dfb686ee1acc1223bcda12c9d17a27", REPO),
+			true,
+			"f442 control carries the modern Ask Bar",
+		);
+		assert.equal(
+			controlPredatesAskScrollFix(
+				"f44200f9d0dfb686ee1acc1223bcda12c9d17a27",
+				REPO,
+			),
+			false,
+		);
+	}
+	if (has("e6122214503b9fc52841e119c060eabb7650391b")) {
+		assert.equal(
+			revisionHasAskBar("e6122214503b9fc52841e119c060eabb7650391b", REPO),
+			false,
+			"#1901 merge is still the historical right-slot drawer, independent of the scroll fix",
+		);
+		assert.equal(
+			controlPredatesAskScrollFix(
+				"e6122214503b9fc52841e119c060eabb7650391b",
+				REPO,
+			),
+			false,
+		);
+	}
+	if (has("789b013d6220cdd65b1f9cb86c9e3a70eeb524a4")) {
+		assert.equal(
+			revisionHasAskBar("789b013d6220cdd65b1f9cb86c9e3a70eeb524a4", REPO),
+			false,
+			"pre-#1901 main is the historical drawer",
+		);
+		assert.equal(
+			controlPredatesAskScrollFix(
+				"789b013d6220cdd65b1f9cb86c9e3a70eeb524a4",
+				REPO,
+			),
+			true,
+		);
+	}
+	if (has(ASKS_CONTROL_PINNED)) {
+		assert.equal(
+			revisionHasAskBar(ASKS_CONTROL_PINNED, REPO),
+			false,
+			"the pinned historical control is the drawer",
+		);
+	}
+	assert.throws(
+		() => revisionHasAskBar("0000000000000000000000000000000000000000", REPO),
+		/revisionHasAskBar: git grep/,
+	);
+	const bare = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-bar-nogit-"),
+	);
+	try {
+		assert.throws(
+			() => revisionHasAskBar("HEAD", bare),
+			/exit 128.*not a git repository/s,
+		);
+	} finally {
+		rmSync(bare, { recursive: true, force: true });
+	}
+	assert.equal(
+		legHasAskBarFromEnv("control", { ASKS_CONTROL_HAS_ASK_BAR: "1" }),
+		true,
+	);
+	assert.equal(
+		legHasAskBarFromEnv("control", { ASKS_CONTROL_HAS_ASK_BAR: "0" }),
+		false,
+	);
+	assert.equal(
+		legHasAskBarFromEnv("candidate", { ASKS_CANDIDATE_HAS_ASK_BAR: "1" }),
+		true,
+	);
+	assert.equal(
+		legHasAskBarFromEnv("candidate", { ASKS_CANDIDATE_HAS_ASK_BAR: "0" }),
+		false,
+	);
+	assert.throws(
+		() => legHasAskBarFromEnv("control", {}),
+		/ASKS_CONTROL_HAS_ASK_BAR must be "1" or "0"/,
+	);
+	assert.throws(
+		() => legHasAskBarFromEnv("candidate", {}),
+		/ASKS_CANDIDATE_HAS_ASK_BAR must be "1" or "0"/,
+	);
+});
+
+function stubModernAskBarContext(
+	leg,
+	{
+		mountBar = true,
+		barInertOnMinimize = true,
+		escapeFocusesComposer = true,
+		askBarDisplacesBrowser = false,
+		leakDraftToB = false,
+		preserveMinimizedAcrossSwitch = true,
+		canvasAction = "launcher",
+		fleetCount = 1,
+		connectionErrorVisible = true,
+	} = {},
+) {
+	const state = {
+		session: 0,
+		mode: "loading",
+		barMounted: false,
+		barExpanded: true,
+		minimizedForSession0: false,
+		browserOpen: false,
+		canvasHasTabs: canvasAction === "reopen",
+		canvasMenuOpen: false,
+		headerMenuOpen: false,
+		otherOpen: false,
+		otherDraft: "",
+		composerDraftBySession: { 0: "", 1: "" },
+		activeTarget: "body",
+	};
+	const frames = [];
+	const presses = [];
+	const env =
+		leg === "control"
+			? { ASKS_CONTROL_HAS_ASK_BAR: "1" }
+			: { ASKS_CANDIDATE_HAS_ASK_BAR: "1" };
+
+	const syncBarMount = () => {
+		if (!mountBar) {
+			state.barMounted = false;
+			return;
+		}
+		if (state.session === 0 && state.mode === "populated") {
+			state.barMounted = true;
+			state.barExpanded = !(
+				preserveMinimizedAcrossSwitch && state.minimizedForSession0
+			);
+		} else if (
+			state.session === 1 ||
+			state.mode === "empty" ||
+			state.mode === "loading"
+		) {
+			state.barMounted = false;
+		}
+	};
+
+	const facts = async () => ({
+		state: {
+			browserPaneOpen: state.browserOpen,
+			activeSessionId: ASK_SESSION_IDS[state.session],
+		},
+		dom: {
+			ask: false,
+			askBar: state.barMounted
+				? {
+						mode: state.barExpanded ? "expanded" : "minimized",
+						expanded: state.barExpanded,
+						surfaces: state.barExpanded,
+						label: "Agent questions",
+						tabIndex: "-1",
+						collapseAriaHidden: state.barExpanded
+							? null
+							: barInertOnMinimize
+								? "true"
+								: null,
+						collapseInert: state.barExpanded ? false : barInertOnMinimize,
+						expandPresent: !state.barExpanded,
+						minimizePresent: true,
+						rect: {
+							top: 640,
+							bottom: 820,
+							left: 24,
+							right: 834,
+							width: 810,
+							height: 180,
+						},
+						bodyRect: {
+							top: 676,
+							bottom: 776,
+							left: 24,
+							right: 834,
+							width: 810,
+							height: 100,
+						},
+						primaryRect: {
+							top: 784,
+							bottom: 812,
+							left: 740,
+							right: 822,
+							width: 82,
+							height: 28,
+						},
+						primaryText: "Submit",
+						primaryDisabled: true,
+						scrollWidth: 810,
+						clientWidth: 810,
+					}
+				: null,
+			browserCanvas: {
+				present: state.browserOpen,
+				browserActive: state.browserOpen,
+				rect: state.browserOpen
+					? {
+							top: 0,
+							bottom: 900,
+							left: 860,
+							right: 1380,
+							width: 520,
+							height: 900,
+						}
+					: null,
+			},
+			focusedConnected: true,
+			panes: [],
+		},
+	});
+
+	const evaluate = async (expr) => {
+		if (expr.includes("data-workspace-canvas-trigger")) {
+			if (state.browserOpen) return { state: "open", action: null };
+			return {
+				state: "closed",
+				action: state.canvasHasTabs ? "reopen" : "launcher",
+			};
+		}
+		if (expr.includes("data-ask-other") && expr.includes(".value")) {
+			return state.otherOpen ? state.otherDraft : null;
+		}
+		if (
+			expr.includes("aria-label") &&
+			expr.includes("Message") &&
+			expr.includes(".value")
+		) {
+			if (state.session === 1 && leakDraftToB)
+				return state.composerDraftBySession[0];
+			return state.composerDraftBySession[state.session];
+		}
+		if (expr.includes("isComposer")) {
+			return {
+				isComposer: state.activeTarget === "composer",
+				tag:
+					state.activeTarget === "composer"
+						? "textarea"
+						: state.activeTarget === "option"
+							? "button"
+							: "body",
+				ariaLabel: state.activeTarget === "composer" ? "Message" : null,
+				connected: true,
+			};
+		}
+		if (expr.includes("button[data-ask-option]") && expr.includes(".focus()")) {
+			if (!state.barMounted || !state.barExpanded) return false;
+			state.activeTarget = "option";
+			return true;
+		}
+		if (expr.includes("data-conversation-actions")) {
+			return true;
+		}
+		if (
+			expr.includes('[role="menuitem"]') &&
+			expr.includes("data-header-all-asks")
+		) {
+			if (!state.headerMenuOpen) return { labels: [], fleetItem: null };
+			const fleetLabel = fleetCount > 0 ? `All asks (${fleetCount})` : null;
+			return {
+				labels: fleetLabel
+					? ["Rename conversation", "Copy ID", fleetLabel]
+					: ["Rename conversation", "Copy ID"],
+				fleetItem: fleetLabel,
+			};
+		}
+		if (expr.includes("data-lo-session-failure")) {
+			if (!connectionErrorVisible || state.mode !== "error") return null;
+			return {
+				selector: "[data-lo-transcript-content] p",
+				text: "Reconnecting",
+				height: 20,
+			};
+		}
+		return null;
+	};
+
+	const wait = async (expr) => {
+		if (expr.includes('data-lo-ask-bar="expanded"')) {
+			if (!state.barMounted || !state.barExpanded)
+				throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+		if (expr.includes('data-lo-ask-bar="minimized"')) {
+			if (!state.barMounted || state.barExpanded)
+				throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+		if (expr.includes('!document.querySelector("[data-lo-ask-bar]")')) {
+			if (state.barMounted) throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+		if (expr.includes('Boolean(document.querySelector("[data-lo-ask-bar]"))')) {
+			if (!state.barMounted) throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+		if (expr.includes("data-header-all-asks")) {
+			if (!state.headerMenuOpen || fleetCount <= 0)
+				throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+		if (expr.includes("data-lo-session-failure")) {
+			if (!connectionErrorVisible || state.mode !== "error")
+				throw new Error(`Unsettled real UI: ${expr}`);
+			return;
+		}
+	};
+
+	return {
+		frames,
+		presses,
+		state,
+		ctx: {
+			kind: leg,
+			env,
+			cdp: {
+				evaluate,
+				send: async (method, params) => {
+					if (method === "Input.insertText") {
+						if (state.activeTarget === "other") state.otherDraft += params.text;
+						else if (state.activeTarget === "composer")
+							state.composerDraftBySession[state.session] += params.text;
+					}
+				},
+			},
+			wait,
+			fixtureMode: async (next) => {
+				state.mode = next;
+				syncBarMount();
+			},
+			session: async (index) => {
+				if (state.session !== index) {
+					// Faithful to chat-page.tsx:795 + :6209: SessionPanel remounts on switch.
+					state.otherOpen = false;
+					state.otherDraft = "";
+				}
+				state.session = index;
+				syncBarMount();
+			},
+			facts,
+			pressEscape: async () => {
+				presses.push("escape");
+				if (state.headerMenuOpen) {
+					state.headerMenuOpen = false;
+					return;
+				}
+				if (
+					state.barMounted &&
+					state.barExpanded &&
+					state.activeTarget === "option"
+				) {
+					state.barExpanded = false;
+					state.minimizedForSession0 = true;
+					state.activeTarget = escapeFocusesComposer ? "composer" : "body";
+					if (askBarDisplacesBrowser) state.browserOpen = false;
+				}
+			},
+			press: async (selector) => {
+				presses.push(selector);
+				if (selector.includes('data-workspace-canvas-action="launcher"')) {
+					state.canvasMenuOpen = true;
+				} else if (selector.includes('data-canvas-launcher-item="browser"')) {
+					state.canvasMenuOpen = false;
+					state.canvasHasTabs = true;
+					state.browserOpen = true;
+				} else if (selector.includes('data-workspace-canvas-action="reopen"')) {
+					state.browserOpen = true;
+				} else if (selector.includes("data-ask-option-other")) {
+					state.otherOpen = true;
+					state.activeTarget = "other";
+				} else if (selector.includes("data-lo-ask-bar-minimize")) {
+					state.barExpanded = false;
+					state.minimizedForSession0 = true;
+					if (askBarDisplacesBrowser) state.browserOpen = false;
+				} else if (selector.includes("data-lo-ask-bar-expand")) {
+					state.barExpanded = true;
+					state.minimizedForSession0 = false;
+					if (askBarDisplacesBrowser) state.browserOpen = false;
+				} else if (selector.includes('textarea[aria-label="Message"]')) {
+					state.activeTarget = "composer";
+				} else if (selector.includes("data-ci-menu")) {
+					state.headerMenuOpen = true;
+				}
+			},
+			waitFor: async (probe) => {
+				await probe();
+				return await facts();
+			},
+			frame: async (label) => {
+				const measured = await facts();
+				frames.push({ label, ...measured });
+				return measured;
+			},
+			stamp: (key, value) => {
+				frames.at(-1)[key] = value;
+				return frames.at(-1);
+			},
+		},
+	};
+}
+
+test("modern Ask Bar drive proves collapse/expand, drafts, Escape composer focus, browser coexistence, empty/error and refuses missing bar", async () => {
+	for (const leg of ["control", "candidate"]) {
+		const run = stubModernAskBarContext(leg);
+		await CASES.asks.drive(run.ctx);
+		const promised = promisedFramesFor(CASES.asks, leg, { hasAskBar: true });
+		for (const label of promised) {
+			assert(
+				run.frames.some((frame) => frame.label === label),
+				`${leg}: promised modern frame ${JSON.stringify(label)} missing`,
+			);
+		}
+		assert(
+			!run.presses.some((selector) =>
+				selector.includes("data-panel-rail-item"),
+			),
+			`${leg}: modern Ask Bar must never press removed rail items`,
+		);
+		const minFrame = run.frames.find((f) => f.label === "ask-bar-minimized");
+		assert.equal(minFrame?.askBarPolicy?.surface, "ask-bar");
+		assert.equal(minFrame?.askBarPolicy?.browserCoexisted, true);
+	}
+
+	// Reopen variant of WorkspaceCanvasTrigger also works.
+	const reopenRun = stubModernAskBarContext("candidate", {
+		canvasAction: "reopen",
+	});
+	await assert.doesNotReject(() => CASES.asks.drive(reopenRun.ctx));
+
+	// Negative runtime controls: no DOM fallback, no weakened Escape/inert/draft/coexistence checks.
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { mountBar: false }).ctx,
+			),
+		/Unsettled real UI/,
+		"modern candidate must fail if Ask Bar never mounts",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { escapeFocusesComposer: false })
+					.ctx,
+			),
+		/composer/i,
+		"Escape leaving focus on body must fail",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { barInertOnMinimize: false }).ctx,
+			),
+		/inert|aria-hidden/i,
+		"minimized bar without inert/aria-hidden must fail",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { askBarDisplacesBrowser: true })
+					.ctx,
+			),
+		/browser/i,
+		"Ask Bar displacing browser canvas must fail",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", { leakDraftToB: true }).ctx,
+			),
+		/draft/i,
+		"leaking session A composer draft into session B must fail",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive(
+				stubModernAskBarContext("candidate", {
+					preserveMinimizedAcrossSwitch: false,
+				}).ctx,
+			),
+		/minimized/i,
+		"returning to A with the same ask set must remain minimized",
+	);
+	await assert.rejects(
+		() =>
+			CASES.asks.drive({
+				...stubModernAskBarContext("candidate").ctx,
+				env: {},
+			}),
+		/ASKS_CANDIDATE_HAS_ASK_BAR must be "1" or "0"/,
+		"missing explicit revision flag must fail closed",
+	);
+});
+
+test("modern asks-scroll asserts 4-viewport body overflow, bi-directional wheels, footer outside scroll, and scoped Tab reachability", async () => {
+	const makeScrollStub = (
+		leg,
+		{
+			bodyMax = 600,
+			wheelMovesDown = true,
+			wheelMovesUp = true,
+			footerInsideBody = false,
+			footerHitTestable = true,
+			tabCovered = false,
+			tabScrolls = true,
+			tabReachesFooter = true,
+		} = {},
+	) => {
+		const frames = [];
+		const state = {
+			scrollTop: 0,
+			tabIndex: -1,
+			arrowCount: 0,
+			height: 1024,
+		};
+		const tabStops = [
+			{
+				what: "button|Decline",
+				zone: "header",
+				isPrimary: false,
+				isOption: false,
+			},
+			{
+				what: "button|Minimize",
+				zone: "header",
+				isPrimary: false,
+				isOption: false,
+			},
+			...Array.from({ length: 12 }, (_, idx) => ({
+				what: `button|Decision 1, option ${idx + 1}`,
+				zone: "body",
+				isPrimary: false,
+				isOption: true,
+				scroll: tabScrolls ? Math.min(bodyMax, (idx + 1) * 45) : 0,
+			})),
+			{
+				what: "button|Other",
+				zone: "body",
+				isPrimary: false,
+				isOption: false,
+				scroll: tabScrolls ? bodyMax : 0,
+			},
+			...(tabReachesFooter
+				? [
+						{
+							what: "button|Next",
+							zone: "footer",
+							isPrimary: true,
+							isOption: false,
+						},
+					]
+				: []),
+		];
+		const readBody = () => {
+			const bodyClient = Math.round(state.height * 0.28);
+			const bodyTop = Math.max(120, state.height - bodyClient - 120);
+			const bodyBottom = bodyTop + bodyClient;
+			const footerTop = footerInsideBody ? bodyBottom - 20 : bodyBottom + 8;
+			return {
+				present: true,
+				bar: {
+					mode: "expanded",
+					surfaces: true,
+					ariaLabel: "Agent questions",
+					tabIndex: "-1",
+				},
+				body: {
+					scrollTop: state.scrollTop,
+					max: bodyMax,
+					client: bodyClient,
+					tabIndex: null,
+					contain: "contain",
+					box: {
+						top: bodyTop,
+						bottom: bodyBottom,
+						left: 24,
+						right: 440,
+						height: bodyClient,
+						width: 416,
+					},
+				},
+				footer: {
+					present: true,
+					outsideBody: !footerInsideBody,
+					belowBody: footerTop >= bodyBottom - 1,
+					inViewport: footerTop >= 0 && footerTop + 28 <= state.height + 1,
+					hitTestable: footerHitTestable,
+					hit: footerHitTestable ? "button[primary]" : "div",
+					text: "Next",
+					disabled: false,
+					box: {
+						top: footerTop,
+						bottom: footerTop + 28,
+						left: 372,
+						right: 436,
+						height: 28,
+						width: 64,
+					},
+				},
+				active:
+					state.arrowCount > 0
+						? {
+								inBar: true,
+								inBody: true,
+								isOption: true,
+								covered: false,
+								inBodyPort: true,
+								what: "button|Decision 1, option 6",
+							}
+						: null,
+			};
+		};
+		return {
+			frames,
+			ctx: {
+				kind: leg,
+				pause: async () => {},
+				env:
+					leg === "control"
+						? { ASKS_CONTROL_HAS_ASK_BAR: "1" }
+						: { ASKS_CANDIDATE_HAS_ASK_BAR: "1" },
+				wait: async () => {},
+				press: async () => {},
+				pressEscape: async () => {},
+				fixtureMode: async () => {},
+				session: async () => {},
+				facts: async () => ({
+					state: {},
+					dom: { ask: false, askBar: { mode: "expanded" }, panes: [] },
+				}),
+				frame: async (label) => {
+					const f = { label };
+					frames.push(f);
+					return f;
+				},
+				stamp: (key, value) => {
+					frames.at(-1)[key] = value;
+					return frames.at(-1);
+				},
+				cdp: {
+					send: async (method, params) => {
+						if (method === "Emulation.setDeviceMetricsOverride") {
+							state.height = params.height;
+						} else if (
+							method === "Input.dispatchMouseEvent" &&
+							params.type === "mouseWheel"
+						) {
+							if (params.deltaY > 0 && wheelMovesDown) {
+								state.scrollTop = Math.min(bodyMax, state.scrollTop + 30);
+							} else if (params.deltaY < 0 && wheelMovesUp) {
+								state.scrollTop = Math.max(0, state.scrollTop - 30);
+							}
+						} else if (
+							method === "Input.dispatchKeyEvent" &&
+							params.type === "rawKeyDown"
+						) {
+							if (params.key === "ArrowDown") {
+								state.arrowCount += 1;
+								state.scrollTop = Math.min(bodyMax, state.scrollTop + 40);
+							} else if (params.key === "Tab") {
+								state.tabIndex += 1;
+								const stop = tabStops[state.tabIndex];
+								if (stop?.scroll !== undefined) state.scrollTop = stop.scroll;
+							}
+						}
+					},
+					evaluate: async (expr) => {
+						if (expr === "window.devicePixelRatio") return 2;
+						if (expr.includes("scrollTop = 0")) {
+							state.scrollTop = 0;
+							state.arrowCount = 0;
+							state.tabIndex = -1;
+							return null;
+						}
+						if (expr.includes("scrollHeight - b.clientHeight")) {
+							state.scrollTop = bodyMax;
+							return null;
+						}
+						if (expr.includes("scrollModernAskBarOption")) {
+							state.scrollTop = Math.min(
+								bodyMax,
+								Math.max(200, Math.round(bodyMax / 2)),
+							);
+							return state.scrollTop;
+						}
+						if (expr.includes("pointOnModernAskBar")) {
+							const isOpt = expr.includes("data-ask-option");
+							return {
+								x: 200,
+								y: 500,
+								hit: isOpt ? "button[option-row]" : "p[question]",
+							};
+						}
+						if (
+							expr.includes(".focus(); return document.activeElement === el")
+						) {
+							state.tabIndex = -1;
+							return true;
+						}
+						if (expr.includes("tabWalkModernAskBar")) {
+							const stop = tabStops[state.tabIndex];
+							if (!stop) return { left: true, what: "textarea|Message" };
+							return {
+								what: stop.what,
+								zone: stop.zone,
+								isOption: stop.isOption,
+								isPrimary: stop.isPrimary,
+								covered: tabCovered && stop.zone === "body",
+								under:
+									tabCovered && stop.zone === "body" ? "footer" : stop.what,
+								inBodyPort: true,
+								inViewport: true,
+								scrollTop: state.scrollTop,
+							};
+						}
+						if (expr.includes("readModernAskBarScroll")) {
+							return readBody();
+						}
+						return null;
+					},
+				},
+			},
+		};
+	};
+
+	for (const leg of ["control", "candidate"]) {
+		const run = makeScrollStub(leg);
+		await CASES["asks-scroll"].drive(run.ctx);
+		for (const label of CASES["asks-scroll"].frames[leg]) {
+			assert(
+				run.frames.some((f) => f.label === label),
+				`${leg}: missing modern asks-scroll frame ${label}`,
+			);
+		}
+	}
+
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { bodyMax: 0 }).ctx,
+			),
+		/does not overflow/,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { wheelMovesDown: false }).ctx,
+			),
+		/wheel over the question text/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { wheelMovesUp: false }).ctx,
+			),
+		/wheel over the option row/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { footerInsideBody: true }).ctx,
+			),
+		/outside/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { footerHitTestable: false }).ctx,
+			),
+		/hit-test/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { tabCovered: true }).ctx,
+			),
+		/covered/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { tabScrolls: false }).ctx,
+			),
+		/never scrolled/i,
+	);
+	await assert.rejects(
+		() =>
+			CASES["asks-scroll"].drive(
+				makeScrollStub("candidate", { tabReachesFooter: false }).ctx,
+			),
+		/footer/i,
+	);
+	assert.throws(
+		() =>
+			assertModernAskBarFooter("440x1024", "top", {
+				present: true,
+				outsideBody: false,
+				belowBody: false,
+				inViewport: true,
+				hitTestable: true,
+				text: "Next",
+			}),
+		/outside/,
+	);
+});
+
+test("modern header-menu opens conversation actions explicitly and verifies resolved fleet asks count", async () => {
+	const runHeaderMenu = async ({ fleetItem, labels }) => {
+		const frames = [];
+		let pressedConversationActions = false;
+		const ctx = {
+			kind: "candidate",
+			env: { ASKS_CANDIDATE_HAS_ASK_BAR: "1" },
+			fixtureMode: async () => {},
+			session: async () => {},
+			wait: async (expr) => {
+				if (expr.includes("data-header-all-asks") && !fleetItem)
+					throw new Error(`Unsettled real UI: ${expr}`);
+			},
+			press: async (selector) => {
+				if (selector === "[data-ci-menu]") pressedConversationActions = true;
+			},
+			pressEscape: async () => {},
+			frame: async (label) => {
+				frames.push(label);
+				return {};
+			},
+			cdp: {
+				evaluate: async (expr) => {
+					if (expr.includes("[data-conversation-actions]")) return true;
+					if (expr.includes("data-header-all-asks"))
+						return { labels, fleetItem };
+					return labels;
+				},
+			},
+		};
+		await CASES["header-menu"].drive(ctx);
+		return { frames, pressedConversationActions };
+	};
+
+	const ok = await runHeaderMenu({
+		labels: ["Rename conversation", "Copy ID", "All asks (1)"],
+		fleetItem: "All asks (1)",
+	});
+	assert.equal(ok.pressedConversationActions, true);
+	assert.deepEqual(ok.frames, ["header-menu", "header-menu-closed"]);
+
+	await assert.rejects(
+		() =>
+			runHeaderMenu({
+				labels: ["Rename conversation", "Copy ID", "All asks"],
+				fleetItem: "All asks",
+			}),
+		/fleet count/i,
+	);
+	await assert.rejects(
+		() =>
+			runHeaderMenu({
+				labels: ["Rename conversation", "Copy ID"],
+				fleetItem: null,
+			}),
+		/Unsettled real UI/,
+	);
 });
