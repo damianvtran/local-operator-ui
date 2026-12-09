@@ -15685,6 +15685,7 @@ export type MessageParams = {
 	"ui.teamBridge.vault.picker.trigger": undefined;
 	"ui.teamBridge.vault.picker.unnamed_vault": undefined;
 	"ui.teamBridge.vault.picker.vault_item_count": { count: number };
+	"ui.teamBridge.vault.pill.available_title": { name: string };
 	"ui.teamBridge.vault.pill.conversation_disabled": undefined;
 	"ui.teamBridge.vault.pill.does_not_expire": undefined;
 	"ui.teamBridge.vault.pill.expired": { name: string };
@@ -15702,6 +15703,7 @@ export type MessageParams = {
 	"ui.teamBridge.vault.pill.no_access_hint": undefined;
 	"ui.teamBridge.vault.pill.not_found": undefined;
 	"ui.teamBridge.vault.pill.open_console": undefined;
+	"ui.teamBridge.vault.pill.paused": undefined;
 	"ui.teamBridge.vault.staged.list_label": undefined;
 	"ui.teamBridge.vault.staged.no_schedule": undefined;
 	"ui.teamBridge.vault.staged.remove": undefined;

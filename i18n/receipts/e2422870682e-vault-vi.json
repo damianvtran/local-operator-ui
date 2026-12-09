@@ -1,0 +1,31 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"session": "e2422870-682e-4029-aaf1-2e19869278d5",
+	"instance": "e2422870682e-vault-vi",
+	"locale": "vi",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"pr": "damianvtran/local-operator-ui#2279",
+	"head": "230ee5fd7386cb222e7fcbb75fe51c898ff86299",
+	"sha256": {
+		"en": "4eba758d4115f8c4f201ea3c61396f860ecd87f079faa1afb3c75f6f344b98b8",
+		"vi": "d1547e0e726e459084d730f7529fcfeb8e71fba5ab19864a3dad8965115373c3",
+		"en_context": "eb37970f51334d3a10c1372c7e64244cca5e3fffda2c48bf7c926d095ba41ae3"
+	},
+	"scope": "Wave 1 independent delta audit of 4 changed keys (pill.available_title, pill.paused, picker.plan_required_title, picker.plan_required_body) in ui.teamBridge.vault at 230ee5fd7386",
+	"audited_keys": [
+		"ui.teamBridge.vault.pill.available_title",
+		"ui.teamBridge.vault.pill.paused",
+		"ui.teamBridge.vault.picker.plan_required_title",
+		"ui.teamBridge.vault.picker.plan_required_body"
+	],
+	"findings": [],
+	"notes": "4 changed keys verified clean: NFC, direct verb-led copy, matches kho dùng chung, gói Team, Radient Console, thông tin xác thực, secret."
+}

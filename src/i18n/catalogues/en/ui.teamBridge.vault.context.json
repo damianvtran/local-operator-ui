@@ -20,6 +20,15 @@
 		"placeholders": {},
 		"note": "Used only if the server returns an available status without an item name."
 	},
+	"ui.teamBridge.vault.pill.available_title": {
+		"role": "hover tooltip on an available vault credential pill",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"name": "vault item display name"
+		},
+		"note": "Exposes the full (untruncated) vault item name and tells the reader that clicking opens Radient Console to reveal the secret."
+	},
 	"ui.teamBridge.vault.pill.kind": {
 		"role": "item kind label inside a vault credential pill and vault picker row",
 		"tone": "plain",
@@ -99,6 +108,13 @@
 		"length": "One short sentence.",
 		"placeholders": {},
 		"note": "Fallback when an expired status payload carries no item name."
+	},
+	"ui.teamBridge.vault.pill.paused": {
+		"role": "primary label inside a vault credential pill when the organization's free Team trial has ended",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Shown on team_trial_ended / paused responses; clicking opens Radient Console so an owner can subscribe and unlock kept items."
 	},
 	"ui.teamBridge.vault.pill.frozen": {
 		"role": "primary label inside a vault credential pill when the organization's vaults are frozen",
@@ -277,14 +293,14 @@
 		"tone": "plain",
 		"length": "One short phrase.",
 		"placeholders": {},
-		"note": "Keep Radient Vault as the product name; clearly states paid Team plan requirement."
+		"note": "Keep Radient Vault as the product name; states the Team plan requirement without excluding free trials."
 	},
 	"ui.teamBridge.vault.picker.plan_required_body": {
 		"role": "body of the plan-ineligible notice in the Vault share popover",
 		"tone": "plain",
 		"length": "Two short sentences.",
 		"placeholders": {},
-		"note": "RFC-compliant pre-capture notice: paid Team plan (excluding trials), and keep `secret` as the literal local tool name."
+		"note": "Pre-capture notice: Radient Team (including free trials), invites opening Console to start a free trial or upgrade, and keeps `secret` as the literal local tool name."
 	},
 	"ui.teamBridge.vault.picker.frozen_body": {
 		"role": "body of the frozen-vaults notice in the Vault share popover",

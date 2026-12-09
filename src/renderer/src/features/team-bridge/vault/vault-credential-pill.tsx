@@ -8,6 +8,7 @@ import { cn } from "@shared/lib/utils";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
 import {
 	Ban,
+	CirclePause,
 	ClockAlert,
 	ExternalLink,
 	FileText,
@@ -176,7 +177,9 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-pill="available"
 				data-vault-id={vaultId}
 				data-vault-item-id={itemId}
-				title={itemName}
+				title={t("ui.teamBridge.vault.pill.available_title", {
+					name: itemName,
+				})}
 				onClick={() => openExternal(view.href)}
 				className={cn(baseClass, interactiveClass, "text-ink")}
 			>
@@ -257,6 +260,39 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 						{primaryLabel}
 					</bdi>
 					<span className="whitespace-normal break-words text-meta-sm text-ink-dim leading-snug">
+						{t("ui.teamBridge.vault.pill.open_console")}
+					</span>
+				</span>
+				<ExternalLink
+					size={13}
+					aria-hidden="true"
+					className="ms-1 shrink-0 text-ink-dim"
+				/>
+			</button>
+		);
+	}
+
+	if (view.state === "paused") {
+		return (
+			<button
+				type="button"
+				data-vault-pill="paused"
+				data-vault-id={vaultId}
+				data-vault-item-id={itemId}
+				title={t("ui.teamBridge.vault.pill.open_console")}
+				onClick={() => openExternal(view.href)}
+				className={cn(baseClass, interactiveClass, "text-ink-muted")}
+			>
+				<CirclePause
+					size={15}
+					aria-hidden="true"
+					className="shrink-0 text-ink-muted"
+				/>
+				<span className="flex min-w-0 flex-col">
+					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
+						{t("ui.teamBridge.vault.pill.paused")}
+					</span>
+					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
 						{t("ui.teamBridge.vault.pill.open_console")}
 					</span>
 				</span>

@@ -104,8 +104,8 @@ function RowKindIcon({
  *   the open vault (`/dashboard/vaults/{vaultId}`) when a vault is selected,
  *   falling back to `/dashboard/vaults` on the vault list or invalid IDs.
  * - Renders distinct, honest pre-capture notices for signed-out, missing
- *   organization selection, ineligible plan (paid Team excluding trials),
- *   disabled/unanchored org, frozen org, and transient errors.
+ *   organization selection, ineligible plan (Team plan required, including
+ *   free trials), disabled/unanchored org, frozen org, and transient errors.
  */
 export const TeamBridgeVaultSharePicker: FC<{
 	context: VaultShareContext;
