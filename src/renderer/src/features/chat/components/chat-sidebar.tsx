@@ -53,6 +53,7 @@ import {
 	useHubActions,
 	useHubUpdates,
 } from "@shared/api/local-operator/hub-hooks";
+import { hubRegistryNameCounts } from "@shared/api/local-operator/hub-link-actions";
 import { useHubLinks } from "@shared/api/local-operator/hub-link-hooks";
 import {
 	linksForLocalItem,
@@ -1648,6 +1649,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 	);
 	const hubItems = hubItemIndex(hubUpdates.data);
 	const fullHubLinks = desktopFeatureEnabled(capabilities.data, "hub_links");
+	/*
+	 * WHICH ADDRESS sidebar hub actions send: `hub_items_by_id` is core's exact
+	 * arm (`local_id` reaches one row of one kind); without it the released
+	 * `name` arm is the only address an older core accepts, gated on registry
+	 * uniqueness so a duplicate display name opens detail instead of fanning out.
+	 */
+	const hubItemsById = desktopFeatureEnabled(
+		capabilities.data,
+		"hub_items_by_id",
+	);
+	const displayNameCounts = useMemo(
+		() => ({
+			agent: hubRegistryNameCounts(profiles.data),
+			team: hubRegistryNameCounts(teams.data),
+		}),
+		[profiles.data, teams.data],
+	);
 	const hubLinks = useHubLinks(ready && fullHubLinks);
 	const hub = useHubActions();
 	// Whether the backend tracks any hub-linked item at all: the check control is
@@ -10428,13 +10446,35 @@ export const ChatSidebar = memo(function ChatSidebar({
 										worstOriginMark && (
 											<DropdownMenuItem
 												onSelect={() => {
+													const origin =
+														entityHub.linkedOrigins.length === 1
+															? entityHub.linkedOrigins[0]
+															: null;
+													const addressOptions =
+														origin && hubItemsById
+															? { localId: origin.local_id }
+															: undefined;
+													const legacyNameAmbiguous =
+														!hubItemsById &&
+														(!(active.kind === "team"
+															? teams.isSuccess && !teams.isFetching
+															: profiles.isSuccess && !profiles.isFetching) ||
+															(displayNameCounts[
+																active.kind === "team" ? "team" : "agent"
+															].get(active.name.trim().toLowerCase()) ?? 0) !==
+																1);
 													if (
-														entityHub.linkedOrigins.length === 1 &&
+														origin &&
 														hub.canWrite &&
+														!legacyNameAmbiguous &&
 														worstOriginMark.action === "apply"
 													) {
 														void hub
-															.applyItem(active.kind, active.name)
+															.applyItem(
+																active.kind,
+																active.name,
+																addressOptions,
+															)
 															.then((reports) => {
 																if (
 																	reports?.some(
@@ -10448,11 +10488,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 														return;
 													}
 													if (
-														entityHub.linkedOrigins.length === 1 &&
+														origin &&
 														hub.canWrite &&
+														!legacyNameAmbiguous &&
 														worstOriginMark.action === "retry"
 													) {
-														void hub.retryItem(active.kind, active.name);
+														void hub.retryItem(
+															active.kind,
+															active.name,
+															addressOptions,
+														);
 														return;
 													}
 													openHubDetail(active.kind, active.name);

@@ -3272,6 +3272,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											)}
 										>
 											<AskBar
+												key={sessionId}
 												className={CHAT_MEASURE}
 												sessionId={sessionId}
 												openRows={openAskRows}

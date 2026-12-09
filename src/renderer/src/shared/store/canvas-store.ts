@@ -1,13 +1,25 @@
-import { CANVAS_PANE_MIN_PX } from "@features/chat/chat-sidebar-layout";
+import {
+	BROWSER_PANEL_MIN_PX,
+	CANVAS_PANE_MIN_PX,
+	CONSOLE_PANEL_MIN_PX,
+} from "@features/chat/chat-sidebar-layout";
 import type { CanvasDocument } from "@features/chat/types/canvas";
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
-import {
-	BROWSER_PANEL_MIN_PX,
-	CONSOLE_PANEL_MIN_PX,
-	useUiPreferencesStore,
-} from "./ui-preferences-store";
+
+let rightCanvasOpenHandler: ((open: boolean) => void) | null = null;
+
+/**
+ * Register the host callback that syncs `isRightCanvasOpen` in
+ * `ui-preferences-store` when canvas tabs open or empty out, keeping
+ * `canvas-store` decoupled from the preferences/sidebar module graph.
+ */
+export function registerRightCanvasOpenHandler(
+	handler: (open: boolean) => void,
+): void {
+	rightCanvasOpenHandler = handler;
+}
 
 /**
  * Type for a single legacy document canvas tab.
@@ -906,7 +918,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 				if (options?.openCanvas !== false) {
-					useUiPreferencesStore.getState().setRightCanvasOpen(true);
+					rightCanvasOpenHandler?.(true);
 				}
 			},
 			activateCanvasTab: (conversationId, tabId) => {
@@ -973,7 +985,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 				if (shouldCloseCanvas) {
-					useUiPreferencesStore.getState().setRightCanvasOpen(false);
+					rightCanvasOpenHandler?.(false);
 				}
 			},
 			closeOtherCanvasTabs: (conversationId, keepTabId) => {
@@ -1005,7 +1017,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 				if (shouldCloseCanvas) {
-					useUiPreferencesStore.getState().setRightCanvasOpen(false);
+					rightCanvasOpenHandler?.(false);
 				}
 			},
 			closeCanvasTabsToRight: (conversationId, anchorTabId) => {
@@ -1078,7 +1090,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					};
 				});
 				if (result.emptied) {
-					useUiPreferencesStore.getState().setRightCanvasOpen(false);
+					rightCanvasOpenHandler?.(false);
 				}
 			},
 			updateCanvasTabTitle: (conversationId, tabId, title) => {

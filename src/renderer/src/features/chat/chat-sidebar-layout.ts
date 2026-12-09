@@ -114,6 +114,14 @@ export const PANEL_RAIL_WIDTH_PX = 0;
 export const CANVAS_PANE_MIN_PX = 400;
 
 /**
+ * Narrowest docked width floor for browser and console tabs inside the Right
+ * Canvas (`redesign-spec.md` §4.4). Co-located with `CANVAS_PANE_MIN_PX` so
+ * `canvas-store` does not depend on `ui-preferences-store`.
+ */
+export const BROWSER_PANEL_MIN_PX = 480;
+export const CONSOLE_PANEL_MIN_PX = 480;
+
+/**
  * The widest any right-slot pane may be DRAGGED to, in pixels: one ceiling for the
  * whole slot rather than one per pane.
  *

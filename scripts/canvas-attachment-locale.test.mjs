@@ -55,7 +55,7 @@ const bundle = await build({
 					loader: "js",
 					contents: path.endsWith("finder-files-view")
 						? "export function FinderFilesView(props) { globalThis.__canvasLocaleCaptures.push(props); return null; }"
-						: "const noop = () => {}; const state = { conversations: {}, setFiles: noop, setOpenTabs: noop, setSelectedTab: noop, setViewMode: noop }; export const useCanvasStore = Object.assign(selector => selector(state), {getState: () => state});",
+						: 'const noop = () => {}; const state = { conversations: {}, setFiles: noop, setOpenTabs: noop, setSelectedTab: noop, setViewMode: noop, openCanvasTab: noop }; export const createDocumentCanvasTab = (documentId, title) => ({ id: `doc:${documentId}`, kind: "document", documentId, title }); export const useCanvasStore = Object.assign(selector => selector(state), {getState: () => state});',
 				}));
 			},
 		},

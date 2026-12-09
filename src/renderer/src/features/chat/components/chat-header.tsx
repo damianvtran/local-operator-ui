@@ -555,6 +555,7 @@ const WorkspaceCanvasTrigger: FC<{
 					variant="ghost"
 					size="icon-sm"
 					data-workspace-canvas-trigger="open"
+					data-tour-tag="open-canvas-button"
 					aria-pressed={true}
 					aria-label={closeLabel}
 					title={closeTooltip}
@@ -579,6 +580,7 @@ const WorkspaceCanvasTrigger: FC<{
 					size="icon-sm"
 					data-workspace-canvas-trigger="closed"
 					data-workspace-canvas-action="reopen"
+					data-tour-tag="open-canvas-button"
 					aria-pressed={false}
 					aria-label={reopenLabel}
 					title={reopenTooltip}
@@ -609,6 +611,7 @@ const WorkspaceCanvasTrigger: FC<{
 						size="icon-sm"
 						data-workspace-canvas-trigger="closed"
 						data-workspace-canvas-action="launcher"
+						data-tour-tag="open-canvas-button"
 						aria-label={openLabel}
 						title={openTooltip}
 						className="[&_svg]:size-4"
@@ -887,15 +890,6 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 			(temporaryEnabled && (temporaryDraft || temporaryInfoShown)) ||
 				(archiveEnabled && archived),
 		);
-		const hasOverflowMenu = Boolean(
-			sessionId ||
-				renameSessionId ||
-				archiveEnabled ||
-				temporaryAction !== null ||
-				deleteEnabled ||
-				startWorkMenu ||
-				showFleetAsksItem,
-		);
 		const isFreshDraftTitle =
 			!sessionId &&
 			!renameSessionId &&
@@ -1108,188 +1102,190 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 				data-header-trailing-controls=""
 				className="ms-auto flex shrink-0 items-center gap-1"
 			>
-				{hasOverflowMenu && (
-					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-						<DropdownMenuTrigger asChild>
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								data-conversation-actions
-								aria-label={t("ui.chat.header.actions")}
-								className="[&_svg]:size-4"
-							>
-								<MoreHorizontal aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent
-							align="end"
-							className="min-w-45"
-							onCloseAutoFocus={(event) => {
-								if (moveRequestedRef.current) {
-									moveRequestedRef.current = false;
-									if (sessionId) requestPicker(sessionId);
-									event.preventDefault();
-									return;
-								}
-								if (renameRequestedRef.current) {
-									renameRequestedRef.current = false;
-									startRename();
-									event.preventDefault();
-								}
-							}}
+				{/*
+				 * Always mount the overflow menu trigger: "Transcript display" lives
+				 * inside unconditionally, and keeping the trigger steady guarantees
+				 * async Guard eligibility (`startWorkMenu`) never mutates New Chat's
+				 * resting header layout.
+				 */}
+				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+					<DropdownMenuTrigger asChild>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							data-conversation-actions
+							aria-label={t("ui.chat.header.actions")}
+							className="[&_svg]:size-4"
 						>
-							{renameSessionId && (
-								<DropdownMenuItem
-									data-session-rename-action=""
-									onSelect={() => {
-										renameRequestedRef.current = true;
-									}}
+							<MoreHorizontal aria-hidden="true" />
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent
+						align="end"
+						className="min-w-45"
+						onCloseAutoFocus={(event) => {
+							if (moveRequestedRef.current) {
+								moveRequestedRef.current = false;
+								if (sessionId) requestPicker(sessionId);
+								event.preventDefault();
+								return;
+							}
+							if (renameRequestedRef.current) {
+								renameRequestedRef.current = false;
+								startRename();
+								event.preventDefault();
+							}
+						}}
+					>
+						{renameSessionId && (
+							<DropdownMenuItem
+								data-session-rename-action=""
+								onSelect={() => {
+									renameRequestedRef.current = true;
+								}}
+							>
+								<Pencil aria-hidden="true" />
+								<span>{t("ui.chat.header.rename_conversation")}</span>
+							</DropdownMenuItem>
+						)}
+						{sessionId && (
+							<DropdownMenuItem onSelect={() => void copySessionId(sessionId)}>
+								<Copy aria-hidden="true" />
+								<span>{t("ui.chat.header.copy_id")}</span>
+							</DropdownMenuItem>
+						)}
+						{sessionId && (
+							<DropdownMenuItem
+								data-session-move-action
+								title={moveReason}
+								data-move-reason={moveReason}
+								aria-disabled={moveReason ? true : undefined}
+								onSelect={() => {
+									if (moveReason) return;
+									moveRequestedRef.current = true;
+								}}
+								className={cn(
+									moveReason &&
+										"cursor-not-allowed data-[highlighted]:bg-transparent data-[highlighted]:text-ink-muted",
+								)}
+							>
+								<MonitorSmartphone aria-hidden="true" />
+								<span className="flex min-w-0 flex-col items-start gap-0.5">
+									<span>{t("ui.chat.header.move_device")}</span>
+									{moveReason ? (
+										<span
+											className={cn(
+												"max-w-[11rem] whitespace-normal text-meta",
+												moveTone === "dim" ? "text-ink-dim" : "text-warning",
+											)}
+										>
+											{moveReason}
+										</span>
+									) : null}
+								</span>
+							</DropdownMenuItem>
+						)}
+						<DropdownMenuSub>
+							<DropdownMenuSubTrigger>
+								<Rows3 aria-hidden="true" />
+								<span>{t("ui.chat.header.transcript_display")}</span>
+								<span className="text-body-sm text-ink-dim">
+									{transcriptDisplayModeLabel(activeTranscriptDisplayMode)}
+								</span>
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent>
+								<DropdownMenuRadioGroup
+									value={activeTranscriptDisplayMode}
+									onValueChange={(next) =>
+										setTranscriptDisplayMode(parseTranscriptDisplayMode(next))
+									}
 								>
-									<Pencil aria-hidden="true" />
-									<span>{t("ui.chat.header.rename_conversation")}</span>
-								</DropdownMenuItem>
-							)}
-							{sessionId && (
-								<DropdownMenuItem
-									onSelect={() => void copySessionId(sessionId)}
-								>
-									<Copy aria-hidden="true" />
-									<span>{t("ui.chat.header.copy_id")}</span>
-								</DropdownMenuItem>
-							)}
-							{sessionId && (
-								<DropdownMenuItem
-									data-session-move-action
-									title={moveReason}
-									data-move-reason={moveReason}
-									aria-disabled={moveReason ? true : undefined}
-									onSelect={() => {
-										if (moveReason) return;
-										moveRequestedRef.current = true;
-									}}
-									className={cn(
-										moveReason &&
-											"cursor-not-allowed data-[highlighted]:bg-transparent data-[highlighted]:text-ink-muted",
-									)}
-								>
-									<MonitorSmartphone aria-hidden="true" />
-									<span className="flex min-w-0 flex-col items-start gap-0.5">
-										<span>{t("ui.chat.header.move_device")}</span>
-										{moveReason ? (
-											<span
-												className={cn(
-													"max-w-[11rem] whitespace-normal text-meta",
-													moveTone === "dim" ? "text-ink-dim" : "text-warning",
-												)}
-											>
-												{moveReason}
-											</span>
-										) : null}
-									</span>
-								</DropdownMenuItem>
-							)}
-							<DropdownMenuSub>
-								<DropdownMenuSubTrigger>
-									<Rows3 aria-hidden="true" />
-									<span>{t("ui.chat.header.transcript_display")}</span>
-									<span className="text-body-sm text-ink-dim">
-										{transcriptDisplayModeLabel(activeTranscriptDisplayMode)}
-									</span>
-								</DropdownMenuSubTrigger>
-								<DropdownMenuSubContent>
-									<DropdownMenuRadioGroup
-										value={activeTranscriptDisplayMode}
-										onValueChange={(next) =>
-											setTranscriptDisplayMode(parseTranscriptDisplayMode(next))
-										}
-									>
-										{TRANSCRIPT_DISPLAY_MODE_OPTIONS.map((option) => (
-											<DropdownMenuRadioItem
-												key={option.value}
-												value={option.value}
-											>
-												<span>{transcriptDisplayModeLabel(option.value)}</span>
-												{activeTranscriptDisplayMode === option.value && (
-													<Check
-														aria-hidden="true"
-														className="ms-auto text-accent"
-													/>
-												)}
-											</DropdownMenuRadioItem>
-										))}
-									</DropdownMenuRadioGroup>
-								</DropdownMenuSubContent>
-							</DropdownMenuSub>
-							{startWorkMenu?.(() => setMenuOpen(false))}
-							{temporaryAction === "keep" && (
-								<DropdownMenuItem
-									data-temporary-keep
-									onSelect={() => onKeepTemporary?.()}
-									disabled={!onKeepTemporary}
-								>
-									<MessageSquare aria-hidden="true" />
-									<span>{t("ui.chat.header_menu.keep_chat")}</span>
-								</DropdownMenuItem>
-							)}
-							{temporaryAction === "make" && (
-								<DropdownMenuItem
-									data-temporary-make
-									onSelect={() => onMakeTemporary?.()}
-									disabled={!onMakeTemporary}
-								>
-									<MessageSquareDashed aria-hidden="true" />
-									<span>{t("ui.chat.header_menu.make_temporary")}</span>
-								</DropdownMenuItem>
-							)}
-							{showFleetAsksItem && fleetAsksHandler && (
-								<DropdownMenuItem
-									data-header-all-asks=""
-									onSelect={() => fleetAsksHandler()}
-								>
-									<AsksScopeIcon scope="fleet" aria-hidden={true} />
-									<span>
-										{fleetAsksCount > 0
-											? t("ui.chat.header.all_asks_count", {
-													count: fleetAsksCount,
-												})
-											: t("ui.chat.header.all_asks")}
-									</span>
-								</DropdownMenuItem>
-							)}
-							{(archiveEnabled || deleteEnabled) && <DropdownMenuSeparator />}
-							{archiveEnabled && (
-								<DropdownMenuItem
-									data-session-archive-action
-									onSelect={() => onSetArchived?.(!archived)}
-									disabled={!onSetArchived}
-								>
-									{archived ? (
-										<ArchiveRestore aria-hidden="true" />
-									) : (
-										<Archive aria-hidden="true" />
-									)}
-									<span>
-										{archived
-											? t("ui.chat.header.restore_conversation")
-											: t("ui.chat.header.archive_conversation")}
-									</span>
-								</DropdownMenuItem>
-							)}
-							{archiveEnabled && deleteEnabled && <DropdownMenuSeparator />}
-							{deleteEnabled && (
-								<DropdownMenuItem
-									data-session-delete
-									className="text-danger"
-									onSelect={() => onRequestDelete?.()}
-									disabled={!onRequestDelete}
-								>
-									<Trash2 aria-hidden="true" />
-									<span>{t("ui.chat.header.delete")}</span>
-								</DropdownMenuItem>
-							)}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				)}
+									{TRANSCRIPT_DISPLAY_MODE_OPTIONS.map((option) => (
+										<DropdownMenuRadioItem
+											key={option.value}
+											value={option.value}
+										>
+											<span>{transcriptDisplayModeLabel(option.value)}</span>
+											{activeTranscriptDisplayMode === option.value && (
+												<Check
+													aria-hidden="true"
+													className="ms-auto text-accent"
+												/>
+											)}
+										</DropdownMenuRadioItem>
+									))}
+								</DropdownMenuRadioGroup>
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+						{startWorkMenu?.(() => setMenuOpen(false))}
+						{temporaryAction === "keep" && (
+							<DropdownMenuItem
+								data-temporary-keep
+								onSelect={() => onKeepTemporary?.()}
+								disabled={!onKeepTemporary}
+							>
+								<MessageSquare aria-hidden="true" />
+								<span>{t("ui.chat.header_menu.keep_chat")}</span>
+							</DropdownMenuItem>
+						)}
+						{temporaryAction === "make" && (
+							<DropdownMenuItem
+								data-temporary-make
+								onSelect={() => onMakeTemporary?.()}
+								disabled={!onMakeTemporary}
+							>
+								<MessageSquareDashed aria-hidden="true" />
+								<span>{t("ui.chat.header_menu.make_temporary")}</span>
+							</DropdownMenuItem>
+						)}
+						{showFleetAsksItem && fleetAsksHandler && (
+							<DropdownMenuItem
+								data-header-all-asks=""
+								onSelect={() => fleetAsksHandler()}
+							>
+								<AsksScopeIcon scope="fleet" aria-hidden={true} />
+								<span>
+									{fleetAsksCount > 0
+										? t("ui.chat.header.all_asks_count", {
+												count: fleetAsksCount,
+											})
+										: t("ui.chat.header.all_asks")}
+								</span>
+							</DropdownMenuItem>
+						)}
+						{(archiveEnabled || deleteEnabled) && <DropdownMenuSeparator />}
+						{archiveEnabled && (
+							<DropdownMenuItem
+								data-session-archive-action
+								onSelect={() => onSetArchived?.(!archived)}
+								disabled={!onSetArchived}
+							>
+								{archived ? (
+									<ArchiveRestore aria-hidden="true" />
+								) : (
+									<Archive aria-hidden="true" />
+								)}
+								<span>
+									{archived
+										? t("ui.chat.header.restore_conversation")
+										: t("ui.chat.header.archive_conversation")}
+								</span>
+							</DropdownMenuItem>
+						)}
+						{archiveEnabled && deleteEnabled && <DropdownMenuSeparator />}
+						{deleteEnabled && (
+							<DropdownMenuItem
+								data-session-delete
+								className="text-danger"
+								onSelect={() => onRequestDelete?.()}
+								disabled={!onRequestDelete}
+							>
+								<Trash2 aria-hidden="true" />
+								<span>{t("ui.chat.header.delete")}</span>
+							</DropdownMenuItem>
+						)}
+					</DropdownMenuContent>
+				</DropdownMenu>
 				{showWorkspaceControls && (
 					<>
 						<OverviewHeaderTrigger

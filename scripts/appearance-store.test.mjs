@@ -114,6 +114,10 @@ test("the v5 step is idempotent over values a newer build already wrote, and the
 		customThemeId: "custom-abc",
 		/* v7 seeds the palette's row order: relevance, the default. */
 		paletteSort: "best",
+		/* v8 seeds Overview Card defaults (open, expanded, all sections default). */
+		overviewCardOpen: true,
+		overviewCardMinimized: false,
+		overviewCardSections: {},
 	});
 });
 

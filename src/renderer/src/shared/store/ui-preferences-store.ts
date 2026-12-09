@@ -11,7 +11,9 @@ import {
 } from "@features/chat/agent-avatar-size";
 import type { AskScope } from "@features/chat/ask-queue";
 import {
+	BROWSER_PANEL_MIN_PX,
 	CANVAS_PANE_MIN_PX,
+	CONSOLE_PANEL_MIN_PX,
 	RIGHT_SLOT_MAX_PX,
 	SIDEBAR_DEFAULT_WIDTH,
 	SIDEBAR_MAX_WIDTH,
@@ -73,6 +75,7 @@ import {
 } from "../../../../shared/theme-engine/appearance.mjs";
 import { sanitizeCustomAccentNames } from "../../../../shared/theme-engine/picker.mjs";
 import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
+import { registerRightCanvasOpenHandler } from "./canvas-store";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
 	LEGACY_MEMORY_FLAGS,
@@ -1711,8 +1714,7 @@ export const CONVERSATION_RECENTS_LIMIT = 20;
  * separator's range and its pane's drawn width cannot disagree.
  */
 export const RUN_PANEL_MIN_PX = 320;
-export const BROWSER_PANEL_MIN_PX = 480;
-export const CONSOLE_PANEL_MIN_PX = 480;
+export { BROWSER_PANEL_MIN_PX, CONSOLE_PANEL_MIN_PX };
 
 /**
  * One blip mark: which conversation's console finished something, on which
@@ -2042,14 +2044,20 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			overviewCardOpen: true,
 			overviewCardMinimized: false,
 			overviewCardSections: {},
-			setOverviewCardOpen: (open) =>
-				set(
-					open
-						? { overviewCardOpen: true, overviewCardMinimized: false }
-						: { overviewCardOpen: false },
-				),
-			setOverviewCardMinimized: (minimized) =>
-				set({ overviewCardMinimized: minimized }),
+			setOverviewCardOpen: (open) => {
+				const state = get();
+				if (open) {
+					if (state.overviewCardOpen && !state.overviewCardMinimized) return;
+					set({ overviewCardOpen: true, overviewCardMinimized: false });
+					return;
+				}
+				if (!state.overviewCardOpen) return;
+				set({ overviewCardOpen: false });
+			},
+			setOverviewCardMinimized: (minimized) => {
+				if (get().overviewCardMinimized === minimized) return;
+				set({ overviewCardMinimized: minimized });
+			},
 			toggleOverviewCard: () =>
 				set((state) => {
 					if (state.overviewCardOpen && state.overviewCardMinimized) {
@@ -2060,23 +2068,27 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						overviewCardMinimized: false,
 					};
 				}),
-			setOverviewCardSection: (id, enabled) =>
-				set((state) => {
-					if (enabled) {
-						if (!(id in state.overviewCardSections)) return state;
-						const next = { ...state.overviewCardSections };
-						delete next[id];
-						return { overviewCardSections: next };
-					}
-					if (state.overviewCardSections[id] === false) return state;
-					return {
-						overviewCardSections: {
-							...state.overviewCardSections,
-							[id]: false,
-						},
-					};
-				}),
-			resetOverviewCardSections: () => set({ overviewCardSections: {} }),
+			setOverviewCardSection: (id, enabled) => {
+				const sections = get().overviewCardSections;
+				if (enabled) {
+					if (!(id in sections)) return;
+					const next = { ...sections };
+					delete next[id];
+					set({ overviewCardSections: next });
+					return;
+				}
+				if (sections[id] === false) return;
+				set({
+					overviewCardSections: {
+						...sections,
+						[id]: false,
+					},
+				});
+			},
+			resetOverviewCardSections: () => {
+				if (Object.keys(get().overviewCardSections).length === 0) return;
+				set({ overviewCardSections: {} });
+			},
 			isRightCanvasOpen: false,
 			setRightCanvasOpen: (open) =>
 				set((state) =>
@@ -2780,6 +2792,9 @@ registerPrewarmDisplayModeReader(() =>
 		useUiPreferencesStore.getState().transcriptDisplayMode,
 	),
 );
+registerRightCanvasOpenHandler((open) => {
+	useUiPreferencesStore.getState().setRightCanvasOpen(open);
+});
 
 /**
  * One profile's move to the front of a recents ring: most recent first, no

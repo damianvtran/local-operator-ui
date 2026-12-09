@@ -1108,8 +1108,8 @@ export type CanonicalTranscriptProps = {
 	 */
 	/**
 	 * When true, an expanded gutter `<OverviewCard>` occupies the trailing
-	 * `304px` (`end-2` + `w-[296px]`), so shift `<CheckpointRail>` inline-start
-	 * clear of it (`end-[308px]`).
+	 * `304px` (`end-2` + `296px` card width), so shift `<CheckpointRail>`
+	 * inline-start clear of it (`end-[308px]`).
 	 */
 	checkpointRailClearOverview?: boolean;
 	onReconnect: () => void;

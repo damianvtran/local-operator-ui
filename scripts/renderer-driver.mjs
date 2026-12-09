@@ -44385,7 +44385,7 @@ async function assertBuildIsCurrent() {
 	 * one, so the gate keeps answering "was this bundle built from these sources" rather than "did
 	 * somebody change a number".
 	 */
-	const marker = "data-session-hover-actions";
+	const marker = "data-workspace-canvas-trigger";
 	const bundleText = walk("out/renderer")
 		.filter((f) => /\.(js|css|html)$/.test(f))
 		.map((f) => fs.readFileSync(f, "utf8"))

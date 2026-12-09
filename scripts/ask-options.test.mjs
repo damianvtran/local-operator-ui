@@ -2130,16 +2130,16 @@ test("a secret ask renders no options at all", () => {
  * measurement of the dock: the dock's half of the contract is the ORDER, which is
  * asserted on its own a line above and which no ceiling can replace.
  *
- * §G3's STOPPED-TURN LINE IS THE ONE THING ALLOWED IN BETWEEN, and that is a
- * decision rather than slack. `chat-content.tsx` places the stopped line "above
- * the composer and below the transcript's own dock", so when a run has ENDED and a
- * gate is still open the dock necessarily sits one sibling higher than the
- * composer's top edge. Measured on the head this was written: 1665 characters with
- * block comments stripped, the stopped-turn block being all but a few of them. The
- * old ceiling was 1500, which the sibling alone had outgrown - so this one's job is
- * to clear that block and to fail on a second one.
+ * §G3's STOPPED-TURN LINE AND §5's SEQUENTIAL ASK BAR ARE THE TWO SIBLINGS
+ * ALLOWED IN BETWEEN, and both are deliberate composer-adjacent bands rather
+ * than slack. `chat-content.tsx` places `<StoppedTurn>` below `<QuestionDock>`
+ * and `<AskBar>` directly above `<MessageInput>` inside the bottom composer
+ * region. Measured on this head: 3372 characters with block comments stripped
+ * (2306 from `<QuestionDock` to `<AskBar` + 1066 from `<AskBar` to
+ * `<MessageInput`), so this ceiling clears both intentional bands and still
+ * fails if an unrelated block lands between the dock and the composer.
  */
-const DOCK_TO_COMPOSER_CEILING = 2000;
+const DOCK_TO_COMPOSER_CEILING = 4000;
 
 test("the transcript no longer draws the question: it is docked (§F1)", () => {
 	/*
@@ -2191,13 +2191,15 @@ test("the transcript no longer draws the question: it is docked (§F1)", () => {
 		!/<QuestionDock[\s\S]{0,400}gate=\{canonical/.test(pane),
 		"the dock takes the one derived gate, never the raw mirrored field",
 	);
+	const dockAt = pane.indexOf("<QuestionDock");
+	const askBarAt = pane.indexOf("<AskBar", dockAt);
+	const composerAt = pane.indexOf("<MessageInput", dockAt);
 	assert.ok(
-		pane.indexOf("<QuestionDock") <
-			pane.indexOf("<MessageInput", pane.indexOf("<QuestionDock")) &&
-			pane.indexOf("<MessageInput", pane.indexOf("<QuestionDock")) -
-				pane.indexOf("<QuestionDock") <
-				DOCK_TO_COMPOSER_CEILING,
-		"the dock renders before the composer, so it sits at the composer's top edge",
+		dockAt > 0 &&
+			askBarAt > dockAt &&
+			composerAt > askBarAt &&
+			composerAt - dockAt < DOCK_TO_COMPOSER_CEILING,
+		"the dock renders before AskBar and the composer, staying inside the bottom composer region",
 	);
 });
 

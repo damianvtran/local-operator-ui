@@ -644,10 +644,27 @@ test("the call sites pass the capability and the display name (round-1's UUID bu
 		"utf8",
 	);
 	/*
-	 * The mark's address prop is `itemName` (the row's REGISTRY name); the branch
-	 * under review split main's single `displayName` into the wire address and the
-	 * readable label, so this pin follows the prop that now carries the address.
+	 * Calm sidebar redesign (§8.2) retired the permanent per-row
+	 * `<HubLinkSidebarMark>` column in favor of the Team/Agent `⋮` action menu
+	 * (and `openHubDetail` into `agents-page.tsx`). The sidebar's apply/retry
+	 * actions still read `hub_items_by_id` (`hubItemsById`) and pass exact
+	 * `{ localId: origin.local_id }` when advertised, falling back to registry
+	 * `active.name` (never `origin.name` UUID) only when uniquely resolved.
 	 */
-	assert.match(sidebar, /itemName=\{name\}/);
-	assert.match(sidebar, /itemsById=\{hubItemsById\}/);
+	assert.match(
+		sidebar,
+		/const hubItemsById = desktopFeatureEnabled\(\s*capabilities\.data,\s*"hub_items_by_id",?\s*\);/,
+	);
+	assert.match(
+		sidebar,
+		/origin && hubItemsById\s*\?\s*\{\s*localId:\s*origin\.local_id\s*\}\s*:\s*undefined/,
+	);
+	assert.match(
+		sidebar,
+		/hub\s*\.applyItem\(\s*active\.kind,\s*active\.name,\s*addressOptions,?\s*\)/,
+	);
+	assert.match(
+		sidebar,
+		/hub\.retryItem\(\s*active\.kind,\s*active\.name,\s*addressOptions,?\s*\)/,
+	);
 });
