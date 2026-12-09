@@ -73,22 +73,23 @@ export const TeamBridgeVaultStrip: FC<{
 						item.kind !== undefined
 							? normalizeVaultItemKind(item.kind)
 							: undefined;
+					const maskedLast4 =
+						normalizedKind === "payment_card"
+							? formatPaymentCardMaskedLast4(item.last4)
+							: null;
 					const displayName =
 						normalizedKind === "payment_card"
 							? formatPaymentCardDisplayName({
 									name: item.name,
 									itemId: item.item_id,
 									disambiguateUnnamed,
+									hasLast4: maskedLast4 !== null,
 								})
 							: formatVaultItemDisplayName({
 									name: item.name,
 									itemId: item.item_id,
 									disambiguateUnnamed,
 								});
-					const maskedLast4 =
-						normalizedKind === "payment_card"
-							? formatPaymentCardMaskedLast4(item.last4)
-							: null;
 					const chipTitle = maskedLast4
 						? `${displayName} · ${maskedLast4}`
 						: displayName;
@@ -101,29 +102,42 @@ export const TeamBridgeVaultStrip: FC<{
 							<StagedKindIcon kind={normalizedKind} />
 							<div className="min-w-0 flex-1">
 								{/* Native disclosure + title so both pointer and keyboard readers
-								    can inspect long shared-prefix names before sending. */}
+								    can inspect long shared-prefix names before sending.
+								    D3: separator `·` sits OUTSIDE `dir="ltr"` so RTL keeps it
+								    between name and `•••• last4`.
+								    D7: `items-baseline` aligns 11px last4 with 13px name, and
+								    `group-open/vault-name:flex-wrap` lets expanded long names
+								    use the full chip width cleanly. */}
 								<details className="group/vault-name">
-									<summary className="flex min-h-5 cursor-pointer list-none items-start gap-1 rounded-sm focus-visible:-outline-offset-2! [&::-webkit-details-marker]:hidden">
+									<summary className="flex min-h-5 cursor-pointer list-none items-baseline gap-1 rounded-sm focus-visible:-outline-offset-2! group-open/vault-name:flex-wrap [&::-webkit-details-marker]:hidden">
 										<ChevronRight
 											size={12}
 											aria-hidden="true"
-											className="mt-1 shrink-0 text-ink-muted group-open/vault-name:rotate-90"
+											className="shrink-0 self-center text-ink-muted group-open/vault-name:rotate-90"
 										/>
 										<bdi
 											title={chipTitle}
-											className="block min-w-0 flex-1 truncate text-body-sm font-medium text-ink leading-snug group-open/vault-name:whitespace-normal group-open/vault-name:break-words"
+											className="block min-w-0 flex-1 truncate text-body-sm font-medium text-ink leading-snug group-open/vault-name:basis-[calc(100%-1rem)] group-open/vault-name:whitespace-normal group-open/vault-name:break-words"
 										>
 											{displayName}
 										</bdi>
 										{maskedLast4 && (
-											<span
-												dir="ltr"
-												data-vault-staged-last4={item.last4}
-												className="shrink-0 font-mono text-meta-sm text-ink-muted tabular-nums leading-snug"
-											>
-												{"· "}
-												{maskedLast4}
-											</span>
+											<>
+												<span
+													aria-hidden="true"
+													data-vault-staged-sep=""
+													className="shrink-0 text-meta-sm text-ink-muted leading-snug group-open/vault-name:hidden"
+												>
+													{"·"}
+												</span>
+												<span
+													dir="ltr"
+													data-vault-staged-last4={item.last4}
+													className="shrink-0 font-mono text-meta-sm text-ink-muted tabular-nums leading-snug group-open/vault-name:ps-4"
+												>
+													{maskedLast4}
+												</span>
+											</>
 										)}
 									</summary>
 								</details>

@@ -56,7 +56,7 @@
 	"ui.teamBridge.vault.picker.item_expired": "Caducado",
 	"ui.teamBridge.vault.picker.item_frozen": "Congelado",
 	"ui.teamBridge.vault.picker.item_card_frozen": "Tarjeta congelada",
-	"ui.teamBridge.vault.picker.item_card_canceled": "Las tarjetas canceladas no se pueden compartir",
+	"ui.teamBridge.vault.picker.item_card_canceled": "Cancelada — no compartible",
 	"ui.teamBridge.vault.picker.item_staged": "Añadido",
 	"ui.teamBridge.vault.picker.limit_reached": "Puedes adjuntar hasta {max, number} elementos de Vault por mensaje.",
 	"ui.teamBridge.vault.picker.add_in_console": "Añadir nuevo elemento en la consola",

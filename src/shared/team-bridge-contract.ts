@@ -679,7 +679,7 @@ export type VaultItemStatus = z.infer<typeof vaultItemStatusSchema>;
 export const vaultFreezeCardResultSchema = z.object({
 	card_status: z.string().min(1).optional(),
 	frozen_at: z.string().nullable().optional(),
-	state: z.string().min(1).optional(),
+	state: z.string().min(1).nullable().optional(),
 	kind: z.string().nullable().optional(),
 	name: z.string().nullable().optional(),
 	payment_card: vaultPaymentCardSchema.nullable().optional(),

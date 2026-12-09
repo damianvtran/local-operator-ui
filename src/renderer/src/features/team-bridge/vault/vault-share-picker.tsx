@@ -526,23 +526,24 @@ export const TeamBridgeVaultSharePicker: FC<{
 											const cleanName = cleanOptionalVaultName(item.name);
 											const kind = normalizeVaultItemKind(item.kind);
 											const isPaymentCard = kind === "payment_card";
-											const displayName = isPaymentCard
-												? formatPaymentCardDisplayName({
-														name: cleanName,
-														itemId: item.id,
-														disambiguateUnnamed: disambiguateUnnamedItems,
-													})
-												: formatVaultItemDisplayName({
-														name: cleanName,
-														itemId: item.id,
-														disambiguateUnnamed: disambiguateUnnamedItems,
-													});
 											const card = isPaymentCard
 												? (item.payment_card ?? null)
 												: null;
 											const maskedLast4 = card
 												? formatPaymentCardMaskedLast4(card.last4)
 												: null;
+											const displayName = isPaymentCard
+												? formatPaymentCardDisplayName({
+														name: cleanName,
+														itemId: item.id,
+														disambiguateUnnamed: disambiguateUnnamedItems,
+														hasLast4: maskedLast4 !== null,
+													})
+												: formatVaultItemDisplayName({
+														name: cleanName,
+														itemId: item.id,
+														disambiguateUnnamed: disambiguateUnnamedItems,
+													});
 											const cardStatus = card
 												? card.card_status.trim().toLowerCase()
 												: null;
@@ -644,8 +645,12 @@ export const TeamBridgeVaultSharePicker: FC<{
 																</bdi>
 															)}
 															<span
+																title={`${t("ui.teamBridge.vault.pill.kind", { kind })} · ${statusText}`}
 																className={cn(
-																	"truncate text-meta-sm leading-snug",
+																	"text-meta-sm leading-snug",
+																	unavailableDisabled
+																		? "whitespace-normal break-words"
+																		: "truncate",
 																	metaToneClass,
 																)}
 															>

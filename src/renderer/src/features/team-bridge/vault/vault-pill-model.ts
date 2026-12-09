@@ -172,12 +172,14 @@ export function formatMinorCurrency(
 		if (!includeCode || formatted.toUpperCase().includes(code)) {
 			return formatted;
 		}
+		// Non-breaking space keeps the formatted currency figure and explicit ISO
+		// code together on narrow pills (RFC v2 D5).
 		// i18n: ignore formatted currency figure + ISO-4217 code suffix
-		return `${formatted} ${code}`;
+		return `${formatted}\u00a0${code}`;
 	} catch {
 		const major = (amountMinor / 100).toFixed(2);
 		// i18n: ignore numeric fallback currency figure + ISO-4217 code
-		return includeCode ? `${major} ${code}` : major;
+		return includeCode ? `${major}\u00a0${code}` : major;
 	}
 }
 
@@ -292,11 +294,13 @@ export function formatPaymentCardDisplayName(args: {
 	name?: string | null;
 	itemId?: string | null;
 	disambiguateUnnamed?: boolean;
+	/** When true, `•••• {last4}` is already shown beside the name so `vit_…xxxx` is redundant (D9). */
+	hasLast4?: boolean;
 }): string {
 	const clean = cleanOptionalVaultName(args.name);
 	if (clean !== null) return clean;
 	const fallback = t("ui.teamBridge.vault.card.fallback_name");
-	if (args.disambiguateUnnamed) {
+	if (args.disambiguateUnnamed && !args.hasLast4) {
 		const shortId = formatVaultShortItemId(args.itemId);
 		if (shortId !== null) {
 			return `${fallback} · ${shortId}`;
@@ -518,6 +522,7 @@ export function resolveVaultPillStatus(
 				interactive: true,
 				href: RADIENT_VAULT_CONSOLE_URL,
 			};
+		case "vault_frozen":
 		case "frozen":
 			// Vault-level frozen state: strictly non-disclosing (never inspects
 			// `payment_card`, distinct from per-card `card_frozen`, CP3).

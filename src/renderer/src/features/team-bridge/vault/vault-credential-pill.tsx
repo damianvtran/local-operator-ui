@@ -2,6 +2,7 @@ import {
 	DesktopVaultApi,
 	type RADIENT_VAULT_CONSOLE_URL,
 	vaultErrorCode,
+	vaultErrorStatus,
 } from "@shared/api/local-operator/vault-api";
 import { Badge } from "@shared/components/ui/badge";
 import { Button } from "@shared/components/ui/button";
@@ -136,9 +137,13 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	const [freezePhase, setFreezePhase] = useState<FreezePhase>("idle");
 	const [liveAnnouncement, setLiveAnnouncement] = useState("");
 	const inFlightRef = useRef(false);
+	const freezeInFlightRef = useRef(false);
 	const mountedRef = useRef(true);
 	const generationRef = useRef(0);
 	const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const focusRafRef = useRef<number | null>(null);
+	const pointerReleaseCleanupRef = useRef<(() => void) | null>(null);
+	const cardOpenButtonRef = useRef<HTMLButtonElement | null>(null);
 	const freezeTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const keepActiveRef = useRef<HTMLButtonElement | null>(null);
 	const freezeConfirmRef = useRef<HTMLSpanElement | null>(null);
@@ -151,23 +156,90 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 		}
 	}, []);
 
+	const clearFocusRaf = useCallback(() => {
+		if (focusRafRef.current !== null) {
+			cancelAnimationFrame(focusRafRef.current);
+			focusRafRef.current = null;
+		}
+	}, []);
+
+	const clearPointerReleaseListener = useCallback(() => {
+		if (pointerReleaseCleanupRef.current !== null) {
+			pointerReleaseCleanupRef.current();
+			pointerReleaseCleanupRef.current = null;
+		}
+	}, []);
+
+	const scheduleFocus = useCallback(
+		(targetFn: () => HTMLButtonElement | null | undefined) => {
+			clearFocusRaf();
+			focusRafRef.current = requestAnimationFrame(() => {
+				focusRafRef.current = null;
+				if (!mountedRef.current) return;
+				targetFn()?.focus();
+			});
+		},
+		[clearFocusRaf],
+	);
+
+	const armPointerInsideConfirm = useCallback(() => {
+		pointerInConfirmRef.current = true;
+		clearPointerReleaseListener();
+		if (typeof window === "undefined") return;
+		const release = () => {
+			pointerInConfirmRef.current = false;
+			clearPointerReleaseListener();
+		};
+		window.addEventListener("pointerup", release, { once: true });
+		window.addEventListener("mouseup", release, { once: true });
+		window.addEventListener("pointercancel", release, { once: true });
+		pointerReleaseCleanupRef.current = () => {
+			window.removeEventListener("pointerup", release);
+			window.removeEventListener("mouseup", release);
+			window.removeEventListener("pointercancel", release);
+		};
+	}, [clearPointerReleaseListener]);
+
 	const loadStatus = useCallback(async () => {
-		if (inFlightRef.current) return;
+		if (inFlightRef.current || freezeInFlightRef.current) return;
 		inFlightRef.current = true;
 		const generation = generationRef.current;
 		try {
 			const status = await fetchStatus(vaultId, itemId);
 			if (!mountedRef.current || generationRef.current !== generation) return;
-			setView(resolveVaultPillStatus(vaultId, itemId, status, now()));
+			const nextView = resolveVaultPillStatus(vaultId, itemId, status, now());
+			setView(nextView);
+			if (nextView.state !== "card_active") {
+				// MAJOR-3 / D2: clear stale freeze errors, confirm timer, and pointer
+				// latches whenever a focus refresh moves the pill out of card_active.
+				clearConfirmTimer();
+				clearPointerReleaseListener();
+				pointerInConfirmRef.current = false;
+				setFreezePhase("idle");
+				setLiveAnnouncement("");
+			}
 		} catch (error) {
 			if (!mountedRef.current || generationRef.current !== generation) return;
-			setView(resolveVaultPillError(vaultId, itemId, error));
+			const nextView = resolveVaultPillError(vaultId, itemId, error);
+			setView(nextView);
+			clearConfirmTimer();
+			clearPointerReleaseListener();
+			pointerInConfirmRef.current = false;
+			setFreezePhase("idle");
+			setLiveAnnouncement("");
 		} finally {
 			if (generationRef.current === generation) {
 				inFlightRef.current = false;
 			}
 		}
-	}, [vaultId, itemId, fetchStatus, now]);
+	}, [
+		vaultId,
+		itemId,
+		fetchStatus,
+		now,
+		clearConfirmTimer,
+		clearPointerReleaseListener,
+	]);
 
 	// Fetch on render (mount and whenever vaultId, itemId, or signed-in account changes).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `accountId` is a viewer-switch trigger that resets and re-fetches authorization for the newly signed-in account.
@@ -175,7 +247,10 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 		mountedRef.current = true;
 		generationRef.current += 1;
 		inFlightRef.current = false;
+		freezeInFlightRef.current = false;
 		clearConfirmTimer();
+		clearFocusRaf();
+		clearPointerReleaseListener();
 		pointerInConfirmRef.current = false;
 		setFreezePhase("idle");
 		setLiveAnnouncement("");
@@ -185,9 +260,18 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 			mountedRef.current = false;
 			generationRef.current += 1;
 			inFlightRef.current = false;
+			freezeInFlightRef.current = false;
 			clearConfirmTimer();
+			clearFocusRaf();
+			clearPointerReleaseListener();
 		};
-	}, [accountId, loadStatus, clearConfirmTimer]);
+	}, [
+		accountId,
+		loadStatus,
+		clearConfirmTimer,
+		clearFocusRaf,
+		clearPointerReleaseListener,
+	]);
 
 	// Refresh on window focus only (VAULT.md §10.2 — explicitly no polling timer).
 	useEffect(() => {
@@ -201,7 +285,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 
 	// Move focus into the inline confirm group on Tap 1 so unmounting the
 	// `Freeze card` button never drops focus to <body>, landing on safe
-	// `Keep active` to prevent accidental double-Enter freezes (D3).
+	// `Keep active` (first in DOM order) so forward Tab reaches `Confirm freeze` (D1).
 	useEffect(() => {
 		if (freezePhase === "confirming") {
 			keepActiveRef.current?.focus();
@@ -211,20 +295,20 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	const cancelFreezeConfirm = useCallback(
 		(restoreFocus: boolean) => {
 			clearConfirmTimer();
+			clearPointerReleaseListener();
 			pointerInConfirmRef.current = false;
 			setFreezePhase("idle");
 			if (restoreFocus) {
-				requestAnimationFrame(() => {
-					freezeTriggerRef.current?.focus();
-				});
+				scheduleFocus(() => freezeTriggerRef.current);
 			}
 		},
-		[clearConfirmTimer],
+		[clearConfirmTimer, clearPointerReleaseListener, scheduleFocus],
 	);
 
 	const startFreezeConfirm = useCallback(
 		(last4: string) => {
 			clearConfirmTimer();
+			clearPointerReleaseListener();
 			pointerInConfirmRef.current = false;
 			setFreezePhase("confirming");
 			setLiveAnnouncement(
@@ -233,12 +317,25 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 			confirmTimerRef.current = setTimeout(() => {
 				confirmTimerRef.current = null;
 				if (!mountedRef.current) return;
+				const hadFocusInside =
+					typeof document !== "undefined" &&
+					Boolean(freezeConfirmRef.current?.contains(document.activeElement));
+				clearPointerReleaseListener();
+				pointerInConfirmRef.current = false;
 				setFreezePhase((current) =>
 					current === "confirming" ? "idle" : current,
 				);
+				if (hadFocusInside) {
+					scheduleFocus(() => freezeTriggerRef.current);
+				}
 			}, freezeConfirmTimeoutMs);
 		},
-		[clearConfirmTimer, freezeConfirmTimeoutMs],
+		[
+			clearConfirmTimer,
+			clearPointerReleaseListener,
+			freezeConfirmTimeoutMs,
+			scheduleFocus,
+		],
 	);
 
 	const handleConfirmBlur = useCallback(
@@ -265,16 +362,57 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 
 	const executeFreeze = useCallback(
 		async (last4: string) => {
+			// MAJOR-1: synchronous double-click guard + fence any in-flight loadStatus.
+			if (freezeInFlightRef.current) return;
+			freezeInFlightRef.current = true;
+			inFlightRef.current = false;
+			const generation = ++generationRef.current;
 			clearConfirmTimer();
+			clearPointerReleaseListener();
 			pointerInConfirmRef.current = false;
-			const generation = generationRef.current;
 			setFreezePhase("freezing");
 			setLiveAnnouncement(
 				t("ui.teamBridge.vault.card.freezing_announced", { last4 }),
 			);
+			let revalidateAfterRelease = false;
+			const focusIsStranded = () =>
+				typeof document !== "undefined" &&
+				(document.activeElement === null ||
+					document.activeElement === document.body);
 			try {
 				const result = await freezeCard(vaultId, itemId);
 				if (!mountedRef.current || generationRef.current !== generation) return;
+				// MAJOR-2: respect server-reported card_status (including "canceled").
+				const nextCardStatus = (
+					result.payment_card?.card_status ??
+					result.card_status ??
+					"frozen"
+				)
+					.trim()
+					.toLowerCase();
+				if (nextCardStatus === "canceled") {
+					setView((current) => {
+						if (current.state !== "card_active") return current;
+						return {
+							state: "card_canceled",
+							interactive: true,
+							href: current.href,
+							name: current.name,
+							expiresAt: current.expiresAt,
+							card: {
+								...current.card,
+								...(result.payment_card ?? {}),
+								card_status: "canceled",
+							},
+						};
+					});
+					setFreezePhase("idle");
+					setLiveAnnouncement("");
+					if (focusIsStranded()) {
+						scheduleFocus(() => cardOpenButtonRef.current);
+					}
+					return;
+				}
 				setView((current) => {
 					if (current.state !== "card_active") return current;
 					const mergedCard = {
@@ -295,9 +433,13 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				setLiveAnnouncement(
 					t("ui.teamBridge.vault.card.frozen_announced", { last4 }),
 				);
+				if (focusIsStranded()) {
+					scheduleFocus(() => cardOpenButtonRef.current);
+				}
 			} catch (error) {
 				if (!mountedRef.current || generationRef.current !== generation) return;
 				const code = vaultErrorCode(error);
+				const httpStatus = vaultErrorStatus(error);
 				if (code === "card_frozen" || code === "card_already_frozen") {
 					setView((current) =>
 						current.state === "card_active"
@@ -312,6 +454,9 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					setLiveAnnouncement(
 						t("ui.teamBridge.vault.card.frozen_announced", { last4 }),
 					);
+					if (focusIsStranded()) {
+						scheduleFocus(() => cardOpenButtonRef.current);
+					}
 					return;
 				}
 				if (code === "card_canceled") {
@@ -325,13 +470,54 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 							: current,
 					);
 					setFreezePhase("idle");
+					setLiveAnnouncement("");
+					if (focusIsStranded()) {
+						scheduleFocus(() => cardOpenButtonRef.current);
+					}
+					return;
+				}
+				// MAJOR-2: non-disclosing/terminal org or access refusals stop
+				// disclosing card metadata immediately via resolveVaultPillError.
+				if (
+					code === "vault_frozen" ||
+					code === "vault_no_access" ||
+					code === "team_trial_ended" ||
+					code === "vault_not_found" ||
+					code === "card_not_found" ||
+					code === "conversation_vaults_disabled" ||
+					httpStatus === 404
+				) {
+					setView(resolveVaultPillError(vaultId, itemId, error));
+					setFreezePhase("idle");
+					setLiveAnnouncement("");
 					return;
 				}
 				setFreezePhase("error");
 				setLiveAnnouncement(t("ui.teamBridge.vault.card.freeze_failed"));
+				if (focusIsStranded()) {
+					scheduleFocus(() => freezeTriggerRef.current);
+				}
+				if (httpStatus === 409) {
+					revalidateAfterRelease = true;
+				}
+			} finally {
+				if (generationRef.current === generation) {
+					freezeInFlightRef.current = false;
+				}
+				if (revalidateAfterRelease && mountedRef.current) {
+					void loadStatus();
+				}
 			}
 		},
-		[clearConfirmTimer, freezeCard, vaultId, itemId],
+		[
+			clearConfirmTimer,
+			clearPointerReleaseListener,
+			freezeCard,
+			vaultId,
+			itemId,
+			loadStatus,
+			scheduleFocus,
+		],
 	);
 
 	const baseClass =
@@ -363,12 +549,13 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 		view.state === "card_canceled"
 	) {
 		const { card } = view;
+		const maskedLast4 = formatPaymentCardMaskedLast4(card.last4);
 		const cardName = formatPaymentCardDisplayName({
 			name: view.name,
 			itemId,
 			disambiguateUnnamed,
+			hasLast4: maskedLast4 !== null,
 		});
-		const maskedLast4 = formatPaymentCardMaskedLast4(card.last4);
 		const brandLabel = formatPaymentCardBrand(card.brand);
 		const spend = formatPaymentCardSpend(card, locale);
 		const allowedSites = cleanOptionalVaultName(card.allowed_sites_label);
@@ -377,7 +564,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				? "accent"
 				: view.state === "card_frozen"
 					? "warning"
-					: "neutral";
+					: "outline";
 		const statusLabel =
 			view.state === "card_active"
 				? t("ui.teamBridge.vault.card.status_active")
@@ -390,6 +577,8 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				: view.state === "card_frozen"
 					? "text-ink-muted"
 					: "text-ink-dim";
+		const showVisibleFreezeError =
+			view.state === "card_active" && freezePhase === "error";
 
 		return (
 			// Semantic `role="group"` container with independent sibling `<button>`
@@ -433,23 +622,30 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 								{maskedLast4}
 							</span>
 						)}
-						<Badge variant={statusBadgeVariant} data-vault-card-badge="">
+						<Badge
+							variant={statusBadgeVariant}
+							data-vault-card-badge=""
+							className={
+								view.state === "card_canceled"
+									? "bg-surface text-ink-muted"
+									: undefined
+							}
+						>
 							{statusLabel}
 						</Badge>
 					</div>
-					<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 ps-5 text-meta-sm text-ink-muted leading-snug">
-						{brandLabel && <span className="shrink-0">{brandLabel}</span>}
+					{/* Inline text flow prevents orphaned `Visa ·` wraps at 280-320px (D5). */}
+					<div className="min-w-0 ps-5 text-meta-sm text-ink-muted leading-snug whitespace-normal break-words">
+						{brandLabel && <span>{brandLabel}</span>}
 						{view.state === "card_canceled" ? (
 							<>
-								{brandLabel && <span aria-hidden="true">{"·"}</span>}
-								<span className="whitespace-normal break-words">
-									{t("ui.teamBridge.vault.card.canceled_hint")}
-								</span>
+								{brandLabel && <span aria-hidden="true">{" · "}</span>}
+								<span>{t("ui.teamBridge.vault.card.canceled_hint")}</span>
 							</>
 						) : (
 							spend && (
 								<>
-									{brandLabel && <span aria-hidden="true">{"·"}</span>}
+									{brandLabel && <span aria-hidden="true">{" · "}</span>}
 									<span
 										data-vault-card-spend=""
 										title={
@@ -457,7 +653,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 												? t("ui.teamBridge.vault.card.spend_remaining_tooltip")
 												: undefined
 										}
-										className="whitespace-normal break-words font-mono tabular-nums"
+										className="font-mono tabular-nums"
 									>
 										{spend.text}
 									</span>
@@ -468,9 +664,10 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					{allowedSites && view.state !== "card_canceled" && (
 						<span
 							title={allowedSites}
+							data-vault-card-sites=""
 							className="block truncate ps-5 text-meta-sm text-ink-dim leading-snug"
 						>
-							{allowedSites}
+							<bdi dir="ltr">{allowedSites}</bdi>
 						</span>
 					)}
 				</div>
@@ -478,6 +675,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				{/* Row 2: Sibling controls in safe Tab order (`Open in Console` first, `Freeze card` second, gap >= 8px) */}
 				<div className="flex flex-wrap items-center gap-2 pt-0.5">
 					<Button
+						ref={cardOpenButtonRef}
 						type="button"
 						size="sm"
 						variant="secondary"
@@ -507,29 +705,14 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 							<span
 								ref={freezeConfirmRef}
 								data-vault-card-freeze-confirm-group=""
-								onMouseDown={() => {
-									pointerInConfirmRef.current = true;
-								}}
-								onMouseUp={() => {
-									pointerInConfirmRef.current = false;
-								}}
+								onPointerDown={armPointerInsideConfirm}
+								onMouseDown={armPointerInsideConfirm}
 								onBlur={handleConfirmBlur}
 								onKeyDown={handleConfirmKeyDown}
 								className="inline-flex flex-wrap items-center gap-2"
 							>
-								<Button
-									type="button"
-									size="sm"
-									variant="danger"
-									data-vault-card-freeze-confirm=""
-									aria-label={t(
-										"ui.teamBridge.vault.card.confirm_freeze_aria",
-										{ last4: card.last4 },
-									)}
-									onClick={() => void executeFreeze(card.last4)}
-								>
-									{t("ui.teamBridge.vault.card.confirm_freeze")}
-								</Button>
+								{/* D1: Safe `Keep active` first (initial focus), destructive `Confirm freeze`
+								    second so one forward Tab advances in reading order to confirm. */}
 								<Button
 									ref={keepActiveRef}
 									type="button"
@@ -542,6 +725,19 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 									onClick={() => cancelFreezeConfirm(true)}
 								>
 									{t("ui.teamBridge.vault.card.keep_active")}
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="danger"
+									data-vault-card-freeze-confirm=""
+									aria-label={t(
+										"ui.teamBridge.vault.card.confirm_freeze_aria",
+										{ last4: card.last4 },
+									)}
+									onClick={() => void executeFreeze(card.last4)}
+								>
+									{t("ui.teamBridge.vault.card.confirm_freeze")}
 								</Button>
 							</span>
 						) : freezePhase === "freezing" ? (
@@ -580,7 +776,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					aria-live="polite"
 					data-vault-card-live=""
 					className={
-						freezePhase === "error"
+						showVisibleFreezeError
 							? "whitespace-normal break-words text-meta-sm text-danger leading-snug"
 							: "sr-only"
 					}
