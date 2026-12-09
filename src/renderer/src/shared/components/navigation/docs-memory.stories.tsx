@@ -48,26 +48,34 @@
  */
 
 import "../../../styles/index.css";
+import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
 import type { PendingDesktopGate } from "../../../../../shared/desktop-session-contract";
 // The shim installs window.api for every story here.
 import "@features/chat/components/story-electron-shim";
+import { askQueueView } from "@features/chat/ask-queue";
 import { CanonicalTranscript } from "@features/chat/canonical/canonical-transcript";
 import type {
 	TranscriptRecord,
 	TranscriptState,
 } from "@features/chat/canonical/transcript-reducer";
+import type { FileIndexState } from "@features/chat/canonical/use-session-files";
 import {
 	CHAT_COLUMN_CONTAINER,
 	CHAT_COLUMN_INSET,
 	CHAT_MEASURE,
 } from "@features/chat/chat-measure";
+import { ChatHeader } from "@features/chat/components/chat-header";
+import { ChatWorkspace } from "@features/chat/components/chat-workspace";
+import { OverviewCard } from "@features/chat/components/overview";
 import { QuestionDock } from "@features/chat/components/trace/question-dock";
 import type { Message } from "@features/chat/types/message";
+import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
 import { MessageInput } from "@shared/components/composer/message-input";
 import { cn } from "@shared/lib/utils";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
-import { type FC, useEffect, useRef } from "react";
-import { marketingGlass } from "./docs-glass-backdrop";
+import { type FC, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { docsLibraryKit } from "./docs-library.stories";
 
 /* ---------------------------------------------------------------- the world */
 
@@ -206,84 +214,241 @@ const NONEMPTY: Message[] = [
 
 /* ---------------------------------------------------------------- the frame */
 
+const {
+	DEFAULT_MCP_SERVERS,
+	EMPTY_FILE_INDEX,
+	NOOP_JOB_CONTROLS,
+	NOOP_MCP_REMEDY,
+	NOOP_MONITOR_CONTROLS,
+	NOOP_WAKE_CONTROLS,
+	STORY_WAKE_AIDA,
+	codeRequestRows,
+	fileIndexOf,
+	highlightedFile,
+	installFetch,
+	installWorldBridge,
+	makeFrontendState,
+} = docsLibraryKit;
+
+const RECALLED_CODE_ROWS: DesktopCodeRequestRow[] = (() => {
+	const [template] = codeRequestRows();
+	return [
+		{
+			...template,
+			key: "gh:214",
+			number: 214,
+			url: "https://github.com/northwind/invoices/pull/214",
+			project: "northwind/invoices",
+			lanes: [],
+			fetched_at: Math.floor(recalledAt(2) / 1000),
+			summary: template.summary
+				? {
+						...template.summary,
+						title: "fix(export): write invoice dates as ISO 8601",
+						state: "open",
+						draft: false,
+						head_sha: "48c9e12a0f3b",
+						updated_at: Math.floor(recalledAt(3) / 1000),
+						ci: {
+							status: "passing",
+							total: 12,
+							passed: 12,
+							failed: 0,
+							pending: 0,
+						},
+						comments: 1,
+					}
+				: template.summary,
+		},
+	];
+})();
+
+const RECALLED_FILES: FileIndexState = fileIndexOf([
+	highlightedFile(
+		"f-export-py",
+		"/workspace/invoices/export.py",
+		"export.py",
+		"code",
+		12,
+	),
+	highlightedFile(
+		"f-pr-body",
+		"/workspace/invoices/pr-body.md",
+		"pr-body.md",
+		"markdown",
+		3,
+	),
+]);
+
 /**
- * The chat pane as `chat-content.tsx` composes it: header, transcript, the
- * docked gate (when one is pending) and the composer. No sidebar: the figure is
- * two conversations side by side, and the shell would halve each frame.
+ * The v0.70.2 chat surface as `chat-content.tsx` composes it: outer 40px
+ * `ChatHeader` + inset `WorkspaceFrame` (`ChatWorkspace`), transcript, docked
+ * `QuestionDock` (when pending), `MessageInput`, and compact `OverviewCard`
+ * top-right inside the inset. No sidebar: the figure pairs two conversations
+ * side by side, and the sidebar would halve each frame.
  */
 const MemoryPane: FC<{
 	sessionId: string;
+	title: string;
 	records: TranscriptRecord[];
 	gate?: PendingDesktopGate | null;
-}> = ({ sessionId, records, gate = null }) => {
+	codeRows?: readonly DesktopCodeRequestRow[];
+	indexedFiles?: FileIndexState;
+	canvasFileCount?: number | null;
+}> = ({
+	sessionId,
+	title,
+	records,
+	gate = null,
+	codeRows = [],
+	indexedFiles = EMPTY_FILE_INDEX,
+	canvasFileCount = null,
+}) => {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const rawSessionId = sessionId.split("/")[1] ?? sessionId;
+	const frontend = useMemo(
+		() =>
+			makeFrontendState({
+				session_id: rawSessionId,
+				cwd: "/workspace/invoices",
+				conversation_title: title,
+				pending_gate: gate,
+			}),
+		[rawSessionId, title, gate],
+	);
+	const askView = useMemo(
+		() => askQueueView(frontend, undefined, rawSessionId),
+		[frontend, rawSessionId],
+	);
+
+	useLayoutEffect(() => {
+		useUiPreferencesStore.setState({
+			overviewCardOpen: true,
+			overviewCardMinimized: false,
+			overviewCardSections: {},
+			isRightCanvasOpen: false,
+		});
+	}, []);
+
+	const workspaceHeader = (
+		<ChatHeader
+			agentName={title}
+			sessionId={rawSessionId}
+			canvasConversationId={sessionId}
+			consoleOwner={rawSessionId}
+			runDetails={null}
+			mcpServers={DEFAULT_MCP_SERVERS}
+			openAsksCount={0}
+			fleetAsksCount={0}
+			overviewYielded={false}
+			onOpenOptions={() => undefined}
+		/>
+	);
+
 	return (
-		/* `canvas-backing` as `app.tsx` marks its `<main>`: under the marketing
-		   glass this paints the column's canvas at the shipped alpha; with glass
-		   off no rule matches and `bg-background` holds. */
 		<main
+			data-workspace-outlet=""
 			data-glass-region="canvas-backing"
-			className="flex h-screen min-h-0 w-full flex-col overflow-hidden bg-background"
+			className="flex h-screen min-h-0 w-full flex-col overflow-hidden bg-surface-subtle"
 		>
-			{/*
-			 * No `ChatHeader`: at the marketing set's 720px height the docked
-			 * approval card plus the composer leave the transcript ~75px, and the
-			 * header's row was what scrolled the taught ask out of frame A. The
-			 * frames drop it together so the pair reads as one surface.
-			 */}
-			<div className="flex min-h-0 grow flex-col px-6 pt-4">
-				<CanonicalTranscript
-					transcript={transcriptOf(records)}
-					frontend={null}
-					gate={gate}
-					waiting={false}
-					starting={false}
-					loadingOlder={false}
-					onLoadOlder={async () => true}
-					containerRef={containerRef}
-					isSmallView={false}
-					status="live"
-					failure={null}
-					awaitingHydration={false}
-					conversationId={sessionId}
-					onReconnect={() => {}}
-				/>
-			</div>
-			{gate && (
-				// The wrapper and measure `chat-content.tsx` mounts the dock in, so the
-				// card takes the chat column's width rather than the pane's and the
-				// same 70% height cap. It must track chat-content's wrapper class for
-				// the frame to stay the product's; the transcript's `min-h-16` floor
-				// needs no copy here, it lives on `CanonicalTranscript`'s own root.
-				<div
-					className={cn(
-						CHAT_COLUMN_CONTAINER,
-						CHAT_COLUMN_INSET,
-						"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
-					)}
-				>
-					{/* No session behind a story: answering is a no-op. */}
-					<QuestionDock
-						className={CHAT_MEASURE}
-						gate={gate}
-						answering={false}
-						answer={null}
-						onAnswer={() => {}}
-						sessionId={sessionId}
-					/>
-				</div>
-			)}
-			<div className="shrink-0 px-6 pb-6 pt-0">
-				<MessageInput
-					isLoading={false}
-					messages={NONEMPTY}
-					conversationId={sessionId}
-					onSendMessage={async () => true}
-					// The composer focuses itself by default, which paints a caret
-					// into a still frame (design D2).
-					autoFocus={false}
-				/>
-			</div>
+			<CodeRequestsProvider rows={codeRows}>
+				<ChatWorkspace header={workspaceHeader}>
+					<div
+						data-glass-region="canvas"
+						className="flex h-full min-h-0 grow flex-row overflow-hidden bg-canvas"
+					>
+						<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+							<CanonicalTranscript
+								transcript={transcriptOf(records)}
+								frontend={frontend}
+								gate={gate}
+								waiting={false}
+								starting={false}
+								loadingOlder={false}
+								onLoadOlder={async () => true}
+								containerRef={containerRef}
+								isSmallView={false}
+								status="live"
+								failure={null}
+								awaitingHydration={false}
+								hydrationProven={true}
+								conversationId={sessionId}
+								onReconnect={() => {}}
+							/>
+							{gate && (
+								<div
+									className={cn(
+										CHAT_COLUMN_CONTAINER,
+										CHAT_COLUMN_INSET,
+										"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
+									)}
+								>
+									{/* No session behind a story: answering is a no-op. */}
+									<QuestionDock
+										className={CHAT_MEASURE}
+										gate={gate}
+										answering={false}
+										answer={null}
+										onAnswer={() => {}}
+										sessionId={sessionId}
+									/>
+								</div>
+							)}
+							<MessageInput
+								isLoading={false}
+								messages={NONEMPTY}
+								conversationId={sessionId}
+								cwd="/workspace/invoices"
+								paneHasSession={true}
+								sessionStatus={{ frontend }}
+								onSendMessage={async () => true}
+								// The composer focuses itself by default, which paints a caret
+								// into a still frame (design D2).
+								autoFocus={false}
+							/>
+						</div>
+						<OverviewCard
+							tier="sibling"
+							yieldedToCanvas={false}
+							conversationId={sessionId}
+							sessionId={rawSessionId}
+							cwd="/workspace/invoices"
+							consoleOwner={rawSessionId}
+							identity={null}
+							frontend={frontend}
+							runDetails={null}
+							mcpServers={DEFAULT_MCP_SERVERS}
+							mcpGrantRunning={false}
+							mcpRemedy={NOOP_MCP_REMEDY}
+							monitorControls={NOOP_MONITOR_CONTROLS}
+							wakeControls={NOOP_WAKE_CONTROLS}
+							jobControls={NOOP_JOB_CONTROLS}
+							wakeAida={STORY_WAKE_AIDA}
+							childrenOpenable={false}
+							askView={askView}
+							askExpanded={false}
+							sessionUnreadUpdates={0}
+							fleetAsksOutstanding={0}
+							indexedFiles={indexedFiles}
+							canvasFileCount={canvasFileCount}
+							codeRows={codeRows}
+							codeTotal={codeRows.length}
+							codeNeedsAttention={false}
+							projectsCapable={false}
+							onOpenBrowser={() => {}}
+							onOpenConsole={() => {}}
+							onOpenFiles={() => {}}
+							onOpenIndexedFile={() => {}}
+							onOpenCodeReview={() => {}}
+							onOpenProject={() => {}}
+							onOpenGoalsHistory={() => {}}
+							onOpenSubagent={() => {}}
+							onToggleAsks={() => {}}
+							onOpenFleetAsks={() => {}}
+						/>
+					</div>
+				</ChatWorkspace>
+			</CodeRequestsProvider>
 		</main>
 	);
 };
@@ -349,9 +514,6 @@ const ShowRow = ({ marker }: { marker: string }) => {
 
 const meta: Meta = {
 	title: "Docs/Memory",
-	/* The shipped glass over a stand-in desktop, like the other marketing
-	   scenes (design round 2 D8, QA F4); the seam is shared with #1825. */
-	...marketingGlass,
 	parameters: { layout: "fullscreen" },
 };
 
@@ -377,22 +539,27 @@ const TAUGHT_ASK = user(
  * (auto-approve modes and background capture exist).
  */
 export const Taught: Story = {
-	render: () => (
-		<MemoryPane
-			sessionId={TAUGHT_SESSION}
-			records={[TAUGHT_ASK]}
-			gate={{
-				request_id: "4f1c9a07e2b85d36",
-				kind: "approval",
-				title: "memory",
-				detail: GLOBAL_STORE_APPROVAL,
-				options: [],
-				secret: false,
-				question_index: 0,
-				question_total: 1,
-			}}
-		/>
-	),
+	render: () => {
+		installWorldBridge();
+		installFetch();
+		return (
+			<MemoryPane
+				sessionId={TAUGHT_SESSION}
+				title="PR description convention"
+				records={[TAUGHT_ASK]}
+				gate={{
+					request_id: "4f1c9a07e2b85d36",
+					kind: "approval",
+					title: "memory",
+					detail: GLOBAL_STORE_APPROVAL,
+					options: [],
+					secret: false,
+					question_index: 0,
+					question_total: 1,
+				}}
+			/>
+		);
+	},
 };
 
 /* -- B. Recalled: a later session reads the fact and follows it ------------ */
@@ -403,65 +570,73 @@ export const Taught: Story = {
  * `memory://global/<id>` path) and the PR it opens follows the rule.
  */
 export const Recalled: Story = {
-	render: () => (
-		<>
-			{/*
-			 * The turn, not the receipt: the request, the `memory://global/<id>`
-			 * read row and the reply must share one 720px frame, and the open
-			 * receipt alone is taller than the transcript's share of it.
-			 */}
-			<ShowRow marker={FACT_URI} />
-			<MemoryPane
-				sessionId={RECALLED_SESSION}
-				records={[
-					user(
-						"recalled-user",
-						"The date-format fix for the invoice export is on `fix/export-dates` and the tests pass. Open the PR.",
-						recalledAt(4),
-					),
-					tool({
-						id: "recalled-read",
-						ts: recalledAt(4),
-						toolName: "read",
-						intent: "Reading the saved PR-description preference",
-						args: { path: FACT_URI },
-						output: JSON.stringify(
-							{
-								id: FACT_ID,
-								version: FACT_VERSION,
-								scope: "global",
-								owner: "global",
-								status: "active",
-								fact: STORED_FACT,
-								conflicts: [],
-								revisions: 1,
-								moved_from: null,
-								untrusted: true,
-							},
-							null,
-							2,
+	render: () => {
+		installWorldBridge();
+		installFetch();
+		return (
+			<>
+				{/*
+				 * The turn, not the receipt: the request, the `memory://global/<id>`
+				 * read row and the reply must share one 720px frame, and the open
+				 * receipt alone is taller than the transcript's share of it.
+				 */}
+				<ShowRow marker={FACT_URI} />
+				<MemoryPane
+					sessionId={RECALLED_SESSION}
+					title="Open PR for invoice export dates"
+					codeRows={RECALLED_CODE_ROWS}
+					indexedFiles={RECALLED_FILES}
+					canvasFileCount={2}
+					records={[
+						user(
+							"recalled-user",
+							"The date-format fix for the invoice export is on `fix/export-dates` and the tests pass. Open the PR.",
+							recalledAt(4),
 						),
-						durationS: 0.02,
-					}),
-					tool({
-						id: "recalled-pr",
-						ts: recalledAt(3),
-						toolName: "bash",
-						intent: "Opening the pull request",
-						args: {
-							command:
-								'gh pr create --base main --title "fix(export): write invoice dates as ISO 8601" --body-file pr-body.md',
-						},
-						output: "https://github.com/northwind/invoices/pull/214",
-						durationS: 1.8,
-					}),
-					assistant(
-						"recalled-reply",
-						"Opened [#214](https://github.com/northwind/invoices/pull/214). Description, per your saved rule:\n\n**What changed:** the March export writes invoice dates as ISO 8601 (`2026-03-05`) instead of the locale format, so the ledger import stops reading 05/03 as May.\n\n**How it was verified:** `pytest tests/test_export.py` (12 passed) and a re-run of the March export, which the ledger imported with no date warnings.",
-						recalledAt(3),
-					),
-				]}
-			/>
-		</>
-	),
+						tool({
+							id: "recalled-read",
+							ts: recalledAt(4),
+							toolName: "read",
+							intent: "Reading the saved PR-description preference",
+							args: { path: FACT_URI },
+							output: JSON.stringify(
+								{
+									id: FACT_ID,
+									version: FACT_VERSION,
+									scope: "global",
+									owner: "global",
+									status: "active",
+									fact: STORED_FACT,
+									conflicts: [],
+									revisions: 1,
+									moved_from: null,
+									untrusted: true,
+								},
+								null,
+								2,
+							),
+							durationS: 0.02,
+						}),
+						tool({
+							id: "recalled-pr",
+							ts: recalledAt(3),
+							toolName: "bash",
+							intent: "Opening the pull request",
+							args: {
+								command:
+									'gh pr create --base main --title "fix(export): write invoice dates as ISO 8601" --body-file pr-body.md',
+							},
+							output: "https://github.com/northwind/invoices/pull/214",
+							durationS: 1.8,
+						}),
+						assistant(
+							"recalled-reply",
+							"Opened [#214](https://github.com/northwind/invoices/pull/214). Description, per your saved rule:\n\n**What changed:** the March export writes invoice dates as ISO 8601 (`2026-03-05`) instead of the locale format, so the ledger import stops reading 05/03 as May.\n\n**How it was verified:** `pytest tests/test_export.py` (12 passed) and a re-run of the March export, which the ledger imported with no date warnings.",
+							recalledAt(3),
+						),
+					]}
+				/>
+			</>
+		);
+	},
 };

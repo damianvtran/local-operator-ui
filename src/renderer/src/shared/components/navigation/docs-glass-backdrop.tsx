@@ -1,32 +1,25 @@
 /**
- * THE MARKETING SCENES' GLASS: the app's real translucent paint over a stand-in
- * desktop, story-only.
+ * OPT-IN GLASS SHOWCASE FOR DOCS/MARKETING SCENES: the app's real translucent
+ * paint over a stand-in desktop, story-only.
  *
- * WHY THIS EXISTS. The shipped default is window glass ON at intensity 80,
- * covering every column. On macOS that is `vibrancy`: the OS draws a blurred,
- * frosted copy of whatever sits behind the window, and the renderer only makes
- * its grounds translucent (`data-glass` plus the `--lo-glass-*` alphas written by
- * `applyGlassFacts`). A browser document has no OS material, so the preview's
- * glass frame (`.storybook/preview.tsx`, `GlassFrame`) paints a FLAT measured
- * grey under the window instead - right for evidence stories that measure
- * contrast against the solver's worst tone, but a marketing frame of it reads as
- * an opaque, lifeless canvas, which is not what a user sees (operator, design
- * review round 4 D8 on PRs #1825 and #1833).
+ * WHY THIS EXISTS. Since v0.70, Local Operator ships Window Glass OFF by
+ * default, so standard marketing and README captures render on the crisp,
+ * calm default opaque ground without spreading `marketingGlass`. When a story
+ * explicitly showcases Window Glass (or an operator enables `?args=glass:on`),
+ * a browser document has no OS vibrancy material, and the preview's glass frame
+ * (`.storybook/preview.tsx`, `GlassFrame`) paints a FLAT measured grey under
+ * the window instead — right for contrast-evidence stories, but flat for
+ * marketing previews. Spreading `marketingGlass` opts a story into vibrancy
+ * over a soft blurred stand-in wallpaper.
  *
  * WHAT IT DOES. Two pieces, both opt-in per story file (spread `marketingGlass`
- * into the meta):
- *   1. `args` default the preview's own `glass` arg to the shipped default (on,
- *      80, full). The preview frame then calls the SHIPPED `applyGlassFacts`, so
- *      every alpha is the app's derivation - nothing here picks an alpha or
- *      paints a veil over the app. Because these are story args, a capture URL
- *      that pins only `theme:` keeps glass on, and `?args=glass:off` still gives
- *      the flat, glass-free frame.
+ * into the meta or story):
+ *   1. `args` set the preview's own `glass` arg to on (80, full). The preview
+ *      frame calls the SHIPPED `applyGlassFacts`, so every alpha is the app's
+ *      derivation — nothing here picks an alpha or paints a veil over the app.
  *   2. A decorator paints a textured "desktop wallpaper" layer under the window,
- *      ONLY while that arg is on, and blurs THE LAYER ITSELF. That is exactly
- *      the work vibrancy does natively (blur and lightly saturate what is behind
- *      the window), so the real translucent surfaces show a soft, frosted
- *      texture through them without any `backdrop-filter` the product does not
- *      ship.
+ *      ONLY while that arg is on, and blurs THE LAYER ITSELF, matching native
+ *      vibrancy without adding any `backdrop-filter` the product does not ship.
  *
  * CONSTRAINTS.
  * - Luminance tracks `BACKDROP_GRAY["under-window"]`, the tone the glass floors
@@ -37,9 +30,6 @@
  * - It sits at `z-index: -1` like the preview's flat backdrop, and later in tree
  *   order, so it paints over that flat tone and under the whole window. The flat
  *   tone is still the preview's default for every other story.
- * - THIS FILE IS SHARED BYTE-IDENTICAL by two independent branches (#1825's
- *   shell scenes and #1833's memory scenes), so whichever merges second merges
- *   cleanly. Change it in one place, on main, once both have landed.
  */
 import { DEFAULT_THEME, getTheme, isThemeName } from "@shared/themes";
 import type { Decorator } from "@storybook/react";
