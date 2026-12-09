@@ -4247,7 +4247,7 @@ const WakeRow = memo(function WakeRow({
 							})}
 							title={fullDateTime}
 							className={cn(
-								"hidden shrink-0 whitespace-nowrap text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
+								"hidden shrink-0 whitespace-nowrap text-end font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
 							)}
 						>
 							<bdi>
@@ -4268,7 +4268,7 @@ const WakeRow = memo(function WakeRow({
 								"whitespace-pre-wrap break-words px-3 text-body-sm text-ink-dim",
 							)}
 						>
-							{prompt}
+							<bdi dir="auto">{prompt}</bdi>
 						</p>
 					) : undefined
 				}
@@ -5091,7 +5091,15 @@ type RenderGroupFn = (
 	wakeRhythm?: boolean,
 ) => JSX.Element | null;
 
-const GAP_PX = { first: 0, trace: 2, item: 12, turn: 32 } as const;
+const GAP_PX = {
+	first: 0,
+	trace: 2,
+	item: 12,
+	wakeGap: 24,
+	turn: 32,
+} as const;
+/** Cold height contribution of `WakeGapAnchor` (one `text-meta` line + `4px` `gap-1`). */
+const WAKE_GAP_ANCHOR_HEIGHT_PX = 20;
 /**
  * 8px vertical breathing rhythm (`mt-2`) between sequential wake rows inside an
  * expanded `<TurnSummary>` body; resolved through `cn()` so `tailwind-merge`
@@ -5099,18 +5107,27 @@ const GAP_PX = { first: 0, trace: 2, item: 12, turn: 32 } as const;
  */
 const WAKE_GROUP_ROW_SPACING = "mt-2";
 
+/**
+ * Whether a collapsed bar represents a wake invocation (single wake, wake
+ * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
+ * peer, job, monitor, mixed, ask, and steered bars so `"Wake at <date>"`
+ * gap anchors never leak onto non-wake work.
+ */
 function isWakeBackgroundBar(segment: SegmentPlan): boolean {
 	if (segment.labelKind?.kind === "wake") return true;
-	if (segment.facts.group !== null) return true;
-	if (segment.internal !== null) return true;
+	if (segment.facts.group?.family === "wake") return true;
 	if (
-		segment.labelKind?.kind === "peer" ||
-		segment.labelKind?.kind === "job" ||
-		segment.labelKind?.kind === "group"
+		segment.labelKind?.kind === "group" &&
+		segment.labelKind.family === "wake"
 	) {
 		return true;
 	}
-	if (segment.afterAnswer || segment.rows[0]?.record.invocationStart === true) {
+	if (
+		segment.labelKind === null &&
+		segment.facts.group === null &&
+		segment.internal === null &&
+		(segment.afterAnswer || segment.rows[0]?.record.invocationStart === true)
+	) {
 		return true;
 	}
 	return false;
@@ -5118,8 +5135,9 @@ function isWakeBackgroundBar(segment: SegmentPlan): boolean {
 
 /**
  * Quiet left-aligned timestamp anchor rendered on the slot wrapper above a
- * wake/background bar when `> 5m` elapsed since the preceding adjacent wake
- * bar (never on `<TurnSummary>` itself, per `docs/branding.md` §5).
+ * wake bar when `> 5m` elapsed since the preceding adjacent wake bar (the
+ * `24px` air above it comes from `TranscriptEntrySlot`'s `GAP_PX.wakeGap`,
+ * never from outer margin on `<TurnSummary>`, per `docs/branding.md` §5).
  */
 const WakeGapAnchor = memo(function WakeGapAnchor({
 	timestamp,
@@ -5132,7 +5150,13 @@ const WakeGapAnchor = memo(function WakeGapAnchor({
 	if (Number.isNaN(date.getTime())) return null;
 	const fullDateTime = formatCalendarDateTime(date);
 	return (
-		<Tooltip content={fullDateTime} side="bottom" delayDuration={1200}>
+		<Tooltip
+			content={fullDateTime}
+			side="top"
+			align="start"
+			disableHoverableContent
+			delayDuration={1200}
+		>
 			<time
 				dateTime={date.toISOString()}
 				data-wake-gap-stamp=""
@@ -5262,7 +5286,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 			<div
 				className={
 					entry.wakeGapStampTs !== undefined
-						? cn("mt-6 flex flex-col gap-1")
+						? cn("flex flex-col gap-1")
 						: GAP[segment.gap][isSmallView ? 1 : 0]
 				}
 			>
@@ -9309,7 +9333,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		key: string;
 		firstId: string;
 		ids: readonly string[];
-		gap: "first" | "trace" | "item" | "turn";
+		gap: "first" | "trace" | "item" | "wakeGap" | "turn";
 		type: string;
 		text: string;
 		firstRecord: object | null;
@@ -9391,7 +9415,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: entryRows.map((row) => row.record.id);
 			const gap =
 				entry.kind === "bar"
-					? entry.segment.gap
+					? entry.wakeGapStampTs !== undefined
+						? "wakeGap"
+						: entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
@@ -9609,6 +9635,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
+			const wakeAnchorHeight =
+				first.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9628,11 +9656,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
-										) + (fact.marksHead ? fact.markHeight : 0)),
+										) +
+										(fact.marksHead ? fact.markHeight : 0) +
+										(fact.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0)),
 							0,
 						),
-				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
-				estimateMarkHeight: askMark,
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}${wakeAnchorHeight ? ":wg" : ""}`,
+				estimateMarkHeight: askMark + wakeAnchorHeight,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -10049,7 +10079,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				<div
 					className={
 						entry.wakeGapStampTs !== undefined
-							? cn("mt-6 flex flex-col gap-1")
+							? cn("flex flex-col gap-1")
 							: GAP[entry.segment.gap][isSmallView ? 1 : 0]
 					}
 				>

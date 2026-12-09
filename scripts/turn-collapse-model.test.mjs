@@ -9042,3 +9042,342 @@ test("collapsed_segment projects lastTs & invocationStart and multi-placeholder 
 	assert.equal(laterTail.facts.firstTs, TS + 3 * 3600_000);
 	assert.equal(laterTail.facts.lastTs, TS + 3 * 3600_000 + 4_000);
 });
+
+test("R2: head-cut wake group and partial collapsed_segment retain tail lastTs while keeping firstTs null", () => {
+	const HALF_HOUR = 30 * 60_000;
+	const BASE = TS;
+	const rows = [];
+	for (let k = 1; k <= 6; k += 1) {
+		const at = BASE + k * HALF_HOUR;
+		rows.push(
+			row(
+				`hc-w${k}`,
+				"wake",
+				{ ts: at, text: `Wake ${k}`, invocationStart: true },
+				k === 1 ? "first" : "trace",
+			),
+			tool(
+				`hc-t${k}`,
+				{
+					ts: at + 4_000,
+					durationS: 4,
+					intent: `Poll ${k}`,
+				},
+				"trace",
+			),
+			quiet(`hc-q${k}`, { ts: at + 5_000 }),
+		);
+	}
+	const ansAt = BASE + 7 * HALF_HOUR;
+	rows.push(
+		row(
+			"hc-w7",
+			"wake",
+			{ ts: ansAt, text: "Wake 7", invocationStart: true },
+			"trace",
+		),
+		tool(
+			"hc-t7",
+			{ ts: ansAt + 5_000, durationS: 5, intent: "Report" },
+			"trace",
+		),
+		answer("hc-a1", { ts: ansAt + 6_000, stopReason: "stop" }),
+	);
+	const [run] = collapsePlan(rows, { live: false, olderRowsExist: true }).runs;
+	assert.equal(run.segments.length, 2);
+	const [headCutGroup, answeringWake] = run.segments;
+	assert.equal(headCutGroup.facts.partial, true);
+	assert.equal(headCutGroup.facts.firstTs, null);
+	assert.equal(headCutGroup.facts.group?.firstTs, null);
+	assert.equal(headCutGroup.facts.group?.lastTs, null);
+	assert.equal(
+		headCutGroup.facts.lastTs,
+		BASE + 6 * HALF_HOUR + 5_000,
+		"head-cut span retains loaded tail lastTs for adjacent wake-gap anchor",
+	);
+	assert.equal(answeringWake.facts.firstTs, ansAt);
+
+	// Also verify a partial collapsed_segment placeholder keeps lastTs while firstTs stays null.
+	const phState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [],
+		collapsed_segments: [
+			{
+				id: "cs-hc",
+				run_key: "hc-run",
+				segment_key: "qg:hc-1",
+				first_id: "hc-1",
+				span_start_id: "hc-1",
+				span_end_id: "hc-q6",
+				first_ts: (BASE + HALF_HOUR) / 1000,
+				last_ts: (BASE + 6 * HALF_HOUR + 5_000) / 1000,
+				row_count: 18,
+				paintable_count: 12,
+				saw_work: true,
+				is_step: false,
+				closes_quietly: true,
+				quiet_close_id: "hc-q6",
+				invocation_start: true,
+				after_answer: false,
+				completed: true,
+				has_narration_rows: false,
+				all_cross_session: false,
+				label_kind: { kind: "group", family: "wake" },
+				action_count: 6,
+				failed_count: 0,
+				worked_seconds: 24,
+				partial: true,
+				complete: false,
+				action_buckets: [{ name: "bash", count: 6 }],
+				intents: ["Poll 6"],
+				group: {
+					key: "qg:hc-1",
+					family: "wake",
+					count: 6,
+					first_ts: null,
+					last_ts: null,
+					senders: [],
+					actions: 6,
+					failed: 0,
+					open: false,
+				},
+				internal: {
+					receipts: 6,
+					first_ts: (BASE + HALF_HOUR) / 1000,
+					live: false,
+					unsettled: false,
+				},
+				has_internal_origin: true,
+				exits_receipt_context: true,
+				media: [],
+				media_count: 0,
+				stamp_ts: null,
+				carries_turn_head: false,
+			},
+		],
+		has_more: true,
+		cursor_missing: false,
+	});
+	const [phRun] = collapsePlan(buildRows(phState.records, []), {
+		live: false,
+		olderRowsExist: true,
+	}).runs;
+	assert.equal(phRun.segments[0].facts.partial, true);
+	assert.equal(phRun.segments[0].facts.firstTs, null);
+	assert.equal(phRun.segments[0].facts.lastTs, BASE + 6 * HALF_HOUR + 5_000);
+});
+
+test("D2: QuietGroupOpenTail keeps all 12 settled quiet peers intact under qg:p1 when live #13 arrives 3s later", () => {
+	const spanMs = 8_040_000; // 2h14m across 12 peers (~12m11s apart)
+	const rows = [user("u-qg", { ts: TS - 10_000 })];
+	for (let i = 0; i < 12; i += 1) {
+		const at = TS + Math.round((i * spanMs) / 11);
+		rows.push(
+			peerRow(`p${i + 1}`, { ts: at }),
+			tool(`t${i + 1}`, { ts: at + 1_000, durationS: 2.5 }, "trace"),
+			quiet(`q${i + 1}`, { ts: at + 2_000 }),
+		);
+	}
+	const liveStart = TS + spanMs + 3_000; // 1s after q12 (<= 5m!)
+	rows.push(
+		peerRow("p13", { ts: liveStart }),
+		tool(
+			"t13",
+			{
+				ts: liveStart + 500,
+				phase: "running",
+				startedAt: liveStart + 500,
+				endedAt: null,
+				durationS: null,
+			},
+			"trace",
+		),
+	);
+
+	const [run] = collapsePlan(rows, {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: liveStart,
+	}).runs;
+	assert.equal(
+		run.segments.length,
+		2,
+		"12-peer quiet group stays separated from incoming live peer #13",
+	);
+	const [settledGroup, liveTail] = run.segments;
+	assert.equal(settledGroup.key, "qg:p1");
+	assert.equal(
+		settledGroup.facts.group?.count,
+		12,
+		"live #13 within 5m must never steal peer #12 out of the settled 12-peer QuietGroup",
+	);
+	assert.equal(settledGroup.active, false);
+	assert.equal(liveTail.firstId, "p13");
+	assert.equal(liveTail.active, true);
+});
+
+test("R4: settled collapsed_segment merged with close live raw wake derives live/unsettled from raw tail", () => {
+	const HALF_HOUR = 30 * 60_000;
+	const coldState = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "u-r4",
+				ts: (TS - 60_000) / 1000,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "user",
+					content: [{ text: "Monitor" }],
+				},
+			},
+			{
+				id: "a-pre-r4",
+				ts: (TS + 10_000) / 1000,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Monitoring." }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: "cs-r4-1",
+				run_key: "u-r4",
+				segment_key: "qg:w-r4-1",
+				first_id: "w-r4-1",
+				span_start_id: "w-r4-1",
+				span_end_id: "q-r4-1",
+				first_ts: (TS + HALF_HOUR) / 1000,
+				last_ts: (TS + HALF_HOUR + 5_000) / 1000,
+				row_count: 3,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: false,
+				closes_quietly: true,
+				quiet_close_id: "q-r4-1",
+				invocation_start: true,
+				after_answer: true,
+				completed: true,
+				has_narration_rows: false,
+				all_cross_session: false,
+				label_kind: { kind: "wake" },
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 4,
+				partial: false,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 1 }],
+				intents: ["Poll 1"],
+				group: null,
+				internal: {
+					receipts: 1,
+					first_ts: (TS + HALF_HOUR) / 1000,
+					live: false,
+					unsettled: false,
+				},
+				has_internal_origin: true,
+				exits_receipt_context: true,
+				media: [],
+				media_count: 0,
+				stamp_ts: null,
+				carries_turn_head: false,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const liveAt = TS + HALF_HOUR + 30_000;
+	const withLiveTail = [
+		...coldState.records,
+		row(
+			"w-r4-live",
+			"wake",
+			{ ts: liveAt, text: "Wake live", invocationStart: true },
+			"trace",
+		).record,
+		tool(
+			"t-r4-live",
+			{
+				ts: liveAt + 2_000,
+				phase: "running",
+				startedAt: liveAt + 1_000,
+				endedAt: null,
+				durationS: null,
+			},
+			"trace",
+		).record,
+	];
+	const [tailRun] = collapsePlan(buildRows(withLiveTail, []), {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: liveAt,
+	}).runs;
+	assert.equal(tailRun.segments.length, 1);
+	assert.equal(tailRun.segments[0].internal?.live, true);
+	assert.equal(tailRun.segments[0].internal?.unsettled, true);
+
+	// With a streaming assistant following t-r4-live, span.to is not the run tail
+	// so live is false while unsettled remains true (matching raw internalEpisodeOf).
+	const withStreamingAssistant = [
+		...coldState.records,
+		row(
+			"w-r4-live",
+			"wake",
+			{ ts: liveAt, text: "Wake live", invocationStart: true },
+			"trace",
+		).record,
+		tool("t-r4-live", { ts: liveAt + 2_000, durationS: 2 }, "trace").record,
+		answer("a-r4-stream", {
+			ts: liveAt + 3_000,
+			streaming: true,
+			stopReason: null,
+		}).record,
+	];
+	const [streamRun] = collapsePlan(buildRows(withStreamingAssistant, []), {
+		live: true,
+		activeTurn: true,
+		activeTurnStartedAtMs: liveAt,
+	}).runs;
+	assert.equal(streamRun.segments[0].internal?.unsettled, true);
+	assert.equal(streamRun.segments[0].internal?.live, false);
+});
+
+test("R5: large backward clock jump (-3h) fails closed and splits instead of clamping to 0ms", () => {
+	const makeWithDelta = (deltaMs) => [
+		user("u-r5", { ts: TS - 60_000 }),
+		row(
+			"w-r5-1",
+			"wake",
+			{ ts: TS, text: "Wake 1", invocationStart: true },
+			"item",
+		),
+		tool("t-r5-1", { ts: TS + 4_000, durationS: 4 }, "trace"),
+		quiet("q-r5-1", { ts: TS + 5_000 }),
+		row(
+			"w-r5-2",
+			"wake",
+			{ ts: TS + 5_000 + deltaMs, text: "Wake 2", invocationStart: true },
+			"trace",
+		),
+		tool("t-r5-2", { ts: TS + 9_000 + deltaMs, durationS: 4 }, "trace"),
+		answer("a-r5", { ts: TS + 10_000 + deltaMs, stopReason: "stop" }),
+	];
+	const [backwardRun] = collapsePlan(makeWithDelta(-3 * 3600_000), {
+		live: false,
+	}).runs;
+	assert.equal(
+		backwardRun.segments.length,
+		2,
+		"backward -3h clock jump fails closed and splits into 2 bars",
+	);
+	const [minorSkewRun] = collapsePlan(makeWithDelta(-500), {
+		live: false,
+	}).runs;
+	assert.equal(
+		minorSkewRun.segments.length,
+		1,
+		"minor -500ms clock skew within INVOCATION_FLOOR_SKEW_MS still lumps",
+	);
+});

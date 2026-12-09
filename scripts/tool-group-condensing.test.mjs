@@ -5023,10 +5023,65 @@ test("wake group & single-wake headers, spanS>=1 guard, enriched tooltips, and T
 			btn?.getAttribute("aria-label"),
 			"At least 7 wakes; earlier rows of this turn are not loaded",
 		);
+
+		// 8. R6: head-cut single wake with actions preserves Wake label on aria-label.
+		await act(async () => {
+			root.render(
+				h(
+					TurnSummary,
+					{
+						recordIds: ["w-hc", "t-hc-1", "t-hc-2"],
+						anchorRecordId: "w-hc",
+						durationS: null,
+						actionCount: 2,
+						partial: true,
+						title: null,
+						label: "Wake",
+						labelKind: "wake",
+						group: null,
+						open: false,
+						onOpenChange: () => {},
+					},
+					null,
+				),
+			);
+		});
+		const singlePartialBtn = host.querySelector("button[aria-expanded]");
+		assert.equal(singlePartialBtn?.textContent?.trim(), "Wake · 2+ steps");
+		assert.equal(
+			singlePartialBtn?.getAttribute("aria-label"),
+			"Wake · At least 2 actions — earlier rows of this turn are not loaded",
+		);
 	} finally {
 		await act(async () => {
 			root.unmount();
 		});
 		host.remove();
 	}
+
+	// 9. R1: explicit `latestIntent: null` on a close live wake thinking before its
+	// first tool must not fall back to a prior lumped wake's stale intent in `intents`.
+	const explicitNullIntent = buildToolGroupHeader({
+		active: true,
+		intents: ["Checking prior inbox"],
+		latestIntent: null,
+		actionCount: 1,
+		label: "Wake",
+		labelKind: "wake",
+	});
+	assert.equal(explicitNullIntent.text, "Thinking");
+	assert.equal(explicitNullIntent.kind, "thinking-gap");
+	assert.ok(
+		explicitNullIntent.tooltip?.includes("Checking prior inbox"),
+		`tooltip preserves prior lumped wake intent (got: ${explicitNullIntent.tooltip})`,
+	);
+
+	// Omitted `latestIntent` (`undefined`) still falls back to `intents` for legacy callers.
+	const omittedIntent = buildToolGroupHeader({
+		active: true,
+		intents: ["Checking prior inbox"],
+		actionCount: 1,
+	});
+	assert.equal(omittedIntent.text, "Checking prior inbox");
+	assert.equal(omittedIntent.kind, "intent");
 });

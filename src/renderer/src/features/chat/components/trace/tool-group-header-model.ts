@@ -386,7 +386,14 @@ export function buildToolGroupHeader(
 	const sep = foldUnitSeparator();
 	const partial = input.partial === true;
 	const uniqueIntents = dedupeIntents(input.intents);
-	const latestIntent = input.latestIntent ?? latestToolIntent(input.intents);
+	// Respect explicit `null` (e.g. a close live wake thinking before its first
+	// tool, where `intents` retains the prior lumped wake's intents for the hover
+	// tooltip) while still falling back to `intents` when `latestIntent` is
+	// omitted (`undefined`).
+	const latestIntent =
+		input.latestIntent !== undefined
+			? normalizeIntent(input.latestIntent)
+			: latestToolIntent(input.intents);
 	const mediaClause = foldMediaClause(input.mediaCount ?? 0);
 
 	let text = "";

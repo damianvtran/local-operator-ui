@@ -3846,7 +3846,7 @@ const SequentialWakesGroupedFrame = () => {
 				</p>
 				<div
 					ref={expandedRef}
-					className="flex h-[460px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+					className="flex h-[600px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
 				>
 					<CanonicalTranscript
 						transcript={transcript}

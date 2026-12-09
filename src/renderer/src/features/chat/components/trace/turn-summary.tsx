@@ -41,6 +41,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { foldUnitSeparator } from "../../canonical/trace-fold-model";
 import type {
 	QuietGroupFamily,
 	SegmentLabelKind,
@@ -494,11 +495,22 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				);
 			}
 		} else if (actionCount > 0) {
-			parts.push(
-				t("ui.chat.canonical.turn_summary.actions_at_least", {
-					count: actionCount,
-				}),
-			);
+			if (labelKind === "wake") {
+				parts.push(
+					`${t("ui.chat.canonical.segment.label.wake")}${foldUnitSeparator()}${t(
+						"ui.chat.canonical.turn_summary.actions_at_least",
+						{
+							count: actionCount,
+						},
+					)}`,
+				);
+			} else {
+				parts.push(
+					t("ui.chat.canonical.turn_summary.actions_at_least", {
+						count: actionCount,
+					}),
+				);
+			}
 		} else {
 			return undefined;
 		}

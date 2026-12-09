@@ -1154,8 +1154,8 @@ export type TurnSummaryFacts = {
 	 */
 	firstTs?: number | null;
 	/**
-	 * Honest latest end epoch-ms timestamp in the loaded span when `headLoaded`,
-	 * or `null` when head-cut or absent.
+	 * Honest latest end epoch-ms timestamp in the loaded span (retained even
+	 * when head-cut because only the head is unloaded), or `null` when absent.
 	 */
 	lastTs?: number | null;
 	group: QuietGroup | null;
@@ -2972,8 +2972,11 @@ function factsOfCollapsedSegment(
 		placeholder.ts > 0
 			? placeholder.ts
 			: null;
+	// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
+	// own end timestamp; keep `lastTs` so an adjacent wake bar >5m later can
+	// still anchor its temporal-gap stamp (tooltips still guard on `partial`).
 	const endMs = recordEndMs(placeholder);
-	const lastTs = !partial && endMs > 0 ? endMs : null;
+	const lastTs = endMs > 0 ? endMs : null;
 	return {
 		durationS: !partial && worked !== null && worked >= 1 ? worked : null,
 		actions,
@@ -3336,7 +3339,11 @@ function factsOf(
 		})(),
 		...(activeElapsedBaseS !== undefined ? { activeElapsedBaseS } : {}),
 		firstTs: options.headLoaded ? spanFirstTs : null,
-		lastTs: options.headLoaded ? spanLastTs : null,
+		// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
+		// own end timestamp (`spanLastTs`); retaining `lastTs` lets an adjacent
+		// separated wake bar render its quiet gap anchor while tooltips guard on
+		// `partial`.
+		lastTs: spanLastTs,
 		group: options.group ?? null,
 	};
 }
@@ -3781,9 +3788,10 @@ function recordEndMs(record: TranscriptRecord): number {
 
 /**
  * Whether two consecutive invocation slices are close enough in wall-clock time
- * to lump into one bar. Fails closed when timestamps are missing or synthetic
- * `0`, and caps cluster span at `INVOCATION_LUMP_MAX_SPAN_MS` so sequential
- * wakes cannot chain indefinitely.
+ * to lump into one bar. Fails closed when timestamps are missing, synthetic
+ * `0`, or jump backward beyond `INVOCATION_FLOOR_SKEW_MS`, and caps cluster
+ * span at `INVOCATION_LUMP_MAX_SPAN_MS` so sequential wakes cannot chain
+ * indefinitely.
  */
 function areInvocationsClose(
 	prevEndMs: number,
@@ -3795,6 +3803,16 @@ function areInvocationsClose(
 		!Number.isFinite(nextStartMs) ||
 		prevEndMs <= 0 ||
 		nextStartMs <= 0
+	) {
+		return false;
+	}
+	if (nextStartMs < prevEndMs - INVOCATION_FLOOR_SKEW_MS) {
+		return false;
+	}
+	if (
+		Number.isFinite(clusterFirstStartMs) &&
+		clusterFirstStartMs > 0 &&
+		nextStartMs < clusterFirstStartMs - INVOCATION_FLOOR_SKEW_MS
 	) {
 		return false;
 	}
@@ -4308,6 +4326,45 @@ function splitSpansForInvocations(
 			continue;
 		}
 
+		// Shared tail-separation predicates used in Stage 2 (to avoid stealing the
+		// final settled receipt out of an existing multi-cluster QuietGroup when a
+		// new live/answered/terminated tail arrives within 5m) and Stage 3.
+		const followedByVisibleAssistant =
+			span.to + 1 < records.length &&
+			records[span.to + 1].kind === "assistant" &&
+			paintsSomething(records[span.to + 1]);
+		const followedByTerminalMarker =
+			span.to + 1 < records.length && isTerminalMarker(records[span.to + 1]);
+		const tailClosesQuietly = isQuietBoundaryRecord(records[span.to]);
+		const isTailSliceLive = (subSpan: SegmentSpan): boolean => {
+			const inLiveRegion =
+				context.anchored && span.to >= Math.max(context.liveFrom, subSpan.from);
+			// Keep invocation separation active while parked on an Approval/Ask gate
+			// (`live: true`, `activeBlocked: true`): `activeBlocked` suppresses
+			// shimmer/clock presentation (`activeHere`), never invocation identity.
+			return (
+				context.isNewestRun &&
+				inLiveRegion &&
+				(spanHasInFlight(subSpan) ||
+					((context.live || context.activeTurn) &&
+						span.to === records.length - 1))
+			);
+		};
+		const spanHasNonQuietToolWork = (subSpan: SegmentSpan): boolean => {
+			for (let i = subSpan.from; i <= subSpan.to; i += 1) {
+				const rec = records[i];
+				if (
+					(rec.kind === "tool" && !isQuietTurnCall(rec)) ||
+					(rec.kind === "collapsed_segment" &&
+						rec.sawWork &&
+						!rec.closesQuietly)
+				) {
+					return true;
+				}
+			}
+			return false;
+		};
+
 		// Stage 2: merge time-proximate slices left-to-right into clusters.
 		const sliceStartMsFor = (
 			slice: SegmentSpan,
@@ -4343,7 +4400,18 @@ function splitSpansForInvocations(
 			const isLastSlice = k === slices.length - 1;
 			const prevEndMs = spanEndMs(records, current.span);
 			const nextStartMs = sliceStartMsFor(nextSlice, isLastSlice);
-			if (areInvocationsClose(prevEndMs, nextStartMs, current.firstStartMs)) {
+			const preserveSettledQuietPrefix =
+				isLastSlice &&
+				clusters.length >= 1 &&
+				(isTailSliceLive(nextSlice) ||
+					followedByVisibleAssistant ||
+					followedByTerminalMarker ||
+					(spanHasNonQuietToolWork(nextSlice) && !tailClosesQuietly)) &&
+				spanFormsQuietGroup({ from: span.from, to: current.span.to });
+			if (
+				!preserveSettledQuietPrefix &&
+				areInvocationsClose(prevEndMs, nextStartMs, current.firstStartMs)
+			) {
 				current.span.to = nextSlice.to;
 				current.lastSliceFrom = nextSlice.from;
 			} else {
@@ -4375,35 +4443,8 @@ function splitSpansForInvocations(
 		// Stage 3: QuietGroup folding vs separation across time-separated clusters.
 		const tail = clusters[clusters.length - 1];
 		const tailSpan = tail.span;
-		const tailInLiveRegion =
-			context.anchored && span.to >= Math.max(context.liveFrom, tailSpan.from);
-		// Keep invocation separation active while parked on an Approval/Ask gate
-		// (`live: true`, `activeBlocked: true`): `activeBlocked` suppresses
-		// shimmer/clock presentation (`activeHere`), never invocation identity.
-		const tailIsLiveInvocation =
-			context.isNewestRun &&
-			tailInLiveRegion &&
-			(spanHasInFlight(tailSpan) ||
-				((context.live || context.activeTurn) &&
-					span.to === records.length - 1));
-		const followedByVisibleAssistant =
-			span.to + 1 < records.length &&
-			records[span.to + 1].kind === "assistant" &&
-			paintsSomething(records[span.to + 1]);
-		const followedByTerminalMarker =
-			span.to + 1 < records.length && isTerminalMarker(records[span.to + 1]);
-		const tailClosesQuietly = isQuietBoundaryRecord(records[span.to]);
-		let tailHasNonQuietToolWork = false;
-		for (let i = tailSpan.from; i <= tailSpan.to; i += 1) {
-			const rec = records[i];
-			if (
-				(rec.kind === "tool" && !isQuietTurnCall(rec)) ||
-				(rec.kind === "collapsed_segment" && rec.sawWork && !rec.closesQuietly)
-			) {
-				tailHasNonQuietToolWork = true;
-				break;
-			}
-		}
+		const tailIsLiveInvocation = isTailSliceLive(tailSpan);
+		const tailHasNonQuietToolWork = spanHasNonQuietToolWork(tailSpan);
 
 		// Stage 3a: settled quiet stretch.
 		if (
@@ -4927,8 +4968,18 @@ function planRun(
 									return sum + (isInternalEpisodeOrigin(row.record) ? 1 : 0);
 								}, 0),
 								firstTs: segRows[0].record.internal.firstTs,
-								live: lastPlaceholder.internal?.live ?? false,
-								unsettled: lastPlaceholder.internal?.unsettled ?? false,
+								live:
+									lastSegRecord.kind === "collapsed_segment"
+										? (lastPlaceholder.internal?.live ?? false)
+										: !isSplitPrefix &&
+											anchored &&
+											span.to >= liveFrom &&
+											span.to === records.length - 1 &&
+											run.endIndex === rows.length - 1,
+								unsettled:
+									lastSegRecord.kind === "collapsed_segment"
+										? (lastPlaceholder.internal?.unsettled ?? false)
+										: !isSplitPrefix && anchored && span.to >= liveFrom,
 							}
 						: null;
 				const internal: InternalEpisodeFacts | null =
