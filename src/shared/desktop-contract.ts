@@ -14037,8 +14037,10 @@ export function desktopEndpoint(request: DesktopRequest): {
 				body: {
 					value: request.value,
 					base: request.base,
-					// Absent unless the operator confirmed; `undefined` is dropped by JSON.
-					keenable_confirmation: request.keenableConfirmation,
+					// Absent unless the operator confirmed: the key itself is not sent.
+					...(request.keenableConfirmation
+						? { keenable_confirmation: request.keenableConfirmation }
+						: {}),
 				},
 			};
 		case "settings.reset":
