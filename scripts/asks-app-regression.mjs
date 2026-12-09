@@ -398,6 +398,119 @@ export function controlPredatesFixFromEnv(env = process.env) {
 }
 
 /**
+ * Whether `rev` ships the above-composer Session `<AskBar>` (#2282, marker
+ * `data-lo-ask-bar`), as opposed to the historical right-slot drawer + panel
+ * rail (`data-panel-rail-item="ask"` / `data-ask-drawer`).
+ *
+ * INDEPENDENT OF #1901 (`controlPredatesAskScrollFix`). Three distinct eras
+ * exist in git history:
+ *   - pre-#1901 (`2461cfa3`, `789b013d`): drawer WITH the scroll defect
+ *     (`hasAskBar = false`, `predatesAskScrollFix = true`);
+ *   - #1901..pre-#2282 (`e6122214`): drawer WITHOUT the scroll defect
+ *     (`hasAskBar = false`, `predatesAskScrollFix = false`);
+ *   - #2282+ (`f44200f9`, `HEAD`): in-flow above-composer `<AskBar>` with no
+ *     panel rail (`hasAskBar = true`, `predatesAskScrollFix = false`).
+ *
+ * Decided once in the parent from git objects and handed to each child leg via
+ * env (NEVER inferred from live DOM, so a modern leg whose Ask Bar failed to
+ * mount fails loudly instead of falling back to the legacy drawer path).
+ */
+export function revisionHasAskBar(rev = ASKS_CONTROL, cwd = undefined) {
+	const result = spawnSync(
+		"git",
+		["grep", "-q", "data-lo-ask-bar", rev, "--", "src"],
+		{
+			encoding: "utf8",
+			cwd,
+		},
+	);
+	if (result.status === 0) return true;
+	if (result.status === 1) return false;
+	throw new Error(
+		`revisionHasAskBar: git grep on ${rev} failed (exit ${result.status}, signal ${result.signal}): ${String(result.stderr).trim() || result.error?.message || "no stderr"}`,
+	);
+}
+
+/**
+ * Leg-side reading of the parent's explicit Ask Bar vs historical drawer
+ * revision flag. Throws on a missing/invalid value so a leg never guesses or
+ * silently falls back to legacy selectors.
+ */
+export function legHasAskBarFromEnv(kind, env = process.env) {
+	assert(["control", "candidate"].includes(kind), `unknown leg ${kind}`);
+	const key =
+		kind === "control"
+			? "ASKS_CONTROL_HAS_ASK_BAR"
+			: "ASKS_CANDIDATE_HAS_ASK_BAR";
+	const value = env[key];
+	if (value === "1") return true;
+	if (value === "0") return false;
+	throw new Error(
+		`${key} must be "1" or "0" (set by the parent run), got ${JSON.stringify(value)}`,
+	);
+}
+
+/**
+ * Resolve the frozen promised frame labels for `(scenario, kind, surface)`.
+ * Scenarios that differ by Ask surface freeze BOTH `drawer` and `ask-bar`
+ * lists under `surfaceFrames`; every other scenario uses `frames[kind]`.
+ */
+export function promisedFramesFor(scenario, kind, options = undefined) {
+	assert(["control", "candidate"].includes(kind), `unknown leg ${kind}`);
+	if (scenario.surfaceFrames) {
+		assert.equal(
+			typeof options?.hasAskBar,
+			"boolean",
+			`promisedFramesFor(${kind}) requires boolean hasAskBar for a surface-routed case`,
+		);
+		const surface = options.hasAskBar ? "ask-bar" : "drawer";
+		return scenario.surfaceFrames[surface][kind];
+	}
+	return scenario.frames[kind];
+}
+
+/**
+ * Modern Ask Bar footer CTA (`[data-lo-ask-bar-primary]`) contract at top and
+ * max scroll of `[data-lo-ask-bar-body]`: rendered outside and below the
+ * scroller, visibly painted inside the viewport, and hit-testable.
+ */
+export function assertModernAskBarFooter(size, position, footer) {
+	assert(
+		footer?.present === true,
+		`${size} (${position}): [data-lo-ask-bar-primary] footer action is absent`,
+	);
+	assert.equal(
+		footer.outsideBody,
+		true,
+		`${size} (${position}): [data-lo-ask-bar-primary] must render outside [data-lo-ask-bar-body]`,
+	);
+	assert.equal(
+		footer.belowBody,
+		true,
+		`${size} (${position}): [data-lo-ask-bar-primary] must sit below [data-lo-ask-bar-body] without overlapping the scrollport`,
+	);
+	assert.equal(
+		footer.inViewport,
+		true,
+		`${size} (${position}): [data-lo-ask-bar-primary] must be visibly painted inside the viewport`,
+	);
+	assert.equal(
+		footer.hitTestable,
+		true,
+		`${size} (${position}): [data-lo-ask-bar-primary] must hit-test to itself (got ${JSON.stringify(footer.hit)})`,
+	);
+	assert(
+		typeof footer.text === "string" && footer.text.length > 0,
+		`${size} (${position}): [data-lo-ask-bar-primary] must carry visible copy`,
+	);
+	assert.equal(
+		footer.disabled,
+		false,
+		`${size} (${position}): [data-lo-ask-bar-primary] (${JSON.stringify(footer.text)}) must be enabled on step 1 of the four-decision fixture`,
+	);
+}
+
+/**
  * Which pre-fix-only claims the asks-scroll CONTROL leg may assert.
  *
  * WHY A TABLE. The control leg asserts the DEFECT, and every such claim is false
@@ -496,6 +609,15 @@ export async function pressWhenActionable({
  * never rendered, so the timeout reports where the trigger is and what owns that point.
  */
 const MENU_TRIGGER_SEEN = `(()=>{const el=document.querySelector('[data-ci-menu]');if(!el)return 'the menu trigger is not in the document';const r=el.getBoundingClientRect();const x=Math.round(r.x+r.width/2);const y=Math.round(r.y+r.height/2);const at=document.elementFromPoint(x,y);const owner=at===el||el.contains(at)?'the trigger itself':(at?at.tagName.toLowerCase()+String(at.getAttribute('role')?'[role="'+at.getAttribute('role')+'"]':''):'nothing');return 'no menu items appeared; the trigger at ('+x+','+y+') hit-tests to '+owner})()`;
+/*
+ * Modern chat header menu (`#2282+`): `<DropdownMenuItem data-header-all-asks="">`
+ * renders even while `fleetAsksCount === 0` ("All asks"), and updates to
+ * "All asks (1)" once `useFleetAsks()` resolves. Gate menu readiness on both
+ * presence and the resolved count `1` so neither modern site races React Query's
+ * commit immediately after leaving `loading`.
+ */
+const MODERN_HEADER_MENU_READY = `(()=>{const items=document.querySelectorAll('[role="menuitem"]');if(items.length===0)return false;const fleet=document.querySelector('[role="menuitem"][data-header-all-asks]');const text=fleet?.textContent?.trim()??'';return Boolean(fleet)&&/asks/i.test(text)&&/\\b1\\b/.test(text)})()`;
+const MODERN_HEADER_MENU_SEEN = `(()=>{const items=[...document.querySelectorAll('[role="menuitem"]')];if(items.length>0){const fleet=document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim()??null;return 'menu opened with labels='+JSON.stringify(items.map(e=>e.textContent.trim()))+' fleetItem='+JSON.stringify(fleet)+' (waiting for resolved fleet count 1)'}return (${MENU_TRIGGER_SEEN})})()`;
 /*
  * WHAT THE RAIL'S CLOSE MEANS (#1079), AND WHY A CONTROL NO LONGER OWES THE
  * OPPOSITE OF IT (remediation round 1, stream A).
@@ -931,6 +1053,921 @@ async function waitForDevtoolsPort(handle, api, timeoutMs = 60_000) {
 }
 
 /* ------------------------------------------------------------------ *
+ * MODERN #2282+ ASK BAR DRIVE FUNCTIONS
+ * ------------------------------------------------------------------ */
+
+/**
+ * Modern #2282+ above-composer Session `<AskBar>` drive.
+ *
+ * Runs identically on both modern control (`f44200f9` / merge-base) and modern
+ * candidate (`HEAD`). Fails loudly if `[data-lo-ask-bar]` does not mount; never
+ * falls back to the retired drawer or panel rail.
+ *
+ * Product-truth note on drafts:
+ * - Ask Bar `Other` drafts (`askDrafts` in `chat-page.tsx:795`) live in local
+ *   React `useState` inside `SessionPanel` (`key={mountKey}` at `chat-page.tsx:6209`),
+ *   so they persist across minimize <-> expand on the active session (asserted
+ *   below) but are discarded when `SessionPanel` unmounts on a conversation switch.
+ * - Cross-conversation draft persistence and isolation across A -> B -> A are
+ *   verified on the persisted chat composer (`conversation-input-store`,
+ *   `textarea[aria-label="Message"]`) alongside `askBarMinimized`'s per-session
+ *   minimized-mode persistence across A -> B -> A.
+ */
+async function driveModernAskBarAsks(ctx) {
+	const {
+		kind,
+		cdp,
+		wait,
+		press,
+		pressEscape,
+		waitFor,
+		facts,
+		frame,
+		stamp,
+		fixtureMode,
+		session,
+	} = ctx;
+	const COMPOSER =
+		'[data-tour-tag="chat-column"] textarea[aria-label="Message"]';
+	const OTHER_DRAFT = "Synthetic other draft A";
+	const COMPOSER_DRAFT_A = "Synthetic composer draft A";
+	const COMPOSER_DRAFT_B = "Synthetic composer draft B";
+
+	async function insertText(text) {
+		await cdp.send("Input.insertText", { text });
+	}
+
+	async function openBrowserCanvas() {
+		const initial = await facts();
+		if (
+			initial.state.browserPaneOpen &&
+			initial.dom.browserCanvas?.browserActive
+		) {
+			return initial;
+		}
+		const trigger = await cdp.evaluate(
+			`(()=>{const el=document.querySelector('[data-tour-tag="chat-header"] [data-workspace-canvas-trigger]');if(!el)return null;return{state:el.getAttribute('data-workspace-canvas-trigger'),action:el.getAttribute('data-workspace-canvas-action')}})()`,
+		);
+		assert(
+			trigger !== null,
+			`${kind}: [data-tour-tag="chat-header"] [data-workspace-canvas-trigger] is unavailable`,
+		);
+		if (trigger.state === "closed" && trigger.action === "launcher") {
+			await press(
+				'[data-tour-tag="chat-header"] [data-workspace-canvas-action="launcher"]',
+			);
+			await wait(
+				'Boolean(document.querySelector("[data-workspace-canvas-menu] [data-canvas-launcher-item=browser]"))',
+			);
+			await press(
+				'[data-workspace-canvas-menu] [data-canvas-launcher-item="browser"]',
+			);
+		} else if (trigger.state === "closed" && trigger.action === "reopen") {
+			await press(
+				'[data-tour-tag="chat-header"] [data-workspace-canvas-action="reopen"]',
+			);
+			const resumed = await waitFor(
+				async () => (await facts()).state.canvasOpen === true,
+				15_000,
+			);
+			if (!resumed.state.browserPaneOpen) {
+				await press("[data-right-canvas-new-tab]");
+				await wait(
+					'Boolean(document.querySelector("[data-right-canvas-new-tab-menu] [data-right-canvas-launcher=browser]"))',
+				);
+				await press(
+					'[data-right-canvas-new-tab-menu] [data-right-canvas-launcher="browser"]',
+				);
+			}
+		} else if (trigger.state === "open") {
+			await press("[data-right-canvas-new-tab]");
+			await wait(
+				'Boolean(document.querySelector("[data-right-canvas-new-tab-menu] [data-right-canvas-launcher=browser]"))',
+			);
+			await press(
+				'[data-right-canvas-new-tab-menu] [data-right-canvas-launcher="browser"]',
+			);
+		} else {
+			throw new Error(
+				`${kind}: unrecognised workspace canvas trigger state ${JSON.stringify(trigger)}`,
+			);
+		}
+		const opened = await waitFor(async () => {
+			const snap = await facts();
+			return (
+				snap.state.browserPaneOpen === true &&
+				snap.dom.browserCanvas?.browserActive === true
+			);
+		}, 15_000);
+		assert.equal(
+			opened.state.browserPaneOpen,
+			true,
+			`${kind}: browser canvas did not open within 15s (state=${JSON.stringify(opened.state)})`,
+		);
+		assert.equal(
+			opened.dom.browserCanvas?.browserActive,
+			true,
+			`${kind}: browser canvas DOM body did not mount alongside Ask Bar`,
+		);
+		return opened;
+	}
+
+	async function waitForEmptySessionBPublished() {
+		await wait(
+			`Boolean(document.querySelector('[data-tour-tag="chat-header"]')?.textContent?.includes('Synthetic CI session 2')) && !document.querySelector('[data-lo-loading-mark]') && Boolean(document.querySelector(${JSON.stringify(COMPOSER)}))`,
+		);
+		const snap = await facts();
+		assert.equal(
+			snap.dom.askBar,
+			null,
+			`${kind}: session B has no open asks and must not mount [data-lo-ask-bar] after hydration`,
+		);
+		return snap;
+	}
+
+	/* 1. Session loading: snapshot withheld -> no Ask Bar mounted yet. */
+	await session(0);
+	const loadingFacts = await facts();
+	assert.equal(
+		loadingFacts.dom.askBar,
+		null,
+		`${kind}: Ask Bar must not mount while session queue is still loading`,
+	);
+	await frame("session-loading");
+
+	/* 2. Populated readiness: modern candidate/control MUST mount Ask Bar (no fallback). */
+	await fixtureMode("populated");
+	await wait(
+		'Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-question="environment"]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] button[data-ask-option]\'))',
+	);
+	const beforeBrowser = await frame("before-browser");
+	assert.equal(
+		beforeBrowser.dom.ask,
+		false,
+		`${kind}: retired session [data-ask-drawer] must not mount on modern Ask Bar builds`,
+	);
+	assert.equal(beforeBrowser.dom.askBar?.mode, "expanded");
+	assert.equal(beforeBrowser.dom.askBar?.surfaces, true);
+	assert.equal(beforeBrowser.dom.askBar?.collapseInert, false);
+
+	/* 3. Browser canvas coexistence via real header launcher. */
+	await openBrowserCanvas();
+	const populated = await frame("populated-asks");
+	assert.equal(
+		populated.state.browserPaneOpen,
+		true,
+		`${kind}: browser canvas must remain open alongside expanded Ask Bar`,
+	);
+	assert.equal(
+		populated.dom.askBar?.mode,
+		"expanded",
+		`${kind}: opening the browser canvas must not collapse or unmount the Ask Bar`,
+	);
+
+	/* 4. Enter a real Other draft on A, minimize Ask Bar, verify inert + browser coexistence, then re-expand and verify draft persisted. */
+	await press('[data-lo-ask-bar="expanded"] [data-ask-option-other]');
+	await wait(
+		'Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]\'))',
+	);
+	const otherFocused = await cdp.evaluate(
+		`document.activeElement === document.querySelector('[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]')`,
+	);
+	if (!otherFocused)
+		await press(
+			'[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]',
+		);
+	await insertText(OTHER_DRAFT);
+	await wait(
+		`document.querySelector('[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]')?.value === ${JSON.stringify(OTHER_DRAFT)}`,
+	);
+
+	await press('[data-lo-ask-bar="expanded"] [data-lo-ask-bar-minimize]');
+	await wait(
+		"Boolean(document.querySelector('[data-lo-ask-bar=\"minimized\"]')) && Boolean(document.querySelector('[data-lo-ask-bar=\"minimized\"] [data-lo-ask-bar-expand]'))",
+	);
+	const minimized = await frame("ask-bar-minimized");
+	assert.equal(minimized.dom.askBar?.mode, "minimized");
+	assert.equal(minimized.dom.askBar?.surfaces, false);
+	assert.equal(
+		minimized.dom.askBar?.collapseAriaHidden,
+		"true",
+		`${kind}: minimized Ask Bar collapse wrapper must carry aria-hidden="true"`,
+	);
+	assert.equal(
+		minimized.dom.askBar?.collapseInert,
+		true,
+		`${kind}: minimized Ask Bar collapse wrapper must be inert`,
+	);
+	assert.equal(minimized.dom.askBar?.expandPresent, true);
+	assert.equal(
+		minimized.state.browserPaneOpen,
+		true,
+		`${kind}: minimizing Ask Bar must not displace the open browser canvas`,
+	);
+	assert.equal(minimized.dom.focusedConnected, true);
+	stamp("askBarPolicy", {
+		leg: kind,
+		surface: "ask-bar",
+		mode: minimized.dom.askBar.mode,
+		collapseInert: minimized.dom.askBar.collapseInert,
+		browserCoexisted: minimized.state.browserPaneOpen,
+	});
+
+	await press('[data-lo-ask-bar="minimized"] [data-lo-ask-bar-expand]');
+	await wait(
+		"Boolean(document.querySelector('[data-lo-ask-bar=\"expanded\"]')) && document.querySelector('[data-lo-ask-bar-collapse]')?.inert === false",
+	);
+	const persistedOther = await cdp.evaluate(
+		`document.querySelector('[data-lo-ask-bar="expanded"] textarea[data-ask-other="environment"]')?.value ?? null`,
+	);
+	assert.equal(
+		persistedOther,
+		OTHER_DRAFT,
+		`${kind}: Ask Bar Other draft must survive minimize -> expand on session A`,
+	);
+	assert.equal(
+		(await facts()).state.browserPaneOpen,
+		true,
+		`${kind}: expanding Ask Bar must not displace the open browser canvas`,
+	);
+
+	/* 5. Cross-conversation draft persistence/isolation + A->B->A minimized Ask Bar retention. */
+	await press(COMPOSER);
+	await insertText(COMPOSER_DRAFT_A);
+	await wait(
+		`document.querySelector(${JSON.stringify(COMPOSER)})?.value === ${JSON.stringify(COMPOSER_DRAFT_A)}`,
+	);
+	await press('[data-lo-ask-bar="expanded"] [data-lo-ask-bar-minimize]');
+	await wait(
+		"Boolean(document.querySelector('[data-lo-ask-bar=\"minimized\"]'))",
+	);
+
+	await session(1);
+	await waitForEmptySessionBPublished();
+	const composerOnB = await cdp.evaluate(
+		`document.querySelector(${JSON.stringify(COMPOSER)})?.value ?? null`,
+	);
+	assert.equal(
+		composerOnB,
+		"",
+		`${kind}: session A's composer draft must not leak into session B (got ${JSON.stringify(composerOnB)})`,
+	);
+	await press(COMPOSER);
+	await insertText(COMPOSER_DRAFT_B);
+	await wait(
+		`document.querySelector(${JSON.stringify(COMPOSER)})?.value === ${JSON.stringify(COMPOSER_DRAFT_B)}`,
+	);
+
+	await session(0);
+	await wait('Boolean(document.querySelector("[data-lo-ask-bar]"))');
+	const afterSwitch = await frame("session-a-b-a");
+	assert.equal(
+		afterSwitch.dom.askBar?.mode,
+		"minimized",
+		`${kind}: returning A->B->A for the same ask set must keep Ask Bar minimized`,
+	);
+	assert.equal(
+		afterSwitch.dom.askBar?.collapseInert,
+		true,
+		`${kind}: returned minimized Ask Bar must keep its collapse branch inert`,
+	);
+	const composerBackOnA = await cdp.evaluate(
+		`document.querySelector(${JSON.stringify(COMPOSER)})?.value ?? null`,
+	);
+	assert.equal(
+		composerBackOnA,
+		COMPOSER_DRAFT_A,
+		`${kind}: session A's composer draft must persist across A->B->A without leaking session B's draft (got ${JSON.stringify(composerBackOnA)})`,
+	);
+
+	/* 6. Escape from a focused control inside expanded Ask Bar focuses the active composer while bar becomes inert and browser canvas stays open. */
+	await press('[data-lo-ask-bar="minimized"] [data-lo-ask-bar-expand]');
+	await wait(
+		"Boolean(document.querySelector('[data-lo-ask-bar=\"expanded\"] button[data-ask-option]'))",
+	);
+	await openBrowserCanvas();
+	const focusedInBar = await cdp.evaluate(
+		`(()=>{const el=document.querySelector('[data-lo-ask-bar="expanded"] button[data-ask-option]');if(!el)return false;el.focus();return document.activeElement===el&&Boolean(el.closest('[data-lo-ask-bar="expanded"]'))})()`,
+	);
+	assert.equal(
+		focusedInBar,
+		true,
+		`${kind}: failed to focus a live control inside the expanded Ask Bar before Escape`,
+	);
+	await pressEscape();
+	await wait(
+		"Boolean(document.querySelector('[data-lo-ask-bar=\"minimized\"]'))",
+	);
+	const escapeCheck = await cdp.evaluate(
+		`(()=>{const active=document.activeElement;const composer=document.querySelector(${JSON.stringify(COMPOSER)});return{isComposer:Boolean(composer&&active===composer),tag:active?.tagName?.toLowerCase()??null,ariaLabel:active?.getAttribute?.('aria-label')??null,connected:Boolean(active?.isConnected)}})()`,
+	);
+	const afterEscape = await frame("escape-to-composer");
+	assert.equal(afterEscape.dom.askBar?.mode, "minimized");
+	assert.equal(
+		afterEscape.dom.askBar?.collapseAriaHidden,
+		"true",
+		`${kind}: Escape must mark collapsed Ask Bar aria-hidden="true"`,
+	);
+	assert.equal(
+		afterEscape.dom.askBar?.collapseInert,
+		true,
+		`${kind}: Escape must mark collapsed Ask Bar inert`,
+	);
+	assert.equal(
+		escapeCheck?.isComposer,
+		true,
+		`${kind}: Escape inside Ask Bar must hand focus to the active composer (${COMPOSER}), not ${JSON.stringify(escapeCheck)}`,
+	);
+	assert.equal(escapeCheck?.connected, true);
+	assert.equal(
+		afterEscape.state.browserPaneOpen,
+		true,
+		`${kind}: Escape inside Ask Bar must not displace the open browser canvas`,
+	);
+
+	/* 7. Right header conversation menu (explicit [data-conversation-actions]) + resolved fleet asks item. */
+	await cdp.evaluate(
+		`(()=>{const e=document.querySelector('[data-tour-tag="chat-header"] [data-conversation-actions]');if(!e)throw Error('real header conversation actions trigger unavailable');e.setAttribute('data-ci-menu','')})()`,
+	);
+	await press("[data-ci-menu]");
+	await wait(MODERN_HEADER_MENU_READY, MODERN_HEADER_MENU_SEEN);
+	const headerMenu = await cdp.evaluate(
+		`({labels:[...document.querySelectorAll('[role="menuitem"]')].map(e=>e.textContent.trim()),fleetItem:document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim() ?? null})`,
+	);
+	assert(
+		(headerMenu?.labels?.length ?? 0) > 0 &&
+			headerMenu.labels.every((label) => label.length > 0),
+		`${kind}: header conversation menu rendered empty or missing rows: ${JSON.stringify(headerMenu)}`,
+	);
+	assert(
+		typeof headerMenu?.fleetItem === "string" &&
+			/asks/i.test(headerMenu.fleetItem) &&
+			/\b1\b/.test(headerMenu.fleetItem),
+		`${kind}: header conversation menu [data-header-all-asks] must reflect resolved fleet count 1, got ${JSON.stringify(headerMenu?.fleetItem)}`,
+	);
+	await frame("header-menu");
+	await pressEscape();
+	await wait(`document.querySelectorAll('[role="menuitem"]').length === 0`);
+
+	/* 8. Empty queue after positive publication (A transitions populated -> empty, plus hydrated empty B). */
+	assert.notEqual(
+		(await facts()).dom.askBar,
+		null,
+		`${kind}: session A must have a mounted Ask Bar before testing empty publication`,
+	);
+	await fixtureMode("empty");
+	await wait('!document.querySelector("[data-lo-ask-bar]")');
+	assert.equal(
+		(await facts()).dom.askBar,
+		null,
+		`${kind}: Ask Bar must unmount once empty snapshot publishes on session A`,
+	);
+	await session(1);
+	await waitForEmptySessionBPublished();
+	await frame("empty-session-queue");
+
+	/* 9. Connection error after positive publication on active session A (scoped to chat column, not body-wide). */
+	await fixtureMode("populated");
+	await session(0);
+	/*
+	 * Flip fixture mode to `populated` BEFORE re-entering session A so the
+	 * session stream never races an `empty` snapshot, then require positive
+	 * proof that session A itself is hydrated (header scoped to session 1, no
+	 * `[data-lo-loading-mark]`, expanded Ask Bar with `environment` question)
+	 * rather than resolving from a stale `useFleetAsks()` cache entry.
+	 */
+	await wait(
+		`Boolean(document.querySelector('[data-tour-tag="chat-header"]')?.textContent?.includes('Synthetic CI session 1')) && !document.querySelector('[data-lo-loading-mark]') && Boolean(document.querySelector('[data-lo-ask-bar="expanded"]')) && Boolean(document.querySelector('[data-lo-ask-bar="expanded"] [data-lo-ask-question="environment"]'))`,
+	);
+	const populatedBeforeError = await facts();
+	assert.equal(
+		populatedBeforeError.state.activeSessionId,
+		ASK_SESSION_IDS[0],
+		`${kind}: expected active session A (${ASK_SESSION_IDS[0]}) before triggering connection error, got ${JSON.stringify(populatedBeforeError.state.activeSessionId)}`,
+	);
+	assert.equal(
+		populatedBeforeError.dom.askBar?.mode,
+		"expanded",
+		`${kind}: expected hydrated expanded Ask Bar on session A before triggering connection error, got ${JSON.stringify(populatedBeforeError.dom.askBar)}`,
+	);
+	assert.equal(
+		populatedBeforeError.dom.askBar?.collapseInert,
+		false,
+		`${kind}: hydrated expanded Ask Bar on session A must not be inert before triggering connection error`,
+	);
+	await fixtureMode("error");
+	const CONNECTION_ERROR_READ = `(()=>{const col=document.querySelector('[data-tour-tag="chat-column"]');if(!col)return null;const failure=col.querySelector('[data-lo-session-failure]');if(failure&&failure.getBoundingClientRect().height>0)return{source:'session-failure',text:(failure.textContent??'').trim()};const strip=col.querySelector('[data-lo-status-strip]');if(strip&&strip.getBoundingClientRect().height>0)return{source:'status-strip',text:(strip.textContent??'').trim()};const transcript=col.querySelector('[data-lo-transcript-content]');const line=transcript?[...transcript.querySelectorAll('p')].find((p)=>p.getBoundingClientRect().height>0&&/^(reconnecting\\b|.*(reconnect|connection|unavailable|could not))/i.test((p.textContent??'').trim())):null;if(line)return{source:'transcript-reconnecting',text:(line.textContent??'').trim()};return null})()`;
+	await wait(`Boolean(${CONNECTION_ERROR_READ})`);
+	const errorNode = await cdp.evaluate(CONNECTION_ERROR_READ);
+	assert(
+		errorNode &&
+			typeof errorNode.text === "string" &&
+			errorNode.text.length > 0,
+		`${kind}: expected a live connection/reconnecting status node inside [data-tour-tag="chat-column"], got ${JSON.stringify(errorNode)}`,
+	);
+	await frame("connection-error");
+	stamp("connectionErrorNode", errorNode);
+}
+
+/**
+ * Modern #2282+ long-ask scroll drive on `[data-lo-ask-bar-body]` (28vh
+ * `overflow-y-auto overscroll-contain` body with compact `AskQuestionField` and
+ * external footer `[data-lo-ask-bar-primary]`).
+ *
+ * Runs at all four 440px viewports (`440x1024`, `440x700`, `440x1400`, `440x600`)
+ * on both modern control and modern candidate legs.
+ */
+async function driveModernAskBarScroll(ctx) {
+	const { kind, cdp, wait, frame, fixtureMode, session, stamp } = ctx;
+	const waitMs =
+		ctx.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+	const BAR = `document.querySelector('[data-lo-ask-bar="expanded"]')`;
+	const BODY = `document.querySelector('[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]')`;
+	const READ = `(() => {
+		/* readModernAskBarScroll */
+		const bar = ${BAR};
+		const body = ${BODY};
+		if (!bar || !body) return { present: false };
+		const box = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) }; };
+		const bodyBox = box(body);
+		const primary = bar.querySelector("[data-lo-ask-bar-primary]");
+		const primaryRead = (() => {
+			if (!primary) return { present: false };
+			const r = primary.getBoundingClientRect();
+			const b = box(primary);
+			const visLeft = Math.max(r.left, 0);
+			const visRight = Math.min(r.right, window.innerWidth);
+			const visWidth = visRight - visLeft;
+			const inViewport = r.height > 0 && r.width > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1 && visWidth >= 16;
+			const x = Math.round((visLeft + visRight) / 2);
+			const y = Math.round(r.top + r.height / 2);
+			const at = inViewport ? document.elementFromPoint(x, y) : null;
+			return {
+				present: true,
+				outsideBody: !body.contains(primary),
+				belowBody: b.top >= bodyBox.bottom - 1,
+				inViewport,
+				hitTestable: Boolean(at && (at === primary || primary.contains(at))),
+				hit: at ? at.tagName.toLowerCase() + (at.closest("[data-lo-ask-bar-primary]") ? "[primary]" : "") : "nothing",
+				text: (primary.textContent ?? "").trim(),
+				disabled: Boolean(primary.disabled),
+				box: b,
+			};
+		})();
+		const active = document.activeElement;
+		const activeRead = (() => {
+			if (!active || active === document.body) return null;
+			const r = active.getBoundingClientRect();
+			const inBody = body.contains(active);
+			const visLeft = Math.max(r.left, inBody ? Math.max(bodyBox.left, 0) : 0);
+			const visRight = Math.min(r.right, inBody ? Math.min(bodyBox.right, window.innerWidth) : window.innerWidth);
+			const x = Math.round((visLeft + visRight) / 2);
+			const y = Math.round(r.top + r.height / 2);
+			const at = visRight > visLeft && r.height > 0 ? document.elementFromPoint(x, y) : null;
+			return {
+				inBar: Boolean(active.closest("[data-lo-ask-surfaces]")),
+				inBody,
+				isOption: active.matches("button[data-ask-option], button[data-ask-option-other]"),
+				isPrimary: active.matches("[data-lo-ask-bar-primary]"),
+				covered: !(at === active || active.contains(at)),
+				inBodyPort: inBody ? r.top >= bodyBox.top - 1 && r.bottom <= bodyBox.bottom + 1 : true,
+				what: active.tagName.toLowerCase() + "|" + (active.textContent ?? "").trim().slice(0, 24),
+				box: box(active),
+			};
+		})();
+		return {
+			present: true,
+			bar: {
+				mode: bar.getAttribute("data-lo-ask-bar"),
+				surfaces: bar.hasAttribute("data-lo-ask-surfaces"),
+				tabIndex: bar.getAttribute("tabindex"),
+				ariaLabel: bar.getAttribute("aria-label"),
+				box: box(bar),
+			},
+			body: {
+				scrollTop: Math.round(body.scrollTop),
+				max: body.scrollHeight - body.clientHeight,
+				client: body.clientHeight,
+				tabIndex: body.getAttribute("tabindex"),
+				contain: getComputedStyle(body).overscrollBehaviorY,
+				box: bodyBox,
+			},
+			footer: primaryRead,
+			active: activeRead,
+		};
+	})()`;
+	const read = () => cdp.evaluate(READ);
+	const resetScroll = () =>
+		cdp.evaluate(
+			`(() => { /* resetModernAskBarScroll */ const b = ${BODY}; if (b) b.scrollTop = 0; })()`,
+		);
+	const scrollToOption = () =>
+		cdp.evaluate(`(() => {
+			/* scrollModernAskBarOption */
+			const body = ${BODY};
+			const opt = body?.querySelector("button[data-ask-option]");
+			if (!body || !opt) return null;
+			const br = body.getBoundingClientRect();
+			const or = opt.getBoundingClientRect();
+			const optionOffset = body.scrollTop + (or.top - br.top);
+			const max = body.scrollHeight - body.clientHeight;
+			const target = Math.max(80, Math.min(max, Math.round(optionOffset - body.clientHeight / 3)));
+			body.scrollTop = target;
+			return Math.round(body.scrollTop);
+		})()`);
+	const focusOn = (selector) =>
+		cdp.evaluate(
+			`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.focus(); return document.activeElement === el; })()`,
+		);
+	const pointOn = (selector) =>
+		cdp.evaluate(`(() => {
+			/* pointOnModernAskBar */
+			const body = ${BODY};
+			const el = body?.querySelector(${JSON.stringify(selector)});
+			if (!el || !body) return null;
+			const r = el.getBoundingClientRect();
+			const b = body.getBoundingClientRect();
+			const top = Math.max(r.top, b.top + 8);
+			const bottom = Math.min(r.bottom, b.bottom - 8);
+			const left = Math.max(r.left, b.left, 0);
+			const right = Math.min(r.right, b.right, window.innerWidth);
+			if (bottom - top < 8 || right - left < 8) return null;
+			const x = Math.round((left + right) / 2);
+			const y = Math.round((top + bottom) / 2);
+			const hit = document.elementFromPoint(x, y);
+			return {
+				x,
+				y,
+				hit: hit
+					? hit.tagName.toLowerCase() +
+						(hit.closest("[data-ask-option]") ? "[option-row]" : "") +
+						(hit.closest("[data-lo-ask-bar-primary]") ? "[primary]" : "")
+					: "nothing",
+			};
+		})()`);
+	const WHEEL_DELTA = 240;
+	const WHEEL_NOTCHES = 12;
+	const wheelOver = async ({ target, selector, setup, deltaY }) => {
+		const setupScrollTop = await setup();
+		await waitMs(200);
+		const before = await read();
+		const point = await pointOn(selector);
+		if (point === null)
+			throw Error(
+				`${target}: ${selector} is not visible inside [data-lo-ask-bar-body]`,
+			);
+		for (let i = 0; i < WHEEL_NOTCHES; i += 1)
+			await cdp.send("Input.dispatchMouseEvent", {
+				type: "mouseWheel",
+				x: point.x,
+				y: point.y,
+				deltaX: 0,
+				deltaY,
+			});
+		await waitMs(250);
+		return {
+			target,
+			direction: deltaY > 0 ? "down" : "up",
+			setupScrollTop,
+			point,
+			before,
+			after: await read(),
+		};
+	};
+	const KEYS = {
+		Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
+		ArrowDown: {
+			key: "ArrowDown",
+			code: "ArrowDown",
+			windowsVirtualKeyCode: 40,
+		},
+	};
+	const keyPress = async (names) => {
+		for (const name of names) {
+			await cdp.send("Input.dispatchKeyEvent", {
+				type: "rawKeyDown",
+				...KEYS[name],
+			});
+			await cdp.send("Input.dispatchKeyEvent", {
+				type: "keyUp",
+				...KEYS[name],
+			});
+			await waitMs(120);
+		}
+	};
+	const tabStepRead = () =>
+		cdp.evaluate(`(() => {
+			/* tabWalkModernAskBar */
+			const el = document.activeElement;
+			const bar = ${BAR};
+			const body = ${BODY};
+			if (!el || el === document.body || !bar || !body) return null;
+			if (!el.closest("[data-lo-ask-surfaces]"))
+				return {
+					left: true,
+					what:
+						el.tagName.toLowerCase() +
+						"|" +
+						(el.textContent ?? "").trim().slice(0, 40),
+				};
+			const r = el.getBoundingClientRect();
+			const b = body.getBoundingClientRect();
+			const inBody = body.contains(el);
+			const isPrimary = el.matches("[data-lo-ask-bar-primary]");
+			const zone = inBody ? "body" : r.top >= b.bottom - 1 || isPrimary ? "footer" : "header";
+			const visLeft = Math.max(r.left, inBody ? Math.max(b.left, 0) : 0);
+			const visRight = Math.min(r.right, inBody ? Math.min(b.right, window.innerWidth) : window.innerWidth);
+			const x = Math.round((visLeft + visRight) / 2);
+			const y = Math.round(r.top + r.height / 2);
+			const at = visRight > visLeft && r.height > 0 ? document.elementFromPoint(x, y) : null;
+			return {
+				what: el.tagName.toLowerCase() + "|" + (el.textContent ?? "").trim().slice(0, 24),
+				zone,
+				isOption: el.matches("button[data-ask-option], button[data-ask-option-other]"),
+				isPrimary,
+				covered: !(at === el || el.contains(at)),
+				under: at ? at.tagName.toLowerCase() : "nothing",
+				inBodyPort: inBody ? r.top >= b.top - 1 && r.bottom <= b.bottom + 1 : true,
+				inViewport: r.top >= -1 && r.bottom <= window.innerHeight + 1 && visRight - visLeft >= 8,
+				scrollTop: Math.round(body.scrollTop),
+			};
+		})()`);
+
+	const readings = {};
+	await fixtureMode("long");
+	await session(0);
+	await wait(
+		'Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-question="decision-1"]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] button[data-ask-option]\'))',
+	);
+	const dpr = await cdp.evaluate("window.devicePixelRatio");
+	for (const [width, height] of [
+		[440, 1024],
+		[440, 700],
+		[440, 1400],
+		[440, 600],
+	]) {
+		const size = `${width}x${height}`;
+		await cdp
+			.send("Emulation.setDeviceMetricsOverride", {
+				width,
+				height,
+				deviceScaleFactor: dpr,
+				mobile: false,
+			})
+			.catch(() => null);
+		await waitMs(400);
+		await wait(
+			'Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-question="decision-1"]\'))',
+		);
+		await cdp.evaluate(
+			"(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); })()",
+		);
+		await resetScroll();
+		await waitMs(250);
+		await frame(`long-ask-${size}`);
+		const open = await read();
+		if (!open.present)
+			throw Error(
+				`${size}: modern Ask Bar or [data-lo-ask-bar-body] is absent`,
+			);
+		if (!(open.body.max > 0))
+			throw Error(
+				`${size}: [data-lo-ask-bar-body] does not overflow (max ${open.body.max}, client ${open.body.client}), so this case would prove nothing`,
+			);
+
+		/* Real CDP wheels in opposite directions with distinct setup offsets (setup write is never evidence). */
+		const wheelQuestion = await wheelOver({
+			target: "question text",
+			selector: '[data-lo-ask-question="decision-1"] > div',
+			setup: async () => {
+				await resetScroll();
+				return 0;
+			},
+			deltaY: WHEEL_DELTA,
+		});
+		const wheelOption = await wheelOver({
+			target: "option row",
+			selector: "button[data-ask-option]",
+			setup: scrollToOption,
+			deltaY: -WHEEL_DELTA,
+		});
+
+		/* Footer CTA outside body at both top and max scroll. */
+		await resetScroll();
+		await waitMs(200);
+		const footerTop = await read();
+		await cdp.evaluate(
+			`(() => { /* scrollModernAskBarMax */ const b = ${BODY}; b.scrollTop = b.scrollHeight - b.clientHeight; })()`,
+		);
+		await waitMs(250);
+		const footerMax = await read();
+		if (kind === "candidate" && size === "440x1024")
+			await frame("long-ask-max-scroll-440x1024");
+
+		/* Keyboard ArrowDown traversal from Ask Bar chrome into body choices. */
+		await resetScroll();
+		await waitMs(150);
+		const arrowStartFocus = await focusOn(
+			'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-minimize]',
+		);
+		await keyPress(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"]);
+		await waitMs(150);
+		const afterArrowDown = await read();
+
+		/* Scoped Tab walk across header chrome, body choices, and footer CTA. */
+		await resetScroll();
+		await waitMs(150);
+		const chromeFocus = await focusOn(
+			'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-next]',
+		);
+		const tabPath = [];
+		let tabLeft = null;
+		for (let i = 0; i < 40; i += 1) {
+			await keyPress(["Tab"]);
+			if (i === 0 && kind === "candidate" && size === "440x1024")
+				await frame("long-ask-focused-440x1024");
+			const step = await tabStepRead();
+			if (step === null) break;
+			if (step.left) {
+				tabLeft = step;
+				break;
+			}
+			tabPath.push(step);
+		}
+		readings[size] = {
+			open,
+			wheels: [wheelQuestion, wheelOption],
+			footerTop,
+			footerMax,
+			arrowStartFocus,
+			afterArrowDown,
+			chromeFocus,
+			tab: { path: tabPath, left: tabLeft },
+		};
+	}
+	await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => null);
+	const summary = Object.fromEntries(
+		Object.entries(readings).map(([size, entry]) => [
+			size,
+			{
+				surface: "ask-bar",
+				bar: entry.open.bar,
+				body: entry.open.body,
+				wheels: entry.wheels.map((wheel) => ({
+					target: wheel.target,
+					direction: wheel.direction,
+					setupScrollTop: wheel.setupScrollTop,
+					hit: wheel.point.hit,
+					body: [wheel.before.body.scrollTop, wheel.after.body.scrollTop],
+				})),
+				footer: {
+					top: entry.footerTop.footer,
+					max: entry.footerMax.footer,
+				},
+				arrowNav: {
+					startFocus: entry.arrowStartFocus,
+					scrollTop: entry.afterArrowDown.body.scrollTop,
+					active: entry.afterArrowDown.active,
+				},
+				tabWalk: {
+					chromeFocus: entry.chromeFocus,
+					steps: entry.tab.path.length,
+					headerSteps: entry.tab.path.filter((step) => step.zone === "header")
+						.length,
+					bodySteps: entry.tab.path.filter((step) => step.zone === "body")
+						.length,
+					optionSteps: entry.tab.path.filter((step) => step.isOption).length,
+					footerReached: entry.tab.path.some((step) => step.isPrimary),
+					covered: entry.tab.path.filter((step) => step.covered).length,
+					bodyOutsidePort: entry.tab.path.filter(
+						(step) => step.zone === "body" && !step.inBodyPort,
+					).length,
+					chromeOutsideViewport: entry.tab.path.filter(
+						(step) => step.zone !== "body" && !step.inViewport,
+					).length,
+					maxScroll: entry.tab.path.reduce(
+						(max, step) => Math.max(max, step.scrollTop ?? 0),
+						0,
+					),
+					sample: entry.tab.path.slice(0, 4),
+					tail: entry.tab.path.slice(-4),
+					leftAfter: entry.tab.left,
+				},
+			},
+		]),
+	);
+	stamp("longAskScroll", summary);
+
+	for (const [size, entry] of Object.entries(summary)) {
+		assert.equal(
+			entry.bar.mode,
+			"expanded",
+			`${size}: Ask Bar must stay expanded throughout long-ask measurement`,
+		);
+		assert.equal(
+			entry.bar.surfaces,
+			true,
+			`${size}: expanded Ask Bar must carry [data-lo-ask-surfaces]`,
+		);
+		assert.equal(
+			entry.bar.tabIndex,
+			"-1",
+			`${size}: Ask Bar section must keep tabIndex="-1"`,
+		);
+		assert(
+			typeof entry.bar.ariaLabel === "string" && entry.bar.ariaLabel.length > 0,
+			`${size}: Ask Bar section must carry a non-empty aria-label`,
+		);
+		assert.equal(
+			entry.body.tabIndex,
+			null,
+			`${size}: [data-lo-ask-bar-body] is not a Tab stop (no tabindex attribute)`,
+		);
+		assert.equal(
+			entry.body.contain,
+			"contain",
+			`${size}: [data-lo-ask-bar-body] must own overscroll-behavior-y: contain`,
+		);
+		const [qWheel, oWheel] = entry.wheels;
+		assert(
+			qWheel.body[1] > qWheel.body[0],
+			`${size}: a downward wheel over the question text must scroll [data-lo-ask-bar-body] (was ${qWheel.body[0]}, now ${qWheel.body[1]}; hit ${qWheel.hit})`,
+		);
+		assert(
+			oWheel.hit.includes("[option-row]"),
+			`${size}: option-row wheel target must hit-test to a visible [data-ask-option] (got ${oWheel.hit})`,
+		);
+		assert(
+			oWheel.body[0] > 0 && oWheel.body[1] < oWheel.body[0],
+			`${size}: an upward wheel over the option row must scroll [data-lo-ask-bar-body] back up from its settled setup offset (was ${oWheel.body[0]}, now ${oWheel.body[1]}; hit ${oWheel.hit})`,
+		);
+		assertModernAskBarFooter(size, "top", entry.footer.top);
+		assertModernAskBarFooter(size, "max", entry.footer.max);
+		assert.equal(
+			entry.arrowNav.startFocus,
+			true,
+			`${size}: failed to focus [data-lo-ask-bar-minimize] before ArrowDown traversal`,
+		);
+		assert.equal(
+			entry.arrowNav.active?.isOption,
+			true,
+			`${size}: ArrowDown inside Ask Bar must focus a body option row (got ${JSON.stringify(entry.arrowNav.active)})`,
+		);
+		assert(
+			entry.arrowNav.scrollTop > 0,
+			`${size}: ArrowDown traversal into body options must scroll [data-lo-ask-bar-body]`,
+		);
+		assert.equal(
+			entry.arrowNav.active?.covered,
+			false,
+			`${size}: ArrowDown-focused option must not be covered`,
+		);
+		assert.equal(
+			entry.arrowNav.active?.inBodyPort,
+			true,
+			`${size}: ArrowDown-focused option must be wholly inside [data-lo-ask-bar-body]`,
+		);
+		assert.equal(
+			entry.tabWalk.chromeFocus,
+			true,
+			`${size}: failed to focus Ask Bar header chrome ([data-lo-ask-bar-next]) before Tab walk`,
+		);
+		assert(
+			entry.tabWalk.headerSteps >= 1,
+			`${size}: Tab walk must traverse Ask Bar header chrome controls`,
+		);
+		assert(
+			entry.tabWalk.optionSteps >= 12,
+			`${size}: Tab walk must reach the body option controls (reached ${entry.tabWalk.optionSteps})`,
+		);
+		assert.equal(
+			entry.tabWalk.footerReached,
+			true,
+			`${size}: Tab walk must reach the footer primary action [data-lo-ask-bar-primary]`,
+		);
+		assert(
+			entry.tabWalk.maxScroll > 0,
+			`${size}: Tab walk never scrolled [data-lo-ask-bar-body], so it never carried focus past the fold`,
+		);
+		assert.equal(
+			entry.tabWalk.covered,
+			0,
+			`${size}: ${entry.tabWalk.covered} focused control(s) in the Tab walk were covered`,
+		);
+		assert.equal(
+			entry.tabWalk.bodyOutsidePort,
+			0,
+			`${size}: ${entry.tabWalk.bodyOutsidePort} body control(s) in the Tab walk fell outside [data-lo-ask-bar-body]`,
+		);
+		assert.equal(
+			entry.tabWalk.chromeOutsideViewport,
+			0,
+			`${size}: ${entry.tabWalk.chromeOutsideViewport} chrome/footer control(s) in the Tab walk fell outside the viewport`,
+		);
+	}
+}
+
+/* ------------------------------------------------------------------ *
  * THE CASE TABLE
  * ------------------------------------------------------------------ */
 /**
@@ -1001,8 +2038,62 @@ export const CASES = {
 		 * has its own blast radius (artifacts, docs, recorded howtos), so this slice
 		 * deliberately does not do it.
 		 */
+		surfaceFrames: {
+			drawer: {
+				control: [
+					"session-loading",
+					"before-browser",
+					"populated-asks",
+					"rail-close",
+					"session-a-b-a",
+				],
+				candidate: [
+					"session-loading",
+					"before-browser",
+					"populated-asks",
+					"rail-close",
+					"session-a-b-a",
+					"header-menu",
+					"x-close",
+					"escape-give-back",
+					"menu-close",
+					"chip-close",
+					"empty-session-queue",
+					"connection-error",
+				],
+			},
+			"ask-bar": {
+				control: [
+					"session-loading",
+					"before-browser",
+					"populated-asks",
+					"ask-bar-minimized",
+					"session-a-b-a",
+					"escape-to-composer",
+					"header-menu",
+					"empty-session-queue",
+					"connection-error",
+				],
+				candidate: [
+					"session-loading",
+					"before-browser",
+					"populated-asks",
+					"ask-bar-minimized",
+					"session-a-b-a",
+					"escape-to-composer",
+					"header-menu",
+					"empty-session-queue",
+					"connection-error",
+				],
+			},
+		},
+		modernDrive: driveModernAskBarAsks,
 		legacyOutputLayout: true,
 		drive: async (ctx) => {
+			if (legHasAskBarFromEnv(ctx.kind, ctx.env)) {
+				await driveModernAskBarAsks(ctx);
+				return;
+			}
 			const {
 				kind,
 				cdp,
@@ -1205,7 +2296,12 @@ export const CASES = {
 		},
 		coverage:
 			"real assembled app renderer/handlers/store; wheel and key events through Chromium's input pipeline, not scrollIntoView",
+		modernDrive: driveModernAskBarScroll,
 		drive: async (ctx) => {
+			if (legHasAskBarFromEnv(ctx.kind, ctx.env)) {
+				await driveModernAskBarScroll(ctx);
+				return;
+			}
 			const {
 				kind,
 				cdp,
@@ -2033,14 +3129,59 @@ export const CASES = {
 		coverage:
 			"real assembled app renderer/handlers/store; not native WCV compositor pixels or macOS z-order",
 		drive: async (ctx) => {
-			const { cdp, wait, press, pressEscape, frame, fixtureMode, session } =
-				ctx;
+			const {
+				kind,
+				cdp,
+				wait,
+				press,
+				pressEscape,
+				frame,
+				fixtureMode,
+				session,
+			} = ctx;
+			const hasAskBar = legHasAskBarFromEnv(kind, ctx.env);
 			await fixtureMode("populated");
 			await session(0);
+			if (hasAskBar) {
+				/*
+				 * MODERN CHAT HEADER (#2282+): the header carries BOTH the conversation
+				 * actions overflow menu (`[data-conversation-actions]`) and the workspace
+				 * canvas launcher menu (`[data-workspace-canvas-action="launcher"]`), so
+				 * selecting the first `aria-haspopup="menu"` button can hit the wrong
+				 * menu. Address `[data-conversation-actions]` explicitly and require
+				 * `[data-header-all-asks]` once the fixture's fleet asks count resolves.
+				 */
+				await cdp.evaluate(
+					`(()=>{const e=document.querySelector('[data-tour-tag="chat-header"] [data-conversation-actions]');if(!e)throw Error('real header conversation actions trigger unavailable');e.setAttribute('data-ci-menu','')})()`,
+				);
+				await press("[data-ci-menu]");
+				await wait(MODERN_HEADER_MENU_READY, MODERN_HEADER_MENU_SEEN);
+				const menu = await cdp.evaluate(
+					`({labels:[...document.querySelectorAll('[role="menuitem"]')].map(e=>e.textContent.trim()),fleetItem:document.querySelector('[role="menuitem"][data-header-all-asks]')?.textContent?.trim() ?? null})`,
+				);
+				const labels = menu?.labels ?? [];
+				assert(labels.length > 0, "the header menu rendered no rows");
+				assert(
+					labels.every((label) => label.length > 0),
+					`a header menu row rendered empty copy: ${JSON.stringify(labels)}`,
+				);
+				assert(
+					typeof menu?.fleetItem === "string" &&
+						/asks/i.test(menu.fleetItem) &&
+						/\b1\b/.test(menu.fleetItem),
+					`the modern header menu [data-header-all-asks] item must carry the resolved fleet count (1), got ${JSON.stringify(menu?.fleetItem)} in ${JSON.stringify(labels)}`,
+				);
+				await frame("header-menu");
+				await pressEscape();
+				await wait(
+					`document.querySelectorAll('[role="menuitem"]').length === 0`,
+				);
+				await frame("header-menu-closed");
+				return;
+			}
 			/*
-			 * THE MENU BUTTON IS FOUND THE WAY THE ASKS CASE FINDS IT - the header's
-			 * own `aria-haspopup` control, marked so the press can address it - which
-			 * keeps one way of reaching this control in the file.
+			 * HISTORICAL HEADER MENU (pre-#2282): the header's own `aria-haspopup`
+			 * control, marked so the press can address it.
 			 */
 			await cdp.evaluate(
 				`(()=>{const h=document.querySelector('[data-tour-tag="chat-header"]');const e=[...h.querySelectorAll('button')].find(e=>e.getAttribute('aria-haspopup')==='menu');if(!e)throw Error('real header menu unavailable');e.setAttribute('data-ci-menu','')})()`,
@@ -2238,7 +3379,7 @@ async function runCase(
 		return {
 			state: await api.verb(cdp, "state"),
 			dom: await cdp.evaluate(
-				`({ask:!!document.querySelector('[data-ask-drawer]'),focus:document.activeElement?.outerHTML.slice(0,400),focusedConnected:!!document.activeElement?.isConnected,panes:[...document.querySelectorAll('[data-ask-drawer],[data-tour-tag="browser-pane"]')].map(e=>({ask:e.hasAttribute('data-ask-drawer'),rect:e.getBoundingClientRect().toJSON(),scrollWidth:e.scrollWidth,clientWidth:e.clientWidth})),text:document.body.innerText.slice(-1800)})`,
+				`(()=>{const rectOf=(el)=>el?el.getBoundingClientRect().toJSON():null;const bar=document.querySelector('[data-lo-ask-bar]');const collapse=bar?.querySelector('[data-lo-ask-bar-collapse]')??null;const body=bar?.querySelector('[data-lo-ask-bar-body]')??null;const primary=bar?.querySelector('[data-lo-ask-bar-primary]')??null;const canvas=document.querySelector('[data-right-canvas]');const browserBody=document.querySelector('[data-right-canvas-body="browser"]');const browserPane=document.querySelector('[data-tour-tag="browser-pane"]');return{ask:!!document.querySelector('[data-ask-drawer]'),askBar:bar?{mode:bar.getAttribute('data-lo-ask-bar'),expanded:bar.getAttribute('data-lo-ask-bar')==='expanded',surfaces:bar.hasAttribute('data-lo-ask-surfaces'),label:bar.getAttribute('aria-label'),tabIndex:bar.getAttribute('tabindex'),collapseAriaHidden:collapse?collapse.getAttribute('aria-hidden'):null,collapseInert:collapse?collapse.inert===true:null,expandPresent:Boolean(bar.querySelector('[data-lo-ask-bar-expand]')),minimizePresent:Boolean(bar.querySelector('[data-lo-ask-bar-minimize]')),rect:rectOf(bar),bodyRect:rectOf(body),primaryRect:rectOf(primary),primaryText:primary?(primary.textContent??'').trim():null,primaryDisabled:primary?Boolean(primary.disabled):null,scrollWidth:bar.scrollWidth,clientWidth:bar.clientWidth}:null,browserCanvas:{present:Boolean(canvas),browserActive:Boolean(browserBody||browserPane),rect:rectOf(canvas)},focus:document.activeElement?.outerHTML.slice(0,400),focusedConnected:!!document.activeElement?.isConnected,panes:[...document.querySelectorAll('[data-ask-drawer],[data-tour-tag="browser-pane"]')].map(e=>({ask:e.hasAttribute('data-ask-drawer'),rect:e.getBoundingClientRect().toJSON(),scrollWidth:e.scrollWidth,clientWidth:e.clientWidth})),text:document.body.innerText.slice(-1800)}})()`,
 			),
 		};
 	}
@@ -2413,7 +3554,13 @@ async function runCase(
 		 * it declares. The acceptance row is pushed after this check, so it cannot
 		 * stand in for a missing frame.
 		 */
-		const promised = scenario.frames[kind];
+		const promised = promisedFramesFor(
+			scenario,
+			kind,
+			scenario.surfaceFrames
+				? { hasAskBar: legHasAskBarFromEnv(kind) }
+				: undefined,
+		);
 		assert(
 			Array.isArray(promised) && promised.length > 0,
 			`${scenarioName}: no frames promised for the ${kind} leg`,
@@ -2632,7 +3779,14 @@ async function main() {
 			output,
 		);
 		const controlPredates = controlPredatesAskScrollFix(ASKS_CONTROL);
+		const controlHasAskBar = revisionHasAskBar(ASKS_CONTROL);
+		const candidateHasAskBar = revisionHasAskBar("HEAD");
 		manifest.controlIdentity = controlIdentity;
+		manifest.controlPredatesAskScrollFix = controlPredates;
+		manifest.askSurface = {
+			control: controlHasAskBar ? "ask-bar" : "drawer",
+			candidate: candidateHasAskBar ? "ask-bar" : "drawer",
+		};
 		const controlArchive = join(output, "control-source.tar");
 		manifest.controlSourceArchive = {
 			path: "control-source.tar",
@@ -2672,8 +3826,11 @@ async function main() {
 							LOCAL_OPERATOR_NO_NOTIFICATIONS: "1",
 							LOCAL_OPERATOR_UI_TELEMETRY: "off",
 							ASKS_APP_ROOT: root,
-							// Decided here, where the repository is; see controlPredatesFixFromEnv.
+							// Decided here, where the repository is; see controlPredatesFixFromEnv
+							// and legHasAskBarFromEnv (never guessed from live DOM).
 							ASKS_CONTROL_PREDATES_FIX: controlPredates ? "1" : "0",
+							ASKS_CONTROL_HAS_ASK_BAR: controlHasAskBar ? "1" : "0",
+							ASKS_CANDIDATE_HAS_ASK_BAR: candidateHasAskBar ? "1" : "0",
 							ASKS_OUTPUT: dir,
 							ASKS_RECORDS: fixture.records,
 							// Only the control leg gets its Electron runtime override.
@@ -2707,8 +3864,11 @@ async function main() {
 				 */
 				const readings = Object.fromEntries(
 					measured.frames
-						.filter((frame) => frame.railClosePolicy)
-						.map((frame) => [frame.label, frame.railClosePolicy]),
+						.filter((frame) => frame.railClosePolicy || frame.askBarPolicy)
+						.map((frame) => [
+							frame.label,
+							frame.railClosePolicy ?? frame.askBarPolicy,
+						]),
 				);
 				manifest.captures.push({
 					case: scenarioName,
