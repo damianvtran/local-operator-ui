@@ -170,7 +170,6 @@ import {
 	effectiveGate,
 } from "../ask-queue";
 import { activityFingerprint } from "../canonical/new-activity";
-import { editDraftOf } from "../canonical/skill-row";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
 import { useCrossSessionVisibility } from "../canonical/use-cross-session-hidden";
@@ -273,6 +272,7 @@ import {
 } from "./chat-header-identity-model";
 import { ChatWorkspace } from "./chat-workspace";
 import type { DirectoryWritePath } from "./directory-indicator";
+import { payloadToInlineDraft } from "./quote-composer";
 import {
 	type AidaWakeIdentity,
 	deriveRunDetails,
@@ -4844,8 +4844,13 @@ function SessionPanel({
 	 * applied. `editDraftOf` is the one derivation, and the retry gate below
 	 * compares against the same string it hands back.
 	 */
-	const editDraft = deliveryTurn ? editDraftOf(deliveryTurn.text) : null;
-	const editText = deliveryTurn ? (editDraft?.text ?? deliveryTurn.text) : null;
+	const deliveryTurnText = deliveryTurn?.text ?? null;
+	const editDraft = useMemo(
+		() =>
+			deliveryTurnText !== null ? payloadToInlineDraft(deliveryTurnText) : null,
+		[deliveryTurnText],
+	);
+	const editText = editDraft ? editDraft.currentInput : null;
 	/*
 	 * A BOOLEAN, NOT THE STRING (composer typing perf, 2026-11-08). This page's one
 	 * use of the draft is "does the box hold exactly the payload `Edit` handed
@@ -4886,10 +4891,11 @@ function SessionPanel({
 					 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
 					 * `$name` the box now holds.
 					 */
+					const restoredDraft = payloadToInlineDraft(deliveryTurn.text);
 					useConversationInputStore.getState().returnPayload(identity, {
-						text: editText ?? deliveryTurn.text,
+						text: restoredDraft.currentInput,
 						attachments: [...deliveryTurn.attachments],
-						replies: editDraft?.replies ?? [],
+						replies: restoredDraft.replies,
 					});
 					/*
 					 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user

@@ -83,6 +83,7 @@ import {
 } from "../../features/chat/canonical/display-settings";
 import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
+import { findQuoteSpans } from "../../features/chat/components/quote-composer";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
 	type FailureCause,
@@ -2039,13 +2040,47 @@ export function normalizeSendText(text: string): string {
  */
 export function buildSendPayload(
 	text: string,
-	replies: readonly { text: string }[],
+	replies: readonly { text: string; index?: number; id?: string }[],
 ): string {
 	if (replies.length === 0) return normalizeSendText(text);
-	const replyContent = replies
+	const legacyReplies: { text: string }[] = [];
+	const indexedReplies: { id: string; text: string; index: number }[] = [];
+	for (let i = 0; i < replies.length; i += 1) {
+		const reply = replies[i];
+		if (typeof reply.index === "number") {
+			indexedReplies.push({
+				id: reply.id ?? String(i),
+				text: reply.text,
+				index: reply.index,
+			});
+		} else {
+			legacyReplies.push(reply);
+		}
+	}
+
+	// Expand backed inline quote markers in place; unreferenced indexed replies
+	// are ignored so deleting a chip from the buffer removes it from the wire.
+	let expanded = text;
+	if (indexedReplies.length > 0) {
+		const spans = findQuoteSpans(text, indexedReplies);
+		if (spans.length > 0) {
+			let out = "";
+			let at = 0;
+			for (const span of spans) {
+				if (span.start > at) out += text.slice(at, span.start);
+				out += `<reply-to>${span.reply.text}</reply-to>`;
+				at = span.end;
+			}
+			if (at < text.length) out += text.slice(at);
+			expanded = out;
+		}
+	}
+
+	if (legacyReplies.length === 0) return normalizeSendText(expanded);
+	const replyContent = legacyReplies
 		.map((reply) => `<reply-to>${reply.text}</reply-to>`)
 		.join("\n");
-	return normalizeSendText(`${replyContent}\n${text}`);
+	return normalizeSendText(`${replyContent}\n${expanded}`);
 }
 
 /**

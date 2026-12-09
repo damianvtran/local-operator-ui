@@ -1,4 +1,5 @@
 import React, { type FC } from "react";
+import type { InlineQuoteEntry } from "../../utils/reply-utils";
 import { MarkdownRenderer } from "../markdown-renderer";
 
 /**
@@ -8,6 +9,8 @@ export type MessageContentProps = {
 	content?: string;
 	isUser: boolean;
 	styleProps?: Record<string, unknown>;
+	inlineQuotes?: readonly InlineQuoteEntry[];
+	inlineQuoteSentinel?: string;
 };
 
 /**
@@ -22,7 +25,7 @@ export type MessageContentProps = {
  * receipt the app issued.
  */
 export const MessageContent: FC<MessageContentProps> = React.memo(
-	({ content, isUser, styleProps }) => {
+	({ content, isUser, styleProps, inlineQuotes, inlineQuoteSentinel }) => {
 		if (!content) return null;
 
 		return (
@@ -31,6 +34,8 @@ export const MessageContent: FC<MessageContentProps> = React.memo(
 					content={content}
 					styleProps={styleProps}
 					credentialCitations={isUser}
+					inlineQuotes={isUser ? inlineQuotes : undefined}
+					inlineQuoteSentinel={isUser ? inlineQuoteSentinel : undefined}
 				/>
 			</div>
 		);

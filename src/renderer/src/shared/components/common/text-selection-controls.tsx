@@ -1,4 +1,5 @@
 import { placeSharedStrip } from "@features/chat/canonical/quote-anchor";
+import { insertQuoteIntoComposer } from "@features/chat/composer-field";
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
@@ -84,10 +85,9 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	}>({ text: "", html: "", rect: null, range: null });
 	const speak = useSpeechStore((s) => s.speak);
 
-	// Two action selectors, never the bare store: a selector-less subscription
+	// Action selector, never the bare store: a selector-less subscription
 	// re-rendered every mounted toolbar (one per message paper) on each composer
 	// keystroke, because the composer writes this store per keypress.
-	const addReply = useConversationInputStore((s) => s.addReply);
 	const addAttachment = useConversationInputStore((s) => s.addAttachment);
 	/*
 	 * ONE HIGHLIGHT, ONE STRIP (design round 2, D1). The quote/link toolkits are
@@ -271,7 +271,7 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 
 	const handleReply = () => {
 		if (selection.text && conversationId) {
-			addReply(conversationId, {
+			insertQuoteIntoComposer(conversationId, {
 				id: uuidv4(),
 				text: selection.text,
 			});
@@ -281,7 +281,7 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 
 	const handleRefer = () => {
 		if (selection.text && conversationId && filePath) {
-			addReply(conversationId, {
+			insertQuoteIntoComposer(conversationId, {
 				id: uuidv4(),
 				text: selection.text,
 			});

@@ -6778,7 +6778,9 @@ export type MessageParams = {
 	"ui.chat.quota_notice.dismiss": undefined;
 	"ui.chat.region.composer": undefined;
 	"ui.chat.region.conversation": undefined;
+	"ui.chat.reply.quoted_text": { text: string };
 	"ui.chat.reply.remove": undefined;
+	"ui.chat.reply.remove_quote": { snippet: string };
 	"ui.chat.reply.replying_to": undefined;
 	"ui.chat.scroll_to_bottom.label": undefined;
 	"ui.chat.scroll_to_bottom.label_new_activity": undefined;

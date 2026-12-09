@@ -4343,7 +4343,8 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	}
 
 	/* The mirror's wash under a run that has a chip: the chip draws the edge. */
-	.lo-chip-surface[data-credential-chipped] {
+	.lo-chip-surface[data-credential-chipped],
+	.lo-chip-surface[data-quote-chipped] {
 		outline: none;
 	}
 }
@@ -4405,6 +4406,23 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 
 		to {
 			translate: 0 calc(var(--lo-credential-scroll-range, 0px) * -1);
+		}
+	}
+
+	.composer-dock-field [data-quote-chips] {
+		animation-name: lo-quote-chips-scroll;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: --lo-composer-field-scroll;
+	}
+
+	@keyframes lo-quote-chips-scroll {
+		from {
+			translate: 0 0;
+		}
+
+		to {
+			translate: 0 calc(var(--lo-quote-scroll-range, 0px) * -1);
 		}
 	}
 }

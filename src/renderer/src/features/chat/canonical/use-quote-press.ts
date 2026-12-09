@@ -33,10 +33,9 @@
  * with this one until someone fixes only one of them (§ 9 of `docs/branding.md`).
  */
 
-import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useCallback } from "react";
 import { v4 as uuidv4 } from "uuid";
-import { focusComposer } from "../composer-field";
+import { insertQuoteIntoComposer } from "../composer-field";
 import { hasHighlight } from "../utils/link-actions";
 import { quoteSelectionIn } from "./quote-model";
 
@@ -49,8 +48,6 @@ export function useQuotePress(
 	 */
 	fallbackText?: () => string | null,
 ): () => void {
-	const addReply = useConversationInputStore((state) => state.addReply);
-
 	return useCallback(() => {
 		/*
 		 * The highlight is read HERE, at the press, rather than carried from the
@@ -75,22 +72,26 @@ export function useQuotePress(
 		const text =
 			selection?.text ?? (hasHighlight() ? null : (fallbackText?.() ?? null));
 		if (!text) return;
-		addReply(conversationId, { id: uuidv4(), text });
+		const sourceRecordId =
+			turnRef.current
+				?.closest("[data-record-id]")
+				?.getAttribute("data-record-id") ?? undefined;
 		// The highlight has been answered; leaving it lit over text that is now
-		// also above the composer reads as two live selections.
+		// also in the composer reads as two live selections.
 		window.getSelection()?.removeAllRanges();
 		/*
-		 * THE PRESS HANDS THE CARET BACK (design round 1, D2; UX round 1, U1; QA
-		 * round 1, Q1).
+		 * THE PRESS INSERTS INLINE AT THE TRACKED CURSOR AND HANDS THE CARET BACK
+		 * (design round 1, D2; UX round 1, U1; QA round 1, Q1).
 		 *
-		 * Staging a quote is the moment the reader has committed to writing the
-		 * message it belongs to, and focus left on this button is not neutral:
-		 * see this module's header for the two things it broke. Slack and Linear
-		 * return focus to the composer for the same reason. The hand-off is the
-		 * composer's own `focusInput` (through `composer-field`) rather than a
-		 * `.focus()` here, so the "the user took the box" flag the ask gate reads
-		 * is cleared by the one function that owns it.
+		 * `insertQuoteIntoComposer` routes into the mounted composer's live
+		 * cursor-aware inserter (which also calls `focusInput` to clear the ask
+		 * gate's pointer flag) and falls back to the store + `focusComposer()` if
+		 * no composer is mounted for `conversationId`.
 		 */
-		focusComposer();
-	}, [addReply, conversationId, turnRef, fallbackText]);
+		insertQuoteIntoComposer(conversationId, {
+			id: uuidv4(),
+			text,
+			sourceRecordId,
+		});
+	}, [conversationId, turnRef, fallbackText]);
 }

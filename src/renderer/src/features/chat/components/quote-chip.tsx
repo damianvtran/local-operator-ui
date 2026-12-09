@@ -1,0 +1,116 @@
+import { t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
+import { Quote, X } from "lucide-react";
+import type { CSSProperties, DragEvent, FC, MouseEvent } from "react";
+
+/**
+ * The inline quote chip's visual surface role: identical material to
+ * `CREDENTIAL_CHIP_ROLE` (raised `.lo-chip-surface` with no border/outline at
+ * rest, no hover lift, and no `bg-*` utility that would override the per-scheme
+ * surface fill).
+ */
+export const QUOTE_CHIP_ROLE = cn(
+	"rounded-[3px] lo-chip-surface box-decoration-clone",
+);
+
+/** Machine-identity selector for a composer quote chip's remove button. */
+export const QUOTE_CHIP_REMOVE_SELECTOR = "[data-quote-chip-remove]";
+
+export type QuoteChipProps = {
+	/** Short single-line snippet displayed on the chip face. */
+	snippet: string;
+	/** Full verbatim quoted text exposed via native hover title (and sr-only inline). */
+	fullText: string;
+	/**
+	 * `"composer"` paints inside the composer's measured overlay plane;
+	 * `"inline"` paints in-flow inside a sent user message or aside question.
+	 */
+	mode: "composer" | "inline";
+	/** Matches the compact composer/aside type step (`text-body-sm`). */
+	small?: boolean;
+	/** True in composer mode when the textarea selection spans this chip. */
+	selected?: boolean;
+	/** Remove callback (composer only; absent on transcript/disabled chips). */
+	onClear?: (() => void) | null;
+	draggable?: boolean;
+	onDragStart?: (event: DragEvent<HTMLSpanElement>) => void;
+	onDragEnd?: (event: DragEvent<HTMLSpanElement>) => void;
+	onClick?: (event: MouseEvent<HTMLSpanElement>) => void;
+	onDoubleClick?: (event: MouseEvent<HTMLSpanElement>) => void;
+	className?: string;
+	style?: CSSProperties;
+};
+
+/**
+ * Shared inline quote chip rendered on both the composer overlay and sent
+ * transcript messages so quoted text keeps one consistent visual idiom before
+ * and after sending.
+ */
+export const QuoteChip: FC<QuoteChipProps> = ({
+	snippet,
+	fullText,
+	mode,
+	small = false,
+	selected = false,
+	onClear,
+	draggable,
+	onDragStart,
+	onDragEnd,
+	onClick,
+	onDoubleClick,
+	className,
+	style,
+}) => {
+	useI18nLocale();
+	return (
+		// biome-ignore lint/a11y/useKeyWithClickEvents: keyboard navigation and atomic selection are owned by the underlying composer <textarea> (Arrow/Shift+Arrow/Backspace/Delete); pointer clicks here simply place the textarea caret beside the chip.
+		<span
+			data-lo-quote-chip={mode}
+			draggable={draggable}
+			onDragStart={onDragStart}
+			onDragEnd={onDragEnd}
+			onClick={onClick}
+			onDoubleClick={onDoubleClick}
+			title={fullText}
+			style={style}
+			className={cn(
+				"inline-flex max-w-full items-center gap-1.5 px-2 text-ink",
+				QUOTE_CHIP_ROLE,
+				small ? "text-body-sm" : "text-body",
+				mode === "inline" && "align-middle",
+				mode === "composer" &&
+					selected &&
+					"outline-2 outline-accent -outline-offset-2",
+				className,
+			)}
+		>
+			<Quote aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
+			<span className="min-w-0 flex-1 truncate">{snippet}</span>
+			{onClear && (
+				<button
+					type="button"
+					draggable={false}
+					data-quote-chip-remove=""
+					aria-label={t("ui.chat.reply.remove_quote", { snippet })}
+					onMouseDown={(event) => {
+						// Keep clear-button clicks isolated from chip drag/click handlers.
+						event.stopPropagation();
+					}}
+					onClick={(event) => {
+						event.stopPropagation();
+						onClear();
+					}}
+					className="pointer-events-auto -mr-1 flex shrink-0 cursor-pointer items-center rounded-xs p-0.5 text-ink-muted hover:bg-elevated hover:text-ink focus-visible:outline-offset-1! active:bg-surface"
+				>
+					<X aria-hidden="true" className="size-3" />
+				</button>
+			)}
+			{mode === "inline" && (
+				<span className="sr-only">
+					{t("ui.chat.reply.quoted_text", { text: fullText })}
+				</span>
+			)}
+		</span>
+	);
+};

@@ -38,7 +38,11 @@ import { askPaintableAnswers } from "../ask-public-answers";
 import { askResponseSummary, askTimeoutSummary } from "../ask-queue";
 import { summaryFromArgs } from "../components/trace/tool-row-model";
 import { markdownToText } from "../utils/markdown-to-text";
-import { parseReplies } from "../utils/reply-utils";
+import {
+	parseInlineReplies,
+	parseReplies,
+	stripInlineReplies,
+} from "../utils/reply-utils";
 import { noticeText } from "./notice-copy";
 import { displayTextOf } from "./skill-row";
 import type { TranscriptRecord } from "./transcript-reducer";
@@ -108,6 +112,21 @@ function toolMarkdown(
 }
 
 /**
+ * Extract the visible source of a user turn for clipboard copy: strip inline
+ * `<reply-to>` blocks (leaving code fences/spans intact), falling back to the
+ * quoted text joined by blank lines only for quote-only turns.
+ */
+function userCopySourceFor(source: string): string {
+	const stripped = stripInlineReplies(source);
+	if (stripped.length > 0) return stripped;
+	return parseInlineReplies(source)
+		.filter((segment) => segment.kind === "quote")
+		.map((segment) => segment.text)
+		.filter(Boolean)
+		.join("\n\n");
+}
+
+/**
  * The visible words of a row, as plain text.
  *
  * A record kind this switch does not know fails the declared `string` return,
@@ -116,6 +135,7 @@ function toolMarkdown(
 export function copyTextForRecord(record: TranscriptRecord): string {
 	switch (record.kind) {
 		case "user":
+			return markdownToText(userCopySourceFor(visibleSourceFor(record)));
 		case "assistant":
 			return markdownToText(
 				parseReplies(visibleSourceFor(record)).remainingContent,
@@ -176,6 +196,7 @@ export function copyTextForRecord(record: TranscriptRecord): string {
 export function copyMarkdownForRecord(record: TranscriptRecord): string {
 	switch (record.kind) {
 		case "user":
+			return userCopySourceFor(visibleSourceFor(record));
 		case "assistant":
 			/*
 			 * The raw source, not the rendered text: a fence, a list and a table
