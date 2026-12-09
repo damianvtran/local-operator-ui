@@ -466,18 +466,24 @@ test("M-7 Windows: a stale enabled value is inert and names the unverified gate"
  * round 1, Q-3). This harness mounts no renderer, so on the dark path no file is
  * written at all; the assertion that matters is the empty `explicit` list.
  */
-test("M-8 a fresh profile starts translucent at 80 and records no explicit choice", () => {
+test("M-8 a fresh profile starts opaque (defaultEnabled: false) at 80 and records no explicit choice", () => {
 	const dir = profile(null);
 	const b = boot(dir);
 	try {
-		assert.equal(b.glass.capability.defaultEnabled, true);
-		assert.equal(b.glass.state.active, true);
+		assert.equal(b.glass.capability.defaultEnabled, false);
+		assert.equal(b.glass.state.active, false);
 		assert.equal(b.glass.settings.intensity, 80);
-		assert.equal(b.glass.settings.enabled, true);
+		assert.equal(b.glass.settings.enabled, false);
 		assert.deepEqual(
 			bgCalls(),
-			["#00000000"],
-			"the first paint is the transparent ground, not the palette one",
+			[COLORS.ground],
+			"the first paint is the palette ground, never transparent by default",
+		);
+		assert.equal(
+			electron.calls.filter((c) => c[0] === "vibrancy" || c[0] === "material")
+				.length,
+			0,
+			"no vibrancy material is created on a fresh default-OFF profile",
 		);
 		/*
 		 * No renderer here, so the dark path writes nothing. A real light launch may
@@ -539,7 +545,10 @@ test("M-9 an explicit OFF survives a launch, and a later unrelated write does no
 });
 
 test("M-10 a GPU drop at runtime falls back to opaque, and its return brings the user's setting back", async () => {
-	const dir = profile(null);
+	const dir = profile(
+		{ enabled: true, coverage: "full", intensity: 80, material: "window" },
+		{ version: 2, explicit: ["enabled"] },
+	);
 	const b = boot(dir);
 	try {
 		assert.equal(b.glass.state.active, true);
@@ -580,7 +589,10 @@ test("M-10 a GPU drop at runtime falls back to opaque, and its return brings the
 });
 
 test("M-11 the renderer's backdrop-filter answer is part of the gate, live", async () => {
-	const dir = profile(null);
+	const dir = profile(
+		{ enabled: true, coverage: "full", intensity: 80, material: "window" },
+		{ version: 2, explicit: ["enabled"] },
+	);
 	const b = boot(dir);
 	try {
 		assert.equal(b.glass.state.active, true);
@@ -609,20 +621,48 @@ test("M-11 the renderer's backdrop-filter answer is part of the gate, live", asy
 	}
 });
 
-test("M-12 a launch default is re-derived when the capability returns (R1-3)", async () => {
-	const dir = profile(null);
-	const b = boot(dir, { reduced: true });
+test("M-12 when Reduce transparency clears, an opted-in profile activates while a fresh default-OFF profile stays opaque (R1-3)", async () => {
+	const freshDir = profile(null);
+	const fresh = boot(freshDir, { reduced: true });
 	try {
-		assert.equal(b.glass.state.active, false);
-		assert.equal(b.glass.settings.enabled, false);
+		assert.equal(fresh.glass.state.active, false);
+		assert.equal(fresh.glass.settings.enabled, false);
 		electron.calls.length = 0;
 		electron.nativeTheme.prefersReducedTransparency = false;
 		electron.emitNativeThemeUpdated();
-		const after = await invoke("window-glass:get", b.window);
+		const afterFresh = await invoke("window-glass:get", fresh.window);
+		assert.equal(
+			afterFresh.settings.enabled,
+			false,
+			"an unset profile stays off because defaultEnabled is false",
+		);
+		assert.equal(afterFresh.active, false);
+		assert.equal(
+			existsSync(join(freshDir, "window-glass.json")),
+			false,
+			"the re-derivation did not turn today's default into an explicit choice",
+		);
+	} finally {
+		fresh.restore();
+		rmSync(freshDir, { recursive: true, force: true });
+	}
+
+	const optedInDir = profile(
+		{ enabled: true, coverage: "full", intensity: 80, material: "window" },
+		{ version: 2, explicit: ["enabled"] },
+	);
+	const optedIn = boot(optedInDir, { reduced: true });
+	try {
+		assert.equal(optedIn.glass.state.active, false);
+		assert.equal(optedIn.glass.settings.enabled, true);
+		electron.calls.length = 0;
+		electron.nativeTheme.prefersReducedTransparency = false;
+		electron.emitNativeThemeUpdated();
+		const after = await invoke("window-glass:get", optedIn.window);
 		assert.equal(
 			after.settings.enabled,
 			true,
-			"an unset enabled follows the capability back on, without a relaunch",
+			"an explicit ON activates live when Reduce transparency clears",
 		);
 		assert.equal(after.active, true);
 		assert.equal(after.restartRequired, false);
@@ -632,19 +672,17 @@ test("M-12 a launch default is re-derived when the capability returns (R1-3)", a
 			),
 			"the material is applied on the returning capability",
 		);
-		assert.equal(
-			existsSync(join(dir, "window-glass.json")),
-			false,
-			"the re-derivation did not turn today's default into an explicit choice",
-		);
 	} finally {
-		b.restore();
-		rmSync(dir, { recursive: true, force: true });
+		optedIn.restore();
+		rmSync(optedInDir, { recursive: true, force: true });
 	}
 });
 
 test("M-13 a GPU child-process death re-checks the capability (R1-5)", async () => {
-	const dir = profile(null);
+	const dir = profile(
+		{ enabled: true, coverage: "full", intensity: 80, material: "window" },
+		{ version: 2, explicit: ["enabled"] },
+	);
 	const b = boot(dir);
 	try {
 		electron.emitGpuInfoUpdate();

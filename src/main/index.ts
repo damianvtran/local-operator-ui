@@ -1195,12 +1195,13 @@ function createWindow(
 	 * THE WINDOW GLASS, resolved here for the reason the chrome is: its
 	 * construction half (a transparent first-paint ground and a vibrancy or
 	 * background material) has to be in the constructor options, before any
-	 * renderer exists. CAPABILITY-AWARE DEFAULT: with no persisted choice a Mac
-	 * that can composite the effect starts translucent at 80%; every platform the
-	 * gate refuses (Windows until verified, Linux, Reduce transparency, GPU off or
-	 * software-only, no backdrop blur) starts on the shipped opaque window - the
-	 * palette ground, plus darwin's inert `visualEffectState: "active"` (no
-	 * vibrancy, material or transparent ground). See `src/shared/window-glass.ts`.
+	 * renderer exists. OFF BY DEFAULT: with no persisted choice every launch
+	 * starts on the shipped opaque window (users on a capable Mac can opt in via
+	 * Settings, at 80% default intensity); every platform the gate refuses
+	 * (Windows until verified, Linux, Reduce transparency, GPU off or
+	 * software-only, no backdrop blur) stays opaque - the palette ground, plus
+	 * darwin's inert `visualEffectState: "active"` (no vibrancy, material or
+	 * transparent ground). See `src/shared/window-glass.ts`.
 	 *
 	 * The gate line is written once per launch (below) so a bug report can be
 	 * bucketed supported/unsupported and by reason without asking the user to run

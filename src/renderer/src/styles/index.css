@@ -866,6 +866,10 @@ html[data-glass]
 	margin-block-end: var(--workspace-frame-block-end);
 	border-radius: var(--workspace-frame-radius);
 	overflow: clip;
+	/* Keep descendant backdrop-filter blurs and scroll-driven mask-image passes
+	 * isolated inside the rounded inset so they never bleed across the frame
+	 * perimeter or tear against macOS vibrancy. */
+	isolation: isolate;
 	background-color: var(--lo-canvas);
 }
 
@@ -2798,7 +2802,7 @@ html [data-right-canvas-tab][role="tab"]:focus-visible {
 
 /*
  * ============================================================================
- * WINDOW GLASS (on by default where the machine can composite it; absent = off)
+ * WINDOW GLASS (off by default; opt-in where the machine can composite it; absent = off)
  * ============================================================================
  *
  * Everything here is gated on `html[data-glass]`, which `use-window-glass.ts`
@@ -3027,6 +3031,7 @@ html[data-glass~="pane"] [data-glass-region="pane-leaf"] {
  */
 html[data-glass~="sidebar"] [data-glass-region="sidebar"],
 html[data-glass~="sidebar"] [data-glass-region="page-sidebar"],
+html[data-glass~="sidebar"] [data-workspace-header],
 html[data-glass~="canvas"] [data-glass-region="canvas"],
 html[data-glass~="canvas"] [data-glass-region="canvas-content"],
 html[data-glass~="canvas"]
@@ -3270,6 +3275,29 @@ html[data-glass~="canvas"] [data-glass-block]:not([class~="bg-row-selected"]) {
 		var(--lo-ink) calc(var(--lo-glass-a-block-veil) * 100%),
 		transparent
 	);
+}
+/* Calm palette-toned glass surface for in-flow interactive panels (Overview
+ * card, AskBar): recesses on dark themes (`--lo-sunken`) and lifts softly on
+ * light themes (`--lo-surface`) via the derived lane tone instead of a bright
+ * white ink veil, while keeping row hover states alive inside. */
+html[data-glass~="canvas"] [data-glass-panel="subtle"] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-glass-lane-tone) calc(var(--lo-glass-a-lane) * 100%),
+		transparent
+	);
+	box-shadow: inset 0 0 0 1px
+		color-mix(in srgb, var(--lo-hairline) 65%, transparent);
+}
+/* Isolate scroll-masked lists over vibrancy so fast scrolling never tears strips
+ * across the native translucent backdrop. */
+html[data-glass]
+	:is(
+		[data-lo-sidebar-edge-cues],
+		[data-lo-pane-edge-cues],
+		[data-workspace-inset] [data-lo-canonical-transcript]
+	) {
+	isolation: isolate;
 }
 
 /*
@@ -3516,25 +3544,36 @@ html[data-glass~="sidebar"]
 	background-repeat: no-repeat;
 }
 
-/* The filled blur would show through the translucent writing well. Use only
- * an exterior shadow on glass so the field tint still meets its contrast floor. */
+/* No drop halo under translucent glass — a dark blur bleeds muddy grey over
+ * the translucent canvas backing. */
 html[data-glass~="pane"] .composer-dock::before,
 html[data-glass] [data-glass-region="mini-ground"] .composer-dock::before {
 	inset: 0;
 	background: none;
 	filter: none;
-	box-shadow: 0 5px 12px -6px var(--composer-dock-underprint);
+	box-shadow: none;
 }
 
-/* No second raw ground over window glass. The well uses the normal field
- * coverage below, while the shelf takes only a lighter tint of the same ink. */
+/* No specular gradient or bright ink boost on the outer dock shelf over glass:
+ * use the palette-derived recessed lane tone so dark themes stay calm and light
+ * themes stay soft. */
 html[data-glass~="pane"] .composer-dock::after,
 html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
+	background-image: none;
 	background-color: color-mix(
 		in srgb,
-		var(--lo-ink) calc(var(--lo-glass-a-field) * 50%),
+		var(--lo-glass-lane-tone, var(--lo-sunken))
+			calc(var(--lo-glass-a-lane, 0.35) * 85%),
 		transparent
 	);
+}
+
+/* Strip the solid-mode white specular ridge and wash from the editor well on
+ * glass so it does not stack on top of `[data-glass-region="composer"]`'s
+ * `--lo-glass-a-field` tint. */
+html[data-glass~="pane"] .composer-dock-editor,
+html[data-glass] [data-glass-region="mini-ground"] .composer-dock-editor {
+	background-image: none;
 }
 
 /* Textareas can match :focus-visible on click or autofocus. Use the ink

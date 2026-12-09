@@ -58,12 +58,12 @@ import { readJson, writeJsonAtomic } from "./browser/atomic-json";
  * them true. It is released the moment glass goes inactive, and never touched by a
  * launch whose glass is inactive - the shipped opaque path is unchanged.
  *
- * THE DEFAULT IS CAPABILITY-AWARE (criterion: default flip, unset-only). A launch
- * with no stored choice gets `defaultGlassSettings(capability)` - enabled at 80%
- * on a Mac that can composite it, off everywhere the gate says no. A stored file
- * records WHICH fields the user chose (`explicit`); only fields absent from that
- * list are filled by today's default, so an explicit off or an explicit 50 is
- * never rewritten by a later default change.
+ * THE DEFAULT IS OFF (opt-in on capable machines). A launch with no stored
+ * choice gets `defaultGlassSettings(capability)` - disabled at 80% intensity
+ * until the user opts in on a capable Mac, and off everywhere the gate says no.
+ * A stored file records WHICH fields the user chose (`explicit`); only fields
+ * absent from that list are filled by today's default, so an explicit ON/OFF or
+ * an explicit 50 is never rewritten by a later default change.
  */
 
 export function windowGlassFilePath(userDataDir: string): string {
@@ -83,8 +83,8 @@ type PersistedGlass = {
  * feature status reads `disabled_software` on a perfectly capable Mac (probe on
  * Electron 44.3.0 / macOS 27.0: pre-ready and ready both `disabled_software`;
  * the event then reads `enabled`). Reading it at launch therefore cannot tell
- * "this machine cannot composite" from "the GPU has not answered yet", and the
- * default-on flip would open opaque and turn glass on a moment later. Until the
+ * "this machine cannot composite" from "the GPU has not answered yet", and an
+ * opted-in launch would open opaque and turn glass on a moment later. Until the
  * event, the status is UNKNOWN and the gate stays optimistic; the event itself
  * re-decides (`attachWindowGlass` listens).
  */

@@ -14,10 +14,11 @@ export function BrowserWorkspaceBody({
 }) {
 	const dockRow = (
 		<div
+			data-glass-plane={!isRoutePage ? "clear" : undefined}
 			className={cn(
 				"flex min-h-0 grow",
 				!isRoutePage &&
-					"bg-elevated [padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
+					"[padding-block-end:calc(var(--workspace-frame-radius,10px)*0.3)] [padding-inline-end:calc(var(--workspace-frame-radius,10px)*0.3)]",
 			)}
 			ref={dockRowRef}
 		>

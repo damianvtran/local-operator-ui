@@ -9,7 +9,7 @@
 		"role": "Help paragraph under the toggle",
 		"tone": "Plain, reassuring second person.",
 		"length": "Wrapping paragraph in the settings column; no length cap, keep every fact.",
-		"note": "Explains the effect, that it is enabled by default on macOS and off elsewhere, and that text stays readable because the slider's far end is limited per theme. Plain language only: no mention of floors, capabilities or contracts."
+		"note": "Explains the effect, that it is off by default and can be turned on whenever the system supports it, and that text stays readable because the slider's far end is limited per theme. Plain language only: no mention of floors, capabilities or contracts."
 	},
 	"ui.settings.appearance.window_glass.restart_needed": {
 		"role": "Inline notice",

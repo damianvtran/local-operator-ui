@@ -126,18 +126,20 @@ export const GLASS_STATE_ALPHA = {
  * The block veil's step off the canvas glass.
  *
  * A BLOCK is text-bearing content whose fill was its ONLY boundary on the flat
- * system (the user message bubble: `messageSurface`, floored at ΔE00 4.0 off
- * canvas; project cards, hub cards). On glass the flat role has no usable
- * answer: `messageSurface` itself measures 0.77 dark / 0.46 light as an alpha
- * floor and collapses to ΔE00 0.9-1.2 off the canvas on rosewood/oneLight/
- * iceberg - a bubble that vanishes. So the block's fill becomes a RELATIVE
- * overlay: the palette's `ink` at the smallest alpha that still steps ΔE00 4.0
- * off the canvas glass at ITS floor, over the worst measured backdrop. Like a
- * state overlay it does not scale with the slider (the ground beneath moves, the
- * step stays >= 4.0), and it is painted once: a well never sits under a veiled
- * block (`docs/branding.md`, the alpha-owning law).
+ * system (the user message bubble: `messageSurface`; project cards, hub cards).
+ * On glass the flat role has no usable answer: `messageSurface` itself measures
+ * 0.77 dark / 0.46 light as an alpha floor and collapses to ΔE00 0.9-1.2 off the
+ * canvas on rosewood/oneLight/iceberg - a bubble that vanishes. So the block's
+ * fill becomes a RELATIVE overlay: the palette's `ink` at the smallest alpha
+ * that still steps ΔE00 2.5 off the canvas glass at ITS floor (matching
+ * `GLASS_STATE_STEP.selected`), over the worst measured backdrop. Keeping the
+ * step at 2.5 rather than 4.0 keeps user message bubbles, project cards and hub
+ * cards clearly distinct from the canvas without turning them bright milky grey
+ * on dark themes. Like a state overlay it does not scale with the slider (the
+ * ground beneath moves, the step stays >= 2.5), and it is painted once: a well
+ * never sits under a veiled block (`docs/branding.md`, the alpha-owning law).
  */
-export const GLASS_BLOCK_VEIL_STEP = 4.0;
+export const GLASS_BLOCK_VEIL_STEP = 2.5;
 export const GLASS_STATE_STEP = { hover: 1.5, selected: 2.5, field: 1.5 };
 
 /**

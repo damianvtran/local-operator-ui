@@ -1,6 +1,6 @@
 {
 	"ui.settings.appearance.window_glass.label": "Translucent window",
-	"ui.settings.appearance.window_glass.description": "Lets your desktop show through the app window, blurred by the system. On by default on macOS where the system supports it, and off elsewhere. Text stays readable on every theme: the slider stops before any theme's text gets hard to read.",
+	"ui.settings.appearance.window_glass.description": "Lets your desktop show through the app window, blurred by the system. Off by default; turn it on whenever your system supports it. Text stays readable on every theme: the slider stops before any theme's text gets hard to read.",
 	"ui.settings.appearance.window_glass.restart_needed": "Restart Local Operator to apply this change. The window keeps its current look until then.",
 	"ui.settings.appearance.window_glass.unsupported_reduced_transparency": "Translucent window is unavailable because Reduce transparency is on in your system accessibility settings. Turn it off there to enable this control.",
 	"ui.settings.appearance.window_glass.unsupported_windows_too_old": "Translucent window needs Windows 11 version 22H2 or later.",

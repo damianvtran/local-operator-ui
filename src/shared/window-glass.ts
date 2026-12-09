@@ -2,8 +2,9 @@
  * Window glass: the OS-drawn translucent window background, as pure decisions.
  *
  * WHAT THIS IS. An appearance setting that lets the desktop show through the app
- * window, blurred by the operating system: ON BY DEFAULT where the machine can
- * composite it (macOS, verified here), off and greyed everywhere else. AppKit vibrancy on
+ * window, blurred by the operating system: OFF BY DEFAULT across all platforms
+ * (opt-in on macOS where the machine can composite it; off and greyed everywhere
+ * else). AppKit vibrancy on
  * macOS (which already renders with the new Liquid Glass materials on macOS 26+) and
  * Windows 11's `backgroundMaterial` (mica / acrylic / tabbed). It is the same split
  * `window-chrome.ts` makes, for the same reason: MAIN has to know the answer BEFORE
@@ -68,9 +69,9 @@ export type GlassMaterial =
 export type GlassScheme = "dark" | "light";
 
 export type GlassSettings = {
-	/** The master switch. The EFFECTIVE launch default is capability-aware
-	 * (`defaultGlassSettings`): on where the machine can composite it, off where it
-	 * cannot. An unset value must never be read as an explicit OFF. */
+	/** The master switch. Defaults to OFF (`defaultGlassSettings`) so new installs
+	 * start on the solid ground; users on supported machines can turn it on at any
+	 * time. An unset value must never be read as an explicit choice. */
 	enabled: boolean;
 	coverage: GlassCoverage;
 	/** 0 = frosted (most opaque), 100 = see-through (down to the alpha floor). */
@@ -124,10 +125,9 @@ export type GlassCapability = {
 	/** macOS 26+: vibrancy renders with the Liquid Glass materials. A label only. */
 	liquid: boolean;
 	/**
-	 * Whether a launch with NO stored choice turns the effect on. True only where
-	 * the platform mechanism is both available and verified by this project:
-	 * macOS. Windows and Linux stay off until they are verified (see
-	 * `glassCapabilityFor`), so the default flip cannot be an unverified claim.
+	 * Whether a launch with NO stored choice turns the effect on. Currently false
+	 * on all platforms so new installs start on the solid ground and users opt in
+	 * explicitly on supported machines (macOS).
 	 */
 	defaultEnabled: boolean;
 	/**
@@ -271,7 +271,7 @@ export function glassCapabilityFor(input: {
 			materials: GLASS_MAC_MATERIALS,
 			defaultMaterial: "window",
 			liquid: (version[0] ?? 0) >= 26,
-			defaultEnabled: true,
+			defaultEnabled: false,
 			liveToggle: true,
 		};
 	}

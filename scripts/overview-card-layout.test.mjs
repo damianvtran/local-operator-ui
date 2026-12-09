@@ -1151,6 +1151,7 @@ test("Wave 1 remediation guards: focus fallback, glass-overlay attrs, switch rol
 	assert.ok(overlayCard);
 	assert.equal(overlayCard.getAttribute("tabindex"), "-1");
 	assert.equal(overlayCard.getAttribute("data-glass-overlay"), "");
+	assert.equal(overlayCard.getAttribute("data-glass-panel"), null);
 
 	await mounted.render(
 		createElement(
@@ -1162,6 +1163,8 @@ test("Wave 1 remediation guards: focus fallback, glass-overlay attrs, switch rol
 		'[data-overview-card="expanded"]',
 	);
 	assert.equal(siblingCard?.getAttribute("data-glass-overlay"), null);
+	assert.equal(siblingCard?.getAttribute("data-glass-panel"), "subtle");
+	assert.equal(siblingCard?.getAttribute("data-glass-block"), null);
 
 	// 2. Customize popover uses valid role="switch" (never role="menuitemcheckbox", m2).
 	const overviewSrc = read(

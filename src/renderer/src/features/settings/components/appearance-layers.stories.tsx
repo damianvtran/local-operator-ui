@@ -108,7 +108,7 @@ const SAMPLE_GLASS: WindowGlassState = {
 		materials: ["window", "menu", "popover"],
 		defaultMaterial: "window",
 		liquid: false,
-		defaultEnabled: true,
+		defaultEnabled: false,
 		liveToggle: true,
 	},
 	settings: {
