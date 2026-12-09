@@ -61,7 +61,8 @@ const bundle = await build({
 		contents: [
 			'export * from "./src/renderer/src/features/chat/canonical/quote-model";',
 			'export * from "./src/renderer/src/features/chat/canonical/quote-anchor";',
-			'export { parseReplies } from "./src/renderer/src/features/chat/utils/reply-utils";',
+			'export { parseReplies, parseInlineReplies, extractInlineQuotes, stripInlineReplies } from "./src/renderer/src/features/chat/utils/reply-utils";',
+			'export { formatQuoteMarker } from "./src/renderer/src/features/chat/components/quote-composer";',
 			'export { buildSendPayload } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -128,6 +129,10 @@ const {
 	overlap,
 	QUOTE_CONTROL_GAP,
 	parseReplies,
+	parseInlineReplies,
+	extractInlineQuotes,
+	stripInlineReplies,
+	formatQuoteMarker,
 	buildSendPayload,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
@@ -1170,4 +1175,36 @@ test("the scrolled content column does not fake room above the pane", () => {
 	});
 	assert.equal(placed.placement, "below");
 	assert.equal(placed.top, 2320);
+});
+
+/* ---- interleaved inline quotes round trip ------------------------------ */
+
+test("interleaved inline quotes round-trip through buildSendPayload and parseInlineReplies", () => {
+	const first = "row 1 had null tenant_id";
+	const second = "four hundred rows succeeded\n\nno errors logged";
+	const marker1 = formatQuoteMarker(1, first);
+	const marker2 = formatQuoteMarker(2, second);
+	const draft = `First ${marker1} fix this, then ${marker2} verify.`;
+	const payload = buildSendPayload(draft, [
+		{ id: "r1", index: 1, text: first },
+		{ id: "r2", index: 2, text: second },
+	]);
+	assert.equal(
+		payload,
+		`First <reply-to>${first}</reply-to> fix this, then <reply-to>${second}</reply-to> verify.`,
+	);
+	const segments = parseInlineReplies(payload);
+	assert.deepEqual(segments, [
+		{ kind: "text", text: "First " },
+		{ kind: "quote", text: first },
+		{ kind: "text", text: " fix this, then " },
+		{ kind: "quote", text: second },
+		{ kind: "text", text: " verify." },
+	]);
+	const extracted = extractInlineQuotes(payload);
+	assert.equal(extracted.quotes.length, 2);
+	assert.equal(extracted.quotes[0].text, first);
+	assert.equal(extracted.quotes[1].text, second);
+	assert.equal(extracted.plainBody, "First fix this, then verify.");
+	assert.equal(stripInlineReplies(payload), "First fix this, then verify.");
 });

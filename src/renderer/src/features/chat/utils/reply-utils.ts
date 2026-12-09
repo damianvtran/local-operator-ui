@@ -96,3 +96,348 @@ export const parseReplies = (
 	// run left behind - the join newline, any blank line - is not content.
 	return { replies, remainingContent: rest.trim() };
 };
+
+/**
+ * Display-unit budget for an inline quote snippet (before the ellipsis when
+ * truncated). Wide East Asian glyphs and emoji count as 2 units so CJK/emoji
+ * quotes keep roughly the same rendered width as Latin ones.
+ */
+export const QUOTE_SNIPPET_BUDGET = 26;
+
+const EXTENDED_PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
+
+function codePointDisplayUnits(char: string): number {
+	const cp = char.codePointAt(0);
+	if (cp === undefined) return 0;
+	// Zero-width joiners and variation selectors do not consume visual width.
+	if (cp === 0x200d || cp === 0xfe0e || cp === 0xfe0f) return 0;
+	// Regional indicator symbols (flags) and pictographic emoji render wide.
+	if ((cp >= 0x1f1e6 && cp <= 0x1f1ff) || EXTENDED_PICTOGRAPHIC.test(char)) {
+		return 2;
+	}
+	// East Asian Wide and Fullwidth ranges (CJK, Hiragana, Katakana, Hangul).
+	if (
+		(cp >= 0x1100 && cp <= 0x115f) ||
+		cp === 0x2329 ||
+		cp === 0x232a ||
+		(cp >= 0x2e80 && cp <= 0x303e) ||
+		(cp >= 0x3040 && cp <= 0xa4cf) ||
+		(cp >= 0xac00 && cp <= 0xd7a3) ||
+		(cp >= 0xf900 && cp <= 0xfaff) ||
+		(cp >= 0xfe10 && cp <= 0xfe19) ||
+		(cp >= 0xfe30 && cp <= 0xfe6f) ||
+		(cp >= 0xff00 && cp <= 0xff60) ||
+		(cp >= 0xffe0 && cp <= 0xffe6) ||
+		(cp >= 0x20000 && cp <= 0x2fffd) ||
+		(cp >= 0x30000 && cp <= 0x3fffd)
+	) {
+		return 2;
+	}
+	return 1;
+}
+
+/**
+ * Condense arbitrary quoted text into a single-line snippet for an inline chip.
+ *
+ * Literal right double quotation marks (`”`) are replaced with ASCII `"` so the
+ * composer marker's closing delimiter (`”]`) can never appear inside a snippet.
+ */
+export function quoteSnippet(text: string): string {
+	const collapsed = text
+		.trim()
+		.replace(/\s+/g, " ")
+		.replace(/\u201D/g, '"');
+	if (!collapsed) return "";
+	const chars = Array.from(collapsed);
+	let total = 0;
+	for (const ch of chars) total += codePointDisplayUnits(ch);
+	if (total <= QUOTE_SNIPPET_BUDGET) return collapsed;
+
+	const limit = QUOTE_SNIPPET_BUDGET - 1;
+	let used = 0;
+	let out = "";
+	for (const ch of chars) {
+		const width = codePointDisplayUnits(ch);
+		if (used + width > limit) break;
+		out += ch;
+		used += width;
+	}
+	// Never strand a trailing space or ZWJ immediately before the ellipsis.
+	return `${out.replace(TRAILING_WS_OR_ZWJ_RE, "")}\u2026`;
+}
+
+export type InlineReplySegment =
+	| { kind: "text"; text: string }
+	| { kind: "quote"; text: string };
+
+const TRAILING_WS_OR_ZWJ_RE = /[\s\u200D]+$/u;
+const LEADING_HSPACE_RE = /^[ \t]+/;
+const LEADING_NEWLINES_RE = /^\n+/;
+const TRAILING_HSPACE_RE = /[ \t]+$/;
+
+const REPLY_OPEN = "<reply-to>";
+const REPLY_CLOSE = "</reply-to>";
+
+/**
+ * Scan a fenced code block starting at `lineStart` (`content[lineStart]` is the
+ * start of a line). Returns the index immediately after the closing fence line
+ * (or `content.length` if the fence runs to EOF), or `-1` if `lineStart` does
+ * not open a CommonMark fence.
+ */
+function scanFencedCodeBlock(content: string, lineStart: number): number {
+	let i = lineStart;
+	let spaces = 0;
+	while (i < content.length && content[i] === " " && spaces < 3) {
+		i += 1;
+		spaces += 1;
+	}
+	const marker = content[i];
+	if (marker !== "`" && marker !== "~") return -1;
+	let fenceLen = 0;
+	while (i < content.length && content[i] === marker) {
+		i += 1;
+		fenceLen += 1;
+	}
+	if (fenceLen < 3) return -1;
+
+	const lineEnd = content.indexOf("\n", i);
+	const infoEnd = lineEnd === -1 ? content.length : lineEnd;
+	// CommonMark: backtick fence info strings cannot contain backticks.
+	if (marker === "`" && content.slice(i, infoEnd).includes("`")) return -1;
+	if (lineEnd === -1) return content.length;
+
+	let cursor = lineEnd + 1;
+	while (cursor < content.length) {
+		const nextNl = content.indexOf("\n", cursor);
+		const endOfLine = nextNl === -1 ? content.length : nextNl;
+		let j = cursor;
+		let closeSpaces = 0;
+		while (j < endOfLine && content[j] === " " && closeSpaces < 3) {
+			j += 1;
+			closeSpaces += 1;
+		}
+		let closeLen = 0;
+		while (j < endOfLine && content[j] === marker) {
+			j += 1;
+			closeLen += 1;
+		}
+		if (closeLen >= fenceLen) {
+			while (
+				j < endOfLine &&
+				(content[j] === " " || content[j] === "\t" || content[j] === "\r")
+			) {
+				j += 1;
+			}
+			if (j === endOfLine) {
+				return nextNl === -1 ? content.length : nextNl + 1;
+			}
+		}
+		if (nextNl === -1) break;
+		cursor = nextNl + 1;
+	}
+	return content.length;
+}
+
+/**
+ * Scan an inline code span starting at a backtick run at `pos`. Returns the
+ * index immediately after the matching closing backtick run, or `-1` if no
+ * matching closer exists before a blank-line paragraph break.
+ */
+function scanInlineCodeSpan(content: string, pos: number): number {
+	let ticks = 0;
+	while (pos + ticks < content.length && content[pos + ticks] === "`") {
+		ticks += 1;
+	}
+	let cursor = pos + ticks;
+	while (cursor < content.length) {
+		// CommonMark inline code spans cannot cross a blank line.
+		if (content[cursor] === "\n" && content[cursor + 1] === "\n") return -1;
+		if (content[cursor] === "`") {
+			let run = 0;
+			while (cursor + run < content.length && content[cursor + run] === "`") {
+				run += 1;
+			}
+			if (run === ticks) return cursor + run;
+			cursor += run;
+			continue;
+		}
+		cursor += 1;
+	}
+	return -1;
+}
+
+/**
+ * Parse `<reply-to>...</reply-to>` blocks anywhere in a user message while
+ * leaving occurrences inside fenced code blocks and inline code spans verbatim.
+ *
+ * Unlike `parseReplies` (which is anchored to the leading prefix and stays the
+ * authority for assistant rows and legacy callers), this supports interleaved
+ * inline quotes placed before, between, and after prose.
+ */
+export function parseInlineReplies(content: string): InlineReplySegment[] {
+	if (!content) return [];
+	if (!content.includes(REPLY_OPEN)) {
+		return [{ kind: "text", text: content }];
+	}
+
+	const segments: InlineReplySegment[] = [];
+	let plainStart = 0;
+	let pos = 0;
+
+	const flushPlain = (end: number) => {
+		if (end <= plainStart) return;
+		const text = content.slice(plainStart, end);
+		const prev = segments[segments.length - 1];
+		if (prev && prev.kind === "text") {
+			prev.text += text;
+		} else {
+			segments.push({ kind: "text", text });
+		}
+	};
+
+	while (pos < content.length) {
+		if (pos === 0 || content[pos - 1] === "\n") {
+			const fenceEnd = scanFencedCodeBlock(content, pos);
+			if (fenceEnd !== -1) {
+				pos = fenceEnd;
+				continue;
+			}
+		}
+		if (content[pos] === "`") {
+			const codeEnd = scanInlineCodeSpan(content, pos);
+			if (codeEnd !== -1) {
+				pos = codeEnd;
+				continue;
+			}
+			// Skip the unmatched backtick run as plain text so we don't re-scan
+			// shorter prefixes of the same run.
+			while (pos < content.length && content[pos] === "`") pos += 1;
+			continue;
+		}
+		if (content.startsWith(REPLY_OPEN, pos)) {
+			const bodyStart = pos + REPLY_OPEN.length;
+			const closeIdx = content.indexOf(REPLY_CLOSE, bodyStart);
+			if (closeIdx !== -1) {
+				flushPlain(pos);
+				segments.push({
+					kind: "quote",
+					text: content.slice(bodyStart, closeIdx),
+				});
+				pos = closeIdx + REPLY_CLOSE.length;
+				plainStart = pos;
+				continue;
+			}
+		}
+		pos += 1;
+	}
+
+	flushPlain(content.length);
+	return segments;
+}
+
+export type InlineQuoteEntry = {
+	index: number;
+	text: string;
+	snippet: string;
+};
+
+export const INLINE_QUOTE_SENTINEL_END = "\uE001";
+
+function normalizeStrippedSegments(
+	segments: readonly InlineReplySegment[],
+): string {
+	let out = "";
+	let prevWasQuote = false;
+	for (const segment of segments) {
+		if (segment.kind === "quote") {
+			prevWasQuote = true;
+			continue;
+		}
+		let chunk = segment.text;
+		if (prevWasQuote) {
+			if (out === "" || out.endsWith("\n")) {
+				// Leading quote(s) on the message or on a line: drop the separator
+				// space or newline that immediately followed the removed block.
+				chunk = chunk.replace(LEADING_HSPACE_RE, "");
+				if (out === "" && chunk.startsWith("\n")) {
+					chunk = chunk.replace(LEADING_NEWLINES_RE, "");
+				}
+			} else if (out.endsWith(" ") && chunk.startsWith(" ")) {
+				chunk = chunk.slice(1);
+			} else if (out.endsWith(" ") && chunk.startsWith("\n")) {
+				out = out.slice(0, -1);
+			}
+			prevWasQuote = false;
+		}
+		out += chunk;
+	}
+	if (prevWasQuote) {
+		out = out.replace(TRAILING_HSPACE_RE, "");
+	}
+	return out.trim();
+}
+
+/**
+ * Extract inline `<reply-to>` blocks from a user message and replace each with
+ * a collision-free private-use sentinel so `remarkInlineQuotes` can turn only
+ * genuine quote blocks into inline `<QuoteChip>` elements inside the rendered
+ * Markdown tree without touching code fences or inline code spans.
+ */
+export function extractInlineQuotes(content: string): {
+	markdown: string;
+	quotes: InlineQuoteEntry[];
+	plainBody: string;
+	sentinelPrefix: string;
+} {
+	const segments = parseInlineReplies(content);
+	const hasQuote = segments.some((segment) => segment.kind === "quote");
+	if (!hasQuote) {
+		return {
+			markdown: content,
+			quotes: [],
+			plainBody: content.trim(),
+			sentinelPrefix: "",
+		};
+	}
+
+	let sentinelPrefix = "\uE000LOQ:";
+	let salt = 1;
+	while (content.includes(sentinelPrefix)) {
+		sentinelPrefix = `\uE000LOQ${salt}:`;
+		salt += 1;
+	}
+
+	const quotes: InlineQuoteEntry[] = [];
+	let markdown = "";
+	for (const segment of segments) {
+		if (segment.kind === "text") {
+			markdown += segment.text;
+		} else {
+			const index = quotes.length;
+			quotes.push({
+				index,
+				text: segment.text,
+				snippet: quoteSnippet(segment.text),
+			});
+			markdown += `${sentinelPrefix}${index}${INLINE_QUOTE_SENTINEL_END}`;
+		}
+	}
+
+	return {
+		markdown,
+		quotes,
+		plainBody: normalizeStrippedSegments(segments),
+		sentinelPrefix,
+	};
+}
+
+/**
+ * Remove all inline `<reply-to>...</reply-to>` blocks from a user message
+ * (preserving fenced code blocks and inline code spans) and normalize the
+ * whitespace left around each removed block.
+ */
+export function stripInlineReplies(content: string): string {
+	const segments = parseInlineReplies(content);
+	if (!segments.some((segment) => segment.kind === "quote")) return content;
+	return normalizeStrippedSegments(segments);
+}

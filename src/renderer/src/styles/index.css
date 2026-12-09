@@ -4382,6 +4382,25 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	}
 }
 
+/*
+ * Variant for a `.lo-chip-surface` chip mounted on a `bg-sunken` host (such as
+ * `/btw`'s `AsideQuestion` panel): in light mode `.lo-chip-surface`'s default
+ * `sunken` fill collides 1.00:1 (ΔE00 = 0.00) with its ground, so this lifts
+ * the light fill to `elevated` (worst ΔE00 6.07 off `sunken` across all 18
+ * light palettes; ink >= 9.14:1, accent >= 5.38:1 on every sheen stop) while
+ * keeping the raised dark mix (worst ΔE00 9.15 off `sunken` across all 41 dark
+ * palettes). Kept in its own `@layer components` block so `.lo-chip-surface`'s
+ * rule slice stays isolated.
+ */
+@layer components {
+	.lo-chip-surface-on-sunken {
+		background-color: light-dark(
+			var(--lo-elevated),
+			color-mix(in oklab, var(--lo-ink) 6%, var(--lo-elevated))
+		);
+	}
+}
+
 @media (forced-colors: active) {
 	.lo-chip-surface {
 		background-image: none;
@@ -4390,7 +4409,8 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	}
 
 	/* The mirror's wash under a run that has a chip: the chip draws the edge. */
-	.lo-chip-surface[data-credential-chipped] {
+	.lo-chip-surface[data-credential-chipped],
+	.lo-chip-surface[data-quote-chipped] {
 		outline: none;
 	}
 }
@@ -4452,6 +4472,23 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 
 		to {
 			translate: 0 calc(var(--lo-credential-scroll-range, 0px) * -1);
+		}
+	}
+
+	.composer-dock-field [data-quote-chips] {
+		animation-name: lo-quote-chips-scroll;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: --lo-composer-field-scroll;
+	}
+
+	@keyframes lo-quote-chips-scroll {
+		from {
+			translate: 0 0;
+		}
+
+		to {
+			translate: 0 calc(var(--lo-quote-scroll-range, 0px) * -1);
 		}
 	}
 }

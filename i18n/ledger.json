@@ -2281,30 +2281,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "054bb7a63df147f32a9541c9f86d167b05d272665f507103de6917f7b511b804",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "7f958275e0d8f7b11825f3a5a91d88a43381fef40814a63386f0b17a99ba29e8",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "13fa79f1eb37-es-chat",
+					"instance": "12543e0854f3-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-es-chat.json",
-					"receipt_sha256": "a012b0af69d916fb17c8094583c812b0a035272b2571973d4bc71b715c119913",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-es.json",
+					"receipt_sha256": "1fe49b9cc1eb82c5c6ccb8e3ae42dcdafa43acf24e76199764483016eafa8a50",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -2714,6 +2714,29 @@
 							},
 							"receipt": "i18n/receipts/a9ee8572dff0.json",
 							"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "054bb7a63df147f32a9541c9f86d167b05d272665f507103de6917f7b511b804",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "13fa79f1eb37-es-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-es-chat.json",
+							"receipt_sha256": "a012b0af69d916fb17c8094583c812b0a035272b2571973d4bc71b715c119913",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -17213,30 +17236,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "ff049c1c17df7f54a366c471b85aa935be85ae82cec985eea4b68e1c16adc4bd",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "95ccab6423eca2fb3977a8797362a34b105274c90686a6721faee8ae8903084f",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat.scroll_to_bottom.label_new_activity"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
-					"result": "clean-with-findings",
-					"instance": "13fa79f1eb37-fr-chat",
+					"model": "google/gemini",
+					"date": "2026-12-09",
+					"result": "clean",
+					"instance": "12543e0854f3-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-fr-chat.json",
-					"receipt_sha256": "71a8f943ec6b52d0c8dc5f134df9e4216fecc65ea78d964a46a45b44a09aebb0",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-fr.json",
+					"receipt_sha256": "adc797c8696242240065cf4573aa8e502b14b32ace60acba81e312130fcadc78",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -17646,6 +17669,29 @@
 							},
 							"receipt": "i18n/receipts/16655c1d1913.json",
 							"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "ff049c1c17df7f54a366c471b85aa935be85ae82cec985eea4b68e1c16adc4bd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean-with-findings",
+							"instance": "13fa79f1eb37-fr-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-fr-chat.json",
+							"receipt_sha256": "71a8f943ec6b52d0c8dc5f134df9e4216fecc65ea78d964a46a45b44a09aebb0",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -32746,30 +32792,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "9fbd206020492714da5cb39dfb1f7fdb0842c3d7d1f8ad80cab60885ebaf2821",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "767159f79bd867f7a481d55aa5c9c10f4d9406923877bdee3ed42e12451c39c8",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "13fa79f1eb37-hi-chat",
+					"instance": "12543e0854f3-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-hi-chat.json",
-					"receipt_sha256": "b9db097363e4da191981ad0aa3de2e33b063ce039c89812cf3f489724d548526",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-hi.json",
+					"receipt_sha256": "c28c6210ea65c77c1a71d1b9a14a17c4e97bba4dab1cdcf6bf39fefde6f83f19",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -33158,6 +33204,29 @@
 							},
 							"receipt": "i18n/receipts/6c6609d4af4d.json",
 							"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "9fbd206020492714da5cb39dfb1f7fdb0842c3d7d1f8ad80cab60885ebaf2821",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "13fa79f1eb37-hi-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-hi-chat.json",
+							"receipt_sha256": "b9db097363e4da191981ad0aa3de2e33b063ce039c89812cf3f489724d548526",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -47857,30 +47926,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "d370ffa5775e6bdb3a8be65b4060397e6bc520cfec78c690afdb5f479532881b",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "55dfd4cb731b9d244119eaa1eae4245a2f16c6b4064ae12ba3478f8e5ef2288d",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
-					"result": "clean-with-findings",
-					"instance": "13fa79f1eb37-ru-chat",
+					"model": "google/gemini",
+					"date": "2026-12-09",
+					"result": "clean",
+					"instance": "12543e0854f3-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-ru-chat.json",
-					"receipt_sha256": "52f718906cc872a29fe881bffeb86ea78287befb0cf3c810915bd23e56bb1c37",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-ru.json",
+					"receipt_sha256": "baed24aa825044900cecb5b2862b9e50564448be55de4be942e611695cd38537",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -48291,6 +48360,29 @@
 							},
 							"receipt": "i18n/receipts/2c6807f03acd.json",
 							"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "d370ffa5775e6bdb3a8be65b4060397e6bc520cfec78c690afdb5f479532881b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean-with-findings",
+							"instance": "13fa79f1eb37-ru-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-ru-chat.json",
+							"receipt_sha256": "52f718906cc872a29fe881bffeb86ea78287befb0cf3c810915bd23e56bb1c37",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -62837,30 +62929,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "7dc568262b4f7bddc58aa7d5c0455072ce7eeaa535b6a31288369c9a16bc9104",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "8c3088bc910082e33f1cf4660d73cf386e8d3c126809fc2fcd0c8dcbe088af68",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "13fa79f1eb37-ur-chat",
+					"instance": "12543e0854f3-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-ur-chat.json",
-					"receipt_sha256": "db7daa067155786d0269d8844697e90146bf3850b381e7ea811ffdb19d4ce35b",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-ur.json",
+					"receipt_sha256": "32af213f28c766522b9e3062b46c374fddf1f88c6305423345c2f0cf31ce8c66",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -63294,6 +63386,29 @@
 							},
 							"receipt": "i18n/receipts/13b8374041bd.json",
 							"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "7dc568262b4f7bddc58aa7d5c0455072ce7eeaa535b6a31288369c9a16bc9104",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "13fa79f1eb37-ur-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-ur-chat.json",
+							"receipt_sha256": "db7daa067155786d0269d8844697e90146bf3850b381e7ea811ffdb19d4ce35b",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -77886,30 +78001,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "4793352ea4d485bd61087b2f662b206f186601728a0e5b2d60ffd05a183bf16d",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "b209b5c59cbe505bae22d02284b19967d271d438f31cadce9b0200601df165e7",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
-					"result": "clean-with-findings",
-					"instance": "13fa79f1eb37-vi-chat",
+					"model": "google/gemini",
+					"date": "2026-12-09",
+					"result": "clean",
+					"instance": "12543e0854f3-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-vi-chat.json",
-					"receipt_sha256": "2e37a18184c1914e8558c6d27442a5c2a706e0d2f8978ec0f81e58a89778ff53",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-vi.json",
+					"receipt_sha256": "acba4e42c5c3f87cf8218558cc1db55b617068f4a9927c87e29b379f1af6b723",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -78320,6 +78435,29 @@
 							},
 							"receipt": "i18n/receipts/38831ad85d10.json",
 							"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "4793352ea4d485bd61087b2f662b206f186601728a0e5b2d60ffd05a183bf16d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean-with-findings",
+							"instance": "13fa79f1eb37-vi-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-vi-chat.json",
+							"receipt_sha256": "2e37a18184c1914e8558c6d27442a5c2a706e0d2f8978ec0f81e58a89778ff53",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"
@@ -93658,30 +93796,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat",
-			"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
-			"target_sha256": "be4d1d5de010af0e819dfaa802b7498e7ee892eff356e350f3a85fce7e90c50d",
+			"source_sha256": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+			"target_sha256": "3739adf8d2846509cb02d97557623a635eb4f0e2f4cf9c69a653726e34c9779d",
 			"translator": {
-				"agent": "coder",
-				"model": "radient/auto",
-				"date": "2026-11-21",
-				"note": "PR jump-to-latest: copy change ui.chat scroll_to_bottom labels"
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-12-09",
+				"note": "Inline quote chip keys: ui.chat.reply.quoted_text, ui.chat.reply.remove_quote (session 21a40790)"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-21",
+					"model": "google/gemini",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "13fa79f1eb37-zh-CN-chat",
+					"instance": "12543e0854f3-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/13fa79f1eb37-zh-CN-chat.json",
-					"receipt_sha256": "31dafac8091fd1247cbf8a7dae6f7b052a4db6d892829e1df658343650296080",
-					"scope": "copy change: jump-to-latest labels"
+					"receipt": "i18n/receipts/12543e0854f3-zh-CN.json",
+					"receipt_sha256": "ca4cea34aaf2e0057677f13c839f1cf0299435feddaac7c9ccf9c87c0d6d11ed",
+					"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30"
 				}
 			],
 			"status": "audited",
@@ -94091,6 +94229,29 @@
 							},
 							"receipt": "i18n/receipts/d555eb73b874.json",
 							"receipt_sha256": "2e3efe7f4bbc1ba64b78a7eef5636c33e7c8f000e9137300fe63462a9e92b6d2"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "104fc7d9619d9de02a1cc7e841883aa68dd1a6d4d1502c8f23155cfeec0b1c8c",
+					"target_sha256": "be4d1d5de010af0e819dfaa802b7498e7ee892eff356e350f3a85fce7e90c50d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "13fa79f1eb37-zh-CN-chat",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13fa79f1eb37-zh-CN-chat.json",
+							"receipt_sha256": "31dafac8091fd1247cbf8a7dae6f7b052a4db6d892829e1df658343650296080",
+							"scope": "copy change: jump-to-latest labels"
 						}
 					],
 					"status": "audited"

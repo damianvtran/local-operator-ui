@@ -121,6 +121,73 @@ export function focusComposer(): void {
 	composer?.give();
 }
 
+export type InlineQuotePayload = {
+	id?: string;
+	text: string;
+	sourceRecordId?: string;
+};
+
+type ComposerQuoteInserter = (quote: InlineQuotePayload) => void;
+type FallbackQuoteInserter = (
+	conversationId: string,
+	quote: InlineQuotePayload,
+) => void;
+
+let composerQuoteInserter: {
+	conversationId: string;
+	insert: ComposerQuoteInserter;
+} | null = null;
+let fallbackQuoteInserter: FallbackQuoteInserter | null = null;
+
+/**
+ * Register the mounted composer's live inline-quote inserter for
+ * `conversationId`, so quoting from the transcript or canvas inserts at the
+ * user's tracked cursor position instead of appending blindly to the store.
+ * Returns the unregister cleanup scoped to this registration.
+ */
+export function registerComposerQuoteInserter(
+	conversationId: string,
+	insert: ComposerQuoteInserter,
+): () => void {
+	composerQuoteInserter = { conversationId, insert };
+	return () => {
+		if (composerQuoteInserter?.insert === insert) {
+			composerQuoteInserter = null;
+		}
+	};
+}
+
+/**
+ * Register the store-backed fallback used by `insertQuoteIntoComposer` when no
+ * live composer is mounted for `conversationId`. Kept as a registration so this
+ * module stays a zero-import leaf for minimal test bundles.
+ */
+export function registerFallbackQuoteInserter(
+	insert: FallbackQuoteInserter,
+): void {
+	fallbackQuoteInserter = insert;
+}
+
+/**
+ * Insert a quote inline into `conversationId`'s composer: routes through the
+ * live mounted composer (cursor-aware) when active for that conversation, or
+ * falls back to the conversation input store + `focusComposer()`.
+ */
+export function insertQuoteIntoComposer(
+	conversationId: string,
+	quote: InlineQuotePayload,
+): void {
+	if (
+		composerQuoteInserter !== null &&
+		composerQuoteInserter.conversationId === conversationId
+	) {
+		composerQuoteInserter.insert(quote);
+		return;
+	}
+	fallbackQuoteInserter?.(conversationId, quote);
+	focusComposer();
+}
+
 /**
  * Whether a console `open` reveal may swap the visible conversation.
  *

@@ -63,7 +63,8 @@ import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
 } from "../components/markdown-renderer";
-import { parseReplies } from "../utils/reply-utils";
+import { QuoteChip } from "../components/quote-chip";
+import { parseInlineReplies, quoteSnippet } from "../utils/reply-utils";
 
 export type AsidePanelProps = {
 	/** The session whose aside this is; the store is keyed by session. */
@@ -281,10 +282,7 @@ const AsideQuestion: FC<{ question: string }> = ({ question }) => {
 	// `t()` reads the current locale at call time; this subscription is what makes
 	// the mounted exchange re-render when the language setting changes.
 	useI18nLocale();
-	const { replies, remainingContent } = useMemo(
-		() => parseReplies(question),
-		[question],
-	);
+	const segments = useMemo(() => parseInlineReplies(question), [question]);
 	return (
 		<>
 			<span className="sr-only">{t("ui.chat.aside.question_label")} </span>
@@ -314,15 +312,26 @@ const AsideQuestion: FC<{ question: string }> = ({ question }) => {
 			<span aria-hidden={true} className="me-1 text-meta text-ink-dim">
 				{t("ui.chat.aside.you_label")}{" "}
 			</span>
-			{replies.map((reply) => (
-				<span
-					key={reply.id}
-					className="mb-1 block border-hairline border-s-2 py-0.5 ps-2"
-				>
-					{reply.text}
-				</span>
-			))}
-			{remainingContent}
+			{segments.map((segment, index) =>
+				segment.kind === "quote" ? (
+					<QuoteChip
+						// biome-ignore lint/suspicious/noArrayIndexKey: positional segments parsed deterministically from `question`
+						key={index}
+						mode="inline"
+						surface="sunken"
+						small
+						snippet={quoteSnippet(segment.text)}
+						fullText={segment.text}
+					/>
+				) : (
+					<span
+						// biome-ignore lint/suspicious/noArrayIndexKey: positional segments parsed deterministically from `question`
+						key={index}
+					>
+						{segment.text}
+					</span>
+				),
+			)}
 		</>
 	);
 };

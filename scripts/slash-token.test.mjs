@@ -328,7 +328,10 @@ const ANY_CHARACTER_IDIOM = /\[\\s\\S\]|\[\\S\\s\]/g;
  * flattens a run of whitespace for the reader, on the renderer's own text, and
  * nothing compares its output to another host's answer.
  */
-const NOT_A_CLASS = {};
+const NOT_A_CLASS = {
+	"quote-composer.ts":
+		"display snippet whitespace collapsing and adjacent-space insertion around inline quote markers; never tokenizes slash/skill/at word boundaries",
+};
 
 test("no composer-path module declares its own separator class (F4-1)", () => {
 	const files = readdirSync(COMPOSER_PATH).filter(

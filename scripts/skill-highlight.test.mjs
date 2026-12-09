@@ -64,7 +64,7 @@ const WEIGHT_UTILITY =
 const MERGE_SITE =
 	/const composerRuns = useMemo\( \(\) => \[\.\.\.slashRuns, \.\.\.skillRuns\], \[slashRuns, skillRuns\], \);/;
 const SKILL_RUNS_CALL =
-	/skillHighlightRuns\(\{ draft: newMessage, vocabulary: skills\.vocabulary, settled: skills\.settled, picking: skills\.open, expands: planForDraft\(newMessage, caret\)\.kind === "send", \}\)/;
+	/skillHighlightRuns\(\{ draft: (?:newMessage|maskedMessage), vocabulary: skills\.vocabulary, settled: skills\.settled, picking: skills\.open, expands: planForDraft\(newMessage, caret\)\.kind === "send", \}\)/;
 const MIRROR_RUNS = /runs=\{composerRuns\}/;
 const HIGHLIGHT_SWITCH =
 	/const highlighting = highlightPaints\(composerRuns\);/;

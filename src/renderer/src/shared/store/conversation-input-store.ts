@@ -8,6 +8,12 @@
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import {
+	insertQuoteAt,
+	nextQuoteIndex,
+	remapConflictingQuoteIndices,
+} from "../../features/chat/components/quote-composer";
+import { registerFallbackQuoteInserter } from "../../features/chat/composer-field";
+import {
 	STAGED_IMAGE_REF_PREFIX,
 	releaseStagedImagePreview,
 } from "../../features/chat/utils/staged-image-meta";
@@ -19,6 +25,13 @@ import { writeWithQuotaFallback } from "./quota-safe-storage";
 export type Reply = {
 	id: string;
 	text: string;
+	/**
+	 * 1-based composer-local index for inline quote chips (`[Quote #N: “…”]`).
+	 * Absent on legacy/unindexed replies rendered via `<ReplyPreview>`.
+	 */
+	index?: number;
+	/** Optional transcript record id the quote was captured from. */
+	sourceRecordId?: string;
 };
 
 export type Attachment = {
@@ -338,10 +351,23 @@ function foldReturn(
 		returnedChipIds.push(minted.id);
 	}
 	const replies = [...(row.replies ?? [])];
-	const returnedReplies = payload.replies.filter(
+	const incomingNewReplies = payload.replies.filter(
 		(reply) => !replies.some((kept) => kept.id === reply.id),
 	);
-	const text = payload.text;
+	const existingCombinedText = mergeReturnedText(
+		row.currentInput ?? "",
+		row.pendingText ?? "",
+	);
+	// Remap any colliding `#N` inline quote indices in the returned payload
+	// against newly staged inline quotes already living in `row`.
+	const remapped = remapConflictingQuoteIndices(
+		payload.text,
+		incomingNewReplies,
+		existingCombinedText,
+		replies,
+	);
+	const returnedReplies = remapped.replies;
+	const text = remapped.text;
 	/*
 	 * The chip and quote IDS the payload's paths and quotes now live under, read
 	 * back off the row this fold has just built. A path already present keeps its
@@ -568,6 +594,23 @@ type ConversationInputStoreState = {
 	 * @param conversationId - The ID of the conversation
 	 */
 	clearReplies: (conversationId: string) => void;
+
+	/**
+	 * Append an inline quote marker to `currentInput`, allocate its `#N` index,
+	 * record its backing `Reply`, and bump `textRevision` so any mounted or
+	 * later-mounted composer adopts the updated buffer. Used when no live
+	 * cursor-aware `MessageInput` is registered for `conversationId`.
+	 */
+	insertInlineQuote: (
+		conversationId: string,
+		quote: { id?: string; text: string; sourceRecordId?: string },
+	) => void;
+
+	/**
+	 * Replace `row.replies` explicitly from composer edit handlers (insertion,
+	 * atomic delete, copy/paste, undo/redo, repair, or graveyard resurrection).
+	 */
+	syncInlineReplies: (conversationId: string, replies: Reply[]) => void;
 
 	addAttachment: (conversationId: string, attachment: Attachment) => void;
 
@@ -1321,6 +1364,77 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
+			insertInlineQuote: (conversationId, quote) => {
+				if (!quote.text) return;
+				const existing = get().inputByConversation[conversationId] || {
+					currentInput: "",
+					submittedMessages: [],
+					currentHistoryIndex: null,
+					replies: [],
+					attachments: [],
+				};
+				const existingReplies = Array.isArray(existing.replies)
+					? existing.replies
+					: [];
+				const currentInput = existing.currentInput ?? "";
+				const index = nextQuoteIndex(currentInput, existingReplies);
+				const reply: Reply & { index: number } = {
+					id: quote.id ?? crypto.randomUUID(),
+					text: quote.text,
+					index,
+					...(quote.sourceRecordId !== undefined
+						? { sourceRecordId: quote.sourceRecordId }
+						: {}),
+				};
+				const { nextBuffer } = insertQuoteAt(currentInput, null, reply);
+				set({
+					inputByConversation: {
+						...get().inputByConversation,
+						[conversationId]: {
+							...existing,
+							currentInput: nextBuffer,
+							replies: [...existingReplies, reply],
+							textRevision: (existing.textRevision ?? 0) + 1,
+							lateDelivered:
+								existing.lateDelivered === "overlap" &&
+								!overlapStillTrue(existing, nextBuffer)
+									? undefined
+									: existing.lateDelivered,
+						},
+					},
+				});
+			},
+
+			syncInlineReplies: (conversationId, replies) => {
+				const existing = get().inputByConversation[conversationId];
+				if (!existing) {
+					if (replies.length === 0) return;
+					set({
+						inputByConversation: {
+							...get().inputByConversation,
+							[conversationId]: {
+								currentInput: "",
+								submittedMessages: [],
+								currentHistoryIndex: null,
+								replies,
+								attachments: [],
+							},
+						},
+					});
+					return;
+				}
+				if (existing.replies === replies) return;
+				set({
+					inputByConversation: {
+						...get().inputByConversation,
+						[conversationId]: {
+							...existing,
+							replies,
+						},
+					},
+				});
+			},
+
 			addAttachment: (conversationId, attachment) => {
 				const existing = get().inputByConversation[conversationId] || {
 					currentInput: "",
@@ -2027,3 +2141,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 		},
 	),
 );
+
+registerFallbackQuoteInserter((conversationId, quote) => {
+	useConversationInputStore.getState().insertInlineQuote(conversationId, quote);
+});

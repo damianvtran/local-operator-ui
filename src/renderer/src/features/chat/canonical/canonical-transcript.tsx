@@ -159,6 +159,7 @@ import type { ImagePathActions } from "../components/message-item/image-attachme
 import { MessageAvatar } from "../components/message-item/message-avatar";
 import { MessageContainer } from "../components/message-item/message-container";
 import { TurnTimestamp } from "../components/message-item/turn-timestamp";
+import { QuoteChip } from "../components/quote-chip";
 import { ReplyPreview } from "../components/reply-preview";
 import {
 	UndeliveredLineView,
@@ -241,7 +242,11 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import { parseReplies, splitReplyPrefix } from "../utils/reply-utils";
+import {
+	extractInlineQuotes,
+	parseReplies,
+	splitReplyPrefix,
+} from "../utils/reply-utils";
 import { type BusyWaitState, busyWaitLabels } from "./busy-wait";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
@@ -1470,10 +1475,12 @@ const UserRow = memo(function UserRow({
 	 * record time.
 	 */
 	const bodyText = useMemo(() => displayTextOf(record.text), [record.text]);
-	const { replies, remainingContent } = useMemo(
-		() => parseReplies(bodyText),
-		[bodyText],
-	);
+	const {
+		markdown: inlineMarkdown,
+		quotes: inlineQuotes,
+		plainBody,
+		sentinelPrefix: inlineQuoteSentinel,
+	} = useMemo(() => extractInlineQuotes(bodyText), [bodyText]);
 	/*
 	 * The seal the reducer stamped beside the text, when this row is an
 	 * invocation. Read off the RECORD rather than off the parse above so the row
@@ -1554,11 +1561,11 @@ const UserRow = memo(function UserRow({
 	 * the dependency would strand the affordance on the first measurement of the
 	 * row's life.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `remainingContent` re-measures the clamp; see above
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `inlineMarkdown` re-measures the clamp; see above
 	useLayoutEffect(() => {
 		const el = bodyRef.current;
 		if (el) setOverflows(overflowsUserTurnClamp(el.scrollHeight));
-	}, [remainingContent]);
+	}, [inlineMarkdown]);
 	/*
 	 * Observe intrinsic content, NOT the clipped viewport: at 174/175px the
 	 * control is absent, but later image/font growth leaves the viewport at
@@ -1700,10 +1707,22 @@ const UserRow = memo(function UserRow({
 								className="flow-root"
 								data-lo-user-turn-intrinsic
 							>
-								{/* The quote a quoted turn was sent with, rendered as the same
-							    recessed block the composer stages it in - the reader sees one
-							    idiom for "this is quoted" whether it is pending or sent. */}
-								{replies.length > 0 && <ReplyPreview replies={replies} />}
+								{/* For legacy `$skill` seal rows (`seal.request` carries only the
+								    post-`</skill>` request), render any leading quotes as inline
+								    chips above the disclosure. Ordinary user turns render their
+								    quotes inline inside `MarkdownRenderer` below. */}
+								{seal && inlineQuotes.length > 0 && (
+									<div className="mb-1.5 flex flex-wrap gap-1.5">
+										{inlineQuotes.map((quote) => (
+											<QuoteChip
+												key={quote.index}
+												mode="inline"
+												snippet={quote.snippet}
+												fullText={quote.text}
+											/>
+										))}
+									</div>
+								)}
 								{/*
 								 * THE `$skill` SEAL. Without it this bubble IS the payload: the
 								 * header sentence, the `<skill>` tag, the whole SKILL.md body and
@@ -1870,8 +1889,10 @@ const UserRow = memo(function UserRow({
 								 * message's own text; only how it is drawn changes.
 								 */}
 								<MarkdownRenderer
-									content={seal ? seal.request : remainingContent}
+									content={seal ? seal.request : inlineMarkdown}
 									credentialCitations
+									inlineQuotes={seal ? undefined : inlineQuotes}
+									inlineQuoteSentinel={seal ? undefined : inlineQuoteSentinel}
 									skillNames={attachedSkills}
 								/>
 							</div>
@@ -1993,7 +2014,7 @@ const UserRow = memo(function UserRow({
 					 * offering the same press.
 					 */}
 					{conversationId &&
-						isQuotable(record, remainingContent) &&
+						isQuotable(record, plainBody) &&
 						!link.quoteAvailable && (
 							<QuoteToolkit
 								conversationId={conversationId}
@@ -2047,10 +2068,10 @@ const UserRow = memo(function UserRow({
 				 * quotable gate's, the stamp is the message's.
 				 */}
 				<span className={cn("flex h-8 items-center gap-2")}>
-					{isQuotable(record, remainingContent) && (
+					{isQuotable(record, plainBody) && (
 						<AnswerActionRow
 							kind="user"
-							bodyText={remainingContent}
+							bodyText={plainBody}
 							revealId={record.id}
 							revealAt={record.ts}
 							/*

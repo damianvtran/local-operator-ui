@@ -284,11 +284,27 @@
 		"note": "Dismisses the notice for this conversation; it does not change the quota.",
 		"placeholders": {}
 	},
+	"ui.chat.reply.quoted_text": {
+		"role": "screen-reader text for an inline quote chip in a sent user message",
+		"tone": "noun phrase with colon and quoted content",
+		"note": "Visually hidden inside the inline quote chip so screen readers announce the full quoted text rather than only the truncated snippet.",
+		"placeholders": {
+			"text": "full quoted text"
+		}
+	},
 	"ui.chat.reply.remove": {
 		"role": "accessible name of the control that removes a staged reply",
 		"tone": "verb phrase, sentence case",
 		"note": "The control is an X icon; it removes this quoted reply from the draft, not from the transcript.",
 		"placeholders": {}
+	},
+	"ui.chat.reply.remove_quote": {
+		"role": "accessible name of the control that removes an inline quote chip from the composer",
+		"tone": "verb phrase with colon and snippet, sentence case",
+		"note": "The control is an X icon inside an inline quote chip in the composer; it removes this quote marker from the draft.",
+		"placeholders": {
+			"snippet": "short truncated snippet of the quoted text"
+		}
 	},
 	"ui.chat.reply.replying_to": {
 		"role": "label on a quoted reply staged above the composer",
