@@ -30,11 +30,15 @@
  *   individual failed rows stay one click away inside the expanded group.
  */
 
-import { t } from "@shared/i18n";
+import { currentLocale, formatTime, t } from "@shared/i18n";
 import {
 	foldMediaClause,
 	foldUnitSeparator,
 } from "../../canonical/trace-fold-model";
+import type {
+	QuietGroupFamily,
+	SegmentLabelKind,
+} from "../../canonical/turn-segments";
 import { displayName, formatDuration, toolRowLabel } from "./tool-row-model";
 
 const WHITESPACE_RUN = /\s+/g;
@@ -83,7 +87,19 @@ export type ToolGroupHeaderInput = {
 	/** Clean 1-2 class sentence from `foldSummarySpec` when `prose === true`. */
 	proseSummary?: string | null;
 	label?: string | null;
-	group?: { count: number; spanS: number | null } | null;
+	/** Structural segment label kind (`"wake"`, `"peer"`, `"job"`, `"group"`, ...). */
+	labelKind?: SegmentLabelKind["kind"] | null;
+	group?: {
+		count: number;
+		spanS: number | null;
+		family?: QuietGroupFamily;
+		firstTs?: number | null;
+		lastTs?: number | null;
+	} | null;
+	/** Honest earliest epoch-ms timestamp in the span when head-loaded. */
+	firstTs?: number | null;
+	/** Honest latest end epoch-ms timestamp in the span when head-loaded. */
+	lastTs?: number | null;
 	receiptCount?: number | null;
 	/** Sanitised display name for a single incoming peer/hub message receipt. */
 	receiptSender?: string | null;
@@ -157,6 +173,88 @@ function buildStepsPhrase(actionCount: number, partial: boolean): string {
 		: t("ui.chat.canonical.tool_group.steps", { count: actionCount });
 }
 
+function isSameLocalCalendarDay(a: Date, b: Date): boolean {
+	return (
+		a.getFullYear() === b.getFullYear() &&
+		a.getMonth() === b.getMonth() &&
+		a.getDate() === b.getDate()
+	);
+}
+
+/**
+ * Compact localized time or time range for wake bar tooltips: single time when
+ * both timestamps fall in the same local minute, compact same-day range when on
+ * the same calendar day, or month+day+time range when spanning midnight.
+ */
+function formatWakeTimeWindow(
+	firstTs: number | null | undefined,
+	lastTs: number | null | undefined,
+): string | null {
+	const hasFirst =
+		typeof firstTs === "number" && Number.isFinite(firstTs) && firstTs > 0;
+	const hasLast =
+		typeof lastTs === "number" && Number.isFinite(lastTs) && lastTs > 0;
+	if (!hasFirst && !hasLast) return null;
+	const startMs = hasFirst ? firstTs : (lastTs as number);
+	const endMs = hasLast ? Math.max(startMs, lastTs) : startMs;
+	const start = new Date(startMs);
+	const end = new Date(endMs);
+	if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+		return null;
+	}
+	const locale = currentLocale();
+	const sameDay = isSameLocalCalendarDay(start, end);
+	if (
+		sameDay &&
+		start.getHours() === end.getHours() &&
+		start.getMinutes() === end.getMinutes()
+	) {
+		return formatTime(start, { hour: "numeric", minute: "2-digit" }, locale);
+	}
+	const options: Intl.DateTimeFormatOptions = sameDay
+		? { hour: "numeric", minute: "2-digit" }
+		: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+	return new Intl.DateTimeFormat(locale, options).formatRange(start, end);
+}
+
+function buildWakeMetadataParts(
+	input: ToolGroupHeaderInput,
+	stepsPhrase: string | null,
+	partial: boolean,
+): string[] {
+	const isWakeGroup = input.group?.family === "wake";
+	const metaParts: string[] = [];
+	if (partial) {
+		if (isWakeGroup && input.group != null) {
+			const receipts = input.receiptCount ?? input.group.count;
+			metaParts.push(
+				t("ui.chat.canonical.turn_summary.wakes_at_least", { count: receipts }),
+			);
+		} else if (stepsPhrase !== null) {
+			metaParts.push(stepsPhrase);
+		}
+		return metaParts;
+	}
+	const timeWindow = formatWakeTimeWindow(
+		input.firstTs ?? input.group?.firstTs,
+		input.lastTs ?? input.group?.lastTs,
+	);
+	if (timeWindow !== null) metaParts.push(timeWindow);
+	if (isWakeGroup && input.group != null) {
+		const receipts = input.receiptCount ?? input.group.count;
+		metaParts.push(t("ui.chat.canonical.fold.count.wake", { count: receipts }));
+	}
+	if (stepsPhrase !== null) metaParts.push(stepsPhrase);
+	if (input.durationS != null) {
+		metaParts.push(
+			t("ui.chat.canonical.tool_group.worked_clause", {
+				duration: formatWorkedDuration(input.durationS),
+			}),
+		);
+	}
+	return metaParts;
+}
+
 function buildTooltip(
 	input: ToolGroupHeaderInput,
 	uniqueIntents: readonly string[],
@@ -166,6 +264,9 @@ function buildTooltip(
 	const partial = input.partial === true;
 	const stepsPhrase =
 		input.actionCount > 0 ? buildStepsPhrase(input.actionCount, partial) : null;
+	const isWakeGroup = input.group?.family === "wake";
+	const isSingleWake = input.group == null && input.labelKind === "wake";
+	const isWake = isWakeGroup || isSingleWake;
 
 	if (uniqueIntents.length > 0) {
 		const lines = uniqueIntents.slice(0, TOOLTIP_MAX_INTENTS);
@@ -177,17 +278,61 @@ function buildTooltip(
 			);
 		}
 		const metaParts: string[] = [];
-		if (stepsPhrase !== null && (input.actionCount > 1 || partial)) {
-			metaParts.push(stepsPhrase);
-		}
-		if (!partial && input.durationS != null) {
-			metaParts.push(formatWorkedDuration(input.durationS));
+		if (isWake) {
+			metaParts.push(...buildWakeMetadataParts(input, stepsPhrase, partial));
+		} else if (input.group != null) {
+			const receipts = input.receiptCount ?? input.group.count;
+			if (partial) {
+				metaParts.push(
+					t("ui.chat.canonical.turn_summary.messages_at_least", {
+						count: receipts,
+					}),
+				);
+			} else {
+				const lead = input.label ?? t("ui.chat.canonical.segment.group.mixed");
+				metaParts.push(`${lead}${sep}${receipts}`);
+				if (input.group.spanS != null && input.group.spanS >= 1) {
+					metaParts.push(formatDuration(input.group.spanS));
+				}
+			}
+			if (stepsPhrase !== null && (input.actionCount > 1 || partial)) {
+				metaParts.push(stepsPhrase);
+			}
+			if (!partial && input.durationS != null) {
+				metaParts.push(formatWorkedDuration(input.durationS));
+			}
+		} else {
+			if (stepsPhrase !== null && (input.actionCount > 1 || partial)) {
+				metaParts.push(stepsPhrase);
+			}
+			if (!partial && input.durationS != null) {
+				metaParts.push(formatWorkedDuration(input.durationS));
+			}
 		}
 		if (metaParts.length > 0) {
 			lines.push(metaParts.join(sep));
 		}
 		const joined = lines.join("\n");
 		return joined === primaryText ? null : joined;
+	}
+
+	if (isWake) {
+		if (partial) {
+			if (isWakeGroup && input.group != null) {
+				return t("ui.chat.canonical.turn_summary.wakes_at_least", {
+					count: input.receiptCount ?? input.group.count,
+				});
+			}
+			if (input.actionCount > 0) {
+				return t("ui.chat.canonical.turn_summary.actions_at_least", {
+					count: input.actionCount,
+				});
+			}
+			return null;
+		}
+		const metaParts = buildWakeMetadataParts(input, stepsPhrase, false);
+		const joined = metaParts.join(sep);
+		return joined && joined !== primaryText ? joined : null;
 	}
 
 	if (input.group != null) {
@@ -199,7 +344,7 @@ function buildTooltip(
 		}
 		const lead = input.label ?? t("ui.chat.canonical.segment.group.mixed");
 		const parts = [lead, `${receipts}`];
-		if (input.group.spanS != null) {
+		if (input.group.spanS != null && input.group.spanS >= 1) {
 			parts.push(formatDuration(input.group.spanS));
 		}
 		const joined = parts.join(sep);
@@ -241,7 +386,14 @@ export function buildToolGroupHeader(
 	const sep = foldUnitSeparator();
 	const partial = input.partial === true;
 	const uniqueIntents = dedupeIntents(input.intents);
-	const latestIntent = input.latestIntent ?? latestToolIntent(input.intents);
+	// Respect explicit `null` (e.g. a close live wake thinking before its first
+	// tool, where `intents` retains the prior lumped wake's intents for the hover
+	// tooltip) while still falling back to `intents` when `latestIntent` is
+	// omitted (`undefined`).
+	const latestIntent =
+		input.latestIntent !== undefined
+			? normalizeIntent(input.latestIntent)
+			: latestToolIntent(input.intents);
 	const mediaClause = foldMediaClause(input.mediaCount ?? 0);
 
 	let text = "";
@@ -310,13 +462,47 @@ export function buildToolGroupHeader(
 		kind = "intent";
 	} else if (input.group != null) {
 		const receipts = input.receiptCount ?? input.group.count;
-		const lead = input.label ?? t("ui.chat.canonical.segment.group.mixed");
-		const parts = [lead, partial ? `${receipts}+` : `${receipts}`];
-		if (!partial && input.group.spanS != null) {
-			parts.push(formatDuration(input.group.spanS));
+		if (input.group.family === "wake") {
+			if (partial) {
+				text = t("ui.chat.canonical.tool_group.wakes_partial", {
+					count: receipts,
+				});
+			} else if (input.actionCount > 0 && input.durationS != null) {
+				text = `${t("ui.chat.canonical.fold.count.wake", { count: receipts })}${sep}${t(
+					"ui.chat.canonical.tool_group.worked_clause",
+					{ duration: formatWorkedDuration(input.durationS) },
+				)}`;
+			} else if (input.actionCount > 0) {
+				text = `${t("ui.chat.canonical.fold.count.wake", { count: receipts })}${sep}${buildStepsPhrase(
+					input.actionCount,
+					false,
+				)}`;
+			} else {
+				text = t("ui.chat.canonical.fold.count.wake", { count: receipts });
+			}
+			kind = "receipt";
+		} else {
+			const lead = input.label ?? t("ui.chat.canonical.segment.group.mixed");
+			const parts = [lead, partial ? `${receipts}+` : `${receipts}`];
+			if (!partial && input.group.spanS != null && input.group.spanS >= 1) {
+				parts.push(formatDuration(input.group.spanS));
+			}
+			text = parts.join(sep);
+			kind = "receipt";
 		}
-		text = parts.join(sep);
-		kind = "receipt";
+	} else if (input.labelKind === "wake" && input.actionCount > 0) {
+		const wakeLead = t("ui.chat.canonical.segment.label.wake");
+		if (!partial && input.durationS != null) {
+			text = `${wakeLead}${sep}${t(
+				"ui.chat.canonical.tool_group.worked_clause",
+				{
+					duration: formatWorkedDuration(input.durationS),
+				},
+			)}`;
+		} else {
+			text = `${wakeLead}${sep}${buildStepsPhrase(input.actionCount, partial)}`;
+		}
+		kind = "summary";
 	} else if (input.actionCount === 0) {
 		if (input.receiptSender) {
 			text = t("ui.chat.canonical.tool_group.message_from", {

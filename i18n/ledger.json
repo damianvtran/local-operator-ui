@@ -3360,8 +3360,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "59db82a36de33d776e49a5e8e988110006eef01a2494a6ec791f177206904a30",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "7383cb5b2f0c0e6659ee65987a10ee3555dc939e3b5cdc0a135951fc2770678c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -3372,19 +3372,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-es",
+					"instance": "42fad769d723-wake-group-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-es.json",
-					"receipt_sha256": "4e679c90c270203eff621b7b93efcc25774f0e615cdc724700048358e4a4e581",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-es.json",
+					"receipt_sha256": "0eb800a892534a52f7e6cbd79d6900d9b8c21f508a2c51dd6667d5900b496d03",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -4486,6 +4486,30 @@
 							"receipt_sha256": "293cdd845e7384ddf8025283cc3326e6ec3f968a6813bd45f91c5dfa1600f03a",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "59db82a36de33d776e49a5e8e988110006eef01a2494a6ec791f177206904a30",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-es.json",
+							"receipt_sha256": "4e679c90c270203eff621b7b93efcc25774f0e615cdc724700048358e4a4e581",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -18380,8 +18404,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "fa27bf4adc95ab58881323b1a9f57e7984577cbefd13a256d6356b7be9762096",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "2c841d76190ecc0c7918f3c31b2776e807835ad75cacc0eb1170c19e7537820a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -18392,19 +18416,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-fr",
+					"instance": "42fad769d723-wake-group-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-fr.json",
-					"receipt_sha256": "657bb8dcfe66725b2435a0947cd43882e1db58ceab56a77ab3a7c48b11f63e55",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-fr.json",
+					"receipt_sha256": "d0a70d355eee774c99ec4f85c503a25ae71614020b387eee47c62c3808068396",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -19557,6 +19581,30 @@
 							"receipt_sha256": "5f0cdea7e8c378b5fcf5b671fa59cd3b2a2d1923b0d3b6e10e8d5e76c750b98b",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "fa27bf4adc95ab58881323b1a9f57e7984577cbefd13a256d6356b7be9762096",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-fr.json",
+							"receipt_sha256": "657bb8dcfe66725b2435a0947cd43882e1db58ceab56a77ab3a7c48b11f63e55",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -33915,8 +33963,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "ea6e9684f8567fa301ff4bb146ff60a80defa2b5118deeffb108acfc77384223",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "10c7562b1530818189b3e870df247d8cff032f9e49dbf5ac56484595d796ca26",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -33927,19 +33975,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-hi",
+					"instance": "42fad769d723-wake-group-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-hi.json",
-					"receipt_sha256": "e35fef6b4044afb4858c0c87c6fe9dc938044a5ad9659e9c56d89b833dee6ba0",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-hi.json",
+					"receipt_sha256": "807cd1ad9e4f74a40679325f5e05e7ab583f7779970b2f05c083a300c4744a9d",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -35068,6 +35116,30 @@
 							"receipt_sha256": "1002d796d37cfe410498cd62c683bbf90f325307bac34f1d56cfabe5ca068206",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "ea6e9684f8567fa301ff4bb146ff60a80defa2b5118deeffb108acfc77384223",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-hi.json",
+							"receipt_sha256": "e35fef6b4044afb4858c0c87c6fe9dc938044a5ad9659e9c56d89b833dee6ba0",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -48983,8 +49055,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "9babc097f8f1cecc85f93a6069646870bf409fd9c102beb6864f2994ca0e1030",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "68f5052c398bb84b22f78993d2d5c3c22be551a5227882cd6df28c72ceb01618",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -48995,19 +49067,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-ru",
+					"instance": "42fad769d723-wake-group-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-ru.json",
-					"receipt_sha256": "6150bfc44de5c4257eb9c49c1646f07fe1cd65c79f9d339395f60a7a13676d71",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-ru.json",
+					"receipt_sha256": "5db8b800f62f4be208b22137e9d0ef28a2d4eb9324119cbeb94d540996440a1e",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -50112,6 +50184,30 @@
 							"receipt_sha256": "061b598ebe9724ec23b240238535c73af75047e7701cc1ddcd975560e70f02a5",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "9babc097f8f1cecc85f93a6069646870bf409fd9c102beb6864f2994ca0e1030",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-ru.json",
+							"receipt_sha256": "6150bfc44de5c4257eb9c49c1646f07fe1cd65c79f9d339395f60a7a13676d71",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -64081,8 +64177,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "66ced114a72ab15a24806109af8aca441901d82d44fcfc0138bc67cc35362302",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "7312b447314c5aadac29568ff9a2787459b87084711d947c54984fbaf371a467",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -64093,19 +64189,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-ur",
+					"instance": "42fad769d723-wake-group-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-ur.json",
-					"receipt_sha256": "1fa1606372780cf3afb1ff869240fff6fece949d7ad3f2bcc92e517f48354db4",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-ur.json",
+					"receipt_sha256": "9f82ffc6cdc8b32055cbd45cb408c8872a276a0abadc1542edb5e46e25857b04",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -65278,6 +65374,30 @@
 							"receipt_sha256": "3ef57371a671bacb4d4ec0b2e1bec8e87c069b47360655a86bd36a72a06610c5",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "66ced114a72ab15a24806109af8aca441901d82d44fcfc0138bc67cc35362302",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-ur.json",
+							"receipt_sha256": "1fa1606372780cf3afb1ff869240fff6fece949d7ad3f2bcc92e517f48354db4",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -79092,8 +79212,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "70a125ce98e41b9d68d85713f13916d0c0399ee7c754ac2873eb5d94a276b656",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "301c3e3d835fd12460ce6c70023adf8c1bfa81a6120ddf28aabd586528da4049",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -79104,19 +79224,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
-					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-vi",
+					"date": "2026-12-09",
+					"result": "clean-with-findings",
+					"instance": "42fad769d723-wake-group-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-vi.json",
-					"receipt_sha256": "613c3d71e1b9edc551b625e2615f81cd8e76863bcafe2e6c265497c6e149dbc1",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-vi.json",
+					"receipt_sha256": "779574729469777c524e01a1eadc6c8fb61ee6ed65491a885144a0a8f83e40f1",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -80257,6 +80377,30 @@
 							"receipt_sha256": "5138c282e4926fa9fbb3f0c522109fcb3795c1456b6f05fe8a22849fca1ef851",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "70a125ce98e41b9d68d85713f13916d0c0399ee7c754ac2873eb5d94a276b656",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-vi.json",
+							"receipt_sha256": "613c3d71e1b9edc551b625e2615f81cd8e76863bcafe2e6c265497c6e149dbc1",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"
@@ -94886,8 +95030,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
-			"target_sha256": "0fa0b303d927c2560e045d5205e4ac3f711be7a3b53db2afd9fe33804398f9f3",
+			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+			"target_sha256": "77c266917dbf77d109688a1182fd1b4827cf04fe624c9f835515b251c7cbe63f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -94898,19 +95042,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "google/gemini",
-					"date": "2026-11-30",
+					"date": "2026-12-09",
 					"result": "clean",
-					"instance": "bece91cc9d78-tool-group-zh-CN",
+					"instance": "42fad769d723-wake-group-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/bece91cc9d78-tool-group-zh-CN.json",
-					"receipt_sha256": "89709ce6906980566ac41a270c67d88424c876109bab1efd74508fe35354ec88",
-					"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
-					"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+					"receipt": "i18n/receipts/42fad769d723-wake-group-zh-CN.json",
+					"receipt_sha256": "a5e03423350fbd1f975add8ebd3934eab88e063f306d2688bcf7a32922bfbf58",
+					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+					"note": "delta audit for sequential wake grouping & UX polish"
 				}
 			],
 			"status": "audited",
@@ -96027,6 +96171,30 @@
 							"receipt_sha256": "5658d5a0be8d75eb199b26c19ab71ef775221d8a864dfe1dd517240d9589ce52",
 							"scope": "delta audit of the 27 branch keys on merged bytes",
 							"note": "Third fold (origin/main d8ff920195). Independent cross-family delta audit of the branch's keys on the merged file; other keys byte-identical to audited parents."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+					"target_sha256": "0fa0b303d927c2560e045d5205e4ac3f711be7a3b53db2afd9fe33804398f9f3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "bece91cc9d78-tool-group-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/bece91cc9d78-tool-group-zh-CN.json",
+							"receipt_sha256": "89709ce6906980566ac41a270c67d88424c876109bab1efd74508fe35354ec88",
+							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
+							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
 						}
 					],
 					"status": "audited"

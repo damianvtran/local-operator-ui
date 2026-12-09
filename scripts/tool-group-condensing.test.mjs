@@ -4803,3 +4803,285 @@ test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosu
 		);
 	}
 });
+
+test("wake group & single-wake headers, spanS>=1 guard, enriched tooltips, and TurnSummary activeElapsedBaseS", async () => {
+	const T1 = new Date(2026, 11, 8, 23, 51, 0).getTime();
+	const T2 = new Date(2026, 11, 9, 2, 21, 0).getTime();
+
+	// 1. Multi-wake group with duration -> "7 wakes · worked 2m14s" + rich tooltip with intents & time range
+	const multiWakeWorked = buildToolGroupHeader({
+		active: false,
+		intents: ["Checking inbox", "Polling deploys"],
+		actionCount: 8,
+		durationS: 134,
+		label: "Wakes",
+		labelKind: "group",
+		group: { count: 7, spanS: 9000, family: "wake", firstTs: T1, lastTs: T2 },
+		firstTs: T1,
+		lastTs: T2,
+		receiptCount: 7,
+	});
+	assert.equal(multiWakeWorked.text, "7 wakes · worked 2m14s");
+	assert.ok(
+		multiWakeWorked.tooltip?.includes("Checking inbox") &&
+			multiWakeWorked.tooltip?.includes("Polling deploys") &&
+			multiWakeWorked.tooltip?.includes("7 wakes") &&
+			multiWakeWorked.tooltip?.includes("8 steps") &&
+			multiWakeWorked.tooltip?.includes("worked 2m14s"),
+		`wake group tooltip retains intents + metadata footer (got: ${multiWakeWorked.tooltip})`,
+	);
+
+	// 2. Multi-wake group with actions but unknown duration -> "7 wakes · 8 steps"
+	const multiWakeSteps = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 8,
+		durationS: null,
+		label: "Wakes",
+		labelKind: "group",
+		group: { count: 7, spanS: 9000, family: "wake", firstTs: T1, lastTs: T2 },
+		receiptCount: 7,
+	});
+	assert.equal(multiWakeSteps.text, "7 wakes · 8 steps");
+
+	// 3. Receipt-only multi-wake group -> "3 wakes" (no "Wake messages", no bare wall-clock spanS)
+	const receiptOnlyWakes = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 0,
+		durationS: null,
+		label: "Wakes",
+		labelKind: "group",
+		group: { count: 3, spanS: 7200, family: "wake", firstTs: T1, lastTs: T2 },
+		receiptCount: 3,
+	});
+	assert.equal(receiptOnlyWakes.text, "3 wakes");
+	assert.ok(
+		receiptOnlyWakes.tooltip &&
+			!receiptOnlyWakes.tooltip.includes("Wake messages"),
+		"time window remains available in hover tooltip",
+	);
+
+	// 4. Head-cut multi-wake group -> "7+ wakes" + wakes_at_least tooltip
+	const headCutWakes = buildToolGroupHeader({
+		active: false,
+		partial: true,
+		intents: [],
+		actionCount: 4,
+		durationS: null,
+		label: "Wakes",
+		labelKind: "group",
+		group: {
+			count: 7,
+			spanS: null,
+			family: "wake",
+			firstTs: null,
+			lastTs: null,
+		},
+		receiptCount: 7,
+	});
+	assert.equal(headCutWakes.text, "7+ wakes");
+	assert.equal(
+		headCutWakes.tooltip,
+		"At least 7 wakes; earlier rows of this turn are not loaded",
+	);
+
+	// 5. Single wake headers
+	const singleWakeWorked = buildToolGroupHeader({
+		active: false,
+		intents: ["Checking status"],
+		actionCount: 2,
+		durationS: 5,
+		label: "Wake",
+		labelKind: "wake",
+		firstTs: T1,
+		lastTs: T1 + 5_000,
+	});
+	assert.equal(singleWakeWorked.text, "Wake · worked 5s");
+	assert.ok(
+		singleWakeWorked.tooltip?.includes("Checking status") &&
+			singleWakeWorked.tooltip?.includes("2 steps") &&
+			singleWakeWorked.tooltip?.includes("worked 5s"),
+	);
+
+	const singleWakeSteps = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 2,
+		durationS: null,
+		label: "Wake",
+		labelKind: "wake",
+	});
+	assert.equal(singleWakeSteps.text, "Wake · 2 steps");
+
+	const singleWakePartial = buildToolGroupHeader({
+		active: false,
+		partial: true,
+		intents: [],
+		actionCount: 2,
+		durationS: null,
+		label: "Wake",
+		labelKind: "wake",
+	});
+	assert.equal(singleWakePartial.text, "Wake · 2+ steps");
+
+	const singleWakeBare = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 0,
+		durationS: null,
+		label: "Wake",
+		labelKind: "wake",
+	});
+	assert.equal(singleWakeBare.text, "Wake");
+
+	// 6. spanS < 1 guard: non-wake quiet group never prints "0s" and preserves group metadata when intents exist
+	const subSecondPeer = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 0,
+		label: "Peer messages",
+		group: { count: 2, spanS: 0.4, family: "peer" },
+		receiptCount: 2,
+	});
+	assert.equal(subSecondPeer.text, "Peer messages · 2");
+	assert.equal(subSecondPeer.text.includes("0s"), false);
+
+	const peerWithIntents = buildToolGroupHeader({
+		active: false,
+		intents: ["Reading peer note"],
+		actionCount: 1,
+		durationS: 3,
+		label: "Peer messages",
+		group: { count: 2, spanS: 600, family: "peer" },
+		receiptCount: 2,
+	});
+	assert.equal(peerWithIntents.text, "Peer messages · 2 · 10m");
+	assert.ok(
+		peerWithIntents.tooltip?.includes("Reading peer note") &&
+			peerWithIntents.tooltip?.includes("Peer messages · 2"),
+	);
+
+	// 7. TurnSummary activeElapsedBaseS ticks honest additive time & head-cut wake aria-label uses wakes_at_least
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					TurnSummary,
+					{
+						recordIds: ["w1", "t1", "w2", "t2"],
+						anchorRecordId: "w1",
+						durationS: null,
+						actionCount: 2,
+						title: null,
+						active: true,
+						activeStartedAtMs: Date.now() - 3_000,
+						activeElapsedBaseS: 8,
+						intents: ["Old check", "Running new check"],
+						latestIntent: "Running new check",
+						open: false,
+						onOpenChange: () => {},
+					},
+					null,
+				),
+			);
+		});
+		const liveText = host.textContent ?? "";
+		assert.match(
+			liveText,
+			/\b1[0-4]s\b/,
+			`activeElapsedBaseS (8s) + ~3s live reveals ~11s elapsed (got: ${liveText})`,
+		);
+
+		await act(async () => {
+			root.render(
+				h(
+					TurnSummary,
+					{
+						recordIds: ["w1"],
+						anchorRecordId: "w1",
+						durationS: null,
+						actionCount: 3,
+						partial: true,
+						title: null,
+						label: "Wakes",
+						labelKind: "group",
+						group: { count: 7, spanS: null, family: "wake" },
+						open: false,
+						onOpenChange: () => {},
+					},
+					null,
+				),
+			);
+		});
+		const btn = host.querySelector("button[aria-expanded]");
+		assert.equal(btn?.textContent?.trim(), "7+ wakes");
+		assert.equal(
+			btn?.getAttribute("aria-label"),
+			"At least 7 wakes; earlier rows of this turn are not loaded",
+		);
+
+		// 8. R6: head-cut single wake with actions preserves Wake label on aria-label.
+		await act(async () => {
+			root.render(
+				h(
+					TurnSummary,
+					{
+						recordIds: ["w-hc", "t-hc-1", "t-hc-2"],
+						anchorRecordId: "w-hc",
+						durationS: null,
+						actionCount: 2,
+						partial: true,
+						title: null,
+						label: "Wake",
+						labelKind: "wake",
+						group: null,
+						open: false,
+						onOpenChange: () => {},
+					},
+					null,
+				),
+			);
+		});
+		const singlePartialBtn = host.querySelector("button[aria-expanded]");
+		assert.equal(singlePartialBtn?.textContent?.trim(), "Wake · 2+ steps");
+		assert.equal(
+			singlePartialBtn?.getAttribute("aria-label"),
+			"Wake · At least 2 actions — earlier rows of this turn are not loaded",
+		);
+	} finally {
+		await act(async () => {
+			root.unmount();
+		});
+		host.remove();
+	}
+
+	// 9. R1: explicit `latestIntent: null` on a close live wake thinking before its
+	// first tool must not fall back to a prior lumped wake's stale intent in `intents`.
+	const explicitNullIntent = buildToolGroupHeader({
+		active: true,
+		intents: ["Checking prior inbox"],
+		latestIntent: null,
+		actionCount: 1,
+		label: "Wake",
+		labelKind: "wake",
+	});
+	assert.equal(explicitNullIntent.text, "Thinking");
+	assert.equal(explicitNullIntent.kind, "thinking-gap");
+	assert.ok(
+		explicitNullIntent.tooltip?.includes("Checking prior inbox"),
+		`tooltip preserves prior lumped wake intent (got: ${explicitNullIntent.tooltip})`,
+	);
+
+	// Omitted `latestIntent` (`undefined`) still falls back to `intents` for legacy callers.
+	const omittedIntent = buildToolGroupHeader({
+		active: true,
+		intents: ["Checking prior inbox"],
+		actionCount: 1,
+	});
+	assert.equal(omittedIntent.text, "Checking prior inbox");
+	assert.equal(omittedIntent.kind, "intent");
+});

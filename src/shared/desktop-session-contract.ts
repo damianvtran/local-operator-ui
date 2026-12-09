@@ -2043,6 +2043,8 @@ export type DesktopCollapsedSegment = {
 	is_step: boolean;
 	closes_quietly?: boolean;
 	quiet_close_id?: string | null;
+	/** True when this collapsed span begins a distinct invocation (optional on older cores). */
+	invocation_start?: boolean;
 	after_answer?: boolean;
 	completed?: boolean;
 	has_narration_rows?: boolean;

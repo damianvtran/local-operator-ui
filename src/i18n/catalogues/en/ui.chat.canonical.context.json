@@ -4100,10 +4100,10 @@
 		"placeholders": {}
 	},
 	"ui.chat.canonical.segment.group.wake": {
-		"role": "label of a bar grouping consecutive scheduled-wake messages",
+		"role": "label of a bar grouping consecutive scheduled-wake deliveries",
 		"tone": "noun phrase, sentence case, no trailing punctuation",
-		"length": "One or two words.",
-		"note": "Label of a bar standing for a run of several consecutive incoming messages of one kind, followed by a bare count and a time span (e.g. 'Peer messages · 12 · 2h 14m'). Plural noun phrase; the count is not part of this string.",
+		"length": "One word.",
+		"note": "Plural noun phrase for a group of scheduled wakes (e.g. 'Wakes'). The count is not part of this string.",
 		"maxCells": 22,
 		"placeholders": {}
 	},
@@ -4147,6 +4147,15 @@
 		"note": "'At least' is the point: the true number of messages may be higher.",
 		"placeholders": {
 			"count": "number of incoming messages counted in the loaded rows, a whole number"
+		}
+	},
+	"ui.chat.canonical.turn_summary.wakes_at_least": {
+		"role": "tooltip and accessible name of a head-cut grouped-wakes bar when earlier rows of the turn are not loaded yet (the bar shows e.g. '7+ wakes')",
+		"tone": "plain factual statement, sentence case, no trailing period",
+		"length": "One sentence.",
+		"note": "'At least' is the point: the true number of wakes may be higher because earlier history above the loaded page is not on hand. Keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "minimum number of scheduled wakes counted in the loaded rows; whole number, ungrouped"
 		}
 	},
 	"ui.chat.canonical.condense.turn_condensed": {
@@ -4256,6 +4265,33 @@
 		"note": "Replaces a bare 'Peer message' label when a single incoming peer/subagent message carries a readable sender name. {name} is data (session or agent label) and stays untranslated.",
 		"placeholders": {
 			"name": "sanitised sender display name or label of the peer/subagent session; never translated"
+		}
+	},
+	"ui.chat.canonical.tool_group.worked_clause": {
+		"role": "secondary duration clause appended after a middle dot on a wake tool-group bar headline or tooltip (e.g. '7 wakes · worked 2m14s' or 'Wake · worked 5s')",
+		"tone": "lowercase past-tense verb plus duration, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Lowercase because it follows a middle-dot separator after 'Wake' or '7 wakes'. States cumulative active tool work time, never wall-clock span between wakes.",
+		"placeholders": {
+			"duration": "formatted worked duration such as '5s' or '2m14s'"
+		}
+	},
+	"ui.chat.canonical.tool_group.wakes_partial": {
+		"role": "lower-bound wake count headline for a head-cut grouped-wakes bar whose earlier rows are not loaded yet",
+		"tone": "count with trailing minimum plus marker and lowercase plural noun, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Indicates at least this many wakes ran because earlier history above the loaded page is not on hand. Place the plus marker naturally for the target language and keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "minimum number of scheduled wakes loaded in the group; whole number, ungrouped"
+		}
+	},
+	"ui.chat.canonical.wake.fired_at": {
+		"role": "accessible name (aria-label) for the timestamp on a wake receipt row and on the quiet temporal-gap anchor between separated wake bars",
+		"tone": "short factual phrase, sentence case, no trailing punctuation",
+		"length": "Three words plus formatted date and time.",
+		"note": "Spoken by assistive tech in place of a bare clock time so the reader knows the instant is when a scheduled wake fired. {date} is already formatted for the active locale.",
+		"placeholders": {
+			"date": "localized full calendar date and time when the wake fired"
 		}
 	}
 }
