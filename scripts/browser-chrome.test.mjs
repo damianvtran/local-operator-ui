@@ -4243,7 +4243,7 @@ test("the unavailable sentence is announced and does not name implementation sta
 		bar.includes('? "sr-only"'),
 		"below the width it can share, the sentence is description only (U18)",
 	);
-	assert.ok(bar.includes("bg-elevated px-1"));
+	assert.ok(bar.includes("bg-elevated px-2"));
 	const hint = bar.slice(
 		bar.indexOf("hintShown && ("),
 		bar.indexOf("hintShown && (") + 1200,
@@ -4453,6 +4453,23 @@ test("browser pill tabs lock widths on close pointerdown, translate wheel scroll
 	);
 });
 
+const WHEEL_LISTENER_RE =
+	/addEventListener\("wheel",\s*onWheel,\s*\{\s*passive:\s*false\s*\}/g;
+const RTL_WHEEL_SIGN_RE =
+	/getComputedStyle\(el\)\.direction === "rtl"\s*\?\s*-1\s*:\s*1/;
+const OMNIBOX_INPUT_FOCUS_RE =
+	/has-\[\[data-lo-input\]:focus-visible\]:outline-2/;
+const GLASS_OMNIBOX_SCOPED_RE =
+	/html\[data-glass~="pane"\]\s*:is\(\[data-workspace-browser\],\s*\[data-glass-region="pane"\]\)\s*\[data-browser-omnibox\]:not\(\[data-disabled="true"\]\)/;
+const GLASS_SIDEBAR_CHROME_HOVER_RE =
+	/html\[data-glass~="sidebar"\] \[data-browser-route-chrome\],\s*html\[data-glass~="sidebar"\] \[data-workspace-header\],/;
+const FORCED_COLORS_HIDE_DISPLAY_RE =
+	/@media \(forced-colors: active\) \{[\s\S]*?\[data-browser-omnibox-display\] \{\s*display: none;\s*\}/;
+const FIND_INPUT_FOCUS_RE =
+	/html \[data-browser-find-input\]:focus-visible \{\s*outline-color: var\(--color-accent\);\s*outline-offset: -1px;\s*\}/;
+const OMNIBOX_OVERFLOW_MASK_RE =
+	/\[data-browser-omnibox-display\]\[data-overflow-end="true"\] \{\s*mask-image: linear-gradient\(/;
+
 test("browser inset ground blends on bg-canvas for /browser and docked Side Canvas, and bg-elevated for narrow overlays", () => {
 	const { BrowserUrlBar } = mod;
 	const baseProps = {
@@ -4509,4 +4526,60 @@ test("browser inset ground blends on bg-canvas for /browser and docked Side Canv
 		rightCanvasSource,
 		/surfaceGround=\{glassSurface \? "canvas" : "elevated"\}/,
 	);
+});
+
+test("Wave 1 remediation: omnibox focus scoping, glass/forced-colors scoping, RTL wheel, and uniform emblems", () => {
+	const urlBarSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-url-bar.tsx",
+	);
+	const tabStripSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-tab-strip.tsx",
+	);
+	const newTabSrc = shippedSource(
+		"src/renderer/src/features/browser/components/browser-new-tab.tsx",
+	);
+	const cssSrc = shippedSource("src/renderer/src/styles/index.css");
+
+	assert.match(urlBarSrc, OMNIBOX_INPUT_FOCUS_RE);
+	assert.ok(
+		!urlBarSrc.includes("focus-within:outline-2"),
+		"omnibox outer ring is scoped to [data-lo-input]:focus-visible, never focus-within",
+	);
+	assert.ok(
+		!urlBarSrc.includes('editing ? "font-mono text-mono-sm"'),
+		"omnibox input keeps consistent text-body-sm between resting and editing",
+	);
+	assert.ok(
+		urlBarSrc.includes("pr-8 pl-8 text-body-sm"),
+		"omnibox input applies text-body-sm directly regardless of editing state",
+	);
+	assert.ok(
+		urlBarSrc.includes('data-disabled={disabled ? "true" : undefined}'),
+		"omnibox publishes data-disabled so glass rules leave disabled inputs untouched",
+	);
+	assert.ok(
+		urlBarSrc.includes("pointer-events-none opacity-0"),
+		"hidden Copy URL button ignores clicks until hovered or focused",
+	);
+	assert.match(tabStripSrc, RTL_WHEEL_SIGN_RE);
+	assert.equal(
+		(tabStripSrc.match(WHEEL_LISTENER_RE) ?? []).length,
+		1,
+		"BrowserTabStrip registers exactly one wheel listener",
+	);
+	assert.ok(
+		tabStripSrc.includes(
+			"border-hairline border-t bg-transparent py-1 focus:outline-none",
+		),
+		"overflow tab drawer inherits chrome surface transparently",
+	);
+	assert.ok(
+		newTabSrc.includes('treatment="engraved"'),
+		"Start Page emblem uses engraved BrandMark inside the size-12 disc",
+	);
+	assert.match(cssSrc, GLASS_OMNIBOX_SCOPED_RE);
+	assert.match(cssSrc, GLASS_SIDEBAR_CHROME_HOVER_RE);
+	assert.match(cssSrc, FORCED_COLORS_HIDE_DISPLAY_RE);
+	assert.match(cssSrc, FIND_INPUT_FOCUS_RE);
+	assert.match(cssSrc, OMNIBOX_OVERFLOW_MASK_RE);
 });

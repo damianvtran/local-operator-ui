@@ -1124,7 +1124,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				{availability.status === "unavailable" ? (
 					<>
 						<div
-							className="flex size-11 items-center justify-center rounded-full bg-surface"
+							className="flex size-12 items-center justify-center rounded-full bg-surface"
 							data-browser-emblem-disc=""
 						>
 							<AlertTriangle aria-hidden className="size-5 text-warning" />
@@ -1594,7 +1594,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					{state && tabs.length === 0 && (
 						<div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center @max-[330px]/bpane:px-4">
 							<div
-								className="flex size-11 items-center justify-center rounded-full bg-surface"
+								className="flex size-12 items-center justify-center rounded-full bg-surface"
 								data-browser-emblem-disc=""
 							>
 								<Globe aria-hidden className="size-5 text-ink-dim" />
@@ -1637,7 +1637,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					{state && tabs.length > 0 && !activeTab && (
 						<div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 							<div
-								className="flex size-11 items-center justify-center rounded-full bg-surface"
+								className="flex size-12 items-center justify-center rounded-full bg-surface"
 								data-browser-emblem-disc=""
 							>
 								<Globe aria-hidden className="size-5 text-ink-dim" />

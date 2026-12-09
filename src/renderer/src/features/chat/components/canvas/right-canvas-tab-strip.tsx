@@ -308,20 +308,6 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 			};
 		}, [updateOverflow]);
 
-		// Translate vertical wheel scroll into horizontal scroll when tabs overflow.
-		useEffect(() => {
-			const el = tablistRef.current;
-			if (!el) return;
-			const onWheel = (event: WheelEvent) => {
-				if (el.scrollWidth <= el.clientWidth) return;
-				if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-				event.preventDefault();
-				el.scrollLeft += event.deltaY;
-			};
-			el.addEventListener("wheel", onWheel, { passive: false });
-			return () => el.removeEventListener("wheel", onWheel);
-		}, []);
-
 		useEffect(() => {
 			if (tabs.length >= 0) {
 				updateOverflow();
@@ -329,6 +315,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		}, [tabs, updateOverflow]);
 
 		// Vertical wheel scrolls the horizontal tab strip smoothly.
+		// Invert deltaY in RTL so downward wheel moves forward along the strip in both directions.
 		useEffect(() => {
 			const el = tablistRef.current;
 			if (!el) return;
@@ -336,7 +323,12 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 				if (el.scrollWidth <= el.clientWidth) return;
 				if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
 				event.preventDefault();
-				el.scrollLeft += event.deltaY;
+				const sign =
+					typeof getComputedStyle === "function" &&
+					getComputedStyle(el).direction === "rtl"
+						? -1
+						: 1;
+				el.scrollLeft += event.deltaY * sign;
 			};
 			el.addEventListener("wheel", onWheel, { passive: false });
 			return () => el.removeEventListener("wheel", onWheel);

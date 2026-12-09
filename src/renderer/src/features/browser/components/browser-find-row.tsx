@@ -102,7 +102,7 @@ export function BrowserFindRow({
 					key={find.tabId}
 					defaultValue={find.query}
 					maxLength={4096}
-					className="h-7 w-full rounded-full border-0 bg-surface pe-3 ps-7 text-body-sm focus-visible:outline-offset-1!"
+					className="h-7 w-full rounded-full border-0 bg-surface pe-3 ps-7 text-body-sm focus-visible:-outline-offset-1!"
 					onChange={(event) =>
 						void chrome.pageControl(find.tabId, "search", event.target.value)
 					}

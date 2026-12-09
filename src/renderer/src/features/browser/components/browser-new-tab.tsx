@@ -46,7 +46,7 @@ export const BrowserNewTab: FC = () => {
 				className="flex size-12 items-center justify-center rounded-full bg-surface"
 				data-browser-emblem-disc=""
 			>
-				<BrandMark className="size-6" tone="ink-muted" />
+				<BrandMark className="size-6" tone="ink-muted" treatment="engraved" />
 			</div>
 			<span className="font-medium text-ink text-title tracking-tight">
 				{t("ui.browser.browser_new_tab.wordmark")}

@@ -77,29 +77,20 @@ export { captureBrowserTabWidthLock };
  * the strip is the user's — they can click it, navigate it, and close it
  * (design 11.8), and an agent tab's marker says who is ALSO using it.
  *
- * THE GRAMMAR (spec §6), and why the operator read the old strip as buttons:
- * it WAS buttons — one row of `rounded-sm` cells with a `surface` fill and a
- * transparent edge each. A browser tab is not a button; it is a sheet of paper
- * standing in a well, continuous with the page it belongs to. So:
+ * THE GRAMMAR: modern borderless `h-7 rounded-full` pill tabs sitting in the
+ * 40px outer shell bar (`bg-surface` / continuous shell glass on `/browser`),
+ * matching `RightCanvasTabStrip` in Chat's top bar:
  *
- * | Element | Now |
+ * | Element | Treatment |
  * |---|---|
- * | inactive tab | no fill at all: a title in the well, separated from its neighbour by a 1px `hairline` |
- * | hover | the `elevated` colour step and `ink`, and nothing lifts, scales or translates (`branding.md`) |
- * | active tab | the PAGE's own ground (`elevated`), `border-x border-t border-control`, no bottom edge, `rounded-t-sm` |
- * | the notch | a 1px `elevated` span painted across the active tab's bottom edge, so the strip's own rule continues everywhere except under it |
+ * | inactive tab | transparent ground (`bg-transparent`, `text-ink-muted`), no vertical stick dividers |
+ * | hover | `bg-row-hover` and `text-ink` — color step only (`branding.md`: nothing lifts, scales or translates) |
+ * | active tab | borderless pill (`bg-elevated font-medium text-ink`, translucent selected ink veil over glass) |
+ * | trailing close | concentric `size-6 rounded-full` overlaid close target, permanent on active and revealed on hover/focus-within |
  *
- * Removing the inactive fill loses no information — the titles and the dividers
- * identify them (the `branding.md` "would removing it lose anything" test), so the
- * fill comes off rather than being promoted to a second ground. `border-control`
- * on the active tab's three edges is what makes it survive a glance; at the old
- * `canvas` rung the ground step alone measured 1.11:1 in the dark palettes
- * (design round 3, D18) and a depth cue is not a marker — the edge is what this
- * grammar spends on the tab. THE FILL AND THE NOTCH FOLLOW THE PAGE (remediation
- * pass): the page below the strip moved to the drawer's rung (`elevated`,
- * `browser-surface.tsx` and `browser-url-bar.tsx`), so the tab's fill and its
- * notch moved with it — left on `canvas` they drew a 1px seam where the sheet
- * used to be, in every theme.
+ * Each pill sizes snugly (`min-w-36 max-w-56 shrink-0`) so short titles sit
+ * compactly beside `+`, while pointer-close width locking keeps consecutive
+ * closes pinned under the pointer until the pointer leaves the strip.
  *
  * WHY THE ROW ACTIONS ARE A NATIVE MENU (LOH-13 operator report, 2026-10-25;
  * this SUPERSEDES the popout ruling of 2026-09-28). A native `Menu` is drawn by
@@ -827,6 +818,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 	}, [tabs.length, lockedWidths]);
 
 	// Translate vertical wheel scroll into horizontal scroll when tabs overflow.
+	// Invert deltaY in RTL so downward wheel moves forward along the strip in both directions.
 	useEffect(() => {
 		const el = scrollerRef.current;
 		if (!el) return;
@@ -834,7 +826,12 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 			if (el.scrollWidth <= el.clientWidth) return;
 			if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
 			event.preventDefault();
-			el.scrollLeft += event.deltaY;
+			const sign =
+				typeof getComputedStyle === "function" &&
+				getComputedStyle(el).direction === "rtl"
+					? -1
+					: 1;
+			el.scrollLeft += event.deltaY * sign;
 		};
 		el.addEventListener("wheel", onWheel, { passive: false });
 		return () => el.removeEventListener("wheel", onWheel);
@@ -1623,7 +1620,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 							closeOverflow();
 						}
 					}}
-					className="relative flex flex-col border-hairline border-t bg-surface py-1 focus:outline-none"
+					className="relative flex flex-col border-hairline border-t bg-transparent py-1 focus:outline-none"
 					data-tour-tag="browser-tab-overflow-list"
 				>
 					<div className="flex h-7 items-center px-2">

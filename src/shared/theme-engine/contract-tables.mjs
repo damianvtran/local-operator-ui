@@ -3494,35 +3494,12 @@ export const PERCEPTIBLE = [
 	},
 	{
 		/*
-		 * THE HOVER STEP ON A BROWSER TAB, and why it is HERE rather than in
-		 * `CONTROLS`. A hovered tab steps its fill to `elevated` on the strip's
-		 * `sunken` and changes nothing else - no edge appears, because an edge that
-		 * appears on hover is a state change rather than a colour step, and the design
-		 * says hover is a colour step and only that (`branding.md` § "nothing lifts,
-		 * scales or translates on hover"; spec §6's table). `CONTROLS` asserts the
-		 * opposite shape - a control's fill OR border must clear 3:1 against its
-		 * ground - and a fill step between two ADJACENT GROUNDS cannot: `elevated` on
-		 * `sunken` measures 1.20-1.55:1 across the twelve palettes. Listing it there
-		 * would either fail on a property the design deliberately does not have, or
-		 * force an edge onto hover to satisfy a gate, which is the gate dictating the
-		 * design.
-		 *
-		 * What a hover owes is being SEEN, which is this table's own question. Measured
-		 * on the grounds this branch ships: ΔE00 6.07 at worst (`iceberg`), so the floor
-		 * is 5.0 and the worst palette clears it by 1.07. The weight-parity half
-		 * compares the hovered fill with the resting one, whose role IS the ground
-		 * (`sunken`): the step is 1.19-1.60x either way, so `maxWeightChange` 2.0 states
-		 * that hover is a step in one ramp rather than a different control.
-		 *
-		 * The hovered LABEL's legibility is already covered: `ink` is asserted at 7:1
-		 * on every ground, `elevated` among them (the `INKS` loop above), which is
-		 * where the hovered title is read.
-		 */
-		/*
 		 * Modern borderless pill tabs sit on the outer `surface` shell bar:
-		 * active pills step up to `elevated` (paired here with `surface`, >= 2.0
-		 * ΔE00 on all 59 themes and all contrast presets), while inactive hover
-		 * uses the shared `rowHover` role governed by the row-state contract.
+		 * active pills step up to `elevated` without an edge (paired here with
+		 * `surface`, >= 2.0 ΔE00 on all 59 themes and all contrast presets),
+		 * while inactive hover uses the shared `rowHover` role governed by the
+		 * row-state contract and hovered/active label legibility (`ink` on
+		 * `elevated`) is pinned by the `INKS` table above.
 		 */
 		name: "browser tab hover fill",
 		role: "elevated",

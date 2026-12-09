@@ -1541,14 +1541,28 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 
 	// Asymptotic 2px loading progress bar: advances smoothly toward 90% while a
 	// live navigation is in flight, then snaps to 100% and fades out over 220ms.
+	// Switching tabs resets immediately without flashing completion on the new
+	// tab, and `prefers-reduced-motion` skips the animated tick interval.
 	const [loadProgress, setLoadProgress] = useState(0);
 	const [progressVisible, setProgressVisible] = useState(false);
 	const wasLoadingRef = useRef(false);
+	const lastProgressTabIdRef = useRef(tabId);
 	const isPageLoading = loading && !startPage && !disabled;
 	useEffect(() => {
+		const tabChanged = lastProgressTabIdRef.current !== tabId;
+		lastProgressTabIdRef.current = tabId;
+		const reducedMotion =
+			typeof window !== "undefined" &&
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 		if (isPageLoading) {
 			wasLoadingRef.current = true;
 			setProgressVisible(true);
+			if (reducedMotion) {
+				setLoadProgress(1);
+				return;
+			}
 			setLoadProgress(0.18);
 			const interval = setInterval(() => {
 				setLoadProgress((prev) =>
@@ -1557,43 +1571,85 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			}, 120);
 			return () => clearInterval(interval);
 		}
+		if (tabChanged) {
+			wasLoadingRef.current = false;
+			setProgressVisible(false);
+			setLoadProgress(0);
+			return;
+		}
 		if (!wasLoadingRef.current) return;
 		wasLoadingRef.current = false;
+		if (reducedMotion) {
+			setProgressVisible(false);
+			setLoadProgress(0);
+			return;
+		}
 		setLoadProgress(1);
 		const fadeTimer = setTimeout(() => {
 			setProgressVisible(false);
 			setLoadProgress(0);
 		}, 220);
 		return () => clearTimeout(fadeTimer);
-	}, [isPageLoading]);
+	}, [isPageLoading, tabId]);
 
-	// Hover-revealed quick copy URL feedback inside the resting omnibox pill.
+	// Hover/focus-revealed quick copy URL feedback inside the omnibox pill.
 	const [copiedUrl, setCopiedUrl] = useState(false);
 	const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const mountedRef = useRef(true);
+	const copyTargetKey = `${tabId ?? "none"}:${url}`;
+	const activeCopyTargetRef = useRef(copyTargetKey);
+	activeCopyTargetRef.current = copyTargetKey;
 	useEffect(() => {
+		mountedRef.current = true;
 		return () => {
+			mountedRef.current = false;
 			if (copiedTimerRef.current !== null) {
 				clearTimeout(copiedTimerRef.current);
 				copiedTimerRef.current = null;
 			}
 		};
 	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset transient copied state when the active tab URL changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset transient copied state when the active tab or URL changes.
 	useEffect(() => {
 		setCopiedUrl(false);
 		if (copiedTimerRef.current !== null) {
 			clearTimeout(copiedTimerRef.current);
 			copiedTimerRef.current = null;
 		}
-	}, [url]);
+	}, [copyTargetKey]);
 
 	const showRichDisplay = !editing && value.length > 0 && !hintPainted;
 	const displayParts = useMemo(
 		() => (showRichDisplay ? splitDisplayUrl(value) : { host: "", rest: "" }),
 		[showRichDisplay, value],
 	);
+	const displayRef = useRef<HTMLSpanElement | null>(null);
+	const [displayOverflowEnd, setDisplayOverflowEnd] = useState(false);
+	// Only mask the trailing edge of the rich URL display when the text actually overflows.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-measure overflow whenever the rendered URL text changes.
+	useEffect(() => {
+		const el = displayRef.current;
+		if (!showRichDisplay || !el) {
+			setDisplayOverflowEnd(false);
+			return;
+		}
+		const measure = () => {
+			const next = el.scrollWidth > el.clientWidth + 1;
+			setDisplayOverflowEnd((prev) => (prev === next ? prev : next));
+		};
+		measure();
+		const observer =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(measure)
+				: null;
+		observer?.observe(el);
+		return () => observer?.disconnect();
+	}, [showRichDisplay, value]);
+
+	// Keep quick-copy mounted until the user actually edits the draft (`!edited`)
+	// so forward Tab from the input and Shift+Tab from trailing controls are symmetric.
 	const showQuickCopy =
-		!editing &&
+		!edited &&
 		!startPage &&
 		!loading &&
 		url.length > 0 &&
@@ -1866,17 +1922,20 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			>
 				<div
 					data-browser-omnibox=""
+					data-disabled={disabled ? "true" : undefined}
 					dir="ltr"
 					className={cn(
 						"@container/addressfield relative min-w-0 grow",
 						"group/omnibox flex h-8 items-center rounded-full transition-colors duration-fast",
-						"focus-within:outline-2 focus-within:outline-accent focus-within:-outline-offset-1",
+						// Scope the pill's outer focus ring strictly to the input (`:focus-visible`,
+						// matching `composer-dock-field` and clearing when tabbing onto Copy URL).
+						"has-[[data-lo-input]:focus-visible]:outline-2 has-[[data-lo-input]:focus-visible]:outline-accent has-[[data-lo-input]:focus-visible]:-outline-offset-1",
 						centerField && "max-w-[740px]",
 						disabled
 							? "bg-sunken"
 							: surfaceGround === "elevated"
-								? "bg-surface hover:bg-canvas focus-within:bg-canvas"
-								: "bg-surface hover:bg-elevated focus-within:bg-elevated",
+								? "bg-surface hover:bg-canvas has-[[data-lo-input]:focus-visible]:bg-canvas"
+								: "bg-surface hover:bg-elevated has-[[data-lo-input]:focus-visible]:bg-elevated",
 					)}
 				>
 					<Tooltip content={siteInfoLabel} side="top">
@@ -1948,8 +2007,8 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						data-address-candidates={String(suggestions.candidates.length)}
 						data-address-rows={String(suggestions.rows.length)}
 						className={cn(
-							"h-full w-full rounded-full border-0 bg-transparent pr-7 pl-8 shadow-none focus-visible:outline-none! disabled:border-0 disabled:bg-transparent",
-							editing ? "font-mono text-mono-sm" : "text-body-sm text-ellipsis",
+							"h-full w-full rounded-full border-0 bg-transparent pr-8 pl-8 text-body-sm shadow-none focus-visible:outline-none! disabled:border-0 disabled:bg-transparent",
+							!editing && "text-ellipsis",
 							showRichDisplay &&
 								"text-transparent caret-transparent selection:bg-transparent",
 							/* A LONG ADDRESS MUST NOT RUN UNDER THE HINT (Q5-1): the pill
@@ -1965,9 +2024,11 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 					/>
 					{showRichDisplay && (
 						<span
+							ref={displayRef}
 							aria-hidden="true"
 							data-browser-omnibox-display=""
-							className="pointer-events-none absolute inset-y-0 right-7 left-8 flex select-none items-center overflow-hidden whitespace-nowrap text-body-sm"
+							data-overflow-end={displayOverflowEnd ? "true" : undefined}
+							className="pointer-events-none absolute inset-y-0 right-8 left-8 flex select-none items-center overflow-hidden whitespace-nowrap text-body-sm"
 						>
 							<span className="shrink-0 font-medium text-ink">
 								{displayParts.host}
@@ -1995,23 +2056,38 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 								size="icon-sm"
 								aria-label={t("ui.browser.browser_tab_strip.copy_url")}
 								data-tour-tag="browser-address-copy"
+								data-copied={copiedUrl ? "true" : undefined}
 								onMouseDown={(event) => event.preventDefault()}
 								onClick={() => {
-									void navigator.clipboard?.writeText(url);
-									setCopiedUrl(true);
-									if (copiedTimerRef.current !== null) {
-										clearTimeout(copiedTimerRef.current);
-									}
-									copiedTimerRef.current = setTimeout(() => {
-										setCopiedUrl(false);
-										copiedTimerRef.current = null;
-									}, 1500);
+									const write = navigator.clipboard?.writeText;
+									if (!write) return;
+									const copyKey = copyTargetKey;
+									void Promise.resolve()
+										.then(() => write.call(navigator.clipboard, url))
+										.then(() => {
+											if (
+												!mountedRef.current ||
+												activeCopyTargetRef.current !== copyKey
+											) {
+												return;
+											}
+											setCopiedUrl(true);
+											setAnnouncement(t("ui.common.actions.copied"));
+											if (copiedTimerRef.current !== null) {
+												clearTimeout(copiedTimerRef.current);
+											}
+											copiedTimerRef.current = setTimeout(() => {
+												setCopiedUrl(false);
+												copiedTimerRef.current = null;
+											}, 1500);
+										})
+										.catch(() => {});
 								}}
 								className={cn(
-									"absolute top-1/2 right-1 z-10 size-6 -translate-y-1/2 rounded-full text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:opacity-100 focus-visible:-outline-offset-2!",
+									"absolute top-1/2 right-1 z-10 size-6 -translate-y-1/2 rounded-full text-ink-muted transition-opacity hover:bg-row-hover hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:-outline-offset-2!",
 									copiedUrl
-										? "text-accent opacity-100"
-										: "opacity-0 group-focus-within/omnibox:opacity-100 group-hover/omnibox:opacity-100",
+										? "pointer-events-auto text-accent opacity-100"
+										: "pointer-events-none opacity-0 group-focus-within/omnibox:pointer-events-auto group-focus-within/omnibox:opacity-100 group-hover/omnibox:pointer-events-auto group-hover/omnibox:opacity-100",
 								)}
 							>
 								{copiedUrl ? (
@@ -2038,7 +2114,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 							className={
 								narrow
 									? "sr-only"
-									: "hidden pointer-events-none absolute top-1/2 right-7 max-w-[45%] -translate-y-1/2 truncate rounded-full bg-elevated px-1 text-meta text-ink-dim @[342px]/addressfield:block"
+									: "hidden pointer-events-none absolute top-1/2 right-8 max-w-[45%] -translate-y-1/2 truncate rounded-full bg-elevated px-2 text-meta text-ink-dim @[342px]/addressfield:block"
 							}
 							data-tour-tag="browser-address-unavailable"
 						>
@@ -2058,7 +2134,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						<div
 							dir={direction}
 							data-lo-floating=""
-							className="absolute start-0 end-0 top-[calc(100%+6px)] z-20 overflow-hidden rounded-md bg-elevated shadow-overlay"
+							className="absolute start-0 end-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-md bg-elevated shadow-overlay"
 							data-tour-tag="browser-address-suggestions"
 							data-address-list-placement="dom"
 							onMouseDown={(event) => event.preventDefault()}
@@ -2098,7 +2174,7 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			>
 				<div
 					className={cn(
-						"h-full w-full origin-left bg-accent transition-[transform,opacity] duration-200 ease-out rtl:origin-right",
+						"h-full w-full origin-left bg-accent transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none rtl:origin-right",
 						progressVisible ? "opacity-100" : "opacity-0",
 					)}
 					style={{ transform: `scaleX(${loadProgress})` }}

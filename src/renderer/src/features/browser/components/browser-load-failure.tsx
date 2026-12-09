@@ -108,7 +108,7 @@ export const BrowserLoadFailure: FC<BrowserLoadFailureProps> = ({
 			data-tour-tag="browser-load-failure"
 		>
 			<div
-				className="flex size-11 items-center justify-center rounded-full bg-surface"
+				className="flex size-12 items-center justify-center rounded-full bg-surface"
 				data-browser-emblem-disc=""
 			>
 				<AlertTriangle aria-hidden className="size-5 text-warning" />

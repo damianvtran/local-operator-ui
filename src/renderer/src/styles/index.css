@@ -2649,10 +2649,16 @@ html [data-browser-pill-tab] button:focus-visible,
 html [data-browser-pill-tab] [role="tab"]:focus-visible {
 	outline-offset: -2px;
 }
-/* The pill omnibox owns the unified focus outline via `:focus-within`; clear
- * the inner input's unlayered outline so the pill never renders a double ring. */
+/* The pill omnibox owns the unified focus outline via `:has([data-lo-input]:focus-visible)`;
+ * clear the inner input's unlayered outline so the pill never renders a double ring. */
 html [data-browser-omnibox] [data-lo-input]:focus-visible {
 	outline: none;
+}
+/* Harmonize Find in page with the omnibox's inset accent ring so the 2px outline
+ * stays inside the 36px find band without crowding top/bottom hairlines. */
+html [data-browser-find-input]:focus-visible {
+	outline-color: var(--color-accent);
+	outline-offset: -1px;
 }
 
 /*
@@ -3025,6 +3031,8 @@ html[data-glass~="pane"] [data-glass-region="pane-leaf"] {
  */
 html[data-glass~="sidebar"] [data-glass-region="sidebar"],
 html[data-glass~="sidebar"] [data-glass-region="page-sidebar"],
+html[data-glass~="sidebar"] [data-browser-route-chrome],
+html[data-glass~="sidebar"] [data-workspace-header],
 html[data-glass~="canvas"] [data-glass-region="canvas"],
 html[data-glass~="canvas"] [data-glass-region="canvas-content"],
 html[data-glass~="canvas"]
@@ -4532,9 +4540,12 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Pill omnibox and concentric empty-state discs over Window glass: translucent
- * field veil that blends cleanly with the pane glass instead of opaque holes. */
-html[data-glass~="pane"] [data-browser-omnibox],
+/* Pill omnibox and concentric empty-state discs over Window glass: scoped to
+ * glass panes only (never narrow solid overlays or disabled inputs), with a
+ * subtle hover step and input-scoped focus deepening. */
+html[data-glass~="pane"]
+	:is([data-workspace-browser], [data-glass-region="pane"])
+	[data-browser-omnibox]:not([data-disabled="true"]),
 html[data-glass~="pane"] [data-workspace-browser] [data-browser-emblem-disc],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 	background-color: color-mix(
@@ -4543,7 +4554,20 @@ html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 		transparent
 	);
 }
-html[data-glass~="pane"] [data-browser-omnibox]:focus-within {
+html[data-glass~="pane"]
+	:is([data-workspace-browser], [data-glass-region="pane"])
+	[data-browser-omnibox]:not([data-disabled="true"]):hover {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) calc((var(--lo-glass-a-field) + 0.03) * 100%),
+		transparent
+	);
+}
+html[data-glass~="pane"]
+	:is([data-workspace-browser], [data-glass-region="pane"])
+	[data-browser-omnibox]:not([data-disabled="true"]):has(
+		[data-lo-input]:focus-visible
+	) {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
@@ -5997,8 +6021,12 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		);
 	}
 	/* Soft right-edge fade for overflowing resting URLs inside the LTR omnibox pill. */
-	[data-browser-omnibox-display] {
-		mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+	[data-browser-omnibox-display][data-overflow-end="true"] {
+		mask-image: linear-gradient(
+			to right,
+			black calc(100% - 20px),
+			rgb(0 0 0 / 0.2)
+		);
 	}
 
 	/*
@@ -6050,6 +6078,15 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-browser-omnibox],
 	[data-browser-find-input] {
 		border: 1px solid CanvasText;
+	}
+	/* Under Windows High Contrast, hide the rich overlay and show the real input
+	 * directly so the resting URL never double-paints over the input text. */
+	[data-browser-omnibox-display] {
+		display: none;
+	}
+	[data-browser-omnibox] [data-lo-input] {
+		color: FieldText;
+		caret-color: auto;
 	}
 	[data-right-canvas-tablist],
 	[data-right-canvas-tab] [data-right-canvas-tab-label],

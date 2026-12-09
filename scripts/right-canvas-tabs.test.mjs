@@ -706,3 +706,24 @@ test("D16 & M1-R4: narrow overlay uses unconstrained preferred width (>= 400px a
 		"ChatContent calls documentsForCanvas(files) directly so dirty-buffer revisions propagate",
 	);
 });
+
+const WHEEL_LISTENER_GLOBAL =
+	/addEventListener\("wheel",\s*onWheel,\s*\{\s*passive:\s*false\s*\}/g;
+const RTL_WHEEL_SIGN =
+	/getComputedStyle\(el\)\.direction === "rtl"\s*\?\s*-1\s*:\s*1/;
+
+test("RightCanvasTabStrip registers a single wheel listener with RTL direction inversion", () => {
+	const stripSrc = read(
+		"src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx",
+	);
+	assert.equal(
+		(stripSrc.match(WHEEL_LISTENER_GLOBAL) ?? []).length,
+		1,
+		"exactly one wheel listener is attached to tablistRef (no double scroll)",
+	);
+	assert.match(
+		stripSrc,
+		RTL_WHEEL_SIGN,
+		"vertical wheel deltaY inverts under RTL so downward wheel advances forward",
+	);
+});
