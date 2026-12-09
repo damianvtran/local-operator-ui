@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}: {brand}",
 	"ui.providers.provider_detail.code_expiry": "El código caduca en {minutes, plural, other {{minutes, number, ::group-off} min}}",
 	"ui.providers.provider_detail.link_expiry": "El enlace caduca en {minutes, plural, other {{minutes, number, ::group-off} min}}",
-	"ui.providers.provider_detail.sign_in_again": "Iniciar sesión de nuevo"
+	"ui.providers.provider_detail.sign_in_again": "Iniciar sesión de nuevo",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "Iniciar sesión con Google",
+	"ui.providers.google_ai_ultra.use_account": "Usar cuenta",
+	"ui.providers.google_ai_ultra.selected_account": "Cuenta seleccionada",
+	"ui.providers.google_ai_ultra.switch_failed": "No se pudo cambiar de cuenta."
 }

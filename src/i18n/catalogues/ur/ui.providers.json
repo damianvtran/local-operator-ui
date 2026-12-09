@@ -208,5 +208,9 @@
 	"ui.providers.provider_grid.row_action": "{action}: {brand}",
 	"ui.providers.provider_detail.code_expiry": "کوڈ کی مدت {minutes, plural, other {{minutes, number, ::group-off} min}} میں ختم ہوگی",
 	"ui.providers.provider_detail.link_expiry": "لنک کی مدت {minutes, plural, other {{minutes, number, ::group-off} min}} میں ختم ہوگی",
-	"ui.providers.provider_detail.sign_in_again": "دوبارہ سائن ان کریں"
+	"ui.providers.provider_detail.sign_in_again": "دوبارہ سائن ان کریں",
+	"ui.providers.google_ai_ultra.sign_in_with_google": "Google کے ساتھ سائن ان کریں",
+	"ui.providers.google_ai_ultra.use_account": "اکاؤنٹ استعمال کریں",
+	"ui.providers.google_ai_ultra.selected_account": "منتخب اکاؤنٹ",
+	"ui.providers.google_ai_ultra.switch_failed": "اکاؤنٹ تبدیل نہیں ہو سکا۔"
 }

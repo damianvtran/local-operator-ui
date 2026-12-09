@@ -99,6 +99,51 @@ const museReport = (over = {}) =>
 		...over,
 	});
 
+test("Ultra rollover or an invalid monthly limit cannot become a current or historic exhaustion", () => {
+	const exhausted = limit({
+		id: "google-ai-ultra:monthly",
+		window: "monthly",
+		status: "exhausted",
+		resets_at_ms: NOW + 60_000,
+		amount: amount({ used_fraction: 1 }),
+	});
+	for (const invalid of [
+		{ resets_at_ms: NOW },
+		{ resets_at_ms: null },
+		{ resets_at_ms: Number.POSITIVE_INFINITY },
+		{ shared: false },
+		{ window: "weekly" },
+		{ status: null },
+	]) {
+		const input = report({
+			provider: "google-ai-ultra",
+			limits: [{ ...exhausted, ...invalid }],
+		});
+		const [block] = providerBlocks([input], NOW, NOW);
+		assert.equal(block.emptyNote, "Monthly allowance unknown.");
+		assert.equal(block.report.fetched_at, 0);
+		assert.equal(block.report.limits.length, 0);
+		assert.equal(collectStats([block.report]).exhausted, 0);
+		assert.equal(
+			input.limits.length,
+			1,
+			"the shared query result stays intact",
+		);
+	}
+	const [undated] = providerBlocks(
+		[
+			report({
+				provider: "google-ai-ultra",
+				fetched_at: 0,
+				limits: [exhausted],
+			}),
+		],
+		NOW,
+		NOW,
+	);
+	assert.equal(undated.emptyNote, "Monthly allowance unknown.");
+});
+
 test("Muse retains vetted passive provenance with real 0/99 meters", () => {
 	const [block] = providerBlocks([museReport()], NOW, NOW);
 	assert.match(block.note, /Last response allowance/);

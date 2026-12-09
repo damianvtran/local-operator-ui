@@ -22,7 +22,10 @@ import { autoTagSupported, forkAutoTag } from "@features/chat/chat-auto-tag";
 import { parseSidebarView } from "@features/chat/chat-sidebar-view";
 import { useConnectProviderStore } from "@features/providers/connect-provider-store";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
-import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
+import type {
+	DesktopProvider,
+	StoredAccount,
+} from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	desktopKeys,
@@ -5347,20 +5350,7 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 	);
 };
 
-/*
- * `/v1/auth/status`'s row shape. Exported because the composer's `/logout`
- * argument list reads the same route under the same query key
- * (`slash-commands.tsx`), and a second spelling of this wire shape is how the
- * two readers drift.
- */
-export type StoredAccount = {
-	id: number;
-	provider: string;
-	type: string;
-	identity_label: string;
-	source: string;
-	state: string;
-};
+export type { StoredAccount } from "@shared/api/local-operator/desktop-api";
 
 export const LogoutPicker: FC<PickerContext> = ({ onClose, action }) => {
 	useI18nLocale();
