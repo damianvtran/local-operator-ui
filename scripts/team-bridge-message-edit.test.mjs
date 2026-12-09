@@ -840,13 +840,32 @@ test("editor: while a save is pending the editor is busy and Save says Saving", 
 	const row = () => rowOf(m.host, own.id);
 	const editor = () => row().querySelector("[data-message-editor]");
 	const save = () => row().querySelector("[data-message-edit-save]");
+	// Both labels sit in one grid cell (sized to the longer); the inactive
+	// one is invisible and aria-hidden, so the accessible name is the other.
+	const saveName = () =>
+		[...save().querySelectorAll("span span")]
+			.filter((s) => s.getAttribute("aria-hidden") !== "true")
+			.map((s) => s.textContent)
+			.join("");
+	const saveHidden = () =>
+		[...save().querySelectorAll("span span[aria-hidden='true']")].map((s) => [
+			s.textContent,
+			s.classList.contains("invisible"),
+		]);
 	assert.equal(editor().getAttribute("aria-busy"), null);
-	assert.equal(save().textContent, "ui.teamBridge.messageEdit.save");
+	assert.equal(saveName(), "ui.teamBridge.messageEdit.save");
+	assert.deepEqual(saveHidden(), [["ui.teamBridge.messageEdit.saving", true]]);
+	assert.equal(
+		save().parentElement,
+		row().querySelector("[data-message-edit-cancel]").parentElement,
+		"Cancel and Save share one wrapping group",
+	);
 	assert.match(row().textContent, KEY_HINT);
 	await type(row().querySelector("textarea"), "hello world");
 	await press(row().querySelector("textarea"), "Enter");
 	assert.equal(editor().getAttribute("aria-busy"), "true");
-	assert.equal(save().textContent, "ui.teamBridge.messageEdit.saving");
+	assert.equal(saveName(), "ui.teamBridge.messageEdit.saving");
+	assert.deepEqual(saveHidden(), [["ui.teamBridge.messageEdit.save", true]]);
 	assert.equal(save().disabled, true);
 	await act(async () => {
 		finish();

@@ -1,6 +1,7 @@
 import { Button } from "@shared/components/ui/button";
 import { Textarea } from "@shared/components/ui/textarea";
 import { t, userTextDir } from "@shared/i18n";
+import { cn } from "@shared/lib/utils";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useEffect,
@@ -281,32 +282,54 @@ export function TeamBridgeMessageEditor({
 					<span>{t("ui.teamBridge.messageEdit.key_hint")}</span>{" "}
 					<span>{t("ui.teamBridge.messageEdit.no_notify_hint")}</span>
 				</p>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					onClick={onClose}
-					disabled={pending}
-					data-message-edit-cancel=""
-					className="ms-auto"
-				>
-					{t("ui.teamBridge.messageEdit.cancel")}
-				</Button>
-				<Button
-					type="button"
-					variant="primary"
-					size="sm"
-					onClick={() => void save()}
-					disabled={!saveable}
-					data-message-edit-save=""
-					/* Wide enough for "Saving…" so Cancel does not shift when the
-					   label swaps (design round 2, D11). */
-					className="min-w-20"
-				>
-					{pending
-						? t("ui.teamBridge.messageEdit.saving")
-						: t("ui.teamBridge.messageEdit.save")}
-				</Button>
+				{/* One group, so a wrap never strands Save on its own row (design
+				    round 3, D12); `ms-auto` keeps the pair at the end edge. */}
+				<div className="ms-auto flex shrink-0 items-center gap-2">
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						onClick={onClose}
+						disabled={pending}
+						data-message-edit-cancel=""
+					>
+						{t("ui.teamBridge.messageEdit.cancel")}
+					</Button>
+					<Button
+						type="button"
+						variant="primary"
+						size="sm"
+						onClick={() => void save()}
+						disabled={!saveable}
+						data-message-edit-save=""
+					>
+						{/* Both labels share one grid cell, so the button is as wide as the
+						    longer one in every locale and Cancel does not shift when the
+						    label swaps (design round 3, D11). The inactive label is
+						    `invisible` and `aria-hidden`, so the accessible name stays the
+						    active label. */}
+						<span className="grid">
+							<span
+								aria-hidden={pending || undefined}
+								className={cn(
+									"col-start-1 row-start-1 text-center",
+									pending && "invisible",
+								)}
+							>
+								{t("ui.teamBridge.messageEdit.save")}
+							</span>
+							<span
+								aria-hidden={!pending || undefined}
+								className={cn(
+									"col-start-1 row-start-1 text-center",
+									!pending && "invisible",
+								)}
+							>
+								{t("ui.teamBridge.messageEdit.saving")}
+							</span>
+						</span>
+					</Button>
+				</div>
 			</div>
 		</div>
 	);
