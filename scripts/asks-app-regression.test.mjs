@@ -3066,3 +3066,842 @@ test("modern header-menu opens conversation actions explicitly and waits for res
 		/Unsettled real UI/,
 	);
 });
+
+/*
+ * B2 + B3 wire protocol guards on the real loopback fixture:
+ * - Warm live modes (`populated`, `empty`, `long`) emit `cold: false, cold_reason: null`
+ *   so canonical `/history` reconciliation proves an empty journal hydrated.
+ * - Claimless modes (`claimless`, `slow`, `unsupported`) stay `cold: true, cold_reason: "no-runtime"`.
+ * - Each SSE stream emits `type: "snapshot"` at most once; subsequent non-loading
+ *   transitions emit `type: "frontend.replace"` with matching `epoch` and strictly
+ *   advancing `seq`; `loading` stays silent; `error` ends the stream; reconnecting
+ *   opens a fresh stream that receives a new `type: "snapshot"`.
+ */
+test("real loopback fixture emits warm live snapshots, cold claimless snapshots, single snapshot + advancing frontend.replace, silent loading, error close, and fresh reconnect snapshot", async () => {
+	const root = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-b2-b3-wire-"),
+	);
+	const token = "synthetic-b2-b3-wire-token";
+	const headers = { Authorization: `Bearer ${token}` };
+	const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const openSse = async (sessionId, query = "") => {
+		const res = await fetch(
+			`${fixture.url}/v1/desktop/sessions/${sessionId}/events${query}`,
+			{ headers },
+		);
+		assert.equal(res.status, 200);
+		const reader = res.body.getReader();
+		const decoder = new TextDecoder();
+		let buffer = "";
+		const queued = [];
+		let ended = false;
+		let inflightRead = null;
+		const pumpChunk = () => {
+			if (!inflightRead) {
+				inflightRead = (async () => {
+					const { value, done } = await reader.read();
+					if (done) {
+						ended = true;
+						return false;
+					}
+					buffer += decoder.decode(value, { stream: true });
+					let idx = buffer.indexOf("\n\n");
+					while (idx !== -1) {
+						const raw = buffer.slice(0, idx).trim();
+						buffer = buffer.slice(idx + 2);
+						if (raw.startsWith("data:")) {
+							queued.push(JSON.parse(raw.slice(5).trim()));
+						}
+						idx = buffer.indexOf("\n\n");
+					}
+					return true;
+				})().finally(() => {
+					inflightRead = null;
+				});
+			}
+			return inflightRead;
+		};
+		return {
+			async nextFrame(timeoutMs = 2000) {
+				const deadline = Date.now() + timeoutMs;
+				while (queued.length === 0 && !ended) {
+					const remaining = Math.max(1, deadline - Date.now());
+					const got = await Promise.race([
+						pumpChunk().then((ok) => ({ ok })),
+						waitMs(remaining).then(() => ({ timeout: true })),
+					]);
+					if (got.timeout) throw new Error("Timed out waiting for SSE frame");
+				}
+				return queued.shift() ?? null;
+			},
+			async assertSilent(ms = 120) {
+				if (queued.length > 0) {
+					assert.fail(`expected silent SSE, got ${JSON.stringify(queued[0])}`);
+				}
+				const outcome = await Promise.race([
+					pumpChunk().then((ok) => (ok ? "data" : "eof")),
+					waitMs(ms).then(() => "silent"),
+				]);
+				assert.equal(outcome, "silent", `expected silent SSE, got ${outcome}`);
+			},
+			async expectEnd(timeoutMs = 2000) {
+				const deadline = Date.now() + timeoutMs;
+				while (!ended) {
+					const remaining = Math.max(1, deadline - Date.now());
+					const got = await Promise.race([
+						pumpChunk().then(() => ({ ok: true })),
+						waitMs(remaining).then(() => ({ timeout: true })),
+					]);
+					if (got.timeout) throw new Error("Timed out waiting for SSE EOF");
+				}
+			},
+			close: () => reader.cancel(),
+		};
+	};
+
+	const fixture = await startAsksAppFixture({ root, port: 0, token });
+	try {
+		// Unit-level B2 contract on sessionSnapshot: live warm vs claimless cold.
+		const warmA = sessionSnapshot(ASK_SESSION_IDS[0], askFixture(1000), 1);
+		assert.equal(warmA.payload.cold, false);
+		assert.equal(warmA.payload.cold_reason, null);
+		const warmEmpty = sessionSnapshot(ASK_SESSION_IDS[0], null, 2);
+		assert.equal(warmEmpty.payload.cold, false);
+		assert.equal(warmEmpty.payload.cold_reason, null);
+		const warmB = sessionSnapshot(ASK_SESSION_IDS[1], askFixture(1000), 3);
+		assert.equal(warmB.payload.cold, false);
+		assert.equal(warmB.payload.cold_reason, null);
+		const coldClaimless = sessionSnapshot(
+			ASK_SESSION_IDS[0],
+			askFixture(1000),
+			4,
+			true,
+		);
+		assert.equal(coldClaimless.payload.cold, true);
+		assert.equal(coldClaimless.payload.cold_reason, "no-runtime");
+		assert.equal("asks" in coldClaimless.payload.frontend.snapshot, false);
+
+		// Real loopback GET /v1/desktop/sessions/:id reflects warm vs cold modes accurately.
+		for (const [mode, expectedCold, expectedReason] of [
+			["populated", false, null],
+			["empty", false, null],
+			["long", false, null],
+			["claimless", true, "no-runtime"],
+			["slow", true, "no-runtime"],
+			["unsupported", true, "no-runtime"],
+		]) {
+			fixture.setMode(mode);
+			const body = await (
+				await fetch(
+					`${fixture.url}/v1/desktop/sessions/${ASK_SESSION_IDS[0]}`,
+					{
+						headers,
+					},
+				)
+			).json();
+			assert.equal(
+				body.result.payload.cold,
+				expectedCold,
+				`GET session in ${mode} mode must report cold=${expectedCold}`,
+			);
+			assert.equal(
+				body.result.payload.cold_reason,
+				expectedReason,
+				`GET session in ${mode} mode must report cold_reason=${expectedReason}`,
+			);
+		}
+
+		// Real loopback SSE stream: initial snapshot once, then frontend.replace with advancing seq.
+		fixture.setMode("populated");
+		const stream1 = await openSse(ASK_SESSION_IDS[0]);
+		const open1 = await stream1.nextFrame();
+		assert.equal(open1.type, "open");
+		assert.equal(open1.epoch, "ci-asks");
+		assert.equal(open1.seq, 0);
+		assert.equal(open1.payload.gap, false);
+
+		const snap1 = await stream1.nextFrame();
+		assert.equal(snap1.type, "snapshot");
+		assert.equal(snap1.epoch, "ci-asks");
+		assert.equal(snap1.payload.cold, false);
+		assert.equal(snap1.payload.cold_reason, null);
+		assert.equal(snap1.payload.frontend.snapshot.asks[0]?.ask_id, "ci-ask");
+		assert(snap1.seq > open1.seq);
+
+		// Transition populated -> empty -> long -> claimless -> populated: all frontend.replace with strictly increasing seq.
+		const transitions = [
+			[
+				"empty",
+				(frame) => {
+					assert.equal(frame.payload.cold, false);
+					assert.equal(frame.payload.attaching, false);
+					assert.deepEqual(frame.payload.frontend.snapshot.asks, []);
+					assert.equal(frame.payload.frontend.snapshot.asks_open, 0);
+				},
+			],
+			[
+				"long",
+				(frame) => {
+					assert.equal(frame.payload.cold, false);
+					assert.equal(
+						frame.payload.frontend.snapshot.asks[0]?.ask_id,
+						"ci-ask-long",
+					);
+				},
+			],
+			[
+				"claimless",
+				(frame) => {
+					assert.equal(frame.payload.cold, true);
+					assert.equal("asks" in frame.payload.frontend.snapshot, false);
+					assert.equal("asks_open" in frame.payload.frontend.snapshot, false);
+				},
+			],
+			[
+				"populated",
+				(frame) => {
+					assert.equal(frame.payload.cold, false);
+					assert.equal(
+						frame.payload.frontend.snapshot.asks[0]?.ask_id,
+						"ci-ask",
+					);
+				},
+			],
+		];
+		let prevSeq = snap1.seq;
+		for (const [nextMode, verify] of transitions) {
+			fixture.setMode(nextMode);
+			const frame = await stream1.nextFrame();
+			assert.equal(
+				frame.type,
+				"frontend.replace",
+				`transition to ${nextMode} on an already-snapshotted stream must emit frontend.replace, not ${frame.type}`,
+			);
+			assert.equal(frame.session_id, ASK_SESSION_IDS[0]);
+			assert.equal(
+				frame.payload.frontend.snapshot.session_id,
+				ASK_SESSION_IDS[0],
+			);
+			assert.equal(frame.epoch, "ci-asks");
+			assert.equal(frame.payload.frontend.epoch, "ci-asks");
+			assert(
+				frame.seq > prevSeq,
+				`frontend.replace seq (${frame.seq}) must strictly advance past ${prevSeq}`,
+			);
+			assert.equal(frame.payload.frontend.sequence, frame.seq);
+			verify(frame);
+			prevSeq = frame.seq;
+		}
+
+		// Loading stays silent on already-snapshotted stream1; a concurrent stream2 opened during loading gets open only, then its own initial snapshot when leaving loading while stream1 gets frontend.replace.
+		fixture.setMode("loading");
+		await stream1.assertSilent();
+		const stream2 = await openSse(ASK_SESSION_IDS[0]);
+		const open2 = await stream2.nextFrame();
+		assert.equal(open2.type, "open");
+		await stream2.assertSilent();
+
+		fixture.setMode("empty");
+		const stream1AfterLoad = await stream1.nextFrame();
+		const stream2AfterLoad = await stream2.nextFrame();
+		assert.equal(stream1AfterLoad.type, "frontend.replace");
+		assert(stream1AfterLoad.seq > prevSeq);
+		assert.equal(stream2AfterLoad.type, "snapshot");
+		assert.equal(stream2AfterLoad.seq, stream1AfterLoad.seq);
+		assert.equal(stream2AfterLoad.payload.cold, false);
+		assert.equal(stream2AfterLoad.payload.cold_reason, null);
+		prevSeq = stream1AfterLoad.seq;
+
+		// Error ends both open streams and rejects new SSE opens with 503.
+		fixture.setMode("error");
+		await stream1.expectEnd();
+		await stream2.expectEnd();
+		assert.equal(
+			(
+				await fetch(
+					`${fixture.url}/v1/desktop/sessions/${ASK_SESSION_IDS[0]}/events`,
+					{ headers },
+				)
+			).status,
+			503,
+		);
+
+		// Reconnect after error -> populated receives open{gap: true} + fresh snapshot, then frontend.replace on next transition.
+		fixture.setMode("populated");
+		const reconnected = await openSse(
+			ASK_SESSION_IDS[0],
+			`?epoch=ci-asks&after_seq=${prevSeq}&frontend_replace=1`,
+		);
+		const reopen = await reconnected.nextFrame();
+		assert.equal(reopen.type, "open");
+		assert.equal(reopen.payload.gap, true);
+		const resnap = await reconnected.nextFrame();
+		assert.equal(resnap.type, "snapshot");
+		assert(resnap.seq > prevSeq);
+		assert.equal(resnap.payload.cold, false);
+		assert.equal(resnap.payload.cold_reason, null);
+		assert.equal(resnap.payload.frontend.snapshot.asks[0]?.ask_id, "ci-ask");
+
+		fixture.setMode("empty");
+		const postReconnectReplace = await reconnected.nextFrame();
+		assert.equal(postReconnectReplace.type, "frontend.replace");
+		assert(postReconnectReplace.seq > resnap.seq);
+		assert.deepEqual(postReconnectReplace.payload.frontend.snapshot.asks, []);
+		await reconnected.close();
+	} finally {
+		await fixture.close().catch(() => {});
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+/*
+ * Real shipping-hook loopback regression proof for B2 + B3:
+ * Drives the actual `useCanonicalSessionStream`, `transcriptPaneHoldsPlaceholder`,
+ * and `resolveSessionAskFrame` implementations against the real loopback
+ * `asks-app-fixture.mjs` HTTP/SSE server (no mocked frame parser or fake fixture).
+ */
+const DESKTOP_API_IMPORT_RE = /local-operator\/desktop-api$/;
+const REACT_IMPORT_RE = /^react$/;
+const ANY_IMPORT_RE = /.*/;
+
+test("shipping useCanonicalSessionStream hydrates on warm fixture snapshots, preserves claimless cold, applies frontend.replace on empty/long, and recovers on reconnect", async () => {
+	const root = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-b2-b3-hook-"),
+	);
+	const token = "synthetic-b2-b3-hook-token";
+	const headers = { Authorization: `Bearer ${token}` };
+	const savedGlobals = {
+		localStorage: globalThis.localStorage,
+		requestAnimationFrame: globalThis.requestAnimationFrame,
+		cancelAnimationFrame: globalThis.cancelAnimationFrame,
+		window: globalThis.window,
+		__reactRuntime: globalThis.__reactRuntime,
+		__asksHookRequest: globalThis.__asksHookRequest,
+		__asksHookSubscribe: globalThis.__asksHookSubscribe,
+	};
+	const fixture = await startAsksAppFixture({ root, port: 0, token });
+	const activeControllers = new Set();
+	const activeStreamLoops = new Set();
+	const activeRequests = new Set();
+	try {
+		const storage = new Map();
+		globalThis.localStorage = {
+			getItem: (key) => storage.get(key) ?? null,
+			setItem: (key, value) => storage.set(key, value),
+			removeItem: (key) => storage.delete(key),
+		};
+		let rafQueue = [];
+		let rafSeq = 0;
+		const scheduledTimers = new Map();
+		let timerSeq = 0;
+		globalThis.requestAnimationFrame = (cb) => {
+			rafQueue.push(cb);
+			rafSeq += 1;
+			return rafSeq;
+		};
+		globalThis.cancelAnimationFrame = () => {};
+		globalThis.window = {
+			setTimeout: (fn, delay) => {
+				const id = ++timerSeq;
+				scheduledTimers.set(id, { fn, delay });
+				return id;
+			},
+			clearTimeout: (id) => {
+				scheduledTimers.delete(id);
+			},
+		};
+
+		let historyRequests = 0;
+		globalThis.__asksHookRequest = (request) => {
+			const pending = (async () => {
+				if (request.op === "sessions.history") {
+					historyRequests += 1;
+					const res = await fetch(
+						`${fixture.url}/v1/desktop/sessions/${request.sessionId}/history`,
+						{ headers },
+					);
+					assert.equal(res.status, 200);
+					return (await res.json()).result;
+				}
+				if (request.op === "sessions.get") {
+					const res = await fetch(
+						`${fixture.url}/v1/desktop/sessions/${request.sessionId}`,
+						{ headers },
+					);
+					assert.equal(res.status, 200);
+					return (await res.json()).result;
+				}
+				if (request.op === "sessions.watch") {
+					const res = await fetch(
+						`${fixture.url}/v1/desktop/sessions/${request.sessionId}/watch`,
+						{ method: "POST", headers },
+					);
+					assert.equal(res.status, 200);
+					return (await res.json()).result;
+				}
+				return {};
+			})();
+			activeRequests.add(pending);
+			pending.finally(() => activeRequests.delete(pending));
+			return pending;
+		};
+		globalThis.__asksHookSubscribe = (args, onEvent) => {
+			const controller = new AbortController();
+			activeControllers.add(controller);
+			const query = new URLSearchParams({ frontend_replace: "1" });
+			if (args.epoch) query.set("epoch", args.epoch);
+			if (args.afterSeq !== undefined)
+				query.set("after_seq", String(args.afterSeq));
+			if (
+				args.deltaResume === true &&
+				args.epoch &&
+				args.afterSeq !== undefined
+			)
+				query.set("delta_resume", "1");
+			const loop = (async () => {
+				try {
+					const res = await fetch(
+						`${fixture.url}/v1/desktop/sessions/${args.sessionId}/events?${query.toString()}`,
+						{ headers, signal: controller.signal },
+					);
+					if (!res.ok) {
+						if (!controller.signal.aborted) {
+							onEvent({
+								kind: "error",
+								status: res.status,
+								message: `HTTP ${res.status}`,
+							});
+						}
+						return;
+					}
+					const reader = res.body.getReader();
+					const decoder = new TextDecoder();
+					let buffer = "";
+					for (;;) {
+						const { value, done } = await reader.read();
+						if (done) {
+							if (!controller.signal.aborted) onEvent({ kind: "end" });
+							return;
+						}
+						buffer += decoder.decode(value, { stream: true });
+						let idx = buffer.indexOf("\n\n");
+						while (idx !== -1) {
+							const raw = buffer.slice(0, idx).trim();
+							buffer = buffer.slice(idx + 2);
+							if (raw.startsWith("data:") && !controller.signal.aborted) {
+								onEvent({ kind: "data", data: raw.slice(5).trim() });
+							}
+							idx = buffer.indexOf("\n\n");
+						}
+					}
+				} catch (error) {
+					if (!controller.signal.aborted) {
+						onEvent({
+							kind: "error",
+							message: String(error?.message ?? error),
+						});
+					}
+				} finally {
+					activeControllers.delete(controller);
+				}
+			})();
+			activeStreamLoops.add(loop);
+			loop.finally(() => activeStreamLoops.delete(loop));
+			return () => {
+				controller.abort();
+				activeControllers.delete(controller);
+			};
+		};
+
+		const reactStandIn = `const R = () => globalThis.__reactRuntime;
+export const useState = (...a) => R().useState(...a);
+export const useEffect = (...a) => R().useEffect(...a);
+export const useLayoutEffect = (...a) => R().useLayoutEffect(...a);
+export const useInsertionEffect = () => {};
+export const useRef = (...a) => R().useRef(...a);
+export const useCallback = (...a) => R().useCallback(...a);
+export const useMemo = (...a) => R().useMemo(...a);
+export const useSyncExternalStore = (...a) => R().useSyncExternalStore(...a);
+export const useDebugValue = () => {};
+export const createElement = () => ({});
+export const Fragment = Symbol("fragment");
+export default { useState, useEffect, useLayoutEffect, useInsertionEffect, useRef, useCallback, useMemo, useSyncExternalStore, useDebugValue, createElement, Fragment };`;
+
+		const { build } = await import("esbuild");
+		const bundle = await build({
+			stdin: {
+				contents: `
+					export { useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
+					export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+					export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
+					export { transcriptPaneHoldsPlaceholder } from "./src/renderer/src/features/chat/canonical/transcript-pane";
+					export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
+				`,
+				resolveDir: REPO,
+			},
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			write: false,
+			alias: {
+				"@shared": "./src/renderer/src/shared",
+				"@shared/i18n": "./src/i18n",
+				"@features": "./src/renderer/src/features",
+			},
+			plugins: [
+				{
+					name: "asks-hook-fixture",
+					setup(builder) {
+						builder.onResolve({ filter: DESKTOP_API_IMPORT_RE }, () => ({
+							path: "transport",
+							namespace: "asks-hook-transport",
+						}));
+						builder.onLoad(
+							{ filter: ANY_IMPORT_RE, namespace: "asks-hook-transport" },
+							() => ({
+								contents: `
+									export const DESKTOP_REFUSAL_PLACEHOLDER =
+										"This server did not answer the request for its desktop controls.";
+									export class DesktopControlError extends Error {}
+									export class UserFacingError extends Error {}
+									export const userFacingMessage = (error) => String(error?.message ?? error);
+									export const desktopResult = (request) => globalThis.__asksHookRequest(request);
+									export const subscribeDesktopStream = (args, onEvent) => globalThis.__asksHookSubscribe(args, onEvent);
+								`,
+								loader: "js",
+								resolveDir: REPO,
+							}),
+						);
+						builder.onResolve({ filter: REACT_IMPORT_RE }, () => ({
+							path: "react",
+							namespace: "asks-hook-react",
+						}));
+						builder.onLoad(
+							{ filter: ANY_IMPORT_RE, namespace: "asks-hook-react" },
+							() => ({
+								contents: reactStandIn,
+								loader: "js",
+							}),
+						);
+					},
+				},
+			],
+		});
+		const {
+			useCanonicalSessionStream,
+			useCanonicalSessionsStore,
+			__resetPaintCache,
+			transcriptPaneHoldsPlaceholder,
+			resolveSessionAskFrame,
+		} = await import(
+			`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+		);
+
+		const makeRuntime = () => {
+			const cells = [];
+			let cursor = 0;
+			let effects = [];
+			let mounted = true;
+			const runtime = { render: () => null };
+			const rerender = () => {
+				if (!mounted) return null;
+				cursor = 0;
+				effects = [];
+				const out = runtime.render();
+				const flushed = effects;
+				effects = [];
+				for (const fn of flushed) fn?.();
+				return out;
+			};
+			const unmount = () => {
+				mounted = false;
+				for (const cell of cells) cell?.cleanup?.();
+			};
+			runtime.rerender = rerender;
+			runtime.unmount = unmount;
+			const slot = () => {
+				const index = cursor++;
+				if (!cells[index]) cells[index] = {};
+				return cells[index];
+			};
+			const unchanged = (was, next) =>
+				was !== undefined &&
+				next !== undefined &&
+				was.length === next.length &&
+				was.every((value, index) => Object.is(value, next[index]));
+			globalThis.__reactRuntime = {
+				useState: (init) => {
+					const cell = slot();
+					if (!("state" in cell))
+						cell.state = typeof init === "function" ? init() : init;
+					return [
+						cell.state,
+						(value) => {
+							if (!mounted) return;
+							const next =
+								typeof value === "function" ? value(cell.state) : value;
+							if (Object.is(next, cell.state)) return;
+							cell.state = next;
+							rerender();
+						},
+					];
+				},
+				useRef: (init) => {
+					const cell = slot();
+					if (!("ref" in cell)) cell.ref = { current: init };
+					return cell.ref;
+				},
+				useCallback: (fn, deps) => {
+					const cell = slot();
+					if (!cell.fn || !unchanged(cell.deps, deps)) {
+						cell.fn = fn;
+						cell.deps = deps;
+					}
+					return cell.fn;
+				},
+				useMemo: (fn, deps) => {
+					const cell = slot();
+					if (!("value" in cell) || !unchanged(cell.deps, deps)) {
+						cell.value = fn();
+						cell.deps = deps;
+					}
+					return cell.value;
+				},
+				useEffect: (fn, deps) => {
+					const cell = slot();
+					if (unchanged(cell.deps, deps)) return;
+					cell.cleanup?.();
+					cell.deps = deps;
+					effects.push(() => {
+						cell.cleanup = fn();
+					});
+				},
+				useLayoutEffect: (fn, deps) => {
+					const cell = slot();
+					if (unchanged(cell.deps, deps)) return;
+					cell.cleanup?.();
+					cell.deps = deps;
+					effects.push(() => {
+						cell.cleanup = fn();
+					});
+				},
+				useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+			};
+			return runtime;
+		};
+
+		const pump = async (predicate, label, timeoutMs = 2000) => {
+			const deadline = Date.now() + timeoutMs;
+			while (Date.now() < deadline) {
+				while (rafQueue.length > 0) {
+					const batch = rafQueue;
+					rafQueue = [];
+					for (const cb of batch) cb();
+				}
+				if (predicate()) return;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			throw new Error(`Timed out waiting for shipping hook state: ${label}`);
+		};
+
+		const holdsPlaceholder = (handle) =>
+			transcriptPaneHoldsPlaceholder({
+				status: handle.status,
+				failure: handle.failure,
+				awaitingHydration: handle.awaitingHydration,
+				recordCount: handle.transcript.records.length,
+				admittedSend: false,
+				filterHeld: false,
+			});
+
+		__resetPaintCache();
+		useCanonicalSessionsStore.setState({
+			activeSessionId: null,
+			drafts: {},
+			sessions: ASK_SESSION_IDS.map((id, i) => ({
+				id,
+				name: `Synthetic CI session ${i + 1}`,
+				asks_open: i === 0 ? 1 : 0,
+			})),
+		});
+
+		// 1. Mount Session A during `loading`: placeholder MUST hold (blocking stale-cache false positives) before canonical snapshot arrives.
+		fixture.setMode("loading");
+		const runtimeA = makeRuntime();
+		let handleA = null;
+		runtimeA.render = () => {
+			handleA = useCanonicalSessionStream(ASK_SESSION_IDS[0], true);
+			return handleA;
+		};
+		runtimeA.rerender();
+		await pump(() => handleA.subscriptionId === "ci-watch", "open in loading");
+		assert.equal(handleA.frontend, null);
+		assert.equal(handleA.hydrated, false);
+		assert.equal(handleA.awaitingHydration, true);
+		assert.equal(
+			holdsPlaceholder(handleA),
+			true,
+			"loading mode must hold transcript placeholder until canonical snapshot hydrates",
+		);
+
+		// 2. B2: loading -> populated publishes warm snapshot (cold: false), `/history` reconciles, hydration clears placeholder, and Ask Bar frame resolves ci-ask.
+		fixture.setMode("populated");
+		await pump(
+			() => handleA.status === "live" && handleA.hydrated === true,
+			"Session A hydrated after warm populated snapshot",
+		);
+		assert.equal(handleA.cold, false);
+		assert.equal(handleA.awaitingHydration, false);
+		assert.equal(holdsPlaceholder(handleA), false);
+		assert(historyRequests > 0, "empty warm snapshot must reconcile /history");
+		const populatedFrame = resolveSessionAskFrame(
+			ASK_SESSION_IDS[0],
+			handleA.frontend,
+			{ rows: [fixture.ask], capability: "live" },
+		);
+		assert.equal(populatedFrame?.asks_open, 1);
+		assert.equal(populatedFrame?.asks?.[0]?.ask_id, "ci-ask");
+
+		// 3. B3: populated -> empty on already-live Session A emits frontend.replace; canonical empty overrides even stale aggregate [ci-ask] while staying hydrated.
+		fixture.setMode("empty");
+		await pump(
+			() => handleA.frontend?.asks_open === 0,
+			"Session A frontend.replace updates asks_open to 0",
+		);
+		assert.equal(handleA.status, "live");
+		assert.equal(handleA.hydrated, true);
+		assert.equal(holdsPlaceholder(handleA), false);
+		const emptyFrame = resolveSessionAskFrame(
+			ASK_SESSION_IDS[0],
+			handleA.frontend,
+			{ rows: [fixture.ask], capability: "live" },
+		);
+		assert.equal(emptyFrame?.asks_open, 0);
+		assert.deepEqual(emptyFrame?.asks, []);
+
+		// 4. B3: empty -> long on same live stream updates via frontend.replace to ci-ask-long.
+		fixture.setMode("long");
+		await pump(
+			() => handleA.frontend?.asks?.[0]?.ask_id === "ci-ask-long",
+			"Session A frontend.replace updates to ci-ask-long",
+		);
+		assert.equal(handleA.cold, false);
+
+		// 5. B3: error closes stream -> reconnecting; recovering to populated + reconnect gets fresh snapshot and returns live, then empty replaces again.
+		scheduledTimers.clear();
+		fixture.setMode("error");
+		await pump(
+			() => handleA.status === "reconnecting",
+			"Session A transitions to reconnecting on error stream close",
+		);
+		const retryEntries = [...scheduledTimers.entries()].filter(
+			([, entry]) => entry.delay >= 250,
+		);
+		assert(
+			retryEntries.length > 0,
+			"useCanonicalSessionStream must schedule a reconnect timer after stream end",
+		);
+		fixture.setMode("populated");
+		for (const [id, entry] of retryEntries) {
+			scheduledTimers.delete(id);
+			entry.fn();
+		}
+		await pump(
+			() =>
+				handleA.status === "live" &&
+				handleA.frontend?.asks?.[0]?.ask_id === "ci-ask",
+			"Session A reconnects after error with fresh snapshot",
+		);
+		fixture.setMode("empty");
+		await pump(
+			() => handleA.frontend?.asks_open === 0,
+			"Session A applies frontend.replace after reconnect",
+		);
+		runtimeA.unmount();
+
+		// 6. B2: Empty Session B hydrates cleanly on warm snapshot so Step 5/8 waitForEmptySessionBPublished settles.
+		const runtimeB = makeRuntime();
+		let handleB = null;
+		runtimeB.render = () => {
+			handleB = useCanonicalSessionStream(ASK_SESSION_IDS[1], true);
+			return handleB;
+		};
+		runtimeB.rerender();
+		await pump(
+			() => handleB.status === "live" && handleB.hydrated === true,
+			"Session B hydrates cleanly on warm empty snapshot",
+		);
+		assert.equal(handleB.cold, false);
+		assert.equal(holdsPlaceholder(handleB), false);
+		const emptyBFrame = resolveSessionAskFrame(
+			ASK_SESSION_IDS[1],
+			handleB.frontend,
+			{ rows: [], capability: "live" },
+		);
+		assert.equal(emptyBFrame?.asks_open, 0);
+		assert.deepEqual(emptyBFrame?.asks, []);
+		runtimeB.unmount();
+
+		// 6b. Step 9 revisit: returning to Session A with its paint cache still populated holds the placeholder before the fresh snapshot lands, then hydrates cleanly once warm `populated` publishes.
+		fixture.setMode("loading");
+		const runtimeRevisit = makeRuntime();
+		let handleRevisit = null;
+		runtimeRevisit.render = () => {
+			handleRevisit = useCanonicalSessionStream(ASK_SESSION_IDS[0], true);
+			return handleRevisit;
+		};
+		runtimeRevisit.rerender();
+		await pump(
+			() => handleRevisit.subscriptionId === "ci-watch",
+			"Session A revisit opens before snapshot",
+		);
+		assert.equal(handleRevisit.hydrated, false);
+		assert.equal(holdsPlaceholder(handleRevisit), true);
+		fixture.setMode("populated");
+		await pump(
+			() => handleRevisit.status === "live" && handleRevisit.hydrated === true,
+			"Session A revisit hydrates after warm populated snapshot",
+		);
+		assert.equal(handleRevisit.cold, false);
+		assert.equal(holdsPlaceholder(handleRevisit), false);
+		assert.equal(handleRevisit.frontend?.asks?.[0]?.ask_id, "ci-ask");
+		runtimeRevisit.unmount();
+
+		// 7. B2 cold preservation: claimless stays cold (cold: true, hydrated: false) and resolves asks via aggregate fallback.
+		__resetPaintCache();
+		fixture.setMode("claimless");
+		const runtimeCold = makeRuntime();
+		let handleCold = null;
+		runtimeCold.render = () => {
+			handleCold = useCanonicalSessionStream(ASK_SESSION_IDS[0], true);
+			return handleCold;
+		};
+		runtimeCold.rerender();
+		await pump(
+			() => handleCold.status === "live" && handleCold.cold === true,
+			"claimless Session A publishes cold snapshot",
+		);
+		assert.equal(handleCold.hydrated, false);
+		assert.equal(holdsPlaceholder(handleCold), true);
+		assert.equal("asks" in (handleCold.frontend ?? {}), false);
+		const claimlessFrame = resolveSessionAskFrame(
+			ASK_SESSION_IDS[0],
+			handleCold.frontend,
+			{ rows: [fixture.ask], capability: "live" },
+		);
+		assert.equal(claimlessFrame?.asks_open, 1);
+		assert.equal(claimlessFrame?.asks?.[0]?.ask_id, "ci-ask");
+		runtimeCold.unmount();
+	} finally {
+		for (const controller of activeControllers) controller.abort();
+		activeControllers.clear();
+		await Promise.allSettled([...activeStreamLoops, ...activeRequests]);
+		await fixture.close().catch(() => {});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		rmSync(root, { recursive: true, force: true });
+		for (const [key, value] of Object.entries(savedGlobals)) {
+			if (value === undefined) Reflect.deleteProperty(globalThis, key);
+			else globalThis[key] = value;
+		}
+	}
+});

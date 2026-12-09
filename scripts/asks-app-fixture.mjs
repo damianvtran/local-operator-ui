@@ -179,8 +179,16 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 				sequence,
 				live_cursor: null,
 			},
-			cold: true,
-			cold_reason: "no-runtime",
+			/*
+			 * Ordinary live modes (`populated`, `empty`, `long`) model a warm
+			 * runtime (`cold: false`, `cold_reason: null`) so canonical `/history`
+			 * reconciliation proves an empty journal hydrated and clears
+			 * `[data-lo-loading-mark]`. Claimless modes (`claimless`, `slow`,
+			 * `unsupported`) stay cold (`cold: true`, `cold_reason: "no-runtime"`)
+			 * to model a resumed checkpoint with no attached runtime.
+			 */
+			cold: claimless,
+			cold_reason: claimless ? "no-runtime" : null,
 			attaching: false,
 			history: {
 				entries: [],
@@ -188,6 +196,33 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 				cursor_missing: false,
 				next_cursor: null,
 			},
+		},
+	};
+}
+/*
+ * Full projection replacement for an already-snapshotted SSE stream.
+ *
+ * `useCanonicalSessionStream` ignores any second `type: "snapshot"` on the
+ * same connection once the bootstrap snapshot has landed. Mode transitions
+ * after initial publication must therefore emit `type: "frontend.replace"`
+ * with the stream's epoch and strictly advancing outer `seq`.
+ */
+export function sessionFrontendReplace(
+	id,
+	ask,
+	sequence = 1,
+	claimless = false,
+) {
+	const snap = sessionSnapshot(id, ask, sequence, claimless);
+	return {
+		session_id: snap.session_id,
+		epoch: snap.epoch,
+		seq: snap.seq,
+		type: "frontend.replace",
+		payload: {
+			frontend: snap.payload.frontend,
+			cold: snap.payload.cold,
+			attaching: snap.payload.attaching,
 		},
 	};
 }
@@ -268,12 +303,20 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		res.writeHead(status, { "Content-Type": "application/json" });
 		res.end(JSON.stringify(body));
 	};
-	function sendSnapshot(res, id) {
-		if (res.writableEnded || res.destroyed) return;
+	/*
+	 * Each SSE connection gets at most one initial `snapshot` frame; subsequent
+	 * mode transitions publish a full `frontend.replace` with the stream's epoch
+	 * and strictly advancing `seq` so `useCanonicalSessionStream` accepts them.
+	 */
+	function publishStreamFrame(stream) {
+		if (stream.res.writableEnded || stream.res.destroyed) return;
 		const claimless = CLAIMLESS_MODES.has(mode);
-		res.write(
-			`data: ${JSON.stringify(sessionSnapshot(id, mode === "empty" ? null : servedAsk(), sequence, claimless))}\n\n`,
-		);
+		const currentAsk = mode === "empty" ? null : servedAsk();
+		const frame = stream.snapshotted
+			? sessionFrontendReplace(stream.id, currentAsk, sequence, claimless)
+			: sessionSnapshot(stream.id, currentAsk, sequence, claimless);
+		stream.res.write(`data: ${JSON.stringify(frame)}\n\n`);
+		stream.snapshotted = true;
 	}
 	/*
 	 * Hold authenticated `GET /v1/desktop/asks` responses while `mode === "loading"`.
@@ -356,9 +399,13 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	function applyMode(next) {
 		mode = next;
 		sequence++;
-		for (const stream of streams) {
-			if (mode === "error") stream.res.end();
-			else if (mode !== "loading") sendSnapshot(stream.res, stream.id);
+		for (const stream of [...streams]) {
+			if (mode === "error") {
+				streams.delete(stream);
+				stream.res.end();
+			} else if (mode !== "loading") {
+				publishStreamFrame(stream);
+			}
 		}
 		if (mode !== "loading" && pendingAsks.size > 0) {
 			const held = [...pendingAsks];
@@ -475,13 +522,15 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					"Cache-Control": "no-cache",
 					Connection: "keep-alive",
 				});
+				const isReconnect =
+					url.searchParams.has("after_seq") || url.searchParams.has("epoch");
 				res.write(
-					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: false, watch_ttl_seconds: 60 } })}\n\n`,
+					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
 				);
-				if (mode !== "loading") sendSnapshot(res, match[1]);
-				const stream = { res, id: match[1] };
+				const stream = { res, id: match[1], snapshotted: false };
 				streams.add(stream);
 				res.once("close", () => streams.delete(stream));
+				if (mode !== "loading") publishStreamFrame(stream);
 				return;
 			}
 			if (match[2] === "history")
