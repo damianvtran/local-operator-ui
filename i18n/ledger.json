@@ -5540,31 +5540,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "12c2f0180d146cb31585dd95bb72d97c7db0421a2cb777cb5f64dbc1d9cdc5a7",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "b4ab1468d98e5b8afc5f1e45cac89e9fc8356c52961252d2e9a10ae423b5be14",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session 9d6c2bba4d3b job e76e3cc7e513)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "78c4c8dbce2e-ui1753-es",
+					"instance": "11c6e018ae76-ultra-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/78c4c8dbce2e-ui1753-es.json",
-					"receipt_sha256": "18cb3169c02a8a6d7d70ae4c3f80078cebb031f1100ffc5986fa844a523dbb91",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
+					"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -5724,6 +5723,30 @@
 							"receipt_sha256": "087e7ff023a6c3332ca7ab1f8f429e1a29c46319bb5b1671ffa5f8cd70054bb4",
 							"scope": "12-key new-source delta (C1 notice + 11 slash headings); None/752 keys reviewed in this namespace, carried keys keep prior approval on byte identity",
 							"note": "Served underlying model UNKNOWN; route requested radient/auto. Second independent reader receipt retained beside this one."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "12c2f0180d146cb31585dd95bb72d97c7db0421a2cb777cb5f64dbc1d9cdc5a7",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "78c4c8dbce2e-ui1753-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/78c4c8dbce2e-ui1753-es.json",
+							"receipt_sha256": "18cb3169c02a8a6d7d70ae4c3f80078cebb031f1100ffc5986fa844a523dbb91",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -10855,31 +10878,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "f7e531694caf7fb353a9cfc0995b5a749dc8382c28ec0003933bbd04dc45aa31",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "12c3dcc4d4df9e617d7d9f1ef14f59901e01ba93ae04d32bc2d2b67aea3340e0",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-es",
+					"instance": "11c6e018ae76-ultra-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-es.json",
-					"receipt_sha256": "bc92d0ecba8d74d908aa09e2ada68e6161d9e711b709af852e89bbd372ed8efd",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
+					"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -11037,6 +11059,30 @@
 							"receipt_sha256": "0f7935c84b9b6ffa394058cfeb8bdef1d43c987ef95326b724b3254363ffefbd",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-es.json; 2 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "f7e531694caf7fb353a9cfc0995b5a749dc8382c28ec0003933bbd04dc45aa31",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-es.json",
+							"receipt_sha256": "bc92d0ecba8d74d908aa09e2ada68e6161d9e711b709af852e89bbd372ed8efd",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -20458,31 +20504,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "583bb55a2a0433391309fa06c3cf4158d26bac5fdb4c22343427b07db548b4ff",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "56866ce0123f19c2c711a73c0eff275d8c03fbe464ff09f310b88f204cc97a17",
 			"translator": {
-				"agent": "task",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "i18n-catalogue-residual-5: Local Operator task subagent session ded402fb7c9b, anthropic/claude-opus-5-5, no fallback"
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "3fa87ceefd4f-residual5-fr",
+					"instance": "11c6e018ae76-ultra-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3fa87ceefd4f-residual5-fr.json",
-					"receipt_sha256": "dbba9f7e272d1dada9d85e237540c295e3459292655e2ea3eb4bd5f6f20fb691",
-					"scope": "i18n-catalogue-residual-5: values still identical to English on 6323d5f7d505",
-					"note": "i18n-auditor session 3fa87ceefd4f; assigned openai/gpt-6.2-sol, quota failure, all verdicts from anthropic/claude-opus-5-5"
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
+					"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -20737,6 +20782,30 @@
 							"receipt_sha256": "f6197d6aa3d6a949739405047da9354dd8830da6ecfc072a715d2925fa77aeb3",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "583bb55a2a0433391309fa06c3cf4158d26bac5fdb4c22343427b07db548b4ff",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "3fa87ceefd4f-residual5-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3fa87ceefd4f-residual5-fr.json",
+							"receipt_sha256": "dbba9f7e272d1dada9d85e237540c295e3459292655e2ea3eb4bd5f6f20fb691",
+							"scope": "i18n-catalogue-residual-5: values still identical to English on 6323d5f7d505",
+							"note": "i18n-auditor session 3fa87ceefd4f; assigned openai/gpt-6.2-sol, quota failure, all verdicts from anthropic/claude-opus-5-5"
 						}
 					],
 					"status": "audited"
@@ -25976,32 +26045,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "e8d151806466f942bc667f5a494fc2de4937a4f9aed2eb212f2e44a45f1a484e",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "01e8ad889063e74045124ec8681d059ad65d1b1a31d849ff3171a844b4e5c13d",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"status": "audited",
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-fr",
+					"instance": "11c6e018ae76-ultra-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-fr.json",
-					"receipt_sha256": "5cb72ec63e8bebf12d615d939c8fc18d538ac3864f933b3f4d6a6b69ac6b1d28",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
+					"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"superseded": [
@@ -26158,6 +26226,30 @@
 							"receipt_sha256": "1b85391ae6e9ff3d78c1ef2b1b8808a3d364f7b7268dae3af6021adb824923c3",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-fr.json; 1 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "e8d151806466f942bc667f5a494fc2de4937a4f9aed2eb212f2e44a45f1a484e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-fr.json",
+							"receipt_sha256": "5cb72ec63e8bebf12d615d939c8fc18d538ac3864f933b3f4d6a6b69ac6b1d28",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -35725,31 +35817,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "d19dd1ae12e424fb14e887fce63d2ddb0a24228257fee3a896d4b3723c25f8e3",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "7f710bb16a03790a94419dd762206046b9f003c861f20fc6575d8571ea38f6a2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session fe3e687905c1 job 2296f594b388; remediation of the audited keys at 011c0f4f4ca, session 7a7c1f87c410 job 4e4a10a9e3cc)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "050f568ab597",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
+					"result": "clean",
+					"instance": "11c6e018ae76-ultra-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/050f568ab597.json",
-					"receipt_sha256": "2e140f685e9a147aceb472be77294577a1336adf8b65d80e867cb4710e9b4775",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
+					"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -35980,6 +36071,30 @@
 							"receipt": "i18n/receipts/bb99e9f9ce2a-u1664m1-hi.json",
 							"receipt_sha256": "ff5738b21bc259088d70923b961903723b16b57afcbbbb319e3bbfc04d680aea",
 							"scope": "PR1664 merged picker delta at 625b865eff2ab4476fdff40144c1368a05878482; prior evidence retained; no render or full-CLDR clearance"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "d19dd1ae12e424fb14e887fce63d2ddb0a24228257fee3a896d4b3723c25f8e3",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "050f568ab597",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/050f568ab597.json",
+							"receipt_sha256": "2e140f685e9a147aceb472be77294577a1336adf8b65d80e867cb4710e9b4775",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -41188,31 +41303,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "25ba4a0ed83805ee95cfea2a7adc9dbc464e7aa6a1f58cc726f96c3f2dc7f1e6",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "919af6aced8de277b6e8fc1daebfad64359c5d951815774699fd3f08376f1c49",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-hi",
+					"instance": "11c6e018ae76-ultra-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-hi.json",
-					"receipt_sha256": "5a170ac09c88ecedae7023595c2329ca779af0c6182e2b37d0b5c867507635e9",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
+					"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -41371,6 +41485,30 @@
 							"receipt_sha256": "0ce06b89cec4f82e923ac92eb9d53db066537a48cba073df6e5bcf7e80127deb",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-hi.json; 0 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "25ba4a0ed83805ee95cfea2a7adc9dbc464e7aa6a1f58cc726f96c3f2dc7f1e6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-hi.json",
+							"receipt_sha256": "5a170ac09c88ecedae7023595c2329ca779af0c6182e2b37d0b5c867507635e9",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -50568,31 +50706,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "f2b6afd22a1ebe3d1a8510cbd5eba57da24f23726ac1099352739667f54cb94c",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "43e50a68965d94380da13ed455b4bfdb1289c682065b36a3b703bf118996d2f2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session 74a8df6e024e job edb91c63ad6a)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "05dd4fa2b221-ui1753-ru",
+					"instance": "11c6e018ae76-ultra-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/05dd4fa2b221-ui1753-ru.json",
-					"receipt_sha256": "ec04548218150371863adc9922ded3953b91d16ccf9a8a8a460cfc00538a732a",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
+					"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -50825,6 +50962,30 @@
 							"receipt": "i18n/receipts/227bd1e1af60-u1664m1-ru.json",
 							"receipt_sha256": "fcd7a520ac615f2ab37b14fa7892383694585570cf23b32de335ed1324fbb8e0",
 							"scope": "PR1664 merged picker delta at 625b865eff2ab4476fdff40144c1368a05878482; prior evidence retained; no render or full-CLDR clearance"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "f2b6afd22a1ebe3d1a8510cbd5eba57da24f23726ac1099352739667f54cb94c",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "05dd4fa2b221-ui1753-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/05dd4fa2b221-ui1753-ru.json",
+							"receipt_sha256": "ec04548218150371863adc9922ded3953b91d16ccf9a8a8a460cfc00538a732a",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -55947,31 +56108,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "00bd66c7a9a36d12855c1af7a6b574ea3902add42525c7aa5f5a43b3f470308a",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "56ea9543c672b2fcd3cd7870f26a55c60412674b9e2d40df9db1cb6c916d4505",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-ru",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "11c6e018ae76-ultra-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-ru.json",
-					"receipt_sha256": "3572cc8d5c885207cf06847b1cfc6d3544104aca046197275b18dc6f6d8bb922",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
+					"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -56129,6 +56289,30 @@
 							"receipt_sha256": "079661af4cdcac5c1a9a8e7f87cd546f6324eda5397ad9bfd688667b2041259a",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-ru.json; 1 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "00bd66c7a9a36d12855c1af7a6b574ea3902add42525c7aa5f5a43b3f470308a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-ru.json",
+							"receipt_sha256": "3572cc8d5c885207cf06847b1cfc6d3544104aca046197275b18dc6f6d8bb922",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -65524,31 +65708,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "75cfb4ce7c68474f75bbf4d3eecda2349069cf68f968b96a7a38c0f78f7df1dd",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "ce72bb99a346158f175e34408acf7c024c7d33841928b768c52d53a936a1fbc2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session 3c0d98370d76 job f701c763e4bb)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
 					"result": "clean-with-findings",
-					"instance": "ab407cfa3e46-ui1753-ur",
+					"instance": "11c6e018ae76-ultra-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ab407cfa3e46-ui1753-ur.json",
-					"receipt_sha256": "6a201068e55667716093e6d48ad24439a3ddff6945641f0dbb06ece7c0203240",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
+					"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -65781,6 +65964,30 @@
 							"receipt": "i18n/receipts/9a864ad9f4fa-u1664m1-ur.json",
 							"receipt_sha256": "94aed1b2f6222931ef9e5c237103927495931bf63a271b2fbe62683696b6ae2e",
 							"scope": "PR1664 merged picker delta at 625b865eff2ab4476fdff40144c1368a05878482; prior evidence retained; no render or full-CLDR clearance"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "75cfb4ce7c68474f75bbf4d3eecda2349069cf68f968b96a7a38c0f78f7df1dd",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "ab407cfa3e46-ui1753-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ab407cfa3e46-ui1753-ur.json",
+							"receipt_sha256": "6a201068e55667716093e6d48ad24439a3ddff6945641f0dbb06ece7c0203240",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -70904,31 +71111,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "12bcba8c72739bcadc10c4b6d926050ff220390cb9710abd607bbb0e4fde22be",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "ae048726c2d6f0c89d610b6721c40921214ccdb86eecda4b1137897a10104245",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-ur",
+					"instance": "11c6e018ae76-ultra-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-ur.json",
-					"receipt_sha256": "27874eff8795d620cff6803830290d62abc6732d4bf974ee5af7d714777ce4fe",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
+					"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -71087,6 +71293,30 @@
 							"receipt_sha256": "ab034180502e5f6b65e6df6209880455b5df449d27a276e81e40fd3a027ce5e2",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-ur.json; 0 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "12bcba8c72739bcadc10c4b6d926050ff220390cb9710abd607bbb0e4fde22be",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-ur.json",
+							"receipt_sha256": "27874eff8795d620cff6803830290d62abc6732d4bf974ee5af7d714777ce4fe",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -80329,31 +80559,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "1fa2c625a28c265732ee5abba60427e66dfd00365b9ea8b4350e354f89eab269",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "0d080e60fe47a9432da672d6f22da569ac53b226704ee437c26abc9eb386ed39",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session 5baf5b219d15 job c798e751c62b)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean",
-					"instance": "200a953fa085-ui1753-vi",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
+					"result": "clean-with-findings",
+					"instance": "11c6e018ae76-ultra-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/200a953fa085-ui1753-vi.json",
-					"receipt_sha256": "2610b82de42cf1e20231b2fffb3035497cbe6f19b70864b19e41b5f328c61243",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
+					"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -80602,6 +80831,30 @@
 							"receipt": "i18n/receipts/84f34f75ad89-u1664m1-vi.json",
 							"receipt_sha256": "8797f6ce6b6102755f63e920951714b6e0f29428da2680364eb80792579667d5",
 							"scope": "PR1664 merged picker delta at 625b865eff2ab4476fdff40144c1368a05878482; prior evidence retained; no render or full-CLDR clearance"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "1fa2c625a28c265732ee5abba60427e66dfd00365b9ea8b4350e354f89eab269",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "200a953fa085-ui1753-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/200a953fa085-ui1753-vi.json",
+							"receipt_sha256": "2610b82de42cf1e20231b2fffb3035497cbe6f19b70864b19e41b5f328c61243",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -85998,31 +86251,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "248e671ecd5f8e387364caf44554609c88711bfb2c4313dff69a582d200e9df8",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "952041f7e34f67bc76152e81686c8998038cf827d8b93290d1c57fb8d7cee181",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-vi",
+					"instance": "11c6e018ae76-ultra-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-vi.json",
-					"receipt_sha256": "0ba4f883d13b68c99fc25b41a3c8510f6802569dd3c154a2c010d645be036c94",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
+					"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -86239,6 +86491,30 @@
 							"receipt_sha256": "d0fe39ba587f63ebf9edb6cc43f35ba185f7dd80394a0ea00ccebcf199c02fb7",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-vi.json; 1 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "248e671ecd5f8e387364caf44554609c88711bfb2c4313dff69a582d200e9df8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-vi.json",
+							"receipt_sha256": "0ba4f883d13b68c99fc25b41a3c8510f6802569dd3c154a2c010d645be036c94",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"
@@ -95886,31 +96162,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
-			"target_sha256": "7522d4929fe3ab591cd7580f19e45e9648e644b96bab49f182510a057a02dcc3",
+			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+			"target_sha256": "35ddb30b5061adbea94f6744a46417cad7852c497efec7c936e4c3966db312d2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5 (PR #1603 prop-copy keys, 2026-11-02, session 2071a6d2f218 job a1a155d78afc)",
-				"date": "2026-11-02",
-				"note": "Row restarted for PR #1603: keys that predate the PR keep their earlier translator (translator / openrouter/moonshotai/kimi-k3.1-pro / 2026-10-23); the PR's added keys were translated by the run named in model. Set by the PR #1603 receipts commit, not by ledger-assemble (it only sets a translator on a NEW row). PR #1753 keyed chat census strings: translators are recorded locale-wide and relayed, not verified, and are not attributed per namespace; see docs/i18n/census-key-literals-provenance.md."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "7d3d4a9a80a4-ui1753-zh-cn",
+					"instance": "11c6e018ae76-ultra-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d3d4a9a80a4-ui1753-zh-cn.json",
-					"receipt_sha256": "df3f3c8c1341cf428d1882f755e48af66db7ed7852b1c47574ea6674ea69c371",
-					"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
-					"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
+					"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -96159,6 +96434,30 @@
 							"receipt": "i18n/receipts/68db5d33c61e-u1664m1-zh-cn.json",
 							"receipt_sha256": "187429eb268cd96916a295409fb4b96579adca691734f69f4f5ed561979b8d04",
 							"scope": "PR1664 merged picker delta at 625b865eff2ab4476fdff40144c1368a05878482; prior evidence retained; no render or full-CLDR clearance"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "fc24432940fa342e87f169992f8f9bf00d2d73a06ee654a29a62b547bcb6be37",
+					"target_sha256": "7522d4929fe3ab591cd7580f19e45e9648e644b96bab49f182510a057a02dcc3",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "7d3d4a9a80a4-ui1753-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d3d4a9a80a4-ui1753-zh-cn.json",
+							"receipt_sha256": "df3f3c8c1341cf428d1882f755e48af66db7ed7852b1c47574ea6674ea69c371",
+							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
+							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
 						}
 					],
 					"status": "audited"
@@ -101722,31 +102021,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.providers",
-			"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
-			"target_sha256": "695d23af742b5403a69ed6e8e9397a6405c9e5704547562bee65adc4ed0c24e1",
+			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+			"target_sha256": "1986968bb158bac8712e81faf194a62366b6f4dc4a2df2025c601ca7e6462e86",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-08",
+				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"date": "2026-12-08",
 					"result": "clean",
-					"instance": "2958f40c0e94-pr2090r2-zh-cn",
+					"instance": "11c6e018ae76-ultra-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-zh-cn.json",
-					"receipt_sha256": "19a41bfbf45357a06ffa3df94231c49bd9c7c843d7f3efaa4a21e352e0b226fd",
-					"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
-					"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+					"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
+					"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
+					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 				}
 			],
 			"status": "audited",
@@ -101929,6 +102227,30 @@
 							"receipt_sha256": "0f17909d09f6d5e36a80ef9619039be1e7beaec2b7876ff262d671d72c6ff621",
 							"scope": "5 new ui.providers.phone.* keys + round-1 replacements (PR #1910 @26b57d1d2df9); other values byte-identical, prior audits retained",
 							"note": "PR #1910 round-2 re-audit @26b57d1d2df9; receipt i18n/receipts/04a9fe11234e-phrem-r2-zh-cn.json; 1 open minor/nit, replacements in receipt"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9b95456162f34e8ea9dc16010f424c28e9022af2031d7c7ad5ee7d2efe2692aa",
+					"target_sha256": "695d23af742b5403a69ed6e8e9397a6405c9e5704547562bee65adc4ed0c24e1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "2958f40c0e94-pr2090r2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2958f40c0e94-pr2090r2-zh-cn.json",
+							"receipt_sha256": "19a41bfbf45357a06ffa3df94231c49bd9c7c843d7f3efaa4a21e352e0b226fd",
+							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
+							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
 						}
 					],
 					"status": "audited"

@@ -2932,6 +2932,21 @@
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
 		"note": "Shown in usage-view-model.ts; interface copy in the usage view model surface."
 	},
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_allowance_unknown": {
+		"role": "status beneath the Google AI Ultra account heading in provider usage",
+		"note": "No current monthly allowance can be shown. A quantitative reading was not reported; do not imply any amount was used or remains."
+	},
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhaustion_observed": {
+		"role": "status beneath the Google AI Ultra account heading in provider usage",
+		"note": "Past tense matters: Google confirmed exhaustion on a previous request but did not give reset timing, so the app cannot claim that the allowance is still exhausted."
+	},
+	"ui.chat.pickers.usage_view_model.google_ai_ultra_exhausted_until_reset": {
+		"role": "status beneath the Google AI Ultra account heading in provider usage",
+		"note": "Google confirmed exhaustion of the shared monthly allowance and gave a future reset time. Do not add a percentage or a claim about other plans.",
+		"placeholders": {
+			"countdown": "a compact remaining duration, for example 2d3h"
+		}
+	},
 	"ui.chat.pickers.usage_view_model.not_reported": {
 		"role": "interface copy",
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",

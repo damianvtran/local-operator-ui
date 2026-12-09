@@ -1059,5 +1059,21 @@
 		"role": "settings search keywords (not displayed)",
 		"tone": "keywords",
 		"note": "Space-separated words that make Settings search find the Phone access block. Never shown on screen. Give the words a person in this locale would type when looking for using the app from their phone: phone, mobile, remote access, app, etc. No punctuation needed; several synonyms are welcome."
+	},
+	"ui.providers.google_ai_ultra.sign_in_with_google": {
+		"role": "primary button in the Google AI Ultra provider detail",
+		"note": "Starts browser sign-in with Google for the Google AI Ultra plan. Keep the Google brand name. The enclosing provider row already names the plan."
+	},
+	"ui.providers.google_ai_ultra.use_account": {
+		"role": "secondary button beside a stored Google account",
+		"note": "Switches the account used for future Google AI Ultra requests to the stored account on this row. Does not start a sign-in or remove any account."
+	},
+	"ui.providers.google_ai_ultra.selected_account": {
+		"role": "small state badge beside the identity label",
+		"note": "The stored Google account on this row is currently selected for Google AI Ultra requests. This is a status, not an action."
+	},
+	"ui.providers.google_ai_ultra.switch_failed": {
+		"role": "inline error below the list of stored accounts",
+		"note": "The app could not confirm the requested switch to a different stored Google account. No upstream error details are shown."
 	}
 }
