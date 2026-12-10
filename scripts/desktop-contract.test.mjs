@@ -1560,6 +1560,19 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 			"/v1/desktop/radient",
 			"POST",
 		],
+		...[
+			{ operation: "org_team_subscription.get", tenant_id: "tenant-fixture" },
+			{
+				operation: "org_team_subscription.set",
+				tenant_id: "tenant-fixture",
+				request_id: requestId,
+				payload: { enabled: false },
+			},
+		].map((control) => [
+			{ op: "radient.request", control },
+			"/v1/desktop/radient",
+			"POST",
+		]),
 		[
 			{ op: "accounts.remove", accountId: 1, confirmed: true },
 			"/v1/auth/accounts/1",
@@ -1767,6 +1780,42 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 		assert.ok(!JSON.stringify(response).includes("fixture-secret"));
 	}
 	assert.equal(seen.length, count);
+});
+
+test("subscription operations require a tenant and only a write carries the exact boolean intent", async () => {
+	const count = seen.length;
+	const requestId = crypto.randomUUID();
+	const get = {
+		operation: "org_team_subscription.get",
+		tenant_id: "tenant-fixture",
+	};
+	const set = {
+		operation: "org_team_subscription.set",
+		tenant_id: "tenant-fixture",
+		request_id: requestId,
+		payload: { enabled: true },
+	};
+	for (const control of [
+		{ operation: get.operation },
+		{ ...get, request_id: requestId },
+		{ ...get, payload: { enabled: true } },
+		{ ...set, tenant_id: undefined },
+		{ ...set, request_id: undefined },
+		{ ...set, payload: {} },
+		{ ...set, payload: { enabled: "false" } },
+		{ ...set, payload: { enabled: false, confirm: true } },
+	]) {
+		assert.equal(
+			(await requestDesktop({ op: "radient.request", control }, url, token))
+				.status,
+			422,
+		);
+	}
+	assert.equal(
+		seen.length,
+		count,
+		"a malformed preference request is never sent",
+	);
 });
 
 test("redirect cannot forward the main capability", async () => {

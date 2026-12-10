@@ -10910,6 +10910,11 @@ export type MessageParams = {
 	"ui.hub.teams.pulling": undefined;
 	"ui.hub.teams.recency.created": { when: string };
 	"ui.hub.teams.recency.updated": { when: string };
+	"ui.hub.teams.subscription.description": undefined;
+	"ui.hub.teams.subscription.label": undefined;
+	"ui.hub.teams.subscription.load_failed": undefined;
+	"ui.hub.teams.subscription.loading": undefined;
+	"ui.hub.teams.subscription.save_failed": undefined;
 	"ui.hub.teams.unnamed_team": undefined;
 	"ui.hub.updates.action.details": undefined;
 	"ui.hub.updates.action.retry": undefined;

@@ -467,6 +467,8 @@ export type DesktopFeature =
 	 * backend", which is the remedy the org surfaces render.
 	 */
 	| "radient_org"
+	/** Tenant-scoped automatic import of newly published private Hub teams. */
+	| "org_team_subscription"
 	/**
 	 * The hub auto-update plane (`GET /v1/desktop/hub/updates` and its five
 	 * mutations). ITS OWN KEY so a backend that predates it is never asked: an

@@ -24,6 +24,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@shared/components/ui";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { usePairingCause } from "@shared/hooks/use-pairing-cause";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
 import { t } from "@shared/i18n";
@@ -40,6 +41,7 @@ import { AgentCategoriesSidebar } from "./components/agent-categories-sidebar";
 import { categoryEntry } from "./components/agent-tags-and-categories";
 import { HubPager } from "./components/hub-pager";
 import { HubSkillsLibrary } from "./components/hub-skills-library";
+import { OrgTeamSubscription } from "./components/org-team-subscription";
 import { OrgTeamsList } from "./components/org-teams-list";
 import { PublicTeamsLibrary } from "./components/public-teams-library";
 import {
@@ -247,6 +249,7 @@ const AgentCardSkeleton: React.FC = () => (
 export const AgentHubPage: React.FC = () => {
 	const navigate = useNavigate();
 	const { isAuthenticated } = useRadientAuth();
+	const { accountId, token: authorityToken } = useObservedRadientAuthority();
 	const [page, setPage] = useState(1);
 	const [perPage] = useState(12); // Adjust items per page as needed
 	const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -328,9 +331,10 @@ export const AgentHubPage: React.FC = () => {
 	 * asks for nothing and says which remedy applies instead — see
 	 * `org-surface-gate.ts`.
 	 */
-	const { memberships } = useMembershipsQuery({
+	const membershipsQuery = useMembershipsQuery({
 		enabled: orgSurfaceReady(orgState),
 	});
+	const { memberships } = membershipsQuery;
 	const selectableOrgs = useMemo(() => usableOrgs(memberships), [memberships]);
 
 	/*
@@ -527,6 +531,14 @@ export const AgentHubPage: React.FC = () => {
 	 * failure treatment it has always had.
 	 */
 	const orgRefusal = activeOrg ? orgRefusalFromError(error) : null;
+	const canSubscribeToTeams =
+		isAuthenticated &&
+		membershipsQuery.isSuccess &&
+		!orgRefusal &&
+		!orgRefusalFromError(teamsQuery.error) &&
+		orgSurfaceReady(orgState) &&
+		!capabilities.isError &&
+		desktopFeatureEnabled(capabilities.data, "org_team_subscription");
 
 	/*
 	 * `keepPreviousData` leaves the previous page's records in `data` while the
@@ -966,6 +978,15 @@ export const AgentHubPage: React.FC = () => {
 						</div>
 					)}
 				</div>
+				{/* This controls the selected organization, not any particular tab or
+				    team. Keep it next to scope even when its catalogue is empty. */}
+				{canSubscribeToTeams && accountId && orgScopeId && (
+					<OrgTeamSubscription
+						key={JSON.stringify([authorityToken, orgScopeId])}
+						tenantId={orgScopeId}
+						authorityToken={authorityToken}
+					/>
+				)}
 				<TabPanel id={VIEW_PANEL_ID} labelledBy={VIEW_TAB_IDS[view]}>
 					<div className="flex min-h-0 flex-1 flex-row overflow-hidden">
 						{view === "agents" && (

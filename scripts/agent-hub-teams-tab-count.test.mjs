@@ -4,8 +4,8 @@
  *
  *     node --test scripts/agent-hub-teams-tab-count.test.mjs
  *
- * Five claims, each measured off a rendered page rather than read off the
- * source:
+ * Count and tenant subscription claims, each measured off a mounted page
+ * rather than read off source. The count has these five invariants:
  *
  * 1. THE PUBLIC COUNT IS `total_records`, NOT THE ROWS ON SCREEN. The public
  *    team catalogue is paginated, so a page of three rows under a catalogue of
@@ -27,6 +27,9 @@
  *
  * 5. AN UNRESOLVED OR FAILED READ RENDERS NOTHING. A tab that cannot know its
  *    number shows no number, rather than a zero it would have invented.
+ *
+ * The subscription drives the real switch and proxy, with controlled backend
+ * replies and a ledger that distinguishes reads from explicit writes.
  *
  * WHAT THIS DOES NOT PROVE: that the live hub serves these shapes or that the
  * tab looks right. The mount is jsdom, not a browser; pixel proof belongs to
@@ -94,6 +97,7 @@ const mountBundle = await build({
 			export { AgentHubPage } from "./${FEATURE}/agent-hub-page";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { MemoryRouter } from "react-router-dom";
+			export { defaultQueryOptions } from "@shared/api/query-client";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -252,6 +256,9 @@ const mountPage = async ({
 	orgTeamRows = 2,
 	signedIn = false,
 	withOrg = true,
+	orgs = withOrg ? [membership] : [],
+	subscriptionVersion,
+	subscriptionReply,
 	failPublicTeams = false,
 	/*
 	 * The agent grid's own read, held open. The browse controls (search, scope,
@@ -278,6 +285,7 @@ const mountPage = async ({
 	const publicTeamReads = [];
 	const orgTeamReads = [];
 	const bridgeReads = [];
+	const subscriptionCalls = [];
 	/*
 	 * The gate a held agent read waits on, and the one call that opens it.
 	 * TEARDOWN OPENS IT: a promise left pending keeps the lane's event loop alive
@@ -340,6 +348,9 @@ const mountPage = async ({
 					radient: 1,
 					radient_org: 1,
 					hub_links: 1,
+					...(subscriptionVersion === undefined
+						? {}
+						: { org_team_subscription: subscriptionVersion }),
 				},
 			});
 		}
@@ -372,8 +383,12 @@ const mountPage = async ({
 				case "memberships.list":
 					return proxy({
 						msg: "Memberships listed successfully",
-						result: { memberships: withOrg ? [membership] : [] },
+						result: { memberships: orgs },
 					});
+				case "org_team_subscription.get":
+				case "org_team_subscription.set":
+					subscriptionCalls.push(request.control);
+					return subscriptionReply?.(request.control) ?? { status: 422 };
 				case "agents.list":
 				case "org_agents.list":
 					if (holdAgents) {
@@ -411,7 +426,10 @@ const mountPage = async ({
 	const mod = await import(mountPath.href);
 	const { createRoot } = await import("react-dom/client");
 	const queryClient = new mod.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { ...mod.defaultQueryOptions.queries, retry: false, gcTime: 0 },
+			mutations: { ...mod.defaultQueryOptions.mutations, gcTime: 0 },
+		},
 	});
 	const root = createRoot(dom.window.document.getElementById("root"));
 	await act(async () => {
@@ -434,6 +452,7 @@ const mountPage = async ({
 		publicTeamReads,
 		orgTeamReads,
 		bridgeReads,
+		subscriptionCalls,
 		teardown: async () => {
 			openAgentsGate();
 			await act(async () => root.unmount());
@@ -738,6 +757,297 @@ test("a failed catalogue read leaves the tab blank, not zero", async () => {
 			"the library states the failure it shares",
 		);
 	} finally {
+		await mounted.teardown();
+	}
+});
+
+const orgChip = (dom, scope = "org-org-1") =>
+	dom.window.document.querySelector(`[data-testid="agent-hub-scope-${scope}"]`);
+const subscriptionRow = (dom) =>
+	dom.window.document.querySelector('[data-testid="org-team-subscription"]');
+const subscriptionSwitch = (dom) =>
+	subscriptionRow(dom)?.querySelector('[role="switch"]');
+const checked = (dom) => subscriptionSwitch(dom)?.getAttribute("aria-checked");
+const subscriptionStatus = (dom) =>
+	subscriptionRow(dom)?.querySelector("output")?.textContent;
+const preference = (enabled) => proxy({ result: { enabled } });
+
+const openOrg = async (dom, scope) => {
+	await settle(() => orgChip(dom, scope), "the eligible scope is available");
+	await click(dom, orgChip(dom, scope));
+};
+
+test("the subscription is not offered or requested outside an eligible, capable private scope", async (t) => {
+	for (const [label, options, enterOrg] of [
+		["public (signed in)", { subscriptionVersion: 1 }, false],
+		["signed out", { signedIn: false, subscriptionVersion: 1 }, false],
+		[
+			"inactive team plan",
+			{
+				subscriptionVersion: 1,
+				orgs: [
+					{ ...membership, plan: { ...membership.plan, status: "canceled" } },
+				],
+			},
+			false,
+		],
+		[
+			"inactive membership",
+			{
+				subscriptionVersion: 1,
+				orgs: [{ ...membership, status: "disabled" }],
+			},
+			false,
+		],
+		["legacy backend", {}, true],
+		["insufficient feature version", { subscriptionVersion: 0 }, true],
+	]) {
+		await t.test(label, async () => {
+			const mounted = await mountPage({ signedIn: true, ...options });
+			const { dom } = mounted;
+			try {
+				await settle(
+					() => tabCount(dom, "teams") === "9",
+					"public catalogue loaded",
+				);
+				if (enterOrg) {
+					await openOrg(dom);
+					await settle(
+						() => tabCount(dom, "teams") === "2",
+						"private catalogue loaded",
+					);
+				} else if (label === "public (signed in)") {
+					await settle(
+						() => orgChip(dom),
+						"signed-in private scope exists but is not selected",
+					);
+				} else {
+					await settle(
+						() => mounted.queryClient.isFetching() === 0,
+						"account and applicable membership reads settled",
+					);
+					assert.equal(orgChip(dom), null);
+				}
+				await click(dom, tab(dom, "teams"));
+				assert.equal(subscriptionRow(dom), null);
+				assert.deepEqual(mounted.subscriptionCalls, []);
+			} finally {
+				await mounted.teardown();
+			}
+		});
+	}
+});
+
+test("an empty private Teams catalogue has an acknowledged, recoverable two-way switch", async () => {
+	let finishRead;
+	let finishWrite;
+	const firstRead = new Promise((resolve) => {
+		finishRead = resolve;
+	});
+	const firstWrite = new Promise((resolve) => {
+		finishWrite = resolve;
+	});
+	let writes = 0;
+	const mounted = await mountPage({
+		signedIn: true,
+		orgs: [{ ...membership, role: "member" }],
+		orgTeamRows: 0,
+		subscriptionVersion: 1,
+		subscriptionReply: (request) =>
+			request.operation === "org_team_subscription.get"
+				? firstRead
+				: ++writes === 1
+					? firstWrite
+					: preference(request.payload.enabled),
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await click(dom, tab(dom, "teams"));
+		await settle(
+			() => subscriptionStatus(dom) === "Loading subscription…",
+			"pending read",
+		);
+		assert.equal(
+			subscriptionSwitch(dom),
+			null,
+			"unknown does not render as Off",
+		);
+		await settle(
+			() => tabCount(dom, "teams") === "0",
+			"private catalogue is empty",
+		);
+		assert.deepEqual(subscriptionCalls, [
+			{ operation: "org_team_subscription.get", tenant_id: "org-1" },
+		]);
+		finishRead(preference(false));
+		await settle(() => checked(dom) === "false", "Off came from the backend");
+		const toggle = subscriptionSwitch(dom);
+		assert.equal(
+			dom.window.document.getElementById(toggle.getAttribute("aria-labelledby"))
+				.textContent,
+			"Automatically add new teams",
+		);
+		assert.ok(
+			dom.window.document.getElementById(
+				toggle.getAttribute("aria-describedby"),
+			),
+		);
+		toggle.focus();
+		await click(dom, toggle);
+		await settle(
+			() => toggle.getAttribute("aria-disabled") === "true",
+			"in-flight switch is disabled",
+		);
+		assert.equal(
+			toggle.getAttribute("aria-checked"),
+			"false",
+			"not optimistic",
+		);
+		assert.equal(subscriptionStatus(dom), "Saving...");
+		assert.equal(
+			dom.window.document.activeElement,
+			toggle,
+			"focus stays on the switch",
+		);
+		await click(dom, toggle);
+		assert.equal(writes, 1, "no duplicate in-flight write");
+
+		// A successful HTTP response without the requested state isn't an ack.
+		finishWrite(preference(false));
+		await settle(
+			() => subscriptionStatus(dom) === "Couldn’t confirm the change.",
+			"write failed without a matching ack",
+		);
+		assert.equal(checked(dom), "false");
+		const retry = subscriptionRow(dom).querySelector(
+			"button:not([role='switch'])",
+		);
+		await act(async () => retry.focus());
+		await click(dom, retry);
+		await settle(
+			() =>
+				checked(dom) === "true" && dom.window.document.activeElement === toggle,
+			"retry confirms On and restores focus",
+		);
+		const [, failed, retried] = subscriptionCalls;
+		assert.deepEqual(failed, {
+			operation: "org_team_subscription.set",
+			tenant_id: "org-1",
+			request_id: failed.request_id,
+			payload: { enabled: true },
+		});
+		assert.ok(failed.request_id);
+		assert.deepEqual(
+			retried,
+			failed,
+			"same explicit intent reuses the request ID",
+		);
+		await click(dom, toggle);
+		await settle(
+			() => checked(dom) === "false",
+			"an explicit Off is also acknowledged",
+		);
+		assert.deepEqual(subscriptionCalls.at(-1).payload, { enabled: false });
+		assert.notEqual(subscriptionCalls.at(-1).request_id, failed.request_id);
+		assert.equal(writes, 3);
+	} finally {
+		finishRead(preference(false));
+		finishWrite(preference(false));
+		await mounted.teardown();
+	}
+});
+
+test("a malformed read offers a retry, never an invented state or a write", async () => {
+	let reads = 0;
+	const mounted = await mountPage({
+		signedIn: true,
+		subscriptionVersion: 1,
+		subscriptionReply: () =>
+			++reads === 1 ? preference("false") : preference(true),
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(
+			() =>
+				subscriptionStatus(dom) === "Couldn’t load the subscription setting.",
+			"malformed preference is an error",
+		);
+		assert.equal(subscriptionSwitch(dom), null);
+		const retry = subscriptionRow(dom).querySelector("button");
+		await act(async () => retry.focus());
+		await click(dom, retry);
+		await settle(
+			() =>
+				checked(dom) === "true" &&
+				dom.window.document.activeElement === subscriptionSwitch(dom),
+			"read retry loads On and gives the new switch focus",
+		);
+		assert.deepEqual(
+			subscriptionCalls.map(({ operation }) => operation),
+			["org_team_subscription.get", "org_team_subscription.get"],
+		);
+	} finally {
+		await mounted.teardown();
+	}
+});
+
+test("an old tenant's delayed ack cannot repaint another tenant or public scope", async () => {
+	let finishWrite;
+	const pendingWrite = new Promise((resolve) => {
+		finishWrite = resolve;
+	});
+	const mounted = await mountPage({
+		signedIn: true,
+		orgs: [
+			membership,
+			{ ...membership, tenant_id: "org-2", tenant_name: "Northwind" },
+		],
+		subscriptionVersion: 1,
+		subscriptionReply: ({ operation }) =>
+			operation === "org_team_subscription.get"
+				? preference(false)
+				: pendingWrite,
+	});
+	const { dom, subscriptionCalls } = mounted;
+	try {
+		await openOrg(dom);
+		await settle(
+			() => checked(dom) === "false",
+			"first organization starts Off",
+		);
+		await click(dom, subscriptionSwitch(dom));
+		await settle(
+			() => subscriptionCalls.length === 2,
+			"first organization write is in flight",
+		);
+		await openOrg(dom, "org-org-2");
+		await settle(
+			() => checked(dom) === "false",
+			"second organization shows its own confirmed Off",
+		);
+		finishWrite(preference(true));
+		await settle(
+			() => mounted.queryClient.isMutating() === 0,
+			"late write has settled",
+		);
+		assert.equal(checked(dom), "false");
+		await click(dom, orgChip(dom, "public"));
+		assert.equal(subscriptionRow(dom), null);
+		assert.deepEqual(
+			subscriptionCalls.map(({ operation, tenant_id }) => [
+				operation,
+				tenant_id,
+			]),
+			[
+				["org_team_subscription.get", "org-1"],
+				["org_team_subscription.set", "org-1"],
+				["org_team_subscription.get", "org-2"],
+			],
+		);
+	} finally {
+		finishWrite(preference(true));
 		await mounted.teardown();
 	}
 });
