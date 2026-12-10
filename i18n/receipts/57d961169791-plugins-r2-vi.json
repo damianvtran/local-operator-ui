@@ -1,0 +1,93 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.2-sol",
+	"actual_model_source": "This audit session runtime banner; no fallback reported",
+	"session": "57d961169791",
+	"instance": "57d961169791-plugins-r2-vi",
+	"date": "2026-12-10",
+	"locale": "vi",
+	"namespace": "ui.plugins",
+	"status": "passed",
+	"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+	"independence": "Same independent auditor as Wave 1, different role/session from translation. This is delta verification, not a second independent auditor. No source, target, app or shared ledger/index edits.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "416481f3a89a",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"identitySource": "displayed translator provenance; digest claims cross-checked independently"
+	},
+	"remediation_author": {
+		"agent": "i18n-translator",
+		"session": "ebf8b2e91889",
+		"model_note": "Remediation provenance reports the exact applied patches, not a served model; full-translation attribution remains as recorded in Wave 1."
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"audited_worktree_base": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+	"sha256": {
+		"en": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+		"vi": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505"
+	},
+	"catalogues": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.plugins.json",
+			"sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+			"sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+		},
+		"vi": {
+			"path": "src/i18n/catalogues/vi/ui.plugins.json",
+			"sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505"
+		}
+	},
+	"prior_receipt": {
+		"path": "i18n/receipts/57d961169791-plugins-r1-vi.json",
+		"sha256": "fad664154db90b891aaa3975df309a1cabcce1434e0d751e082df278b1755e55"
+	},
+	"prior_target_sha256": "84ef5c80c132f790e40357a41f85a9a54335fbfcfafb479ba4c978887856f89b",
+	"references": {
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/vi.md",
+			"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+		},
+		"language_manifest": {
+			"path": "i18n/languages.json",
+			"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+		}
+	},
+	"verified_fixes": [
+		{
+			"id": "VI-M1",
+			"key": "ui.plugins.google_verification",
+			"reviewed": "Tính năng đăng nhập chưa mở cho tất cả người dùng vì Google chưa xác minh dự án OAuth.",
+			"graphemes": 86
+		}
+	],
+	"findings": [
+		{
+			"id": "VI-m1",
+			"severity": "MINOR",
+			"key": "ui.plugins.microsoft_unavailable",
+			"current": "Cần backend tương thích và một cuộc trò chuyện cục bộ do bạn sở hữu để thiết lập Outlook.",
+			"problem": "‘Cuộc trò chuyện ... do bạn sở hữu’ sounds like a conversation ownership feature. Keep the actual requirement focused on the local owner, their chat, and the compatible backend.",
+			"replacement": "Để thiết lập Outlook, chủ sở hữu cần mở cuộc trò chuyện cục bộ trên backend tương thích.",
+			"disposition": "unchanged non-gating Wave 1 finding; deferral recommended"
+		}
+	],
+	"mechanical": {
+		"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-delta.json",
+		"sha256": "c42207345696c8516fa57f25001743f76487ae4ee5de102f24b80cda39999e1a"
+	},
+	"rendered_fit": {
+		"status": "pending",
+		"note": "Native app screenshots/layout not certified in this nonvisual receipt."
+	},
+	"evidence_manifest": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-manifest.json"
+}

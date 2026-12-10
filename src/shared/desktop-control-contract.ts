@@ -1063,6 +1063,7 @@ export const SIDEBAR_DESTINATION_IDS = [
 	 * unless `features.notifications` is advertised (`stripUnadvertisedIds`).
 	 */
 	"notifications",
+	"plugins",
 ] as const;
 
 /** The stable spelling of one destination, on the wire and in the store. */
@@ -1072,7 +1073,7 @@ export type SidebarDestinationId = (typeof SIDEBAR_DESTINATION_IDS)[number];
  * One stored arrangement: the ordered rail cut at one fold.
  *
  * `visible ++ more` is the single order a drag operates on; the boundary is
- * `visible.length`, not a second container. All ten ids are stored even when a
+ * `visible.length`, not a second container. All known ids are stored even when a
  * destination is temporarily unavailable (a capability gate removes it from the
  * render, never from the stored order), so a preference survives an app or
  * backend update that hides a destination and later restores it.
@@ -1084,6 +1085,30 @@ export type DesktopSidebarLayout = {
 
 /** `GET`/`PUT /v1/desktop/sidebar-layout` answer with the normalised layout. */
 export type DesktopSidebarLayoutResponse = { layout: DesktopSidebarLayout };
+
+/** The engine chooses the supported setup path; installation is not sign-in. */
+export type DesktopPluginSetupAction =
+	| "native_google"
+	| "native_microsoft"
+	| "oauth"
+	| "token"
+	| "provider_setup";
+
+export type DesktopPlugin = {
+	id: string;
+	name: string;
+	kind: "builtin" | "mcp";
+	description: string;
+	installed: boolean;
+	enabled: boolean;
+	/** Effective, owned MCP configuration name, if one exists. */
+	server_name: string | null;
+	setup_action: DesktopPluginSetupAction;
+	docs_url: string | null;
+};
+
+/** Both listing and installation return the current catalogue in `data`. */
+export type DesktopPluginsResponse = { items: DesktopPlugin[] };
 
 /*
  * THE NOTIFICATIONS REEL (`/v1/desktop/notifications*`, notifications contract

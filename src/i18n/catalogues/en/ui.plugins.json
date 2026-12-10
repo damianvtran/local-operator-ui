@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "Plugins",
+	"ui.plugins.intro": "Add tools for your agents, then connect the accounts you want them to use.",
+	"ui.plugins.discover": "Discover",
+	"ui.plugins.discover_empty": "No more plugins to discover.",
+	"ui.plugins.installed": "Installed",
+	"ui.plugins.installed_note": "Installing a plugin does not sign you in. Check sign-in and saved keys in Integrations.",
+	"ui.plugins.installed_empty": "No plugins installed yet.",
+	"ui.plugins.loading": "Loading plugins…",
+	"ui.plugins.load_error": "Couldn’t load plugins.",
+	"ui.plugins.install": "Install",
+	"ui.plugins.installing": "Installing…",
+	"ui.plugins.install_error": "Couldn’t install {name}. Try again.",
+	"ui.plugins.manage_sign_in": "Manage sign-in",
+	"ui.plugins.manage_key": "Manage key",
+	"ui.plugins.setup_instructions": "Setup instructions",
+	"ui.plugins.disabled": "Disabled",
+	"ui.plugins.provider_setup_note": "This provider has its own setup and approval requirements.",
+	"ui.plugins.google_verification": "Public sign-in is unavailable while the Google OAuth project awaits verification.",
+	"ui.plugins.microsoft_setup": "Set up in chat",
+	"ui.plugins.microsoft_note": "To start setup, the local owner must review and send the draft in a new local chat.",
+	"ui.plugins.microsoft_unavailable": "Only the local owner can set up Outlook. A supported backend and a local chat are required."
+}

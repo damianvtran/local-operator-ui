@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "پلگ اِنز",
+	"ui.plugins.intro": "اپنے ایجنٹس کے لیے ٹولز شامل کریں، پھر وہ اکاؤنٹس منسلک کریں جو آپ انہیں استعمال کرنے دینا چاہتے ہیں۔",
+	"ui.plugins.discover": "دستیاب",
+	"ui.plugins.discover_empty": "کوئی اور پلگ اِن دستیاب نہیں ہے۔",
+	"ui.plugins.installed": "انسٹال شدہ",
+	"ui.plugins.installed_note": "پلگ اِن انسٹال کرنے سے آپ سائن ان نہیں ہوتے۔ انٹیگریشنز میں دیکھیں کہ آپ کہاں سائن ان ہیں اور کون سی کلیدیں محفوظ ہیں۔",
+	"ui.plugins.installed_empty": "ابھی کوئی پلگ اِن انسٹال نہیں ہے۔",
+	"ui.plugins.loading": "پلگ اِنز لوڈ ہو رہے ہیں…",
+	"ui.plugins.load_error": "پلگ اِنز لوڈ نہیں ہو سکے۔",
+	"ui.plugins.install": "انسٹال کریں",
+	"ui.plugins.installing": "انسٹال ہو رہا ہے…",
+	"ui.plugins.install_error": "{name} انسٹال نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+	"ui.plugins.manage_sign_in": "سائن ان کا نظم کریں",
+	"ui.plugins.manage_key": "کلید کا نظم کریں",
+	"ui.plugins.setup_instructions": "سیٹ اپ کی ہدایات",
+	"ui.plugins.disabled": "غیر فعال",
+	"ui.plugins.provider_setup_note": "اس فراہم کنندہ کی سیٹ اپ اور منظوری کے لیے اپنی شرائط ہیں۔",
+	"ui.plugins.google_verification": "عام صارفین کے لیے سائن ان تب تک دستیاب نہیں جب تک Google سے OAuth پروجیکٹ کی تصدیق نہیں ہو جاتی۔",
+	"ui.plugins.microsoft_setup": "چیٹ میں سیٹ اپ کریں",
+	"ui.plugins.microsoft_note": "سیٹ اپ شروع کرنے کے لیے مقامی انسٹینس کے مالک کو نئی مقامی چیٹ میں مسودے کا جائزہ لے کر اسے بھیجنا ہوگا۔",
+	"ui.plugins.microsoft_unavailable": "صرف مقامی انسٹینس کا مالک Outlook کا سیٹ اپ کر سکتا ہے۔ اس کے لیے مطابقت رکھنے والا بیک اینڈ اور مقامی چیٹ چاہیے۔"
+}

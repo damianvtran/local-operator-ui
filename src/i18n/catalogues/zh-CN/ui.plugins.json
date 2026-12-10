@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "插件",
+	"ui.plugins.intro": "为智能体添加工具，再连接希望它们使用的账号。",
+	"ui.plugins.discover": "发现",
+	"ui.plugins.discover_empty": "暂无其他插件。",
+	"ui.plugins.installed": "已安装",
+	"ui.plugins.installed_note": "安装插件不会自动登录。可在“集成”中查看登录状态和已保存的密钥。",
+	"ui.plugins.installed_empty": "尚未安装任何插件。",
+	"ui.plugins.loading": "正在加载插件……",
+	"ui.plugins.load_error": "无法加载插件。",
+	"ui.plugins.install": "安装",
+	"ui.plugins.installing": "正在安装……",
+	"ui.plugins.install_error": "无法安装{name}。重试。",
+	"ui.plugins.manage_sign_in": "管理登录",
+	"ui.plugins.manage_key": "管理密钥",
+	"ui.plugins.setup_instructions": "配置指南",
+	"ui.plugins.disabled": "已停用",
+	"ui.plugins.provider_setup_note": "此提供商有单独的配置和审批要求。",
+	"ui.plugins.google_verification": "Google尚未验证OAuth项目，登录暂未向公众开放。",
+	"ui.plugins.microsoft_setup": "在对话中配置",
+	"ui.plugins.microsoft_note": "要开始配置，本地实例所有者需在新的本地对话中审阅并发送草稿。",
+	"ui.plugins.microsoft_unavailable": "只有本地实例所有者才能配置Outlook。配置需要兼容的后端和本地对话。"
+}

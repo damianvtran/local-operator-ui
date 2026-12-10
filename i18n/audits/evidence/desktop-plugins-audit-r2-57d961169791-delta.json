@@ -1,0 +1,227 @@
+{
+  "namespace": "ui.plugins",
+  "head": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.plugins.json",
+    "sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.plugins.context.json",
+    "sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+  },
+  "previous": {
+    "path": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-manifest.json",
+    "sha256": "8b7446a07ee59e406575be699b4757dfaf02c7ce7b3976a721a6c007774cb073"
+  },
+  "keyCount": 21,
+  "exactLocaleCount": 7,
+  "comparedTargetKeys": 147,
+  "fixedKeys": 6,
+  "targets": {
+    "fr": {
+      "path": "src/i18n/catalogues/fr/ui.plugins.json",
+      "sha256": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+      "before_sha256": "0004ab2ae81ac7286dddbe5818a1a13d5f0b954189e0c6d68da4a17553562f91",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-fr.json",
+        "sha256": "d126fa8e2176173d384b34f6ffad83a51c2cb763f9df9f0376d4611f8109dd7d"
+      },
+      "updated": [
+        {
+          "id": "FR-M1",
+          "key": "ui.plugins.google_verification",
+          "reviewed": "Le grand public ne peut pas se connecter tant que Google n’a pas vérifié le projet OAuth.",
+          "graphemes": 89
+        },
+        {
+          "id": "FR-m1",
+          "key": "ui.plugins.microsoft_setup",
+          "reviewed": "Configurer via une conversation",
+          "graphemes": 31
+        }
+      ],
+      "retained": [],
+      "retainedLogicalRtl": false,
+      "comparison": "Only exact approved JSON string literals changed; same keys and all other bytes.",
+      "longControls": [
+        {
+          "key": "ui.plugins.manage_sign_in",
+          "text": "Gérer la connexion",
+          "graphemes": 18
+        },
+        {
+          "key": "ui.plugins.microsoft_setup",
+          "text": "Configurer via une conversation",
+          "graphemes": 31
+        },
+        {
+          "key": "ui.plugins.setup_instructions",
+          "text": "Guide de configuration",
+          "graphemes": 22
+        }
+      ]
+    },
+    "es": {
+      "path": "src/i18n/catalogues/es/ui.plugins.json",
+      "sha256": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+      "before_sha256": "ee7377aeca0cb9bca87330b7c4776dd23233260a34730d726b9c9c63ae3fd648",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-es.json",
+        "sha256": "e9a94066cef951cc39a75997f30e90aaba4ac524d452d8bbe60106e8cf44de9d"
+      },
+      "updated": [
+        {
+          "id": "ES-M1",
+          "key": "ui.plugins.google_verification",
+          "reviewed": "El público general no puede iniciar sesión hasta que Google verifique el proyecto OAuth.",
+          "graphemes": 88
+        }
+      ],
+      "retained": [],
+      "retainedLogicalRtl": false,
+      "comparison": "Only exact approved JSON string literals changed; same keys and all other bytes.",
+      "longControls": [
+        {
+          "key": "ui.plugins.manage_sign_in",
+          "text": "Gestionar inicio de sesión",
+          "graphemes": 26
+        },
+        {
+          "key": "ui.plugins.microsoft_setup",
+          "text": "Configurar en el chat",
+          "graphemes": 21
+        },
+        {
+          "key": "ui.plugins.setup_instructions",
+          "text": "Guía de configuración",
+          "graphemes": 21
+        }
+      ]
+    },
+    "zh-CN": {
+      "path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+      "sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475",
+      "before_sha256": "59f1940dc166e79a52d6fa94c2157378c217927e757660893c1b4531d4902767",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-zh-CN.json",
+        "sha256": "2e5b9c95d08252b09febd9b0b8d9e56ee0f67f03c6a450d10e07d4d52886f21e"
+      },
+      "updated": [
+        {
+          "id": "ZH-M1",
+          "key": "ui.plugins.google_verification",
+          "reviewed": "Google尚未验证OAuth项目，登录暂未向公众开放。",
+          "graphemes": 28
+        }
+      ],
+      "retained": [],
+      "retainedLogicalRtl": false,
+      "comparison": "Only exact approved JSON string literals changed; same keys and all other bytes."
+    },
+    "ru": {
+      "path": "src/i18n/catalogues/ru/ui.plugins.json",
+      "sha256": "62ffa503dd7ca814350283ef94c938260500277de3bd10bfdfb311459a0ef6d1",
+      "before_sha256": "b4c831afa54820632e7fdeea9a6318071332d08ddb1de2f493fee29aa48835df",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-ru.json",
+        "sha256": "c65173c15e722743d10a3733e80588aed6f90190635d6f46335f318408a34932"
+      },
+      "updated": [
+        {
+          "id": "RU-M1",
+          "key": "ui.plugins.google_verification",
+          "reviewed": "Вход пока не открыт для всех: Google ещё не проверил проект OAuth.",
+          "graphemes": 66
+        }
+      ],
+      "retained": [],
+      "retainedLogicalRtl": false,
+      "comparison": "Only exact approved JSON string literals changed; same keys and all other bytes."
+    },
+    "vi": {
+      "path": "src/i18n/catalogues/vi/ui.plugins.json",
+      "sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+      "before_sha256": "84ef5c80c132f790e40357a41f85a9a54335fbfcfafb479ba4c978887856f89b",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-vi.json",
+        "sha256": "fad664154db90b891aaa3975df309a1cabcce1434e0d751e082df278b1755e55"
+      },
+      "updated": [
+        {
+          "id": "VI-M1",
+          "key": "ui.plugins.google_verification",
+          "reviewed": "Tính năng đăng nhập chưa mở cho tất cả người dùng vì Google chưa xác minh dự án OAuth.",
+          "graphemes": 86
+        }
+      ],
+      "retained": [
+        {
+          "id": "VI-m1",
+          "key": "ui.plugins.microsoft_unavailable",
+          "severity": "MINOR"
+        }
+      ],
+      "retainedLogicalRtl": false,
+      "comparison": "Only exact approved JSON string literals changed; same keys and all other bytes.",
+      "longControls": [
+        {
+          "key": "ui.plugins.manage_sign_in",
+          "text": "Quản lý đăng nhập",
+          "graphemes": 17
+        },
+        {
+          "key": "ui.plugins.microsoft_setup",
+          "text": "Thiết lập qua trò chuyện",
+          "graphemes": 24
+        },
+        {
+          "key": "ui.plugins.setup_instructions",
+          "text": "Hướng dẫn thiết lập",
+          "graphemes": 19
+        }
+      ]
+    },
+    "ur": {
+      "path": "src/i18n/catalogues/ur/ui.plugins.json",
+      "sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+      "before_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-ur.json",
+        "sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0"
+      },
+      "updated": [],
+      "retained": [],
+      "retainedLogicalRtl": true,
+      "comparison": "Byte-identical to Wave 1; prior linguistic and formatter evidence retained."
+    },
+    "hi": {
+      "path": "src/i18n/catalogues/hi/ui.plugins.json",
+      "sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+      "before_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+      "prior_receipt": {
+        "path": "i18n/receipts/57d961169791-plugins-r1-hi.json",
+        "sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9"
+      },
+      "updated": [],
+      "retained": [
+        {
+          "id": "HI-m1",
+          "key": "ui.plugins.intro",
+          "severity": "MINOR"
+        }
+      ],
+      "retainedLogicalRtl": false,
+      "comparison": "Byte-identical to Wave 1; prior linguistic and formatter evidence retained."
+    }
+  },
+  "scope": "Independent Wave 2 semantic and ICU verification only. Does not certify rendered fit or count as a second independent auditor.",
+  "renderFit": "Pending on native frames; grapheme counts are not pixel geometry.",
+  "remediationProvenance": "Displayed translator manifest from session ebf8b2e91889; only worktree bytes independently hashed by this probe.",
+  "node": "v24.22.1",
+  "icu": "78.3",
+  "pseudo": {
+    "fixture": "fr-XA stashed only in the test runtime",
+    "key": "ui.plugins.microsoft_setup",
+    "status": "formatter pass; no layout claim"
+  }
+}

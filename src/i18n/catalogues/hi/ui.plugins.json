@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "प्लग-इन",
+	"ui.plugins.intro": "अपने एजेंटों के लिए टूल जोड़ें, फिर उनके इस्तेमाल के लिए खाते कनेक्ट करें।",
+	"ui.plugins.discover": "उपलब्ध",
+	"ui.plugins.discover_empty": "अब कोई और प्लग-इन उपलब्ध नहीं है।",
+	"ui.plugins.installed": "इंस्टॉल किए गए",
+	"ui.plugins.installed_note": "प्लग-इन इंस्टॉल करने से आप अपने खाते में साइन इन नहीं होते। साइन-इन की स्थिति और सहेजी गई कुंजियाँ इंटीग्रेशन में देखें।",
+	"ui.plugins.installed_empty": "अभी कोई प्लग-इन इंस्टॉल नहीं है।",
+	"ui.plugins.loading": "प्लग-इन लोड हो रहे हैं…",
+	"ui.plugins.load_error": "प्लग-इन लोड नहीं हो सके।",
+	"ui.plugins.install": "इंस्टॉल करें",
+	"ui.plugins.installing": "इंस्टॉल हो रहा है…",
+	"ui.plugins.install_error": "{name} इंस्टॉल नहीं हो सका। फिर कोशिश करें।",
+	"ui.plugins.manage_sign_in": "साइन-इन प्रबंधित करें",
+	"ui.plugins.manage_key": "कुंजी प्रबंधित करें",
+	"ui.plugins.setup_instructions": "सेटअप निर्देश",
+	"ui.plugins.disabled": "अक्षम",
+	"ui.plugins.provider_setup_note": "सेटअप और स्वीकृति के लिए इस प्रदाता की अपनी शर्तें हैं।",
+	"ui.plugins.google_verification": "जब तक Google से OAuth प्रोजेक्ट का सत्यापन नहीं हो जाता, आम उपयोगकर्ता साइन इन नहीं कर सकते।",
+	"ui.plugins.microsoft_setup": "चैट में सेटअप करें",
+	"ui.plugins.microsoft_note": "सेटअप शुरू करने के लिए लोकल इंस्टेंस के मालिक को नई लोकल चैट में ड्राफ़्ट की समीक्षा करके उसे भेजना होगा।",
+	"ui.plugins.microsoft_unavailable": "Outlook का सेटअप सिर्फ़ लोकल इंस्टेंस का मालिक कर सकता है। इसके लिए संगत बैकएंड और लोकल चैट चाहिए।"
+}

@@ -60,7 +60,10 @@ import { SessionSwitcher } from "@features/session-switcher/components/session-s
 import { useSyncRecordingClaims } from "@features/settings/components/keyboard-shortcuts-section";
 import { LanguageDialog } from "@features/settings/components/language-dialog";
 import { useLanguageDialogStore } from "@features/settings/components/language-dialog-store";
-import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
+import {
+	openSettings,
+	useSettingsDialogStore,
+} from "@features/settings/settings-dialog-store";
 import { TeamBridgeAuthorizeNotices } from "@features/team-bridge/team-bridge-approval-notice";
 import { TeamBridgeEarlyColumn } from "@features/team-bridge/team-bridge-route-column";
 import { useTeamBridgeNotificationOpen } from "@features/team-bridge/use-team-bridge-notification-open";
@@ -164,6 +167,22 @@ const NotificationsPage = lazy(() =>
 		default: m.NotificationsPage,
 	})),
 );
+const PluginsPage = lazy(() =>
+	import("@features/plugins/plugins-page").then((m) => ({
+		default: m.PluginsPage,
+	})),
+);
+
+/** A known deep link still reaches existing Integrations on an older engine. */
+function PluginsFallback() {
+	const navigate = useNavigate();
+	useEffect(() => {
+		openSettings({ panel: "integrations" });
+		navigate("/chat", { replace: true });
+	}, [navigate]);
+	return null;
+}
+
 /* Preloadable (PR #1869 Q1): the shell downloads this chunk at idle once the
    backend advertises Team Bridge, so the first open after launch does not pay
    for it. `load` resolves synchronously once downloaded (see
@@ -492,6 +511,8 @@ const App: FC = () => {
 
 	const notificationsEnabled = notificationsState === "enabled";
 	const libraryEnabled = libraryState === "enabled";
+	const pluginsEnabled = desktopFeatureEnabled(capabilities.data, "plugins");
+	const pluginsPending = capabilities.isPending;
 	const bridgeEnabled = bridgeState === "enabled";
 	const meshEnabled = meshState === "enabled";
 	const routes = useMemo(
@@ -539,6 +560,18 @@ const App: FC = () => {
 							/>
 						</>
 					)}
+					{/* Do not discard a cold Plugins link before version negotiation completes. */}
+					<Route
+						path="/plugins"
+						handle={pluginsEnabled ? undefined : "redirect"}
+						element={
+							pluginsEnabled ? (
+								<PluginsPage />
+							) : pluginsPending ? null : (
+								<PluginsFallback />
+							)
+						}
+					/>
 					{/* The Team Bridge page. The SIDEBAR row is the Library lane's
 				    overflow group (one nav file, one owner); this route makes the
 				    page reachable by URL and by that row the moment it lands.
@@ -563,7 +596,14 @@ const App: FC = () => {
 					/>
 				</>,
 			),
-		[notificationsEnabled, libraryEnabled, bridgeEnabled, meshEnabled],
+		[
+			notificationsEnabled,
+			libraryEnabled,
+			pluginsEnabled,
+			pluginsPending,
+			bridgeEnabled,
+			meshEnabled,
+		],
 	);
 	// Use the enabled router table itself for frame placement. Prefixes like
 	// /browser-old or an unmatched detail must take the real redirect, not a

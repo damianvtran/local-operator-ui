@@ -1637,7 +1637,9 @@ export const SettingsPage: FC = () => {
 					 * canonical session, so it renders unconditionally here.
 					 */}
 					<McpManagementSection
-						sessionId={activeSessionId ?? undefined}
+						sessionId={
+							request?.mcpHome ? undefined : (activeSessionId ?? undefined)
+						}
 						highlightServer={mcpTarget}
 					/>
 				</SettingsPanel>

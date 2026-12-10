@@ -1,0 +1,255 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+	"verified_utc": "2026-12-10T06:14:48+00:00",
+	"auditor": "i18n-auditor",
+	"session": "57d961169791",
+	"actual_model": "openai/gpt-6.2-sol",
+	"fallback": null,
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "416481f3a89a",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"identitySource": "displayed translator provenance; digest claims cross-checked independently"
+	},
+	"reviewed_head": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+	},
+	"locale_key_count": 21,
+	"locale_count": 7,
+	"canonical_evidence_root": "i18n/audits/evidence/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"status": "changes_requested",
+	"finding_totals": {
+		"blocker": 0,
+		"major": 5,
+		"minor": 3,
+		"nit": 0
+	},
+	"call_sites": [
+		"src/renderer/src/features/plugins/plugins-model.ts",
+		"src/renderer/src/features/plugins/plugins-page.tsx",
+		"src/renderer/src/shared/api/local-operator/desktop-hooks.ts",
+		"src/i18n/catalogues/<locale>/ui.settings.navigation.json",
+		"src/i18n/catalogues/<locale>/ui.settings.integrations.json",
+		"src/i18n/catalogues/<locale>/ui.chat.header.json",
+		"core sibling plugin implementation: local_operator/server/plugin_catalog.py, docs/DESKTOP_API.md"
+	],
+	"mechanical": {
+		"path": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-mechanical.json",
+		"sha256": "6f0e37b9edaf292a58f03d31119c492f7d359c628d62aac78f514cf64d124320"
+	},
+	"execution_log_summary": [
+		{
+			"command": "pnpm check-i18n",
+			"exit": 1,
+			"observation": "Initial working tree: generated types missing the seven translated bundle imports/spreads; command stopped at generate --check."
+		},
+		{
+			"command": "node scripts/i18n/generate.mjs --out <audit-output>; node scripts/i18n/generate.mjs --check --out <audit-output>",
+			"exit": 0,
+			"observation": "Read-only to shared checkout. Fresh output is reproducible; diff from shared keys.gen.ts was exactly the seven imports plus seven spreads."
+		},
+		{
+			"command": "node scripts/i18n/check-duplicates.mjs",
+			"exit": 0,
+			"observation": "1827 files; no duplicate keys."
+		},
+		{
+			"command": "node scripts/i18n/context-parity.mjs",
+			"exit": 0,
+			"observation": "All 21 new context entries present; 122 pre-existing allowlisted gaps in 4 other namespaces."
+		},
+		{
+			"command": "node scripts/i18n/check-coverage.mjs --allowance-base bee986c6c4",
+			"exit": 0,
+			"observation": "All seven supported targets carried 21 keys; no coverage allowance increase."
+		},
+		{
+			"command": "node scripts/i18n/check-strings.mjs",
+			"exit": 0,
+			"observation": "Literal ratchet passed; 14 existing allowed data-shaped literals."
+		},
+		{
+			"command": "node scripts/i18n/check-added-strings.mjs --base bee986c6c4",
+			"exit": 1,
+			"observation": "One concurrent non-catalogue code finding in transcript-reducer.ts: template notice:tool-action:${…}. Not a ui.plugins copy failure."
+		},
+		{
+			"command": "node scripts/i18n/ledger-check.mjs",
+			"exit": 1,
+			"observation": "Initial working tree: seven ui.plugins rows not yet in the shared ledger; no other failures."
+		},
+		{
+			"command": "node --test scripts/i18n/locale-parity.test.mjs",
+			"exit": 0,
+			"observation": "45/45 tests passed."
+		},
+		{
+			"command": "node <audit scratch>/plugins-probe.mjs <desktop-worktree> <core-checkout> <audit-output>",
+			"exit": 0,
+			"observation": "Actual ICU parser, bundled t()/translateRaw, English fallback, pseudo expansion and FriBidi string checks; not UI paints."
+		}
+	],
+	"ledger_writer": {
+		"command": "node scripts/i18n/ledger-assemble.mjs --repo <isolated Round 1 snapshot> --locale <locale> --file <target> --receipt <staged receipt> --auditor-instance <instance> --auditor-model <actual> --result <derived> --translator-agent i18n-translator --translator-model <actual> --scope <scope> --note <note> --date <date>",
+		"output": [
+			"ledger-assemble: fr/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 1 minor, 0 nit",
+			"ledger-assemble: note: fr/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: es/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: es/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: zh-CN/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: zh-CN/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: ru/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: ru/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: vi/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 1 minor, 0 nit",
+			"ledger-assemble: note: vi/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: ur/ui.plugins -> status audited | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: hi/ui.plugins -> status audited | clean-with-findings, 0 blocker, 0 major, 1 minor, 0 nit"
+		],
+		"isolated_checker": {
+			"failures": [
+				"fr/ui.plugins: status is \"changes_requested\", not \"audited\" — an unaudited locale must not ship",
+				"fr/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+				"es/ui.plugins: status is \"changes_requested\", not \"audited\" — an unaudited locale must not ship",
+				"es/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+				"zh-CN/ui.plugins: status is \"changes_requested\", not \"audited\" — an unaudited locale must not ship",
+				"zh-CN/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+				"ru/ui.plugins: status is \"changes_requested\", not \"audited\" — an unaudited locale must not ship",
+				"ru/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+				"vi/ui.plugins: status is \"changes_requested\", not \"audited\" — an unaudited locale must not ship",
+				"vi/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry"
+			],
+			"checked": 7
+		},
+		"shared_ledger": "Not edited."
+	},
+	"rendered_fit": {
+		"status": "pending",
+		"note": "Not certified in Wave 1; app frames/geometry must be bound to the final copy bytes independently.",
+		"long_control_candidates": {
+			"es": [
+				"manage_sign_in: 26 graphemes",
+				"setup_instructions: 21"
+			],
+			"fr": [
+				"microsoft_setup: 23 (31 if proposed revision used)",
+				"setup_instructions: 22"
+			],
+			"vi": [
+				"microsoft_setup: 24",
+				"setup_instructions: 19"
+			]
+		},
+		"native_rtl": "Pending; the string-level FriBidi results are not evidence of widget mirroring."
+	},
+	"release_gate": "One independent nonvisual auditor only. Re-audit corrected target bytes and independently verify actual fit/RTL; retain all Round 1 receipts. High-visibility second independent audit remains pending.",
+	"records": [
+		{
+			"locale": "fr",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-fr.json",
+			"sha256": "d126fa8e2176173d384b34f6ffad83a51c2cb763f9df9f0376d4611f8109dd7d",
+			"target_sha256": "0004ab2ae81ac7286dddbe5818a1a13d5f0b954189e0c6d68da4a17553562f91",
+			"result": "changes_requested",
+			"open_findings": {
+				"blocker": 0,
+				"major": 1,
+				"minor": 1,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-es.json",
+			"sha256": "e9a94066cef951cc39a75997f30e90aaba4ac524d452d8bbe60106e8cf44de9d",
+			"target_sha256": "ee7377aeca0cb9bca87330b7c4776dd23233260a34730d726b9c9c63ae3fd648",
+			"result": "changes_requested",
+			"open_findings": {
+				"blocker": 0,
+				"major": 1,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-zh-CN.json",
+			"sha256": "2e5b9c95d08252b09febd9b0b8d9e56ee0f67f03c6a450d10e07d4d52886f21e",
+			"target_sha256": "59f1940dc166e79a52d6fa94c2157378c217927e757660893c1b4531d4902767",
+			"result": "changes_requested",
+			"open_findings": {
+				"blocker": 0,
+				"major": 1,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-ru.json",
+			"sha256": "c65173c15e722743d10a3733e80588aed6f90190635d6f46335f318408a34932",
+			"target_sha256": "b4c831afa54820632e7fdeea9a6318071332d08ddb1de2f493fee29aa48835df",
+			"result": "changes_requested",
+			"open_findings": {
+				"blocker": 0,
+				"major": 1,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-vi.json",
+			"sha256": "fad664154db90b891aaa3975df309a1cabcce1434e0d751e082df278b1755e55",
+			"target_sha256": "84ef5c80c132f790e40357a41f85a9a54335fbfcfafb479ba4c978887856f89b",
+			"result": "changes_requested",
+			"open_findings": {
+				"blocker": 0,
+				"major": 1,
+				"minor": 1,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-ur.json",
+			"sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0",
+			"target_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-hi.json",
+			"sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9",
+			"target_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+			"result": "clean-with-findings",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 1,
+				"nit": 0
+			}
+		}
+	]
+}

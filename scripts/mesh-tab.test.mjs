@@ -2849,7 +2849,7 @@ test("the palette's destinations are the rail's destinations (R1-3)", () => {
 	assert.match(
 		palette,
 		/\.\.\.\(meshMembership === "member" \? \[MESH_PAGE\] : \[\]\),/,
-		"one memo carries both gates: this branch's mesh row",
+		"one memo carries the Mesh membership gate",
 	);
 	assert.match(
 		palette,
@@ -2858,8 +2858,13 @@ test("the palette's destinations are the rail's destinations (R1-3)", () => {
 	);
 	assert.match(
 		palette,
-		/\[meshMembership, projectsEnabled\],/,
-		"with both gates in the memo's own dependency list",
+		/\.\.\.\(pluginsEnabled \? \[PLUGINS_PAGE\] : \[\]\),/,
+		"the same list gates Plugins instead of building a dead destination",
+	);
+	assert.match(
+		palette,
+		/\[meshMembership, pluginsEnabled, projectsEnabled\],/,
+		"all three gates can refresh the memoized destination set",
 	);
 	assert.match(
 		palette,

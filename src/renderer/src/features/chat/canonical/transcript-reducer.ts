@@ -45,6 +45,7 @@ import {
 	type DesktopHistoryPage,
 	type DesktopHistorySpanPage,
 	type DesktopStreamCursor,
+	type DesktopUserActionNotice,
 	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
 import { askPaintableAnswers } from "../ask-public-answers";
@@ -548,6 +549,8 @@ type TranscriptPayloadRecord =
 			 * when the row settles.
 			 */
 			startedAt: number | null;
+			/** A linked live notice may only belong to a start in the current turn. */
+			liveGeneration?: number;
 			/**
 			 * Ms epoch when the call COMPLETED, for the fold's wall-clock span.
 			 *
@@ -700,6 +703,11 @@ type TranscriptPayloadRecord =
 			 * the backend wrote or that mirror the core byte-for-byte.
 			 */
 			copy?: NoticeCopy;
+			/** Present only while the tool named by this transient instruction is running. */
+			userAction?: Pick<
+				DesktopUserActionNotice,
+				"tool_call_id" | "code" | "params"
+			>;
 			level: "info" | "warning" | "error";
 	  }
 	| {
@@ -1150,6 +1158,8 @@ export type TranscriptState = {
 	echoCandidates?: readonly string[];
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
+	/** Sparse call IDs; avoid scanning the transcript when no user-action notice exists. */
+	toolActionCalls?: ReadonlySet<string>;
 	/**
 	 * Set on live `agent_start` and consumed by the first newly-appended
 	 * paintable work/trigger record of that invocation (stamping
@@ -2803,6 +2813,34 @@ function removeMatching(
 	if (!state.records.some(predicate)) return state;
 	const records = state.records.filter((record) => !predicate(record));
 	return { ...state, records, index: withIndex(records) };
+}
+
+function runningToolForAction(state: TranscriptState, callId: string): boolean {
+	const tool = state.records[state.index.get(`tool:${callId}`) ?? -1];
+	return (
+		tool?.kind === "tool" &&
+		tool.phase === "running" &&
+		tool.liveGeneration === state.generation
+	);
+}
+
+/** Waiting instructions are not outcomes and must never enter settled history. */
+function retireToolActionNotices(
+	state: TranscriptState,
+	retire: (callId: string) => boolean = () => true,
+): TranscriptState {
+	const calls = state.toolActionCalls;
+	if (!calls?.size) return state;
+	const remaining = new Set([...calls].filter((id) => !retire(id)));
+	if (remaining.size === calls.size) return state;
+	const next = removeMatching(
+		state,
+		(record) =>
+			record.kind === "notice" &&
+			record.userAction !== undefined &&
+			!remaining.has(record.userAction.tool_call_id),
+	);
+	return { ...next, toolActionCalls: remaining.size ? remaining : undefined };
 }
 
 /**
@@ -5769,7 +5807,7 @@ export function applyHistoryPage(
 			options.replace || options.authoritative
 				? clearPendingInvocationStart(result)
 				: result;
-		return finalizePeerLane(
+		const next = finalizePeerLane(
 			clearPeerAdmissions(
 				normalized.profileHistoryPending === pendingProfiles
 					? normalized
@@ -5778,6 +5816,10 @@ export function applyHistoryPage(
 				options.peerSource === true && page.journal_order_state === "ready",
 			),
 			options.peerSource === true,
+		);
+		return retireToolActionNotices(
+			next,
+			(id) => !runningToolForAction(next, id),
 		);
 	};
 	const collapsedSegments = page.collapsed_segments ?? [];
@@ -6946,6 +6988,19 @@ export function sealDisjointBlock(
 
 type LiveEvent = { type: string; [key: string]: unknown };
 
+function userActionCallId(event: LiveEvent): string | null {
+	return event.type === "notice" &&
+		event.kind === "info" &&
+		event.attention === "user_action" &&
+		event.complete !== true &&
+		typeof event.text === "string" &&
+		event.text.trim() !== "" &&
+		typeof event.tool_call_id === "string" &&
+		event.tool_call_id.trim() !== ""
+		? event.tool_call_id
+		: null;
+}
+
 /**
  * The counts that turn an argument about a stream defect into a measurement.
  *
@@ -7082,6 +7137,8 @@ export function applyEvent(
 	 */
 	options: {
 		seed?: boolean;
+		/** The seed's turn, not necessarily the turn the viewer already holds. */
+		seedGeneration?: number;
 		userStoppedAt?: number | null;
 		/**
 		 * Whether the session's owner runs the queued engine, read at apply time
@@ -7150,6 +7207,7 @@ export function applyEvent(
 		case "agent_start": {
 			const generation = Number(event.generation ?? state.generation + 1);
 			if (generation === state.generation) return state;
+			state = retireToolActionNotices(state);
 			/*
 			 * A NEW TURN is one of the ways a compaction claim stops. It cannot
 			 * overlap a pass — a session running a compaction is not starting a turn
@@ -7304,7 +7362,7 @@ export function applyEvent(
 					});
 				}
 			}
-			return clearPendingInvocationStart(next);
+			return clearPendingInvocationStart(retireToolActionNotices(next));
 		}
 		case "message_start": {
 			const messageId = liveMessageId(message);
@@ -8342,6 +8400,10 @@ export function applyEvent(
 					(current?.kind === "tool" ? current.intent : null),
 				args,
 				phase: "running",
+				liveGeneration: Math.max(
+					options.seedGeneration ?? state.generation,
+					current?.kind === "tool" ? (current.liveGeneration ?? 0) : 0,
+				),
 				// A call that is running has outgrown the announcement, so any never-run
 				// verdict on the row it revives is spent (the guard above lets that row
 				// through for the two-calls-one-id case, and the twin's execution is the
@@ -8438,6 +8500,7 @@ export function applyEvent(
 		case "tool_execution_end": {
 			const callId = String(event.tool_call_id ?? "");
 			if (!callId) return state;
+			state = retireToolActionNotices(state, (id) => id === callId);
 			const id = `tool:${callId}`;
 			const current = state.records[state.index.get(id) ?? -1];
 			const result = (event.result ?? {}) as Record<string, unknown>;
@@ -8780,6 +8843,40 @@ export function applyEvent(
 			return upsert(state, record);
 		}
 		case "notice": {
+			const callId = userActionCallId(event);
+			if (callId !== null) {
+				// An end may already have been replayed (or this notice belongs to
+				// an older turn). Never revive its instruction on arrival alone.
+				if (!runningToolForAction(state, callId)) return state;
+				const id = `notice:tool-action:${callId}`; // i18n: ignore internal record-index key; never rendered
+				if (state.index.has(id)) return state;
+				const userAction = {
+					tool_call_id: callId,
+					...(typeof event.code === "string" ? { code: event.code } : {}),
+					...(event.params &&
+					typeof event.params === "object" &&
+					!Array.isArray(event.params)
+						? { params: event.params as Record<string, unknown> }
+						: {}),
+				};
+				return upsert(
+					{
+						...state,
+						toolActionCalls: new Set([
+							...(state.toolActionCalls ?? []),
+							callId,
+						]),
+					},
+					{
+						kind: "notice",
+						id,
+						ts: now,
+						text: String(event.text),
+						level: "info",
+						userAction,
+					},
+				);
+			}
 			const text = String(event.text ?? "");
 			if (!text) return state;
 			// Notices carry no id; key by text + generation so a replay of the
@@ -9165,9 +9262,13 @@ export function applyLiveSeed(
 	origin: DeltaFrame | null = null,
 ): TranscriptState {
 	let next = state;
+	const currentActionSeed = frontend.generation >= state.generation;
 	if (frontend.streaming && frontend.generation > next.generation) {
 		next = { ...next, generation: frontend.generation };
 	}
+	// Reopen uses the owner's pending start + notice, not a cached instruction.
+	// An older snapshot cannot withdraw or reassert a newer turn's notice.
+	if (currentActionSeed) next = retireToolActionNotices(next);
 	/*
 	 * A compaction claim is not CARRIED across a seed, and this is the "a
 	 * reconnect must not resurrect a claim" half of its reconciliation.
@@ -9201,8 +9302,15 @@ export function applyLiveSeed(
 	/* A row was placed at a time the seed itself stated, so order by time. */
 	let placed = false;
 	const statedIds = new Set<string>();
+	const seedStarts = new Set<string>();
 	for (const data of frontend.live_events ?? []) {
 		const event = data as LiveEvent;
+		const actionCall = userActionCallId(event);
+		if (
+			actionCall !== null &&
+			(!inFlight || !currentActionSeed || !seedStarts.has(actionCall))
+		)
+			continue;
 		let clock = now;
 		const id = seededRecordId(event);
 		if (id !== null && !next.index.has(id)) {
@@ -9234,9 +9342,16 @@ export function applyLiveSeed(
 		// position its text belongs to.
 		next = applyEvent(next, event, clock, {
 			seed: true,
+			seedGeneration: frontend.generation,
 			queuedAskEngine: queuedEngine,
 			...(origin ? { frame: origin } : {}),
 		});
+		if (
+			event.type === "tool_execution_start" &&
+			typeof event.tool_call_id === "string"
+		) {
+			seedStarts.add(event.tool_call_id);
+		}
 	}
 	if (!placed) return next;
 	// The rows this seed may place on the owner's side of a held send: only
@@ -9852,6 +9967,9 @@ export function markLiveRecordsTruncated(
 			? { ...state, compacting: false, compactingSince: 0 }
 			: state,
 	);
+	// A missing receipt may have ended the tool. Only the next seed can
+	// establish that its request for action is still live.
+	next = retireToolActionNotices(next);
 	for (const record of state.records) {
 		if (record.kind !== "assistant" || !record.streaming) continue;
 		if (record.truncated) continue;
@@ -9951,7 +10069,7 @@ export function dropLiveRecords(state: TranscriptState): TranscriptState {
 			: state,
 	);
 	return removeMatching(
-		base,
+		retireToolActionNotices(base),
 		(record) =>
 			(record.kind === "assistant" && record.streaming) ||
 			(record.kind === "tool" && record.phase !== "done"),

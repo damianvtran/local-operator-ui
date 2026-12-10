@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "Complementos",
+	"ui.plugins.intro": "Añade herramientas para tus agentes y luego conecta las cuentas que quieras que usen.",
+	"ui.plugins.discover": "Disponibles",
+	"ui.plugins.discover_empty": "No quedan complementos por descubrir.",
+	"ui.plugins.installed": "Instalados",
+	"ui.plugins.installed_note": "Instalar un complemento no inicia sesión por ti. Revisa el estado de inicio de sesión y las claves guardadas en Integraciones.",
+	"ui.plugins.installed_empty": "Aún no hay complementos instalados.",
+	"ui.plugins.loading": "Cargando complementos…",
+	"ui.plugins.load_error": "No se pudieron cargar los complementos.",
+	"ui.plugins.install": "Instalar",
+	"ui.plugins.installing": "Instalando…",
+	"ui.plugins.install_error": "No se pudo instalar {name}. Inténtalo de nuevo.",
+	"ui.plugins.manage_sign_in": "Gestionar inicio de sesión",
+	"ui.plugins.manage_key": "Gestionar clave",
+	"ui.plugins.setup_instructions": "Guía de configuración",
+	"ui.plugins.disabled": "Desactivado",
+	"ui.plugins.provider_setup_note": "Este proveedor tiene sus propios requisitos de configuración y aprobación.",
+	"ui.plugins.google_verification": "El público general no puede iniciar sesión hasta que Google verifique el proyecto OAuth.",
+	"ui.plugins.microsoft_setup": "Configurar en el chat",
+	"ui.plugins.microsoft_note": "Para iniciar la configuración, el propietario de la instancia local debe revisar y enviar el borrador en un nuevo chat local.",
+	"ui.plugins.microsoft_unavailable": "Solo el propietario de la instancia local puede configurar Outlook. Se necesitan un backend compatible y un chat local."
+}

@@ -437,6 +437,44 @@ test("real HTTP receives only allowlisted route and main-owned bearer", async ()
 	assert.ok(!JSON.stringify(response).includes(token));
 });
 
+test("plugin reads and stable-ID installs use the paired desktop API", async () => {
+	const cwd = "/synthetic/team workspace";
+	const list = { op: "plugins.list", cwd };
+	assert.equal((await requestDesktop(list, url, token)).status, 200);
+	assert.equal(seen.at(-1).method, "GET");
+	assert.equal(
+		seen.at(-1).path,
+		`/v1/desktop/plugins?${new URLSearchParams({ cwd })}`,
+	);
+	assert.equal(seen.at(-1).body, "");
+	assert.equal(seen.at(-1).authorization, `Bearer ${token}`);
+	assert.equal(
+		desktopEndpoint({ op: "plugins.list" }).path,
+		"/v1/desktop/plugins",
+	);
+
+	const install = { op: "plugins.install", id: "linear" };
+	assert.equal((await requestDesktop(install, url, token)).status, 200);
+	assert.equal(seen.at(-1).method, "POST");
+	assert.equal(seen.at(-1).path, "/v1/desktop/plugins/install");
+	assert.deepEqual(JSON.parse(seen.at(-1).body), { id: "linear" });
+	assert.deepEqual(desktopEndpoint({ ...install, cwd }).body, {
+		id: "linear",
+		cwd,
+	});
+
+	const before = seen.length;
+	assert.equal((await requestDesktop(install, url, null)).status, 503);
+	for (const invalid of [
+		{ ...install, url: "https://fixture.invalid" },
+		{ ...install, cwd: "relative" },
+		{ ...install, id: "" },
+	]) {
+		assert.equal(desktopRequestSchema.safeParse(invalid).success, false);
+	}
+	assert.equal(seen.length, before);
+});
+
 test("unpaired desktop fails closed but public negotiation explains unavailable controls", async () => {
 	assert.equal(
 		(await requestDesktop({ op: "settings.list" }, url, null)).status,

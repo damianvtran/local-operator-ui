@@ -169,6 +169,7 @@ import enUiOnboarding from "./catalogues/en/ui.onboarding.json";
 import enUiOnboardingTour from "./catalogues/en/ui.onboarding.tour.json";
 import enUiOwnerAudit from "./catalogues/en/ui.ownerAudit.json";
 import enUiPhonePairing from "./catalogues/en/ui.phone_pairing.json";
+import enUiPlugins from "./catalogues/en/ui.plugins.json";
 import enUiPresence from "./catalogues/en/ui.presence.json";
 import enUiProjects from "./catalogues/en/ui.projects.json";
 import enUiProvidersBedrock from "./catalogues/en/ui.providers.bedrock.json";
@@ -368,6 +369,7 @@ import esUiOnboarding from "./catalogues/es/ui.onboarding.json";
 import esUiOnboardingTour from "./catalogues/es/ui.onboarding.tour.json";
 import esUiOwnerAudit from "./catalogues/es/ui.ownerAudit.json";
 import esUiPhonePairing from "./catalogues/es/ui.phone_pairing.json";
+import esUiPlugins from "./catalogues/es/ui.plugins.json";
 import esUiPresence from "./catalogues/es/ui.presence.json";
 import esUiProjects from "./catalogues/es/ui.projects.json";
 import esUiProvidersBedrock from "./catalogues/es/ui.providers.bedrock.json";
@@ -567,6 +569,7 @@ import frUiOnboarding from "./catalogues/fr/ui.onboarding.json";
 import frUiOnboardingTour from "./catalogues/fr/ui.onboarding.tour.json";
 import frUiOwnerAudit from "./catalogues/fr/ui.ownerAudit.json";
 import frUiPhonePairing from "./catalogues/fr/ui.phone_pairing.json";
+import frUiPlugins from "./catalogues/fr/ui.plugins.json";
 import frUiPresence from "./catalogues/fr/ui.presence.json";
 import frUiProjects from "./catalogues/fr/ui.projects.json";
 import frUiProvidersBedrock from "./catalogues/fr/ui.providers.bedrock.json";
@@ -766,6 +769,7 @@ import hiUiOnboarding from "./catalogues/hi/ui.onboarding.json";
 import hiUiOnboardingTour from "./catalogues/hi/ui.onboarding.tour.json";
 import hiUiOwnerAudit from "./catalogues/hi/ui.ownerAudit.json";
 import hiUiPhonePairing from "./catalogues/hi/ui.phone_pairing.json";
+import hiUiPlugins from "./catalogues/hi/ui.plugins.json";
 import hiUiPresence from "./catalogues/hi/ui.presence.json";
 import hiUiProjects from "./catalogues/hi/ui.projects.json";
 import hiUiProvidersBedrock from "./catalogues/hi/ui.providers.bedrock.json";
@@ -965,6 +969,7 @@ import ruUiOnboarding from "./catalogues/ru/ui.onboarding.json";
 import ruUiOnboardingTour from "./catalogues/ru/ui.onboarding.tour.json";
 import ruUiOwnerAudit from "./catalogues/ru/ui.ownerAudit.json";
 import ruUiPhonePairing from "./catalogues/ru/ui.phone_pairing.json";
+import ruUiPlugins from "./catalogues/ru/ui.plugins.json";
 import ruUiPresence from "./catalogues/ru/ui.presence.json";
 import ruUiProjects from "./catalogues/ru/ui.projects.json";
 import ruUiProvidersBedrock from "./catalogues/ru/ui.providers.bedrock.json";
@@ -1164,6 +1169,7 @@ import urUiOnboarding from "./catalogues/ur/ui.onboarding.json";
 import urUiOnboardingTour from "./catalogues/ur/ui.onboarding.tour.json";
 import urUiOwnerAudit from "./catalogues/ur/ui.ownerAudit.json";
 import urUiPhonePairing from "./catalogues/ur/ui.phone_pairing.json";
+import urUiPlugins from "./catalogues/ur/ui.plugins.json";
 import urUiPresence from "./catalogues/ur/ui.presence.json";
 import urUiProjects from "./catalogues/ur/ui.projects.json";
 import urUiProvidersBedrock from "./catalogues/ur/ui.providers.bedrock.json";
@@ -1363,6 +1369,7 @@ import viUiOnboarding from "./catalogues/vi/ui.onboarding.json";
 import viUiOnboardingTour from "./catalogues/vi/ui.onboarding.tour.json";
 import viUiOwnerAudit from "./catalogues/vi/ui.ownerAudit.json";
 import viUiPhonePairing from "./catalogues/vi/ui.phone_pairing.json";
+import viUiPlugins from "./catalogues/vi/ui.plugins.json";
 import viUiPresence from "./catalogues/vi/ui.presence.json";
 import viUiProjects from "./catalogues/vi/ui.projects.json";
 import viUiProvidersBedrock from "./catalogues/vi/ui.providers.bedrock.json";
@@ -1562,6 +1569,7 @@ import zhCNUiOnboarding from "./catalogues/zh-CN/ui.onboarding.json";
 import zhCNUiOnboardingTour from "./catalogues/zh-CN/ui.onboarding.tour.json";
 import zhCNUiOwnerAudit from "./catalogues/zh-CN/ui.ownerAudit.json";
 import zhCNUiPhonePairing from "./catalogues/zh-CN/ui.phone_pairing.json";
+import zhCNUiPlugins from "./catalogues/zh-CN/ui.plugins.json";
 import zhCNUiPresence from "./catalogues/zh-CN/ui.presence.json";
 import zhCNUiProjects from "./catalogues/zh-CN/ui.projects.json";
 import zhCNUiProvidersBedrock from "./catalogues/zh-CN/ui.providers.bedrock.json";
@@ -1764,6 +1772,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiOnboardingTour,
 	...enUiOwnerAudit,
 	...enUiPhonePairing,
+	...enUiPlugins,
 	...enUiPresence,
 	...enUiProjects,
 	...enUiProvidersBedrock,
@@ -1971,6 +1980,7 @@ export const bundledCatalogues: Readonly<
 		...esUiOnboardingTour,
 		...esUiOwnerAudit,
 		...esUiPhonePairing,
+		...esUiPlugins,
 		...esUiPresence,
 		...esUiProjects,
 		...esUiProvidersBedrock,
@@ -2172,6 +2182,7 @@ export const bundledCatalogues: Readonly<
 		...frUiOnboardingTour,
 		...frUiOwnerAudit,
 		...frUiPhonePairing,
+		...frUiPlugins,
 		...frUiPresence,
 		...frUiProjects,
 		...frUiProvidersBedrock,
@@ -2373,6 +2384,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiOnboardingTour,
 		...hiUiOwnerAudit,
 		...hiUiPhonePairing,
+		...hiUiPlugins,
 		...hiUiPresence,
 		...hiUiProjects,
 		...hiUiProvidersBedrock,
@@ -2574,6 +2586,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiOnboardingTour,
 		...ruUiOwnerAudit,
 		...ruUiPhonePairing,
+		...ruUiPlugins,
 		...ruUiPresence,
 		...ruUiProjects,
 		...ruUiProvidersBedrock,
@@ -2775,6 +2788,7 @@ export const bundledCatalogues: Readonly<
 		...urUiOnboardingTour,
 		...urUiOwnerAudit,
 		...urUiPhonePairing,
+		...urUiPlugins,
 		...urUiPresence,
 		...urUiProjects,
 		...urUiProvidersBedrock,
@@ -2976,6 +2990,7 @@ export const bundledCatalogues: Readonly<
 		...viUiOnboardingTour,
 		...viUiOwnerAudit,
 		...viUiPhonePairing,
+		...viUiPlugins,
 		...viUiPresence,
 		...viUiProjects,
 		...viUiProvidersBedrock,
@@ -3177,6 +3192,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiOnboardingTour,
 		...zhCNUiOwnerAudit,
 		...zhCNUiPhonePairing,
+		...zhCNUiPlugins,
 		...zhCNUiPresence,
 		...zhCNUiProjects,
 		...zhCNUiProvidersBedrock,
@@ -12384,6 +12400,27 @@ export type MessageParams = {
 	"ui.phone_pairing.setup.title": undefined;
 	"ui.phone_pairing.setup.turn_on": undefined;
 	"ui.phone_pairing.setup.working": { os: string };
+	"ui.plugins.disabled": undefined;
+	"ui.plugins.discover": undefined;
+	"ui.plugins.discover_empty": undefined;
+	"ui.plugins.google_verification": undefined;
+	"ui.plugins.install": undefined;
+	"ui.plugins.install_error": { name: string };
+	"ui.plugins.installed": undefined;
+	"ui.plugins.installed_empty": undefined;
+	"ui.plugins.installed_note": undefined;
+	"ui.plugins.installing": undefined;
+	"ui.plugins.intro": undefined;
+	"ui.plugins.load_error": undefined;
+	"ui.plugins.loading": undefined;
+	"ui.plugins.manage_key": undefined;
+	"ui.plugins.manage_sign_in": undefined;
+	"ui.plugins.microsoft_note": undefined;
+	"ui.plugins.microsoft_setup": undefined;
+	"ui.plugins.microsoft_unavailable": undefined;
+	"ui.plugins.provider_setup_note": undefined;
+	"ui.plugins.setup_instructions": undefined;
+	"ui.plugins.title": undefined;
 	"ui.presence.days_ago": { count: number };
 	"ui.presence.device_link_down": { reason: string; age: string };
 	"ui.presence.device_unreachable": undefined;
