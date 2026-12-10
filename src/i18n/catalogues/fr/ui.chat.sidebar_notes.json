@@ -10,6 +10,7 @@
 	"ui.chat.sidebar_notes.remote_on_device": "sur {device}",
 	"ui.chat.sidebar_notes.remote_on_device_network": "sur {device} · {network}",
 	"ui.chat.sidebar_notes.remote_team_detached": "équipe non rattachée sur {device}",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "équipe non rattachée sur {device} d’après le dernier rapport",
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "injoignable · il n’a pas répondu",
 	"ui.chat.sidebar_notes.remote_unreachable_reason": "injoignable · {reason}",
 	"ui.chat.sidebar_notes.running_none": "Rien en cours pour le moment.",

@@ -8,7 +8,7 @@ import { badgeVariants } from "@shared/components/ui/badge";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { cn } from "@shared/lib/utils";
 import { Unlink2 } from "lucide-react";
-import type { FC } from "react";
+import { type FC, useId } from "react";
 
 /**
  * A team, drawn as a compact initials bubble.
@@ -152,9 +152,11 @@ export type TeamAvatarBubbleProps = {
 	 *  - the line as the tooltip's second row, so hovering the mark says WHY it
 	 *    is broken.
 	 *
-	 * The accessible name stays the team's name: the row already joins this same
-	 * line into its `sr-only` sentence, and repeating it here would announce it
-	 * twice. `data-team-detached` is the address tests and evidence rigs use. */
+	 * The accessible name stays the team's name and the line rides as the mark's
+	 * description (`aria-describedby` on a hidden node): the row already joins
+	 * this same line into its `sr-only` sentence, and a longer name would be swept
+	 * into the row's name-from-content and announce it twice.
+	 * `data-team-detached` is the address tests and evidence rigs use. */
 	detached?: string;
 	className?: string;
 };
@@ -170,6 +172,7 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 }) => {
 	const initials = teamInitials(name);
 	const detachedLine = detached?.trim() ?? "";
+	const detachedId = useId();
 	const mark = (
 		<span
 			/*
@@ -208,6 +211,34 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 			tabIndex={showTooltip ? 0 : undefined}
 			role="img"
 			aria-label={name}
+			/*
+			 * THE MARK'S OWN STOP SAYS IT TOO (agent review round 1, MINOR-2): a
+			 * keyboard or screen-reader user who focuses the mark hears "Local
+			 * Operator Development" and then the detached line, the same words its
+			 * tooltip's second row shows.
+			 *
+			 * A DESCRIPTION, NOT A LONGER NAME, because of where the mark sits: it is
+			 * a descendant of the row's `<button>`, whose accessible name is computed
+			 * from its content, and that computation takes this element's
+			 * `aria-label` but never its description. The row already joins the
+			 * same line once through its own `sr-only` clause (which also covers the
+			 * nested and link-down rows that draw no mark), so folding it into the
+			 * label would make the row say it twice.
+			 *
+			 * `aria-describedby` against a hidden node rather than `aria-description`
+			 * (ARIA 1.3, not yet valid here - `directory-indicator.tsx`'s rule), and
+			 * it has to be the describedby itself: this element is Radix's trigger
+			 * (`asChild`), whose own `aria-describedby` points at the tooltip panel
+			 * while it is open, and that panel is `aria-hidden` (R1-M6 below), so it
+			 * would describe the mark as nothing exactly when focus opens it. The
+			 * child's prop wins Radix's Slot merge, so the mark is described by the
+			 * line whether the panel is open or not.
+			 *
+			 * SPREAD ONLY WHEN DETACHED: an explicit `undefined` would still win the
+			 * merge and strip Radix's own attribute from today's mark; absent, the
+			 * attached and unreported marks are byte-identical to today.
+			 */
+			{...(detachedLine ? { "aria-describedby": detachedId } : {})}
 			/*
 			 * Enter and Space, because a stop that only shows a reading still has an
 			 * obvious answer to "what happens if I press it" inside a row: the row.
@@ -273,6 +304,16 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 			</Avatar>
 			{detachedLine ? (
 				<Unlink2 aria-hidden="true" data-team-detached-glyph="" />
+			) : null}
+			{/*
+			 * The description's text, `hidden`: a node `aria-describedby` names is
+			 * read even when hidden, while hidden keeps it out of every other
+			 * channel (the row's name, the pixels).
+			 */}
+			{detachedLine ? (
+				<span id={detachedId} hidden>
+					{detachedLine}
+				</span>
 			) : null}
 		</span>
 	);

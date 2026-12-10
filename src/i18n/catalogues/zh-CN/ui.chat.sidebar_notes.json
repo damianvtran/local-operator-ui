@@ -10,6 +10,7 @@
 	"ui.chat.sidebar_notes.remote_on_device": "在{device}上",
 	"ui.chat.sidebar_notes.remote_on_device_network": "在{device}上 · {network}",
 	"ui.chat.sidebar_notes.remote_team_detached": "团队未在{device}上生效",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "据上次报告，团队未在{device}上生效",
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "无法连接 · 设备未响应",
 	"ui.chat.sidebar_notes.remote_unreachable_reason": "无法连接 · {reason}",
 	"ui.chat.sidebar_notes.running_none": "目前没有正在运行的对话。",

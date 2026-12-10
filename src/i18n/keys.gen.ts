@@ -8707,6 +8707,7 @@ export type MessageParams = {
 		network: string;
 	};
 	"ui.chat.sidebar_notes.remote_team_detached": { device: string };
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": { device: string };
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": undefined;
 	"ui.chat.sidebar_notes.remote_unreachable_reason": { reason: string };
 	"ui.chat.sidebar_notes.running_none": undefined;

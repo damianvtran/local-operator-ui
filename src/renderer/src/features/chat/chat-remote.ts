@@ -155,6 +155,14 @@ export function remoteUnreachableClause(row: CanonicalSessionRow): string {
  * arrives on remote rows with a team; the locality and team guards restate that
  * here so a malformed local row can never claim a device it is not on.
  *
+ * A HELD OR STORED ROW SAYS "AT LAST REPORT" (agent review round 1, MINOR-1):
+ * `team_attached` is a fact about a running session on a device that answered.
+ * The store keeps a row across an owner outage and only projects reachability
+ * onto it, so a `false` from before the outage would otherwise read as a
+ * present-tense claim about a device nobody can ask. `remoteTeamStateIsCurrent`
+ * decides which wording applies; core #5040 deliberately adds no wire key for
+ * this, because the row already carries `live_state` and reachability.
+ *
  * ONE STRING, READ BY THREE CHANNELS (the module's rule): the row's flyout line,
  * the row's `sr-only` accessible name, and the team bubble's own tooltip.
  */
@@ -162,7 +170,35 @@ export function remoteTeamDetachedClause(row: CanonicalSessionRow): string {
 	if (row.locality !== "remote") return "";
 	if (!row.binding?.team) return "";
 	if (row.binding.team_attached !== false) return "";
-	return t("ui.chat.sidebar_notes.remote_team_detached", {
-		device: remoteDeviceLabel(row),
-	});
+	const device = remoteDeviceLabel(row);
+	return remoteTeamStateIsCurrent(row)
+		? t("ui.chat.sidebar_notes.remote_team_detached", { device })
+		: t("ui.chat.sidebar_notes.remote_team_detached_last_report", { device });
+}
+
+/**
+ * Whether a remote row's `binding` describes the session AS IT IS NOW.
+ *
+ * Two things make it a cached report instead (core #5040's decision, no new
+ * wire key):
+ *
+ *  - the OWNER is not answering: `link_down`, `reachable: false`, or a reach
+ *    the sidebar already words as uncertain (`not-attempted` / `unknown`, the
+ *    same set `peerUncertainLabel` reads). The row is the last snapshot held
+ *    across the outage (`settlePeerCatalogue` keeps it).
+ *  - the SESSION is not running: `live_state` is `""` (or absent) for a stored
+ *    session, and only `busy`/`idle`/`attached`/`wedged` mean a live process.
+ *    A stopped session has no team "in force" to report on; the flag is what
+ *    the owner recorded when it last ran.
+ *
+ * Only the detached clause reads this today; the attached case draws nothing,
+ * so there is nothing for it to qualify.
+ */
+function remoteTeamStateIsCurrent(row: CanonicalSessionRow): boolean {
+	if (row.link_down === true || row.reachable === false) return false;
+	if (row.peer_reach === "not-attempted" || row.peer_reach === "unknown") {
+		return false;
+	}
+	const live = typeof row.live_state === "string" ? row.live_state.trim() : "";
+	return live !== "";
 }
