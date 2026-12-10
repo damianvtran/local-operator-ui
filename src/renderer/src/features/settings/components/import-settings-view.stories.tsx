@@ -11,6 +11,7 @@ import type {
 	ImportSession,
 	ImportSource,
 } from "./imports-api";
+import { filterSessions, isImportableSession } from "./imports-model";
 
 /**
  * Settings -> Import conversations, one frame per state the screen can paint.
@@ -184,20 +185,24 @@ const Frame: FC<{ overrides: Partial<ImportSettingsViewProps> }> = ({
 }) => {
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState<Set<string>>(new Set());
-	const [confirmed, setConfirmed] = useState(false);
 	const props = useMemo<ImportSettingsViewProps>(
 		() => ({
 			sources,
 			activeSource: "omp",
 			sessions,
 			query,
-			selected,
+			selection: new Map([["omp", selected]]),
+			selectedCount: selected.size,
 			preview: null,
-			previewStale: false,
-			previewError: null,
-			confirmed,
-			busy: null,
-			error: null,
+			previewChanged: false,
+			previewIssue: null,
+			canImport: false,
+			discovering: false,
+			loadingSessions: false,
+			starting: false,
+			sourceIssue: null,
+			sessionIssue: null,
+			jobIssue: null,
 			progress: null,
 			result: null,
 			cancelling: false,
@@ -211,19 +216,34 @@ const Frame: FC<{ overrides: Partial<ImportSettingsViewProps> }> = ({
 					return next;
 				}),
 			onSelectAll: () =>
-				setSelected(new Set(sessions.map((row) => row.sourceId))),
-			onClearSelection: () => setSelected(new Set()),
-			onConfirmChange: setConfirmed,
+				setSelected(
+					(current) =>
+						new Set([
+							...current,
+							...filterSessions(sessions, query)
+								.filter(isImportableSession)
+								.map((row) => row.sourceId),
+						]),
+				),
+			onClearSelection: () =>
+				setSelected((current) => {
+					const next = new Set(current);
+					for (const row of filterSessions(sessions, query))
+						next.delete(row.sourceId);
+					return next;
+				}),
 			onImport: noop,
 			onCancel: noop,
-			onRetry: noop,
+			onRetryPreview: noop,
+			onRetryPoll: noop,
 			onImportAnother: noop,
+			onRetryImport: noop,
 			onRefresh: noop,
 			selectionNotice: null,
 			onCopyPath: copy,
 			...overrides,
 		}),
-		[confirmed, overrides, query, selected],
+		[overrides, query, selected],
 	);
 	return (
 		<div className="min-h-screen bg-canvas p-8">
@@ -236,7 +256,7 @@ const Frame: FC<{ overrides: Partial<ImportSettingsViewProps> }> = ({
 
 export const Loading: Story = {
 	render: () => (
-		<Frame overrides={{ sources: [], sessions: [], busy: "sources" }} />
+		<Frame overrides={{ sources: [], sessions: [], discovering: true }} />
 	),
 };
 
@@ -250,8 +270,10 @@ export const ErrorState: Story = {
 			overrides={{
 				sources: [],
 				sessions: [],
-				error:
-					"Could not read the source stores. Desktop controls could not reach the backend process.",
+				sourceIssue: {
+					message: "Could not read the source stores.",
+					detail: "Desktop controls could not reach the backend process.",
+				},
 			}}
 		/>
 	),
@@ -261,26 +283,30 @@ export const Populated: Story = {
 	render: () => <Frame overrides={{}} />,
 };
 
+const mixedSelection: ImportSettingsViewProps["selection"] = new Map([
+	["claude", new Set(["omp-2f1a"])],
+	["omp", new Set(["omp-2f1a"])],
+]);
+const selectedFrame = { selection: mixedSelection, selectedCount: 2 };
+
 export const Selected: Story = {
-	render: () => (
-		<Frame overrides={{ selected: new Set(["omp-2f1a", "omp-9b02"]) }} />
-	),
+	render: () => <Frame overrides={selectedFrame} />,
 };
 
 export const Preview: Story = {
 	render: () => (
 		<Frame
 			overrides={{
-				selected: new Set(["omp-2f1a", "omp-9b02"]),
+				...selectedFrame,
 				preview,
-				confirmed: false,
+				canImport: true,
 			}}
 		/>
 	),
 };
 
 export const Progress: Story = {
-	render: () => <Frame overrides={{ progress }} />,
+	render: () => <Frame overrides={{ ...selectedFrame, progress }} />,
 };
 
 export const Cancelled: Story = {
@@ -301,9 +327,8 @@ export const Cancelled: Story = {
 					messages: 42,
 					compactions: 1,
 				},
-				selected: new Set(["omp-2f1a", "omp-9b02"]),
+				...selectedFrame,
 				preview,
-				confirmed: true,
 			}}
 		/>
 	),
@@ -315,9 +340,8 @@ export const Result: Story = {
 			overrides={{
 				progress,
 				result,
-				selected: new Set(["omp-2f1a", "omp-9b02"]),
+				...selectedFrame,
 				preview,
-				confirmed: true,
 			}}
 		/>
 	),

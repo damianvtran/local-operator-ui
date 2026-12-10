@@ -1,22 +1,6 @@
 /**
- * Settings -> Import conversations: the stateful half.
- *
- * All foreign-store work is the backend's (`/v1/desktop/imports/*`); this file
- * only sequences reads, selection, preview, job polling and cancellation, and
- * hands each state to the presentational view. The three invariants it owns:
- *
- * 1. NO DEFAULT-ALL. The selection starts empty and is only filled by explicit
- *    row presses or the explicit Select all control, which selects the visible
- *    filtered rows and nothing else.
- * 2. PREVIEW IS A GATE. A preview is built for one exact selection, and `import`
- *    refuses unless the preview still matches the current selection. The preview
- *    is BUILT AUTOMATICALLY from the selection (debounced), so it is never
- *    missing for long; while a rebuild is in flight the old one is marked stale
- *    rather than thrown away, so the card updates in place.
- * 3. NO SILENT WRITE. Import additionally needs the acknowledgement checkbox, so
- *    one press cannot turn browsing into a copy. The acknowledgement is cleared
- *    whenever the selection changes: a different set of conversations is a
- *    different copy, and it has to be acknowledged again.
+ * Settings → Import conversations: coordinate read-only discovery and review,
+ * then start exactly the explicit selection the user approved.
  */
 
 import { t } from "@shared/i18n";
@@ -24,7 +8,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImportSettingsView } from "./import-settings-view";
-import type { ImportBusy } from "./import-settings-view";
+import type { ImportIssue, ImportJobIssue } from "./import-settings-view";
 import {
 	cancelImport,
 	fetchImportJob,
@@ -42,339 +26,417 @@ import type {
 	ImportSourceName,
 } from "./imports-api";
 import {
+	EMPTY_IMPORT_IDS,
 	MAX_IMPORT_SESSIONS,
+	filterSessions,
+	importSelectionScope,
+	isImportableSession,
 	selectAllWithinCap,
-	selectionSignature,
 } from "./imports-model";
+import type { ImportSelection } from "./imports-model";
 
-const TERMINAL = new Set(["done", "failed", "cancelled"]);
+type SessionRead = { sessions: ImportSession[]; issue: ImportIssue | null };
+type SourceScan = {
+	locale: string;
+	revision: number;
+	sources: ImportSource[];
+	issue: ImportIssue | null;
+	checked: ReadonlyMap<ImportSourceName, SessionRead>;
+};
+type Review = {
+	revision: number;
+	signature: string;
+	preview: ImportPreview | null;
+	issue: ImportIssue | null;
+};
+
+const NO_SOURCES: ImportSource[] = [];
+const NO_SESSIONS: ImportSession[] = [];
 
 const reason = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
+const readSessions = async (source: ImportSource): Promise<SessionRead> => {
+	try {
+		return { sessions: await fetchImportSessions(source.source), issue: null };
+	} catch (cause) {
+		return {
+			sessions: [],
+			issue: {
+				message: t("ui.settings.imports.error_sessions", {
+					source: source.label,
+					reason: "",
+				}).trim(),
+				detail: reason(cause),
+			},
+		};
+	}
+};
+
+const withSourceSelection = (
+	selection: ImportSelection,
+	source: ImportSourceName,
+	ids: ReadonlySet<string>,
+): ImportSelection => {
+	const next = new Map(selection);
+	if (ids.size) next.set(source, ids);
+	else next.delete(source);
+	return next;
+};
+
+const settledResult = (
+	progress: ImportProgress | null,
+): ImportResult | null => {
+	if (
+		!progress ||
+		progress.state === "queued" ||
+		progress.state === "running"
+	) {
+		return null;
+	}
+	// The poll ID is authoritative. If a job ended without a nested report,
+	// keep its partial rows and recovery actions instead of stranding Cancel.
+	if (progress.result) return { ...progress.result, jobId: progress.jobId };
+	return {
+		jobId: progress.jobId,
+		state: progress.state,
+		sessions: progress.results,
+		messages: progress.results.reduce((sum, row) => sum + row.messages, 0),
+		compactions: progress.results.reduce(
+			(sum, row) => sum + row.compactions,
+			0,
+		),
+		redactions: progress.results.reduce((sum, row) => sum + row.redactions, 0),
+		memoryImported: 0,
+		memorySkipped: 0,
+		memoryReviewPath: "",
+		instructionReviewPath: "",
+		warnings: progress.warnings,
+		error: progress.error,
+	};
+};
+
 export const ImportSettingsSection: FC = () => {
 	const locale = useI18nLocale();
-	const [sources, setSources] = useState<ImportSource[]>([]);
-	const [activeSource, setActiveSource] = useState<ImportSourceName | null>(
+	const [scan, setScan] = useState<SourceScan | null>(null);
+	const [sourceRevision, setSourceRevision] = useState(0);
+	const [pickedSource, setPickedSource] = useState<ImportSourceName | null>(
 		null,
 	);
-	const [sessions, setSessions] = useState<ImportSession[]>([]);
-	const [query, setQuery] = useState("");
-	const [selected, setSelected] = useState<Set<string>>(new Set());
-	const [preview, setPreview] = useState<ImportPreview | null>(null);
-	const [previewSignature, setPreviewSignature] = useState<string | null>(null);
-	const [confirmed, setConfirmed] = useState(false);
-	const [busy, setBusy] = useState<ImportBusy>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [listed, setListed] = useState<{
+		scan: SourceScan;
+		source: ImportSourceName;
+		read: SessionRead;
+	} | null>(null);
+	const [search, setSearch] = useState<{
+		source: ImportSourceName | null;
+		value: string;
+	} | null>(null);
+	const [selection, setSelection] = useState<ImportSelection>(() => new Map());
+	const selectionRef = useRef(selection);
+	const reviewGeneration = useRef(0);
+	const [reviewRevision, setReviewRevision] = useState(0);
+	const [review, setReview] = useState<Review | null>(null);
+	const [starting, setStarting] = useState(false);
 	const [progress, setProgress] = useState<ImportProgress | null>(null);
-	const [result, setResult] = useState<ImportResult | null>(null);
+	const [jobIssue, setJobIssue] = useState<ImportJobIssue | null>(null);
 	const [cancelling, setCancelling] = useState(false);
 	const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
 	const [pollAttempt, setPollAttempt] = useState(0);
-	const sessionRequest = useRef(0);
-	/*
-	 * The generation of the preview build in flight. Same shape as
-	 * `sessionRequest` above, and for the same reason: a selection change can
-	 * start a second preview while the first is still running (the debounce
-	 * delays each build's START, it does not serialize them), and responses can
-	 * land out of order. Without this guard the older response overwrites the
-	 * newer one's preview and signature, and the screen sits at "Building the
-	 * preview..." with no retry and no way back.
-	 */
-	const previewRequest = useRef(0);
-	/*
-	 * The signature of the last preview build that FAILED. It is what stops the
-	 * automatic build from asking again for a selection whose build already
-	 * failed, which would hit a failing endpoint every 250ms for as long as the
-	 * selection stood. It is set only in the catch - a SUCCESS never records
-	 * here - and it is cleared wherever the preview it describes is dropped
-	 * (selection change, source change, Import more, Refresh, Retry).
-	 *
-	 * The guard that reads it also requires that no preview exists. A stale
-	 * preview must still rebuild: if this marker alone could satisfy the guard,
-	 * the screen would stay on the spinner forever after an out-of-order
-	 * response, which is exactly the bug this replaces.
-	 */
-	const [failedSignature, setFailedSignature] = useState<string | null>(null);
-	/*
-	 * The preview's own failure, kept separate from `error` because it is
-	 * rendered INSIDE the preview block, beside the acknowledgement it disables.
-	 * `error` stays the section-level banner for source, session and job
-	 * failures, which have no block of their own to live in.
-	 */
-	const [previewError, setPreviewError] = useState<string | null>(null);
-	const jobError = useRef<string | null>(null);
-	const jobActive = progress !== null && !TERMINAL.has(progress.state);
+	// React's disabled state only applies after rendering. The refs close the
+	// same-frame double click window before either write has been acknowledged.
+	const jobLocked = useRef(false);
+	const cancelRequested = useRef<string | null>(null);
+	const reconciledRevision = useRef(0);
 
-	const loadSources = useCallback(async () => {
-		setBusy("sources");
-		setError(null);
-		try {
-			const next = await fetchImportSources();
-			setSources(next);
-			setActiveSource((current) => {
-				const stillPresent = next.some(
-					(source) => source.source === current && source.detected,
+	const sources = scan?.sources ?? NO_SOURCES;
+	const active = sources.find((source) => source.source === pickedSource);
+	const activeSource = active?.source ?? null;
+	const discovering =
+		scan?.revision !== sourceRevision || scan.locale !== locale;
+	const inquiry = activeSource
+		? (scan?.checked.get(activeSource) ??
+			(listed?.scan === scan && listed.source === activeSource
+				? listed.read
+				: null))
+		: null;
+	const loadingSessions = Boolean(
+		!discovering && active?.detected && !scan?.issue && !inquiry,
+	);
+	const sessions = !discovering
+		? (inquiry?.sessions ?? NO_SESSIONS)
+		: NO_SESSIONS;
+	const query = search?.source === activeSource ? search.value : "";
+	const scope = useMemo(() => importSelectionScope(selection), [selection]);
+	const currentReview =
+		review?.revision === reviewRevision && review.signature === scope.signature
+			? review
+			: null;
+	const preview = currentReview?.preview ?? null;
+	const previewChanged =
+		preview !== null && preview.totalSessions !== scope.count;
+	const result = useMemo(() => settledResult(progress), [progress]);
+
+	const invalidateReview = useCallback(() => {
+		setReviewRevision(++reviewGeneration.current);
+	}, []);
+
+	const replaceSelection = useCallback(
+		(next: ImportSelection) => {
+			// Build every mutation from the latest map even before a new render. This
+			// also invalidates an approval before an ensuing click can use it.
+			selectionRef.current = next;
+			setSelection(next);
+			invalidateReview();
+			setSelectionNotice(null);
+			setJobIssue(null);
+		},
+		[invalidateReview],
+	);
+
+	useEffect(() => {
+		let live = true;
+		const load = async () => {
+			try {
+				const found = await fetchImportSources();
+				if (!live) return;
+				const checked = new Map<ImportSourceName, SessionRead>();
+				if (sourceRevision !== reconciledRevision.current) {
+					// Refresh, unlike switching sources, reconciles missing IDs on
+					// every selected source. Short reads from an unavailable service
+					// must not silently discard a selection: only successful lists
+					// (or a source now reported absent) can prune it.
+					const before = selectionRef.current;
+					const reads = await Promise.all(
+						[...before].map(async ([name, ids]) => {
+							const source = found.find(
+								(row) => row.source === name && row.detected,
+							);
+							const read = source
+								? await readSessions(source)
+								: { sessions: [], issue: null };
+							return { name, ids, read };
+						}),
+					);
+					if (!live) return;
+					let next = before;
+					for (const { name, ids, read } of reads) {
+						checked.set(name, read);
+						if (read.issue) continue;
+						const available = new Set(
+							read.sessions
+								.filter(isImportableSession)
+								.map((row) => row.sourceId),
+						);
+						const remaining = new Set(
+							[...ids].filter((id) => available.has(id)),
+						);
+						if (remaining.size !== ids.size)
+							next = withSourceSelection(next, name, remaining);
+					}
+					reconciledRevision.current = sourceRevision;
+					if (next !== before) replaceSelection(next);
+				}
+				setPickedSource((current) =>
+					found.some((row) => row.source === current)
+						? current
+						: ((found.find((row) => row.detected) ?? found[0])?.source ?? null),
 				);
-				if (stillPresent) return current;
-				return next.find((source) => source.detected)?.source ?? null;
-			});
-		} catch (cause) {
-			setError(
-				t("ui.settings.imports.error_sources", { reason: reason(cause) }),
-			);
-		} finally {
-			setBusy(null);
-		}
-	}, []);
-
-	/*
-	 * `locale` is a reload trigger, not an input (fr census, row 1): each
-	 * source's `detail` ("no Claude store at <path>") is rendered by the backend
-	 * in its resolved language, and this list lives in component state where the
-	 * language-change query refresh cannot reach it. The store only moves to a
-	 * new backend tag after the backend confirmed it, so the reload reads the new
-	 * language.
-	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `locale` is the reload trigger described above
-	useEffect(() => {
-		void loadSources();
-	}, [loadSources, locale]);
-
-	const loadSessions = useCallback(async (source: ImportSourceName) => {
-		const request = ++sessionRequest.current;
-		setBusy("sessions");
-		setError(null);
-		try {
-			const next = await fetchImportSessions(source);
-			if (request !== sessionRequest.current) return;
-			setSessions(next);
-		} catch (cause) {
-			if (request !== sessionRequest.current) return;
-			setSessions([]);
-			setError(
-				t("ui.settings.imports.error_sessions", {
-					source,
-					reason: reason(cause),
-				}),
-			);
-		} finally {
-			if (request === sessionRequest.current) setBusy(null);
-		}
-	}, []);
+				setScan({
+					locale,
+					revision: sourceRevision,
+					sources: found,
+					issue: null,
+					checked,
+				});
+			} catch (cause) {
+				if (!live) return;
+				setScan((previous) => ({
+					locale,
+					revision: sourceRevision,
+					sources: previous?.sources ?? NO_SOURCES,
+					issue: {
+						message: t("ui.settings.imports.error_sources", {
+							reason: "",
+						}).trim(),
+						detail: reason(cause),
+					},
+					checked: new Map(),
+				}));
+			}
+		};
+		void load();
+		return () => {
+			live = false;
+		};
+	}, [locale, sourceRevision, replaceSelection]);
 
 	useEffect(() => {
-		if (!activeSource) {
-			setSessions([]);
+		if (
+			!scan ||
+			discovering ||
+			scan.issue ||
+			!active?.detected ||
+			scan.checked.has(active.source)
+		)
 			return;
-		}
-		setSessions([]);
-		setSelected(new Set());
-		setPreview(null);
-		setPreviewSignature(null);
-		setFailedSignature(null);
-		setPreviewError(null);
-		setConfirmed(false);
-		setResult(null);
-		setProgress(null);
-		void loadSessions(activeSource);
-	}, [activeSource, loadSessions]);
+		let live = true;
+		void readSessions(active).then((read) => {
+			if (live) setListed({ scan, source: active.source, read });
+		});
+		return () => {
+			live = false;
+		};
+	}, [scan, discovering, active]);
 
-	const resetSelection = useCallback((next: Set<string>) => {
-		setSelected(next);
-		/*
-		 * THE ACKNOWLEDGEMENT IS CLEARED ON EVERY SELECTION CHANGE, and that is
-		 * deliberate. "I understand these conversations will be copied into Local
-		 * Operator" is a statement about a SET of conversations; a different set
-		 * is a different copy, so the acknowledgement has to be re-stated for it.
-		 * The automatic preview arriving does not re-arm it either: a preview is
-		 * not a confirmation.
-		 *
-		 * The failure marker is dropped here for a different reason: it describes
-		 * a failure of the OLD selection. Keeping it would latch a selection that
-		 * failed, was changed away from, and then returned to.
-		 *
-		 * The preview is NOT cleared here: it stays in state and goes stale (its
-		 * signature no longer matches the selection). `previewStale` is what makes
-		 * the view drop the old numbers and show the build spinner, so stale
-		 * figures are never painted as if they described the new selection; the
-		 * preview's own value is what the state machine compares signatures
-		 * against.
-		 */
-		setConfirmed(false);
-		setFailedSignature(null);
-		setPreviewError(null);
+	const onSelectSource = (source: ImportSourceName) => {
+		if (jobLocked.current || discovering || source === activeSource) return;
+		setPickedSource(source);
+		setSearch(null);
 		setSelectionNotice(null);
-	}, []);
+	};
 
-	const onSelectSource = useCallback(
-		(source: ImportSourceName) => {
-			// Changing source clears `progress` in the active-source effect below,
-			// so it would silently abandon a running job's monitor and Cancel
-			// control while the core job kept writing. The cards are disabled for
-			// the same reason; this guard also covers keyboard/programmatic use.
-			if (jobActive) return;
-			setActiveSource(source);
-			setQuery("");
-		},
-		[jobActive],
-	);
+	const showCap = () =>
+		setSelectionNotice(
+			t("ui.settings.imports.selection_limit", {
+				max: MAX_IMPORT_SESSIONS,
+			}),
+		);
 
-	const onToggleSession = useCallback(
-		(sourceId: string) => {
-			const next = new Set(selected);
-			if (next.has(sourceId)) next.delete(sourceId);
-			else next.add(sourceId);
-			resetSelection(next);
-		},
-		[resetSelection, selected],
-	);
-
-	const onSelectAll = useCallback(() => {
-		const result = selectAllWithinCap(sessions, query, selected);
-		resetSelection(result.selected);
-		if (result.capped) {
-			setSelectionNotice(
-				t("ui.settings.imports.selection_limit", {
-					max: MAX_IMPORT_SESSIONS,
-				}),
-			);
-		}
-	}, [query, resetSelection, selected, sessions]);
-
-	const onClearSelection = useCallback(() => {
-		resetSelection(new Set());
-	}, [resetSelection]);
-
-	const currentSignature = useMemo(
-		() => selectionSignature(activeSource, selected),
-		[activeSource, selected],
-	);
-	const previewStale =
-		preview !== null && previewSignature !== currentSignature;
-
-	const onPreview = useCallback(async () => {
-		/*
-		 * The guard is unreachable from the UI now: the preview block only
-		 * renders for a non-empty selection, and the preview is built
-		 * automatically from the selection rather than by a button. It stays as
-		 * the container's own invariant, not as a user-facing gate - a fired
-		 * guard can no longer read as "nothing happened" because there is no
-		 * control left to press.
-		 */
-		if (!activeSource || selected.size === 0) return;
-		/*
-		 * THE REQUEST GENERATION IS CAPTURED BEFORE THE AWAIT. Only the latest
-		 * build may write state: a superseded response must not overwrite the
-		 * newer preview, must not clear the newer build's spinner, and must not
-		 * record a failure for a selection that is no longer current.
-		 */
-		const request = ++previewRequest.current;
-		const signature = currentSignature;
-		setBusy("preview");
-		setError(null);
-		setPreviewError(null);
-		try {
-			const next = await previewImport({
-				sources: [activeSource],
-				sessionIds: { [activeSource]: [...selected].sort() },
-			});
-			if (request !== previewRequest.current) return;
-			setPreview(next);
-			/*
-			 * The signature captured with the request, not the one in this
-			 * closure: the response describes the selection that was asked for,
-			 * and pairing it with a newer signature would paint these counts as
-			 * if they described the new selection.
-			 */
-			setPreviewSignature(signature);
-		} catch (cause) {
-			if (request !== previewRequest.current) return;
-			setPreview(null);
-			setPreviewSignature(null);
-			setFailedSignature(signature);
-			setPreviewError(
-				t("ui.settings.imports.error_preview", { reason: reason(cause) }),
-			);
-		} finally {
-			if (request === previewRequest.current) setBusy(null);
-		}
-	}, [activeSource, currentSignature, selected]);
-
-	/*
-	 * THE PREVIEW IS BUILT AUTOMATICALLY, debounced.
-	 *
-	 * The operator's flow used to be three disconnected interactions: select a
-	 * conversation, scroll to a separate "Preview" section and press a button
-	 * that read "Preview" UNDER A HEADING THAT ALSO READ "Preview", then tick a
-	 * second, identically shaped empty checkbox in a third block before the
-	 * Import button came alive. A preview is a function of the selection, so
-	 * the selection now produces it; the debounce keeps a multi-row selection
-	 * (or Select all over twenty rows) from asking the core once per row.
-	 */
-	useEffect(() => {
-		if (!activeSource || selected.size === 0 || progress || result) return;
-		// A preview for exactly this selection already exists: nothing to build.
-		if (preview && previewSignature === currentSignature) return;
-		// This exact selection was already attempted and failed. The failure is
-		// on screen in the preview block with its own Retry, and a failing
-		// endpoint must not be hit every 250ms for as long as the selection
-		// stands. The guard also requires that no preview exists: a STALE
-		// preview must still rebuild, or an out-of-order response would wedge
-		// this effect here forever.
-		if (!preview && failedSignature === currentSignature) return;
-		const timer = setTimeout(() => {
-			void onPreview();
-		}, 250);
-		return () => clearTimeout(timer);
-	}, [
-		activeSource,
-		selected,
-		currentSignature,
-		preview,
-		previewSignature,
-		failedSignature,
-		progress,
-		result,
-		onPreview,
-	]);
-
-	const onImport = useCallback(async () => {
-		/*
-		 * The gate is the container's invariant, and it is also what the Import
-		 * button's `disabled` state is computed from - so a user cannot reach
-		 * this guard by pressing it. It cannot fire silently at the user, and
-		 * the reason the button is disabled is on screen beside it: the
-		 * acknowledgement is right above it, and the preview's own state is
-		 * stated in the block above that.
-		 */
+	const onToggleSession = (sourceId: string) => {
 		if (
 			!activeSource ||
-			selected.size === 0 ||
-			!preview ||
-			previewStale ||
-			!confirmed ||
-			progress
-		) {
+			jobLocked.current ||
+			discovering ||
+			!sessions.some(
+				(row) => row.sourceId === sourceId && isImportableSession(row),
+			)
+		)
 			return;
+		const current = selectionRef.current;
+		const ids = new Set(current.get(activeSource));
+		if (ids.has(sourceId)) ids.delete(sourceId);
+		else {
+			if (importSelectionScope(current).count >= MAX_IMPORT_SESSIONS) {
+				showCap();
+				return;
+			}
+			ids.add(sourceId);
 		}
-		setBusy("start");
-		setError(null);
-		setResult(null);
+		replaceSelection(withSourceSelection(current, activeSource, ids));
+	};
+
+	const onSelectAll = () => {
+		if (!activeSource || jobLocked.current || discovering) return;
+		const current = selectionRef.current;
+		const ids = current.get(activeSource) ?? EMPTY_IMPORT_IDS;
+		const elsewhere = importSelectionScope(current).count - ids.size;
+		const next = selectAllWithinCap(
+			sessions,
+			query,
+			ids,
+			MAX_IMPORT_SESSIONS - elsewhere,
+		);
+		if (next.selected.size !== ids.size) {
+			replaceSelection(
+				withSourceSelection(current, activeSource, next.selected),
+			);
+		}
+		if (next.capped) showCap();
+	};
+
+	const onClearSelection = () => {
+		if (!activeSource || jobLocked.current || discovering) return;
+		const current = selectionRef.current;
+		const ids = current.get(activeSource);
+		if (!ids) return;
+		const next = new Set(ids);
+		for (const row of filterSessions(sessions, query))
+			next.delete(row.sourceId);
+		if (next.size !== ids.size)
+			replaceSelection(withSourceSelection(current, activeSource, next));
+	};
+
+	useEffect(() => {
+		if (
+			!scope.count ||
+			currentReview ||
+			discovering ||
+			scan?.issue ||
+			progress ||
+			starting
+		)
+			return;
+		let live = true;
+		const isCurrent = () => live && reviewGeneration.current === reviewRevision;
+		// One debounced build per collection, not per source switch or filter.
+		// Cleanup and the generation check also reject an older in-flight read.
+		const timer = setTimeout(async () => {
+			if (!isCurrent()) return;
+			const identity = { revision: reviewRevision, signature: scope.signature };
+			try {
+				const value = await previewImport(scope.request);
+				if (isCurrent())
+					setReview({ ...identity, preview: value, issue: null });
+			} catch (cause) {
+				if (isCurrent())
+					setReview({
+						...identity,
+						preview: null,
+						issue: {
+							message: t("ui.settings.imports.error_preview", {
+								reason: "",
+							}).trim(),
+							detail: reason(cause),
+						},
+					});
+			}
+		}, 250);
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
+	}, [
+		scope,
+		currentReview,
+		reviewRevision,
+		discovering,
+		scan?.issue,
+		progress,
+		starting,
+	]);
+
+	const canImport = Boolean(
+		scope.count &&
+			preview &&
+			!previewChanged &&
+			!discovering &&
+			!scan?.issue &&
+			!starting &&
+			!progress,
+	);
+	const onImport = async () => {
+		if (
+			!canImport ||
+			jobLocked.current ||
+			reviewGeneration.current !== reviewRevision
+		)
+			return;
+		jobLocked.current = true;
+		setStarting(true);
+		setJobIssue(null);
+		setPollAttempt(0);
 		try {
-			const jobId = await startImport({
-				sources: [activeSource],
-				sessionIds: { [activeSource]: [...selected].sort() },
-			});
+			const jobId = await startImport(scope.request);
 			const now = Date.now() / 1000;
 			setProgress({
 				jobId,
 				state: "queued",
 				phase: "queued",
-				source: activeSource,
+				source: "",
 				sessionId: "",
 				completed: 0,
-				total: selected.size,
+				total: scope.count,
 				results: [],
 				warnings: [],
 				error: "",
@@ -382,84 +444,95 @@ export const ImportSettingsSection: FC = () => {
 				updatedAt: now,
 			});
 		} catch (cause) {
-			setError(t("ui.settings.imports.error_start", { reason: reason(cause) }));
+			jobLocked.current = false;
+			setJobIssue({
+				stage: "start",
+				message: t("ui.settings.imports.error_start", { reason: "" }).trim(),
+				detail: reason(cause),
+			});
 		} finally {
-			setBusy(null);
+			setStarting(false);
 		}
-	}, [activeSource, confirmed, preview, previewStale, progress, selected]);
+	};
 
 	const jobId = progress?.jobId ?? null;
-	const jobState = progress?.state ?? null;
-
 	useEffect(() => {
-		if (!jobId || !jobState || TERMINAL.has(jobState)) return;
-		let alive = true;
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		if (!jobId) return;
+		let live = true;
+		let timer: ReturnType<typeof setTimeout>;
 		const tick = async () => {
 			try {
 				const next = await fetchImportJob(jobId);
-				if (!alive) return;
-				if (jobError.current) {
-					const previous = jobError.current;
-					jobError.current = null;
-					setError((current) => (current === previous ? null : current));
-				}
+				if (!live) return;
+				setJobIssue((current) => (current?.stage === "poll" ? null : current));
 				setProgress(next);
-				// The nested result carries its own job id; the polled id is the
-				// one this screen started and keyed the monitor on, so reconcile
-				// rather than letting two ids disagree in the same result view.
-				if (next.result) setResult({ ...next.result, jobId: next.jobId });
-				if (!TERMINAL.has(next.state)) {
+				if (next.state === "running" || next.state === "queued")
 					timer = setTimeout(tick, 900);
-				}
+				else setCancelling(false);
 			} catch (cause) {
-				if (!alive) return;
-				const message = t("ui.settings.imports.error_job", {
-					reason: reason(cause),
+				if (!live) return;
+				setJobIssue({
+					stage: "poll",
+					message: t("ui.settings.imports.error_job", { reason: "" }).trim(),
+					detail: reason(cause),
 				});
-				jobError.current = message;
-				setError(message);
-				// A transient read must not end monitoring: the job keeps running
-				// on the backend, so retry until a terminal state arrives. Retry
-				// restarts this effect immediately via `pollAttempt`.
+				// A failed read doesn't stop a running backend job.
 				timer = setTimeout(tick, 2000);
 			}
 		};
 		timer = setTimeout(tick, pollAttempt > 0 ? 0 : 700);
 		return () => {
-			alive = false;
-			if (timer) clearTimeout(timer);
+			live = false;
+			clearTimeout(timer);
 		};
-	}, [jobId, jobState, pollAttempt]);
+	}, [jobId, pollAttempt]);
 
-	const onCancel = useCallback(async () => {
-		if (!progress || TERMINAL.has(progress.state)) return;
+	const onRetryPoll = () => {
+		if (!progress || result) return;
+		setJobIssue(null);
+		setPollAttempt((value) => value + 1);
+	};
+
+	const onCancel = async () => {
+		if (!progress || result || cancelRequested.current) return;
+		cancelRequested.current = progress.jobId;
 		setCancelling(true);
-		setError(null);
+		setJobIssue(null);
 		try {
 			await cancelImport(progress.jobId);
 		} catch (cause) {
-			setError(
-				t("ui.settings.imports.error_cancel", { reason: reason(cause) }),
-			);
-		} finally {
+			if (cancelRequested.current !== progress.jobId) return;
+			cancelRequested.current = null;
 			setCancelling(false);
+			setJobIssue({
+				stage: "cancel",
+				message: t("ui.settings.imports.error_cancel", { reason: "" }).trim(),
+				detail: reason(cause),
+			});
 		}
-	}, [progress]);
+	};
 
-	const onImportAnother = useCallback(() => {
-		setSelected(new Set());
-		setPreview(null);
-		setPreviewSignature(null);
-		setFailedSignature(null);
-		setPreviewError(null);
-		setConfirmed(false);
+	const refresh = () => {
+		invalidateReview();
 		setSelectionNotice(null);
-		setResult(null);
+		setJobIssue(null);
+		setSourceRevision((revision) => revision + 1);
+	};
+
+	const onRefresh = () => {
+		if (!jobLocked.current && !discovering) refresh();
+	};
+
+	const onLeaveResult = (retry: boolean) => {
+		if (!result || !jobLocked.current) return;
+		jobLocked.current = false;
+		cancelRequested.current = null;
+		setCancelling(false);
 		setProgress(null);
-		setError(null);
-		if (activeSource) void loadSessions(activeSource);
-	}, [activeSource, loadSessions]);
+		if (!retry) replaceSelection(new Map());
+		// Retry means review the retained IDs again, not write without approval.
+		refresh();
+	};
 
 	const onCopyPath = useCallback(async (path: string) => {
 		try {
@@ -470,64 +543,38 @@ export const ImportSettingsSection: FC = () => {
 		}
 	}, []);
 
-	// Refresh means both halves of the screen: source card counts were stale
-	// after a source grew, and reloading only the rows left the card misleading.
-	const onRefresh = useCallback(async () => {
-		if (jobActive) return;
-		setSelectionNotice(null);
-		/*
-		 * Refresh is the user's "try that again" for this screen, so it drops the
-		 * record of a failed preview as well as reloading the data. Without this
-		 * the automatic build would keep refusing the same selection.
-		 */
-		setFailedSignature(null);
-		setPreviewError(null);
-		await loadSources();
-		if (activeSource) await loadSessions(activeSource);
-	}, [activeSource, jobActive, loadSessions, loadSources]);
-
-	const onRetry = useCallback(() => {
-		if (jobActive) {
-			setError(null);
-			setPollAttempt((value) => value + 1);
-			return;
-		}
-		/*
-		 * A failed preview is rebuilt by asking again: the failed signature is
-		 * forgotten, which is what lets the automatic build run for this
-		 * selection again.
-		 */
-		setFailedSignature(null);
-		setPreviewError(null);
-		void onRefresh();
-	}, [jobActive, onRefresh]);
-
 	return (
 		<ImportSettingsView
 			sources={sources}
 			activeSource={activeSource}
 			sessions={sessions}
 			query={query}
-			selected={selected}
-			preview={preview}
-			previewStale={previewStale}
-			previewError={previewError}
-			confirmed={confirmed}
-			busy={busy}
-			error={error}
+			selection={selection}
+			selectedCount={scope.count}
+			preview={previewChanged ? null : preview}
+			previewChanged={previewChanged}
+			previewIssue={currentReview?.issue ?? null}
+			canImport={canImport}
+			discovering={discovering}
+			loadingSessions={loadingSessions}
+			starting={starting}
+			sourceIssue={discovering ? null : (scan?.issue ?? null)}
+			sessionIssue={discovering ? null : (inquiry?.issue ?? null)}
+			jobIssue={jobIssue}
 			progress={progress}
 			result={result}
 			cancelling={cancelling}
 			onSelectSource={onSelectSource}
-			onQueryChange={setQuery}
+			onQueryChange={(value) => setSearch({ source: activeSource, value })}
 			onToggleSession={onToggleSession}
 			onSelectAll={onSelectAll}
 			onClearSelection={onClearSelection}
-			onConfirmChange={setConfirmed}
 			onImport={() => void onImport()}
 			onCancel={() => void onCancel()}
-			onRetry={onRetry}
-			onImportAnother={onImportAnother}
+			onRetryPreview={invalidateReview}
+			onRetryPoll={onRetryPoll}
+			onImportAnother={() => onLeaveResult(false)}
+			onRetryImport={() => onLeaveResult(true)}
 			onRefresh={onRefresh}
 			selectionNotice={selectionNotice}
 			onCopyPath={onCopyPath}

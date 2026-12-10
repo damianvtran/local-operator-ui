@@ -6,39 +6,35 @@
  * the loading/empty/error/populated/preview/progress/result frames from the same
  * component the shipped Settings page mounts, rather than a second mock of it.
  *
- * The import gate is visible here on purpose: the button cannot be pressed until
- * a preview exists for the CURRENT selection and the acknowledgement checkbox is
- * ticked. There is no select-all default and no auto-import on source open.
+ * The preview is read-only. The adjacent Import button is the single write
+ * approval and the coordinator owns its gate.
  */
 
 import {
-	Alert,
-	AlertDescription,
-	AlertTitle,
-	Badge,
 	Button,
 	Checkbox,
 	Input,
 	Progress,
-	Skeleton,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
 } from "@shared/components/ui";
-import { formatNumber, t } from "@shared/i18n";
+import {
+	formatDate,
+	formatList,
+	formatNumber,
+	t,
+	textDirectionFor,
+	userTextDir,
+} from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { formatCalendarDateTime } from "@shared/utils/date-utils";
-import {
-	Check,
-	Copy,
-	Download,
-	Loader2,
-	RefreshCw,
-	Search,
-	Square,
-} from "lucide-react";
-import type { FC } from "react";
-import { useMemo, useState } from "react";
+import { Check, Copy, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import type { FC, ReactNode } from "react";
+import { useId, useMemo, useState } from "react";
 import type {
-	ImportAvailability,
 	ImportOutcome,
 	ImportPreview,
 	ImportProgress,
@@ -47,37 +43,41 @@ import type {
 	ImportSessionResult,
 	ImportSource,
 	ImportSourceName,
+	ImportWarning,
 } from "./imports-api";
-import { cleanSessionTitle, filterSessions } from "./imports-model";
+import type { ImportSelection } from "./imports-model";
+import {
+	EMPTY_IMPORT_IDS,
+	filterSessions,
+	isImportableSession,
+	sessionLabel,
+} from "./imports-model";
 import { SettingsSection } from "./settings-section";
 
 const CANCEL_WARNING = /cancel/i;
-const TERMINAL_STATES = new Set<ImportProgress["state"]>([
-	"done",
-	"failed",
-	"cancelled",
-]);
 
-export type ImportBusy = "sources" | "sessions" | "preview" | "start" | null;
+export type ImportIssue = { message: string; detail?: string };
+export type ImportJobIssue = ImportIssue & {
+	stage: "start" | "poll" | "cancel";
+};
 
 export type ImportSettingsViewProps = {
 	sources: ImportSource[];
 	activeSource: ImportSourceName | null;
 	sessions: ImportSession[];
 	query: string;
-	selected: Set<string>;
+	selection: ImportSelection;
+	selectedCount: number;
 	preview: ImportPreview | null;
-	previewStale: boolean;
-	/**
-	 * A preview build's own failure, rendered inside the preview block rather
-	 * than in the section banner. The banner stays for source, session and job
-	 * failures, which have no block of their own to live in; a preview failure
-	 * belongs beside the acknowledgement it disables.
-	 */
-	previewError: string | null;
-	confirmed: boolean;
-	busy: ImportBusy;
-	error: string | null;
+	previewChanged: boolean;
+	previewIssue: ImportIssue | null;
+	canImport: boolean;
+	discovering: boolean;
+	loadingSessions: boolean;
+	starting: boolean;
+	sourceIssue: ImportIssue | null;
+	sessionIssue: ImportIssue | null;
+	jobIssue: ImportJobIssue | null;
 	progress: ImportProgress | null;
 	result: ImportResult | null;
 	cancelling: boolean;
@@ -86,25 +86,15 @@ export type ImportSettingsViewProps = {
 	onToggleSession: (sourceId: string) => void;
 	onSelectAll: () => void;
 	onClearSelection: () => void;
-	onConfirmChange: (value: boolean) => void;
 	onImport: () => void;
 	onCancel: () => void;
-	onRetry: () => void;
+	onRetryPreview: () => void;
+	onRetryPoll: () => void;
 	onImportAnother: () => void;
+	onRetryImport: () => void;
 	onRefresh: () => void;
 	selectionNotice: string | null;
 	onCopyPath: (path: string) => Promise<boolean>;
-};
-
-const availabilityKey = (value: ImportAvailability) => {
-	switch (value) {
-		case "metadata_only":
-			return "ui.settings.imports.availability_metadata_only";
-		case "unsupported":
-			return "ui.settings.imports.availability_unsupported";
-		default:
-			return "ui.settings.imports.availability_full";
-	}
 };
 
 const stateKey = (value: ImportProgress["state"]) => {
@@ -156,16 +146,59 @@ const outcomeKey = (value: ImportOutcome) => {
 	}
 };
 
-const outcomeTone = (value: ImportOutcome) => {
-	if (value === "failed") return "danger" as const;
-	if (value === "metadata_only" || value === "skipped_already_imported")
-		return "neutral" as const;
-	if (value === "cancelled") return "warning" as const;
-	return "success" as const;
-};
+const sourceLabel = (sources: ImportSource[], name: string): string =>
+	sources.find((source) => source.source === name)?.label ?? name;
 
-const sessionLabel = (session: ImportSession) =>
-	cleanSessionTitle(session.title) || session.sourceId;
+const rowKey = (source: string, id: string) => JSON.stringify([source, id]);
+
+// Stay below the host scroller's 24px top cue rather than masking the action.
+const actionBand =
+	"sticky top-6 z-10 flex min-w-0 flex-col gap-2 bg-canvas py-2";
+const actionLine =
+	"flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2";
+const actionButton = "h-auto min-h-8 max-w-full whitespace-normal py-1.5";
+
+const Details: FC<{ children: ReactNode; label?: string }> = ({
+	children,
+	label,
+}) => (
+	<details className="min-w-0">
+		<summary className="w-fit max-w-full cursor-pointer rounded-sm py-1 text-body-sm text-ink-muted hover:text-ink">
+			{label ?? t("ui.settings.imports.details")}
+		</summary>
+		<div className="flex min-w-0 flex-col gap-2 pt-1 pb-2 text-body-sm text-ink-muted">
+			{children}
+		</div>
+	</details>
+);
+
+const IssueLine: FC<{ issue: ImportIssue; onRetry?: () => void }> = ({
+	issue,
+	onRetry,
+}) => (
+	<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+		<p
+			role="alert"
+			className="min-w-0 text-body-sm text-warning [overflow-wrap:anywhere]"
+		>
+			{issue.message}
+		</p>
+		{onRetry && (
+			<Button variant="ghost" size="sm" onClick={onRetry}>
+				{t("ui.settings.imports.retry")}
+			</Button>
+		)}
+	</div>
+);
+
+const IssueDetails: FC<{ issue: ImportIssue | null }> = ({ issue }) =>
+	issue?.detail ? (
+		<Details>
+			<p className="[overflow-wrap:anywhere]" dir="auto">
+				{issue.detail}
+			</p>
+		</Details>
+	) : null;
 
 const ReviewPath: FC<{
 	path: string;
@@ -173,711 +206,712 @@ const ReviewPath: FC<{
 	onCopyPath: (path: string) => Promise<boolean>;
 }> = ({ path, label, onCopyPath }) => {
 	const [copied, setCopied] = useState(false);
+	const labelId = useId();
 	return (
-		<div className="flex items-start justify-between gap-3 rounded-md border border-hairline bg-surface p-3">
-			<div className="min-w-0">
-				<p className="text-body-sm text-ink">{label}</p>
-				<p className="mt-1 break-all font-mono text-meta text-ink-muted">
-					{path}
-				</p>
+		<div className="flex min-w-0 flex-col gap-1">
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<span id={labelId} className="text-ink">
+					{label}
+				</span>
+				<Button
+					variant="ghost"
+					size="sm"
+					aria-describedby={labelId}
+					onClick={() => {
+						void onCopyPath(path).then(setCopied);
+					}}
+				>
+					{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+					{t(
+						copied
+							? "ui.settings.imports.copied"
+							: "ui.settings.imports.copy_path",
+					)}
+				</Button>
 			</div>
-			<Button
-				variant="secondary"
-				size="sm"
-				className="shrink-0"
-				onClick={() => {
-					void onCopyPath(path).then((ok) => {
-						if (!ok) return;
-						setCopied(true);
-						window.setTimeout(() => setCopied(false), 1500);
-					});
-				}}
-			>
-				{copied ? <Check size={14} /> : <Copy size={14} />}
-				{copied
-					? t("ui.settings.imports.copied")
-					: t("ui.settings.imports.copy_path")}
-			</Button>
+			<p className="font-mono text-meta [overflow-wrap:anywhere]" dir="ltr">
+				{path}
+			</p>
 		</div>
 	);
 };
 
-const ProgressRows: FC<{
-	progress: ImportProgress;
-	sessions: ImportSession[];
-	selected: Set<string>;
-}> = ({ progress, sessions, selected }) => {
-	const done = new Map(progress.results.map((row) => [row.sourceId, row]));
-	const current = progress.sessionId;
-	const pending = Math.max(
-		0,
-		progress.total -
-			progress.completed -
-			(current && !done.has(current) ? 1 : 0),
-	);
-	const selectedRows = sessions.filter((row) => selected.has(row.sourceId));
+const WarningRows: FC<{
+	warnings: ImportWarning[];
+	sources: ImportSource[];
+}> = ({ warnings, sources }) => (
+	<ul className="flex min-w-0 flex-col gap-1">
+		{warnings.map((warning, index) => (
+			<li
+				key={JSON.stringify([
+					warning.source,
+					warning.sessionId,
+					warning.code,
+					index,
+				])}
+				className="text-warning [overflow-wrap:anywhere]"
+			>
+				{warning.source && (
+					<>
+						<bdi>{sourceLabel(sources, warning.source)}</bdi>
+						{": "}
+					</>
+				)}
+				<bdi>{warning.message}</bdi>
+			</li>
+		))}
+	</ul>
+);
+
+const SessionChoice: FC<{
+	session: ImportSession;
+	checked: boolean;
+	locked: boolean;
+	onToggle: () => void;
+}> = ({ session, checked, locked, onToggle }) => {
+	const titleId = useId();
+	const noteId = useId();
+	const available = isImportableSession(session);
+	const stamp = session.updatedTs || session.createdTs;
+	const note = !available
+		? t(
+				session.availability === "metadata_only"
+					? "ui.settings.imports.session_index_only"
+					: "ui.settings.imports.availability_unsupported",
+			)
+		: stamp > 0
+			? formatDate(new Date(stamp * 1000), { dateStyle: "medium" })
+			: null;
 	return (
-		<div className="flex flex-col gap-2">
-			{progress.results.map((row) => (
-				<SessionResultRow
-					key={`${row.source}:${row.sourceId}`}
-					row={row}
-					jobCancelled={progress.state === "cancelled"}
-				/>
-			))}
-			{selectedRows
-				.filter((row) => !done.has(row.sourceId) && row.sourceId !== current)
-				.map((row) => (
-					<div
-						key={row.sourceId}
-						className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-surface p-2 text-body-sm text-ink-muted"
-					>
-						<span className="min-w-0 truncate">{sessionLabel(row)}</span>
-						<Badge variant="neutral">
-							{t("ui.settings.imports.session_pending")}
-						</Badge>
-					</div>
-				))}
-			{current && !done.has(current) && (
-				<div className="flex items-center gap-2 rounded-md border border-hairline bg-surface p-2 text-body-sm text-ink-muted">
-					<Loader2 size={14} className="animate-spin" />
-					<span>{t("ui.settings.imports.session_importing")}</span>
-					<span className="min-w-0 truncate">{current}</span>
-				</div>
+		<li
+			className={cn(
+				"relative rounded-sm",
+				checked && "bg-row-selected",
+				!checked && available && !locked && "hover:bg-row-hover",
 			)}
-			{pending > 0 && (
-				<p className="text-meta text-ink-muted">
-					{t("ui.settings.imports.progress_pending", { count: pending })}
-				</p>
-			)}
-			{progress.warnings.map((warning) => (
-				<p
-					key={`${warning.code}:${warning.sessionId}:${warning.message}`}
-					className="text-meta text-warning"
+		>
+			{/* Move the shared check paint inside one full-width checkbox. The
+			    overlaid text leaves its entire pointer area (including padding)
+			    active and introduces no second focus stop. */}
+			<Checkbox
+				hitArea="comfortable"
+				className="absolute inset-0 size-full justify-start rounded-sm ps-2 pointer-coarse:size-full focus-visible:outline-offset-[-2px]!"
+				checked={checked}
+				disabled={locked || !available}
+				aria-labelledby={titleId}
+				aria-describedby={note ? noteId : undefined}
+				onCheckedChange={onToggle}
+			/>
+			<div className="pointer-events-none relative flex min-h-9 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 py-2 ps-9 pe-2 pointer-coarse:min-h-11">
+				<span
+					id={titleId}
+					className="min-w-0 flex-1 basis-48 text-start text-body text-ink [overflow-wrap:anywhere]"
 				>
-					{warning.message}
-				</p>
-			))}
-		</div>
+					<bdi>{sessionLabel(session)}</bdi>
+				</span>
+				{note && (
+					<span
+						id={noteId}
+						className={cn(
+							"min-w-0 text-meta [overflow-wrap:anywhere]",
+							available ? "text-ink-muted tabular-nums" : "text-warning",
+						)}
+					>
+						{note}
+					</span>
+				)}
+			</div>
+		</li>
 	);
 };
 
 export const SessionResultRow: FC<{
 	row: ImportSessionResult;
+	label?: string;
 	/** A cancelled job reports the interrupted session as failed at the core. */
 	jobCancelled?: boolean;
-}> = ({ row, jobCancelled = false }) => {
+}> = ({ row, label = row.source, jobCancelled = false }) => {
 	const cancelled =
 		jobCancelled &&
 		row.outcome === "failed" &&
 		row.warnings.some((warning) => CANCEL_WARNING.test(warning));
 	const outcome: ImportOutcome = cancelled ? "cancelled" : row.outcome;
 	return (
-		<div className="rounded-md border border-hairline bg-surface p-3">
-			<div className="flex flex-wrap items-center gap-2">
-				<span className="min-w-0 truncate text-body-sm text-ink">
-					{row.sourceId}
+		<li className="flex min-w-0 flex-col gap-1 py-1 text-body-sm [overflow-wrap:anywhere]">
+			<div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+				<span className="min-w-0 text-ink">
+					<bdi>{label}</bdi>
+					{": "}
+					<bdi>{row.sourceId}</bdi>
 				</span>
-				<Badge variant={outcomeTone(outcome)}>{t(outcomeKey(outcome))}</Badge>
-				<span className="text-meta text-ink-muted">
-					{t("ui.settings.imports.session_meta", {
-						messages: row.messages,
-						compactions: row.compactions,
-					})}
+				<span
+					className={cn(
+						"text-meta",
+						outcome === "failed"
+							? "text-danger"
+							: outcome === "cancelled"
+								? "text-warning"
+								: "text-ink-muted",
+					)}
+				>
+					{t(outcomeKey(outcome))}
 				</span>
 			</div>
-			{/* A skipped row has no new messages but its existing target is the
-			    whole point of the result; only zero-row cancelled/failed targets
-			    are empty directories and stay hidden. */}
+			{/* A skipped row can still identify its existing target; an empty
+			    cancelled or failed target is not useful evidence. */}
 			{row.targetSessionId &&
 				(row.messages > 0 || row.outcome === "skipped_already_imported") && (
-					<p className="mt-1 break-all font-mono text-meta text-ink-muted">
+					<p className="text-meta text-ink-muted">
 						{t("ui.settings.imports.result_target", {
 							target: row.targetSessionId,
 						})}
 					</p>
 				)}
 			{row.warnings.map((warning) => (
-				<p key={warning} className="mt-1 text-meta text-warning">
-					{warning}
+				<p key={warning} className="text-meta text-warning">
+					<bdi>{warning}</bdi>
 				</p>
 			))}
-		</div>
+		</li>
 	);
 };
 
-export const ImportSettingsView: FC<ImportSettingsViewProps> = ({
-	sources,
-	activeSource,
-	sessions,
-	query,
-	selected,
-	preview,
-	previewStale,
-	previewError,
-	confirmed,
-	busy,
-	error,
-	progress,
-	result,
-	cancelling,
-	onSelectSource,
-	onQueryChange,
-	onToggleSession,
-	onSelectAll,
-	onClearSelection,
-	onConfirmChange,
-	onImport,
-	onCancel,
-	onRetry,
-	onImportAnother,
-	onRefresh,
-	selectionNotice,
-	onCopyPath,
-}) => {
-	useI18nLocale();
+const ResultRows: FC<{
+	rows: ImportSessionResult[];
+	sources: ImportSource[];
+	cancelled?: boolean;
+}> = ({ rows, sources, cancelled }) =>
+	rows.length ? (
+		<ul className="flex min-w-0 flex-col gap-1">
+			{rows.map((row) => (
+				<SessionResultRow
+					key={rowKey(row.source, row.sourceId)}
+					row={row}
+					label={sourceLabel(sources, row.source)}
+					jobCancelled={cancelled}
+				/>
+			))}
+		</ul>
+	) : null;
+
+const PreviewDetails: FC<{
+	preview: ImportPreview;
+	sources: ImportSource[];
+	onCopyPath: (path: string) => Promise<boolean>;
+}> = ({ preview, sources, onCopyPath }) => (
+	<Details>
+		<p>
+			{t("ui.settings.imports.session_meta", {
+				messages: preview.totalMessages,
+				compactions: preview.totalCompactions,
+			})}
+		</p>
+		{preview.totalMemoryRecords > 0 && (
+			<p>
+				{t("ui.settings.imports.preview_memory", {
+					records: preview.totalMemoryRecords,
+					tokens: formatNumber(preview.projectedMemoryTokens),
+				})}
+			</p>
+		)}
+		{preview.warnings.length > 0 && (
+			<WarningRows warnings={preview.warnings} sources={sources} />
+		)}
+		{preview.instructionReviewPaths.map((path) => (
+			<ReviewPath
+				key={path}
+				path={path}
+				label={t("ui.settings.imports.review_instructions")}
+				onCopyPath={onCopyPath}
+			/>
+		))}
+	</Details>
+);
+
+export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
+	const {
+		sources,
+		activeSource,
+		sessions,
+		query,
+		selection,
+		selectedCount,
+		preview,
+		previewChanged,
+		previewIssue,
+		canImport,
+		discovering,
+		loadingSessions,
+		starting,
+		sourceIssue,
+		sessionIssue,
+		jobIssue,
+		progress,
+		result,
+		cancelling,
+		onSelectSource,
+		onQueryChange,
+		onToggleSession,
+		onSelectAll,
+		onClearSelection,
+		onImport,
+		onCancel,
+		onRetryPreview,
+		onRetryPoll,
+		onImportAnother,
+		onRetryImport,
+		onRefresh,
+		selectionNotice,
+		onCopyPath,
+	} = props;
+	const locale = useI18nLocale();
+	const direction = textDirectionFor(locale);
 	const active = sources.find((source) => source.source === activeSource);
-	const jobActive = progress !== null && !TERMINAL_STATES.has(progress.state);
-	const resultTotal = progress?.total ?? selected.size;
+	const selected =
+		(activeSource && selection.get(activeSource)) || EMPTY_IMPORT_IDS;
 	const visibleSessions = useMemo(
 		() => filterSessions(sessions, query),
 		[query, sessions],
 	);
-	const allVisibleSelected =
-		visibleSessions.length > 0 &&
-		visibleSessions.every((session) => selected.has(session.sourceId));
-	const selectedCount = selected.size;
-	const canImport =
-		selectedCount > 0 &&
-		preview !== null &&
-		!previewStale &&
-		confirmed &&
-		!busy &&
-		!progress &&
-		!result;
+	const canSelectShown = visibleSessions.some(
+		(row) => isImportableSession(row) && !selected.has(row.sourceId),
+	);
+	const canClearShown = visibleSessions.some((row) =>
+		selected.has(row.sourceId),
+	);
+	const selectedSources = useMemo(
+		() =>
+			formatList(
+				[...selection.keys()]
+					.sort()
+					.filter((name) => selection.get(name)?.size)
+					.map((name) => sourceLabel(sources, name)),
+			),
+		[selection, sources],
+	);
+	const browseLocked = starting || discovering;
+	const selectionCount = t("ui.settings.imports.selected", {
+		count: selectedCount,
+	});
+	const warningCount =
+		preview?.warnings.filter(
+			(warning) => warning.code !== "preview_counts_estimated",
+		).length ?? 0;
+	const hasSources = sources.some((source) => source.detected);
+	const browseIssue = sourceIssue ?? sessionIssue;
+	const reviewIssue =
+		previewIssue ?? (jobIssue?.stage === "start" ? jobIssue : null);
+	const progressTotal = progress?.total || selectedCount;
+	const progressSource = progress?.source
+		? sourceLabel(sources, progress.source)
+		: selectedSources;
+	const progressCurrent =
+		progress?.sessionId &&
+		!progress.results.some(
+			(row) =>
+				row.source === progress.source && row.sourceId === progress.sessionId,
+		);
 
 	return (
 		<SettingsSection
 			title={t("ui.settings.imports.title")}
-			icon={Download}
-			description={t("ui.settings.imports.description")}
 			dataTourTag="settings-import-section"
 		>
-			<div className="flex flex-col gap-5">
-				{error && (
-					<Alert variant="warning">
-						<AlertTitle>{t("ui.settings.imports.title")}</AlertTitle>
-						<AlertDescription>
-							<span className="flex flex-wrap items-center justify-between gap-3">
-								<span>{error}</span>
-								<Button variant="secondary" size="sm" onClick={onRetry}>
-									{t("ui.settings.imports.retry")}
-								</Button>
-							</span>
-						</AlertDescription>
-					</Alert>
-				)}
-
-				{busy === "sources" && sources.length === 0 ? (
-					<div className="flex flex-col gap-2">
-						<Skeleton className="h-20 w-full" />
-						<Skeleton className="h-20 w-full" />
-						<Skeleton className="h-20 w-full" />
-						<p className="text-meta text-ink-muted">
-							{t("ui.settings.imports.loading_sources")}
-						</p>
-					</div>
-				) : sources.length === 0 ? (
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.settings.imports.empty_sources")}
-					</p>
-				) : (
-					<div className="flex flex-col gap-2">
-						<div className="flex items-center justify-between gap-3">
-							<h3 className="text-heading text-ink">
-								{t("ui.settings.imports.source_heading")}
-							</h3>
+			{!progress && !result && (
+				<div className="min-w-0">
+					<div className="flex min-w-0 flex-col gap-1 pb-3">
+						<div className="flex min-w-0 flex-wrap items-center gap-2">
+							{sources.length > 0 && (
+								<Select
+									dir={direction}
+									value={active?.source ?? ""}
+									disabled={browseLocked}
+									onValueChange={(name) => {
+										const source = sources.find((row) => row.source === name);
+										if (source) onSelectSource(source.source);
+									}}
+								>
+									<SelectTrigger
+										aria-label={t("ui.settings.imports.source_heading")}
+										className="w-auto min-w-36 max-w-full"
+									>
+										<SelectValue>
+											{active?.label && <bdi>{active.label}</bdi>}
+										</SelectValue>
+									</SelectTrigger>
+									<SelectContent>
+										{sources.map((source) => (
+											<SelectItem
+												key={source.source}
+												value={source.source}
+												textValue={source.label}
+											>
+												<bdi>{source.label}</bdi>
+												{!source.detected && (
+													<span className="ms-2 text-meta text-ink-muted">
+														{t("ui.settings.imports.source_not_found")}
+													</span>
+												)}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							)}
+							{active?.detected && (
+								<div className="relative min-w-0 flex-1 basis-44">
+									<Search
+										aria-hidden="true"
+										size={16}
+										className="pointer-events-none absolute top-1/2 start-2.5 -translate-y-1/2 text-ink-dim"
+									/>
+									<Input
+										type="search"
+										aria-label={t("ui.settings.imports.search_placeholder")}
+										placeholder={t("ui.settings.imports.search_placeholder")}
+										value={query}
+										dir={userTextDir(query)}
+										disabled={browseLocked || Boolean(browseIssue)}
+										onChange={(event) => onQueryChange(event.target.value)}
+										className="ps-8"
+									/>
+								</div>
+							)}
 							<Button
 								variant="ghost"
-								size="sm"
+								className={actionButton}
 								onClick={onRefresh}
-								disabled={
-									jobActive || busy === "sources" || busy === "sessions"
-								}
+								disabled={browseLocked}
 							>
-								<RefreshCw
-									size={14}
-									className={cn(busy === "sources" && "animate-spin")}
-								/>
+								<RefreshCw aria-hidden="true" />
 								{t("ui.settings.imports.refresh")}
 							</Button>
 						</div>
-						{!sources.some((source) => source.detected) && (
-							<p className="text-body-sm text-ink-muted">
-								{t("ui.settings.imports.empty_sources")}
-							</p>
-						)}
-						<div className="grid gap-2 lg:grid-cols-3">
-							{sources.map((source) => {
-								const isActive = source.source === activeSource;
-								const availability = source.detected
-									? t(availabilityKey(source.availability))
-									: t("ui.settings.imports.source_not_found");
-								return (
-									<button
-										key={source.source}
-										type="button"
-										aria-pressed={isActive}
-										disabled={jobActive}
-										onClick={() => onSelectSource(source.source)}
-										className={cn(
-											"rounded-lg border p-3 text-start transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-											"focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
-											isActive
-												? "border-accent bg-accent-wash"
-												: "border-hairline bg-surface hover:bg-sunken",
-										)}
-									>
-										<div className="flex items-center justify-between gap-2">
-											<span className="text-body-sm font-medium text-ink">
-												{source.label}
-											</span>
-											<Badge
-												variant={
-													source.detected && source.availability === "full"
-														? "success"
-														: "neutral"
-												}
-											>
-												{availability}
-											</Badge>
-										</div>
-										<p className="mt-1 text-meta text-ink-muted">
-											{t("ui.settings.imports.source_sessions", {
-												count: source.sessionCount,
-											})}
-										</p>
-										<p className="mt-1 break-all text-meta text-ink-dim">
-											{source.detail || source.root}
-										</p>
-									</button>
-								);
-							})}
-						</div>
-					</div>
-				)}
-
-				{active && !progress && !result && (
-					<div className="flex flex-col gap-3 border-t border-hairline pt-5">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<h3 className="text-heading text-ink">
-								{t("ui.settings.imports.source_heading")} · {active.label}
-							</h3>
-							<div className="flex items-center gap-2">
+						{active?.detected && !browseIssue && (
+							<div className="flex flex-wrap items-center gap-x-1">
 								<Button
-									variant="secondary"
+									variant="ghost"
 									size="sm"
-									onClick={allVisibleSelected ? onClearSelection : onSelectAll}
-									disabled={visibleSessions.length === 0}
+									className={actionButton}
+									onClick={onSelectAll}
+									disabled={browseLocked || !canSelectShown}
 								>
-									{allVisibleSelected
-										? t("ui.settings.imports.clear_all")
-										: t("ui.settings.imports.select_all")}
+									{t("ui.settings.imports.select_all")}
 								</Button>
-								<span className="text-meta text-ink-muted">
-									{t("ui.settings.imports.selected", {
+								<Button
+									variant="ghost"
+									size="sm"
+									className={actionButton}
+									onClick={onClearSelection}
+									disabled={browseLocked || !canClearShown}
+								>
+									{t("ui.settings.imports.clear_all")}
+								</Button>
+							</div>
+						)}
+					</div>
+
+					<div data-import-actions className={actionBand}>
+						<div className={actionLine}>
+							<output className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
+								{starting ? (
+									t("ui.settings.imports.importing")
+								) : discovering ? (
+									t("ui.settings.imports.loading_sources")
+								) : selectedCount > 0 ? (
+									<>
+										<span className="text-ink">
+											{preview && !sourceIssue
+												? t("ui.settings.imports.review_scope", {
+														sessions: selectedCount,
+														sources: selectedSources,
+													})
+												: selectionCount}
+										</span>
+										{!sourceIssue &&
+											!reviewIssue &&
+											(previewChanged ? (
+												<span className="text-warning">
+													{t("ui.settings.imports.preview_changed")}
+												</span>
+											) : !preview ? (
+												<span>{t("ui.settings.imports.loading_preview")}</span>
+											) : warningCount > 0 ? (
+												<span className="flex items-center gap-1 text-warning">
+													<TriangleAlert
+														size={14}
+														className="shrink-0"
+														aria-hidden="true"
+													/>
+													{t("ui.settings.imports.warnings_heading", {
+														count: warningCount,
+													})}
+												</span>
+											) : null)}
+									</>
+								) : hasSources && !browseIssue ? (
+									t("ui.settings.imports.preview_required")
+								) : null}
+							</output>
+							{selectedCount > 0 && (
+								<Button
+									data-import-start
+									variant="primary"
+									className={actionButton}
+									onClick={onImport}
+									disabled={!canImport}
+								>
+									{t("ui.settings.imports.import_button", {
 										count: selectedCount,
 									})}
-								</span>
-							</div>
+								</Button>
+							)}
 						</div>
+						{sourceIssue ? (
+							<IssueLine issue={sourceIssue} />
+						) : (
+							reviewIssue && (
+								<IssueLine
+									issue={reviewIssue}
+									onRetry={previewIssue ? onRetryPreview : undefined}
+								/>
+							)
+						)}
 						{selectionNotice && (
-							<output className="text-meta text-warning">
+							<output className="text-body-sm text-warning">
 								{selectionNotice}
 							</output>
 						)}
+					</div>
 
-						<div className="relative">
-							<Search
-								size={15}
-								className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-ink-dim"
+					<div className="flex min-w-0 flex-col gap-2 pt-1">
+						<IssueDetails issue={sourceIssue ?? reviewIssue} />
+						{preview && !starting && !discovering && !sourceIssue && (
+							<PreviewDetails
+								preview={preview}
+								sources={sources}
+								onCopyPath={onCopyPath}
 							/>
-							<Input
-								value={query}
-								onChange={(event) => onQueryChange(event.target.value)}
-								placeholder={t("ui.settings.imports.search_placeholder")}
-								className="ps-9"
-							/>
-						</div>
-
-						{busy === "sessions" ? (
-							<div className="flex flex-col gap-2">
-								<Skeleton className="h-12 w-full" />
-								<Skeleton className="h-12 w-full" />
-								<p className="text-meta text-ink-muted">
+						)}
+						{!discovering &&
+							!sourceIssue &&
+							(sessionIssue ? (
+								<>
+									<IssueLine issue={sessionIssue} />
+									<IssueDetails issue={sessionIssue} />
+								</>
+							) : !hasSources ? (
+								<p className="text-body-sm text-ink-muted">
+									{t("ui.settings.imports.empty_sources")}
+								</p>
+							) : active && !active.detected ? (
+								<p className="text-body-sm text-warning">
+									{t("ui.settings.imports.source_not_found")}
+								</p>
+							) : active && loadingSessions ? (
+								<output className="block text-body-sm text-ink-muted">
 									{t("ui.settings.imports.loading_sessions", {
 										source: active.label,
 									})}
-								</p>
-							</div>
-						) : sessions.length === 0 ? (
-							<p className="text-body-sm text-ink-muted">
-								{t("ui.settings.imports.empty_sessions", {
-									source: active.label,
-								})}
-							</p>
-						) : visibleSessions.length === 0 ? (
-							<p className="text-body-sm text-ink-muted">
-								{t("ui.settings.imports.empty_filter")}
-							</p>
-						) : (
-							<div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
-								{visibleSessions.map((session) => {
-									/*
-									 * ONE FOCUS STOP PER ROW. The row text used to be a second
-									 * `<button>` with the same onClick as the checkbox, so a
-									 * screen reader heard two controls for one action, and the
-									 * second one did not expose the checked state. A `<label>`
-									 * associated with the checkbox keeps the large pointer target,
-									 * makes one click toggle exactly once, and leaves the checkbox
-									 * as the only focusable control. The `<label>` is a SIBLING,
-									 * not a wrapper: a checkbox inside its own label fires twice
-									 * for one press.
-									 */
-									const inputId = `import-session-${session.source}-${session.sourceId}`;
-									return (
-										<div
-											key={session.sourceId}
-											className={cn(
-												"flex items-start gap-3 rounded-md border p-3",
-												selected.has(session.sourceId)
-													? "border-accent bg-row-selected"
-													: "border-hairline bg-surface hover:bg-sunken",
-											)}
-										>
-											<Checkbox
-												id={inputId}
-												checked={selected.has(session.sourceId)}
-												onCheckedChange={() =>
-													onToggleSession(session.sourceId)
-												}
-												aria-label={sessionLabel(session)}
-												className="mt-0.5"
-											/>
-											<label
-												htmlFor={inputId}
-												className="min-w-0 flex-1 cursor-pointer text-start"
-											>
-												<span className="flex flex-wrap items-center gap-2">
-													<span className="min-w-0 truncate text-body-sm text-ink">
-														{sessionLabel(session)}
-													</span>
-													<Badge
-														variant={
-															session.availability === "full"
-																? "neutral"
-																: "warning"
-														}
-													>
-														{t(availabilityKey(session.availability))}
-													</Badge>
-												</span>
-												<span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-meta text-ink-muted">
-													<span>
-														{t("ui.settings.imports.session_meta", {
-															messages: session.messageCount ?? 0,
-															compactions: session.compactionCount,
-														})}
-													</span>
-													<span>
-														{t("ui.settings.imports.session_updated", {
-															date: formatCalendarDateTime(
-																new Date(
-																	(session.updatedTs || session.createdTs) *
-																		1000,
-																),
-															),
-														})}
-													</span>
-												</span>
-												{session.cwd && (
-													<span className="mt-1 block break-all font-mono text-meta text-ink-dim">
-														{session.cwd}
-													</span>
-												)}
-												{session.availability === "metadata_only" && (
-													<span className="mt-1 block text-meta text-warning">
-														{t("ui.settings.imports.metadata_only_explain")}
-													</span>
-												)}
-												{session.availability === "unsupported" && (
-													<span className="mt-1 block text-meta text-warning">
-														{t("ui.settings.imports.session_index_only")}
-													</span>
-												)}
-											</label>
-										</div>
-									);
-								})}
-							</div>
-						)}
-					</div>
-				)}
-
-				{active && selectedCount > 0 && !progress && !result && (
-					<div className="flex flex-col gap-3 border-t border-hairline pt-5">
-						<h3 className="text-heading text-ink">
-							{t("ui.settings.imports.preview_heading")}
-						</h3>
-						{/*
-						 * THE PREVIEW IS BUILT AUTOMATICALLY now (the container
-						 * debounces a build per selection change), so this state is
-						 * "a preview for what you just selected is on its way", not
-						 * "go and build one yourself". `preview_required` said the
-						 * latter and is no longer true of this screen.
-						 *
-						 * The third clause is the gap between the selection and the
-						 * first build landing: the debounce means there is a moment
-						 * where a selection exists, no preview does, and neither the
-						 * spinner nor a summary is showing - and the Import button
-						 * below is grey with nothing saying why. "Building the
-						 * preview..." is the honest answer there, and it is the same
-						 * answer the other two clauses give. The error case is
-						 * excluded because the preview block below states the failure
-						 * and offers its Retry, and a spinner under a failure would be
-						 * a lie.
-						 */}
-						{(busy === "preview" ||
-							previewStale ||
-							(preview === null && !previewError)) && (
-							<p className="flex items-center gap-2 text-meta text-ink-muted">
-								<Loader2 size={14} className="animate-spin" />
-								{t("ui.settings.imports.loading_preview")}
-							</p>
-						)}
-						{preview && !previewStale && (
-							<div className="flex flex-col gap-2 rounded-lg border border-hairline bg-surface p-4">
-								<p className="text-body-sm text-ink">
-									{t("ui.settings.imports.preview_summary", {
-										sessions: preview.totalSessions,
-										messages: preview.totalMessages,
-										compactions: preview.totalCompactions,
+								</output>
+							) : active && sessions.length === 0 ? (
+								<p className="text-body-sm text-ink-muted">
+									{t("ui.settings.imports.empty_sessions", {
+										source: active.label,
 									})}
 								</p>
-								<p className="text-meta text-ink-muted">
-									{t("ui.settings.imports.preview_memory", {
-										records: preview.totalMemoryRecords,
-										tokens: formatNumber(preview.projectedMemoryTokens),
-									})}
+							) : visibleSessions.length === 0 ? (
+								<p className="text-body-sm text-ink-muted">
+									{t("ui.settings.imports.empty_filter")}
 								</p>
-								{preview.warnings.slice(0, 4).map((warning, index) => (
-									<p
-										key={`${warning.code}:${warning.sessionId}:${index}`}
-										className="text-meta text-warning"
-									>
-										{warning.message}
-									</p>
-								))}
-								{preview.warnings.length > 4 && (
-									<p className="text-meta text-warning">
-										{t("ui.settings.imports.warnings_heading", {
-											count: preview.warnings.length,
-										})}
-									</p>
-								)}
-								<p className="text-meta text-ink-muted">
-									{t("ui.settings.imports.preview_confirm")}
-								</p>
-							</div>
-						)}
-						{/*
-						 * THE CONFIRMATION AND THE BUTTON IT GATES ARE ONE BLOCK.
-						 * They used to be two controls in two sections, which is why
-						 * the row's tick and this square looked like the same kind of
-						 * control doing the same kind of job. One bordered box, the
-						 * acknowledgement directly above the button it holds shut, and
-						 * `preview_confirm` above them says what is still outstanding.
-						 */}
-						<div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4">
-							{/*
-							 * THE FAILURE BELONGS WHERE IT HAPPENED, inside the block
-							 * that holds the controls it disables. It used to be reported
-							 * only in the section banner at the top, above the source
-							 * cards and the whole session list - so at this block the
-							 * operator saw a grey Import and no explanation. Same copy
-							 * (`error_preview`), same `retry` control.
-							 */}
-							{previewError && (
-								<Alert variant="warning">
-									<AlertDescription>
-										<span className="flex flex-wrap items-center justify-between gap-3">
-											<span>{previewError}</span>
-											<Button variant="secondary" size="sm" onClick={onRetry}>
-												{t("ui.settings.imports.retry")}
-											</Button>
-										</span>
-									</AlertDescription>
-								</Alert>
-							)}
-							<div className="flex items-start gap-2 text-body-sm text-ink">
-								<Checkbox
-									checked={confirmed}
-									onCheckedChange={(value) => onConfirmChange(value === true)}
-									disabled={!preview || previewStale}
-									aria-label={t("ui.settings.imports.confirm_label")}
-									className="mt-0.5"
-								/>
-								<span>{t("ui.settings.imports.confirm_label")}</span>
-							</div>
-							<Button
-								variant="primary"
-								onClick={onImport}
-								disabled={!canImport}
-								className="self-start"
-							>
-								{busy === "start" ? (
-									<Loader2 size={14} className="animate-spin" />
-								) : (
-									<Download size={14} />
-								)}
-								{t("ui.settings.imports.import_button", {
-									count: selectedCount,
-								})}
-							</Button>
-						</div>
+							) : (
+								<ul className="min-w-0" data-import-sessions>
+									{visibleSessions.map((session) => (
+										<SessionChoice
+											key={rowKey(session.source, session.sourceId)}
+											session={session}
+											checked={selected.has(session.sourceId)}
+											locked={starting}
+											onToggle={() => onToggleSession(session.sourceId)}
+										/>
+									))}
+								</ul>
+							))}
 					</div>
-				)}
+				</div>
+			)}
 
-				{progress && !result && (
-					<div className="flex flex-col gap-3 border-t border-hairline pt-5">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<h3 className="text-heading text-ink">
-								{t("ui.settings.imports.progress_heading")}
-							</h3>
+			{progress && !result && (
+				<div className="min-w-0">
+					<div data-import-actions className={actionBand}>
+						<div className={actionLine}>
+							<div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+								<h3 className="text-heading text-ink">
+									{t("ui.settings.imports.progress_heading")}
+								</h3>
+								<output className="block text-body-sm text-ink-muted">
+									{t("ui.settings.imports.progress_count", {
+										completed: progress.completed,
+										total: progressTotal,
+									})}
+									{progressSource && (
+										<>
+											{" · "}
+											<bdi>{progressSource}</bdi>
+										</>
+									)}
+								</output>
+							</div>
 							<Button
-								variant="secondary"
-								size="sm"
+								variant="tonal"
+								className={actionButton}
 								onClick={onCancel}
-								disabled={
-									cancelling ||
-									progress.state === "done" ||
-									progress.state === "cancelled" ||
-									progress.state === "failed"
-								}
+								disabled={cancelling}
 							>
-								<Square size={12} />
-								{cancelling
-									? t("ui.settings.imports.cancelling")
-									: t("ui.settings.imports.cancel")}
+								{t(
+									cancelling
+										? "ui.settings.imports.cancelling"
+										: "ui.settings.imports.cancel",
+								)}
 							</Button>
 						</div>
-						<p className="text-meta text-ink-muted">
-							{t("ui.settings.imports.progress_job", {
-								job: progress.jobId,
-								state: t(stateKey(progress.state)),
-							})}
-							{" · "}
-							{t(phaseKey(progress.phase))}
-						</p>
 						<Progress
+							aria-label={t("ui.settings.imports.progress_heading")}
 							value={
-								progress.total ? (progress.completed / progress.total) * 100 : 0
+								progressTotal ? (progress.completed / progressTotal) * 100 : 0
 							}
-							className="h-1.5"
+							className="h-1"
 						/>
-						<ProgressRows
-							progress={progress}
-							sessions={sessions}
-							selected={selected}
-						/>
-					</div>
-				)}
-
-				{result && (
-					<div className="flex flex-col gap-3 border-t border-hairline pt-5">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<h3 className="text-heading text-ink">
-								{t("ui.settings.imports.result_heading")}
-							</h3>
-							<Button variant="secondary" size="sm" onClick={onImportAnother}>
-								{t("ui.settings.imports.import_another")}
-							</Button>
-						</div>
-						<p className="text-body-sm text-ink">
-							{result.state === "cancelled"
-								? t("ui.settings.imports.result_summary_cancelled", {
-										state: t(stateKey(result.state)),
-										sessions: result.sessions.length,
-										total: resultTotal,
-										messages: result.messages,
-									})
-								: t("ui.settings.imports.result_summary", {
-										state: t(stateKey(result.state)),
-										sessions: result.sessions.length,
-										messages: result.messages,
-									})}
-						</p>
-						{result.sessions.map((row) => (
-							<SessionResultRow
-								key={`${row.source}:${row.sourceId}:${row.targetSessionId}`}
-								row={row}
-								jobCancelled={result.state === "cancelled"}
+						{jobIssue && (
+							<IssueLine
+								issue={jobIssue}
+								onRetry={jobIssue.stage === "poll" ? onRetryPoll : undefined}
 							/>
-						))}
-						{(result.instructionReviewPath || result.memoryReviewPath) && (
-							<div className="flex flex-col gap-2">
-								{result.instructionReviewPath && (
-									<ReviewPath
-										path={result.instructionReviewPath}
-										label={t("ui.settings.imports.review_instructions")}
-										onCopyPath={onCopyPath}
-									/>
-								)}
-								{result.memoryReviewPath && (
-									<ReviewPath
-										path={result.memoryReviewPath}
-										label={t("ui.settings.imports.review_memory")}
-										onCopyPath={onCopyPath}
-									/>
-								)}
-							</div>
 						)}
-						{result.warnings.length > 0 && (
-							<Alert variant="warning">
-								<AlertDescription>
-									<span className="flex flex-col gap-1">
-										<span>
-											{t("ui.settings.imports.warnings_heading", {
-												count: result.warnings.length,
-											})}
-										</span>
-										{result.warnings.slice(0, 4).map((warning, index) => (
-											<span key={`${warning.code}:${index}`}>
-												{warning.message}
-											</span>
-										))}
-									</span>
-								</AlertDescription>
-							</Alert>
-						)}
-						{result.error && (
-							<Alert variant="danger">
-								<AlertDescription>{result.error}</AlertDescription>
-							</Alert>
-						)}
-						<p className="text-meta text-ink-muted">
-							{t("ui.settings.imports.rerun_safe")}
-						</p>
 					</div>
-				)}
+					<div className="flex flex-col gap-2 pt-1">
+						<IssueDetails issue={jobIssue} />
+						<Details>
+							<p>
+								{t("ui.settings.imports.progress_job", {
+									job: progress.jobId,
+									state: t(stateKey(progress.state)),
+								})}
+								{" · "}
+								{t(phaseKey(progress.phase))}
+							</p>
+							{progressCurrent && (
+								<p className="[overflow-wrap:anywhere]">
+									{t("ui.settings.imports.session_importing")}
+									{": "}
+									<bdi>{progressSource}</bdi>
+									{": "}
+									<bdi>{progress.sessionId}</bdi>
+								</p>
+							)}
+							<ResultRows rows={progress.results} sources={sources} />
+							{progress.warnings.length > 0 && (
+								<WarningRows warnings={progress.warnings} sources={sources} />
+							)}
+						</Details>
+					</div>
+				</div>
+			)}
 
-				{busy === "start" && !progress && (
-					<p className="flex items-center gap-2 text-body-sm text-ink-muted">
-						<Loader2 size={14} className="animate-spin" />
-						{t("ui.settings.imports.importing")}
-					</p>
-				)}
-			</div>
+			{result && (
+				<div className="min-w-0">
+					<div data-import-actions className={actionBand}>
+						<div className={actionLine}>
+							<div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+								<h3 className="text-heading text-ink">
+									{t("ui.settings.imports.result_heading")}
+								</h3>
+								<output className="block text-body-sm text-ink-muted">
+									{result.state !== "done"
+										? t("ui.settings.imports.result_summary_cancelled", {
+												state: t(stateKey(result.state)),
+												sessions: result.sessions.length,
+												total: progressTotal,
+												messages: result.messages,
+											})
+										: t("ui.settings.imports.result_summary", {
+												state: t(stateKey(result.state)),
+												sessions: result.sessions.length,
+												messages: result.messages,
+											})}
+									{selectedSources && (
+										<>
+											{" · "}
+											<bdi>{selectedSources}</bdi>
+										</>
+									)}
+								</output>
+							</div>
+							<div className="flex min-w-0 flex-wrap items-center gap-2">
+								{(result.state !== "done" ||
+									result.sessions.some((row) => row.outcome === "failed")) && (
+									<Button
+										variant="tonal"
+										className={actionButton}
+										onClick={onRetryImport}
+									>
+										{t("ui.settings.imports.retry")}
+									</Button>
+								)}
+								<Button
+									variant="ghost"
+									className={actionButton}
+									onClick={onImportAnother}
+								>
+									{t("ui.settings.imports.import_another")}
+								</Button>
+							</div>
+						</div>
+					</div>
+					{(result.sessions.length > 0 ||
+						result.warnings.length > 0 ||
+						result.error ||
+						result.instructionReviewPath ||
+						result.memoryReviewPath) && (
+						<Details
+							label={
+								result.warnings.length
+									? t("ui.settings.imports.warnings_heading", {
+											count: result.warnings.length,
+										})
+									: undefined
+							}
+						>
+							{result.error && (
+								<p className="text-warning [overflow-wrap:anywhere]">
+									<bdi>{result.error}</bdi>
+								</p>
+							)}
+							{result.warnings.length > 0 && (
+								<WarningRows warnings={result.warnings} sources={sources} />
+							)}
+							<ResultRows
+								rows={result.sessions}
+								sources={sources}
+								cancelled={result.state === "cancelled"}
+							/>
+							{result.instructionReviewPath && (
+								<ReviewPath
+									path={result.instructionReviewPath}
+									label={t("ui.settings.imports.review_instructions")}
+									onCopyPath={onCopyPath}
+								/>
+							)}
+							{result.memoryReviewPath && (
+								<ReviewPath
+									path={result.memoryReviewPath}
+									label={t("ui.settings.imports.review_memory")}
+									onCopyPath={onCopyPath}
+								/>
+							)}
+						</Details>
+					)}
+				</div>
+			)}
 		</SettingsSection>
 	);
 };

@@ -10,7 +10,8 @@
 
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 
-export type ImportSourceName = "claude" | "codex" | "omp";
+// IDs and labels come from discovery; the bridge validates the source token.
+export type ImportSourceName = string;
 export type ImportAvailability = "full" | "metadata_only" | "unsupported";
 export type ImportSessionKind = "conversation" | "subagent";
 

@@ -1,6 +1,19 @@
 /** Pure selection/search policy for the import screen, kept out of the view. */
 
-import type { ImportSession, ImportSourceName } from "./imports-api";
+import type {
+	ImportRequest,
+	ImportSession,
+	ImportSourceName,
+} from "./imports-api";
+
+export type ImportSelection = ReadonlyMap<
+	ImportSourceName,
+	ReadonlySet<string>
+>;
+export const EMPTY_IMPORT_IDS: ReadonlySet<string> = new Set();
+
+export const isImportableSession = (session: ImportSession): boolean =>
+	session.availability === "full";
 
 /**
  * Source titles are foreign text, and at least one real omp title starts with a
@@ -14,28 +27,42 @@ export const cleanSessionTitle = (title: string): string =>
 		.replace(/\s+/g, " ")
 		.trim();
 
+export const sessionLabel = (session: ImportSession): string =>
+	cleanSessionTitle(session.title) || session.sourceId;
+
 export const filterSessions = (
 	sessions: ImportSession[],
 	query: string,
 ): ImportSession[] => {
 	const needle = query.trim().toLocaleLowerCase();
 	if (!needle) return sessions;
+	// A match must be explainable from the row: foreign paths and internal IDs
+	// aren't searchable unless the ID is itself the row's fallback title.
 	return sessions.filter((session) =>
-		`${session.title} ${session.cwd} ${session.sourceId}`
-			.toLocaleLowerCase()
-			.includes(needle),
+		sessionLabel(session).toLocaleLowerCase().includes(needle),
 	);
 };
 
-/**
- * The identity a preview was built for. Sorted so a Set's insertion order can
- * never make an unchanged selection look stale, and source-qualified so two
- * harnesses cannot collide on an id.
- */
-export const selectionSignature = (
-	source: ImportSourceName | null,
-	selected: Set<string>,
-): string => `${source ?? ""}\u0000${[...selected].sort().join("\u0000")}`;
+/** Canonical scope shared by preview and start, independent of browse order. */
+export const importSelectionScope = (selection: ImportSelection) => {
+	const sources = [...selection.keys()]
+		.filter((source) => selection.get(source)?.size)
+		.sort();
+	const entries = sources.map(
+		(source) => [source, [...(selection.get(source) ?? [])].sort()] as const,
+	);
+	const request: ImportRequest = {
+		sources,
+		sessionIds: Object.fromEntries(entries),
+	};
+	return {
+		request,
+		count: entries.reduce((count, [, ids]) => count + ids.length, 0),
+		// Each ID belongs to its own source; JSON also separates literal
+		// characters in foreign IDs from the separators of the signature.
+		signature: JSON.stringify(entries),
+	};
+};
 
 /**
  * The core refuses a single import job above this many selected sessions. Keep
@@ -47,13 +74,13 @@ export const MAX_IMPORT_SESSIONS = 5000;
 export const selectAllWithinCap = (
 	sessions: ImportSession[],
 	query: string,
-	selected: Set<string>,
+	selected: ReadonlySet<string>,
 	limit = MAX_IMPORT_SESSIONS,
 ): { selected: Set<string>; capped: boolean } => {
 	const next = new Set(selected);
 	let capped = false;
 	for (const session of filterSessions(sessions, query)) {
-		if (next.has(session.sourceId)) continue;
+		if (!isImportableSession(session) || next.has(session.sourceId)) continue;
 		if (next.size >= limit) {
 			capped = true;
 			break;

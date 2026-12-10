@@ -53,6 +53,8 @@ const STATE = params.get("state") ?? "arrival";
 const PREVIEW_FAIL = params.get("previewFail") === "1";
 const COMPLETE = params.get("complete") === "1";
 const GLASS = params.get("glass") === "1";
+const LONG = params.get("long") === "1";
+const NARROW = params.get("narrow") === "1";
 
 /*
  * THE SAME TWO WRITES THE APP'S THEME PROVIDER MAKES. Setting only
@@ -153,20 +155,29 @@ const importSources = [
 	{
 		source: "omp",
 		label: "omp",
-		root: "/Users/damian/.omp/agent",
+		root: "/home/fixture/.omp/agent",
 		detected: true,
-		session_count: 9,
+		session_count: LONG ? 75 : 3,
 		availability: "full",
 		detail: "sessions/**/*.jsonl",
 	},
 	{
 		source: "claude",
 		label: "Claude Code",
-		root: "/Users/damian/.claude",
+		root: "/home/fixture/.claude",
 		detected: true,
-		session_count: 3,
+		session_count: 1,
 		availability: "full",
 		detail: "projects and daemon job transcripts",
+	},
+	{
+		source: "codex",
+		label: "Codex",
+		root: "/home/fixture/.codex",
+		detected: false,
+		session_count: 0,
+		availability: "unsupported",
+		detail: "No store at /home/fixture/.codex",
 	},
 ];
 
@@ -175,7 +186,7 @@ const importSessions = [
 		source: "omp",
 		source_id: "herd-install",
 		title: "HERD: Check and update herdi install",
-		cwd: "/Users/damian/oss/herd",
+		cwd: "/home/fixture/work/sandbox",
 		created_ts: 1_760_000_000,
 		updated_ts: 1_760_100_000,
 		message_count: 154,
@@ -188,7 +199,7 @@ const importSessions = [
 		source: "omp",
 		source_id: "omp-2f1a",
 		title: "Refactor the transcript writer",
-		cwd: "/Users/damian/oss/omp",
+		cwd: "/home/fixture/work/transcript",
 		created_ts: 1_760_000_000,
 		updated_ts: 1_760_100_000,
 		message_count: 12,
@@ -197,7 +208,49 @@ const importSessions = [
 		availability: "full",
 		parent_source_id: null,
 	},
+	{
+		source: "claude",
+		source_id: "herd-install", // The same ID in two different source stores.
+		title: "Plan a separate test sandbox",
+		cwd: "/home/fixture/work/isolated",
+		created_ts: 1_760_000_000,
+		updated_ts: 1_760_000_000,
+		message_count: 24,
+		compaction_count: 0,
+		kind: "conversation",
+		availability: "full",
+		parent_source_id: null,
+	},
+	{
+		source: "omp",
+		source_id: "index-only",
+		title: "Archived rollout",
+		cwd: "/home/fixture/work/archive",
+		created_ts: 1_759_000_000,
+		updated_ts: 1_759_000_000,
+		message_count: null,
+		compaction_count: 0,
+		kind: "conversation",
+		availability: "metadata_only",
+		parent_source_id: null,
+	},
 ];
+if (LONG) {
+	for (let index = 1; index <= 72; index++) {
+		importSessions.push({
+			...importSessions[1],
+			source_id: `fixture-${index}`,
+			title: `Fixture conversation ${index}`,
+		});
+	}
+}
+
+const selectedRows = (ids: Record<string, string[]> | undefined) =>
+	importSessions.filter((row) => ids?.[row.source]?.includes(row.source_id));
+const messageTotal = (rows: ReturnType<typeof selectedRows>) =>
+	rows.reduce((sum, row) => sum + (row.message_count ?? 0), 0);
+let previewAttempts = 0;
+let startedRows: ReturnType<typeof selectedRows> = [];
 
 /*
  * The page mounts two neighbouring surfaces that talk to the preload bridge
@@ -214,6 +267,7 @@ const preload: Record<string, unknown> = {
 	desktop: {
 		request: async (request: {
 			op: string;
+			source?: string;
 			key?: string;
 			value?: unknown;
 			sessionIds?: Record<string, string[]>;
@@ -252,17 +306,13 @@ const preload: Record<string, unknown> = {
 				case "imports.sources":
 					return ok({ sources: importSources });
 				case "imports.sessions":
-					return ok({ sessions: importSessions });
+					return ok({
+						sessions: importSessions.filter(
+							(row) => row.source === request.source,
+						),
+					});
 				case "imports.preview": {
-					/*
-					 * THE COUNTS ARE THE REQUESTED SESSIONS, not a fixed number: the
-					 * whole point of the preview is to say what would be copied, and
-					 * a stub that answers "2 sessions" whatever was asked for makes
-					 * the rig's own numbers a fiction. The requested ids are counted
-					 * and their message counts summed, so the card under test shows
-					 * the same figures the selection actually implies.
-					 */
-					if (PREVIEW_FAIL) {
+					if (PREVIEW_FAIL && previewAttempts++ === 0) {
 						return {
 							status: 500,
 							body: {
@@ -273,16 +323,10 @@ const preload: Record<string, unknown> = {
 							},
 						};
 					}
-					const requested = Object.values(request.sessionIds ?? {}).flat();
-					const sessions = importSessions.filter((session) =>
-						requested.includes(session.source_id),
-					);
+					const rows = selectedRows(request.sessionIds);
 					return ok({
-						total_sessions: requested.length,
-						total_messages: sessions.reduce(
-							(sum, session) => sum + (session.message_count ?? 0),
-							0,
-						),
+						total_sessions: rows.length,
+						total_messages: messageTotal(rows),
 						message_counts_estimated: true,
 						total_compactions: 0,
 						total_memory_records: 0,
@@ -293,36 +337,29 @@ const preload: Record<string, unknown> = {
 					});
 				}
 				case "imports.start":
+					startedRows = selectedRows(request.sessionIds);
 					return ok({ job_id: "job-probe-1" });
-				case "imports.status":
-					/*
-					 * THE NESTED RESULT IS WHAT MAKES THE COMPLETION STATE REACHABLE. The
-					 * container only sets `result` when the status carries one, so a stub
-					 * that answers `done` with no `result` leaves the screen on the
-					 * progress rows forever and the "Import more conversations" CTA
-					 * cannot be captured - or judged.
-					 */
+				case "imports.status": {
+					const rows = startedRows.map((session) => ({
+						source: session.source,
+						source_id: session.source_id,
+						outcome: "imported",
+						target_session_id: `target-${session.source}-${session.source_id}`,
+						messages: session.message_count ?? 0,
+						compactions: 0,
+						redactions: 0,
+						skipped: 0,
+						warnings: [],
+					}));
 					return ok({
 						job_id: "job-probe-1",
 						state: "done",
 						phase: "done",
-						source: "omp",
+						source: "",
 						session_id: "",
-						completed: 1,
-						total: 1,
-						results: COMPLETE
-							? [
-									{
-										source: "omp",
-										source_id: "herd-install",
-										outcome: "imported",
-										target_session_id: "sess-rig-1",
-										messages: 154,
-										compactions: 0,
-										warnings: [],
-									},
-								]
-							: [],
+						completed: rows.length,
+						total: rows.length,
+						results: rows,
 						warnings: [],
 						error: "",
 						started_at: 1,
@@ -332,20 +369,8 @@ const preload: Record<string, unknown> = {
 									result: {
 										job_id: "job-probe-1",
 										state: "done",
-										sessions: [
-											{
-												source: "omp",
-												source_id: "herd-install",
-												outcome: "imported",
-												target_session_id: "sess-rig-1",
-												messages: 154,
-												compactions: 0,
-												redactions: 0,
-												skipped: false,
-												warnings: [],
-											},
-										],
-										messages: 154,
+										sessions: rows,
+										messages: messageTotal(startedRows),
 										compactions: 0,
 										memory_imported: 0,
 										memory_skipped: 0,
@@ -358,6 +383,7 @@ const preload: Record<string, unknown> = {
 								}
 							: {}),
 					});
+				}
 				case "imports.cancel":
 					return ok(null);
 				case "settings.edit": {
@@ -461,6 +487,7 @@ createRoot(document.getElementById("root") as HTMLElement).render(
 				<div
 					data-rig-shell-root
 					className="relative flex h-screen w-screen flex-col overflow-hidden bg-canvas"
+					style={NARROW ? { maxInlineSize: 760 } : undefined}
 				>
 					<div className="flex min-h-0 flex-1 overflow-hidden">
 						<main className="flex grow flex-col overflow-hidden">

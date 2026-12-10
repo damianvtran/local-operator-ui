@@ -14143,6 +14143,7 @@ export type MessageParams = {
 	"ui.settings.imports.copied": undefined;
 	"ui.settings.imports.copy_path": undefined;
 	"ui.settings.imports.description": undefined;
+	"ui.settings.imports.details": undefined;
 	"ui.settings.imports.empty_filter": undefined;
 	"ui.settings.imports.empty_sessions": { source: string };
 	"ui.settings.imports.empty_sources": undefined;
@@ -14171,6 +14172,7 @@ export type MessageParams = {
 	"ui.settings.imports.phase_memory": undefined;
 	"ui.settings.imports.phase_queued": undefined;
 	"ui.settings.imports.phase_selecting": undefined;
+	"ui.settings.imports.preview_changed": undefined;
 	"ui.settings.imports.preview_confirm": undefined;
 	"ui.settings.imports.preview_heading": undefined;
 	"ui.settings.imports.preview_memory": { records: number; tokens: string };
@@ -14180,6 +14182,7 @@ export type MessageParams = {
 		messages: number;
 		compactions: number;
 	};
+	"ui.settings.imports.progress_count": { completed: number; total: number };
 	"ui.settings.imports.progress_heading": undefined;
 	"ui.settings.imports.progress_job": { job: string; state: string };
 	"ui.settings.imports.progress_pending": { count: number };
@@ -14201,6 +14204,7 @@ export type MessageParams = {
 	"ui.settings.imports.retry": undefined;
 	"ui.settings.imports.review_instructions": undefined;
 	"ui.settings.imports.review_memory": undefined;
+	"ui.settings.imports.review_scope": { sessions: number; sources: string };
 	"ui.settings.imports.search_placeholder": undefined;
 	"ui.settings.imports.select_all": undefined;
 	"ui.settings.imports.selected": { count: number };
