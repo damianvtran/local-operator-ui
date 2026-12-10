@@ -33,9 +33,15 @@ import {
 	CASES,
 	CONTROL_BUILD_NODE_ARGS,
 	CONTROL_REUSE_PARTS,
+	DIAGNOSTIC_COVER_ATTR,
+	DIAGNOSTIC_COVER_VALUE,
+	MODERN_ASK_SCROLL_WINDOW_SIZE,
 	askScrollControlClaims,
 	assertControlPresent,
 	assertModernAskBarFooter,
+	attachMainWindowZoomBridge,
+	buildFocusedTargetReadExpression,
+	caseDriverArgv,
 	controlArchivePaths,
 	controlElectronPlan,
 	controlPredatesAskScrollFix,
@@ -43,6 +49,7 @@ import {
 	controlReusePlan,
 	describeMainPreloadReuse,
 	describePressRead,
+	evaluateFocusedTargetPredicate,
 	legHasAskBarFromEnv,
 	pressWhenActionable,
 	probeCommit,
@@ -51,6 +58,9 @@ import {
 	railCloseReading,
 	resolveAsksControl,
 	revisionHasAskBar,
+	runModernAskScrollViewportDiagnostic,
+	sanitizeDiagnosticFrameLabel,
+	selectNearestZoomStep,
 } from "./asks-app-regression.mjs";
 import { categoryOf, flagsFor } from "./ci-scope.mjs";
 
@@ -3904,4 +3914,817 @@ export default { useState, useEffect, useLayoutEffect, useInsertionEffect, useRe
 			else globalThis[key] = value;
 		}
 	}
+});
+
+const DIAG_FRAME_LABEL_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const DIAG_HIT_OTHER_RE = /hit_owned_by_other/;
+const DIAG_OWNER_NONCE_RE = /"([0-9a-f]{24})"/;
+const DIAG_ORACLE_BLOCKED_RE = /BLOCKED \(oracle_controls_failed\)/;
+
+test("viewport diagnostic helpers: argv scoping, frame label compliance, nearest zoom selection, and shared predicate", () => {
+	assert.deepEqual(
+		caseDriverArgv("asks-scroll", "control", "/tmp/r", "/tmp/o", {
+			ASKS_CONTROL_HAS_ASK_BAR: "1",
+		}),
+		[
+			"--backend",
+			"http://127.0.0.1:8080",
+			"--backend-records",
+			"/tmp/r",
+			"--out",
+			"/tmp/o",
+			"--window-size",
+			MODERN_ASK_SCROLL_WINDOW_SIZE,
+		],
+		"modern asks-scroll passes --window-size around 880 DIP",
+	);
+	assert.equal(
+		caseDriverArgv("asks-scroll", "control", "/tmp/r", "/tmp/o", {
+			ASKS_CONTROL_HAS_ASK_BAR: "0",
+		}).includes("--window-size"),
+		false,
+		"legacy drawer asks-scroll keeps default window size",
+	);
+	assert.equal(
+		caseDriverArgv("asks", "candidate", "/tmp/r", "/tmp/o", {
+			ASKS_CANDIDATE_HAS_ASK_BAR: "1",
+		}).includes("--window-size"),
+		false,
+		"non-asks-scroll cases keep default window size",
+	);
+
+	const label = sanitizeDiagnosticFrameLabel(
+		"candidate",
+		"emu440",
+		2,
+		"data-lo-ask-bar-minimize",
+	);
+	assert.match(label, DIAG_FRAME_LABEL_RE);
+	assert.equal(label, "candidate-diag-emu440-s2-minimize");
+
+	assert.equal(
+		selectNearestZoomStep([
+			{ step: 0, zoomFactor: 1, innerWidth: 880 },
+			{ step: 9, zoomFactor: 1.9, innerWidth: 463 },
+			{ step: 10, zoomFactor: 2.0, innerWidth: 440 },
+		])?.step,
+		10,
+	);
+	const nearest = selectNearestZoomStep([
+		{ step: 0, zoomFactor: 1, innerWidth: 800 },
+		{ step: 8, zoomFactor: 1.8, innerWidth: 444 },
+		{ step: 9, zoomFactor: 1.9, innerWidth: 421 },
+	]);
+	assert.equal(nearest?.step, 8);
+	assert.equal(nearest?.deltaPx, 4);
+
+	const baseReading = {
+		present: true,
+		inAskSurface: true,
+		role: "button",
+		accessibleName: "Minimize",
+		intersects: true,
+		visibleArea: 480,
+		samples: [
+			{
+				kind: "clipped-center",
+				x: 420,
+				y: 520,
+				ownedByTarget: true,
+				topHit: {
+					summary: 'button[data-lo-ask-bar-minimize]("Minimize")',
+					dataMarkers: { "data-lo-ask-bar-minimize": "" },
+				},
+			},
+		],
+		legacyProbe: { ownedByTarget: true, covered: false },
+	};
+	assert.equal(evaluateFocusedTargetPredicate(baseReading).pass, true);
+	const occluded = evaluateFocusedTargetPredicate({
+		...baseReading,
+		samples: [
+			{
+				kind: "clipped-center",
+				x: 420,
+				y: 520,
+				ownedByTarget: false,
+				topHit: {
+					summary: `div[${DIAGNOSTIC_COVER_ATTR}]`,
+					dataMarkers: { [DIAGNOSTIC_COVER_ATTR]: DIAGNOSTIC_COVER_VALUE },
+				},
+			},
+		],
+		legacyProbe: { ownedByTarget: true, covered: false },
+	});
+	assert.equal(occluded.pass, false);
+	assert.equal(occluded.legacyProbeMismatch, true);
+	assert.match(occluded.reasons.join(","), DIAG_HIT_OTHER_RE);
+	assert.equal(
+		evaluateFocusedTargetPredicate({
+			...baseReading,
+			visibleArea: 0,
+			intersects: false,
+		}).pass,
+		false,
+	);
+	assert.equal(
+		evaluateFocusedTargetPredicate({ ...baseReading, accessibleName: "" }).pass,
+		false,
+	);
+});
+
+test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, and MenuItem.click(event, win, webContents)", async () => {
+	const makeMockEnv = ({
+		actualPid = 4242,
+		visible = false,
+		ownerMatches = true,
+		hasZoomMenu = true,
+	} = {}) => {
+		let rendererOwner = null;
+		let zoom = 1;
+		const menuCalls = [];
+		let mainClosed = false;
+		const win = {
+			id: 7,
+			isDestroyed: () => false,
+			isVisible: () => visible,
+			isFocused: () => false,
+			getTitle: () => "Local Operator",
+			getBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			webContents: {
+				getURL: () => "file:///app/out/renderer/index.html#/chat",
+				getZoomFactor: () => zoom,
+				executeJavaScript: async () => (ownerMatches ? rendererOwner : "wrong"),
+			},
+		};
+		const items = {
+			"app-actual-size": {
+				id: "app-actual-size",
+				label: "Actual Size",
+				accelerator: "CmdOrCtrl+0",
+				enabled: true,
+				click(event, targetWin, targetWc) {
+					menuCalls.push({
+						id: "app-actual-size",
+						eventIsObject: Boolean(event && typeof event === "object"),
+						targetMatchesWin: targetWin === win,
+						targetMatchesWc: targetWc === win.webContents,
+					});
+					if (targetWin === win) zoom = 1;
+				},
+			},
+			...(hasZoomMenu
+				? {
+						"app-zoom-in": {
+							id: "app-zoom-in",
+							label: "Zoom In",
+							accelerator: "CmdOrCtrl+Plus",
+							enabled: true,
+							click(event, targetWin, targetWc) {
+								menuCalls.push({
+									id: "app-zoom-in",
+									eventIsObject: Boolean(event && typeof event === "object"),
+									targetMatchesWin: targetWin === win,
+									targetMatchesWc: targetWc === win.webContents,
+								});
+								if (targetWin === win) zoom = Number((zoom + 0.1).toFixed(4));
+							},
+						},
+					}
+				: {}),
+		};
+		const fakeElectron = {
+			BrowserWindow: {
+				getAllWindows: () => [win],
+				fromId: (id) => (id === win.id ? win : null),
+			},
+			Menu: {
+				getApplicationMenu: () => ({
+					getMenuItemById: (id) => items[id] ?? null,
+				}),
+			},
+		};
+		const fakeProcess = {
+			pid: actualPid,
+			mainModule: {
+				require: (name) => (name === "electron" ? fakeElectron : null),
+			},
+		};
+		const cdp = {
+			evaluate: async (expr) => {
+				if (expr.includes("claimDiagnosticWindowOwner")) {
+					const m = expr.match(DIAG_OWNER_NONCE_RE);
+					rendererOwner = m?.[1] ?? null;
+					return {
+						href: "file:///app/out/renderer/index.html#/chat",
+						title: "Local Operator",
+					};
+				}
+				if (expr.includes("clearDiagnosticWindowOwner")) {
+					rendererOwner = null;
+					return true;
+				}
+				return null;
+			},
+		};
+		const attachNode = async () => ({
+			evaluate: async (expr) => {
+				const fn = new Function("process", `return (${expr});`);
+				return await fn(fakeProcess);
+			},
+			close: () => {
+				mainClosed = true;
+			},
+		});
+		return {
+			cdp,
+			attachNode,
+			menuCalls,
+			state: () => ({ rendererOwner, zoom, mainClosed }),
+		};
+	};
+
+	const pidMismatch = makeMockEnv({ actualPid: 9999 });
+	const badPid = await attachMainWindowZoomBridge({
+		app: { pid: 4242, inspectPort: 9229 },
+		attachNode: pidMismatch.attachNode,
+		cdp: pidMismatch.cdp,
+	});
+	assert.equal(badPid.ok, false);
+	assert.equal(badPid.blocked, "pid_mismatch");
+	assert.equal(pidMismatch.state().mainClosed, true);
+	assert.equal(pidMismatch.state().rendererOwner, null);
+
+	const visibleWin = makeMockEnv({ visible: true });
+	const badVis = await attachMainWindowZoomBridge({
+		app: { pid: 4242, inspectPort: 9229 },
+		attachNode: visibleWin.attachNode,
+		cdp: visibleWin.cdp,
+	});
+	assert.equal(badVis.ok, false);
+	assert.equal(badVis.blocked, "matched_window_visible");
+
+	const missingMenu = makeMockEnv({ hasZoomMenu: false });
+	const badMenu = await attachMainWindowZoomBridge({
+		app: { pid: 4242, inspectPort: 9229 },
+		attachNode: missingMenu.attachNode,
+		cdp: missingMenu.cdp,
+	});
+	assert.equal(badMenu.ok, false);
+	assert.equal(badMenu.blocked, "required_view_menu_items_unavailable");
+
+	const okEnv = makeMockEnv();
+	const bound = await attachMainWindowZoomBridge({
+		app: { pid: 4242, inspectPort: 9229 },
+		attachNode: okEnv.attachNode,
+		cdp: okEnv.cdp,
+	});
+	assert.equal(bound.ok, true);
+	assert.equal(okEnv.state().rendererOwner, null);
+	const zoomed = await bound.invokeMenu("app-zoom-in");
+	assert.equal(zoomed.ok, true);
+	assert.equal(zoomed.beforeZoom, 1);
+	assert.equal(zoomed.afterZoom, 1.1);
+	assert.deepEqual(okEnv.menuCalls[0], {
+		id: "app-zoom-in",
+		eventIsObject: true,
+		targetMatchesWin: true,
+		targetMatchesWc: true,
+	});
+	const reset = await bound.invokeMenu("app-actual-size");
+	assert.equal(reset.ok, true);
+	assert.equal(reset.afterZoom, 1);
+	bound.close();
+	assert.equal(okEnv.state().mainClosed, true);
+});
+
+test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and emulated 440 with oracle controls and bounded teardown", async () => {
+	const makeDiagHarness = ({ coverBreaksNegative = false } = {}) => {
+		const state = {
+			zoom: 1,
+			emulated: null,
+			coverMounted: false,
+			stepIndex: -1,
+			mainClosed: false,
+			emulationClearCount: 0,
+			capturedLabels: [],
+			written: {},
+		};
+		const stops = [
+			{
+				marker: "data-lo-ask-bar-next",
+				zone: "header",
+				role: "button",
+				name: "Next question",
+			},
+			{
+				marker: "data-lo-ask-bar-dismiss",
+				zone: "header",
+				role: "button",
+				name: "Dismiss options",
+			},
+			{
+				marker: "data-lo-ask-bar-minimize",
+				zone: "header",
+				role: "button",
+				name: "Minimize",
+			},
+			{
+				marker: "data-ask-option",
+				zone: "body",
+				role: "button",
+				name: "Decision 1, option 1",
+			},
+		];
+		const cssWidth = () =>
+			state.emulated ? state.emulated.width : Math.round(880 / state.zoom);
+		const cssHeight = () =>
+			state.emulated ? state.emulated.height : Math.round(900 / state.zoom);
+		let rendererOwner = null;
+		const win = {
+			id: 11,
+			isDestroyed: () => false,
+			isVisible: () => false,
+			isFocused: () => false,
+			getTitle: () => "Local Operator",
+			getBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			webContents: {
+				getURL: () => "file:///app/out/renderer/index.html#/chat",
+				getZoomFactor: () => state.zoom,
+				executeJavaScript: async () => rendererOwner,
+			},
+		};
+		const fakeElectron = {
+			BrowserWindow: {
+				getAllWindows: () => [win],
+				fromId: (id) => (id === win.id ? win : null),
+			},
+			Menu: {
+				getApplicationMenu: () => ({
+					getMenuItemById: (id) =>
+						id === "app-actual-size"
+							? {
+									id,
+									label: "Actual Size",
+									enabled: true,
+									click: (_e, w) => {
+										if (w === win) state.zoom = 1;
+									},
+								}
+							: id === "app-zoom-in"
+								? {
+										id,
+										label: "Zoom In",
+										enabled: true,
+										click: (_e, w) => {
+											if (w === win)
+												state.zoom = Number((state.zoom + 0.1).toFixed(4));
+										},
+									}
+								: null,
+				}),
+			},
+		};
+		const fakeProcess = {
+			pid: 5150,
+			mainModule: {
+				require: (name) => (name === "electron" ? fakeElectron : null),
+			},
+		};
+		const cdp = {
+			send: async (method, params) => {
+				if (method === "Emulation.setDeviceMetricsOverride") {
+					state.emulated = { width: params.width, height: params.height };
+					return { result: {} };
+				}
+				if (method === "Emulation.clearDeviceMetricsOverride") {
+					state.emulated = null;
+					state.emulationClearCount += 1;
+					return { result: {} };
+				}
+				if (method === "Runtime.evaluate") {
+					return { result: { result: { objectId: "obj-1" } } };
+				}
+				if (method === "Accessibility.getPartialAXTree") {
+					const stop = stops[state.stepIndex] ?? stops[0];
+					return {
+						result: {
+							nodes: [
+								{
+									ignored: false,
+									role: { value: stop.role },
+									name: { value: stop.name },
+								},
+							],
+						},
+					};
+				}
+				return { result: {} };
+			},
+			evaluate: async (expr) => {
+				if (expr.includes("claimDiagnosticWindowOwner")) {
+					const m = expr.match(DIAG_OWNER_NONCE_RE);
+					rendererOwner = m?.[1] ?? null;
+					return {
+						href: "file:///app/out/renderer/index.html#/chat",
+						title: "Local Operator",
+					};
+				}
+				if (
+					expr.includes("clearDiagnosticWindowOwner") ||
+					expr.includes(
+						"Reflect.deleteProperty(globalThis, '__loDiagWindowOwner'",
+					)
+				) {
+					rendererOwner = null;
+					return true;
+				}
+				if (expr.includes("readDiagnosticRendererViewport")) {
+					return {
+						innerWidth: cssWidth(),
+						innerHeight: cssHeight(),
+						outerWidth: 880,
+						outerHeight: 900,
+						devicePixelRatio: 2,
+						visualViewport: {
+							width: cssWidth(),
+							height: cssHeight(),
+							scale: 1,
+						},
+						scrollWidth: cssWidth(),
+						clientWidth: cssWidth(),
+					};
+				}
+				if (expr.includes("injectDiagnosticOcclusionCover")) {
+					state.coverMounted = true;
+					return {
+						mounted: true,
+						box: { left: 408, top: 488, width: 24, height: 24 },
+					};
+				}
+				if (expr.includes("removeDiagnosticOcclusionCover")) {
+					const had = state.coverMounted ? 1 : 0;
+					state.coverMounted = false;
+					return { removed: had, remaining: 0 };
+				}
+				if (expr.includes("readFocusedAskTargetDiagnostic")) {
+					const stop = stops[state.stepIndex] ?? stops[0];
+					const isEmulatedMinimizeClipped =
+						Boolean(state.emulated) &&
+						stop.marker === "data-lo-ask-bar-minimize";
+					const coveredBySynthetic = state.coverMounted && !coverBreaksNegative;
+					const owned = !coveredBySynthetic && !isEmulatedMinimizeClipped;
+					const topHit = coveredBySynthetic
+						? {
+								summary: `div[${DIAGNOSTIC_COVER_ATTR}]`,
+								dataMarkers: {
+									[DIAGNOSTIC_COVER_ATTR]: DIAGNOSTIC_COVER_VALUE,
+								},
+								closestSurface: {
+									tag: "div",
+									marker: DIAGNOSTIC_COVER_ATTR,
+									value: DIAGNOSTIC_COVER_VALUE,
+								},
+							}
+						: isEmulatedMinimizeClipped
+							? {
+									summary: 'div[data-tour-tag="pane-row"]',
+									dataMarkers: { "data-tour-tag": "pane-row" },
+									closestSurface: {
+										tag: "div",
+										marker: "data-tour-tag",
+										value: "pane-row",
+									},
+								}
+							: {
+									summary: `button[${stop.marker}]("${stop.name}")`,
+									dataMarkers: { [stop.marker]: "" },
+									closestSurface: {
+										tag: "section",
+										marker: "data-lo-ask-bar",
+										value: "expanded",
+									},
+								};
+					return {
+						present: true,
+						tag: "button",
+						inAskSurface: true,
+						inBar: true,
+						inBody: stop.zone === "body",
+						isPrimary: false,
+						isOption: stop.zone === "body",
+						zone: stop.zone,
+						markers: { own: { [stop.marker]: "" }, primary: stop.marker },
+						domRole: stop.role,
+						domName: { resolved: stop.name },
+						focusVisible: state.stepIndex > 0,
+						rawRect: {
+							left: 400,
+							top: 500,
+							right: 428,
+							bottom: 528,
+							width: 28,
+							height: 28,
+						},
+						clippedRect: {
+							left: 400,
+							top: 500,
+							right: 428,
+							bottom: 528,
+							width: 28,
+							height: 28,
+						},
+						rawArea: 784,
+						visibleArea: 784,
+						visibleRatio: 1,
+						intersects: true,
+						clipAncestors: [
+							{
+								tag: "div",
+								markers: { "data-tour-tag": "pane-row" },
+								overflowX: "clip",
+								overflowY: "clip",
+								clipsElementX: isEmulatedMinimizeClipped,
+								clipsElementY: false,
+							},
+						],
+						samples: [
+							{
+								kind: "clipped-center",
+								x: 414,
+								y: 514,
+								ownedByTarget: owned,
+								topHit,
+								hitStack: [topHit],
+							},
+						],
+						legacyProbe: {
+							x: 414,
+							y: 514,
+							valid: true,
+							ownedByTarget: owned,
+							covered: !owned,
+							topHit,
+						},
+						surfaces: {},
+						scrollTop: 0,
+					};
+				}
+				return true;
+			},
+		};
+		const ctx = {
+			kind: "control",
+			cdp,
+			app: { pid: 5150, inspectPort: 9229 },
+			attachNode: async () => ({
+				evaluate: async (expr) => {
+					const fn = new Function("process", `return (${expr});`);
+					return await fn(fakeProcess);
+				},
+				close: () => {
+					state.mainClosed = true;
+				},
+			}),
+			captureDiagnostic: async (label) => {
+				state.capturedLabels.push(label);
+				return { label };
+			},
+			writeDiagnostic: (filename, payload) => {
+				state.written[filename] = structuredClone(payload);
+				return `/tmp/${filename}`;
+			},
+		};
+		const helpers = {
+			waitMs: async () => {},
+			resetScroll: async () => {},
+			focusOn: async () => {
+				state.stepIndex = 0;
+				return true;
+			},
+			keyPress: async () => {
+				state.stepIndex += 1;
+			},
+		};
+		return { ctx, helpers, state };
+	};
+
+	const good = makeDiagHarness();
+	const receipt = await runModernAskScrollViewportDiagnostic(
+		good.ctx,
+		good.helpers,
+	);
+	assert.equal(receipt.status, "COMPLETE");
+	assert.equal(receipt.oracleControls.ok, true);
+	assert.equal(receipt.oracleControls.countedAsProductFailure, false);
+	assert.equal(
+		receipt.oracleControls.coverNegative.sawSyntheticCoverOwner,
+		true,
+	);
+	assert.equal(receipt.oracleControls.recovery.pass, true);
+	assert.equal(receipt.zoomMemo.selectedStep, 10);
+	assert.equal(receipt.zoomMemo.measuredInnerWidth, 440);
+	assert.equal(receipt.modes.actual_size.summary.headerFailedCount, 0);
+	assert.equal(receipt.modes.app_zoom.summary.headerFailedCount, 0);
+	assert.equal(receipt.modes.emulated_440x1024.summary.headerFailedCount, 1);
+	assert.equal(good.state.coverMounted, false, "cover removed in finally");
+	assert.equal(good.state.zoom, 1, "zoom restored to Actual Size in finally");
+	assert.equal(good.state.emulated, null, "emulation cleared in finally");
+	assert.equal(good.state.mainClosed, true, "inspector closed in finally");
+	assert(
+		good.state.written["viewport-diagnostic.json"]?.status === "COMPLETE",
+		"receipt persisted to output directory",
+	);
+	assert(
+		good.state.capturedLabels.length >= 10,
+		"focused diagnostic frames persisted across all three modes",
+	);
+
+	const brokenNeg = makeDiagHarness({ coverBreaksNegative: true });
+	await assert.rejects(
+		() =>
+			runModernAskScrollViewportDiagnostic(brokenNeg.ctx, brokenNeg.helpers),
+		DIAG_ORACLE_BLOCKED_RE,
+	);
+	assert.equal(
+		brokenNeg.state.written["viewport-diagnostic.json"]?.status,
+		"BLOCKED",
+	);
+	assert.equal(brokenNeg.state.coverMounted, false);
+	assert.equal(brokenNeg.state.zoom, 1);
+	assert.equal(brokenNeg.state.mainClosed, true);
+});
+
+test("buildFocusedTargetReadExpression parses cleanly and computes clip ancestors, intersection, and hit owner", () => {
+	const expr = buildFocusedTargetReadExpression();
+	const fn = new Function(
+		"document",
+		"window",
+		"getComputedStyle",
+		`return (${expr});`,
+	);
+	const paneRow = {
+		tagName: "DIV",
+		id: "",
+		attributes: [{ name: "data-tour-tag", value: "pane-row" }],
+		scrollLeft: 0,
+		scrollTop: 0,
+		scrollWidth: 480,
+		clientWidth: 440,
+		parentElement: null,
+		textContent: "",
+		getAttribute: (name) => (name === "data-tour-tag" ? "pane-row" : null),
+		hasAttribute: (name) => name === "data-tour-tag",
+		matches: (sel) => sel.includes('data-tour-tag="pane-row"'),
+		contains: () => true,
+		closest: () => paneRow,
+		getBoundingClientRect: () => ({
+			left: 0,
+			top: 0,
+			right: 440,
+			bottom: 900,
+			width: 440,
+			height: 900,
+		}),
+	};
+	const body = {
+		tagName: "DIV",
+		id: "",
+		attributes: [{ name: "data-lo-ask-bar-body", value: "" }],
+		scrollLeft: 0,
+		scrollTop: 0,
+		scrollWidth: 460,
+		clientWidth: 460,
+		parentElement: paneRow,
+		textContent: "",
+		getAttribute: () => null,
+		hasAttribute: (name) => name === "data-lo-ask-bar-body",
+		matches: (sel) => sel.includes("data-lo-ask-bar-body"),
+		contains: () => false,
+		closest: () => bar,
+		getBoundingClientRect: () => ({
+			left: 16,
+			top: 560,
+			right: 464,
+			bottom: 760,
+			width: 448,
+			height: 200,
+		}),
+	};
+	const bar = {
+		tagName: "SECTION",
+		id: "",
+		attributes: [
+			{ name: "data-lo-ask-bar", value: "expanded" },
+			{ name: "data-lo-ask-surfaces", value: "" },
+		],
+		scrollLeft: 0,
+		scrollTop: 0,
+		scrollWidth: 464,
+		clientWidth: 464,
+		parentElement: paneRow,
+		textContent: "",
+		getAttribute: (name) => (name === "data-lo-ask-bar" ? "expanded" : null),
+		hasAttribute: (name) =>
+			name === "data-lo-ask-bar" || name === "data-lo-ask-surfaces",
+		matches: (sel) => sel.includes("data-lo-ask-bar"),
+		contains: (node) => node === btn || node === body || node === bar,
+		closest: () => bar,
+		getBoundingClientRect: () => ({
+			left: 16,
+			top: 510,
+			right: 464,
+			bottom: 810,
+			width: 448,
+			height: 300,
+		}),
+	};
+	const btn = {
+		tagName: "BUTTON",
+		id: "",
+		attributes: [
+			{ name: "data-lo-ask-bar-minimize", value: "" },
+			{ name: "aria-label", value: "Minimize" },
+		],
+		parentElement: bar,
+		textContent: "",
+		getAttribute: (name) =>
+			name === "aria-label"
+				? "Minimize"
+				: name === "data-lo-ask-bar-minimize"
+					? ""
+					: null,
+		hasAttribute: (name) =>
+			name === "data-lo-ask-bar-minimize" || name === "aria-label",
+		matches: (sel) => sel === ":focus-visible",
+		contains: (node) => node === btn,
+		closest: (sel) =>
+			sel.includes("data-lo-ask-surfaces") || sel.includes("data-lo-ask-bar")
+				? bar
+				: null,
+		getBoundingClientRect: () => ({
+			left: 428,
+			top: 518,
+			right: 456,
+			bottom: 546,
+			width: 28,
+			height: 28,
+		}),
+	};
+	const doc = {
+		body: {},
+		documentElement: {},
+		activeElement: btn,
+		getElementById: () => null,
+		querySelector: (sel) => {
+			if (sel === '[data-tour-tag="pane-row"]') return paneRow;
+			if (sel === '[data-lo-ask-bar="expanded"]') return bar;
+			if (sel === '[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]')
+				return body;
+			return null;
+		},
+		elementFromPoint: (x) => (x < 440 ? btn : paneRow),
+		elementsFromPoint: (x) => (x < 440 ? [btn, bar, paneRow] : [paneRow]),
+	};
+	const win = { innerWidth: 440, innerHeight: 900, devicePixelRatio: 2 };
+	const gcs = (node) =>
+		node === paneRow
+			? { overflowX: "clip", overflowY: "clip", clipPath: "none" }
+			: {
+					overflowX: "visible",
+					overflowY: "visible",
+					clipPath: "none",
+					outlineStyle: "solid",
+					outlineWidth: "2px",
+					outlineColor: "rgb(0, 0, 0)",
+					boxShadow: "none",
+				};
+
+	const result = fn(doc, win, gcs);
+	assert.equal(result.present, true);
+	assert.equal(result.zone, "header");
+	assert.equal(result.markers.primary, "data-lo-ask-bar-minimize");
+	assert.equal(result.domRole, "button");
+	assert.equal(result.domName.resolved, "Minimize");
+	assert.equal(result.focusVisible, true);
+	assert.equal(result.clippedRect.left, 428);
+	assert.equal(result.clippedRect.right, 440);
+	assert.equal(result.visibleArea, 336);
+	assert.equal(
+		result.clipAncestors.some(
+			(anc) => anc.overflowX === "clip" && anc.clipsElementX === true,
+		),
+		true,
+	);
+	assert.equal(result.samples[0].ownedByTarget, true);
+	assert.equal(
+		evaluateFocusedTargetPredicate({
+			...result,
+			role: result.domRole,
+			accessibleName: result.domName.resolved,
+		}).pass,
+		true,
+	);
 });

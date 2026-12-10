@@ -1470,6 +1470,1610 @@ async function driveModernAskBarAsks(ctx) {
 }
 
 /**
+ * Real DIP window requested for modern `asks-scroll` diagnostic runs via the
+ * existing driver `--window-size` flag (`WINDOW_MIN_WIDTH = 800`,
+ * `WINDOW_MIN_HEIGHT = 600`; default `1380x900`). At 880 DIP wide, 10 real
+ * View -> Zoom In (`+0.1`) steps reach 2.0x = 440 CSS px without exceeding the
+ * default height or dipping below the 800x600 window floor.
+ */
+export const MODERN_ASK_SCROLL_WINDOW_SIZE = "880x900";
+export const MODERN_ASK_SCROLL_TARGET_WIDTH = 440;
+export const MODERN_ASK_SCROLL_MAX_ZOOM_STEPS = 20;
+export const DIAGNOSTIC_COVER_ATTR = "data-lo-diag-cover";
+export const DIAGNOSTIC_COVER_VALUE = "synthetic-occlusion-control";
+
+const DIAGNOSTIC_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const DIAGNOSTIC_FRAME_LABEL_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const DIAGNOSTIC_SLUG_NON_ALNUM_RE = /[^a-z0-9_-]+/g;
+const DIAGNOSTIC_SLUG_EDGE_DASH_RE = /^-+|-+$/g;
+const DIAGNOSTIC_PREFIX_ASK_BAR_RE = /^data-lo-ask-bar-/;
+const DIAGNOSTIC_PREFIX_DATA_RE = /^data-(?:lo-|ask-)?/;
+const DIAGNOSTIC_ZOOM_EPSILON = 0.005;
+
+/**
+ * CLI flags appended to `process.argv` before `runCase` dynamically imports
+ * `scripts/renderer-driver.mjs` (which parses `--window-size` at import time).
+ * Only modern Ask Bar `asks-scroll` requests the 880x900 DIP window; legacy
+ * drawer legs and every other case keep the untouched default window size.
+ */
+export function caseDriverArgv(
+	scenarioName,
+	kind,
+	records,
+	output,
+	env = process.env,
+) {
+	const argv = [
+		"--backend",
+		"http://127.0.0.1:8080",
+		"--backend-records",
+		records,
+		"--out",
+		output,
+	];
+	if (scenarioName === "asks-scroll" && legHasAskBarFromEnv(kind, env)) {
+		argv.push("--window-size", MODERN_ASK_SCROLL_WINDOW_SIZE);
+	}
+	return argv;
+}
+
+/**
+ * Produce a strict `dev-driver-ipc.ts` `FRAME_LABEL`-valid label
+ * (`/^[a-z0-9][a-z0-9_-]{0,63}$/`) for diagnostic focused-control captures.
+ */
+export function sanitizeDiagnosticFrameLabel(kind, mode, stepIndex, marker) {
+	const rawSlug = String(marker ?? "el")
+		.toLowerCase()
+		.replace(DIAGNOSTIC_PREFIX_ASK_BAR_RE, "")
+		.replace(DIAGNOSTIC_PREFIX_DATA_RE, "")
+		.replace(DIAGNOSTIC_SLUG_NON_ALNUM_RE, "-")
+		.replace(DIAGNOSTIC_SLUG_EDGE_DASH_RE, "")
+		.slice(0, 20);
+	const slug = rawSlug || "el";
+	const raw = `${String(kind).toLowerCase()}-diag-${String(mode).toLowerCase()}-s${stepIndex}-${slug}`;
+	const cleaned = raw
+		.replace(DIAGNOSTIC_SLUG_NON_ALNUM_RE, "-")
+		.replace(DIAGNOSTIC_SLUG_EDGE_DASH_RE, "")
+		.slice(0, 64);
+	assert(
+		DIAGNOSTIC_FRAME_LABEL_RE.test(cleaned),
+		`invalid diagnostic frame label derived from (${kind}, ${mode}, ${stepIndex}, ${marker}): ${cleaned}`,
+	);
+	return cleaned;
+}
+
+/**
+ * Choose the observed real-zoom step nearest to `targetWidth` CSS px without
+ * inventing exact equality. Ties prefer the step at or below `targetWidth`.
+ */
+export function selectNearestZoomStep(
+	steps,
+	targetWidth = MODERN_ASK_SCROLL_TARGET_WIDTH,
+) {
+	const valid = (steps ?? []).filter(
+		(entry) =>
+			entry &&
+			typeof entry.innerWidth === "number" &&
+			Number.isFinite(entry.innerWidth) &&
+			entry.innerWidth > 0 &&
+			typeof entry.zoomFactor === "number" &&
+			Number.isFinite(entry.zoomFactor) &&
+			entry.zoomFactor > 0,
+	);
+	if (valid.length === 0) return null;
+	let best = valid[0];
+	let bestDistance = Math.abs(best.innerWidth - targetWidth);
+	for (const candidate of valid.slice(1)) {
+		const distance = Math.abs(candidate.innerWidth - targetWidth);
+		const tiePreferNarrow =
+			distance === bestDistance &&
+			candidate.innerWidth <= targetWidth &&
+			best.innerWidth > targetWidth;
+		if (distance < bestDistance || tiePreferNarrow) {
+			best = candidate;
+			bestDistance = distance;
+		}
+	}
+	return {
+		...best,
+		targetWidth,
+		deltaPx: best.innerWidth - targetWidth,
+		absDeltaPx: bestDistance,
+	};
+}
+
+/**
+ * Single shared visibility + hit-ownership predicate for diagnostic Tab stops
+ * AND the positive / synthetic-cover-negative / recovery oracle controls.
+ *
+ * Requires a named, role-identified control on `[data-lo-ask-surfaces]` with a
+ * positive clipped intersection (viewport + body when applicable + real clip
+ * ancestors) whose clipped center hit-tests to itself or a descendant.
+ */
+export function evaluateFocusedTargetPredicate(reading) {
+	const reasons = [];
+	if (!reading || reading.present !== true) {
+		return {
+			pass: false,
+			reasons: ["no_focused_element"],
+			centerPoint: null,
+			topHit: null,
+			legacyProbeMismatch: false,
+		};
+	}
+	if (reading.inAskSurface !== true) {
+		reasons.push("outside_ask_surface");
+	}
+	if (
+		typeof reading.accessibleName !== "string" ||
+		reading.accessibleName.trim().length === 0
+	) {
+		reasons.push("unnamed_target");
+	}
+	if (typeof reading.role !== "string" || reading.role.trim().length === 0) {
+		reasons.push("missing_role");
+	}
+	if (
+		reading.intersects !== true ||
+		typeof reading.visibleArea !== "number" ||
+		!(reading.visibleArea > 0)
+	) {
+		reasons.push("zero_clipped_intersection");
+	}
+	const centerSample = Array.isArray(reading.samples)
+		? (reading.samples.find((entry) => entry.kind === "clipped-center") ?? null)
+		: null;
+	if (!centerSample) {
+		reasons.push("no_sampled_point");
+	} else if (centerSample.ownedByTarget !== true) {
+		reasons.push(
+			`hit_owned_by_other:${centerSample.topHit?.summary ?? "nothing"}`,
+		);
+	}
+	const legacyProbeMismatch = Boolean(
+		centerSample &&
+			reading.legacyProbe &&
+			typeof reading.legacyProbe.ownedByTarget === "boolean" &&
+			reading.legacyProbe.ownedByTarget !== centerSample.ownedByTarget,
+	);
+	return {
+		pass: reasons.length === 0,
+		reasons,
+		centerPoint: centerSample ? { x: centerSample.x, y: centerSample.y } : null,
+		topHit: centerSample?.topHit ?? null,
+		legacyProbeMismatch,
+	};
+}
+
+export function buildFocusedTargetReadExpression() {
+	return `(() => {
+		/* readFocusedAskTargetDiagnostic */
+		const round2 = (n) => Math.round(n * 100) / 100;
+		const rectOf = (r) => ({
+			left: round2(r.left),
+			top: round2(r.top),
+			right: round2(r.right),
+			bottom: round2(r.bottom),
+			width: round2(r.width),
+			height: round2(r.height),
+		});
+		const intersect = (a, b) => {
+			const left = Math.max(a.left, b.left);
+			const top = Math.max(a.top, b.top);
+			const right = Math.min(a.right, b.right);
+			const bottom = Math.min(a.bottom, b.bottom);
+			return {
+				left: round2(left),
+				top: round2(top),
+				right: round2(right),
+				bottom: round2(bottom),
+				width: round2(Math.max(0, right - left)),
+				height: round2(Math.max(0, bottom - top)),
+			};
+		};
+		const dataMarkersOf = (node) => {
+			const out = {};
+			if (!node?.attributes) return out;
+			for (const attr of node.attributes) {
+				if (
+					attr.name.startsWith("data-lo-") ||
+					attr.name.startsWith("data-ask-") ||
+					attr.name === "data-tour-tag" ||
+					attr.name === "data-testid" ||
+					attr.name.startsWith("data-ci-")
+				) {
+					out[attr.name] = attr.value;
+				}
+			}
+			return out;
+		};
+		const primaryMarkerOf = (markers) => {
+			const keys = Object.keys(markers);
+			return (
+				keys.find(
+					(k) => k.startsWith("data-lo-ask-bar-") && k !== "data-lo-ask-bar-collapse",
+				) ??
+				keys.find((k) => k.startsWith("data-ask-option")) ??
+				keys.find((k) => k.startsWith("data-lo-")) ??
+				keys.find((k) => k === "data-tour-tag") ??
+				keys[0] ??
+				null
+			);
+		};
+		const closestSurfaceOf = (node) => {
+			if (!node || typeof node.closest !== "function") return null;
+			const surface = node.closest(
+				"[${DIAGNOSTIC_COVER_ATTR}], [data-lo-ask-bar-primary], [data-lo-ask-bar-body], [data-lo-ask-bar], [data-tour-tag], [data-right-canvas], [data-panel-rail-item]",
+			);
+			if (!surface) return null;
+			const markers = dataMarkersOf(surface);
+			const marker =
+				(surface.hasAttribute("${DIAGNOSTIC_COVER_ATTR}")
+					? "${DIAGNOSTIC_COVER_ATTR}"
+					: null) ??
+				primaryMarkerOf(markers);
+			return {
+				tag: surface.tagName.toLowerCase(),
+				marker,
+				value: marker ? (surface.getAttribute(marker) ?? "") : null,
+			};
+		};
+		const describeNode = (node, targetEl) => {
+			if (!node) return { present: false, ownedByTarget: false, summary: "nothing" };
+			const tag = node.tagName.toLowerCase();
+			const id = node.id || null;
+			const role = node.getAttribute("role");
+			const ariaLabel = node.getAttribute("aria-label");
+			const dataMarkers = dataMarkersOf(node);
+			const closestSurface = closestSurfaceOf(node);
+			const ownedByTarget = node === targetEl || targetEl.contains(node);
+			const textSnippet = (node.textContent ?? "")
+				.trim()
+				.replace(/\\s+/g, " ")
+				.slice(0, 40);
+			const primaryKey =
+				(Object.hasOwn(dataMarkers, "${DIAGNOSTIC_COVER_ATTR}")
+					? "${DIAGNOSTIC_COVER_ATTR}=" + dataMarkers["${DIAGNOSTIC_COVER_ATTR}"]
+					: null) ??
+				primaryMarkerOf(dataMarkers) ??
+				(closestSurface?.marker
+					? closestSurface.marker +
+						(closestSurface.value ? "=" + closestSurface.value : "")
+					: null);
+			const labelPart = ariaLabel
+				? '("' + ariaLabel.slice(0, 24) + '")'
+				: textSnippet
+					? '("' + textSnippet.slice(0, 24) + '")'
+					: "";
+			return {
+				present: true,
+				tag,
+				id,
+				role,
+				ariaLabel,
+				dataMarkers,
+				closestSurface,
+				ownedByTarget,
+				textSnippet,
+				summary: tag + (primaryKey ? "[" + primaryKey + "]" : "") + labelPart,
+			};
+		};
+		const surfaceBox = (selector) => {
+			const node = document.querySelector(selector);
+			if (!node) return null;
+			const cs = getComputedStyle(node);
+			return {
+				box: rectOf(node.getBoundingClientRect()),
+				overflowX: cs.overflowX,
+				overflowY: cs.overflowY,
+				scrollLeft: Math.round(node.scrollLeft),
+				scrollTop: Math.round(node.scrollTop),
+				scrollWidth: node.scrollWidth,
+				clientWidth: node.clientWidth,
+			};
+		};
+		const bar = document.querySelector('[data-lo-ask-bar="expanded"]');
+		const body = document.querySelector(
+			'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]',
+		);
+		const el = document.activeElement;
+		const surfaces = {
+			paneRow: surfaceBox('[data-tour-tag="pane-row"]'),
+			chatColumn: surfaceBox('[data-tour-tag="chat-column"]'),
+			askBar: surfaceBox('[data-lo-ask-bar="expanded"]'),
+			askBody: surfaceBox('[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]'),
+		};
+		if (!el || el === document.body) {
+			return {
+				present: false,
+				activeTag: el ? el.tagName.toLowerCase() : null,
+				surfaces,
+			};
+		}
+		const tag = el.tagName.toLowerCase();
+		const inAskSurface = Boolean(el.closest("[data-lo-ask-surfaces]"));
+		const inBar = Boolean(bar && bar.contains(el));
+		const inBody = Boolean(body && body.contains(el));
+		const isPrimary = el.matches("[data-lo-ask-bar-primary]");
+		const isOption = el.matches(
+			"button[data-ask-option], button[data-ask-option-other]",
+		);
+		const raw = el.getBoundingClientRect();
+		const bodyRect = body ? body.getBoundingClientRect() : null;
+		const zone = !inAskSurface
+			? "outside"
+			: inBody
+				? "body"
+				: (bodyRect && raw.top >= bodyRect.bottom - 1) || isPrimary
+					? "footer"
+					: "header";
+		const ownMarkers = dataMarkersOf(el);
+		const primaryMarker = primaryMarkerOf(ownMarkers);
+		const explicitRole = el.getAttribute("role");
+		const implicitRole =
+			tag === "button"
+				? "button"
+				: tag === "a" && el.hasAttribute("href")
+					? "link"
+					: tag === "textarea"
+						? "textbox"
+						: tag === "select"
+							? "combobox"
+							: tag === "input"
+								? el.type === "checkbox"
+									? "checkbox"
+									: el.type === "radio"
+										? "radio"
+										: el.type === "button" || el.type === "submit"
+											? "button"
+											: "textbox"
+								: null;
+		const ariaLabel = (el.getAttribute("aria-label") ?? "").trim();
+		const labelledByText = (el.getAttribute("aria-labelledby") ?? "")
+			.trim()
+			.split(/\\s+/)
+			.filter(Boolean)
+			.map((id) => (document.getElementById(id)?.textContent ?? "").trim())
+			.filter(Boolean)
+			.join(" ");
+		const title = (el.getAttribute("title") ?? "").trim();
+		const textContent = (el.textContent ?? "").trim().replace(/\\s+/g, " ");
+		const domResolvedName = ariaLabel || labelledByText || textContent || title;
+		const csEl = getComputedStyle(el);
+		const viewportBox = {
+			left: 0,
+			top: 0,
+			right: window.innerWidth,
+			bottom: window.innerHeight,
+		};
+		let viewportClipped = intersect(raw, viewportBox);
+		if (inBody && bodyRect) {
+			viewportClipped = intersect(viewportClipped, bodyRect);
+		}
+		let clipped = { ...viewportClipped };
+		const clipAncestors = [];
+		let cur = el.parentElement;
+		while (cur && cur !== document.documentElement) {
+			const cs = getComputedStyle(cur);
+			const clipsAxisX = cs.overflowX !== "visible";
+			const clipsAxisY = cs.overflowY !== "visible";
+			const hasClipPath = Boolean(cs.clipPath && cs.clipPath !== "none");
+			const isKeySurface = cur.matches(
+				'[data-tour-tag="pane-row"], [data-tour-tag="chat-column"], [data-lo-ask-bar], [data-lo-ask-bar-collapse], [data-lo-ask-bar-body]',
+			);
+			if (clipsAxisX || clipsAxisY || hasClipPath || isKeySurface) {
+				const ar = cur.getBoundingClientRect();
+				const clipsElementX =
+					clipsAxisX && (raw.left < ar.left - 0.5 || raw.right > ar.right + 0.5);
+				const clipsElementY =
+					clipsAxisY && (raw.top < ar.top - 0.5 || raw.bottom > ar.bottom + 0.5);
+				if (clipsAxisX) {
+					clipped = intersect(clipped, {
+						left: ar.left,
+						top: -1e9,
+						right: ar.right,
+						bottom: 1e9,
+					});
+				}
+				if (clipsAxisY) {
+					clipped = intersect(clipped, {
+						left: -1e9,
+						top: ar.top,
+						right: 1e9,
+						bottom: ar.bottom,
+					});
+				}
+				clipAncestors.push({
+					tag: cur.tagName.toLowerCase(),
+					markers: dataMarkersOf(cur),
+					overflowX: cs.overflowX,
+					overflowY: cs.overflowY,
+					clipPath: cs.clipPath,
+					scrollLeft: Math.round(cur.scrollLeft),
+					scrollTop: Math.round(cur.scrollTop),
+					scrollWidth: cur.scrollWidth,
+					clientWidth: cur.clientWidth,
+					box: rectOf(ar),
+					clipsElementX,
+					clipsElementY,
+				});
+			}
+			cur = cur.parentElement;
+		}
+		const rawArea = round2(Math.max(0, raw.width) * Math.max(0, raw.height));
+		const visibleArea = round2(
+			Math.max(0, clipped.width) * Math.max(0, clipped.height),
+		);
+		const visibleRatio =
+			rawArea > 0 ? Math.round((visibleArea / rawArea) * 10000) / 10000 : 0;
+		const intersects = clipped.width > 0 && clipped.height > 0;
+		const samplePoint = (kind, rawX, rawY) => {
+			const maxX = Math.max(0, window.innerWidth - 0.5);
+			const maxY = Math.max(0, window.innerHeight - 0.5);
+			const x = round2(Math.min(Math.max(0, rawX), maxX));
+			const y = round2(Math.min(Math.max(0, rawY), maxY));
+			const at = document.elementFromPoint(x, y);
+			const stack = document.elementsFromPoint(x, y).slice(0, 6);
+			return {
+				kind,
+				x,
+				y,
+				ownedByTarget: Boolean(at && (at === el || el.contains(at))),
+				topHit: describeNode(at, el),
+				hitStack: stack.map((node) => describeNode(node, el)),
+			};
+		};
+		const samples = [];
+		if (intersects) {
+			samples.push(
+				samplePoint(
+					"clipped-center",
+					(clipped.left + clipped.right) / 2,
+					(clipped.top + clipped.bottom) / 2,
+				),
+			);
+			if (clipped.width >= 6 && clipped.height >= 6) {
+				const dx = Math.min(2, clipped.width / 4);
+				const dy = Math.min(2, clipped.height / 4);
+				samples.push(
+					samplePoint("clipped-tl", clipped.left + dx, clipped.top + dy),
+					samplePoint("clipped-tr", clipped.right - dx, clipped.top + dy),
+					samplePoint("clipped-bl", clipped.left + dx, clipped.bottom - dy),
+					samplePoint("clipped-br", clipped.right - dx, clipped.bottom - dy),
+				);
+			}
+		}
+		const legacyLeft = Math.max(
+			raw.left,
+			inBody && bodyRect ? Math.max(bodyRect.left, 0) : 0,
+		);
+		const legacyRight = Math.min(
+			raw.right,
+			inBody && bodyRect
+				? Math.min(bodyRect.right, window.innerWidth)
+				: window.innerWidth,
+		);
+		const legacyX = Math.round((legacyLeft + legacyRight) / 2);
+		const legacyY = Math.round(raw.top + raw.height / 2);
+		const legacyValid = legacyRight > legacyLeft && raw.height > 0;
+		const legacyAt = legacyValid
+			? document.elementFromPoint(legacyX, legacyY)
+			: null;
+		return {
+			present: true,
+			tag,
+			inAskSurface,
+			inBar,
+			inBody,
+			isPrimary,
+			isOption,
+			zone,
+			markers: {
+				own: ownMarkers,
+				primary: primaryMarker,
+				closestSurface: closestSurfaceOf(el),
+			},
+			domRole: explicitRole || implicitRole,
+			domName: {
+				ariaLabel,
+				labelledByText,
+				title,
+				textContent: textContent.slice(0, 80),
+				resolved: domResolvedName,
+			},
+			focusVisible: Boolean(el.matches(":focus-visible")),
+			focusStyle: {
+				outlineStyle: csEl.outlineStyle,
+				outlineWidth: csEl.outlineWidth,
+				outlineColor: csEl.outlineColor,
+				boxShadow: csEl.boxShadow,
+			},
+			rawRect: rectOf(raw),
+			viewportClippedRect: viewportClipped,
+			clippedRect: clipped,
+			rawArea,
+			visibleArea,
+			visibleRatio,
+			intersects,
+			clipAncestors,
+			samples,
+			legacyProbe: {
+				x: legacyX,
+				y: legacyY,
+				valid: legacyValid,
+				ownedByTarget: Boolean(
+					legacyAt && (legacyAt === el || el.contains(legacyAt)),
+				),
+				covered: !(legacyAt === el || el.contains(legacyAt)),
+				topHit: describeNode(legacyAt, el),
+			},
+			surfaces,
+			scrollTop: body ? Math.round(body.scrollTop) : null,
+		};
+	})()`;
+}
+
+async function readFocusedAxNode(cdp) {
+	let objectId = null;
+	try {
+		await cdp.send("Accessibility.enable").catch(() => null);
+		const evalReply = await cdp.send("Runtime.evaluate", {
+			expression: "document.activeElement",
+			returnByValue: false,
+		});
+		objectId = evalReply?.result?.result?.objectId ?? null;
+		if (!objectId) {
+			return {
+				source: "dom-fallback",
+				role: null,
+				name: null,
+				ignored: null,
+				error: "activeElement returned no objectId",
+			};
+		}
+		let axReply = await cdp.send("Accessibility.getPartialAXTree", {
+			objectId,
+			fetchRelatives: false,
+		});
+		if (axReply?.error) {
+			const described = await cdp
+				.send("DOM.describeNode", { objectId })
+				.catch(() => null);
+			const backendNodeId = described?.result?.node?.backendNodeId;
+			if (backendNodeId) {
+				axReply = await cdp.send("Accessibility.getPartialAXTree", {
+					backendNodeId,
+					fetchRelatives: false,
+				});
+			}
+		}
+		if (axReply?.error) {
+			return {
+				source: "dom-fallback",
+				role: null,
+				name: null,
+				ignored: null,
+				error: axReply.error.message ?? String(axReply.error),
+			};
+		}
+		const nodes = axReply?.result?.nodes ?? [];
+		const node = nodes.find((entry) => !entry.ignored) ?? nodes[0] ?? null;
+		if (!node) {
+			return {
+				source: "dom-fallback",
+				role: null,
+				name: null,
+				ignored: null,
+				error: "empty partial AX tree",
+			};
+		}
+		return {
+			source: "cdp-ax",
+			role: typeof node.role?.value === "string" ? node.role.value : null,
+			name: typeof node.name?.value === "string" ? node.name.value : null,
+			ignored: Boolean(node.ignored),
+			error: null,
+		};
+	} catch (error) {
+		return {
+			source: "dom-fallback",
+			role: null,
+			name: null,
+			ignored: null,
+			error: error?.message ?? String(error),
+		};
+	} finally {
+		if (objectId) {
+			await cdp.send("Runtime.releaseObject", { objectId }).catch(() => null);
+		}
+	}
+}
+
+/**
+ * Bind the owned Electron main process via `CdpClient.attachNode(app.inspectPort)`,
+ * verify exact PID + single hidden renderer window ownership + installed View
+ * menu actions (`app-actual-size`, `app-zoom-in`), and return safe menu/readback
+ * helpers. Never substitutes direct `setZoomFactor` or CSS scale; fails closed
+ * with `BLOCKED` if ownership or menus cannot be proved.
+ */
+export async function attachMainWindowZoomBridge({ app, attachNode, cdp }) {
+	if (
+		!app ||
+		!Number.isInteger(app.pid) ||
+		app.pid <= 0 ||
+		!Number.isInteger(app.inspectPort) ||
+		app.inspectPort <= 0
+	) {
+		return {
+			ok: false,
+			blocked: "missing_owned_app_inspector_metadata",
+			detail: { pid: app?.pid ?? null, inspectPort: app?.inspectPort ?? null },
+		};
+	}
+	if (typeof attachNode !== "function") {
+		return {
+			ok: false,
+			blocked: "attach_node_unavailable",
+			detail: { pid: app.pid, inspectPort: app.inspectPort },
+		};
+	}
+	let mainCdp = null;
+	const ownerNonce = randomBytes(12).toString("hex");
+	try {
+		const rendererTarget = await cdp.evaluate(`(() => {
+			/* claimDiagnosticWindowOwner */
+			globalThis.__loDiagWindowOwner = ${JSON.stringify(ownerNonce)};
+			return {
+				href: typeof window.location?.href === "string" ? window.location.href : "",
+				title: document.title ?? "",
+			};
+		})()`);
+		const rendererHref = rendererTarget?.href ?? "";
+		if (!rendererHref.includes("out/renderer/index.html")) {
+			return {
+				ok: false,
+				blocked: "renderer_target_not_main_index",
+				detail: { rendererHref },
+			};
+		}
+		const rendererBaseUrl = rendererHref.split("#")[0];
+		mainCdp = await attachNode(app.inspectPort);
+		const ownership = await mainCdp.evaluate(`(async () => {
+			/* verifyOwnedMainWindowAndMenus */
+			if (process.pid !== ${JSON.stringify(app.pid)}) {
+				return {
+					ok: false,
+					blocked: "pid_mismatch",
+					actualPid: process.pid,
+					expectedPid: ${JSON.stringify(app.pid)},
+				};
+			}
+			const electronRequire = process.mainModule?.require ?? globalThis.require;
+			if (typeof electronRequire !== "function") {
+				return { ok: false, blocked: "main_require_unavailable", pid: process.pid };
+			}
+			const electron = electronRequire("electron");
+			const BrowserWindow = electron?.BrowserWindow;
+			const Menu = electron?.Menu;
+			if (!BrowserWindow || !Menu) {
+				return { ok: false, blocked: "electron_apis_unavailable", pid: process.pid };
+			}
+			const all = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+			const windows = [];
+			const matched = [];
+			for (const w of all) {
+				const url = w.webContents.getURL() || "";
+				const baseUrl = url.split("#")[0];
+				const urlMatches =
+					baseUrl === ${JSON.stringify(rendererBaseUrl)} &&
+					url.includes("out/renderer/index.html");
+				let ownerToken = null;
+				let tokenError = null;
+				if (urlMatches) {
+					try {
+						ownerToken = await w.webContents.executeJavaScript(
+							"globalThis.__loDiagWindowOwner ?? null",
+							true,
+						);
+					} catch (error) {
+						tokenError = error?.message ?? String(error);
+					}
+				}
+				const entry = {
+					id: w.id,
+					title: w.getTitle(),
+					url,
+					visible: w.isVisible(),
+					focused: w.isFocused(),
+					bounds: w.getBounds(),
+					contentBounds: w.getContentBounds(),
+					zoomFactor: w.webContents.getZoomFactor(),
+					urlMatches,
+					ownerMatched: ownerToken === ${JSON.stringify(ownerNonce)},
+					tokenError,
+				};
+				windows.push(entry);
+				if (entry.urlMatches && entry.ownerMatched) matched.push(entry);
+			}
+			if (matched.length !== 1) {
+				return {
+					ok: false,
+					blocked:
+						matched.length === 0
+							? "matching_main_window_not_found"
+							: "matching_main_window_ambiguous",
+					pid: process.pid,
+					matchedCount: matched.length,
+					windows,
+				};
+			}
+			const target = matched[0];
+			if (target.visible !== false) {
+				return {
+					ok: false,
+					blocked: "matched_window_visible",
+					pid: process.pid,
+					window: target,
+				};
+			}
+			const appMenu = Menu.getApplicationMenu();
+			if (!appMenu) {
+				return {
+					ok: false,
+					blocked: "application_menu_missing",
+					pid: process.pid,
+					window: target,
+				};
+			}
+			const inspectItem = (id) => {
+				const item = appMenu.getMenuItemById(id);
+				if (!item) return { id, present: false };
+				return {
+					id: item.id,
+					present: true,
+					label: item.label ?? null,
+					accelerator: item.accelerator ?? null,
+					enabled: item.enabled !== false,
+					clickable: typeof item.click === "function",
+				};
+			};
+			const actualSize = inspectItem("app-actual-size");
+			const zoomIn = inspectItem("app-zoom-in");
+			if (
+				!actualSize.present ||
+				!actualSize.clickable ||
+				!actualSize.enabled ||
+				!zoomIn.present ||
+				!zoomIn.clickable ||
+				!zoomIn.enabled
+			) {
+				return {
+					ok: false,
+					blocked: "required_view_menu_items_unavailable",
+					pid: process.pid,
+					window: target,
+					menu: { actualSize, zoomIn },
+				};
+			}
+			return {
+				ok: true,
+				pid: process.pid,
+				windowId: target.id,
+				window: target,
+				windows,
+				menu: { actualSize, zoomIn },
+			};
+		})()`);
+		if (!ownership?.ok) {
+			mainCdp.close();
+			return {
+				ok: false,
+				blocked: ownership?.blocked ?? "ownership_verification_failed",
+				detail: ownership,
+			};
+		}
+		const windowId = ownership.windowId;
+		const readWindowMetrics = () =>
+			mainCdp.evaluate(`(() => {
+				/* readOwnedMainWindowMetrics */
+				if (process.pid !== ${JSON.stringify(app.pid)}) {
+					return { ok: false, blocked: "pid_mismatch", actualPid: process.pid };
+				}
+				const electronRequire = process.mainModule?.require ?? globalThis.require;
+				const electron =
+					typeof electronRequire === "function" ? electronRequire("electron") : null;
+				const win = electron?.BrowserWindow?.fromId(${JSON.stringify(windowId)});
+				if (!win || win.isDestroyed()) {
+					return { ok: false, blocked: "matched_window_destroyed", windowId: ${JSON.stringify(windowId)} };
+				}
+				if (win.isVisible() !== false) {
+					return { ok: false, blocked: "matched_window_became_visible", windowId: win.id };
+				}
+				const url = win.webContents.getURL() || "";
+				if (url.split("#")[0] !== ${JSON.stringify(rendererBaseUrl)}) {
+					return { ok: false, blocked: "matched_window_url_drifted", url };
+				}
+				return {
+					ok: true,
+					pid: process.pid,
+					windowId: win.id,
+					visible: win.isVisible(),
+					focused: win.isFocused(),
+					bounds: win.getBounds(),
+					contentBounds: win.getContentBounds(),
+					zoomFactor: win.webContents.getZoomFactor(),
+				};
+			})()`);
+		const invokeMenu = (actionId) =>
+			mainCdp.evaluate(`(() => {
+				/* invokeOwnedViewMenuAction */
+				if (process.pid !== ${JSON.stringify(app.pid)}) {
+					return { ok: false, blocked: "pid_mismatch", actualPid: process.pid };
+				}
+				const electronRequire = process.mainModule?.require ?? globalThis.require;
+				const electron =
+					typeof electronRequire === "function" ? electronRequire("electron") : null;
+				const win = electron?.BrowserWindow?.fromId(${JSON.stringify(windowId)});
+				if (!win || win.isDestroyed()) {
+					return { ok: false, blocked: "matched_window_destroyed", windowId: ${JSON.stringify(windowId)} };
+				}
+				if (win.isVisible() !== false) {
+					return { ok: false, blocked: "matched_window_became_visible", windowId: win.id };
+				}
+				const url = win.webContents.getURL() || "";
+				if (url.split("#")[0] !== ${JSON.stringify(rendererBaseUrl)}) {
+					return { ok: false, blocked: "matched_window_url_drifted", url };
+				}
+				const appMenu = electron.Menu.getApplicationMenu();
+				const item = appMenu?.getMenuItemById(${JSON.stringify(actionId)});
+				if (!item || typeof item.click !== "function" || item.enabled === false) {
+					return {
+						ok: false,
+						blocked: "menu_item_unavailable",
+						actionId: ${JSON.stringify(actionId)},
+					};
+				}
+				const beforeZoom = win.webContents.getZoomFactor();
+				// Electron MenuItem.prototype.click(event, focusedWindow, focusedWebContents)
+				// invokes ClickThunk -> CallClick(item, focusedWindow, event), reaching
+				// src/main/index.ts's View click(_item, target) handler directly.
+				item.click({}, win, win.webContents);
+				const afterZoom = win.webContents.getZoomFactor();
+				return {
+					ok: true,
+					actionId: ${JSON.stringify(actionId)},
+					itemId: item.id,
+					label: item.label ?? null,
+					beforeZoom,
+					afterZoom,
+					windowId: win.id,
+					visible: win.isVisible(),
+					focused: win.isFocused(),
+					bounds: win.getBounds(),
+					contentBounds: win.getContentBounds(),
+				};
+			})()`);
+		return {
+			ok: true,
+			identity: ownership,
+			readWindowMetrics,
+			invokeMenu,
+			close: () => mainCdp?.close(),
+		};
+	} catch (error) {
+		mainCdp?.close();
+		return {
+			ok: false,
+			blocked: "inspector_attach_or_verify_error",
+			detail: error?.message ?? String(error),
+		};
+	} finally {
+		await cdp
+			.evaluate(
+				"(() => { /* clearDiagnosticWindowOwner */ Reflect.deleteProperty(globalThis, '__loDiagWindowOwner'); return true; })()",
+			)
+			.catch(() => null);
+	}
+}
+
+/**
+ * Diagnostics-only viewport discriminator for modern `asks-scroll` (Desktop #2295).
+ *
+ * Compares the exact same synthetic long-Ask header Tab walk across:
+ *   (A) Actual Size (zoom=1, real DIP window ~880x900, no CDP metrics override)
+ *   (B) Real app menu zoom (`app-zoom-in` steps on the matched hidden window to
+ *       the nearest reachable ~440 CSS px, no CDP metrics override)
+ *   (C) Reset to Actual Size, then CDP emulated 440x1024 reported separately
+ *
+ * Includes positive / synthetic-cover-negative / recovery oracle controls using
+ * the exact same predicate before accepting measurements, persists receipts and
+ * focused PNG frames even if the subsequent natural 440x1024 case fails, and
+ * restores menu zoom + clears emulation + closes the Node inspector in `finally`.
+ */
+export async function runModernAskScrollViewportDiagnostic(ctx, helpers) {
+	const { kind, cdp, app, api, writeDiagnostic, captureDiagnostic } = ctx;
+	const { waitMs, resetScroll, focusOn, keyPress } = helpers;
+	const persist = (receipt) => {
+		try {
+			writeDiagnostic?.("viewport-diagnostic.json", receipt);
+		} catch {
+			/* best-effort diagnostic receipt durability */
+		}
+	};
+	const receipt = {
+		format: 1,
+		kind,
+		status: "IN_PROGRESS",
+		blockedReason: null,
+		requestedWindowSizeDip: MODERN_ASK_SCROLL_WINDOW_SIZE,
+		targetWidthCss: MODERN_ASK_SCROLL_TARGET_WIDTH,
+		ownership: null,
+		zoomMemo: null,
+		oracleControls: null,
+		modes: {
+			actual_size: null,
+			app_zoom: null,
+			emulated_440x1024: null,
+		},
+		comparison: null,
+		cleanup: {
+			coverRemoved: false,
+			emulationCleared: false,
+			zoomRestored: false,
+			zoomAfterRestore: null,
+			inspectorClosed: false,
+			errors: [],
+		},
+	};
+	const failBlocked = (reason, detail = null) => {
+		receipt.status = "BLOCKED";
+		receipt.blockedReason = reason;
+		if (detail !== null) receipt.blockedDetail = detail;
+		persist(receipt);
+		throw new Error(
+			`asks-scroll ${kind}: viewport diagnostic BLOCKED (${reason})${detail ? `: ${JSON.stringify(detail)}` : ""}`,
+		);
+	};
+	const readRendererViewport = () =>
+		cdp.evaluate(`(() => {
+			/* readDiagnosticRendererViewport */
+			const vv = window.visualViewport;
+			return {
+				innerWidth: window.innerWidth,
+				innerHeight: window.innerHeight,
+				outerWidth: window.outerWidth,
+				outerHeight: window.outerHeight,
+				devicePixelRatio: window.devicePixelRatio,
+				visualViewport: vv
+					? {
+							width: Math.round(vv.width * 100) / 100,
+							height: Math.round(vv.height * 100) / 100,
+							scale: vv.scale,
+						}
+					: null,
+				scrollWidth: document.documentElement?.scrollWidth ?? null,
+				clientWidth: document.documentElement?.clientWidth ?? null,
+			};
+		})()`);
+	const settleFrames = async (delayMs = 80) => {
+		await cdp
+			.evaluate(
+				"typeof requestAnimationFrame === 'function' ? new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))) : true",
+			)
+			.catch(() => null);
+		if (delayMs > 0) await waitMs(delayMs);
+	};
+	const settleZoomViewport = async (contentWidthDip, zoomFactor) => {
+		const expectedCssWidth =
+			typeof contentWidthDip === "number" &&
+			contentWidthDip > 0 &&
+			typeof zoomFactor === "number" &&
+			zoomFactor > 0
+				? contentWidthDip / zoomFactor
+				: null;
+		let last = await readRendererViewport();
+		let steady = 0;
+		for (let poll = 0; poll < 16; poll += 1) {
+			if (
+				expectedCssWidth !== null &&
+				Math.abs(last.innerWidth - expectedCssWidth) <= 4
+			) {
+				await settleFrames(60);
+				return { ...(await readRendererViewport()), settled: true };
+			}
+			await waitMs(50);
+			const next = await readRendererViewport();
+			if (
+				next.innerWidth === last.innerWidth &&
+				next.innerHeight === last.innerHeight &&
+				next.devicePixelRatio === last.devicePixelRatio
+			) {
+				steady += 1;
+				if (steady >= 2 && expectedCssWidth === null) {
+					await settleFrames(40);
+					return { ...next, settled: true };
+				}
+			} else {
+				steady = 0;
+			}
+			last = next;
+		}
+		await settleFrames(60);
+		return {
+			...(await readRendererViewport()),
+			settled:
+				expectedCssWidth === null ||
+				Math.abs(last.innerWidth - expectedCssWidth) <= 4,
+		};
+	};
+	const removeCover = () =>
+		cdp.evaluate(`(() => {
+			/* removeDiagnosticOcclusionCover */
+			const nodes = [...document.querySelectorAll('[${DIAGNOSTIC_COVER_ATTR}]')];
+			for (const node of nodes) node.remove();
+			return {
+				removed: nodes.length,
+				remaining: document.querySelectorAll('[${DIAGNOSTIC_COVER_ATTR}]').length,
+			};
+		})()`);
+	const readDetailedFocusedTarget = async () => {
+		const dom = await cdp.evaluate(buildFocusedTargetReadExpression());
+		const ax = dom?.present ? await readFocusedAxNode(cdp) : null;
+		const role = ax?.role || dom?.domRole || null;
+		const accessibleName = ax?.name || dom?.domName?.resolved || "";
+		const reading = {
+			...dom,
+			ax,
+			role,
+			accessibleName,
+		};
+		const predicate = evaluateFocusedTargetPredicate(reading);
+		return { reading, predicate };
+	};
+	const captureStepFrame = async (label) => {
+		if (typeof captureDiagnostic !== "function") return null;
+		try {
+			return await captureDiagnostic(label);
+		} catch (error) {
+			return { label, error: error?.message ?? String(error) };
+		}
+	};
+
+	let bridge = null;
+	try {
+		await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => null);
+		await removeCover().catch(() => null);
+		await resetScroll();
+		await settleFrames(80);
+
+		const attachNode =
+			ctx.attachNode ??
+			(typeof api?.CdpClient?.attachNode === "function"
+				? (port) => api.CdpClient.attachNode(port)
+				: null);
+		const bound = await attachMainWindowZoomBridge({ app, attachNode, cdp });
+		if (!bound.ok) {
+			failBlocked(bound.blocked, bound.detail);
+		}
+		bridge = bound;
+		receipt.ownership = {
+			pid: bridge.identity.pid,
+			windowId: bridge.identity.windowId,
+			window: bridge.identity.window,
+			menu: bridge.identity.menu,
+			windowCount: bridge.identity.windows?.length ?? 1,
+		};
+		persist(receipt);
+
+		const ensureActualSize = async () => {
+			const invoked = await bridge.invokeMenu("app-actual-size");
+			if (!invoked?.ok) {
+				failBlocked(invoked?.blocked ?? "actual_size_invoke_failed", invoked);
+			}
+			if (Math.abs(invoked.afterZoom - 1) >= DIAGNOSTIC_ZOOM_EPSILON) {
+				failBlocked("actual_size_zoom_mismatch", invoked);
+			}
+			const renderer = await settleZoomViewport(
+				invoked.contentBounds?.width,
+				invoked.afterZoom,
+			);
+			const main = await bridge.readWindowMetrics();
+			if (!main?.ok) {
+				failBlocked(main?.blocked ?? "main_metrics_read_failed", main);
+			}
+			return { invoked, main, renderer };
+		};
+
+		const measureMode = async ({ modeKey, modeShort, label, emulated }) => {
+			await resetScroll();
+			await cdp.evaluate(
+				"(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); })()",
+			);
+			await settleFrames(80);
+			const main = await bridge.readWindowMetrics();
+			if (!main?.ok) {
+				failBlocked(main?.blocked ?? "main_metrics_read_failed", {
+					modeKey,
+					main,
+				});
+			}
+			const renderer = await readRendererViewport();
+			const seedSelector =
+				'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-next]';
+			const seedFocused = await focusOn(seedSelector);
+			if (!seedFocused) {
+				failBlocked("seed_focus_failed", { modeKey, seedSelector });
+			}
+			await settleFrames(80);
+			const steps = [];
+			const captureStep = async (stepIndex, via) => {
+				const { reading, predicate } = await readDetailedFocusedTarget();
+				const markerSlug =
+					reading.markers?.primary ?? reading.zone ?? reading.tag ?? "el";
+				const frameLabel = sanitizeDiagnosticFrameLabel(
+					kind,
+					modeShort,
+					stepIndex,
+					markerSlug,
+				);
+				const captured = await captureStepFrame(frameLabel);
+				const entry = {
+					stepIndex,
+					via,
+					frameLabel,
+					captured,
+					reading,
+					predicate,
+				};
+				steps.push(entry);
+				return entry;
+			};
+			await captureStep(0, "seed-focus");
+			for (let i = 1; i <= 12; i += 1) {
+				await keyPress(["Tab"]);
+				await settleFrames(80);
+				const entry = await captureStep(i, "cdp-tab");
+				if (entry.reading.zone !== "header") {
+					/* Capture the immediately adjacent non-header Tab stop (first body control) and stop. */
+					break;
+				}
+			}
+			const headerSteps = steps.filter((s) => s.reading.zone === "header");
+			const adjacentSteps = steps.filter((s) => s.reading.zone !== "header");
+			return {
+				modeKey,
+				label,
+				emulated,
+				seedSelector,
+				seedFocused,
+				main,
+				renderer,
+				surfaces: steps[0]?.reading?.surfaces ?? null,
+				steps,
+				summary: {
+					zoomFactor: main.zoomFactor,
+					windowBoundsDip: main.bounds,
+					contentBoundsDip: main.contentBounds,
+					innerWidth: renderer.innerWidth,
+					innerHeight: renderer.innerHeight,
+					devicePixelRatio: renderer.devicePixelRatio,
+					totalStepsRecorded: steps.length,
+					headerStepsRecorded: headerSteps.length,
+					adjacentStepsRecorded: adjacentSteps.length,
+					headerPassedCount: headerSteps.filter((s) => s.predicate.pass).length,
+					headerFailedCount: headerSteps.filter((s) => !s.predicate.pass)
+						.length,
+					headerLegacyCoveredCount: headerSteps.filter(
+						(s) => s.reading.legacyProbe?.covered === true,
+					).length,
+					legacyProbeMismatchCount: steps.filter(
+						(s) => s.predicate.legacyProbeMismatch === true,
+					).length,
+					headerStops: headerSteps.map((s) => ({
+						stepIndex: s.stepIndex,
+						via: s.via,
+						marker: s.reading.markers?.primary ?? null,
+						role: s.reading.role,
+						accessibleName: s.reading.accessibleName,
+						axSource: s.reading.ax?.source ?? null,
+						focusVisible: s.reading.focusVisible,
+						visibleArea: s.reading.visibleArea,
+						visibleRatio: s.reading.visibleRatio,
+						intersects: s.reading.intersects,
+						predicatePass: s.predicate.pass,
+						predicateReasons: s.predicate.reasons,
+						topHit: s.predicate.topHit?.summary ?? null,
+						legacyCovered: s.reading.legacyProbe?.covered ?? null,
+						legacyHit: s.reading.legacyProbe?.topHit?.summary ?? null,
+						legacyProbeMismatch: s.predicate.legacyProbeMismatch,
+						frameLabel: s.frameLabel,
+					})),
+				},
+			};
+		};
+
+		/* (A) Actual Size, zoom = 1.0, real DIP window, no CDP metrics override. */
+		await ensureActualSize();
+		receipt.modes.actual_size = await measureMode({
+			modeKey: "actual_size",
+			modeShort: "actual",
+			label: "Actual Size (zoom=1, real DIP window, no emulation)",
+			emulated: false,
+		});
+		persist(receipt);
+
+		/*
+		 * Oracle controls (positive / synthetic-cover-negative / recovery) using the
+		 * exact same predicate on a named passing header target at Actual Size.
+		 * Cover is strictly isolated to this test renderer and removed in `finally`.
+		 */
+		const passingHeaderSteps = receipt.modes.actual_size.steps.filter(
+			(s) =>
+				s.reading.zone === "header" &&
+				s.predicate.pass === true &&
+				typeof s.reading.markers?.primary === "string",
+		);
+		if (passingHeaderSteps.length === 0) {
+			failBlocked("oracle_positive_target_unavailable_at_actual_size", {
+				headerStops: receipt.modes.actual_size.summary.headerStops,
+			});
+		}
+		const controlStep = passingHeaderSteps.at(-1);
+		const controlMarker = controlStep.reading.markers.primary;
+		const controlSelector = `[data-lo-ask-bar="expanded"] [${controlMarker}]`;
+		await resetScroll();
+		const reSeeded = await focusOn(
+			'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-next]',
+		);
+		if (!reSeeded) {
+			failBlocked("oracle_control_seed_focus_failed", { controlSelector });
+		}
+		for (let t = 0; t < controlStep.stepIndex; t += 1) {
+			await keyPress(["Tab"]);
+		}
+		await settleFrames(80);
+		const positiveControl = await readDetailedFocusedTarget();
+		if (
+			!positiveControl.predicate.pass ||
+			!positiveControl.predicate.centerPoint ||
+			positiveControl.reading.markers?.primary !== controlMarker
+		) {
+			failBlocked("oracle_positive_control_failed", {
+				controlSelector,
+				expectedMarker: controlMarker,
+				actualMarker: positiveControl.reading.markers?.primary ?? null,
+				predicate: positiveControl.predicate,
+			});
+		}
+		const { x: coverX, y: coverY } = positiveControl.predicate.centerPoint;
+		let coverMount = null;
+		let coverNegative = null;
+		let coverFrame = null;
+		let coverCleanup = null;
+		try {
+			coverMount = await cdp.evaluate(`(() => {
+				/* injectDiagnosticOcclusionCover */
+				for (const existing of document.querySelectorAll('[${DIAGNOSTIC_COVER_ATTR}]')) {
+					existing.remove();
+				}
+				const cover = document.createElement("div");
+				cover.setAttribute(${JSON.stringify(DIAGNOSTIC_COVER_ATTR)}, ${JSON.stringify(DIAGNOSTIC_COVER_VALUE)});
+				cover.setAttribute("role", "presentation");
+				cover.setAttribute("aria-hidden", "true");
+				cover.style.position = "fixed";
+				cover.style.left = ${JSON.stringify(`${Math.max(0, Math.round(coverX) - 12)}px`)};
+				cover.style.top = ${JSON.stringify(`${Math.max(0, Math.round(coverY) - 12)}px`)};
+				cover.style.width = "24px";
+				cover.style.height = "24px";
+				cover.style.zIndex = "2147483647";
+				cover.style.pointerEvents = "auto";
+				cover.style.background = "rgba(255, 0, 0, 0.01)";
+				document.body.appendChild(cover);
+				const r = cover.getBoundingClientRect();
+				return {
+					mounted: cover.isConnected,
+					box: {
+						left: Math.round(r.left),
+						top: Math.round(r.top),
+						right: Math.round(r.right),
+						bottom: Math.round(r.bottom),
+						width: Math.round(r.width),
+						height: Math.round(r.height),
+					},
+				};
+			})()`);
+			await settleFrames(60);
+			coverNegative = await readDetailedFocusedTarget();
+			const coverFrameLabel = sanitizeDiagnosticFrameLabel(
+				kind,
+				"ctrl",
+				controlStep.stepIndex,
+				"cover",
+			);
+			coverFrame = await captureStepFrame(coverFrameLabel);
+		} finally {
+			coverCleanup = await removeCover().catch((error) => ({
+				removed: 0,
+				remaining: -1,
+				error: error?.message ?? String(error),
+			}));
+		}
+		await settleFrames(60);
+		const recoveryControl = await readDetailedFocusedTarget();
+		const negativeSawCover =
+			coverNegative?.predicate?.pass === false &&
+			coverNegative?.predicate?.topHit?.dataMarkers?.[DIAGNOSTIC_COVER_ATTR] ===
+				DIAGNOSTIC_COVER_VALUE;
+		const coverRemovedCleanly = coverCleanup?.remaining === 0;
+		const recoveryPassed =
+			recoveryControl?.predicate?.pass === true &&
+			recoveryControl?.reading?.markers?.primary === controlMarker;
+		receipt.oracleControls = {
+			isolatedSyntheticNegative: true,
+			countedAsProductFailure: false,
+			targetSelector: controlSelector,
+			targetMarker: controlMarker,
+			targetStepIndex: controlStep.stepIndex,
+			positive: {
+				pass: positiveControl.predicate.pass,
+				role: positiveControl.reading.role,
+				accessibleName: positiveControl.reading.accessibleName,
+				focusVisible: positiveControl.reading.focusVisible,
+				visibleArea: positiveControl.reading.visibleArea,
+				centerPoint: positiveControl.predicate.centerPoint,
+				topHit: positiveControl.predicate.topHit,
+			},
+			coverNegative: {
+				mount: coverMount,
+				pass: coverNegative?.predicate?.pass ?? null,
+				reasons: coverNegative?.predicate?.reasons ?? [],
+				topHit: coverNegative?.predicate?.topHit ?? null,
+				sawSyntheticCoverOwner: negativeSawCover,
+				frame: coverFrame,
+			},
+			cleanup: coverCleanup,
+			recovery: {
+				pass: recoveryControl?.predicate?.pass ?? null,
+				reasons: recoveryControl?.predicate?.reasons ?? [],
+				topHit: recoveryControl?.predicate?.topHit ?? null,
+			},
+			ok:
+				positiveControl.predicate.pass === true &&
+				negativeSawCover === true &&
+				coverRemovedCleanly === true &&
+				recoveryPassed === true,
+		};
+		persist(receipt);
+		if (!receipt.oracleControls.ok) {
+			failBlocked("oracle_controls_failed", receipt.oracleControls);
+		}
+
+		/* (B) Verified real app menu zoom steps toward nearest reachable ~440 CSS px. */
+		const actualBaseline = await ensureActualSize();
+		const zoomSteps = [
+			{
+				step: 0,
+				action: "app-actual-size",
+				beforeZoom: actualBaseline.invoked.beforeZoom,
+				zoomFactor: actualBaseline.main.zoomFactor,
+				bounds: actualBaseline.main.bounds,
+				contentBounds: actualBaseline.main.contentBounds,
+				innerWidth: actualBaseline.renderer.innerWidth,
+				innerHeight: actualBaseline.renderer.innerHeight,
+				devicePixelRatio: actualBaseline.renderer.devicePixelRatio,
+				settled: actualBaseline.renderer.settled,
+			},
+		];
+		for (let step = 1; step <= MODERN_ASK_SCROLL_MAX_ZOOM_STEPS; step += 1) {
+			const lastStep = zoomSteps.at(-1);
+			if (lastStep.innerWidth <= MODERN_ASK_SCROLL_TARGET_WIDTH) break;
+			const clicked = await bridge.invokeMenu("app-zoom-in");
+			if (!clicked?.ok) {
+				failBlocked(clicked?.blocked ?? "zoom_in_invoke_failed", {
+					step,
+					clicked,
+				});
+			}
+			const renderer = await settleZoomViewport(
+				clicked.contentBounds?.width,
+				clicked.afterZoom,
+			);
+			const main = await bridge.readWindowMetrics();
+			if (!main?.ok) {
+				failBlocked(main?.blocked ?? "main_metrics_read_failed", {
+					step,
+					main,
+				});
+			}
+			zoomSteps.push({
+				step,
+				action: "app-zoom-in",
+				beforeZoom: clicked.beforeZoom,
+				zoomFactor: main.zoomFactor,
+				bounds: main.bounds,
+				contentBounds: main.contentBounds,
+				innerWidth: renderer.innerWidth,
+				innerHeight: renderer.innerHeight,
+				devicePixelRatio: renderer.devicePixelRatio,
+				settled: renderer.settled,
+			});
+			if (clicked.afterZoom <= clicked.beforeZoom + DIAGNOSTIC_ZOOM_EPSILON) {
+				break;
+			}
+			if (renderer.innerWidth <= MODERN_ASK_SCROLL_TARGET_WIDTH) {
+				break;
+			}
+		}
+		const maxObservedZoom = zoomSteps.reduce(
+			(max, entry) => Math.max(max, entry.zoomFactor),
+			0,
+		);
+		if (zoomSteps.length <= 1 || maxObservedZoom <= 1.05) {
+			failBlocked("app_zoom_in_did_not_increase_zoom", { zoomSteps });
+		}
+		const selectedZoom = selectNearestZoomStep(
+			zoomSteps,
+			MODERN_ASK_SCROLL_TARGET_WIDTH,
+		);
+		if (!selectedZoom || selectedZoom.step === 0) {
+			failBlocked("app_zoom_nearest_step_invalid", { zoomSteps, selectedZoom });
+		}
+		let replayedToNearest = false;
+		if (selectedZoom.step !== zoomSteps.at(-1).step) {
+			/* Previous step was closer to 440 CSS px than the overshoot step: replay exact menu steps. */
+			await ensureActualSize();
+			for (let s = 1; s <= selectedZoom.step; s += 1) {
+				const clicked = await bridge.invokeMenu("app-zoom-in");
+				if (!clicked?.ok) {
+					failBlocked(clicked?.blocked ?? "zoom_replay_failed", { s, clicked });
+				}
+				await settleZoomViewport(
+					clicked.contentBounds?.width,
+					clicked.afterZoom,
+				);
+			}
+			replayedToNearest = true;
+		}
+		const zoomLiveMain = await bridge.readWindowMetrics();
+		if (!zoomLiveMain?.ok) {
+			failBlocked(
+				zoomLiveMain?.blocked ?? "main_metrics_read_failed",
+				zoomLiveMain,
+			);
+		}
+		const zoomLiveRenderer = await readRendererViewport();
+		receipt.zoomMemo = {
+			targetWidthCss: MODERN_ASK_SCROLL_TARGET_WIDTH,
+			maxSteps: MODERN_ASK_SCROLL_MAX_ZOOM_STEPS,
+			selectedStep: selectedZoom.step,
+			replayedToNearest,
+			measuredZoomFactor: zoomLiveMain.zoomFactor,
+			measuredInnerWidth: zoomLiveRenderer.innerWidth,
+			measuredInnerHeight: zoomLiveRenderer.innerHeight,
+			deltaFromTargetPx:
+				zoomLiveRenderer.innerWidth - MODERN_ASK_SCROLL_TARGET_WIDTH,
+			windowBoundsDip: zoomLiveMain.bounds,
+			contentBoundsDip: zoomLiveMain.contentBounds,
+			steps: zoomSteps,
+		};
+		receipt.modes.app_zoom = await measureMode({
+			modeKey: "app_zoom",
+			modeShort: "zoom",
+			label: `Real app menu zoom (step ${selectedZoom.step}, measured ${zoomLiveRenderer.innerWidth}x${zoomLiveRenderer.innerHeight} CSS px, no emulation)`,
+			emulated: false,
+		});
+		persist(receipt);
+
+		/* (C) Reset to Actual Size, then re-enter prior 440x1024 CDP emulation separately. */
+		const resetForEmulation = await ensureActualSize();
+		const nativeDpr = resetForEmulation.renderer.devicePixelRatio;
+		const emuReply = await cdp
+			.send("Emulation.setDeviceMetricsOverride", {
+				width: 440,
+				height: 1024,
+				deviceScaleFactor: nativeDpr,
+				mobile: false,
+			})
+			.catch((error) => ({ error: error?.message ?? String(error) }));
+		await waitMs(400);
+		await settleFrames(80);
+		receipt.modes.emulated_440x1024 = await measureMode({
+			modeKey: "emulated_440x1024",
+			modeShort: "emu440",
+			label: "Reset to Actual Size + CDP Emulation 440x1024",
+			emulated: true,
+		});
+		receipt.modes.emulated_440x1024.emulationOverride = {
+			requested: { width: 440, height: 1024, deviceScaleFactor: nativeDpr },
+			applied: !emuReply?.error,
+			error: emuReply?.error ?? null,
+			matchedRequestedCssViewport:
+				receipt.modes.emulated_440x1024.renderer.innerWidth === 440 &&
+				receipt.modes.emulated_440x1024.renderer.innerHeight === 1024,
+		};
+
+		receipt.comparison = {
+			actual_size: receipt.modes.actual_size.summary,
+			app_zoom: receipt.modes.app_zoom.summary,
+			emulated_440x1024: receipt.modes.emulated_440x1024.summary,
+		};
+		receipt.status = "COMPLETE";
+		persist(receipt);
+		return receipt;
+	} finally {
+		try {
+			const cleanCover = await removeCover();
+			receipt.cleanup.coverRemoved = cleanCover?.remaining === 0;
+		} catch (error) {
+			receipt.cleanup.errors.push(`removeCover: ${error?.message ?? error}`);
+		}
+		await cdp
+			.evaluate(
+				"(() => { Reflect.deleteProperty(globalThis, '__loDiagWindowOwner'); return true; })()",
+			)
+			.catch(() => null);
+		try {
+			await cdp.send("Emulation.clearDeviceMetricsOverride");
+			receipt.cleanup.emulationCleared = true;
+		} catch (error) {
+			receipt.cleanup.errors.push(
+				`clearDeviceMetricsOverride: ${error?.message ?? error}`,
+			);
+		}
+		if (bridge) {
+			try {
+				const restored = await bridge.invokeMenu("app-actual-size");
+				if (restored?.ok) {
+					await settleZoomViewport(
+						restored.contentBounds?.width,
+						restored.afterZoom,
+					);
+					receipt.cleanup.zoomAfterRestore = restored.afterZoom;
+					receipt.cleanup.zoomRestored =
+						Math.abs(restored.afterZoom - 1) < DIAGNOSTIC_ZOOM_EPSILON;
+				} else {
+					receipt.cleanup.errors.push(
+						`restoreZoom: ${JSON.stringify(restored)}`,
+					);
+				}
+			} catch (error) {
+				receipt.cleanup.errors.push(`restoreZoom: ${error?.message ?? error}`);
+			} finally {
+				try {
+					bridge.close();
+					receipt.cleanup.inspectorClosed = true;
+				} catch (error) {
+					receipt.cleanup.errors.push(
+						`closeInspector: ${error?.message ?? error}`,
+					);
+				}
+			}
+		} else {
+			receipt.cleanup.inspectorClosed = true;
+		}
+		persist(receipt);
+		console.error(
+			`asks-app-regression: viewport-diagnostic (${kind}) ${JSON.stringify({
+				status: receipt.status,
+				blockedReason: receipt.blockedReason,
+				oracleControlsOk: receipt.oracleControls?.ok ?? null,
+				zoomMemo: receipt.zoomMemo
+					? {
+							selectedStep: receipt.zoomMemo.selectedStep,
+							zoomFactor: receipt.zoomMemo.measuredZoomFactor,
+							innerWidth: receipt.zoomMemo.measuredInnerWidth,
+							innerHeight: receipt.zoomMemo.measuredInnerHeight,
+							boundsDip: receipt.zoomMemo.windowBoundsDip,
+						}
+					: null,
+				comparison: receipt.comparison,
+				cleanup: receipt.cleanup,
+			})}`,
+		);
+	}
+}
+
+/**
  * Modern #2282+ long-ask scroll drive on `[data-lo-ask-bar-body]` (28vh
  * `overflow-y-auto overscroll-contain` body with compact `AskQuestionField` and
  * external footer `[data-lo-ask-bar-primary]`).
@@ -1699,6 +3303,15 @@ async function driveModernAskBarScroll(ctx) {
 	await wait(
 		'Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-bar-body]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] [data-lo-ask-question="decision-1"]\')) && Boolean(document.querySelector(\'[data-lo-ask-bar="expanded"] button[data-ask-option]\'))',
 	);
+	let viewportDiagnostic = null;
+	if (ctx.requireViewportDiagnostic || ctx.app || ctx.attachNode) {
+		viewportDiagnostic = await runModernAskScrollViewportDiagnostic(ctx, {
+			waitMs,
+			resetScroll,
+			focusOn,
+			keyPress,
+		});
+	}
 	const dpr = await cdp.evaluate("window.devicePixelRatio");
 	for (const [width, height] of [
 		[440, 1024],
@@ -1725,6 +3338,9 @@ async function driveModernAskBarScroll(ctx) {
 		await resetScroll();
 		await waitMs(250);
 		await frame(`long-ask-${size}`);
+		if (viewportDiagnostic && size === "440x1024") {
+			stamp("viewportDiagnostic", viewportDiagnostic);
+		}
 		const open = await read();
 		if (!open.present)
 			throw Error(
@@ -3236,14 +4852,7 @@ async function runCase(
 	verifiedElectronBinary = undefined,
 ) {
 	process.chdir(root);
-	process.argv.push(
-		"--backend",
-		"http://127.0.0.1:8080",
-		"--backend-records",
-		records,
-		"--out",
-		output,
-	);
+	process.argv.push(...caseDriverArgv(scenarioName, kind, records, output));
 	const { rendererDriverApi: api } = await import(
 		pathToFileURL(join(root, "scripts/renderer-driver.mjs"))
 	);
@@ -3466,13 +5075,34 @@ async function runCase(
 	 * (`browser`, `asks`, `closed`) live inside the asks case, because putting a
 	 * case-specific door on a shared context is how a framework starts growing.
 	 */
+	let app;
+	function writeDiagnostic(filename, payload) {
+		assert(
+			typeof filename === "string" && DIAGNOSTIC_FILENAME_RE.test(filename),
+			`invalid diagnostic filename: ${filename}`,
+		);
+		const targetPath = join(output, filename);
+		writeFileSync(targetPath, JSON.stringify(payload, null, 2));
+		return targetPath;
+	}
+	async function captureDiagnostic(label) {
+		assert(
+			typeof label === "string" && DIAGNOSTIC_FRAME_LABEL_RE.test(label),
+			`invalid diagnostic frame label: ${label}`,
+		);
+		return api.capture(cdp, label, { assertPalette: false });
+	}
 	const ctx = {
 		kind,
 		api,
 		realBackend,
+		get app() {
+			return app;
+		},
 		get cdp() {
 			return cdp;
 		},
+		requireViewportDiagnostic: scenarioName === "asks-scroll",
 		wait,
 		press,
 		waitFor,
@@ -3480,6 +5110,8 @@ async function runCase(
 		facts,
 		frame,
 		stamp,
+		captureDiagnostic,
+		writeDiagnostic,
 		fixtureMode,
 		session,
 	};
@@ -3496,7 +5128,7 @@ async function runCase(
 				"model launch needs the preflight-verified executable",
 			);
 		api.prepareDriverContext({ apiUrl: "http://127.0.0.1:8080" });
-		const app = await api.launchApp({
+		app = await api.launchApp({
 			armed: true,
 			apiUrl: "http://127.0.0.1:8080",
 			tag: `asks-ci-${kind}`,
