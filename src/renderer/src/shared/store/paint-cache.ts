@@ -87,7 +87,7 @@ export function requestedHistoryProjection(options: {
 	hideCrossSession?: boolean;
 }): HistoryProjection {
 	if (options.condensed)
-		return `condensed:${options.displayMode ?? "by-turn"}:${options.hideCrossSession ? "hide" : "show"}`;
+		return `condensed:${options.displayMode ?? "by-turn"}:${options.hideCrossSession ? "hide" : "show"}`; // i18n: ignore internal transcript projection cache key; never shown
 	return options.openFrame ? "open-frame" : "raw";
 }
 

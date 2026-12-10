@@ -1396,6 +1396,12 @@ type WalkSeam = {
 	echoBeforeMs: number;
 };
 
+type HistoryWalkScope = {
+	canAdmitPage: () => boolean;
+	ownsWork: () => boolean;
+	refused: boolean;
+};
+
 /** A reconcile that is not a label read: connect to the painted rows and to what the pane held, nothing more. */
 const NO_LABEL_WALK: LabelWalk = {
 	targets: new Set(),
@@ -1509,21 +1515,6 @@ type LabelGapState = {
 	 * nothing else would clear those.
 	 */
 	inFlight: Set<string>;
-	/**
-	 * Whether this conversation's LAST read attempt on the history route FAILED.
-	 *
-	 * WHAT SETS IT: the stand-down after `LABEL_GAP_ATTEMPTS` attempts, which is the
-	 * one place a walk concludes that the route is refusing rather than slow. A single
-	 * failed attempt does not set it - that walk still has its own retry to spend.
-	 * WHAT CLEARS IT: any page that arrives, because that is the same event that makes
-	 * it untrue, the route answering again.
-	 *
-	 * WHAT READS IT: the walk's exit, which hands this walk's still-held targets to
-	 * `markRefusedTargets` instead of releasing them to their stand-ins. See
-	 * `labelMarked` on the view for why the refusal is not allowed to decide between
-	 * the two answers, only what the row shows while neither is known.
-	 */
-	refused: boolean;
 	depth: number;
 	order: readonly string[];
 	/**
@@ -1621,7 +1612,6 @@ function labelGapFor(sessionId: string | undefined): LabelGapState {
 		attempts: new Map(),
 		painted: new Set(),
 		inFlight: new Set(),
-		refused: false,
 		depth: 0,
 		order: [],
 		starts: new Map(),
@@ -3653,7 +3643,7 @@ export function useCanonicalSessionStream(
 	 * callback refuses anything that is not its own connection.
 	 */
 	const connectionRef = useRef(0);
-	// The same socket can report a gap or replace its owner.
+	// A gap on the same socket can fence HTTP pages without replacing their work.
 	const historyBoundaryRef = useRef(0);
 	const historyReadAuthority = useCallback(() => {
 		const generation = generationRef.current;
@@ -4109,12 +4099,18 @@ export function useCanonicalSessionStream(
 			batchEdge: { id: string; ts: number } | null = null,
 			echoBeforeMs = 0,
 			emptySnapshotCut?: EmptySnapshotCut,
+			canAdmitPage = historyReadAuthority().isCurrent,
 		) => {
 			const work = historyWork;
-			const authority = historyReadAuthority();
-			const sameWork = () =>
+			const ownsWork = () =>
 				generationRef.current === generation && historyWork === work;
-			const isCurrent = () => sameWork() && authority.isCurrent();
+			// Gap/close can invalidate the walk's data without ending its bounded
+			// HTTP refusal recovery. Only an actual replacement retires its work.
+			const scope: HistoryWalkScope = {
+				canAdmitPage,
+				ownsWork,
+				refused: false,
+			};
 			work.pending += 1;
 			if (generationRef.current === generation) {
 				commitView((current) =>
@@ -4155,7 +4151,7 @@ export function useCanonicalSessionStream(
 					labels,
 					historyAttempt,
 					echoBeforeMs,
-					isCurrent,
+					scope,
 					onSpend,
 					emptySnapshotCut,
 				);
@@ -4192,34 +4188,27 @@ export function useCanonicalSessionStream(
 				 * false is free, and a live walk's count keeps it true.
 				 */
 				work.pending -= 1;
-				if (sameWork() && work.pending === 0) {
+				if (ownsWork() && work.pending === 0) {
 					commitView((current) =>
 						current.historyReadPending
 							? { ...current, historyReadPending: false }
 							: current,
 					);
 				}
-				if (!handedOff && sameWork()) {
+				if (!handedOff && ownsWork()) {
+					const refusedTargets: string[] | undefined = scope.refused
+						? []
+						: undefined;
 					for (const id of labels.targets) {
 						if (work.labels.get(id) !== labelOwner) continue;
 						work.labels.delete(id);
 						inFlightOwned.current.delete(id);
 						labelGapRef.current.inFlight.delete(id);
+						refusedTargets?.push(id);
 					}
-					/*
-					 * AND WHEN THE ROUTE REFUSED, THE HOLD BECOMES THE MARK (round 4). The read this
-					 * walk was for is over and it named nothing; what the row shows next depends on
-					 * whether that was a refusal or a walk that stopped short, and only the first of
-					 * the two may not state the call's output. Read off the flag the stand-down set,
-					 * which is cleared by any page, so a walk that got an answer anywhere in it takes
-					 * the ordinary release below.
-					 *
-					 * BEFORE the release, deliberately: the hand-off removes these ids from
-					 * `labelPending`, so the release that follows cannot paint the very stand-in the
-					 * mark exists to keep off the row.
-					 */
-					if (isCurrent() && labelGapRef.current.refused)
-						markRefusedTargets(labels.targets);
+					// A refusal transfers only this walk's own holds to marks, even
+					// across a gap. Do it before the release can show their output.
+					if (refusedTargets?.length) markRefusedTargets(refusedTargets);
 					releaseLabelPending();
 					// Only the last current walk out can release a probe after sealing.
 					flushEarlyEchoProbe();
@@ -4263,7 +4252,7 @@ export function useCanonicalSessionStream(
 			labels: LabelWalk,
 			historyAttempt: number,
 			echoBeforeMs: number,
-			isCurrent: () => boolean,
+			scope: HistoryWalkScope,
 			onSpend?: (rows: number) => void,
 			emptySnapshotCut?: EmptySnapshotCut,
 		): Promise<boolean> => {
@@ -4285,11 +4274,11 @@ export function useCanonicalSessionStream(
 				labels,
 				historyAttempt,
 				seam,
-				isCurrent,
+				scope,
 				onSpend,
 				emptySnapshotCut,
 			);
-			if (handedOff || !isCurrent()) return handedOff;
+			if (handedOff || !scope.canAdmitPage()) return handedOff;
 			// Some snapshots owe the existing tail walk (e.g. an empty or
 			// cursor-missing page). Let the whole walk carry the echo first;
 			// its last bounded page can then expose the same stale-echo debt.
@@ -4369,10 +4358,11 @@ export function useCanonicalSessionStream(
 			labels: LabelWalk,
 			historyAttempt: number,
 			seam: WalkSeam,
-			isCurrent: () => boolean,
+			scope: HistoryWalkScope,
 			onSpend?: (rows: number) => void,
 			emptySnapshotCut?: EmptySnapshotCut,
 		): Promise<boolean> => {
+			const { canAdmitPage, ownsWork } = scope;
 			const fetchedIds = new Set<string>();
 			let beforeId: string | undefined;
 			let rows = 0;
@@ -4527,15 +4517,15 @@ export function useCanonicalSessionStream(
 						},
 						{ signal: getSessionSignal() },
 					);
-					if (!isCurrent()) return false;
+					if (!canAdmitPage()) return false;
 					admitPageDiffBindings(
 						page,
 						sessionId,
 						openFrameRef.current || Boolean(condensedArgs.condensed),
 					);
 				} catch {
-					// The replacement owns any new reads; a stale failure isn't debt.
-					if (!isCurrent()) return false;
+					// A replacement owns any new work; a mere transport break doesn't.
+					if (!ownsWork()) return false;
 					/*
 					 * The failure arm, where this branch's hardening meets #152's walk, and the
 					 * two cases here are not the same case:
@@ -4560,21 +4550,20 @@ export function useCanonicalSessionStream(
 							 * ROUND 4: the route refused for the whole walk. Recorded HERE, where the
 							 * conclusion is actually drawn, rather than inferred from "the walk found
 							 * nothing" at the exit - a walk that stops short has found nothing too, and
-							 * its rows are owed to the next page, not to a refusal. Cleared by any page
-							 * that arrives (`walkTail`'s own page path), which is the event that makes it
-							 * untrue.
+							 * its rows are owed to the next page, not to a refusal. This conclusion
+							 * belongs to this walk, not other reads of the same conversation.
 							 */
-							labelGapRef.current.refused = true;
+							scope.refused = true;
 							return false;
 						}
 						continue;
 					}
 					if (historyAttempt < HISTORY_RECONCILE_ATTEMPTS) {
 						reconcileTimer = window.setTimeout(() => {
+							// Keep counting refusals in backoff, but do not mint new page
+							// authority for a retry carrying the old walk's seam.
+							if (!ownsWork()) return;
 							reconcileTimer = 0;
-							// The retry is for the view it was scheduled against: a `/clear` in
-							// the backoff gap must not be answered with the history it removed.
-							if (!isCurrent()) return;
 							void reconcileTail(
 								generation,
 								painted,
@@ -4585,6 +4574,7 @@ export function useCanonicalSessionStream(
 								batchEdge,
 								seam.echoBeforeMs,
 								emptySnapshotCut,
+								canAdmitPage,
 							);
 						}, streamRetryDelayMs(historyAttempt));
 						return true;
@@ -4645,9 +4635,9 @@ export function useCanonicalSessionStream(
 					 * the budget of. Re-evaluating what is held is also what makes this
 					 * call idempotent and safe from every arm.
 					 */
-					if (isCurrent()) releaseLabelPending();
+					if (canAdmitPage()) releaseLabelPending();
 				}
-				if (!isCurrent()) return false;
+				if (!canAdmitPage()) return false;
 				if (
 					currentOrderRevision(viewRef.current.transcript) !== orderAtDispatch
 				) {
@@ -4670,14 +4660,6 @@ export function useCanonicalSessionStream(
 					if (!viewRef.current.hydrated) continue;
 					return false;
 				}
-				/*
-				 * A PAGE ARRIVED, so the refusal is over: the route that refused is answering
-				 * again, and the rows it was refusing for are owed to a read once more. This
-				 * is the ONLY clear, and it is the event that makes the flag untrue - not a
-				 * clock and not a mount, so a switch back to a conversation whose route was
-				 * refusing still knows that it was.
-				 */
-				labelGapRef.current.refused = false;
 				// An empty snapshot still owes a read. Withdraw the old paint only
 				// when a bound owner's cursorless, empty snapshot agrees with the
 				// complete tail read. A lonely empty label/attention read must not
@@ -5516,7 +5498,10 @@ export function useCanonicalSessionStream(
 						continue;
 					}
 					if (frame.type === "gap") {
-						next = replaceHistorySource(next);
+						// No new history has been accepted yet. Fence old pages and
+						// their paging, but let their walker finish its own holds.
+						historyBoundaryRef.current += 1;
+						earlyEchoProbe = undefined;
 						resumeEchoes = undefined;
 						/*
 						 * A gap has no receipt cursor of its own. It marks the replay
@@ -5547,6 +5532,8 @@ export function useCanonicalSessionStream(
 							frontend: null,
 							heldFrontend: next.frontend ?? next.heldFrontend,
 							history: null,
+							loadingOlder: false,
+							olderFailed: false,
 							attaching: false,
 							terminal: null,
 							status: "reconnecting",
@@ -7000,6 +6987,8 @@ export function useCanonicalSessionStream(
 						 * round trip on the latency path (M6).
 						 */
 						if (event.kind === "error" && event.status === 404) {
+							// Unlike a transport close, a missing session retires history work.
+							commitView(replaceHistorySource);
 							/*
 							 * A DRAFT'S BRIDGE IS NOT A CONVERSATION (the operator's report,
 							 * 2026-10-23). `isSession` is false when `sessionId` is the id a
