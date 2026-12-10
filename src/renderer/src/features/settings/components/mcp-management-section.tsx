@@ -1,5 +1,4 @@
 import { wrapPluginAction } from "@features/plugins/plugin-tile";
-import { declarationIdentity } from "@features/plugins/plugins-model";
 import {
 	pluginGridClass,
 	pluginsQueryKey,
@@ -85,6 +84,7 @@ import {
 	offersKey,
 	primaryAction,
 	runningOperationFor,
+	visibleIntegrationIdentity,
 } from "./integrations/integration-model";
 import {
 	IntegrationRow,
@@ -105,7 +105,7 @@ type Dialog = DeclarationTarget &
 	);
 const declarationTarget = (row: IntegrationRowData): DeclarationTarget => ({
 	name: row.name,
-	identity: declarationIdentity(row),
+	identity: visibleIntegrationIdentity(row),
 });
 
 /** The phase a control is worded as when it fails. */
@@ -222,16 +222,14 @@ const PluginsManagement: FC<
 		servers,
 		catalogCwd: integrations.catalogCwd,
 		resolvingCwd: integrations.resolvingCwd,
-		globalPath:
+		catalogManagementAvailable:
 			integrations.route === "catalog" &&
 			!integrations.isError &&
-			!integrations.resolvingCwd
-				? document?.global_path
-				: undefined,
+			!integrations.resolvingCwd,
 	});
 	const { clearFilters } = directory;
-	const visible = directory.visible.flatMap(({ server }) =>
-		server ? [server] : [],
+	const visible = directory.visible.flatMap((entry) =>
+		entry.kind === "configured" ? [entry.server] : [],
 	);
 	const [showAdd, setShowAdd] = useState(false);
 	const [pending, setPending] = useState<string | null>(null);
@@ -384,10 +382,10 @@ const PluginsManagement: FC<
 		servers.find(
 			(server) =>
 				server.name === dialog.name &&
-				declarationIdentity(server) === dialog.identity,
+				visibleIntegrationIdentity(server) === dialog.identity,
 		);
-	// A poll can replace a same-named source while a dialog is open. Do not
-	// keep a key/consent prompt pointed at whatever now answers to that name.
+	// Dismiss a prompt when the public row changes under it. This is only a
+	// renderer guard; it cannot detect changes the MCP document does not expose.
 	useEffect(() => {
 		if (dialog && !dialogRow) closeDialog();
 	}, [dialog, dialogRow, closeDialog]);
@@ -566,7 +564,7 @@ const PluginsManagement: FC<
 	const isCurrentDeclaration = ({ name, identity }: DeclarationTarget) =>
 		(readDocument() ?? document)?.servers.some(
 			(server) =>
-				server.name === name && declarationIdentity(server) === identity,
+				server.name === name && visibleIntegrationIdentity(server) === identity,
 		) ?? false;
 
 	const openConfig = (row: IntegrationRowData) => {
@@ -1337,11 +1335,14 @@ const PluginsManagement: FC<
 						className={pluginGridClass}
 						data-plugins-grid=""
 					>
-						{directory.visible.map(({ key, plugin, server: row }) =>
-							row ? (
+						{directory.visible.map((entry) => {
+							if (entry.kind === "discovery")
+								return directory.renderRow(entry.plugin);
+							const row = entry.server;
+							const identity = visibleIntegrationIdentity(row);
+							return (
 								<IntegrationRow
-									key={key}
-									plugin={plugin}
+									key={`config:${identity}`}
 									row={row}
 									operations={operations}
 									memories={integrations.memories}
@@ -1361,8 +1362,7 @@ const PluginsManagement: FC<
 									pending={pending === row.name}
 									failure={failures[row.name] ?? null}
 									confirm={
-										confirm?.name === row.name &&
-										confirm.identity === declarationIdentity(row)
+										confirm?.name === row.name && confirm.identity === identity
 											? ({ kind: confirm.kind } satisfies RowConfirm)
 											: null
 									}
@@ -1378,10 +1378,8 @@ const PluginsManagement: FC<
 										}, 0);
 									}}
 								/>
-							) : plugin ? (
-								directory.renderRow(plugin)
-							) : null,
-						)}
+							);
+						})}
 					</ul>
 				) : !showAdd &&
 					!integrations.isLoading &&

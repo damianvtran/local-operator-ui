@@ -23,12 +23,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { compactPath } from "@features/chat/components/trace/tool-row-model";
-import {
-	PluginDocsLink,
-	PluginTile,
-	localizedPluginSummary,
-	wrapPluginAction,
-} from "@features/plugins/plugin-tile";
+import { PluginTile, wrapPluginAction } from "@features/plugins/plugin-tile";
 import { Spinner } from "@shared/components/common/spinner";
 import {
 	Button,
@@ -43,10 +38,7 @@ import { USER_TEXT_ALIGN } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { MoreHorizontal } from "lucide-react";
 import type { FC, KeyboardEvent, Ref } from "react";
-import type {
-	DesktopPlugin,
-	McpCatalogOperation,
-} from "../../../../../../shared/desktop-control-contract";
+import type { McpCatalogOperation } from "../../../../../../shared/desktop-control-contract";
 import {
 	type IntegrationRow as IntegrationRowData,
 	type OverflowItem,
@@ -96,8 +88,6 @@ export type RowConfirm = { kind: "remove" | "sign_out" } | null;
 
 export type IntegrationRowProps = {
 	row: IntegrationRowData;
-	/** Present only when the backend shelf vouches for this very declaration. */
-	plugin?: DesktopPlugin;
 	operations: readonly McpCatalogOperation[];
 	/** What the page remembers about each row (see `RowMemories`). */
 	memories?: RowMemories;
@@ -124,7 +114,6 @@ export type IntegrationRowProps = {
 
 export const IntegrationRow: FC<IntegrationRowProps> = ({
 	row,
-	plugin,
 	operations,
 	memories,
 	now,
@@ -155,8 +144,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	const primary = primaryAction(row, operations, memories);
 	const items = overflowItems(row, operations, memories);
 	const meta = integrationMeta(row, projectScopeAvailable);
-	const name = plugin?.name ?? row.name;
-	const summary = plugin ? localizedPluginSummary(plugin.id) : undefined;
+	const name = row.name;
 	const destructiveAt = items.findIndex(
 		(item) => item.kind === "remove" || item.kind === "remove_elsewhere",
 	);
@@ -164,7 +152,6 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	return (
 		<PluginTile
 			tileRef={rowRef}
-			plugin={plugin}
 			data-integration={row.name}
 			/* While the row asks a question, Escape dismisses it rather than
 			   closing the settings dialog (`settings-escape.ts`). */
@@ -231,9 +218,6 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 					)}
 				</span>
 			</div>
-			{summary && (
-				<p className="break-words text-body-sm text-ink-muted">{summary}</p>
-			)}
 			<p className="break-words text-ink-dim text-meta">
 				{meta.map((part, index) => (
 					<span key={part.text}>
@@ -309,7 +293,6 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 						))}
 					</DropdownMenuContent>
 				</DropdownMenu>
-				{plugin && <PluginDocsLink plugin={plugin} />}
 			</div>
 			{status.detail ? (
 				<p

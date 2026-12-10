@@ -126,80 +126,49 @@ function searchable(value: string): string {
 		.trim();
 }
 
-type ConfiguredPlugin = Pick<
-	McpCatalogRow,
-	"id" | "name" | "scope" | "source" | "transport" | "endpoint" | "auth"
->;
-
-/** Ignore live facts and secret values; a new configured endpoint is a new tile binding. */
-export function declarationIdentity(row: ConfiguredPlugin): string {
-	return JSON.stringify([
-		row.id,
-		row.name,
-		row.scope,
-		row.source.kind,
-		row.source.path,
-		row.source.owned_scope,
-		row.transport,
-		row.endpoint.command,
-		row.endpoint.url,
-		row.endpoint.endpoint_redacted,
-		row.auth.kind,
-		row.auth.secret_refs.map(({ id }) => id).sort(),
-	]);
-}
+type ConfiguredPlugin = Pick<McpCatalogRow, "name" | "scope">;
 
 export type PluginDirectoryEntry<Row extends ConfiguredPlugin> =
-	| { key: string; plugin: DesktopPlugin; server?: Row }
-	| { key: string; plugin?: undefined; server: Row };
+	| { kind: "discovery"; plugin: DesktopPlugin }
+	| { kind: "configured"; server: Row };
 
-/**
- * The caller pairs reads for the SAME requested cwd. The shelf only supplies
- * `server_name` for an effective, release-owned global declaration in that cwd
- * (backend `_Shelf.installed` checks both provenance and config). The catalog
- * must still identify that same source: a project/import may arrive first when
- * a file changed between reads. Session-route rows never supply this proof.
- */
 export function pluginDirectory<Row extends ConfiguredPlugin>(
 	items: readonly DesktopPlugin[],
 	servers: readonly Row[],
-	globalPath?: string,
-	verifiedDeclarations: readonly string[] = [],
 ): PluginDirectoryEntry<Row>[] {
-	const claimed = new Set<Row>();
-	const entries = items.map((plugin): PluginDirectoryEntry<Row> => {
-		const server =
-			globalPath &&
-			plugin.kind === "mcp" &&
-			plugin.installed &&
-			plugin.enabled &&
-			plugin.server_name &&
-			(plugin.setup_action === "oauth" || plugin.setup_action === "token")
-				? servers.find(
-						(row) =>
-							!claimed.has(row) &&
-							row.name === plugin.server_name &&
-							row.scope === "global" &&
-							row.source.kind === "local-operator" &&
-							row.source.owned_scope === "global" &&
-							row.source.path === globalPath &&
-							row.transport === "remote_url" &&
-							row.endpoint.url !== null &&
-							!row.endpoint.endpoint_redacted &&
-							verifiedDeclarations.includes(declarationIdentity(row)) &&
-							row.auth.kind ===
-								(plugin.setup_action === "oauth" ? "oauth" : "api_key"),
-					)
-				: undefined;
-		if (server) claimed.add(server);
-		return { key: `plugin:${plugin.id}`, plugin, server };
+	// The public MCP row does not identify its complete declaration (e.g. its
+	// auth header binding). No catalogue read can vouch for a configured row.
+	return [
+		...items.map((plugin) => ({ kind: "discovery" as const, plugin })),
+		...servers.map((server) => ({ kind: "configured" as const, server })),
+	];
+}
+
+/** A shelf-reported name for display/focus only, never a credential target. */
+export function installedShelfServer(plugin: DesktopPlugin): string | null {
+	return plugin.kind === "mcp" && plugin.installed && plugin.enabled
+		? plugin.server_name
+		: null;
+}
+
+export function hideDuplicateInstalledDiscovery<Row extends ConfiguredPlugin>(
+	visible: readonly PluginDirectoryEntry<Row>[],
+) {
+	const configuredNames = new Set(
+		visible.flatMap((entry) =>
+			entry.kind === "configured" && entry.server.scope === "global"
+				? [entry.server.name]
+				: [],
+		),
+	);
+	// Suppress only redundant status in the current results. Category or alias
+	// searches can still show discovery on its own terms, with docs but no MCP
+	// controls. Configured entries are never changed or filtered by the shelf.
+	return visible.filter((entry) => {
+		if (entry.kind === "configured") return true;
+		const name = installedShelfServer(entry.plugin);
+		return name === null || !configuredNames.has(name);
 	});
-	for (const server of servers) {
-		if (!claimed.has(server)) {
-			entries.push({ key: `config:${declarationIdentity(server)}`, server });
-		}
-	}
-	return entries;
 }
 
 export function filterPluginDirectory<Row extends ConfiguredPlugin>(
@@ -208,51 +177,42 @@ export function filterPluginDirectory<Row extends ConfiguredPlugin>(
 	localizedSummary?: (id: string) => string | undefined,
 ) {
 	const words = searchable(filters.query).split(" ").filter(Boolean);
-	return entries.filter(({ plugin, server }) => {
-		// A configured custom/imported row belongs in Installed, with or without credentials.
-		if (filters.installedOnly && !server && !plugin?.installed) return false;
+	return entries.filter((entry) => {
+		if (entry.kind === "configured") {
+			// Custom and imported rows belong in Installed, but have no shelf category.
+			const name = searchable(entry.server.name);
+			return (
+				filters.category === "all" && words.every((word) => name.includes(word))
+			);
+		}
+		const { plugin } = entry;
+		if (filters.installedOnly && !plugin.installed) return false;
 		if (
 			filters.category !== "all" &&
-			(!plugin || pluginCategory(plugin) !== filters.category)
+			pluginCategory(plugin) !== filters.category
 		)
 			return false;
 		if (words.length === 0) return true;
 		// Wire catalogue prose is searchable metadata, not localized UI copy.
 		const haystack = searchable(
 			[
-				server?.name,
-				plugin?.id,
-				plugin?.name,
-				plugin?.description,
-				plugin && ALIASES.get(plugin.id),
-				plugin && localizedSummary?.(plugin.id),
+				plugin.id,
+				plugin.name,
+				plugin.description,
+				ALIASES.get(plugin.id),
+				localizedSummary?.(plugin.id),
 			].join(" "),
 		);
 		return words.every((word) => haystack.includes(word));
 	});
 }
 
-export type PluginAction =
-	| { kind: "install" }
-	| { kind: "settings"; credential: "oauth" | "token"; server: string };
-
-/** Installation is configuration only. Never infer credentials from the row. */
-export function pluginAction(plugin: DesktopPlugin): PluginAction | null {
-	switch (plugin.setup_action) {
-		case "oauth":
-		case "token":
-			if (!plugin.installed) return { kind: "install" };
-			return plugin.server_name
-				? {
-						kind: "settings",
-						credential: plugin.setup_action,
-						server: plugin.server_name,
-					}
-				: null;
-		default:
-			// Provider documentation and native chat setups are never MCP installs.
-			return null;
-	}
+/** Installation writes configuration only; the shelf never offers credentials. */
+export function canInstallPlugin(plugin: DesktopPlugin): boolean {
+	return (
+		!plugin.installed &&
+		(plugin.setup_action === "oauth" || plugin.setup_action === "token")
+	);
 }
 
 /** A catalogue link is documentation, not an auth or app-protocol redirect. */

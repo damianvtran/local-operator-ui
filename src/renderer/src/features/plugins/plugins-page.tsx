@@ -11,7 +11,6 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import {
-	fetchMcpCatalog,
 	mcpCatalogKeys,
 	mcpTransportCwd,
 } from "@shared/api/local-operator/mcp-catalog";
@@ -54,9 +53,10 @@ import {
 } from "./plugin-tile";
 import {
 	type PluginFilters,
-	declarationIdentity,
+	canInstallPlugin,
 	filterPluginDirectory,
-	pluginAction,
+	hideDuplicateInstalledDiscovery,
+	installedShelfServer,
 	pluginCategories,
 	pluginChatDraft,
 	pluginDirectory,
@@ -67,7 +67,7 @@ export const pluginsQueryKey = ["desktop", "plugins"] as const;
 export const pluginGridClass =
 	"grid grid-cols-1 gap-x-6 @min-[37.5rem]/plugins:grid-cols-2 @min-[57rem]/plugins:grid-cols-3";
 const EMPTY_PLUGINS: readonly DesktopPlugin[] = [];
-type VerifiedShelf = { items: DesktopPlugin[]; declarations: string[] };
+type InstallFocus = { pluginId: string; serverName: string | null };
 
 type PluginsRequest = Extract<
 	DesktopRequest,
@@ -86,12 +86,12 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 export function usePluginDirectory({
 	servers,
 	catalogCwd: requestedCwd,
-	globalPath,
+	catalogManagementAvailable,
 	resolvingCwd,
 }: {
 	servers: readonly IntegrationRow[];
 	catalogCwd: string | null;
-	globalPath?: string;
+	catalogManagementAvailable: boolean;
 	resolvingCwd: boolean;
 }) {
 	useI18nLocale();
@@ -100,13 +100,7 @@ export function usePluginDirectory({
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
 	const catalogCwd = mcpTransportCwd(requestedCwd);
-	// A cache entry for an earlier endpoint can still be used to discover the
-	// shelf, but never as proof of the replacement declaration's identity.
-	const revision =
-		globalPath && servers.length > 0
-			? JSON.stringify([globalPath, ...servers.map(declarationIdentity).sort()])
-			: null;
-	const queryKey = [...pluginsQueryKey, catalogCwd, revision];
+	const queryKey = [...pluginsQueryKey, catalogCwd] as const;
 	const { data: health } = useServerHealth();
 	const localDraftAvailable =
 		desktopFeatureEnabled(capabilities.data, "session_catalogue", 2) &&
@@ -121,47 +115,17 @@ export function usePluginDirectory({
 			desktopFeatureEnabled(capabilities.data, "gcloud_chat_setup"),
 	};
 	const cwdArg = catalogCwd ? { cwd: catalogCwd } : {};
-	const list = useQuery<VerifiedShelf>({
+	const list = useQuery({
 		queryKey,
 		enabled: enabled && !resolvingCwd,
-		placeholderData: (previous) =>
-			previous && { items: previous.items, declarations: [] },
-		queryFn: async () => {
-			const items = await pluginItems({ op: "plugins.list", ...cwdArg });
-			const claimed = new Set(
-				items.flatMap((plugin) =>
-					plugin.installed && plugin.enabled && plugin.server_name
-						? [plugin.server_name]
-						: [],
-				),
-			);
-			if (!globalPath || !servers.some((row) => claimed.has(row.name))) {
-				return { items, declarations: [] };
-			}
-			// Neither GET carries a common provenance token. Bracket the shelf
-			// read with declarations from the same cwd, ignoring live status. A
-			// changed or unverifiable row keeps its own neutral MCP controls.
-			try {
-				const confirmed = await fetchMcpCatalog(catalogCwd, null);
-				const declarations =
-					confirmed.global_path === globalPath
-						? confirmed.servers
-								.filter((row) => claimed.has(row.name))
-								.map(declarationIdentity)
-						: [];
-				return { items, declarations };
-			} catch {
-				return { items, declarations: [] };
-			}
-		},
+		placeholderData: (previous) => previous,
+		queryFn: () => pluginItems({ op: "plugins.list", ...cwdArg }),
 		retry: retryDesktopQuery,
 	});
 
-	// The row stays in All, but its Install control is replaced. Restore focus
-	// within that row without pulling it back from another control.
 	const installTrigger = useRef<HTMLButtonElement | null>(null);
 	const grid = useRef<HTMLUListElement | null>(null);
-	const [focusId, setFocusId] = useState<string | null>(null);
+	const [installFocus, setInstallFocus] = useState<InstallFocus | null>(null);
 	const install = useMutation({
 		mutationFn: (id: string) => {
 			if (!enabled) throw new Error("Plugins capability unavailable");
@@ -172,10 +136,7 @@ export function usePluginDirectory({
 		onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
 		onSuccess: async (items, id) => {
 			const restoreFocus = document.activeElement === installTrigger.current;
-			queryClient.setQueryData<VerifiedShelf>(queryKey, (previous) => ({
-				items,
-				declarations: previous?.declarations ?? [],
-			}));
+			queryClient.setQueryData(queryKey, items);
 			// A global install can affect both lenses and the composer MCP picker.
 			void queryClient.invalidateQueries({
 				queryKey: pluginsQueryKey,
@@ -183,38 +144,15 @@ export function usePluginDirectory({
 					query.queryKey.at(pluginsQueryKey.length) !== catalogCwd,
 			});
 			await queryClient.invalidateQueries({ queryKey: mcpCatalogKeys.all });
-			if (
-				restoreFocus &&
-				items.some((item) => item.id === id && item.installed)
-			) {
-				setFocusId(id);
+			const installed = items.find((item) => item.id === id && item.installed);
+			if (restoreFocus && installed) {
+				setInstallFocus({
+					pluginId: id,
+					serverName: installedShelfServer(installed),
+				});
 			}
 		},
 	});
-	useLayoutEffect(() => {
-		if (
-			focusId === null ||
-			list.isFetching ||
-			!list.data?.items.some((item) => item.id === focusId && item.installed)
-		)
-			return;
-		const row = Array.from(grid.current?.children ?? []).find(
-			(child) =>
-				child instanceof HTMLElement && child.dataset.pluginId === focusId,
-		);
-		if (
-			row instanceof HTMLElement &&
-			(document.activeElement === document.body ||
-				document.activeElement === installTrigger.current)
-		) {
-			(
-				row.querySelector<HTMLElement>(
-					"[data-integration-action], [data-integration-menu]",
-				) ?? row
-			).focus();
-		}
-		setFocusId(null);
-	}, [focusId, list.data, list.isFetching]);
 
 	const googleCloudNote = useId();
 	const search = useRef<HTMLInputElement>(null);
@@ -224,25 +162,58 @@ export function usePluginDirectory({
 		useState<PluginFilters["category"]>("all");
 	const shelfPending = enabled && (resolvingCwd || list.isPending);
 	const items =
-		enabled && !resolvingCwd
-			? (list.data?.items ?? EMPTY_PLUGINS)
-			: EMPTY_PLUGINS;
-	const entries = pluginDirectory(
-		items,
-		servers,
-		globalPath,
-		list.isSuccess && list.isFetchedAfterMount && !list.isPlaceholderData
-			? list.data.declarations
-			: [],
-	);
+		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
+	const entries = pluginDirectory(items, servers);
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
-	const visible = filterPluginDirectory(
+	const filtered = filterPluginDirectory(
 		entries,
 		{ query, installedOnly, category },
 		localizedPluginSummary,
 	);
+	const visible =
+		catalogManagementAvailable && !list.isPlaceholderData
+			? hideDuplicateInstalledDiscovery(filtered)
+			: filtered;
+	useLayoutEffect(() => {
+		if (!installFocus) return;
+		if (
+			document.activeElement === document.body ||
+			document.activeElement === installTrigger.current
+		) {
+			// The install reply names a destination for focus, not authorization.
+			// Only the MCP controller can supply the destination and its controls.
+			const server = catalogManagementAvailable
+				? servers.find(
+						(row) =>
+							row.name === installFocus.serverName && row.scope === "global",
+					)
+				: undefined;
+			const tiles = Array.from(grid.current?.children ?? []).filter(
+				(child): child is HTMLElement => child instanceof HTMLElement,
+			);
+			const managed =
+				server &&
+				tiles.find((tile) => tile.dataset.integration === server.name);
+			if (server && !managed && (query.trim() !== "" || category !== "all")) {
+				// An alias or category can hide the neutral row. Reveal it once for
+				// the completed install, without giving it discovery metadata.
+				setQuery("");
+				setCategory("all");
+				return;
+			}
+			const row =
+				managed ??
+				tiles.find((tile) => tile.dataset.pluginId === installFocus.pluginId);
+			(
+				row?.querySelector<HTMLElement>(
+					"[data-integration-action], [data-integration-menu]",
+				) ?? row
+			)?.focus();
+		}
+		setInstallFocus(null);
+	}, [installFocus, catalogManagementAvailable, servers, query, category]);
 	const categoryLabel = (value: PluginFilters["category"]) =>
 		value === "all"
 			? t("ui.plugins.category_all")
@@ -263,8 +234,7 @@ export function usePluginDirectory({
 	};
 
 	const renderRow = (plugin: DesktopPlugin) => {
-		const canInstall =
-			!list.isPlaceholderData && pluginAction(plugin)?.kind === "install";
+		const canInstall = !list.isPlaceholderData && canInstallPlugin(plugin);
 		const docsUrl = pluginDocsUrl(plugin.docs_url);
 		const error = install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
