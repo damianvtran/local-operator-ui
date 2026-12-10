@@ -144430,8 +144430,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "073a3d7f5db8025eb18a224b2703bac1a12665141a850a9d6adf3b7289c53ec4",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144439,38 +144439,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-01",
+					"instance": "91c471ffb42b-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-01-plugins-outlook-es.json",
-					"receipt_sha256": "5b198c2393155cbbdf8e3a6daeb5f6a3d092dea73e19615462bb4f70286cf471",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes el propietario de la instancia local review and send the draft in a new local chat to start setup, not grant OAuth. ui.plugins.microsoft_unavailable restricts the actor to that owner and separately requires a compatible backend and a local chat. Both are unchanged through ICU literal formatting; no manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-es.json",
+					"receipt_sha256": "9c3b158b8613fec569774ca306c8463c1ca29d0957976feedb5cac05389d6b7c",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-es",
+					"instance": "ed03ecae059e-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-es-plugins-outlook-es.json",
-					"receipt_sha256": "c975a9a3ca744ce6858459606fec12b7c9cea9b68ffb9294f188076a1b4402a1",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propietario de la instancia local’ identifies the instance owner rather than a chat owner. Reviewing and sending the draft in a new local chat starts setup; it does not imply OAuth consent. The hint separately requires both a compatible backend and a local chat. Both messages format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-es.json",
+					"receipt_sha256": "7f76b8b643db021e57a14a0e7a94284b1af5e25f56461d9e994838e5bec4ed87",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144522,14 +144522,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "073a3d7f5db8025eb18a224b2703bac1a12665141a850a9d6adf3b7289c53ec4",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-01",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-01-plugins-outlook-es.json",
+							"receipt_sha256": "5b198c2393155cbbdf8e3a6daeb5f6a3d092dea73e19615462bb4f70286cf471",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes el propietario de la instancia local review and send the draft in a new local chat to start setup, not grant OAuth. ui.plugins.microsoft_unavailable restricts the actor to that owner and separately requires a compatible backend and a local chat. Both are unchanged through ICU literal formatting; no manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-es-plugins-outlook-es.json",
+							"receipt_sha256": "c975a9a3ca744ce6858459606fec12b7c9cea9b68ffb9294f188076a1b4402a1",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propietario de la instancia local’ identifies the instance owner rather than a chat owner. Reviewing and sending the draft in a new local chat starts setup; it does not imply OAuth consent. The hint separately requires both a compatible backend and a local chat. Both messages format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "845760bf6caf0ab77fe09dcedcad438317ee0a3898ce3ff41dd12100871f6343",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144537,38 +144578,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-02",
+					"instance": "91c471ffb42b-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-02-plugins-outlook-fr.json",
-					"receipt_sha256": "d3bdee4c79ae31ac3499864240c613d3dd2cfd56d2096ce134480ceaa797d879",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns verification then sending to the owner of l’instance locale in a new local conversation, only to launch setup. ui.plugins.microsoft_unavailable uses Seul to restrict who can act and requires both a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-fr.json",
+					"receipt_sha256": "38f807d03515b3404819c24b5ae209aafb938a610ee6169e014ca89a0571b99a",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-fr",
+					"instance": "ed03ecae059e-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-fr-plugins-outlook-fr.json",
-					"receipt_sha256": "c79e4bd9751a51bfa516ec83ea0d655a41eafdc424ca1bb20b410e7ab319b04a",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propriétaire de l’instance locale’ owns the instance, not the conversation. ‘Vérifier le brouillon puis l’envoyer’ is review then send in a new local conversation to initiate setup, not OAuth consent. The hint separately requires a compatible backend and a local conversation. Both values format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-fr.json",
+					"receipt_sha256": "ea3c362b824668b550147d9b6775af7ca38fc1286a94c8e8a0f4060788ce017b",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144620,14 +144661,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "845760bf6caf0ab77fe09dcedcad438317ee0a3898ce3ff41dd12100871f6343",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-02",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-02-plugins-outlook-fr.json",
+							"receipt_sha256": "d3bdee4c79ae31ac3499864240c613d3dd2cfd56d2096ce134480ceaa797d879",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns verification then sending to the owner of l’instance locale in a new local conversation, only to launch setup. ui.plugins.microsoft_unavailable uses Seul to restrict who can act and requires both a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-fr-plugins-outlook-fr.json",
+							"receipt_sha256": "c79e4bd9751a51bfa516ec83ea0d655a41eafdc424ca1bb20b410e7ab319b04a",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propriétaire de l’instance locale’ owns the instance, not the conversation. ‘Vérifier le brouillon puis l’envoyer’ is review then send in a new local conversation to initiate setup, not OAuth consent. The hint separately requires a compatible backend and a local conversation. Both values format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "f9c3cfb0a180f65f22bbd7246084fc99f06456a1617c43bb70dac38d94d95f7e",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144635,38 +144717,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-03",
+					"instance": "91c471ffb42b-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-03-plugins-outlook-hi.json",
-					"receipt_sha256": "98ea20dc7bcc94a70da1429a74b38911e1ef27a93629678010bcd88f488d0f82",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes the लोकल इंस्टेंस के मालिक review then send the draft in a new local chat to start setup, not authorize OAuth. ui.plugins.microsoft_unavailable restricts the actor with सिर्फ़ and requires a compatible backend and a local chat together. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-hi.json",
+					"receipt_sha256": "069ddf3f5897dbd70c09a063417c1e05a065a65b32232217e62b242b6ee62c69",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-hi",
+					"instance": "ed03ecae059e-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-hi-plugins-outlook-hi.json",
-					"receipt_sha256": "cd5638b273d2fb14b3bac917fd189c371665af7f66071d820d801d08b11b170e",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘लोकल इंस्टेंस के मालिक’ makes authority belong to the local instance owner, who must review and then send the draft in a new local chat to start setup, not to grant OAuth consent. ‘संगत बैकएंड और लोकल चैट’ makes the backend and chat separate requirements. Both values format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-hi.json",
+					"receipt_sha256": "6d7336f904867d62bcbdbe9b48056c88dc0ab13519820787bfd3c5bf063a56b0",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144694,14 +144776,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "f9c3cfb0a180f65f22bbd7246084fc99f06456a1617c43bb70dac38d94d95f7e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-03",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-03-plugins-outlook-hi.json",
+							"receipt_sha256": "98ea20dc7bcc94a70da1429a74b38911e1ef27a93629678010bcd88f488d0f82",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes the लोकल इंस्टेंस के मालिक review then send the draft in a new local chat to start setup, not authorize OAuth. ui.plugins.microsoft_unavailable restricts the actor with सिर्फ़ and requires a compatible backend and a local chat together. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-hi-plugins-outlook-hi.json",
+							"receipt_sha256": "cd5638b273d2fb14b3bac917fd189c371665af7f66071d820d801d08b11b170e",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘लोकल इंस्टेंस के मालिक’ makes authority belong to the local instance owner, who must review and then send the draft in a new local chat to start setup, not to grant OAuth consent. ‘संगत बैकएंड और लोकल चैट’ makes the backend and chat separate requirements. Both values format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "728a288e355059eb1f7f0575ba76d5aea68e6c13e8ba02acdaf07473f251ae22",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144709,38 +144832,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-04",
+					"instance": "91c471ffb42b-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-04-plugins-outlook-ru.json",
-					"receipt_sha256": "570723116d58500fa7b08a7b5f7107eb69b7b0818aeedfe7d8bc0069d18e2029",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note says владелец локального экземпляра must check and send the draft in a new local chat only to begin setup. ui.plugins.microsoft_unavailable reserves setup for that owner and lists the compatible backend and local chat as separate requirements. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-ru.json",
+					"receipt_sha256": "b0e8ff57457f9b91d2c65dde54a5290cde3f62b239b8df149ef0a26e39a50d0d",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-ru",
+					"instance": "ed03ecae059e-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-ru-plugins-outlook-ru.json",
-					"receipt_sha256": "87c90e76086ae5fc14d07cc4ccb214fadbd6d3418531779e2d1ce46cd3d6d0db",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Владелец локального экземпляра’ is the owner of the local instance, not of a chat. Checking and sending the draft in a new local chat only starts setup and does not imply OAuth consent. The hint needs both ‘совместимый бэкенд’ and ‘локальный чат’, independent of owner identity. Both values format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-ru.json",
+					"receipt_sha256": "6765840bc59931b26c326577a7e8d6f94f29626d787de048587e9c67d5aee70f",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144792,14 +144915,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "728a288e355059eb1f7f0575ba76d5aea68e6c13e8ba02acdaf07473f251ae22",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-04",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-04-plugins-outlook-ru.json",
+							"receipt_sha256": "570723116d58500fa7b08a7b5f7107eb69b7b0818aeedfe7d8bc0069d18e2029",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note says владелец локального экземпляра must check and send the draft in a new local chat only to begin setup. ui.plugins.microsoft_unavailable reserves setup for that owner and lists the compatible backend and local chat as separate requirements. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-ru-plugins-outlook-ru.json",
+							"receipt_sha256": "87c90e76086ae5fc14d07cc4ccb214fadbd6d3418531779e2d1ce46cd3d6d0db",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Владелец локального экземпляра’ is the owner of the local instance, not of a chat. Checking and sending the draft in a new local chat only starts setup and does not imply OAuth consent. The hint needs both ‘совместимый бэкенд’ and ‘локальный чат’, independent of owner identity. Both values format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "c706299b0d56af42a09a7fdf442a582afc01adecc3a713d36375c1609b457d1c",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144807,38 +144971,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-05",
+					"instance": "91c471ffb42b-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-05-plugins-outlook-ur.json",
-					"receipt_sha256": "1ef2c5b9eea4475f0678ff9e51a780dee16f86a675e93335ac4fee0c74ffb6e9",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note specifies مقامی انسٹینس کے مالک as the actor reviewing and sending the draft in a new local chat to initiate setup, not grant OAuth. ui.plugins.microsoft_unavailable uses صرف to limit setup to that owner, plus both a compatible backend and local chat. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only, no RTL render claim.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-ur.json",
+					"receipt_sha256": "fc2783cf6f39e9b6b8301e9143834c62439dafad0c4274b294a721ad2ab0f25e",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-ur",
+					"instance": "ed03ecae059e-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-ur-plugins-outlook-ur.json",
-					"receipt_sha256": "0264821bd2bff9b1e993f458a75444056ba58a6025a43555815ea05ba4da51bc",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘مقامی انسٹینس کا مالک’ is the local instance owner, not a chat owner. The owner must review and send the draft in a new local chat to start setup; this wording does not imply OAuth consent. The hint separately requires a compatible backend and a local chat. Both values format as literal ICU text without manual bidi controls.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-ur.json",
+					"receipt_sha256": "4addd3fe0beee96ea850e6931e0d87b5a7b7a22c941822a27fcf9eb4e3858374",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144866,14 +145030,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "c706299b0d56af42a09a7fdf442a582afc01adecc3a713d36375c1609b457d1c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-05",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-05-plugins-outlook-ur.json",
+							"receipt_sha256": "1ef2c5b9eea4475f0678ff9e51a780dee16f86a675e93335ac4fee0c74ffb6e9",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note specifies مقامی انسٹینس کے مالک as the actor reviewing and sending the draft in a new local chat to initiate setup, not grant OAuth. ui.plugins.microsoft_unavailable uses صرف to limit setup to that owner, plus both a compatible backend and local chat. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only, no RTL render claim.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-ur-plugins-outlook-ur.json",
+							"receipt_sha256": "0264821bd2bff9b1e993f458a75444056ba58a6025a43555815ea05ba4da51bc",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘مقامی انسٹینس کا مالک’ is the local instance owner, not a chat owner. The owner must review and send the draft in a new local chat to start setup; this wording does not imply OAuth consent. The hint separately requires a compatible backend and a local chat. Both values format as literal ICU text without manual bidi controls.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "bcb33ca05c5dbc4c0f314860d98017146f43328b02c54b365783343bded6c6ca",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144881,38 +145086,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-06",
+					"instance": "91c471ffb42b-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-06-plugins-outlook-vi.json",
-					"receipt_sha256": "ae575ca1c9bd888362aa1e067f632f85b0432e6d2fdd69f1c3d39088b2811c7a",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note names the owner of the Local Operator installation on this machine, who must review then send the draft in a new local conversation to begin setup. ui.plugins.microsoft_unavailable uses Chỉ…mới to restrict the actor, and requires a compatible backend and local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-vi.json",
+					"receipt_sha256": "410cdac3165550237f0227168cb47d36f98c839ac64dc22604467d2c08d0cec1",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-vi",
+					"instance": "ed03ecae059e-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-vi-plugins-outlook-vi.json",
-					"receipt_sha256": "f7c50d959bda58ff7cefdf80d5d9c83b3f44561cfd1284084a1fe2e364437bc9",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Chủ sở hữu bản cài Local Operator trên máy này’ ties ownership to the local installation, not a chat. ‘Xem lại rồi gửi bản nháp’ in a new local chat begins setup, not OAuth consent. The hint keeps backend compatibility and a local chat as two distinct prerequisites. Both values format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-vi.json",
+					"receipt_sha256": "7fdb84fc34280d3323580f4f66579ac3b51d818c50410668f4d909b837cca61a",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144964,14 +145169,55 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "bcb33ca05c5dbc4c0f314860d98017146f43328b02c54b365783343bded6c6ca",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-06",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-06-plugins-outlook-vi.json",
+							"receipt_sha256": "ae575ca1c9bd888362aa1e067f632f85b0432e6d2fdd69f1c3d39088b2811c7a",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note names the owner of the Local Operator installation on this machine, who must review then send the draft in a new local conversation to begin setup. ui.plugins.microsoft_unavailable uses Chỉ…mới to restrict the actor, and requires a compatible backend and local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-vi-plugins-outlook-vi.json",
+							"receipt_sha256": "f7c50d959bda58ff7cefdf80d5d9c83b3f44561cfd1284084a1fe2e364437bc9",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Chủ sở hữu bản cài Local Operator trên máy này’ ties ownership to the local installation, not a chat. ‘Xem lại rồi gửi bản nháp’ in a new local chat begins setup, not OAuth consent. The hint keeps backend compatibility and a local chat as two distinct prerequisites. Both values format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins",
-			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
-			"target_sha256": "9052513a90cfec7206e9fe6b94d73a8936166c7098820466db45ad08fdc2952b",
+			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+			"target_sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144979,38 +145225,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "reviewer-fa5d1878bd4e-07",
+					"instance": "91c471ffb42b-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-07-plugins-outlook-zh-CN.json",
-					"receipt_sha256": "c928e4a11d3cf5549ea10d50bd752ac543d680b434257f58d664b5989089cb54",
-					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns reviewing and sending the draft to 本地实例所有者, in a new local conversation and only to start setup. ui.plugins.microsoft_unavailable restricts the actor with 只有…才能 and independently requires a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/91c471ffb42b-zh-CN.json",
+					"receipt_sha256": "50ffc1b53d570269060064a17db86f293967abc9557ba288e549d4603defd407",
+					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
 				},
 				{
-					"agent": "reviewer",
+					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "7d8ef45d0a20-zh-CN",
+					"instance": "ed03ecae059e-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7d8ef45d0a20-zh-CN-plugins-outlook-zh-CN.json",
-					"receipt_sha256": "941b426d896ae168433d84d5991d6c570b9f9576328f4ef462a24b4d7f7d511d",
-					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘本地实例所有者’ denotes the local instance owner rather than a chat owner. ‘审阅并发送草稿’ in a new local chat starts setup and does not imply OAuth consent. ‘兼容的后端和本地对话’ states two separate prerequisites in the hint. Both values format as literal ICU text.",
-					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+					"receipt": "i18n/receipts/ed03ecae059e-zh-CN.json",
+					"receipt_sha256": "a69c110907e4140d10a56cd65b38c1dfddfcf7acc6fdd3399a57922107317981",
+					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -145062,8 +145308,385 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+					"target_sha256": "9052513a90cfec7206e9fe6b94d73a8936166c7098820466db45ad08fdc2952b",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "reviewer-fa5d1878bd4e-07",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-07-plugins-outlook-zh-CN.json",
+							"receipt_sha256": "c928e4a11d3cf5549ea10d50bd752ac543d680b434257f58d664b5989089cb54",
+							"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns reviewing and sending the draft to 本地实例所有者, in a new local conversation and only to start setup. ui.plugins.microsoft_unavailable restricts the actor with 只有…才能 and independently requires a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						},
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "7d8ef45d0a20-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7d8ef45d0a20-zh-CN-plugins-outlook-zh-CN.json",
+							"receipt_sha256": "941b426d896ae168433d84d5991d6c570b9f9576328f4ef462a24b4d7f7d511d",
+							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘本地实例所有者’ denotes the local instance owner rather than a chat owner. ‘审阅并发送草稿’ in a new local chat starts setup and does not imply OAuth consent. ‘兼容的后端和本地对话’ states two separate prerequisites in the hint. Both values format as literal ICU text.",
+							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-es.json",
+					"receipt_sha256": "927cf88bf2087a885b1ebc74a31d54bac77f791a71a01128d42365be0aa2c2c5",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-es.json",
+					"receipt_sha256": "3b7e5bf34fe1e4f8e13bb99e78a0bed7fa9d17ddb882e3c1808db11249a8c154",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-fr.json",
+					"receipt_sha256": "8625409d476b9b4675fccf05247de4b20905d320238ba1703bc268349a5264ad",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-fr.json",
+					"receipt_sha256": "bc0ae8c14caee56d0e409d3274fcd690b8201a089bcc5f6013f472334d59e001",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-hi.json",
+					"receipt_sha256": "dc91873428717627bc46e0cce513cad6d1c2773cb38b2b80f2ce7bd0b02d5669",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-hi.json",
+					"receipt_sha256": "415e26250ee64255a60a44e8a10474cf82117aa6b49c962ac010aa9438081847",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-ru.json",
+					"receipt_sha256": "51beb26c2d8fdb5e34a7a9d72374693b1df36cfae92d6847bf736668c2d337ec",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ru.json",
+					"receipt_sha256": "f20a38f1a736d264bd02a516138d5c33e1f2150361ed3994f347d7ab327a2e0e",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-ur.json",
+					"receipt_sha256": "b065651e34f9cc9a0d8c567dd43c049890922c4e7cd64878179ba48a59437bc5",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ur.json",
+					"receipt_sha256": "30fe33f45db68801741cb057268eb53c2d587d20029d42377cf5b3ece8e93776",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-vi.json",
+					"receipt_sha256": "acacd4629728467e2fc2e9bc9830239fe435937e459631b033e17905c566f30a",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-vi.json",
+					"receipt_sha256": "615d773bb6f52656af432d953c67437cab1d69ebea7ebbd1c1d97a0bb2deb31e",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-zh-CN.json",
+					"receipt_sha256": "66465fda2d40f49199f9263bd5420a19e5d9eba3eba7c4eb939c3baf9e3dacb0",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-zh-CN.json",
+					"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

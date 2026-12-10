@@ -71,10 +71,21 @@
  * about a row, not a way anyone spells a model, so a normalised query term must
  * not be able to reach it.
  *
- * MEMBERSHIP ONLY, NEVER ORDERING, as before: the caller's order is preserved
- * and no row is promoted, so the picker's tiers are untouched. The backend's
- * version-shaped numeric ordering is deliberately NOT reproduced — it was
- * reverted in local-operator #1443 and must not reappear.
+ * MEMBERSHIP ONLY, with ONE NAMED EXCEPTION. The caller's order is preserved
+ * and no row is otherwise promoted, so the picker's tiers are untouched. The
+ * backend's version-shaped numeric ordering is deliberately NOT reproduced — it
+ * was reverted in local-operator #1443 and must not reappear.
+ *
+ * THE EXCEPTION is the Radient auto-router: `radient/auto` leads whenever it
+ * matches and shares a group with the row it would displace. This mirrors
+ * `ranking.py`'s `_PREFERRED_ROUTER` rung, which sits directly above the score
+ * rung in every branch (connected-tier first, then the preferred route,
+ * query-independent). The catalogue is served in provider-grouped order
+ * (openrouter's rows before radient's), so for the query `auto` the
+ * `openrouter/openrouter/auto` row rendered first — a different router a user
+ * can select by accident. Lifting `radient/auto` within its own group stops
+ * that without ever promoting an unconnected row over a connected one, which
+ * would be the worse accidental selection.
  *
  * The normaliser mirrors `local_operator/model/ranking.py`'s `_match_key` byte
  * for byte (same `[^0-9a-z]+` class, same collapse-to-one-space, same trim), so
@@ -165,6 +176,39 @@ const INDEX = new WeakMap<PickerOption, OptionIndex>();
 
 /** A string that carries no characters the matcher can read is not a target. */
 const hasText = (text: string) => text.trim() !== "";
+
+/**
+ * The route the backend's `_PREFERRED_ROUTER` rung elevates: `radient/auto`.
+ *
+ * It is the ROW's selector (`value`), not its display label — the label for
+ * this row is "Auto" (via `modelLabel`), shared with every other provider's
+ * `auto` model, so only the selector names the route. Kept narrow on purpose:
+ * `radient/openrouter/auto-beta` is also a Radient router and is NOT lifted,
+ * exactly as the backend leaves it below the OpenRouter rows.
+ */
+const PREFERRED_ROUTER_VALUE = "radient/auto";
+
+/**
+ * Lift `radient/auto` to the front when it shares a group with the first row.
+ *
+ * `PickerOption` carries no machine-readable connected flag — only the
+ * localized `group` string ("Signed in" / "Needs sign-in") — so group equality
+ * is the tier proxy: a `radient/auto` in the needs-sign-in group never outranks
+ * a connected row, because the first row's group differs and the order is left
+ * alone. This mirrors the backend, where the connected tier outranks the
+ * preferred-router rung, so a user signed in only to OpenRouter still leads
+ * with the OpenRouter row. Every other row keeps its relative order: the lift
+ * is a stable partition of one row to the front, nothing else moves.
+ */
+function liftPreferredRouter(options: PickerOption[]): PickerOption[] {
+	const index = options.findIndex(
+		(option) => option.value === PREFERRED_ROUTER_VALUE,
+	);
+	if (index <= 0) return options;
+	const preferred = options[index];
+	if ((preferred.group ?? "") !== (options[0].group ?? "")) return options;
+	return [preferred, ...options.slice(0, index), ...options.slice(index + 1)];
+}
 
 function indexOf(option: PickerOption): OptionIndex {
 	const cached = INDEX.get(option);
@@ -261,7 +305,7 @@ export function matchModelPickerOptions(
 						: partial;
 			tier.push(option);
 		}
-		return literalIdentity.concat(whole, partial);
+		return liftPreferredRouter(literalIdentity.concat(whole, partial));
 	}
 	/*
 	 * Pool 2: everything looser, consulted ONLY when pool 1 is empty — the
@@ -272,11 +316,13 @@ export function matchModelPickerOptions(
 	 * and the multi-word pass over a query like `mistral small` added six rows
 	 * the ranker does not return once its own substring pool has hits.
 	 */
-	return options.filter((option) =>
-		indexOf(option).named.some(
-			(key) =>
-				(splittable && words.every((word) => key.includes(word))) ||
-				isElision(needle, key),
+	return liftPreferredRouter(
+		options.filter((option) =>
+			indexOf(option).named.some(
+				(key) =>
+					(splittable && words.every((word) => key.includes(word))) ||
+					isElision(needle, key),
+			),
 		),
 	);
 }
