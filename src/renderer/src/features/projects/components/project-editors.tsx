@@ -95,6 +95,7 @@ import {
 	estimateLabel,
 	forcedCloseToastText,
 	formatProjectDay,
+	progressStaleLabel,
 	projectDisplayName,
 	projectStatusMeta,
 	projectStatusOptions,
@@ -196,6 +197,8 @@ type FieldShellProps = {
 	 * D1: the escaped select moved the whole header and everything below).
 	 */
 	hug?: boolean;
+	/** A read-only badge aligned with the controls, not with the feedback. */
+	rowBadge?: ReactNode;
 	/**
 	 * A control that belongs to the feedback line but is not the machine's own
 	 * (today: the status field's `Mark done anyway`, offered beside a done-gate
@@ -229,90 +232,108 @@ const FieldShell: FC<FieldShellProps> = ({
 	feedback,
 	controlsIdle = "affordance",
 	hug = false,
+	rowBadge,
 	feedbackExtra,
 	className,
 	controlsClassName,
-}) => (
-	<div
-		ref={fieldRef}
-		{...fieldProps}
-		data-project-field={field}
-		className={cn(
-			!bare && INLINE_EDIT_GROUP,
-			"min-w-0",
-			label !== undefined && "flex items-start gap-3",
-			className,
-		)}
-	>
-		{label !== undefined && (
-			/* `dt`/`dd` are the properties `<dl>`'s own children grammar; the
-			 * shell only renders them when it IS a row (a label was given). */
-			<dt className="w-24 shrink-0 pt-0.5 text-body-sm text-ink-muted">
-				{label}
-			</dt>
-		)}
+}) => {
+	const controls = (
+		<div className="flex min-w-0 items-center gap-1.5">
+			{/*
+			 * The value's own gesture is a DOUBLE click; the pencil is the
+			 * single-click and keyboard door. A single click on the value
+			 * deliberately does nothing here: the status badge briefly took one
+			 * (review round 1: an `onClick` on a plain `div` is not a control,
+			 * and the operator never asked for it), and the field's one tab
+			 * stop stays the pencil.
+			 */}
+			<div
+				className={cn(
+					"min-w-0",
+					/* A flex box hugs the status badge itself, without the inline
+					 * line box's extra descent shifting it off the row center. */
+					hug ? "flex w-fit items-center" : "flex-1",
+					/* The value is the double-click door, so it reads as
+					 * text a pointer can work in (UX round 1, U4); the
+					 * pencil beside it keeps the pointer. */
+					!editing && "cursor-text",
+				)}
+				onDoubleClick={editing ? undefined : slot.begin}
+			>
+				{editing ? editor : display}
+			</div>
+			<InlineEditControls
+				api={slot}
+				idle={controlsIdle}
+				className={cn("shrink-0", controlsClassName)}
+			/>
+		</div>
+	);
+	return (
 		<div
+			ref={fieldRef}
+			{...fieldProps}
+			data-project-field={field}
 			className={cn(
-				"flex min-w-0 flex-col gap-1",
-				/* Hugging: the column shrinks to its children so the row can
-				 * size to content instead of to a stretched parent. */
-				hug && "items-start",
-				label !== undefined && "flex-1",
+				!bare && INLINE_EDIT_GROUP,
+				"min-w-0",
+				label !== undefined && "flex items-start gap-3",
+				className,
 			)}
 		>
-			<div className="flex min-w-0 items-center gap-1.5">
+			{label !== undefined && (
+				/* `dt`/`dd` are the properties `<dl>`'s own children grammar; the
+				 * shell only renders them when it IS a row (a label was given). */
+				<dt className="w-24 shrink-0 pt-0.5 text-body-sm text-ink-muted">
+					{label}
+				</dt>
+			)}
+			<div
+				className={cn(
+					"flex min-w-0 flex-col gap-1",
+					/* Hugging: the column shrinks to its children so the row can
+					 * size to content instead of to a stretched parent. */
+					hug && "items-start",
+					label !== undefined && "flex-1",
+				)}
+			>
+				{hug ? (
+					/* Wrap the badge as a unit on narrow headers, not the select
+					 * away from its accept/cancel controls. Keep the wrapper even
+					 * without a badge so a refresh can't remount the open editor. */
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						{controls}
+						{rowBadge}
+					</div>
+				) : (
+					controls
+				)}
 				{/*
-				 * The value's own gesture is a DOUBLE click; the pencil is the
-				 * single-click and keyboard door. A single click on the value
-				 * deliberately does nothing here: the status badge briefly took one
-				 * (review round 1: an `onClick` on a plain `div` is not a control,
-				 * and the operator never asked for it), and the field's one tab
-				 * stop stays the pencil.
+				 * THE FEEDBACK LINE IS A FIXED-HEIGHT SLOT, PRESENT WHETHER OR NOT
+				 * SOMETHING IS SHOWING (design round 1, D3, verbatim): the transient
+				 * "saved" caption used to be a child that came and went, so every
+				 * commit pushed the reader's content down and pulled it back. The
+				 * slot is part of every field's rhythm now, so the acknowledgement
+				 * lands INSIDE a line that already existed at rest - and one `lh`
+				 * is exactly the caption's own line box (`text-meta`, 1.45).
 				 */}
-				<div
-					className={cn(
-						"min-w-0",
-						hug ? "w-fit" : "flex-1",
-						/* The value is the double-click door, so it reads as
-						 * text a pointer can work in (UX round 1, U4); the
-						 * pencil beside it keeps the pointer. */
-						!editing && "cursor-text",
-					)}
-					onDoubleClick={editing ? undefined : slot.begin}
-				>
-					{editing ? editor : display}
-				</div>
-				<InlineEditControls
-					api={slot}
-					idle={controlsIdle}
-					className={cn("shrink-0", controlsClassName)}
-				/>
-			</div>
-			{/*
-			 * THE FEEDBACK LINE IS A FIXED-HEIGHT SLOT, PRESENT WHETHER OR NOT
-			 * SOMETHING IS SHOWING (design round 1, D3, verbatim): the transient
-			 * "saved" caption used to be a child that came and went, so every
-			 * commit pushed the reader's content down and pulled it back. The
-			 * slot is part of every field's rhythm now, so the acknowledgement
-			 * lands INSIDE a line that already existed at rest - and one `lh`
-			 * is exactly the caption's own line box (`text-meta`, 1.45).
-			 */}
-			<div className={cn("min-h-[1lh] text-meta", hug && "max-w-96")}>
-				{/*
-				 * THE FEEDBACK AND A CALLER'S OWN CONTROL SHARE ONE ROW (design
-				 * round 1, D5): the status field's "Mark done anyway…" door
-				 * belongs BESIDE Retry rather than stacked under it as a second
-				 * caption line. A field that passes no extra renders exactly what
-				 * it rendered before - a one-item row.
-				 */}
-				<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-					<InlineEditFeedback api={feedback} />
-					{feedbackExtra}
+				<div className={cn("min-h-[1lh] text-meta", hug && "max-w-96")}>
+					{/*
+					 * THE FEEDBACK AND A CALLER'S OWN CONTROL SHARE ONE ROW (design
+					 * round 1, D5): the status field's "Mark done anyway…" door
+					 * belongs BESIDE Retry rather than stacked under it as a second
+					 * caption line. A field that passes no extra renders exactly what
+					 * it rendered before - a one-item row.
+					 */}
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<InlineEditFeedback api={feedback} />
+						{feedbackExtra}
+					</div>
 				</div>
 			</div>
 		</div>
-	</div>
-);
+	);
+};
 
 /* ------------------------------------------------------------------------ *
  * The single-line text field: title, key, owner, team, both dates.
@@ -759,7 +780,13 @@ export const ProjectStatusField: FC<{
 			fieldRef={api.fieldRef}
 			fieldProps={api.fieldProps}
 			editing={api.editing}
+			className="pt-1.5"
 			display={<ProjectStatusBadge status={project.status} />}
+			rowBadge={
+				project.progress_stale && (
+					<Badge variant="warning">{progressStaleLabel()}</Badge>
+				)
+			}
 			slot={api}
 			feedback={api}
 			/*
