@@ -10,7 +10,8 @@
 
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 
-export type ImportSourceName = "claude" | "codex" | "omp";
+// IDs and labels come from discovery; the bridge validates the source token.
+export type ImportSourceName = string;
 export type ImportAvailability = "full" | "metadata_only" | "unsupported";
 export type ImportSessionKind = "conversation" | "subagent";
 
@@ -110,6 +111,8 @@ export type ImportResult = {
 	memorySkipped: number;
 	memoryReviewPath: string;
 	instructionReviewPath: string;
+	memoryReviewPaths?: Record<ImportSourceName, string>;
+	instructionReviewPaths?: Record<ImportSourceName, string>;
 	redactions: number;
 	warnings: ImportWarning[];
 	error: string;
@@ -178,8 +181,10 @@ type RawResult = {
 	compactions: number;
 	memory_imported: number;
 	memory_skipped: number;
-	memory_review_path: string;
-	instruction_review_path: string;
+	memory_review_path?: string;
+	instruction_review_path?: string;
+	memory_review_paths?: unknown;
+	instruction_review_paths?: unknown;
 	redactions: number;
 	warnings: RawWarning[];
 	error: string;
@@ -220,6 +225,18 @@ const mapSessionResult = (row: RawSessionResult): ImportSessionResult => ({
 	warnings: row.warnings,
 });
 
+// Keep usable source entries even if another entry is malformed. Treat old or
+// unusable maps as empty so Details can still show the legacy path.
+const mapReviewPaths = (raw: unknown): Record<ImportSourceName, string> => {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	return Object.fromEntries(
+		Object.entries(raw).filter(
+			([source, path]) =>
+				source.trim() && typeof path === "string" && path.trim(),
+		),
+	);
+};
+
 const mapResult = (raw: RawResult): ImportResult => ({
 	jobId: raw.job_id,
 	state: raw.state,
@@ -228,26 +245,36 @@ const mapResult = (raw: RawResult): ImportResult => ({
 	compactions: raw.compactions,
 	memoryImported: raw.memory_imported,
 	memorySkipped: raw.memory_skipped,
-	memoryReviewPath: raw.memory_review_path,
-	instructionReviewPath: raw.instruction_review_path,
+	memoryReviewPath: raw.memory_review_path ?? "",
+	instructionReviewPath: raw.instruction_review_path ?? "",
+	memoryReviewPaths: mapReviewPaths(raw.memory_review_paths),
+	instructionReviewPaths: mapReviewPaths(raw.instruction_review_paths),
 	redactions: raw.redactions,
 	warnings: raw.warnings.map(mapWarning),
 	error: raw.error,
 });
 
-export async function fetchImportSources(): Promise<ImportSource[]> {
-	const result = await desktopResult<{ sources: RawSource[] }>({
-		op: "imports.sources",
-	});
-	return result.sources.map((source) => ({
-		source: source.source,
-		label: source.label,
-		root: source.root,
-		detected: source.detected,
-		sessionCount: source.session_count,
-		availability: source.availability,
-		detail: source.detail,
-	}));
+export async function fetchImportSources() {
+	const result = await desktopResult<{
+		sources: RawSource[];
+		supports_source_scoped_batches?: boolean;
+	}>({ op: "imports.sources" });
+	return {
+		// Old cores can route memory by bare ID across sources. Only an explicit
+		// opt-in makes a multi-source request safe, even with memory enabled.
+		supportsSourceScopedBatches: result.supports_source_scoped_batches === true,
+		sources: result.sources.map(
+			(source): ImportSource => ({
+				source: source.source,
+				label: source.label,
+				root: source.root,
+				detected: source.detected,
+				sessionCount: source.session_count,
+				availability: source.availability,
+				detail: source.detail,
+			}),
+		),
+	};
 }
 
 export async function fetchImportSessions(
@@ -274,15 +301,24 @@ export async function fetchImportSessions(
 	}));
 }
 
+// Discovery makes mixed review available, but the serving core could change
+// before the write. Both requests carry the same fail-closed mixed-batch guard.
+const desktopImportFields = (request: ImportRequest) => ({
+	sources: request.sources,
+	sessionIds: request.sessionIds,
+	includeMemory: request.includeMemory ?? true,
+	includeInstructions: request.includeInstructions ?? true,
+	...(request.sources.length > 1
+		? { requireSourceScopedBatches: true as const }
+		: {}),
+});
+
 export async function previewImport(
 	request: ImportRequest,
 ): Promise<ImportPreview> {
 	const result = await desktopResult<RawPreview>({
 		op: "imports.preview",
-		sources: request.sources,
-		sessionIds: request.sessionIds,
-		includeMemory: request.includeMemory ?? true,
-		includeInstructions: request.includeInstructions ?? true,
+		...desktopImportFields(request),
 	});
 	return {
 		totalSessions: result.total_sessions,
@@ -300,10 +336,7 @@ export async function previewImport(
 export async function startImport(request: ImportRequest): Promise<string> {
 	const result = await desktopResult<{ job_id: string }>({
 		op: "imports.start",
-		sources: request.sources,
-		sessionIds: request.sessionIds,
-		includeMemory: request.includeMemory ?? true,
-		includeInstructions: request.includeInstructions ?? true,
+		...desktopImportFields(request),
 	});
 	return result.job_id;
 }

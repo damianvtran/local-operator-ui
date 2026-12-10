@@ -1,0 +1,114 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 2,
+	"locale": "ur",
+	"namespace": "ui.settings.imports",
+	"date": "2026-12-10",
+	"head": "03b0af59d3cc2b8260c0e6bdfb1329190997e33f",
+	"scope": "Urdu-only remediation delta on the sealed product head; no re-audit of passing keys or locales.",
+	"auditor": "i18n-auditor",
+	"instance": "ebeb0decd80f-import-settings-ux-r2-ur",
+	"session": "ebeb0decd80f",
+	"model": "openai/gpt-6.2-sol",
+	"fallback": "None used",
+	"independence": "Independent of the translator; same auditor as R1 in a distinct remediation round. No catalogue or product edits by the auditor.",
+	"remediation_provenance": {
+		"agent": "i18n-translator",
+		"source": "Manager’s R2 handoff names the translator role and target seal; exact replacements were verified independently."
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"audited_keys": [
+		"ui.settings.imports.clear_all",
+		"ui.settings.imports.select_all",
+		"ui.settings.imports.progress_count"
+	],
+	"resolved_findings": [
+		{
+			"id": "UR-1",
+			"key": "ui.settings.imports.clear_all",
+			"status": "fixed",
+			"verified_copy": "دکھائے گئے سیشنوں سے نشان ہٹائیں",
+			"verification": "The plural oblique identifies the displayed sessions as a group; removing checkmarks identifies deselection, not deleting sessions."
+		},
+		{
+			"id": "UR-2",
+			"key": "ui.settings.imports.select_all",
+			"status": "fixed",
+			"verified_copy": "تمام دکھائے گئے سیشن چنیں",
+			"verification": "تمام makes the all-shown action explicit; دکھائے گئے still limits it to the rows shown."
+		},
+		{
+			"id": "UR-3",
+			"key": "ui.settings.imports.progress_count",
+			"status": "fixed",
+			"verified_copy": "اب تک: {completed, number}، کل: {total, plural, one {# سیشن} other {# سیشن}}",
+			"verification": "The compact so-far/total counter does not imply successful import. Numeric placeholders, one/other arms, Urdu comma and RTL number order are preserved."
+		}
+	],
+	"round_1": {
+		"round": 1,
+		"canonical_record": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-ur/record.json",
+		"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-ur.json",
+		"receipt_sha256": "b6f4edc947c79b3249c9a1acc0d8e2b2bf76038bc050945033167a1d7ec6cdfa",
+		"target_sha256": "109d8c02d9c7fa17bfbb9e165d341528ac57985594d8fee99beb30ab7c5d1dcd",
+		"status": "changes_requested"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.json",
+		"sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+		"sha256": "3281bd5c237e0d9133fb65083602c53bee92510a55678991058af15552dc60c0"
+	},
+	"target": {
+		"path": "src/i18n/catalogues/ur/ui.settings.imports.json",
+		"sha256": "8bea8a2f3c6b544dc15b2a489ca011a6407414acb867e4e9283873d0023e4a4e",
+		"bytes": 7696
+	},
+	"sha256": {
+		"en": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+		"ur": "8bea8a2f3c6b544dc15b2a489ca011a6407414acb867e4e9283873d0023e4a4e"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/glossary.md",
+		"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/style-guides/ur.md",
+		"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+	},
+	"execution": {
+		"command_from_desktop_root": "node i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/verify-urdu-remediation.mjs .",
+		"stdout": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/formatter-validation.txt",
+		"artifacts": [
+			{
+				"path": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/verify-urdu-remediation.mjs",
+				"sha256": "8145a9202fd93a3fa543ef75ed9348422306d8345033f1173f1cc352f7c7dec3"
+			},
+			{
+				"path": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/formatter-validation.txt",
+				"sha256": "f8de5f8d6078bf440058e07408d7e51d5b5204417f858dc0ea38425d11767d44"
+			}
+		],
+		"frozen_probe_exit": 0,
+		"runtime_formatter_fribidi_samples": 6
+	},
+	"notes": [
+		"Reversing the three replacements reproduces the adverse R1 target SHA-256 byte for byte. English and context also match the sealed product commit.",
+		"Formatter/FriBidi and copy review only; no claim of native rendered fit."
+	]
+}

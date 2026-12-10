@@ -1,0 +1,22 @@
+Node v24.22.1; ICU 78.3; CLDR 48.0; comparison base c27218fb213573324811ff0958c2b9f99b03a5e6
+Context 78/78; 8 context deltas including the unchanged-copy source_heading; SHA-256 3281bd5c237e0d9133fb65083602c53bee92510a55678991058af15552dc60c0
+en: 9/9 changes; 78/78 key parity; one/other; SHA-256 1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092
+  scope: "5 sessions from Claude Code, Codex, omp"; progress: "2 of 5 sessions"; warnings: "1 warning" / "2 warnings"
+es: 9/9 changes; 78/78 key parity; one/many/other; SHA-256 0017731b4ba6a8fb3a1e2d963f9576409dd3e4e3885451f399c75a36e5f495de
+  scope: "5 sesiones de Claude Code, Codex y omp"; progress: "2 de 5 sesiones"; warnings: "1 advertencia" / "2 advertencias"
+fr: 9/9 changes; 78/78 key parity; one/many/other; SHA-256 6c2cae4d51efe7b623b5c052b24b54ad16dfbf2d1aafc247bcfc7c8639aeaef7
+  scope: "5 sessions · Sources : Claude Code, Codex, omp"; progress: "2 sur 5 sessions"; warnings: "1 avertissement" / "2 avertissements"
+hi: 9/9 changes; 78/78 key parity; one/other; SHA-256 a5a63df07075de1bc23230c5a1b3a005c446b20a149657e2c3486b9e9519ebe5
+  scope: "5 सत्र · स्रोत: Claude Code, Codex और omp"; progress: "2/5 सत्र"; warnings: "1 चेतावनी" / "2 चेतावनियाँ"
+ru: 9/9 changes; 78/78 key parity; one/few/many/other; SHA-256 91b87b865165b2deb75a873cd3be95eb6550d7387908bbd947e28e9269d70070
+  scope: "5 сессий из Claude Code, Codex, omp"; progress: "2 из 5 сессий"; warnings: "1 предупреждение" / "2 предупреждения"
+ur: 9/9 changes; 78/78 key parity; one/other; SHA-256 109d8c02d9c7fa17bfbb9e165d341528ac57985594d8fee99beb30ab7c5d1dcd
+  scope: "5 سیشن · ذرائع: Claude Code، Codex، omp"; progress: "2 پر کارروائی ہوئی، کل 5 سیشن"; warnings: "1 انتباہ" / "2 انتباہات"
+vi: 9/9 changes; 78/78 key parity; other; SHA-256 5b4bc7c7b57d83e7cf2bd9e397f00264f84c3bef7d2eca059c40c934c7d1a256
+  scope: "5 phiên từ Claude Code, Codex, omp"; progress: "2 trên 5 phiên"; warnings: "1 cảnh báo" / "2 cảnh báo"
+zh-CN: 9/9 changes; 78/78 key parity; other; SHA-256 7a106218c99cef8e25878f350ed2ad87a7f4505cd16f2c80d7ef77881478ee28
+  scope: "5个会话来自Claude Code、Codex、omp"; progress: "已处理2/5个会话"; warnings: "1条警告" / "2条警告"
+ur FriBidi 1 label(s): logical "5 سیشن · ذرائع: \u2068Claude Code\u2069"; visual LTR codepoint order "Claude Code :ﻊﺋﺍﺭﺫ · ﻦﺸﯿﺳ 5"
+ur FriBidi 2 label(s): logical "5 سیشن · ذرائع: Claude Code، Codex"; visual LTR codepoint order "Claude Code، Codex :ﻊﺋﺍﺭﺫ · ﻦﺸﯿﺳ 5"
+ur FriBidi 3 label(s): logical "5 سیشن · ذرائع: Claude Code، Codex، omp"; visual LTR codepoint order "Claude Code، Codex، omp :ﻊﺋﺍﺭﺫ · ﻦﺸﯿﺳ 5"
+PASS: 7 target locales, 63 translated values, 488 runtime comparisons incl. English and unchanged warning counts, 3 Urdu bidi cases; frozen input hashes unchanged.
