@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { build } from "esbuild";
@@ -94,6 +95,21 @@ const byText = (text, root = document) =>
 const row = (id) => document.querySelector(`[data-plugin-id="${id}"]`);
 const configured = (name) =>
 	document.querySelector(`[data-integration="${name}"]`);
+const mark = (tile) => tile.querySelector(":scope > [data-plugin-mark]");
+const assertNeutral = (tile, icon = "plug") => {
+	assert.equal(mark(tile).dataset.pluginMark, "neutral");
+	assert.equal(tile.querySelector("img"), null);
+	assert.ok(mark(tile).querySelector(`.lucide-${icon}`));
+};
+const assertDiscoveryOnly = (tile) => {
+	assert.ok(["image", "monogram"].includes(mark(tile).dataset.pluginMark));
+	assert.equal(
+		tile.querySelector(
+			"[data-integration-action], [data-integration-menu], input",
+		),
+		null,
+	);
+};
 const categoryButton = () =>
 	document.querySelector(
 		'button[aria-haspopup="menu"]:not([data-integration-menu])',
@@ -284,6 +300,115 @@ test("the catalogue combines keyboard filters and resets without a visible title
 	assert.equal(ids().length, 17);
 });
 
+test("all 17 curated IDs render the correct offline image or distinct text mark in both schemes", async (t) => {
+	const expected = {
+		"google-workspace": "GW",
+		"microsoft-365": "365",
+		slack: "SL",
+		linear: ["linear-on-light.png", "linear-on-dark.png"],
+		github: "GH",
+		gitlab: "GL",
+		posthog: ["posthog-on-light.png", "posthog-on-dark.png"],
+		hubspot: "HS",
+		minerva: ["minerva-on-light.png", "minerva-on-dark.png"],
+		notion: "NT",
+		atlassian: "AT",
+		sentry: "SE",
+		stripe: "ST",
+		supabase: ["supabase.png"],
+		vercel: "VC",
+		figma: ["figma-on-light.png", "figma-on-dark.png"],
+		"google-developer-knowledge": "DK",
+	};
+	const rows = catalogue.map((item) =>
+		item.id === "minerva"
+			? { ...item, installed: true, enabled: true, server_name: "minerva" }
+			: item,
+	);
+	await mount(t, {
+		rows,
+		servers: [
+			managedRow("minerva"),
+			mcpRow("figma", {
+				source: {
+					kind: "codex",
+					path: null,
+					editable: false,
+					owned_scope: null,
+				},
+				endpoint: {
+					command: null,
+					url: "https://figma.test.invalid/mcp",
+					endpoint_redacted: false,
+				},
+				actions: ["test"],
+			}),
+		],
+	});
+	const initialTheme = useUiPreferencesStore.getState().themeName;
+	t.after(() => useUiPreferencesStore.getState().setTheme(initialTheme));
+	await settle(
+		() => ids().length === 17 && configured("figma") && configured("minerva"),
+	);
+
+	for (const [index, theme] of [
+		"localOperatorLight",
+		"localOperatorDark",
+	].entries()) {
+		await act(async () => useUiPreferencesStore.getState().setTheme(theme));
+		assert.deepEqual(ids(), Object.keys(expected));
+		const monograms = new Set();
+		for (const [id, artwork] of Object.entries(expected)) {
+			const tile = row(id);
+			assertDiscoveryOnly(tile);
+			const slot = mark(tile);
+			assert.equal(slot.getAttribute("aria-hidden"), "true", id);
+			assert.equal(slot.querySelector("svg"), null, id);
+			if (typeof artwork === "string") {
+				assert.equal(slot.dataset.pluginMark, "monogram", id);
+				assert.equal(slot.textContent, artwork, id);
+				assert.equal(slot.querySelector("img"), null, id);
+				assert.ok(!monograms.has(artwork), `${id}: duplicate monogram`);
+				monograms.add(artwork);
+			} else {
+				assert.equal(slot.dataset.pluginMark, "image", id);
+				const file = artwork[index] ?? artwork[0];
+				const png = readFileSync(
+					new URL(
+						`../src/renderer/src/assets/plugin-logos/${file}`,
+						import.meta.url,
+					),
+				);
+				const img = slot.querySelector("img");
+				assert.equal(
+					img.getAttribute("src"),
+					`data:image/png;base64,${png.toString("base64")}`,
+					`${id}/${theme}: expected ${file}`,
+				);
+				assert.equal(img.getAttribute("alt"), "", id);
+			}
+		}
+		for (const name of ["minerva", "figma"]) {
+			const tile = configured(name);
+			assertNeutral(tile);
+			assert.equal(tile.querySelector("a[href]"), null, name);
+		}
+		assert.ok(
+			configured("minerva").querySelector(
+				'[data-integration-action="sign_in"]',
+			),
+		);
+		assert.equal(row("minerva").querySelector("button"), null);
+		assert.ok(row("minerva").querySelector("a[href]"));
+	}
+	await enterQuery("minerva");
+	assert.deepEqual(ids(), ["minerva"]);
+	assert.ok(configured("minerva"));
+	await click(byText("Installed"));
+	assert.deepEqual(ids(), []);
+	assertNeutral(configured("minerva"));
+});
+
 test("curated summaries render and search in French and Urdu without changing native notices", async (t) => {
 	await mount(t);
 	t.after(() => applyCapabilities(null));
@@ -326,20 +451,30 @@ test("curated summaries render and search in French and Urdu without changing na
 test("an unknown connector keeps its wire actions and search metadata, not wire prose", async (t) => {
 	const future = {
 		...catalogue.find(({ id }) => id === "linear"),
-		id: "future-connector",
-		name: "Future Connector",
+		id: "constructor",
+		name: "Minerva",
 		category: "future-category",
 		description: "Searchable wire-only details.",
 	};
-	const { requests } = await mount(t, { rows: [future] });
+	const caseVariant = {
+		...future,
+		id: "Linear",
+		name: "Linear",
+		category: "developer",
+		description: "",
+	};
+	const { requests } = await mount(t, { rows: [future, caseVariant] });
 	t.after(() => applyCapabilities(null));
-	await settle(() => ids().length === 1);
+	await settle(() => ids().length === 2);
+	// No brand match by display name, case-insensitive ID or inherited object key.
+	assertNeutral(row(future.id), "puzzle");
+	assertNeutral(row(caseVariant.id), "wrench");
 
 	for (const language of ["fr", "ur"]) {
 		await act(async () =>
 			applyCapabilities({ language, features: { i18n: 1 } }),
 		);
-		assert.deepEqual(ids(), [future.id]);
+		assert.deepEqual(ids(), [future.id, caseVariant.id]);
 		const entry = row(future.id);
 		assert.equal(entry.querySelector("h2")?.textContent, future.name);
 		assert.equal(entry.querySelector("p")?.textContent, undefined);
@@ -349,6 +484,7 @@ test("an unknown connector keeps its wire actions and search metadata, not wire 
 		assert.deepEqual(ids(), []);
 		await enterQuery("wire-only details");
 		assert.deepEqual(ids(), [future.id]);
+		await enterQuery("");
 	}
 	assert.deepEqual(
 		requests.filter(({ op }) => op.startsWith("plugins.")).map(({ op }) => op),
@@ -376,18 +512,17 @@ test("installation reveals and focuses one neutral MCP tile without losing disco
 		"",
 		"reveal the neutral result, not shelf aliases",
 	);
-	assert.deepEqual(
-		ids(),
-		all.filter((id) => id !== "linear"),
-	);
-	assert.equal(row("linear"), null);
-	assert.ok(configured("linear").querySelector(".lucide-plug"));
+	assert.deepEqual(ids(), all);
+	assertDiscoveryOnly(row("linear"));
+	assert.ok(row("linear").querySelector("a[href]"));
+	assert.equal(row("linear").querySelector("button"), null);
+	assertNeutral(configured("linear"));
 	assert.equal(configured("linear").querySelector("a[href]"), null);
 	assert.equal(document.querySelectorAll('input[type="search"]').length, 1);
 	assert.equal(document.querySelectorAll("[data-plugins-grid]").length, 1);
 	assert.equal(
 		document.querySelector("[data-plugins-grid]").children.length,
-		17,
+		18,
 	);
 	assert.deepEqual(
 		requests.filter((x) => x.op === "plugins.install"),
@@ -510,9 +645,10 @@ test("legacy aliases reveal the actual workspace row, clearing filters and focus
 	const globalToggle = () => byText("Global");
 	await click(globalToggle());
 	await settle(
-		() => configured("linear") && !row("linear") && !configured("local-helper"),
+		() => configured("linear") && row("linear") && !configured("local-helper"),
 	);
-	assert.ok(configured("linear").querySelector(".lucide-plug"));
+	assertDiscoveryOnly(row("linear"));
+	assertNeutral(configured("linear"));
 	assert.equal(configured("linear").querySelector("a[href]"), null);
 	assert.ok(
 		document.activeElement === globalToggle(),
@@ -598,16 +734,25 @@ test("a held shelf reply cannot open a branded key dialog for an indistinguishab
 		false,
 		"stale provider discovery must not be able to open a credential dialog",
 	);
+	assertDiscoveryOnly(row("github"));
+	assert.ok(row("github").querySelector("a[href]"));
+	assert.equal(
+		row("github").querySelector("button"),
+		null,
+		"the held shelf still reports installed",
+	);
+	const neutral = configured("github");
+	assertNeutral(neutral);
+	assert.equal(neutral.querySelector("a[href]"), null);
+	assert.equal(controllerReads(), beforeRelease, "the shelf does not read MCP");
+	await click(byText("Installed"));
 	assert.equal(
 		row("github"),
 		null,
-		"only one tile represents installed status",
+		"Installed suppresses duplicate shelf status",
 	);
-	const neutral = configured("github");
-	assert.ok(neutral);
-	assert.equal(neutral.querySelector("a[href]"), null);
-	assert.ok(neutral.querySelector(".lucide-plug"));
-	assert.equal(controllerReads(), beforeRelease, "the shelf does not read MCP");
+	assert.equal(configured("github"), neutral);
+	await click(byText("All"));
 
 	await act(async () => client.invalidateQueries(shelfRead));
 	await settle(() => row("github") && byText("Install", row("github")));
@@ -623,6 +768,10 @@ test("a held shelf reply cannot open a branded key dialog for an indistinguishab
 	);
 	await click(neutral.querySelector(keyAction));
 	assert.ok(dialog(), "the neutral MCP key dialog is still available");
+	assert.equal(
+		dialog().querySelector("img, a[href], [data-plugin-mark]"),
+		null,
+	);
 	assert.deepEqual(
 		requests.filter(({ op }) =>
 			[
@@ -720,11 +869,20 @@ test("an observable endpoint change still dismisses the neutral OAuth dialog", a
 		release();
 		await staleRead;
 	});
+	assertDiscoveryOnly(row("linear"));
+	assert.equal(
+		row("linear").querySelector("button"),
+		null,
+		"held status has no setup control",
+	);
+	assertNeutral(configured("linear"));
+	await click(byText("Installed"));
 	assert.equal(
 		row("linear"),
 		null,
-		"the held installed status is duplicate display only",
+		"Installed suppresses duplicate shelf status",
 	);
+	await click(byText("All"));
 	await act(async () =>
 		client.invalidateQueries({ queryKey: pluginsQueryKey }),
 	);

@@ -1,4 +1,4 @@
-import { pluginLogoSrc } from "@assets/plugin-logos";
+import { pluginArtwork } from "@assets/plugin-logos";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
@@ -6,7 +6,7 @@ import { useAppearanceIsDark } from "@shared/themes/use-resolved-appearance";
 import { ExternalLink, Plug } from "lucide-react";
 import type { ComponentPropsWithoutRef, Ref } from "react";
 import type { DesktopPlugin } from "../../../../shared/desktop-control-contract";
-import { pluginIcon } from "./plugins-icons";
+import { pluginCategoryIcon } from "./plugins-icons";
 import { pluginDescriptionKey, pluginDocsUrl } from "./plugins-model";
 
 // Catalog and configured tiles wrap translated text without a fixed height.
@@ -33,22 +33,34 @@ export function PluginDocsLink({ plugin }: { plugin: DesktopPlugin }) {
 
 function PluginMark({ plugin }: { plugin?: DesktopPlugin }) {
 	const dark = useAppearanceIsDark();
-	// Never look up art by a configured server name, endpoint or web URL.
-	const src = plugin && pluginLogoSrc(plugin.id, dark ? "dark" : "light");
-	const Icon = plugin ? pluginIcon(plugin) : Plug;
-	return src ? (
-		<img
-			src={src}
-			alt=""
-			width={20}
-			height={20}
-			className="mt-0.5 size-5 shrink-0 object-contain"
-		/>
-	) : (
-		<Icon
+	// Only discovery supplies a plugin. Never look up art using a configured
+	// server's name, endpoint or other data that can be edited or imported.
+	const artwork = plugin && pluginArtwork(plugin.id, dark ? "dark" : "light");
+	const Icon = plugin ? pluginCategoryIcon(plugin) : Plug;
+	return (
+		<span
 			aria-hidden="true"
-			className="mt-0.5 size-5 shrink-0 text-ink-muted"
-		/>
+			data-plugin-mark={artwork?.kind ?? "neutral"}
+			className={cn(
+				"mt-0.5 flex size-6 shrink-0 items-center justify-center",
+				artwork?.kind === "monogram" &&
+					"rounded-sm bg-row-hover font-semibold text-ink text-meta leading-none tracking-tight",
+			)}
+		>
+			{artwork?.kind === "image" ? (
+				<img
+					src={artwork.src}
+					alt=""
+					width={24}
+					height={24}
+					className="size-full object-contain"
+				/>
+			) : artwork?.kind === "monogram" ? (
+				<bdi dir="ltr">{artwork.text}</bdi>
+			) : (
+				<Icon className="size-5 text-ink-muted" />
+			)}
+		</span>
 	);
 }
 

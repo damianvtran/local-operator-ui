@@ -1,3 +1,4 @@
+import { hasPluginArtwork } from "@assets/plugin-logos";
 import { isLoopbackBackendUrl } from "@features/chat/ask-command";
 import type { IntegrationRow } from "@features/settings/components/integrations/integration-model";
 import { closeSettingsDialog } from "@features/settings/settings-dialog-store";
@@ -172,9 +173,15 @@ export function usePluginDirectory({
 		{ query, installedOnly, category },
 		localizedPluginSummary,
 	);
+	// All still represents the curated catalogue after installation. Installed
+	// can suppress redundant shelf status, but controls always use a separate,
+	// neutral MCP tile supplied by the management controller.
 	const visible =
 		catalogManagementAvailable && !list.isPlaceholderData
-			? hideDuplicateInstalledDiscovery(filtered)
+			? hideDuplicateInstalledDiscovery(
+					filtered,
+					installedOnly ? undefined : hasPluginArtwork,
+				)
 			: filtered;
 	useLayoutEffect(() => {
 		if (!installFocus) return;
