@@ -192,6 +192,7 @@ const Frame: FC<{ overrides: Partial<ImportSettingsViewProps> }> = ({
 			sessions,
 			query,
 			selection: new Map([["omp", selected]]),
+			scopeSources: selected.size ? ["omp"] : [],
 			selectedCount: selected.size,
 			preview: null,
 			previewChanged: false,
@@ -287,7 +288,11 @@ const mixedSelection: ImportSettingsViewProps["selection"] = new Map([
 	["claude", new Set(["omp-2f1a"])],
 	["omp", new Set(["omp-2f1a"])],
 ]);
-const selectedFrame = { selection: mixedSelection, selectedCount: 2 };
+const selectedFrame = {
+	selection: mixedSelection,
+	scopeSources: ["claude", "omp"],
+	selectedCount: 2,
+};
 
 export const Selected: Story = {
 	render: () => <Frame overrides={selectedFrame} />,

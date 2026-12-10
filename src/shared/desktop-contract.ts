@@ -679,6 +679,7 @@ const importSessionIds = z
 const importRequestFields = {
 	sources: z.array(importSourceName).max(MAX_IMPORT_SESSIONS).optional(),
 	sessionIds: importSessionIds.optional(),
+	requireSourceScopedBatches: z.literal(true).optional(),
 	/*
 	 * Kept on the wire for the CLI/TUI and future callers, but the Settings
 	 * surface never sets it: no-default-all is enforced in the UI by requiring
@@ -11122,6 +11123,11 @@ function harnessImportBody(
 		include_cleared_segments: request.includeClearedSegments ?? false,
 		include_memory: request.includeMemory ?? true,
 		include_instructions: request.includeInstructions ?? true,
+		// An older core rejects this field before writing if discovery went
+		// stale across a serving-runtime change.
+		...(request.requireSourceScopedBatches === true
+			? { require_source_scoped_batches: true }
+			: {}),
 		...(request.maxSessions === undefined
 			? {}
 			: { max_sessions: request.maxSessions }),

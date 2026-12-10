@@ -40,6 +40,7 @@ type SourceScan = {
 	locale: string;
 	revision: number;
 	sources: ImportSource[];
+	supportsSourceScopedBatches: boolean;
 	issue: ImportIssue | null;
 	checked: ReadonlyMap<ImportSourceName, SessionRead>;
 };
@@ -139,6 +140,9 @@ export const ImportSettingsSection: FC = () => {
 	const [review, setReview] = useState<Review | null>(null);
 	const [starting, setStarting] = useState(false);
 	const [progress, setProgress] = useState<ImportProgress | null>(null);
+	const [approvedScope, setApprovedScope] = useState<ReturnType<
+		typeof importSelectionScope
+	> | null>(null);
 	const [jobIssue, setJobIssue] = useState<ImportJobIssue | null>(null);
 	const [cancelling, setCancelling] = useState(false);
 	const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
@@ -167,7 +171,21 @@ export const ImportSettingsSection: FC = () => {
 		? (inquiry?.sessions ?? NO_SESSIONS)
 		: NO_SESSIONS;
 	const query = search?.source === activeSource ? search.value : "";
-	const scope = useMemo(() => importSelectionScope(selection), [selection]);
+	const supportsSourceScopedBatches =
+		scan?.supportsSourceScopedBatches === true;
+	// Browsing is independent of approval on a modern core. On a legacy core,
+	// dormant selections stay checked without ever joining the active request.
+	const scopedSource = supportsSourceScopedBatches ? null : activeSource;
+	const effectiveScope = useCallback(
+		(picks: ImportSelection) =>
+			importSelectionScope(picks, scopedSource, supportsSourceScopedBatches),
+		[scopedSource, supportsSourceScopedBatches],
+	);
+	const scope = useMemo(
+		() => effectiveScope(selection),
+		[effectiveScope, selection],
+	);
+	const overCap = scope.count > MAX_IMPORT_SESSIONS;
 	const currentReview =
 		review?.revision === reviewRevision && review.signature === scope.signature
 			? review
@@ -198,7 +216,8 @@ export const ImportSettingsSection: FC = () => {
 		let live = true;
 		const load = async () => {
 			try {
-				const found = await fetchImportSources();
+				const { sources: found, supportsSourceScopedBatches } =
+					await fetchImportSources();
 				if (!live) return;
 				const checked = new Map<ImportSourceName, SessionRead>();
 				if (sourceRevision !== reconciledRevision.current) {
@@ -246,6 +265,7 @@ export const ImportSettingsSection: FC = () => {
 					locale,
 					revision: sourceRevision,
 					sources: found,
+					supportsSourceScopedBatches,
 					issue: null,
 					checked,
 				});
@@ -255,6 +275,7 @@ export const ImportSettingsSection: FC = () => {
 					locale,
 					revision: sourceRevision,
 					sources: previous?.sources ?? NO_SOURCES,
+					supportsSourceScopedBatches: false,
 					issue: {
 						message: t("ui.settings.imports.error_sources", {
 							reason: "",
@@ -291,17 +312,15 @@ export const ImportSettingsSection: FC = () => {
 
 	const onSelectSource = (source: ImportSourceName) => {
 		if (jobLocked.current || discovering || source === activeSource) return;
+		// Block a same-frame click from approving the old single-source scope.
+		if (!supportsSourceScopedBatches) invalidateReview();
 		setPickedSource(source);
 		setSearch(null);
 		setSelectionNotice(null);
 	};
 
-	const showCap = () =>
-		setSelectionNotice(
-			t("ui.settings.imports.selection_limit", {
-				max: MAX_IMPORT_SESSIONS,
-			}),
-		);
+	const capNotice = () =>
+		t("ui.settings.imports.selection_limit", { max: MAX_IMPORT_SESSIONS });
 
 	const onToggleSession = (sourceId: string) => {
 		if (
@@ -317,8 +336,8 @@ export const ImportSettingsSection: FC = () => {
 		const ids = new Set(current.get(activeSource));
 		if (ids.has(sourceId)) ids.delete(sourceId);
 		else {
-			if (importSelectionScope(current).count >= MAX_IMPORT_SESSIONS) {
-				showCap();
+			if (effectiveScope(current).count >= MAX_IMPORT_SESSIONS) {
+				setSelectionNotice(capNotice());
 				return;
 			}
 			ids.add(sourceId);
@@ -330,7 +349,7 @@ export const ImportSettingsSection: FC = () => {
 		if (!activeSource || jobLocked.current || discovering) return;
 		const current = selectionRef.current;
 		const ids = current.get(activeSource) ?? EMPTY_IMPORT_IDS;
-		const elsewhere = importSelectionScope(current).count - ids.size;
+		const elsewhere = effectiveScope(current).count - ids.size;
 		const next = selectAllWithinCap(
 			sessions,
 			query,
@@ -342,7 +361,7 @@ export const ImportSettingsSection: FC = () => {
 				withSourceSelection(current, activeSource, next.selected),
 			);
 		}
-		if (next.capped) showCap();
+		if (next.capped) setSelectionNotice(capNotice());
 	};
 
 	const onClearSelection = () => {
@@ -360,6 +379,7 @@ export const ImportSettingsSection: FC = () => {
 	useEffect(() => {
 		if (
 			!scope.count ||
+			overCap ||
 			currentReview ||
 			discovering ||
 			scan?.issue ||
@@ -369,8 +389,9 @@ export const ImportSettingsSection: FC = () => {
 			return;
 		let live = true;
 		const isCurrent = () => live && reviewGeneration.current === reviewRevision;
-		// One debounced build per collection, not per source switch or filter.
-		// Cleanup and the generation check also reject an older in-flight read.
+		// Debounce edits to the effective collection. Browsing doesn't restart a
+		// modern core's preview; a legacy switch must replace it. Cleanup and
+		// the generation check also reject older in-flight reads.
 		const timer = setTimeout(async () => {
 			if (!isCurrent()) return;
 			const identity = { revision: reviewRevision, signature: scope.signature };
@@ -398,6 +419,7 @@ export const ImportSettingsSection: FC = () => {
 		};
 	}, [
 		scope,
+		overCap,
 		currentReview,
 		reviewRevision,
 		discovering,
@@ -408,6 +430,7 @@ export const ImportSettingsSection: FC = () => {
 
 	const canImport = Boolean(
 		scope.count &&
+			!overCap &&
 			preview &&
 			!previewChanged &&
 			!discovering &&
@@ -428,6 +451,9 @@ export const ImportSettingsSection: FC = () => {
 		setPollAttempt(0);
 		try {
 			const jobId = await startImport(scope.request);
+			// Keep the approved scope while polling, even if a locale rescan
+			// discovers different sources or capabilities behind the result.
+			setApprovedScope(scope);
 			const now = Date.now() / 1000;
 			setProgress({
 				jobId,
@@ -529,7 +555,14 @@ export const ImportSettingsSection: FC = () => {
 		cancelRequested.current = null;
 		setCancelling(false);
 		setProgress(null);
-		if (!retry) replaceSelection(new Map());
+		setApprovedScope(null);
+		if (!retry) {
+			const next = new Map(selectionRef.current);
+			// Legacy jobs leave other sources untouched, including their picks.
+			for (const source of approvedScope?.request.sources ?? [])
+				next.delete(source);
+			replaceSelection(next);
+		}
 		// Retry means review the retained IDs again, not write without approval.
 		refresh();
 	};
@@ -550,7 +583,8 @@ export const ImportSettingsSection: FC = () => {
 			sessions={sessions}
 			query={query}
 			selection={selection}
-			selectedCount={scope.count}
+			scopeSources={(approvedScope ?? scope).request.sources}
+			selectedCount={(approvedScope ?? scope).count}
 			preview={previewChanged ? null : preview}
 			previewChanged={previewChanged}
 			previewIssue={currentReview?.issue ?? null}
@@ -576,7 +610,7 @@ export const ImportSettingsSection: FC = () => {
 			onImportAnother={() => onLeaveResult(false)}
 			onRetryImport={() => onLeaveResult(true)}
 			onRefresh={onRefresh}
-			selectionNotice={selectionNotice}
+			selectionNotice={overCap ? capNotice() : selectionNotice}
 			onCopyPath={onCopyPath}
 		/>
 	);

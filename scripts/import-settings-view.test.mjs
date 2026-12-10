@@ -179,6 +179,7 @@ const render = async (overrides = {}) => {
 		sessions,
 		query: "",
 		selection: new Map(),
+		scopeSources: [],
 		selectedCount: 0,
 		preview: null,
 		previewChanged: false,
@@ -255,6 +256,7 @@ after(() => {
 
 const chosen = (source, ...ids) => ({
 	selection: new Map([[source, new Set(ids)]]),
+	scopeSources: [source],
 	selectedCount: ids.length,
 });
 const rowBoxes = (host) => [
@@ -445,10 +447,10 @@ test("mixed results label each row by source and keep paths in optional details"
 			],
 		},
 	});
-	assert.match(
-		host.querySelector("[data-import-actions]").textContent,
-		/Import result/,
-	);
+	const actions = host.querySelector("[data-import-actions]");
+	assert.match(actions.textContent, /Import result.*imported: 2/);
+	assert.doesNotMatch(actions.textContent, /\bdone\b/);
+	assert.equal(buttonByText(actions, "Retry"), undefined);
 	assert.equal(details(host).open, false);
 	const rows = [...details(host).querySelectorAll("li")].map(
 		(node) => node.textContent,
@@ -513,6 +515,32 @@ test("a skipped row still shows its existing target", async () => {
 		details(host).textContent,
 		/already imported.*New session existing-target/,
 	);
+	const actions = host.querySelector("[data-import-actions]");
+	assert.match(actions.textContent, /already imported: 1/);
+	assert.doesNotMatch(actions.textContent, /\bdone\b/);
+	assert.equal(buttonByText(actions, "Retry"), undefined);
+});
+
+test("an empty report or failed job is not a completed copy", async () => {
+	for (const state of ["done", "failed"]) {
+		const { host, click } = await render({
+			...chosen("omp", "omp-one"),
+			result: {
+				...result,
+				state,
+				sessions: [],
+				messages: 0,
+				error: "/example/read-error",
+			},
+		});
+		const actions = host.querySelector("[data-import-actions]");
+		assert.match(actions.textContent, /imported: 0/);
+		assert.match(actions.textContent, /0 of 1 session/);
+		assert.doesNotMatch(actions.textContent, /\bdone\b|\/example\//);
+		assert.equal(actions.textContent.includes("failed"), state === "failed");
+		await click(buttonByText(actions, "Retry"));
+		assert.deepEqual(calls, [["retry-import"]]);
+	}
 });
 
 test("source and preview failures keep diagnostic text collapsed and Retry in context", async () => {
@@ -564,25 +592,39 @@ test("the filter matches displayed titles or fallback IDs, not hidden paths or I
 });
 
 test("canonical scope preserves both source and ID, and Select all honors the remaining cap", () => {
-	const all = importSelectionScope(
-		new Map([
-			["omp", new Set(["b", "a"])],
-			["claude", new Set(["a"])],
-		]),
-	);
+	const picks = new Map([
+		["omp", new Set(["b", "a"])],
+		["claude", new Set(["a"])],
+	]);
+	const all = importSelectionScope(picks, "omp", true);
+	const reversed = new Map([
+		["claude", new Set(["a"])],
+		["omp", new Set(["a", "b"])],
+		["codex", new Set()],
+	]);
 	assert.equal(
 		all.signature,
-		importSelectionScope(
-			new Map([
-				["claude", new Set(["a"])],
-				["omp", new Set(["a", "b"])],
-				["codex", new Set()],
-			]),
-		).signature,
+		importSelectionScope(reversed, "claude", true).signature,
 	);
+	const legacyOmp = importSelectionScope(picks, "omp", false);
+	assert.deepEqual(legacyOmp.request, {
+		sources: ["omp"],
+		sessionIds: { omp: ["a", "b"] },
+	});
 	assert.notEqual(
-		importSelectionScope(new Map([["omp", new Set(["a"])]])).signature,
-		importSelectionScope(new Map([["claude", new Set(["a"])]])).signature,
+		legacyOmp.signature,
+		importSelectionScope(picks, "claude", false).signature,
+	);
+	const modernOmp = importSelectionScope(
+		new Map([["omp", picks.get("omp")]]),
+		"omp",
+		true,
+	);
+	assert.deepEqual(legacyOmp.request, modernOmp.request);
+	assert.notEqual(
+		legacyOmp.signature,
+		modernOmp.signature,
+		"capability is part of approval",
 	);
 	assert.deepEqual(all.request, {
 		sources: ["claude", "omp"],
@@ -620,6 +662,7 @@ test("the control-plane endpoints map to the desktop import routes", () => {
 		op: "imports.preview",
 		sources: ["claude", "omp"],
 		sessionIds: { claude: ["a"], omp: ["a"] },
+		requireSourceScopedBatches: true,
 	});
 	assert.equal(preview.path, "/v1/desktop/imports/preview");
 	assert.equal(preview.method, "POST");
@@ -631,6 +674,7 @@ test("the control-plane endpoints map to the desktop import routes", () => {
 		include_cleared_segments: false,
 		include_memory: true,
 		include_instructions: true,
+		require_source_scoped_batches: true,
 	});
 	assert.equal(
 		desktopEndpoint({ op: "imports.status", jobId: "a/b" }).path,
@@ -742,8 +786,9 @@ test("the API client maps the control-plane envelope and keeps the request expli
 			},
 		},
 	};
-	const sources = await fetchImportSources();
-	assert.deepEqual(sources[0], {
+	const discovery = await fetchImportSources();
+	assert.equal(discovery.supportsSourceScopedBatches, false);
+	assert.deepEqual(discovery.sources[0], {
 		source: "claude",
 		label: "Claude Code",
 		root: "/home/user/.claude",
@@ -769,5 +814,7 @@ test("the API client maps the control-plane envelope and keeps the request expli
 	);
 	assert.deepEqual(requests[1].sessionIds, selection.sessionIds);
 	assert.deepEqual(requests[2].sessionIds, requests[1].sessionIds);
+	assert.equal(requests[1].requireSourceScopedBatches, true);
+	assert.equal(requests[2].requireSourceScopedBatches, true);
 	Reflect.deleteProperty(globalThis.window, "api");
 });

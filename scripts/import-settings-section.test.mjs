@@ -6,11 +6,10 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
 /*
- * The STATEFUL Settings import container, driven end to end against a mocked
- * desktop API. The sibling `import-settings-view.test.mjs` proves the shipped
- * presentational gates; this file proves sequencing: which IDs are reviewed
- * and written, when one approval can start a job, and how the same screen
- * recovers from stale responses, failed reads and partial cancellation.
+ * The STATEFUL Settings import container. Timing tests substitute the imports
+ * API; compatibility tests take the real API through the preload contract to
+ * a synthetic wire peer. Both drive the shipped UI, proving which IDs are
+ * reviewed and written and how the screen recovers from stale responses.
  */
 
 const ROOT = process.cwd();
@@ -46,6 +45,7 @@ const bundle = await build({
 		contents: `
 			export { ImportSettingsSection } from "./src/renderer/src/features/settings/components/import-settings-section";
 			export { setLocale } from "./src/i18n/locale";
+			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
 		`,
 		loader: "tsx",
 		resolveDir: ROOT,
@@ -67,8 +67,10 @@ const bundle = await build({
 				}));
 				buildApi.onLoad({ filter: /.*/, namespace: "import-mock" }, () => ({
 					loader: "js",
+					resolveDir: ROOT,
 					contents: `
-							const mock = () => globalThis.__importMock;
+							import * as actual from "./src/renderer/src/features/settings/components/imports-api";
+							const mock = () => globalThis.__importMock ?? actual;
 							export const fetchImportSources = (...args) => mock().fetchImportSources(...args);
 							export const fetchImportSessions = (...args) => mock().fetchImportSessions(...args);
 							export const previewImport = (...args) => mock().previewImport(...args);
@@ -83,9 +85,12 @@ const bundle = await build({
 	write: false,
 });
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
-const { ImportSettingsSection, setLocale } = await import(
-	`file://${bundlePath}`
-);
+const {
+	ImportSettingsSection,
+	setLocale,
+	desktopEndpoint,
+	desktopRequestSchema,
+} = await import(`file://${bundlePath}`);
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
@@ -205,7 +210,7 @@ const makeMock = (overrides = {}) => {
 	const mock = {
 		fetchImportSources: async () => {
 			calls.sources += 1;
-			return sources;
+			return { sources, supportsSourceScopedBatches: true };
 		},
 		fetchImportSessions: async (source) => {
 			calls.sessions.push(source);
@@ -271,6 +276,7 @@ const unmount = async () => {
 
 beforeEach(async () => {
 	await unmount();
+	Reflect.deleteProperty(dom.window, "api");
 });
 
 after(async () => {
@@ -391,6 +397,268 @@ test("one approval starts exactly the reviewed collection even on a double click
 	await act(async () => start.resolve("job-1"));
 	await waitFor(() => text(host).includes("Import result"), "completion");
 	assert.equal(calls.start.length, 1);
+});
+
+const wireSessions = [...sessions, secondSession, claudeSession].map((row) => ({
+	source: row.source,
+	source_id: row.sourceId,
+	title: row.title,
+	cwd: row.cwd,
+	created_ts: row.createdTs,
+	updated_ts: row.updatedTs,
+	message_count: row.messageCount,
+	compaction_count: row.compactionCount,
+	kind: row.kind,
+	availability: row.availability,
+	parent_source_id: row.parentSourceId,
+}));
+const bridgeBody = (sessionIds) => ({
+	sources: Object.keys(sessionIds),
+	session_ids: sessionIds,
+	all: false,
+	include_subagents: false,
+	include_cleared_segments: false,
+	include_memory: true,
+	include_instructions: true,
+	...(Object.keys(sessionIds).length > 1
+		? { require_source_scoped_batches: true }
+		: {}),
+});
+const ok = (result) => ({ status: 200, body: { result } });
+
+const mountBridge = async ({ support, partial = false } = {}) => {
+	const calls = { preview: [], start: [], acceptedStarts: [] };
+	const capabilities = { support };
+	const oldCoreRefuses = (body) =>
+		capabilities.support !== true &&
+		Object.hasOwn(body, "require_source_scoped_batches");
+	const unrecognizedMarker = {
+		status: 422,
+		body: { detail: "Extra inputs are not permitted" },
+	};
+	let started = [];
+	dom.window.api = {
+		desktop: {
+			request: async (raw) => {
+				const request = desktopRequestSchema.parse(raw);
+				const endpoint = desktopEndpoint(request);
+				switch (request.op) {
+					case "imports.sources":
+						assert.equal(endpoint.method, "GET");
+						assert.equal(endpoint.path, "/v1/desktop/imports/sources");
+						return ok({
+							sources: sources.map(({ sessionCount, ...source }) => ({
+								...source,
+								session_count: sessionCount,
+							})),
+							...(capabilities.support === undefined
+								? {}
+								: { supports_source_scoped_batches: capabilities.support }),
+						});
+					case "imports.sessions":
+						return ok({
+							sessions: wireSessions.filter(
+								(row) => row.source === request.source,
+							),
+						});
+					case "imports.preview":
+						assert.equal(endpoint.path, "/v1/desktop/imports/preview");
+						calls.preview.push(endpoint.body);
+						if (oldCoreRefuses(endpoint.body)) return unrecognizedMarker;
+						return ok({
+							total_sessions: Object.values(endpoint.body.session_ids).flat()
+								.length,
+							total_messages: 4,
+							message_counts_estimated: true,
+							total_compactions: 1,
+							total_memory_records: 3,
+							projected_memory_tokens: 1250,
+							projected_global_tokens: 0,
+							warnings: [],
+							instruction_review_paths: ["/fixture/private/instructions.md"],
+						});
+					case "imports.start":
+						assert.equal(endpoint.method, "POST");
+						assert.equal(endpoint.path, "/v1/desktop/imports/jobs");
+						calls.start.push(endpoint.body);
+						if (oldCoreRefuses(endpoint.body)) return unrecognizedMarker;
+						calls.acceptedStarts.push(endpoint.body);
+						started = wireSessions.filter((row) =>
+							endpoint.body.session_ids[row.source]?.includes(row.source_id),
+						);
+						return ok({ job_id: "bridge-job" });
+					case "imports.status": {
+						const rows = started.map((row, index) => ({
+							source: row.source,
+							source_id: row.source_id,
+							target_session_id: index && partial ? "" : `target-${row.source}`,
+							outcome: index && partial ? "failed" : "imported",
+							messages: index && partial ? 0 : 4,
+							compactions: 0,
+							redactions: 0,
+							skipped: 0,
+							warnings:
+								index && partial
+									? ["Read failed at /fixture/private/transcript"]
+									: [],
+						}));
+						return ok({
+							job_id: "bridge-job",
+							state: "done",
+							phase: "done",
+							source: "",
+							session_id: "",
+							completed: rows.length,
+							total: rows.length,
+							results: rows,
+							warnings: [],
+							error: "",
+							started_at: 0,
+							updated_at: 0,
+							...(partial && {
+								result: {
+									job_id: "bridge-job",
+									state: "done",
+									sessions: rows,
+									messages: 4,
+									compactions: 0,
+									memory_imported: 0,
+									memory_skipped: 0,
+									memory_review_path: "",
+									instruction_review_path: "",
+									redactions: 0,
+									warnings: [],
+									error: "",
+								},
+							}),
+						});
+					}
+					default:
+						throw new Error(`Unexpected bridge op: ${request.op}`);
+				}
+			},
+		},
+	};
+	await mounted();
+	return { calls, capabilities };
+};
+
+const actionText = () => text(host.querySelector("[data-import-actions]"));
+const chooseClaude = async () => {
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+};
+
+test("older bridge never previews or starts duplicate IDs across sources", async () => {
+	const { calls } = await mountBridge();
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	assert.equal(
+		importButton(),
+		null,
+		"an inactive selection cannot be approved",
+	);
+	await click(row("Claude conversation"));
+	await ready();
+	assert.match(actionText(), /1 session from Claude Code/);
+	assert.doesNotMatch(actionText(), /\bomp\b/);
+	await chooseSource("omp");
+	assert.equal(
+		importButton().disabled,
+		true,
+		"the same ID needs a new preview for omp",
+	);
+	await ready();
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+	await chooseClaude();
+	await ready();
+	const omp = bridgeBody({ omp: ["omp-one"] });
+	const claude = bridgeBody({ claude: ["omp-one"] });
+	assert.deepEqual(calls.preview, [omp, claude, omp, claude]);
+	assert.deepEqual(calls.start, []);
+	await click(importButton());
+	await waitFor(
+		() => buttonContaining("Import more conversations"),
+		"legacy result",
+	);
+	assert.deepEqual(calls.start, [claude]);
+	await click(buttonContaining("Import more conversations"));
+	await waitFor(() => row("Claude conversation"), "reconciled Claude sessions");
+	await chooseSource("omp");
+	await ready();
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+});
+
+test("a modern bridge copies the reviewed duplicate IDs in one job and shows its partial outcome", async () => {
+	const { calls } = await mountBridge({ support: true, partial: true });
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	assert.equal(
+		importButton().disabled,
+		false,
+		"browsing does not change modern scope",
+	);
+	await click(row("Claude conversation"));
+	await ready();
+	assert.match(actionText(), /2 sessions from Claude Code, omp/);
+	assert.match(actionText(), /3 memory records · ~1,250 tokens/);
+	assert.match(actionText(), /Instructions saved for review/);
+	assert.doesNotMatch(actionText(), /\/fixture\/private/);
+	const body = bridgeBody(jointRequest.sessionIds);
+	assert.deepEqual(calls.preview.at(-1), body);
+	assert.deepEqual(calls.start, []);
+	await click(importButton());
+	await waitFor(
+		() => buttonContaining("Import more conversations"),
+		"partial result",
+	);
+	assert.deepEqual(calls.start, [body]);
+	assert.match(actionText(), /imported: 1, failed: 1/);
+	assert.ok(buttonContaining("Retry"));
+	assert.doesNotMatch(actionText(), /done|\/fixture\/private/);
+	assert.equal(host.querySelector("details").open, false);
+	assert.match(
+		text(host.querySelector("details")),
+		/\/fixture\/private\/transcript/,
+	);
+});
+
+test("a stale mixed approval cannot write against an older core; refresh narrows the scope", async () => {
+	const { calls, capabilities } = await mountBridge({ support: true });
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	await click(row("Claude conversation"));
+	await ready();
+	const staleBody = bridgeBody(jointRequest.sessionIds);
+	capabilities.support = "true"; // Only the JSON boolean true can enable a batch.
+	await click(importButton());
+	await waitFor(
+		() => actionText().includes("Could not start the import"),
+		"legacy rejection",
+	);
+	assert.deepEqual(calls.start, [staleBody]);
+	assert.deepEqual(
+		calls.acceptedStarts,
+		[],
+		"the legacy backend made no write",
+	);
+	const priorApproval = importButton();
+	const refresh = buttonContaining("Refresh");
+	await act(async () => {
+		refresh.click();
+		priorApproval.click();
+	});
+	assert.deepEqual(calls.start, [staleBody]);
+	await ready();
+	assert.match(actionText(), /1 session from Claude Code/);
+	const body = bridgeBody({ claude: ["omp-one"] });
+	assert.deepEqual(calls.preview.slice(-2), [staleBody, body]);
+	await click(importButton());
+	assert.deepEqual(calls.start, [staleBody, body]);
+	assert.deepEqual(calls.acceptedStarts, [body]);
 });
 
 test("search, bulk select and clear affect only matches in the current source", async () => {

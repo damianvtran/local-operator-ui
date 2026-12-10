@@ -46,12 +46,15 @@ const STATE = params.get("state") ?? "arrival";
  *  - `complete=1` answers `imports.status` with a nested `result`, without which
  *    the container never enters its completion state and the "Import more
  *    conversations" CTA cannot be reached at all.
+ *  - `partial=1` reports a finished job with a failed second session (select
+ *    at least two), and an already-imported third session if selected.
  *  - `glass=1` applies the app's OWN `glassPaintFor` exactly as
  *    `use-window-glass.ts` does, so the selected row is judged on the translucent
  *    ground the operator actually runs.
  */
 const PREVIEW_FAIL = params.get("previewFail") === "1";
 const COMPLETE = params.get("complete") === "1";
+const PARTIAL = params.get("partial") === "1";
 const GLASS = params.get("glass") === "1";
 const LONG = params.get("long") === "1";
 const NARROW = params.get("narrow") === "1";
@@ -304,7 +307,10 @@ const preload: Record<string, unknown> = {
 					return ok(payload);
 				/* ---- the import surface's own ops ---- */
 				case "imports.sources":
-					return ok({ sources: importSources });
+					return ok({
+						sources: importSources,
+						supports_source_scoped_batches: true,
+					});
 				case "imports.sessions":
 					return ok({
 						sessions: importSessions.filter(
@@ -329,28 +335,42 @@ const preload: Record<string, unknown> = {
 						total_messages: messageTotal(rows),
 						message_counts_estimated: true,
 						total_compactions: 0,
-						total_memory_records: 0,
-						projected_memory_tokens: 0,
+						total_memory_records: rows.length ? 3 : 0,
+						projected_memory_tokens: rows.length ? 1250 : 0,
 						projected_global_tokens: 0,
 						warnings: [],
-						instruction_review_paths: [],
+						instruction_review_paths: rows.length
+							? ["/home/fixture/imports/instructions/review.md"]
+							: [],
 					});
 				}
 				case "imports.start":
 					startedRows = selectedRows(request.sessionIds);
 					return ok({ job_id: "job-probe-1" });
 				case "imports.status": {
-					const rows = startedRows.map((session) => ({
-						source: session.source,
-						source_id: session.source_id,
-						outcome: "imported",
-						target_session_id: `target-${session.source}-${session.source_id}`,
-						messages: session.message_count ?? 0,
-						compactions: 0,
-						redactions: 0,
-						skipped: 0,
-						warnings: [],
-					}));
+					const rows = startedRows.map((session, index) => {
+						const failed = PARTIAL && index === 1;
+						const skipped = PARTIAL && index === 2;
+						return {
+							source: session.source,
+							source_id: session.source_id,
+							outcome: failed
+								? "failed"
+								: skipped
+									? "skipped_already_imported"
+									: "imported",
+							target_session_id: failed
+								? ""
+								: `target-${session.source}-${session.source_id}`,
+							messages: failed || skipped ? 0 : (session.message_count ?? 0),
+							compactions: 0,
+							redactions: 0,
+							skipped: 0,
+							warnings: failed
+								? ["Transcript unreadable at /home/fixture/source.jsonl"]
+								: [],
+						};
+					});
 					return ok({
 						job_id: "job-probe-1",
 						state: "done",
@@ -364,13 +384,16 @@ const preload: Record<string, unknown> = {
 						error: "",
 						started_at: 1,
 						updated_at: 2,
-						...(COMPLETE
+						...(COMPLETE || PARTIAL
 							? {
 									result: {
 										job_id: "job-probe-1",
 										state: "done",
 										sessions: rows,
-										messages: messageTotal(startedRows),
+										messages: rows.reduce(
+											(count, row) => count + row.messages,
+											0,
+										),
 										compactions: 0,
 										memory_imported: 0,
 										memory_skipped: 0,

@@ -67,6 +67,7 @@ export type ImportSettingsViewProps = {
 	sessions: ImportSession[];
 	query: string;
 	selection: ImportSelection;
+	scopeSources: readonly ImportSourceName[];
 	selectedCount: number;
 	preview: ImportPreview | null;
 	previewChanged: boolean;
@@ -145,6 +146,25 @@ const outcomeKey = (value: ImportOutcome) => {
 			return "ui.settings.imports.outcome_imported";
 	}
 };
+
+const reportedOutcome = (
+	row: ImportSessionResult,
+	jobCancelled: boolean,
+): ImportOutcome =>
+	jobCancelled &&
+	row.outcome === "failed" &&
+	row.warnings.some((warning) => CANCEL_WARNING.test(warning))
+		? "cancelled"
+		: row.outcome;
+
+const outcomeOrder: readonly ImportOutcome[] = [
+	"imported",
+	"resumed",
+	"skipped_already_imported",
+	"metadata_only",
+	"failed",
+	"cancelled",
+];
 
 const sourceLabel = (sources: ImportSource[], name: string): string =>
 	sources.find((source) => source.source === name)?.label ?? name;
@@ -331,11 +351,7 @@ export const SessionResultRow: FC<{
 	/** A cancelled job reports the interrupted session as failed at the core. */
 	jobCancelled?: boolean;
 }> = ({ row, label = row.source, jobCancelled = false }) => {
-	const cancelled =
-		jobCancelled &&
-		row.outcome === "failed" &&
-		row.warnings.some((warning) => CANCEL_WARNING.test(warning));
-	const outcome: ImportOutcome = cancelled ? "cancelled" : row.outcome;
+	const outcome = reportedOutcome(row, jobCancelled);
 	return (
 		<li className="flex min-w-0 flex-col gap-1 py-1 text-body-sm [overflow-wrap:anywhere]">
 			<div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -406,14 +422,6 @@ const PreviewDetails: FC<{
 				compactions: preview.totalCompactions,
 			})}
 		</p>
-		{preview.totalMemoryRecords > 0 && (
-			<p>
-				{t("ui.settings.imports.preview_memory", {
-					records: preview.totalMemoryRecords,
-					tokens: formatNumber(preview.projectedMemoryTokens),
-				})}
-			</p>
-		)}
 		{preview.warnings.length > 0 && (
 			<WarningRows warnings={preview.warnings} sources={sources} />
 		)}
@@ -435,6 +443,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		sessions,
 		query,
 		selection,
+		scopeSources,
 		selectedCount,
 		preview,
 		previewChanged,
@@ -479,20 +488,23 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 	const canClearShown = visibleSessions.some((row) =>
 		selected.has(row.sourceId),
 	);
-	const selectedSources = useMemo(
-		() =>
-			formatList(
-				[...selection.keys()]
-					.sort()
-					.filter((name) => selection.get(name)?.size)
-					.map((name) => sourceLabel(sources, name)),
-			),
-		[selection, sources],
+	const selectedSources = formatList(
+		scopeSources.map((name) => sourceLabel(sources, name)),
+		locale,
 	);
 	const browseLocked = starting || discovering;
-	const selectionCount = t("ui.settings.imports.selected", {
-		count: selectedCount,
-	});
+	const consequences: string[] = [];
+	if (preview && preview.totalMemoryRecords > 0) {
+		consequences.push(
+			t("ui.settings.imports.preview_memory", {
+				records: preview.totalMemoryRecords,
+				tokens: formatNumber(preview.projectedMemoryTokens),
+			}),
+		);
+	}
+	if (preview?.instructionReviewPaths.length) {
+		consequences.push(t("ui.settings.imports.review_instructions"));
+	}
 	const warningCount =
 		preview?.warnings.filter(
 			(warning) => warning.code !== "preview_counts_estimated",
@@ -511,6 +523,26 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 			(row) =>
 				row.source === progress.source && row.sourceId === progress.sessionId,
 		);
+	// A terminal job can be "done" even when nothing was copied. The row
+	// outcomes, not the job state or aggregate message count, say what changed.
+	const outcomes = new Map<ImportOutcome, number>();
+	for (const row of result?.sessions ?? []) {
+		const outcome = reportedOutcome(row, result?.state === "cancelled");
+		outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+	}
+	const outcomeSummary = outcomeOrder.flatMap((outcome) => {
+		const count = outcomes.get(outcome) ?? 0;
+		if (count === 0 && (outcomes.size > 0 || outcome !== "imported")) return [];
+		// Status first, as a label: several translations are singular per-row
+		// adjectives, not a plural phrase that can follow the count.
+		return [`${t(outcomeKey(outcome))}: ${formatNumber(count)}`];
+	});
+	const resultTotal = Math.max(
+		selectedCount,
+		progressTotal,
+		result?.sessions.length ?? 0,
+	);
+	const unreported = Boolean(result && result.sessions.length < resultTotal);
 
 	return (
 		<SettingsSection
@@ -620,20 +652,25 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								) : selectedCount > 0 ? (
 									<>
 										<span className="text-ink">
-											{preview && !sourceIssue
-												? t("ui.settings.imports.review_scope", {
-														sessions: selectedCount,
-														sources: selectedSources,
-													})
-												: selectionCount}
+											{t("ui.settings.imports.review_scope", {
+												sessions: selectedCount,
+												sources: selectedSources,
+											})}
 										</span>
+										{!sourceIssue && consequences.length > 0 && (
+											<span>
+												{t("ui.settings.imports.preview_heading")}
+												{": "}
+												{formatList(consequences, locale)}
+											</span>
+										)}
 										{!sourceIssue &&
 											!reviewIssue &&
 											(previewChanged ? (
 												<span className="text-warning">
 													{t("ui.settings.imports.preview_changed")}
 												</span>
-											) : !preview ? (
+											) : !preview && !selectionNotice ? (
 												<span>{t("ui.settings.imports.loading_preview")}</span>
 											) : warningCount > 0 ? (
 												<span className="flex items-center gap-1 text-warning">
@@ -825,30 +862,39 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								<h3 className="text-heading text-ink">
 									{t("ui.settings.imports.result_heading")}
 								</h3>
-								<output className="block text-body-sm text-ink-muted">
-									{result.state !== "done"
-										? t("ui.settings.imports.result_summary_cancelled", {
-												state: t(stateKey(result.state)),
-												sessions: result.sessions.length,
-												total: progressTotal,
-												messages: result.messages,
-											})
-										: t("ui.settings.imports.result_summary", {
-												state: t(stateKey(result.state)),
-												sessions: result.sessions.length,
-												messages: result.messages,
-											})}
-									{selectedSources && (
-										<>
-											{" · "}
-											<bdi>{selectedSources}</bdi>
-										</>
+								<output className="flex min-w-0 flex-col gap-1 text-body-sm text-ink-muted">
+									<span>{formatList(outcomeSummary, locale)}</span>
+									{(result.state !== "done" ||
+										unreported ||
+										selectedSources) && (
+										<span>
+											{result.state !== "done"
+												? t("ui.settings.imports.result_summary_cancelled", {
+														state: t(stateKey(result.state)),
+														sessions: result.sessions.length,
+														total: resultTotal,
+														messages: result.messages,
+													})
+												: unreported
+													? t("ui.settings.imports.progress_count", {
+															completed: result.sessions.length,
+															total: resultTotal,
+														})
+													: null}
+											{selectedSources && (
+												<>
+													{(result.state !== "done" || unreported) && " · "}
+													<bdi>{selectedSources}</bdi>
+												</>
+											)}
+										</span>
 									)}
 								</output>
 							</div>
 							<div className="flex min-w-0 flex-wrap items-center gap-2">
 								{(result.state !== "done" ||
-									result.sessions.some((row) => row.outcome === "failed")) && (
+									outcomes.has("failed") ||
+									unreported) && (
 									<Button
 										variant="tonal"
 										className={actionButton}

@@ -43,9 +43,18 @@ export const filterSessions = (
 	);
 };
 
-/** Canonical scope shared by preview and start, independent of browse order. */
-export const importSelectionScope = (selection: ImportSelection) => {
-	const sources = [...selection.keys()]
+/** Canonical scope shared by preview and start; a legacy core gets one source. */
+export const importSelectionScope = (
+	selection: ImportSelection,
+	activeSource: ImportSourceName | null,
+	supportsSourceScopedBatches: boolean,
+) => {
+	const candidates = supportsSourceScopedBatches
+		? [...selection.keys()]
+		: activeSource === null
+			? []
+			: [activeSource];
+	const sources = candidates
 		.filter((source) => selection.get(source)?.size)
 		.sort();
 	const entries = sources.map(
@@ -58,9 +67,9 @@ export const importSelectionScope = (selection: ImportSelection) => {
 	return {
 		request,
 		count: entries.reduce((count, [, ids]) => count + ids.length, 0),
-		// Each ID belongs to its own source; JSON also separates literal
-		// characters in foreign IDs from the separators of the signature.
-		signature: JSON.stringify(entries),
+		// Even identical IDs need fresh review after a capability change. JSON
+		// keeps scope and foreign identifiers separate without custom delimiters.
+		signature: JSON.stringify([supportsSourceScopedBatches, entries]),
 	};
 };
 
