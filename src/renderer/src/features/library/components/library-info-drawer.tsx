@@ -59,8 +59,12 @@ export type LibraryInfoDrawerProps = {
 	onOpenConversation: (sessionId: string) => void;
 	onFilterSession: (sessionId: string) => void;
 	onClose: () => void;
-	/** Side inspector on wide standalone views; collapsible top band inside narrow dock. */
-	placement: "side" | "top";
+	/**
+	 * Side inspector on wide standalone views (`>= 760px`); full-height inset
+	 * overlay sheet inside narrow / split-dock panes so the viewer is never
+	 * crushed and Conversations never clip silently.
+	 */
+	placement: "side" | "overlay";
 };
 
 const FactRow: FC<{ label: string; children: React.ReactNode }> = ({
@@ -105,12 +109,13 @@ export const LibraryInfoDrawer: FC<LibraryInfoDrawerProps> = memo(
 		return (
 			<aside
 				data-library-info-drawer=""
+				data-lo-pane-edge-cues=""
 				aria-label={t("ui.library.preview.info_panel")}
 				className={cn(
 					"flex shrink-0 flex-col gap-4 overflow-y-auto overscroll-contain",
 					placement === "side"
 						? "h-full w-72 border-s border-hairline/50 bg-surface/60 p-4"
-						: "max-h-[46%] border-b border-hairline/50 bg-canvas/55 px-4 py-3",
+						: "absolute inset-0 z-20 border-t border-hairline/40 bg-surface p-4",
 				)}
 			>
 				<div className="flex items-center justify-between gap-2">
@@ -182,7 +187,7 @@ export const LibraryInfoDrawer: FC<LibraryInfoDrawerProps> = memo(
 						</FactRow>
 					) : null}
 					{asset.duration_s ? (
-						<FactRow label={t("ui.library.kind.audio")}>
+						<FactRow label={t("ui.chat.pickers.session_panel.duration")}>
 							<bdi>{formatDuration(asset.duration_s)}</bdi>
 						</FactRow>
 					) : null}
@@ -295,7 +300,7 @@ export const LibraryInfoDrawer: FC<LibraryInfoDrawerProps> = memo(
 											className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1.5 py-1 text-start text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink"
 										>
 											<MessagesSquare
-												size={13}
+												size={14}
 												aria-hidden="true"
 												className="shrink-0 text-ink-dim"
 											/>

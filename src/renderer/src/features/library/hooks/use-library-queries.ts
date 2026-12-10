@@ -449,21 +449,15 @@ export function useAssignLibraryTags() {
 		onSuccess: (asset) => {
 			client.setQueryData(libraryKeys.detail(asset.id), asset);
 			patchAssetInLists(client, asset);
+			/*
+			 * Every `library.list` answer embeds the scoped tag counts that feed
+			 * `LibraryFiltersPopover`, so invalidate `lists` unconditionally on tag
+			 * assignment (even on unfiltered views where the asset row itself stays).
+			 */
 			return Promise.all([
 				client.invalidateQueries({ queryKey: libraryKeys.tags }),
 				client.invalidateQueries({ queryKey: libraryKeys.librarian }),
-				client.invalidateQueries({
-					queryKey: libraryKeys.lists,
-					predicate: (query) => {
-						const filters = filtersFromListKey(query.queryKey);
-						if (!filters) return true;
-						return Boolean(
-							filters.tag ||
-								filters.status === "unorganized" ||
-								filters.q.trim(),
-						);
-					},
-				}),
+				client.invalidateQueries({ queryKey: libraryKeys.lists }),
 			]);
 		},
 		onError: (_error, input) =>
@@ -478,11 +472,8 @@ export function useAssignLibraryTags() {
 /** The tag-vocabulary writes: create, rename/re-categorise, delete, merge. */
 export function useLibraryTagMutations() {
 	const client = useQueryClient();
-	const refreshTagsAndLists = () =>
-		Promise.all([
-			client.invalidateQueries({ queryKey: libraryKeys.tags }),
-			client.invalidateQueries({ queryKey: libraryKeys.lists }),
-		]);
+	const refreshAllLibrary = () =>
+		client.invalidateQueries({ queryKey: libraryKeys.all });
 	const create = useMutation({
 		mutationFn: (input: { name: string; category?: string }) =>
 			desktopResult<DesktopLibraryTag>({
@@ -501,13 +492,13 @@ export function useLibraryTagMutations() {
 				...(input.name !== undefined ? { name: input.name } : {}),
 				...(input.category !== undefined ? { category: input.category } : {}),
 			}),
-		onSuccess: refreshTagsAndLists,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	const remove = useMutation({
 		mutationFn: (input: { id: string }) =>
 			desktopResult<unknown>({ op: "library.tags.delete", id: input.id }),
-		onSuccess: refreshTagsAndLists,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	const merge = useMutation({
@@ -517,7 +508,7 @@ export function useLibraryTagMutations() {
 				id: input.id,
 				into: input.into,
 			}),
-		onSuccess: refreshTagsAndLists,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	return { create, update, remove, merge };
@@ -576,14 +567,10 @@ export function useLibrarianControl() {
 			),
 		onSuccess: (next, action) => {
 			client.setQueryData(libraryKeys.librarian, next);
-			const tasks: Array<Promise<unknown>> = [
-				client.invalidateQueries({ queryKey: libraryKeys.librarian }),
-			];
 			if (action === "run") {
-				tasks.push(client.invalidateQueries({ queryKey: libraryKeys.lists }));
-				tasks.push(client.invalidateQueries({ queryKey: libraryKeys.tags }));
+				return client.invalidateQueries({ queryKey: libraryKeys.all });
 			}
-			return Promise.all(tasks);
+			return client.invalidateQueries({ queryKey: libraryKeys.librarian });
 		},
 		retry: retryDesktopMutation,
 	});

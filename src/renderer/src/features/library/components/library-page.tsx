@@ -79,15 +79,19 @@ const DETAIL_HOVER_PREFETCH_MS = 75;
 type LibraryView = "grid" | "list";
 
 /** Module-level view memory preserved across `/library` <-> `/chat` route switches. */
-const libraryViewMemory = {
+const libraryViewMemory: {
+	scrollTop: number;
+	/** `null` until edited in-session so an explicit clear (`""`) beats stale storage. */
+	search: string | null;
+} = {
 	scrollTop: 0,
-	search: "",
+	search: null,
 };
 
 /** Reset in-memory scroll/search persistence (for isolated unit tests). */
 export function resetLibraryViewMemory(): void {
 	libraryViewMemory.scrollTop = 0;
-	libraryViewMemory.search = "";
+	libraryViewMemory.search = null;
 }
 
 function readView(): LibraryView {
@@ -150,7 +154,7 @@ function useWorkspaceWidth() {
 /** A stale id: the route exists, the row does not. */
 const UnavailableAsset: FC<{ onBack: () => void }> = ({ onBack }) => (
 	<div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-		<LibraryBig size={28} aria-hidden="true" className="text-ink-dim" />
+		<LibraryBig size={24} aria-hidden="true" className="text-ink-dim" />
 		<p className="text-body text-ink">{t("ui.library.preview.unavailable")}</p>
 		<p className="max-w-90 text-body-sm text-ink-muted">
 			{t("ui.library.preview.unavailable_detail")}
@@ -171,17 +175,30 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "library", 1);
 	const librarianStatus = useLibrarianStatus(enabled);
-	const clock = nowMs ?? Date.now();
+	// Stable clock (ticks every 60s) so React.memo on children holds across keystrokes.
+	const [liveClock, setLiveClock] = useState(() => Date.now());
+	useEffect(() => {
+		if (nowMs !== undefined) return;
+		const id = window.setInterval(() => setLiveClock(Date.now()), 60_000);
+		return () => window.clearInterval(id);
+	}, [nowMs]);
+	const clock = nowMs ?? liveClock;
 	const { ref: workspaceRef, width: workspaceWidth } = useWorkspaceWidth();
 
 	const fullView = new URLSearchParams(location.search).get("full") === "1";
 
-	const [filters, setFilters] = useState<LibraryListFilters>(() =>
-		readPersistedLibraryFilters(),
+	const [initialState] = useState(() => {
+		const persisted = readPersistedLibraryFilters();
+		const q = libraryViewMemory.search ?? persisted.q;
+		return {
+			search: q,
+			filters: persisted.q === q ? persisted : { ...persisted, q },
+		};
+	});
+	const [filters, setFilters] = useState<LibraryListFilters>(
+		() => initialState.filters,
 	);
-	const [search, setSearch] = useState(
-		() => libraryViewMemory.search || readPersistedLibraryFilters().q,
-	);
+	const [search, setSearch] = useState(() => initialState.search);
 	const debouncedSearch = useDebouncedValue(search, 200);
 	const [view, setView] = useState<LibraryView>(readView);
 	const [dockWidthPreference, setDockWidthPreference] = useState(readDockWidth);
@@ -258,9 +275,15 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 		return flat;
 	}, [listing.data]);
 
-	// Restore scroll offset when returning to Library with cached rows.
+	const standalone = Boolean(selectedId) && !dockEligible;
+
+	// Restore scroll offset when returning from `/chat` or `?full=1` standalone preview.
 	const restoredScrollRef = useRef(false);
 	useLayoutEffect(() => {
+		if (standalone) {
+			restoredScrollRef.current = false;
+			return;
+		}
 		if (restoredScrollRef.current) return;
 		const scroller = resultsRef.current;
 		if (!scroller || rows.length === 0) return;
@@ -268,7 +291,7 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 		if (libraryViewMemory.scrollTop > 0) {
 			scroller.scrollTop = libraryViewMemory.scrollTop;
 		}
-	}, [rows.length]);
+	}, [rows.length, standalone]);
 
 	const lastPage = listing.data?.pages.at(-1);
 	const total = lastPage?.total ?? 0;
@@ -294,7 +317,6 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 	const selectedMissing = Boolean(
 		selectedId && !selected && !detail.isLoading && detail.isError,
 	);
-	const standalone = Boolean(selectedId) && !dockEligible;
 
 	const goToAsset = useCallback(
 		(id: string) => {
@@ -419,7 +441,6 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 	const clearAllFilters = useCallback(() => {
 		setFilters((current) => ({
 			...NO_LIBRARY_FILTERS,
-			scope: current.scope,
 			sort: current.sort,
 			order: current.order,
 		}));
@@ -444,8 +465,8 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 	 */
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			const target = event.target as HTMLElement | null;
-			if (target?.closest('[role="dialog"]')) return;
+			const target = event.target instanceof HTMLElement ? event.target : null;
+			if (target?.closest('[role="dialog"], [role="menu"]')) return;
 			const typing =
 				target?.tagName === "INPUT" ||
 				target?.tagName === "TEXTAREA" ||
@@ -554,14 +575,10 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 					setFilters((current) => ({ ...current, session: undefined })),
 			});
 		}
-		if (filters.scope !== "final" || chips.length > 0) {
+		if (filters.scope !== "final") {
 			chips.push({
 				key: "scope",
-				label: `${t("ui.library.filter.scope")}: ${
-					filters.scope === "all"
-						? t("ui.library.filter.scope_all")
-						: t("ui.library.filter.scope_final")
-				}`,
+				label: `${t("ui.library.filter.scope")}: ${t("ui.library.filter.scope_all")}`,
 				clear: () => setFilters((current) => ({ ...current, scope: "final" })),
 			});
 		}
@@ -594,7 +611,10 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 
 	const allScopeTotal = librarianStatus.data?.library?.total ?? null;
 	const empty = rows.length === 0 && !listing.isLoading;
-	const matching = hasActiveFilters(filters) || Boolean(search.trim());
+	const matching =
+		hasActiveFilters(filters) ||
+		filters.scope !== "final" ||
+		Boolean(search.trim());
 	const listingErrorText =
 		listing.error instanceof Error && listing.error.message
 			? listing.error.message
@@ -621,14 +641,10 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 			ref={workspaceRef}
 			data-library-page=""
 			data-glass-region="canvas"
-			data-glass-split={dockEligible && selected ? "" : undefined}
 			className="flex min-h-0 flex-1 overflow-hidden bg-canvas"
 		>
 			{!standalone && (
-				<div
-					data-glass-region="canvas-content"
-					className="flex min-w-0 flex-1 flex-col"
-				>
+				<div className="flex min-w-0 flex-1 flex-col">
 					<LibraryToolbar
 						enabled={enabled}
 						nowMs={clock}
@@ -677,7 +693,7 @@ export const LibraryPage: FC<{ nowMs?: number }> = ({ nowMs }) => {
 							) : empty ? (
 								<div className="flex flex-col items-center gap-3 py-16 text-center">
 									<LibraryBig
-										size={28}
+										size={24}
 										aria-hidden="true"
 										className="text-ink-dim"
 									/>

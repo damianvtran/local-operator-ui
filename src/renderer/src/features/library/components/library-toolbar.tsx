@@ -36,6 +36,7 @@ import { cn } from "@shared/lib/utils";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import {
 	ArrowDownWideNarrow,
+	ArrowUpDown,
 	ArrowUpNarrowWide,
 	Check,
 	LayoutGrid,
@@ -327,24 +328,32 @@ export const LibraryToolbar: FC<LibraryToolbarProps> = memo(
 				category: key && filters.category === key ? undefined : key,
 			});
 		};
+		const activeSortLabel = useMemo(() => {
+			const hit = LIBRARY_SORTS.find((sort) => sort.key === filters.sort);
+			return hit ? t(hit.labelKey) : t("ui.library.page.sort");
+		}, [filters.sort]);
 
 		return (
 			<header
 				data-library-header=""
-				className="flex shrink-0 flex-col gap-2 px-5 pt-3 pb-1.5 sm:px-6"
+				className="@container flex shrink-0 flex-col gap-2 px-5 pt-3 pb-1.5 sm:px-6"
 			>
 				<PageHeader variant="compact" title={t("ui.library.page.title")} />
 
-				{/* Primary row: category tabs on start, compact controls on end. */}
+				{/*
+				 * Primary toolbar: single spacious row at wide widths (>= 920px container),
+				 * cleanly two rows in narrow / split-dock containers (< 920px) so category
+				 * tabs get 100% width and the Librarian pill never clips at 760px.
+				 */}
 				<div
 					data-library-toolbar=""
-					className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+					className="flex min-h-10 min-w-0 flex-col gap-2 @[920px]:flex-row @[920px]:items-center @[920px]:gap-3"
 				>
 					{/* Horizontal scrollable category tabs — no transition on scroller! */}
 					<nav
 						aria-label={t("ui.library.filter.categories")}
 						data-library-category-tabs=""
-						className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-0.5 pe-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] rtl:[mask-image:linear-gradient(to_left,black_calc(100%-24px),transparent)]"
+						className="flex min-w-0 w-full items-center gap-0.5 overflow-x-auto py-0.5 pe-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] rtl:[mask-image:linear-gradient(to_left,black_calc(100%-24px),transparent)] @[920px]:w-auto @[920px]:flex-1"
 					>
 						{categoryTabs.map((tab) => {
 							const active =
@@ -358,7 +367,7 @@ export const LibraryToolbar: FC<LibraryToolbarProps> = memo(
 									aria-current={active ? "page" : undefined}
 									onClick={() => selectCategory(tab.key)}
 									className={cn(
-										"inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-body-sm whitespace-nowrap transition-colors duration-fast ease-out-quart",
+										"inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm px-2 text-body-sm whitespace-nowrap transition-colors duration-fast ease-out-quart",
 										active
 											? "bg-surface font-medium text-ink"
 											: "text-ink-muted hover:bg-row-hover hover:text-ink",
@@ -375,10 +384,10 @@ export const LibraryToolbar: FC<LibraryToolbarProps> = memo(
 						})}
 					</nav>
 
-					{/* Right-aligned compact controls */}
-					<div className="ms-auto flex min-w-0 shrink-0 items-center gap-1">
+					{/* Right-aligned compact controls — container-responsive so nothing clips */}
+					<div className="flex min-w-0 w-full shrink-0 items-center gap-1 @[920px]:ms-auto @[920px]:w-auto">
 						{/* Compact inline search */}
-						<div className="relative w-44 min-w-0 sm:w-56">
+						<div className="relative min-w-0 flex-1 @[920px]:flex-initial @[920px]:w-44 @[1140px]:w-56">
 							<Search
 								size={14}
 								aria-hidden="true"
@@ -394,7 +403,7 @@ export const LibraryToolbar: FC<LibraryToolbarProps> = memo(
 								placeholder={t("ui.library.page.search")}
 								aria-label={t("ui.library.page.search")}
 								data-library-search=""
-								className="h-8 rounded-md border-0 bg-surface ps-8 pe-7 text-body-sm"
+								className="h-8 rounded-sm border-0 bg-surface ps-8 pe-7 text-body-sm"
 							/>
 							{search.length > 0 && (
 								<button
@@ -420,20 +429,18 @@ export const LibraryToolbar: FC<LibraryToolbarProps> = memo(
 							scopeTotal={scopeTotal}
 						/>
 
-						{/* Sort + order */}
+						{/* Sort + order (distinct icons at every width) */}
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
 								<Button
 									variant="ghost"
 									size="sm"
-									className="h-8 shrink-0 gap-1.5 rounded-md px-2 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink"
+									aria-label={`${t("ui.library.page.sort")}: ${activeSortLabel}`}
+									className="h-8 shrink-0 gap-1.5 rounded-sm px-2 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink"
 								>
-									<ArrowDownWideNarrow
-										aria-hidden="true"
-										className="size-3.5"
-									/>
-									<span className="hidden md:inline">
-										{t("ui.library.page.sort")}
+									<ArrowUpDown aria-hidden="true" className="size-3.5" />
+									<span className="hidden @[600px]:inline">
+										{activeSortLabel}
 									</span>
 								</Button>
 							</DropdownMenuTrigger>

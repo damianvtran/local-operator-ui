@@ -23,9 +23,17 @@ import { t } from "@shared/i18n";
 import type { WithoutParams } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Check, Heart, SlidersHorizontal, Star, Tag, X } from "lucide-react";
+import {
+	Check,
+	CircleDashed,
+	Heart,
+	SlidersHorizontal,
+	Star,
+	Tag,
+	X,
+} from "lucide-react";
 import type { FC, ReactNode } from "react";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import type { DesktopLibraryList } from "../../../../../shared/desktop-control-contract";
 import {
 	type LibraryListFilters,
@@ -98,7 +106,7 @@ const FilterOptionRow: FC<{
 			<span className="text-meta tabular-nums text-ink-dim">{count}</span>
 		)}
 		{active && (
-			<Check size={13} aria-hidden="true" className="shrink-0 text-accent" />
+			<Check size={14} aria-hidden="true" className="shrink-0 text-accent" />
 		)}
 	</button>
 );
@@ -108,7 +116,7 @@ const FilterSection: FC<{ label: string; children: ReactNode }> = ({
 	children,
 }) => (
 	<section className="flex flex-col gap-1">
-		<h3 className="px-2 text-meta font-medium text-ink-dim">{label}</h3>
+		<h2 className="px-2 text-meta font-medium text-ink-dim">{label}</h2>
 		<div className="flex flex-col gap-0.5">{children}</div>
 	</section>
 );
@@ -120,8 +128,15 @@ export const LibraryFiltersPanel: FC<LibraryFiltersPanelProps> = memo(
 		const tagGroups = useMemo(() => groupTagsByCategory(tags), [tags]);
 		const patch = (next: Partial<LibraryListFilters>) =>
 			onChange({ ...filters, ...next });
+		const visibleOriginGroups = ORIGIN_GROUPS.filter(
+			(group) =>
+				filters.originGroup === group ||
+				filters.scope === "all" ||
+				(counts?.origin_group?.[group] ?? 0) > 0,
+		);
 		const hasNarrowing = Boolean(
-			filters.originGroup ||
+			filters.scope !== "final" ||
+				filters.originGroup ||
 				filters.status ||
 				filters.tag ||
 				filters.session ||
@@ -131,7 +146,8 @@ export const LibraryFiltersPanel: FC<LibraryFiltersPanelProps> = memo(
 		return (
 			<div
 				data-library-filters-panel=""
-				className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto p-3"
+				tabIndex={-1}
+				className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto p-3 focus:outline-none"
 			>
 				{hasNarrowing && (
 					<div className="flex items-center justify-between gap-2 px-1">
@@ -144,6 +160,7 @@ export const LibraryFiltersPanel: FC<LibraryFiltersPanelProps> = memo(
 							onClick={() =>
 								onChange({
 									...filters,
+									scope: "final",
 									originGroup: undefined,
 									status: undefined,
 									tag: undefined,
@@ -207,37 +224,40 @@ export const LibraryFiltersPanel: FC<LibraryFiltersPanelProps> = memo(
 									<Heart size={14} aria-hidden="true" className="shrink-0" />
 								) : row.key === "highlighted" ? (
 									<Star size={14} aria-hidden="true" className="shrink-0" />
-								) : undefined
+								) : (
+									<CircleDashed
+										size={14}
+										aria-hidden="true"
+										className="shrink-0"
+									/>
+								)
 							}
 						/>
 					))}
 				</FilterSection>
 
-				<FilterSection label={t("ui.library.filter.source")}>
-					{/*
-					 * Zero-count origins stay hidden under `final` unless currently
-					 * active (preserving visibility when switching All -> Final).
-					 */}
-					{ORIGIN_GROUPS.filter(
-						(group) =>
-							filters.originGroup === group ||
-							filters.scope === "all" ||
-							(counts?.origin_group?.[group] ?? 0) > 0,
-					).map((group) => (
-						<FilterOptionRow
-							key={group}
-							label={t(originGroupLabelKey(group))}
-							count={counts?.origin_group?.[group] ?? 0}
-							active={filters.originGroup === group}
-							onPress={() =>
-								patch({
-									originGroup:
-										filters.originGroup === group ? undefined : group,
-								})
-							}
-						/>
-					))}
-				</FilterSection>
+				{visibleOriginGroups.length > 0 && (
+					<FilterSection label={t("ui.library.filter.source")}>
+						{/*
+						 * Zero-count origins stay hidden under `final` unless currently
+						 * active (preserving visibility when switching All -> Final).
+						 */}
+						{visibleOriginGroups.map((group) => (
+							<FilterOptionRow
+								key={group}
+								label={t(originGroupLabelKey(group))}
+								count={counts?.origin_group?.[group] ?? 0}
+								active={filters.originGroup === group}
+								onPress={() =>
+									patch({
+										originGroup:
+											filters.originGroup === group ? undefined : group,
+									})
+								}
+							/>
+						))}
+					</FilterSection>
+				)}
 
 				{tagGroups.length > 0 && (
 					<FilterSection label={t("ui.library.filter.tags")}>
@@ -262,7 +282,7 @@ export const LibraryFiltersPanel: FC<LibraryFiltersPanelProps> = memo(
 										}
 										icon={
 											<Tag
-												size={13}
+												size={12}
 												aria-hidden="true"
 												className="shrink-0 text-ink-dim"
 											/>
@@ -297,6 +317,7 @@ export const LibraryFiltersPopover: FC<LibraryFiltersPopoverProps> = memo(
 	({ open, onOpenChange, ...panelProps }) => {
 		useI18nLocale();
 		const activeCount = countPopoverFilters(panelProps.filters);
+		const contentRef = useRef<HTMLDivElement>(null);
 
 		return (
 			<Popover open={open} onOpenChange={onOpenChange}>
@@ -307,14 +328,14 @@ export const LibraryFiltersPopover: FC<LibraryFiltersPopoverProps> = memo(
 						data-library-filters-trigger=""
 						aria-label={t("ui.library.page.filters")}
 						className={cn(
-							"h-8 shrink-0 gap-1.5 rounded-md px-2.5 text-body-sm",
+							"h-8 shrink-0 gap-1.5 rounded-sm px-2 text-body-sm",
 							activeCount > 0
 								? "bg-accent-wash text-accent hover:bg-accent-wash"
 								: "text-ink-muted hover:bg-row-hover hover:text-ink",
 						)}
 					>
 						<SlidersHorizontal aria-hidden="true" className="size-3.5" />
-						<span className="hidden sm:inline">
+						<span className="hidden @[520px]:inline">
 							{t("ui.library.page.filters")}
 						</span>
 						{activeCount > 0 && (
@@ -330,10 +351,23 @@ export const LibraryFiltersPopover: FC<LibraryFiltersPopoverProps> = memo(
 					</Button>
 				</PopoverTrigger>
 				<PopoverContent
+					ref={contentRef}
 					align="end"
 					sideOffset={6}
 					className="w-72 p-0"
 					data-library-filters-popover=""
+					onOpenAutoFocus={(event) => {
+						/*
+						 * Focus the scrollable panel container instead of the first button
+						 * so pointer-opening never flashes a focus ring on "Final artifacts"
+						 * while keyboard Tab still lands directly on it.
+						 */
+						event.preventDefault();
+						const panel = contentRef.current?.querySelector<HTMLElement>(
+							"[data-library-filters-panel]",
+						);
+						panel?.focus();
+					}}
 				>
 					<LibraryFiltersPanel {...panelProps} />
 				</PopoverContent>

@@ -160,6 +160,7 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 		const rootRef = useRef<HTMLDivElement>(null);
 		const nameRef = useRef<HTMLDivElement>(null);
 		const tagsRef = useRef<HTMLDivElement>(null);
+		const infoToggleRef = useRef<HTMLButtonElement>(null);
 		const [nameEditSignal, setNameEditSignal] = useState(0);
 		const [tagEditSignal, setTagEditSignal] = useState(0);
 		const [pendingTagEdit, setPendingTagEdit] = useState(false);
@@ -179,6 +180,37 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 		const [compact, setCompact] = useState(false);
 		const [wide, setWide] = useState(false);
 		const [infoOpen, setInfoOpen] = useState(false);
+		const closeInfoDrawer = useCallback((returnFocus = false) => {
+			setInfoOpen(false);
+			if (returnFocus) {
+				window.requestAnimationFrame(() => infoToggleRef.current?.focus());
+			}
+		}, []);
+
+		/*
+		 * Pressing Escape while the Info drawer is open dismisses the drawer first
+		 * (returning keyboard focus to the Info toggle) instead of bubbling to
+		 * LibraryPage and closing the whole preview.
+		 */
+		useEffect(() => {
+			if (!infoOpen) return;
+			const onKeyDown = (event: KeyboardEvent) => {
+				if (event.key !== "Escape") return;
+				const target =
+					event.target instanceof HTMLElement ? event.target : null;
+				if (target?.closest('[role="dialog"], [role="menu"]')) return;
+				const typing =
+					target?.tagName === "INPUT" ||
+					target?.tagName === "TEXTAREA" ||
+					target?.isContentEditable;
+				if (typing) return;
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				closeInfoDrawer(true);
+			};
+			document.addEventListener("keydown", onKeyDown, true);
+			return () => document.removeEventListener("keydown", onKeyDown, true);
+		}, [closeInfoDrawer, infoOpen]);
 		const [liveSessions, setLiveSessions] = useState<Record<string, string>>(
 			{},
 		);
@@ -293,7 +325,8 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 		const effectiveSizeBytes = fileMoved
 			? (file.sizeBytes ?? asset.size_bytes)
 			: asset.size_bytes;
-		const infoPlacement: "side" | "top" = standalone && wide ? "side" : "top";
+		const infoPlacement: "side" | "overlay" =
+			standalone && wide ? "side" : "overlay";
 
 		return (
 			<div
@@ -440,8 +473,13 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 								/>
 							</Button>
 						</Tooltip>
+						<span
+							aria-hidden="true"
+							className="mx-1 h-4 w-px shrink-0 bg-hairline/60"
+						/>
 						<Tooltip content={t("ui.library.preview.info")}>
 							<Button
+								ref={infoToggleRef}
 								variant="ghost"
 								size="icon-sm"
 								data-library-info-toggle=""
@@ -496,11 +534,11 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 				{/* Main body: seamlessly blended viewer + collapsible Info drawer */}
 				<div
 					className={cn(
-						"flex min-h-0 min-w-0 flex-1 overflow-hidden",
+						"relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
 						infoPlacement === "side" ? "flex-row" : "flex-col",
 					)}
 				>
-					{infoOpen && infoPlacement === "top" && (
+					{infoOpen && infoPlacement === "overlay" && (
 						<LibraryInfoDrawer
 							asset={asset}
 							nowMs={nowMs}
@@ -514,8 +552,8 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 							onToggleLocked={() => void toggleLocked()}
 							onOpenConversation={onOpenConversation}
 							onFilterSession={onFilterSession}
-							onClose={() => setInfoOpen(false)}
-							placement="top"
+							onClose={() => closeInfoDrawer(true)}
+							placement="overlay"
 						/>
 					)}
 
@@ -595,7 +633,7 @@ export const LibraryPreview: FC<LibraryPreviewProps> = memo(
 							onToggleLocked={() => void toggleLocked()}
 							onOpenConversation={onOpenConversation}
 							onFilterSession={onFilterSession}
-							onClose={() => setInfoOpen(false)}
+							onClose={() => closeInfoDrawer(true)}
 							placement="side"
 						/>
 					)}

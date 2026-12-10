@@ -926,3 +926,99 @@ test("Lane 1 previews.py alignment: title-only pptx/html/pdf does not duplicate 
 	assert.ok(codeCard.container.textContent.includes("Huge script"));
 	assert.equal(MEDIA.filter((op) => op.op === "library.thumbnail").length, 0);
 });
+
+test("Wave 2 regressions: single PPTX slide badge (M2), spreadsheet colCount <= 4 (M3), and honest compact fallback (D6)", async () => {
+	clearLibraryMediaCache();
+	MEDIA.length = 0;
+
+	// M2: PPTX with has_thumbnail=true and unloaded thumbnail must render ONLY ONE slide badge.
+	const pptxWithThumb = asset("la_00000000000000e1", {
+		name: "Board deck",
+		derived_name: "board.pptx",
+		kind: "pptx",
+		category: "presentation",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type:
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			pages: 14,
+			has_thumbnail: true,
+			meta: {
+				format: "pptx",
+				slide_count: 14,
+				title: "Board Update",
+				excerpt: "Revenue and retention highlights.",
+			},
+		},
+	});
+	const pptxCard = await mount(pptxWithThumb);
+	const slideBadges = [...pptxCard.container.querySelectorAll("span")].filter(
+		(el) => el.textContent?.trim() === "14 slides",
+	);
+	assert.equal(
+		slideBadges.length,
+		1,
+		"PPTX with has_thumbnail:true must render exactly one slide-count badge while fallback is shown",
+	);
+
+	// M3: Spreadsheet with >4 headers and a 10-column row must clamp CSS grid to 4 columns.
+	const wideSheet = asset("la_00000000000000e2", {
+		name: "Wide ledger",
+		derived_name: "wide.csv",
+		kind: "spreadsheet",
+		category: "spreadsheet",
+		duration_s: null,
+		preview: {
+			state: "ready",
+			mime_type: "text/csv",
+			pages: null,
+			meta: {
+				format: "spreadsheet",
+				sheet_name: "Ledger",
+				sheet_count: 2,
+				headers: ["A", "B", "C", "D", "E", "F"],
+				rows: [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]],
+			},
+		},
+	});
+	const sheetCard = await mount(wideSheet);
+	const grids = [
+		...sheetCard.container.querySelectorAll('[style*="grid-template-columns"]'),
+	];
+	assert.ok(grids.length >= 2, "header and data rows render CSS grids");
+	for (const grid of grids) {
+		assert.equal(
+			grid.style.gridTemplateColumns,
+			"repeat(4, minmax(0, 1fr))",
+			"SpreadsheetCardBody clamps colCount to 4 even when rows[0] has 10 cells",
+		);
+	}
+
+	// D6: Old-backend doc with no meta/snippet/description collapses to compact 16:9 with real kind + size (no fake skeleton bars).
+	const legacyPdf = asset("la_00000000000000e3", {
+		name: "Quarterly memo",
+		derived_name: "memo-2026.pdf",
+		kind: "pdf",
+		category: "document",
+		duration_s: null,
+		size_bytes: 2048,
+		description: "",
+		preview: { state: "ready", mime_type: "application/pdf", pages: null },
+	});
+	const legacyCard = await mount(legacyPdf);
+	assert.ok(
+		legacyCard.container.innerHTML.includes("aspect-[16/9]"),
+		"fallback doc without preview uses compact 16:9 instead of tall 4:5 skeleton box",
+	);
+	assert.ok(
+		legacyCard.container.textContent.includes("memo-2026.pdf"),
+		"fallback doc renders real filename + size metadata",
+	);
+	assert.equal(
+		legacyCard.container.querySelectorAll(".rounded-full.bg-ink\\/\\[0\\.08\\]")
+			.length,
+		0,
+		"fallback doc renders zero fake skeleton bars",
+	);
+});

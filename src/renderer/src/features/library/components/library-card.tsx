@@ -139,10 +139,10 @@ const FavoriteMark: FC = () => (
 
 const HighlightMark: FC = () => (
 	<span
-		className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated/90"
+		className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated/85"
 		title={t("ui.library.card.highlighted")}
 	>
-		<Star size={11} aria-hidden="true" className="fill-current text-accent" />
+		<Star size={12} aria-hidden="true" className="fill-current text-ink-dim" />
 	</span>
 );
 
@@ -179,14 +179,17 @@ RowThumbnail.displayName = "RowThumbnail";
  * under the floating action buttons without changing layout width.
  */
 const CardHeaderBar: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => (
-	<div className="flex h-10 w-full shrink-0 items-center gap-2 border-b border-hairline/40 px-3">
+	<div
+		aria-hidden="true"
+		className="flex h-10 w-full shrink-0 items-center gap-2 border-b border-hairline/30 px-3"
+	>
 		<KindGlyph kind={asset.kind} size={14} className="shrink-0 text-ink-dim" />
-		<span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink group-focus-within:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] group-hover:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-focus-within:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-hover:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))]">
+		<span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink group-focus-within:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] group-hover:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] group-has-[[data-state=open]]:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-focus-within:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-hover:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-has-[[data-state=open]]:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))]">
 			{assetDisplayName(asset)}
 		</span>
 		{asset.remote ? <RemoteFileMark device={remoteDevice(asset)} /> : null}
 		{asset.favorite ? (
-			<span className="shrink-0 group-focus-within:opacity-0 group-hover:opacity-0">
+			<span className="shrink-0 group-focus-within:opacity-0 group-hover:opacity-0 group-has-[[data-state=open]]:opacity-0">
 				<FavoriteMark />
 			</span>
 		) : null}
@@ -255,20 +258,25 @@ const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = memo(({ asset }) => {
 });
 CardAudioWell.displayName = "CardAudioWell";
 
-/** Floating top-end hover actions (favorite toggle + overflow menu). */
+/**
+ * Floating top-end hover actions (favorite toggle + overflow menu).
+ *
+ * On headerless media cards, the resting `<FavoriteMark />` anchors directly at
+ * `top-2 end-2` and the action pill swaps into that exact corner on hover,
+ * focus, open menu, or coarse touch — avoiding any dead horizontal offset.
+ */
 const CardFloatingActions: FC<{
 	asset: DesktopLibraryAsset;
 	actions: LibraryCardActions;
 	overMedia?: boolean;
 }> = ({ asset, actions, overMedia = false }) => (
-	<div className="pointer-events-none absolute top-1.5 end-1.5 z-20 flex items-center gap-1">
-		{/* Resting favorite mark on headerless image cards */}
+	<>
 		{overMedia && asset.favorite && (
-			<span className="group-focus-within:hidden group-hover:hidden">
+			<span className="pointer-events-none absolute top-2 end-2 z-20 group-focus-within:hidden group-hover:hidden group-has-[[data-state=open]]:hidden [@media(pointer:coarse)]:hidden">
 				<FavoriteMark />
 			</span>
 		)}
-		<div className="invisible pointer-events-auto flex items-center gap-0.5 rounded-md bg-elevated/95 p-0.5 group-focus-within:visible group-hover:visible [@media(pointer:coarse)]:visible">
+		<div className="pointer-events-auto absolute top-1.5 end-1.5 z-20 hidden items-center gap-0.5 rounded-sm bg-elevated/95 p-0.5 group-focus-within:flex group-hover:flex group-has-[[data-state=open]]:flex [@media(pointer:coarse)]:flex">
 			<Tooltip
 				content={
 					asset.favorite
@@ -292,7 +300,7 @@ const CardFloatingActions: FC<{
 					className="size-6 rounded-xs"
 				>
 					<Heart
-						size={13}
+						size={14}
 						aria-hidden="true"
 						className={asset.favorite ? "fill-current text-accent" : undefined}
 					/>
@@ -309,7 +317,7 @@ const CardFloatingActions: FC<{
 				triggerClassName="size-6 rounded-xs"
 			/>
 		</div>
-	</div>
+	</>
 );
 
 /** One editorial grid card. */
@@ -328,7 +336,7 @@ export const LibraryCard: FC<
 			data-glass-block=""
 			onPointerEnter={handlePrefetch}
 			className={cn(
-				"group relative flex flex-col overflow-hidden rounded-2xl border border-hairline/60 bg-surface",
+				"group relative flex flex-col overflow-hidden rounded-md bg-surface",
 				selected && rowCurrent,
 			)}
 		>
@@ -349,7 +357,7 @@ export const LibraryCard: FC<
 					{assetDisplayName(asset)} — <KindLabel kind={asset.kind} />
 				</span>
 				{isImage ? (
-					<div className="relative w-full">
+					<div aria-hidden="true" className="relative w-full">
 						<ImageCardPreview asset={asset} />
 						{asset.highlighted && (
 							<div className="pointer-events-none absolute top-2 start-2 z-10">
@@ -367,7 +375,9 @@ export const LibraryCard: FC<
 				) : (
 					<>
 						<CardHeaderBar asset={asset} />
-						<LibraryCardPreview asset={asset} />
+						<div aria-hidden="true" className="w-full">
+							<LibraryCardPreview asset={asset} />
+						</div>
 					</>
 				)}
 			</button>
@@ -377,7 +387,7 @@ export const LibraryCard: FC<
 			{/* Soft zero-layout-shift hover veil */}
 			<span
 				aria-hidden="true"
-				className="pointer-events-none absolute inset-0 z-10 rounded-2xl bg-ink/[0.025] opacity-0 transition-opacity duration-fast group-hover:opacity-100 dark:bg-ink/[0.04]"
+				className="pointer-events-none absolute inset-0 z-10 rounded-md bg-ink/[0.025] opacity-0 transition-opacity duration-fast group-hover:opacity-100 dark:bg-ink/[0.04]"
 			/>
 
 			<CardFloatingActions
@@ -415,7 +425,7 @@ export const LibraryRow: FC<
 			data-glass-block=""
 			onPointerEnter={handlePrefetch}
 			className={cn(
-				"group relative flex h-12 items-center gap-3 rounded-lg border border-hairline/50 bg-surface px-2.5",
+				"group relative flex h-12 items-center gap-3 rounded-md bg-surface px-2.5",
 				selected && rowCurrent,
 			)}
 		>
@@ -428,15 +438,8 @@ export const LibraryRow: FC<
 			>
 				<RowThumbnail asset={asset} />
 
-				{/* Name + optional muted filename */}
+				{/* Name + optional muted filename — strictly aligned across every row */}
 				<div className="flex min-w-0 flex-1 items-center gap-2">
-					{asset.highlighted && (
-						<Star
-							size={12}
-							aria-hidden="true"
-							className="shrink-0 fill-current text-accent"
-						/>
-					)}
 					<span className="truncate text-body-sm font-medium text-ink">
 						{displayName}
 					</span>
@@ -486,6 +489,15 @@ export const LibraryRow: FC<
 
 				{asset.remote ? <RemoteFileMark device={remoteDevice(asset)} /> : null}
 				<span className="flex w-5 shrink-0 items-center justify-center">
+					{asset.highlighted ? (
+						<Star
+							size={12}
+							aria-hidden="true"
+							className="fill-current text-ink-dim"
+						/>
+					) : null}
+				</span>
+				<span className="flex w-5 shrink-0 items-center justify-center">
 					{asset.favorite ? <FavoriteMark /> : null}
 				</span>
 			</button>
@@ -528,14 +540,15 @@ export const LibraryGrid: FC<
 	}) => {
 		const containerRef = useRef<HTMLDivElement>(null);
 		const sentinel = useRef<HTMLDivElement>(null);
-		const [gridWidth, setGridWidth] = useState(0);
+		const [columnCount, setColumnCount] = useState(() => masonryColumnCount(0));
 
 		useLayoutEffect(() => {
 			if (view !== "grid") return;
 			const node = containerRef.current;
 			if (!node) return;
 			const updateWidth = (next: number) => {
-				setGridWidth((prev) => (Math.abs(prev - next) < 4 ? prev : next));
+				const nextCols = masonryColumnCount(next);
+				setColumnCount((prev) => (prev === nextCols ? prev : nextCols));
 			};
 			updateWidth(node.getBoundingClientRect().width);
 			const observer = new ResizeObserver((entries) => {
@@ -546,7 +559,6 @@ export const LibraryGrid: FC<
 			return () => observer.disconnect();
 		}, [view]);
 
-		const columnCount = masonryColumnCount(gridWidth);
 		const columns = useMemo(
 			() =>
 				view === "grid" ? distributeMasonryColumns(assets, columnCount) : [],
@@ -658,9 +670,9 @@ export const LibraryGridSkeleton: FC<{ view: "grid" | "list" }> = ({
 					<div
 						// biome-ignore lint/suspicious/noArrayIndexKey: static skeleton slot
 						key={index}
-						className="flex h-12 items-center gap-3 rounded-lg border border-hairline/50 bg-surface px-2.5"
+						className="flex h-12 items-center gap-3 rounded-md bg-surface px-2.5"
 					>
-						<div className="size-9 shrink-0 rounded-md bg-sunken" />
+						<div className="size-9 shrink-0 rounded-sm bg-sunken" />
 						<div className="h-3 w-1/3 rounded-xs bg-sunken" />
 						<div className="ms-auto h-3 w-16 rounded-xs bg-sunken" />
 					</div>
@@ -678,10 +690,7 @@ export const LibraryGridSkeleton: FC<{ view: "grid" | "list" }> = ({
 				<div
 					// biome-ignore lint/suspicious/noArrayIndexKey: static skeleton slot
 					key={index}
-					className={cn(
-						"overflow-hidden rounded-2xl border border-hairline/50 bg-surface",
-						aspectClass,
-					)}
+					className={cn("overflow-hidden rounded-md bg-surface", aspectClass)}
 				>
 					<div className="h-10 border-b border-hairline/30 px-3 flex items-center gap-2">
 						<div className="size-3.5 rounded-xs bg-sunken" />

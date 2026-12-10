@@ -153,7 +153,7 @@ const libraryPageChunk = preloadableImport(
 	() => import("@features/library/components/library-page"),
 );
 registerLibraryPagePreloader(() => {
-	void libraryPageChunk.preload();
+	void libraryPageChunk.preload().catch(() => undefined);
 });
 const LibraryPage = lazy(() =>
 	libraryPageChunk.load().then((m) => ({
