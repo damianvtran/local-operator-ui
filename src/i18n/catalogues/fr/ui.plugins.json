@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "Plug-ins",
+	"ui.plugins.intro": "Ajoutez des outils pour vos agents, puis connectez les comptes que vous souhaitez leur faire utiliser.",
+	"ui.plugins.discover": "À découvrir",
+	"ui.plugins.discover_empty": "Aucun autre plug-in à découvrir.",
+	"ui.plugins.installed": "Installés",
+	"ui.plugins.installed_note": "L’installation d’un plug-in ne vous connecte pas à un compte. Vérifiez vos connexions et vos clés enregistrées dans Intégrations.",
+	"ui.plugins.installed_empty": "Aucun plug-in installé pour l’instant.",
+	"ui.plugins.loading": "Chargement des plug-ins…",
+	"ui.plugins.load_error": "Impossible de charger les plug-ins.",
+	"ui.plugins.install": "Installer",
+	"ui.plugins.installing": "Installation…",
+	"ui.plugins.install_error": "Impossible d’installer {name}. Réessayez.",
+	"ui.plugins.manage_sign_in": "Gérer la connexion",
+	"ui.plugins.manage_key": "Gérer la clé",
+	"ui.plugins.setup_instructions": "Guide de configuration",
+	"ui.plugins.disabled": "Désactivé",
+	"ui.plugins.provider_setup_note": "Ce fournisseur a ses propres exigences de configuration et d’approbation.",
+	"ui.plugins.google_verification": "Le grand public ne peut pas se connecter tant que Google n’a pas vérifié le projet OAuth.",
+	"ui.plugins.microsoft_setup": "Configurer via une conversation",
+	"ui.plugins.microsoft_note": "Vérifiez le brouillon, puis envoyez-le dans une nouvelle conversation locale pour lancer la configuration.",
+	"ui.plugins.microsoft_unavailable": "Pour configurer Outlook, il faut un backend compatible et une conversation locale dont vous êtes propriétaire."
+}

@@ -77,6 +77,8 @@ export type SettingsTarget = {
 	provider?: string;
 	/** The MCP argument, verbatim, for the Integrations panel (`?mcp=`). */
 	mcp?: string;
+	/** In-app Plugins handoff: use its home catalogue, not the last chat's overlay. */
+	mcpHome?: boolean;
 };
 
 /**

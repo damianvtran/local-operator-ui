@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "Phần bổ trợ",
+	"ui.plugins.intro": "Thêm công cụ cho tác nhân, rồi kết nối những tài khoản bạn muốn tác nhân dùng.",
+	"ui.plugins.discover": "Khám phá",
+	"ui.plugins.discover_empty": "Không còn phần bổ trợ nào để khám phá.",
+	"ui.plugins.installed": "Đã cài",
+	"ui.plugins.installed_note": "Cài phần bổ trợ không tự động đăng nhập cho bạn. Kiểm tra trạng thái đăng nhập và khóa đã lưu trong mục Tích hợp.",
+	"ui.plugins.installed_empty": "Chưa cài phần bổ trợ nào.",
+	"ui.plugins.loading": "Đang tải phần bổ trợ…",
+	"ui.plugins.load_error": "Không tải được phần bổ trợ.",
+	"ui.plugins.install": "Cài đặt",
+	"ui.plugins.installing": "Đang cài…",
+	"ui.plugins.install_error": "Không cài được {name}. Thử lại.",
+	"ui.plugins.manage_sign_in": "Quản lý đăng nhập",
+	"ui.plugins.manage_key": "Quản lý khóa",
+	"ui.plugins.setup_instructions": "Hướng dẫn thiết lập",
+	"ui.plugins.disabled": "Đã tắt",
+	"ui.plugins.provider_setup_note": "Nhà cung cấp này có yêu cầu riêng về thiết lập và phê duyệt.",
+	"ui.plugins.google_verification": "Tính năng đăng nhập chưa mở cho tất cả người dùng vì Google chưa xác minh dự án OAuth.",
+	"ui.plugins.microsoft_setup": "Thiết lập qua trò chuyện",
+	"ui.plugins.microsoft_note": "Kiểm tra và gửi bản nháp trong một cuộc trò chuyện cục bộ mới để bắt đầu thiết lập.",
+	"ui.plugins.microsoft_unavailable": "Cần backend tương thích và một cuộc trò chuyện cục bộ do bạn sở hữu để thiết lập Outlook."
+}

@@ -634,6 +634,10 @@ export type DesktopFeature =
 	 * the user to update for a page that still works.
 	 */
 	| "mcp_catalog"
+	/** Engine-owned plugin catalogue and global MCP configuration installs. */
+	| "plugins"
+	/** The engine can authorize curated native account setup from an owner turn. */
+	| "native_plugins"
 	/**
 	 * The provider-catalogue contract: the census's additive row fields
 	 * (`brand`, `capabilities`, `state`, `identity`, `account_count`) AND the

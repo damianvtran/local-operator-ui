@@ -4408,6 +4408,18 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.strict(),
 		})
 		.strict(),
+	// The engine owns the curated catalog and resolves install IDs; the app never submits
+	// a server URL, auth setting, or credential to the plugin install route.
+	z
+		.object({ op: z.literal("plugins.list"), cwd: mcpCatalogCwd.optional() })
+		.strict(),
+	z
+		.object({
+			op: z.literal("plugins.install"),
+			id: z.string().min(1).max(128),
+			cwd: mcpCatalogCwd.optional(),
+		})
+		.strict(),
 	/*
 	 * The SESSIONLESS MCP catalog (`GET|POST /v1/desktop/mcp`), gated on the
 	 * `mcp_catalog` capability. Settings > Integrations reads and writes MCP
@@ -9385,6 +9397,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"legacy.models.providers",
 	"legacy.schedule.get",
 	"legacy.schedules.list",
+	"plugins.list",
 	"mcp.catalog",
 	"mcp.list",
 	// The phone-access diagnosis reads and redacts; it changes nothing.
@@ -13248,6 +13261,18 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: `/v1/desktop/sessions/${request.sessionId}/mcp`,
 				method: "POST",
 				body: request.control,
+			};
+		case "plugins.list": {
+			const query = request.cwd
+				? `?${new URLSearchParams({ cwd: request.cwd })}`
+				: "";
+			return { path: `/v1/desktop/plugins${query}`, method: "GET" };
+		}
+		case "plugins.install":
+			return {
+				path: "/v1/desktop/plugins/install",
+				method: "POST",
+				body: { id: request.id, ...(request.cwd ? { cwd: request.cwd } : {}) },
 			};
 		case "mcp.catalog": {
 			// Absent fields are OMITTED rather than sent empty: the backend's own

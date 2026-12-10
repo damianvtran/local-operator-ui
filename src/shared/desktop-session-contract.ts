@@ -1557,6 +1557,17 @@ export type CanonicalEffortDisplacement = {
 	note?: string;
 };
 
+/** Additive live notice: the running tool needs the operator to act. */
+export type DesktopUserActionNotice = {
+	type: "notice";
+	kind: "info";
+	attention: "user_action";
+	tool_call_id: string;
+	text: string;
+	code?: string;
+	params?: Record<string, unknown>;
+};
+
 export type CanonicalFrontendState = {
 	attention?: CompletionAttention;
 	state_version: number;

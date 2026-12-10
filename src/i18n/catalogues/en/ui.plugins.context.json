@@ -1,0 +1,87 @@
+{
+	"ui.plugins.title": {
+		"role": "Desktop sidebar destination, command palette result, and page title",
+		"length": "short"
+	},
+	"ui.plugins.intro": {
+		"role": "Page introduction",
+		"tone": "Plain and direct",
+		"note": "Agents can use an installed plugin only after any account connection it requires."
+	},
+	"ui.plugins.discover": {
+		"role": "Section heading",
+		"note": "Lists plugins not installed, including those with provider-side setup."
+	},
+	"ui.plugins.discover_empty": {
+		"role": "Empty state",
+		"note": "No uninstalled rows are left in the catalog."
+	},
+	"ui.plugins.installed": {
+		"role": "Section heading",
+		"note": "Installed does not imply connected or even enabled."
+	},
+	"ui.plugins.installed_note": {
+		"role": "Explanation under Installed",
+		"note": "Integrations is the Settings section that manages external sign-ins and encrypted keys. Match its name in ui.settings.navigation.settings_sidebar.integrations."
+	},
+	"ui.plugins.installed_empty": { "role": "Empty state" },
+	"ui.plugins.loading": { "role": "Loading status" },
+	"ui.plugins.load_error": {
+		"role": "Catalog error",
+		"note": "Displayed with a separate Retry button."
+	},
+	"ui.plugins.install": {
+		"role": "Button to install a plugin, not sign in",
+		"length": "short"
+	},
+	"ui.plugins.installing": {
+		"role": "Pending state of the Install button",
+		"length": "short"
+	},
+	"ui.plugins.install_error": {
+		"role": "Inline install error",
+		"placeholders": {
+			"name": "Provider or plugin name, e.g. Linear. Brand names are not translated."
+		}
+	},
+	"ui.plugins.manage_sign_in": {
+		"role": "Button to open the exact installed server in Integrations",
+		"note": "It does not start another OAuth flow; the user can sign in or manage an existing sign-in there.",
+		"length": "short"
+	},
+	"ui.plugins.manage_key": {
+		"role": "Button to open the exact installed server in Integrations",
+		"note": "Key means an API credential stored encrypted, not a keyboard key.",
+		"length": "short"
+	},
+	"ui.plugins.setup_instructions": {
+		"role": "External link button to official provider documentation",
+		"length": "short"
+	},
+	"ui.plugins.disabled": {
+		"role": "Status on an installed plugin that is not enabled",
+		"note": "It does not refer to authentication.",
+		"length": "short"
+	},
+	"ui.plugins.provider_setup_note": {
+		"role": "Note on a provider-managed connector (e.g. Slack or HubSpot)",
+		"note": "No built-in sign-in is available; official requirements vary by provider."
+	},
+	"ui.plugins.google_verification": {
+		"role": "Note on Google Workspace with no sign-in button",
+		"note": "The OAuth project must be verified by Google. This is not a request for the operator to verify their own account."
+	},
+	"ui.plugins.microsoft_setup": {
+		"role": "Microsoft 365 button to stage an editable draft",
+		"note": "The button opens a new local chat. Nothing is sent unless the owner later sends the draft.",
+		"length": "short"
+	},
+	"ui.plugins.microsoft_note": {
+		"role": "Instruction next to the Microsoft 365 chat button",
+		"note": "The owner must review the draft and send it themselves."
+	},
+	"ui.plugins.microsoft_unavailable": {
+		"role": "Note shown instead of a button when native setup cannot run",
+		"note": "Engine means the Local Operator backend; only the local owner can approve setup in their chat."
+	}
+}

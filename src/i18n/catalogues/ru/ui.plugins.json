@@ -1,0 +1,23 @@
+{
+	"ui.plugins.title": "Плагины",
+	"ui.plugins.intro": "Добавьте инструменты для своих агентов, затем подключите аккаунты, которыми они смогут пользоваться.",
+	"ui.plugins.discover": "Доступные",
+	"ui.plugins.discover_empty": "Других плагинов пока нет.",
+	"ui.plugins.installed": "Установленные",
+	"ui.plugins.installed_note": "При установке плагина вход в аккаунт не выполняется. Проверьте статус входа и сохранённые ключи в разделе «Интеграции».",
+	"ui.plugins.installed_empty": "Плагины ещё не установлены.",
+	"ui.plugins.loading": "Загрузка плагинов…",
+	"ui.plugins.load_error": "Не удалось загрузить плагины.",
+	"ui.plugins.install": "Установить",
+	"ui.plugins.installing": "Установка…",
+	"ui.plugins.install_error": "Не удалось установить {name}. Попробуйте ещё раз.",
+	"ui.plugins.manage_sign_in": "Управлять входом",
+	"ui.plugins.manage_key": "Управлять ключом",
+	"ui.plugins.setup_instructions": "Как настроить",
+	"ui.plugins.disabled": "Отключён",
+	"ui.plugins.provider_setup_note": "У этого поставщика свои требования к настройке и одобрению доступа.",
+	"ui.plugins.google_verification": "Вход пока не открыт для всех: Google ещё не проверил проект OAuth.",
+	"ui.plugins.microsoft_setup": "Настроить в чате",
+	"ui.plugins.microsoft_note": "Чтобы начать настройку, проверьте и отправьте черновик в новом локальном чате.",
+	"ui.plugins.microsoft_unavailable": "Для настройки Outlook нужны совместимый бэкенд и локальный чат, в котором вы — владелец."
+}

@@ -23,7 +23,7 @@ const queryClient = new QueryClient({
 const bundle = await build({
 	stdin: {
 		contents: `export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
- export { EMPTY_TRANSCRIPT, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+ export { EMPTY_TRANSCRIPT, applyEvent, applyHistoryPage, applyLiveSeed, dropLiveRecords, markLiveRecordsTruncated } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
  export { copyTextForRecord } from "./src/renderer/src/features/chat/canonical/transcript-copy";
  export { MemoryRouter } from "react-router-dom";`,
 		resolveDir: process.cwd(),
@@ -72,14 +72,22 @@ const bundlePath = new URL("./_canonical-notice.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 let CanonicalTranscript;
 let EMPTY_TRANSCRIPT;
+let applyEvent;
 let applyHistoryPage;
+let applyLiveSeed;
+let dropLiveRecords;
+let markLiveRecordsTruncated;
 let copyTextForRecord;
 let MemoryRouter;
 try {
 	({
 		CanonicalTranscript,
 		EMPTY_TRANSCRIPT,
+		applyEvent,
 		applyHistoryPage,
+		applyLiveSeed,
+		dropLiveRecords,
+		markLiveRecordsTruncated,
 		copyTextForRecord,
 		MemoryRouter,
 	} = await import(bundlePath.href));
@@ -416,8 +424,12 @@ for (const [name, headline, detail] of [
  * outside a router is not a test-lightness question, it throws.
  */
 
-/** A transcript rendering one record under the router the action links need. */
 function renderRecord(record) {
+	return renderTranscript({ ...EMPTY_TRANSCRIPT, records: [record] });
+}
+
+/** Render the real transcript, including its default closed tool groups. */
+function renderTranscript(transcript, waiting = false) {
 	return renderToStaticMarkup(
 		h(
 			MemoryRouter,
@@ -426,9 +438,9 @@ function renderRecord(record) {
 				QueryClientProvider,
 				{ client: queryClient },
 				h(CanonicalTranscript, {
-					transcript: { ...EMPTY_TRANSCRIPT, records: [record] },
+					transcript,
 					gate: null,
-					waiting: false,
+					waiting,
 					loadingOlder: false,
 					onLoadOlder: async () => true,
 					containerRef: { current: null },
@@ -442,6 +454,133 @@ function renderRecord(record) {
 		),
 	);
 }
+
+const pendingTool = {
+	type: "tool_execution_start",
+	tool_call_id: "call_outlook",
+	tool_name: "plugins",
+	args: { op: "connect", id: "microsoft-365" },
+	started_at_epoch: 1_760_000_000,
+};
+const browserInstruction = {
+	type: "notice",
+	kind: "info",
+	attention: "user_action",
+	tool_call_id: pendingTool.tool_call_id,
+	text: "Outlook: Finish sign-in in your browser. To cancel, select Stop here.",
+	code: "tui.notices.plugin_oauth_waiting_desktop",
+	params: { provider: "Outlook" },
+};
+const waitForBrowser = () =>
+	applyEvent(
+		applyEvent(EMPTY_TRANSCRIPT, { type: "agent_start", generation: 1 }),
+		pendingTool,
+	);
+
+const showsInstructions = (state) =>
+	renderTranscript(state, true).includes(browserInstruction.text);
+
+test("the linked user-action notice renders beside the still-closed tool group", () => {
+	const ordinary = { type: "notice", kind: "info", text: "Ordinary tool log." };
+	const running = applyEvent(waitForBrowser(), ordinary);
+	const pending = applyEvent(running, browserInstruction);
+	const { document } = new JSDOM(renderTranscript(pending, true)).window;
+	assert.ok(
+		document.querySelector(
+			'[data-turn-summary][aria-expanded="false"], [data-turn-summary] [aria-expanded="false"]',
+		),
+	);
+	assert.ok(document.body.textContent.includes(browserInstruction.text));
+	assert.ok(!document.body.textContent.includes(ordinary.text));
+	assert.deepEqual(pending.records.find((row) => row.userAction)?.userAction, {
+		tool_call_id: pendingTool.tool_call_id,
+		code: browserInstruction.code,
+		params: browserInstruction.params,
+	});
+	assert.equal(
+		applyEvent(pending, browserInstruction),
+		pending,
+		"duplicate receipt is idempotent",
+	);
+	assert.equal(
+		applyEvent(running, {
+			...browserInstruction,
+			tool_call_id: "another_tool",
+		}),
+		running,
+	);
+});
+
+test("completion and abort retire the instruction without reviving it on replay", () => {
+	const pending = applyEvent(waitForBrowser(), browserInstruction);
+	for (const event of [
+		{ ...pendingTool, type: "tool_execution_end" },
+		{ type: "agent_end", generation: 1, aborted: true },
+		{ type: "agent_start", generation: 2 },
+	]) {
+		const settled = applyEvent(pending, event);
+		assert.equal(showsInstructions(settled), false, event.type);
+		assert.equal(applyEvent(settled, browserInstruction), settled, event.type);
+	}
+});
+
+test("only an authoritative in-flight seed can restore an instruction", () => {
+	const live = {
+		generation: 1,
+		streaming: true,
+		live_events: [pendingTool, browserInstruction],
+	};
+	const pending = applyLiveSeed(EMPTY_TRANSCRIPT, live);
+	assert.equal(showsInstructions(pending), true);
+	assert.equal(
+		showsInstructions(dropLiveRecords(pending)),
+		false,
+		"paint cache cannot claim a tool is still waiting",
+	);
+	assert.equal(
+		showsInstructions(markLiveRecordsTruncated(pending)),
+		false,
+		"missing receipts invalidate the live claim",
+	);
+	assert.equal(
+		showsInstructions(applyLiveSeed(pending, { ...live, streaming: false })),
+		false,
+	);
+	assert.equal(
+		showsInstructions(
+			applyLiveSeed(pending, { ...live, live_events: [browserInstruction] }),
+		),
+		false,
+	);
+	assert.equal(
+		showsInstructions(
+			applyLiveSeed(pending, { ...live, generation: 0, live_events: [] }),
+		),
+		true,
+	);
+	const reconciled = applyHistoryPage(
+		pending,
+		{
+			entries: [
+				{
+					id: "durable-tool-result",
+					type: "message",
+					ts: 1_760_000_001,
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: pendingTool.tool_call_id,
+						tool_name: "plugins",
+						content: "Finished",
+					},
+				},
+			],
+			has_more: false,
+		},
+		{ keepPaging: true },
+	);
+	assert.equal(showsInstructions(reconciled), false);
+});
 
 /** A session incident, as the reducer builds one. */
 const incident = (overrides) => ({

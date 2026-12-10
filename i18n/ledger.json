@@ -143943,6 +143943,353 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "57d961169791-plugins-r2-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r2-es.json",
+					"receipt_sha256": "e263d251f6c8230971ab71803291a1102daaf69df9d1f7d16a9630499fd72678",
+					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "ee7377aeca0cb9bca87330b7c4776dd23233260a34730d726b9c9c63ae3fd648",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "57d961169791-plugins-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-es.json",
+							"receipt_sha256": "e9a94066cef951cc39a75997f30e90aaba4ac524d452d8bbe60106e8cf44de9d",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "57d961169791-plugins-r2-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r2-fr.json",
+					"receipt_sha256": "132746d08da5c3f710c56aeb1768e457d41b0b73052eb574fc2b508d5f2865fb",
+					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "0004ab2ae81ac7286dddbe5818a1a13d5f0b954189e0c6d68da4a17553562f91",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "57d961169791-plugins-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-fr.json",
+							"receipt_sha256": "d126fa8e2176173d384b34f6ffad83a51c2cb763f9df9f0376d4611f8109dd7d",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "57d961169791-plugins-r1-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r1-hi.json",
+					"receipt_sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9",
+					"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+					"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "62ffa503dd7ca814350283ef94c938260500277de3bd10bfdfb311459a0ef6d1",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "57d961169791-plugins-r2-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r2-ru.json",
+					"receipt_sha256": "fecdb1c5af51966d807a1516ec9f57fdbb5702b9a1642bc0c2cc225677cefc97",
+					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "b4c831afa54820632e7fdeea9a6318071332d08ddb1de2f493fee29aa48835df",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "57d961169791-plugins-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-ru.json",
+							"receipt_sha256": "c65173c15e722743d10a3733e80588aed6f90190635d6f46335f318408a34932",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "57d961169791-plugins-r1-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r1-ur.json",
+					"receipt_sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0",
+					"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+					"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "57d961169791-plugins-r2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r2-vi.json",
+					"receipt_sha256": "72ef35b82186ea50ed74f09ce9755bc13e35c344222fe56f1ce7b0fbb3a85987",
+					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "84ef5c80c132f790e40357a41f85a9a54335fbfcfafb479ba4c978887856f89b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "57d961169791-plugins-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-vi.json",
+							"receipt_sha256": "fad664154db90b891aaa3975df309a1cabcce1434e0d751e082df278b1755e55",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.plugins",
+			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+			"target_sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "57d961169791-plugins-r2-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/57d961169791-plugins-r2-zh-CN.json",
+					"receipt_sha256": "fb48dbbb7eca850386749e00e2aa4238e1c78fd536bd72e2aaadc755f431e2a5",
+					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "59f1940dc166e79a52d6fa94c2157378c217927e757660893c1b4531d4902767",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "57d961169791-plugins-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-zh-CN.json",
+							"receipt_sha256": "2e5b9c95d08252b09febd9b0b8d9e56ee0f67f03c6a450d10e07d4d52886f21e",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
 		}
 	]
 }
