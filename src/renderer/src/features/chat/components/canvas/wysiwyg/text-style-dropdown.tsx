@@ -55,14 +55,16 @@ export const TextStyleDropdown: FC<TextStyleDropdownProps> = ({
 				selectSize="sm"
 				aria-label={t("ui.canvas.text_style_dropdown.text_style")}
 				className={cn(
-					"h-7 w-auto min-w-0 shrink-0 gap-1 rounded-sm border-0 bg-transparent font-medium text-ink-muted shadow-none",
+					"h-7 w-auto min-w-0 shrink-0 rounded-sm border-0 bg-transparent font-medium text-ink-muted shadow-none",
 					"hover:bg-row-hover hover:text-ink data-[state=open]:bg-row-hover data-[state=open]:text-ink",
-					compact ? "px-1.5 text-meta" : "px-2 text-body-sm",
+					compact
+						? "max-w-[96px] gap-0.5 px-1.5 text-meta [&_svg]:size-3.5"
+						: "gap-1 px-2 text-body-sm",
 				)}
 			>
 				<SelectValue />
 			</SelectTrigger>
-			<SelectContent>
+			<SelectContent onCloseAutoFocus={(event) => event.preventDefault()}>
 				{TEXT_TYPES().map((textType) => (
 					<SelectItem key={textType.value} value={textType.value}>
 						{textType.label}

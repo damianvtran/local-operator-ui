@@ -124,7 +124,36 @@ export function filterSlashCommands(
 	);
 }
 
+export const SLASH_MENU_MAX_HEIGHT_PX = 368;
+const SLASH_MENU_ROW_HEIGHT_PX = 32;
+const SLASH_MENU_CHROME_PADDING_PX = 12;
+
+/**
+ * Predicts the menu's rendered height for above/below placement so flip
+ * thresholds stay aligned with the real listbox box across filtered queries.
+ */
+export function estimateSlashMenuHeight(
+	itemCount: number,
+	viewportHeight = 800,
+): number {
+	const raw =
+		itemCount > 0
+			? itemCount * SLASH_MENU_ROW_HEIGHT_PX + SLASH_MENU_CHROME_PADDING_PX
+			: 48;
+	const viewportCap =
+		viewportHeight > 0
+			? Math.max(160, Math.floor(viewportHeight * 0.5))
+			: SLASH_MENU_MAX_HEIGHT_PX;
+	return Math.min(raw, SLASH_MENU_MAX_HEIGHT_PX, viewportCap);
+}
+
+/** Deterministic DOM id for `aria-activedescendant` wiring on the editor root. */
+export function slashOptionId(listboxId: string, id: SlashCommandId): string {
+	return `${listboxId}-${id}`;
+}
+
 type SlashCommandMenuProps = {
+	listboxId: string;
 	items: readonly SlashCommandItem[];
 	activeIndex: number;
 	position: { top: number; left: number; placement: "above" | "below" };
@@ -138,10 +167,12 @@ type SlashCommandMenuProps = {
  *
  * Mounted outside `[data-undo-scope="true"]` so opening, filtering, and arrowing
  * through items never registers DOM mutations on the editor's undo stack.
- * Follows the borderless floating surface contract (`bg-elevated shadow-overlay`
- * with `data-lo-floating=""` and zero `border*` utilities).
+ * Follows the borderless floating surface and Window Glass overlay contracts
+ * (`bg-elevated shadow-overlay` with `data-lo-floating=""`,
+ * `data-glass-overlay=""`, and `data-titlebar-no-drag=""`).
  */
 export const SlashCommandMenu: FC<SlashCommandMenuProps> = ({
+	listboxId,
 	items,
 	activeIndex,
 	position,
@@ -161,15 +192,19 @@ export const SlashCommandMenu: FC<SlashCommandMenuProps> = ({
 	}, [activeIndex]);
 
 	return (
+		/* biome-ignore lint/a11y/useFocusableInteractive: focus stays in the editor textbox; the listbox is announced through aria-activedescendant. */
 		<div
+			id={listboxId}
 			data-lo-floating=""
+			data-glass-overlay=""
+			data-titlebar-no-drag=""
 			data-lo-slash-menu=""
-			role="menu"
-			tabIndex={-1}
+			// biome-ignore lint/a11y/useSemanticElements: floating `/` command palette cannot use a native <select>.
+			role="listbox"
 			aria-label={t("ui.chat.pickers.slash.region_label")}
 			onMouseDown={(event) => event.preventDefault()}
 			className={cn(
-				"absolute z-30 w-56 rounded-lg bg-elevated p-1 shadow-overlay",
+				"absolute z-30 w-56 rounded-md bg-elevated p-1 shadow-overlay",
 			)}
 			style={{
 				top: position.top,
@@ -180,7 +215,11 @@ export const SlashCommandMenu: FC<SlashCommandMenuProps> = ({
 						: "translateY(6px)",
 			}}
 		>
-			<div ref={listRef} className="max-h-72 overflow-y-auto">
+			<div
+				ref={listRef}
+				data-lo-pane-edge-cues=""
+				className="max-h-[min(23rem,50vh)] overflow-y-auto"
+			>
 				{items.length === 0 ? (
 					<p className="px-2.5 py-2 text-body-sm text-ink-dim">
 						{t("ui.common.forms.searchable_select.no_matches")}
@@ -192,9 +231,12 @@ export const SlashCommandMenu: FC<SlashCommandMenuProps> = ({
 						return (
 							<button
 								key={item.id}
+								id={slashOptionId(listboxId, item.id)}
 								type="button"
-								role="menuitem"
-								aria-current={active ? "true" : undefined}
+								// biome-ignore lint/a11y/useSemanticElements: custom command option with icon and hint cannot use native <option>.
+								role="option"
+								tabIndex={-1}
+								aria-selected={active}
 								data-slash-index={index}
 								data-slash-command={item.id}
 								onMouseEnter={() => onActiveIndexChange(index)}

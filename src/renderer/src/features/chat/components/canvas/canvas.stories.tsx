@@ -46,6 +46,7 @@ import * as XLSX from "xlsx";
 import type { DesktopLibraryAsset } from "../../../../../../shared/desktop-control-contract";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
 import { LibraryViewer } from "../../../library/components/library-viewers";
+import { SystemPromptEditor } from "../../../settings/components/system-prompt-editor";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
 import type { CanvasDocument } from "../../types/canvas";
 import { Canvas } from "./index";
@@ -3422,7 +3423,7 @@ const LibraryViewerStoryHost: FC<{
 	}, [entry]);
 
 	return (
-		<div className="flex h-screen flex-col bg-canvas">
+		<div className="flex h-screen flex-col bg-sunken">
 			{ready ? (
 				<LibraryViewer
 					asset={entry.asset}
@@ -3553,4 +3554,98 @@ export const LibraryMultiSheetSpreadsheet: Story = {
 	render: () => (
 		<LibraryViewerStoryHost entry={STORY_LIBRARY_ASSETS.spreadsheet} expanded />
 	),
+};
+
+/** SelectionBubbleToolbar inside a 400px Right Canvas (zero clipping, h-8 rounded-md). */
+export const MarkdownSelectionBubbleNarrow: Story = {
+	render: () => (
+		<CanvasFrame
+			view="documents"
+			activeId={EDITORIAL_DOCUMENT.id}
+			documents={[EDITORIAL_DOCUMENT, ...DOCUMENTS.slice(1)]}
+			width={400}
+		/>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(200);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraph = editor?.querySelector("p");
+		const textNode = paragraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, 4);
+		range.setEnd(textNode, Math.min(20, textNode.textContent?.length ?? 20));
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-selection-bubble]")) {
+				throw new Error("Waiting for selection bubble at 400px");
+			}
+		});
+	},
+};
+
+/** Window Glass WYSIWYG with inline code, blockquote, and full 11-item SlashCommandMenu. */
+export const MarkdownWindowGlassSlashMenu: Story = {
+	render: () => (
+		<div className="h-screen p-4">
+			<WysiwygMarkdownEditor
+				document={{
+					...EDITORIAL_DOCUMENT,
+					id: "/Users/dana/work/reports/glass-slash-demo.md",
+					content:
+						"# Glass & typography\n\nAll metrics pull from `invoices/march.csv`.\n\n> Quiet borderless quotes blend over Window Glass.\n\n/\n",
+				}}
+				conversationId={CONVERSATION_ID}
+				measure="reading"
+				surface="transparent"
+			/>
+		</div>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(150);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraphs = editor?.querySelectorAll("p");
+		const slashParagraph = paragraphs?.[paragraphs.length - 1];
+		const textNode = slashParagraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, textNode.textContent?.length ?? 1);
+		range.collapse(true);
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		fireEvent.input(editor);
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-slash-menu]")) {
+				throw new Error("Waiting for glass slash menu");
+			}
+		});
+	},
+};
+
+const SettingsSystemPromptHost: FC = () => {
+	const [value, setValue] = useState(
+		"# Workspace assistant\n\nKeep answers concise and reference `invoices/march.csv` when reconciling totals.\n\n- Verify every invoice number\n- Flag overdue balances above `$1,000`\n",
+	);
+	return (
+		<div className="min-h-screen bg-canvas p-8">
+			<div className="mx-auto max-w-3xl">
+				<SystemPromptEditor value={value} onChange={setValue} />
+			</div>
+		</div>
+	);
+};
+
+/** Settings SystemPromptEditor on bg-canvas (3:1 border-control + bg-surface shell). */
+export const SettingsSystemPromptEditor: Story = {
+	render: () => <SettingsSystemPromptHost />,
 };

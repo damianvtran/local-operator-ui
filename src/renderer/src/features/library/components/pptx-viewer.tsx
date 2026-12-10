@@ -139,6 +139,17 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 	const rendererRef = useRef<PptxRenderer | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const renderedThumbsRef = useRef<Set<number>>(new Set());
+	// Serialize all `renderSlide` work on a given PptxRenderer instance so
+	// background thumbnail rasterization never interleaves with main-slide renders.
+	const renderQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const enqueueRender = useCallback(
+		(task: () => Promise<void>): Promise<void> => {
+			const next = renderQueueRef.current.then(task, task);
+			renderQueueRef.current = next.catch(() => {});
+			return next;
+		},
+		[],
+	);
 	const [state, setState] = useState<PptxState>({
 		phase: "loading",
 		progress: 0,
@@ -177,6 +188,7 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 		let cancelled = false;
 		const renderer = new PptxRenderer();
 		rendererRef.current = renderer;
+		renderQueueRef.current = Promise.resolve();
 		renderedThumbsRef.current.clear();
 		setThumbnails([]);
 		setState({ phase: "loading", progress: 0 });
@@ -207,13 +219,16 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 		return () => {
 			cancelled = true;
 			renderer.destroy();
-			rendererRef.current = null;
+			if (rendererRef.current === renderer) {
+				rendererRef.current = null;
+			}
 		};
 	}, [bytes, attempt]);
 
 	// Progressive thumbnail rasterization: only runs when the thumbnail rail is
 	// actually shown, prioritizing slides around the active slide in small idle
-	// slices so the main canvas stays responsive.
+	// slices serialized behind main-slide rendering so the canvas stays responsive.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `bytes` and `attempt` identify a fresh deck load even when slideCount matches.
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		if (
@@ -235,38 +250,43 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 		const offscreen = window.document.createElement("canvas");
 		let cursor = 0;
 
+		const isStale = () => cancelled || rendererRef.current !== renderer;
+
 		const runNextBatch = () => {
-			if (cancelled) return;
+			if (isStale()) return;
 			const batch = pending.slice(cursor, cursor + THUMBNAIL_BATCH_SIZE);
 			cursor += batch.length;
 			if (batch.length === 0) return;
 
 			void (async () => {
-				const produced: Array<[number, string]> = [];
 				for (const index of batch) {
-					if (cancelled) return;
+					if (isStale()) return;
 					try {
-						await renderer.renderSlide(index, offscreen, 160);
-						if (cancelled) return;
+						let rendered = false;
+						await enqueueRender(async () => {
+							if (isStale()) return;
+							await renderer.renderSlide(index, offscreen, 160);
+							rendered = true;
+						});
+						if (isStale() || !rendered) return;
 						const url = encodeThumbnail(offscreen);
+						// Commit thumbnail state and mark index atomically so mid-batch
+						// cancellation never orphans a slide in `renderedThumbsRef`.
 						renderedThumbsRef.current.add(index);
-						produced.push([index, url]);
+						setThumbnails((prev) => {
+							if (index >= prev.length) return prev;
+							const next = [...prev];
+							next[index] = url;
+							return next;
+						});
 					} catch {
+						if (isStale()) return;
 						// Leave failed thumbnail slot as its slide number fallback rather
 						// than faulting the main slide viewer.
 						renderedThumbsRef.current.add(index);
 					}
 				}
-				if (cancelled) return;
-				if (produced.length > 0) {
-					setThumbnails((prev) => {
-						const next = [...prev];
-						for (const [index, url] of produced) {
-							if (index < next.length) next[index] = url;
-						}
-						return next;
-					});
-				}
+				if (isStale()) return;
 				if (cursor < pending.length) {
 					cancelSlice = scheduleIdleSlice(runNextBatch);
 				}
@@ -278,15 +298,18 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 			cancelled = true;
 			cancelSlice?.();
 		};
-	}, [state, short, dense, slide]);
+	}, [state, short, dense, slide, bytes, attempt, enqueueRender]);
 
-	const renderCanvas = useCallback(async () => {
+	useEffect(() => {
 		const renderer = rendererRef.current;
 		const canvas = canvasRef.current;
 		if (!renderer || !canvas || state.phase !== "ready") return;
-		try {
+		let cancelled = false;
+		void enqueueRender(async () => {
+			if (cancelled || rendererRef.current !== renderer) return;
 			await renderer.renderSlide(slide, canvas, Math.round(960 * zoom));
-		} catch (error) {
+		}).catch((error: unknown) => {
+			if (cancelled || rendererRef.current !== renderer) return;
 			setState({
 				phase: "error",
 				detail:
@@ -294,12 +317,11 @@ export const PptxViewer: FC<PptxViewerProps> = ({
 						? error.message
 						: t("ui.library.preview.pptx_failed_detail"),
 			});
-		}
-	}, [slide, state.phase, zoom]);
-
-	useEffect(() => {
-		void renderCanvas();
-	}, [renderCanvas]);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [slide, state.phase, zoom, enqueueRender]);
 
 	useEffect(() => {
 		const renderer = rendererRef.current;

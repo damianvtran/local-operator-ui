@@ -22,7 +22,6 @@ export function ReadOnlyCanvasText({
 	fileName,
 	privateContent = false,
 	tabStop = false,
-	edgeCues = false,
 	searchable = false,
 }: {
 	text: string;
@@ -30,8 +29,6 @@ export function ReadOnlyCanvasText({
 	privateContent?: boolean;
 	/** A docked reader can focus the source to scroll or select it without a caret. */
 	tabStop?: boolean;
-	/** Paint scroll-driven top/bottom pane edge cues on the scrolling wrapper. */
-	edgeCues?: boolean;
 	/** Enable CodeMirror's Cmd/Ctrl+F find bar inside read-only code views. */
 	searchable?: boolean;
 }) {
@@ -53,7 +50,6 @@ export function ReadOnlyCanvasText({
 	}, [fileName, isDark, tabStop, searchable]);
 	return (
 		<div
-			data-lo-pane-edge-cues={edgeCues ? "" : undefined}
 			className={cn(
 				"relative min-h-0 grow overflow-auto text-mono",
 				privateContent && USER_CONTENT_CLASS,

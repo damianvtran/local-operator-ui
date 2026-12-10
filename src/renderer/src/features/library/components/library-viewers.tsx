@@ -665,10 +665,7 @@ const MarkdownAssetView: FC<{
 					{t("ui.library.preview.read_only_markdown")}
 				</p>
 				<div
-					className={cn(
-						"lo-markdown max-w-none text-ink [&_ul.contains-task-list]:list-none [&_ul.contains-task-list]:ps-0",
-						USER_CONTENT_CLASS,
-					)}
+					className={cn("lo-markdown max-w-none text-ink", USER_CONTENT_CLASS)}
 				>
 					<ReactMarkdown remarkPlugins={[remarkGfm, remarkTableHtml]}>
 						{text}
@@ -718,7 +715,6 @@ const TextViewer: FC<{
 				fileName={asset.derived_name || asset.name}
 				privateContent
 				tabStop
-				edgeCues
 				searchable
 			/>
 		);
@@ -751,7 +747,7 @@ const SpreadsheetViewer: FC<{
 				asset={asset}
 			/>
 		);
-	return <SpreadsheetTable asset={asset} bytes={bytes} />;
+	return <SpreadsheetTable key={asset.id} asset={asset} bytes={bytes} />;
 };
 
 const MAX_ROWS = 200;
@@ -788,10 +784,7 @@ const SpreadsheetTable: FC<{
 		}
 	}, [bytes]);
 	const [activeSheet, setActiveSheet] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset selected sheet when a new file payload loads.
-	useEffect(() => {
-		setActiveSheet(0);
-	}, [bytes]);
+	const tabListRef = useRef<HTMLDivElement>(null);
 
 	const safeSheetIndex =
 		workbook && activeSheet < workbook.SheetNames.length ? activeSheet : 0;
@@ -801,11 +794,15 @@ const SpreadsheetTable: FC<{
 		if (!workbook || !activeSheetName) return null;
 		const sheet = workbook.Sheets[activeSheetName];
 		if (!sheet) return null;
-		return XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-			header: 1,
-			raw: false,
-			defval: "",
-		}) as unknown[][];
+		try {
+			return XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+				header: 1,
+				raw: false,
+				defval: "",
+			}) as unknown[][];
+		} catch {
+			return null;
+		}
 	}, [workbook, activeSheetName]);
 
 	if (!workbook || !sheetRows)
@@ -823,14 +820,50 @@ const SpreadsheetTable: FC<{
 		rows.reduce((max, row) => Math.max(max, row.length), 0),
 	);
 	const hasMultipleSheets = workbook.SheetNames.length > 1;
+	const sheetTabId = (index: number) =>
+		`library-sheet-tab-${asset.id}-${index}`; // i18n: ignore opaque DOM id
+	const sheetPanelId = `library-sheet-panel-${asset.id}`; // i18n: ignore opaque DOM id
+
+	const selectAndFocusTab = (index: number) => {
+		setActiveSheet(index);
+		const tabs =
+			tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+		tabs?.[index]?.focus();
+	};
+
+	const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+		if (!hasMultipleSheets) return;
+		const count = workbook.SheetNames.length;
+		const isRtl =
+			typeof window !== "undefined" &&
+			tabListRef.current &&
+			window.getComputedStyle(tabListRef.current).direction === "rtl";
+		const nextKey = isRtl ? "ArrowLeft" : "ArrowRight";
+		const prevKey = isRtl ? "ArrowRight" : "ArrowLeft";
+		if (event.key === nextKey) {
+			event.preventDefault();
+			selectAndFocusTab((safeSheetIndex + 1) % count);
+		} else if (event.key === prevKey) {
+			event.preventDefault();
+			selectAndFocusTab((safeSheetIndex - 1 + count) % count);
+		} else if (event.key === "Home") {
+			event.preventDefault();
+			selectAndFocusTab(0);
+		} else if (event.key === "End") {
+			event.preventDefault();
+			selectAndFocusTab(count - 1);
+		}
+	};
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			{hasMultipleSheets && (
 				<div
+					ref={tabListRef}
 					role="tablist"
 					aria-label={t("ui.library.kind.spreadsheet")}
 					data-library-sheet-tabs=""
+					onKeyDown={handleTabListKeyDown}
 					className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 py-1.5"
 				>
 					{workbook.SheetNames.map((name, index) => {
@@ -838,15 +871,18 @@ const SpreadsheetTable: FC<{
 						return (
 							<button
 								key={name}
+								id={sheetTabId(index)}
 								type="button"
 								role="tab"
+								tabIndex={selected ? 0 : -1}
 								aria-selected={selected}
+								aria-controls={sheetPanelId}
 								data-library-sheet-tab={name}
 								onClick={() => setActiveSheet(index)}
 								className={cn(
 									"h-7 shrink-0 rounded-sm px-2.5 text-meta font-medium transition-colors duration-fast",
 									selected
-										? "bg-row-selected text-ink"
+										? "bg-elevated text-ink"
 										: "text-ink-muted hover:bg-row-hover hover:text-ink",
 								)}
 							>
@@ -857,8 +893,13 @@ const SpreadsheetTable: FC<{
 				</div>
 			)}
 			<div
-				data-lo-pane-edge-cues=""
-				className="min-h-0 flex-1 overflow-auto px-3 py-2"
+				id={sheetPanelId}
+				role={hasMultipleSheets ? "tabpanel" : undefined}
+				aria-labelledby={
+					hasMultipleSheets ? sheetTabId(safeSheetIndex) : undefined
+				}
+				data-lo-pane-edge-cues="bottom"
+				className="min-h-0 flex-1 overflow-auto px-3 pb-2"
 			>
 				{/*
 				 * CONTENT-SIZED COLUMNS, AND THE PANE SCROLLS. A `w-full` table with a

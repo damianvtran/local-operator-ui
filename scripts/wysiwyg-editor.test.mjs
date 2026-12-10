@@ -76,7 +76,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { WysiwygMarkdownEditor } from "./src/renderer/src/features/chat/components/canvas/wysiwyg-markdown-editor";
-			export { filterSlashCommands, getSlashCommands } from "./src/renderer/src/features/chat/components/canvas/wysiwyg/slash-command-menu";
+			export { estimateSlashMenuHeight, filterSlashCommands, getSlashCommands } from "./src/renderer/src/features/chat/components/canvas/wysiwyg/slash-command-menu";
+			export { isSafeExternalUrl } from "./src/renderer/src/features/chat/components/canvas/wysiwyg/selection-bubble-toolbar";
 			export { htmlToMarkdown } from "./src/renderer/src/features/chat/components/canvas/wysiwyg-utils";
 		`,
 		resolveDir: process.cwd(),
@@ -137,8 +138,20 @@ const bundle = await build({
 					} else if (path.endsWith("base-dialog")) {
 						contents = "export const BaseDialog = () => null;";
 					} else if (path.endsWith("speak-control")) {
-						contents =
-							"export const useSpeakControl = () => ({ status: 'idle' }); export const SpeakButton = () => <button type='button' data-speak-button='' />;";
+						contents = `
+							import { useEffect } from "react";
+							export const useSpeakControl = () => ({ status: "idle" });
+							export const useSpeakDismissal = (key) => {
+								useEffect(() => {
+									if (key === null) return;
+									return () => {
+										globalThis.__dismissedSpeechKeys = globalThis.__dismissedSpeechKeys ?? [];
+										globalThis.__dismissedSpeechKeys.push(key);
+									};
+								}, [key]);
+							};
+							export const SpeakButton = () => <button type="button" data-speak-button="" />;
+						`;
 					} else if (path.endsWith("speech-store")) {
 						contents =
 							"export const useSpeechStore = (sel) => sel({ speak: () => {} }); export const fetchSpeechFor = async () => null; export const selectionSpeechKey = (s, t) => `${s}:${t}`;";
@@ -182,8 +195,10 @@ const tmpBundle = join(tmpdir(), `wysiwyg-editor-test-${process.pid}.mjs`);
 writeFileSync(tmpBundle, code, "utf8");
 const {
 	WysiwygMarkdownEditor,
+	estimateSlashMenuHeight,
 	filterSlashCommands,
 	getSlashCommands,
+	isSafeExternalUrl,
 	htmlToMarkdown,
 } = await import(pathToFileURL(tmpBundle).href);
 
@@ -375,7 +390,15 @@ test("slash command menu opens on /query outside undo scope, executes divider, a
 			null,
 			"slash menu must live outside undo scope",
 		);
-		assert.ok(menu.querySelector('[data-slash-command="divider"]'));
+		assert.equal(menu.getAttribute("role"), "listbox");
+		assert.equal(menu.hasAttribute("data-glass-overlay"), true);
+		assert.equal(menu.hasAttribute("data-titlebar-no-drag"), true);
+		const dividerOpt = menu.querySelector('[data-slash-command="divider"]');
+		assert.ok(dividerOpt);
+		assert.equal(dividerOpt.getAttribute("role"), "option");
+		assert.equal(dividerOpt.getAttribute("aria-selected"), "true");
+		assert.equal(editor.getAttribute("aria-controls"), menu.id);
+		assert.equal(editor.getAttribute("aria-activedescendant"), dividerOpt.id);
 
 		// Pressing Enter executes the Divider command and removes `/div`.
 		await act(async () => {
@@ -384,6 +407,8 @@ test("slash command menu opens on /query outside undo scope, executes divider, a
 			);
 		});
 		assert.equal(host.querySelector("[data-lo-slash-menu]"), null);
+		assert.equal(editor.getAttribute("aria-controls"), null);
+		assert.equal(editor.getAttribute("aria-activedescendant"), null);
 		assert.ok(editor.querySelector("hr"), "inserts <hr> divider");
 		assert.equal(editor.textContent.includes("/div"), false);
 	} finally {
@@ -391,7 +416,14 @@ test("slash command menu opens on /query outside undo scope, executes divider, a
 	}
 });
 
+test("estimateSlashMenuHeight matches full 11-item menu without hiding trailing commands", () => {
+	assert.equal(estimateSlashMenuHeight(11, 900), 364);
+	assert.equal(estimateSlashMenuHeight(1, 900), 44);
+	assert.equal(estimateSlashMenuHeight(11, 400), 200);
+});
+
 test("unified SelectionBubbleToolbar appears on highlight and chrome=minimal hides the top bar", async () => {
+	globalThis.__dismissedSpeechKeys = [];
 	const { host, unmount } = await mountEditor({
 		document: {
 			...SAMPLE_DOC,
@@ -445,6 +477,10 @@ test("unified SelectionBubbleToolbar appears on highlight and chrome=minimal hid
 			"mounts SelectionBubbleToolbar",
 		);
 		assert.ok(
+			bubbles[0].querySelector("[data-speak-button]"),
+			"renders SpeakButton when conversationId speech scope is present",
+		);
+		assert.ok(
 			bubbles[0].querySelector(
 				'[aria-label="ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e"]',
 			),
@@ -454,6 +490,288 @@ test("unified SelectionBubbleToolbar appears on highlight and chrome=minimal hid
 				'[aria-label="ui.common.actions.text_selection_controls.ask_for_an_edit"]',
 			),
 		);
+
+		// Pressing Escape dismisses the bubble, calls useSpeakDismissal, and stays
+		// dismissed when the Escape key is released.
+		await act(async () => {
+			document.dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+			document.dispatchEvent(
+				new window.KeyboardEvent("keyup", { key: "Escape", bubbles: true }),
+			);
+		});
+		assert.equal(host.querySelector("[data-lo-selection-bubble]"), null);
+		assert.equal(globalThis.__dismissedSpeechKeys.length, 1);
+	} finally {
+		await unmount();
+	}
+});
+
+test("SelectionBubbleToolbar omits SpeakButton without speechScope and rejects unsafe link schemes", async () => {
+	assert.equal(isSafeExternalUrl("https://example.com/path"), true);
+	assert.equal(isSafeExternalUrl("http://example.com"), true);
+	assert.equal(isSafeExternalUrl("mailto:team@example.com"), true);
+	assert.equal(isSafeExternalUrl("javascript:alert(1)"), false);
+	assert.equal(isSafeExternalUrl("data:text/html,boom"), false);
+	assert.equal(isSafeExternalUrl("file:///etc/passwd"), false);
+
+	const { host, unmount } = await mountEditor({
+		document: {
+			...SAMPLE_DOC,
+			id: "doc-no-scope",
+			content: "Plain prose.\n",
+		},
+	});
+	try {
+		const editor = host.querySelector("[data-wysiwyg-editor-root]");
+		editor.innerHTML =
+			'<p><a href="javascript:alert(1)">Unsafe link text</a></p>';
+		const anchor = editor.querySelector("a");
+		const range = document.createRange();
+		range.selectNodeContents(anchor.firstChild);
+		range.getBoundingClientRect = () => ({
+			top: 120,
+			bottom: 140,
+			left: 40,
+			right: 120,
+			width: 80,
+			height: 20,
+			x: 40,
+			y: 120,
+			toJSON: () => ({}),
+		});
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+
+		await act(async () => {
+			document.dispatchEvent(new window.Event("selectionchange"));
+		});
+
+		const bubble = host.querySelector("[data-lo-selection-bubble]");
+		assert.ok(bubble);
+		assert.equal(
+			bubble.querySelector("[data-speak-button]"),
+			null,
+			"never shows a dead disabled SpeakButton when speechScope is absent",
+		);
+		assert.equal(
+			bubble.querySelector(
+				'[aria-label="ui.common.actions.text_selection_controls.open_in_browser"]',
+			),
+			null,
+			"never exposes Open in browser for javascript: URLs",
+		);
+	} finally {
+		await unmount();
+	}
+});
+
+test("toggleInlineCode protects <pre><code>, partial overlaps, cross-block ranges, ZWSP serialization, and undo", async () => {
+	const changes = [];
+	const { host, unmount } = await mountEditor({
+		document: {
+			...SAMPLE_DOC,
+			id: "doc-inline-edge",
+			content: "Intro text\n",
+		},
+		draft: {
+			label: "Test editor",
+			onChange: (md) => changes.push(md),
+		},
+	});
+	try {
+		const editor = host.querySelector("[data-wysiwyg-editor-root]");
+		const inlineCodeButton = host.querySelector(
+			'[aria-label="ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e"]',
+		);
+		const sel = window.getSelection();
+
+		// 1. Dragging from <p> into <pre><code> must NOT unwrap <pre>'s <code>.
+		editor.innerHTML = "<p>Intro text</p><pre><code>const x = 1;</code></pre>";
+		const preRange = document.createRange();
+		preRange.setStart(editor.querySelector("p").firstChild, 0);
+		preRange.setEnd(editor.querySelector("pre code").firstChild, 5);
+		sel.removeAllRanges();
+		sel.addRange(preRange);
+		await act(async () => {
+			inlineCodeButton.click();
+		});
+		assert.ok(editor.querySelector("pre > code"), "<pre><code> remains intact");
+
+		// 2. Partial overlap ("Hello wo" across `world`) must NOT unwrap `world`.
+		editor.innerHTML = "<p>Hello <code>world</code> tail</p>";
+		const overlapRange = document.createRange();
+		overlapRange.setStart(editor.querySelector("p").firstChild, 0);
+		overlapRange.setEnd(editor.querySelector("p code").firstChild, 2);
+		sel.removeAllRanges();
+		sel.addRange(overlapRange);
+		await act(async () => {
+			inlineCodeButton.click();
+		});
+		const overlapCodes = editor.querySelectorAll("p code");
+		assert.equal(overlapCodes.length, 1);
+		assert.equal(overlapCodes[0].textContent, "Hello world");
+
+		// 3. Cross-block range across two <p> nodes must NOT create <code><p>...</p></code>.
+		editor.innerHTML = "<p>First paragraph</p><p>Second paragraph</p>";
+		const paragraphs = editor.querySelectorAll("p");
+		const crossRange = document.createRange();
+		crossRange.setStart(paragraphs[0].firstChild, 6);
+		crossRange.setEnd(paragraphs[1].firstChild, 6);
+		sel.removeAllRanges();
+		sel.addRange(crossRange);
+		await act(async () => {
+			inlineCodeButton.click();
+		});
+		assert.equal(editor.querySelector("code"), null);
+
+		// 4. Collapsed inline code never leaks U+200B into serialized Markdown.
+		changes.length = 0;
+		editor.innerHTML = "<p>Hello world</p>";
+		const p = editor.querySelector("p");
+		const caret = document.createRange();
+		caret.setStart(p.firstChild, 5);
+		caret.collapse(true);
+		sel.removeAllRanges();
+		sel.addRange(caret);
+		await act(async () => {
+			inlineCodeButton.click();
+		});
+		const codeNode = editor.querySelector("code");
+		assert.ok(codeNode);
+		codeNode.firstChild.data += "foo";
+		const afterType = document.createRange();
+		afterType.setStart(codeNode.firstChild, codeNode.firstChild.data.length);
+		afterType.collapse(true);
+		sel.removeAllRanges();
+		sel.addRange(afterType);
+		await act(async () => {
+			editor.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.equal(
+			changes.at(-1)?.includes("\u200B"),
+			false,
+			"serialized markdown never contains U+200B",
+		);
+		assert.ok(changes.at(-1)?.includes("`foo`"));
+
+		// 5. Typing followed immediately by inline code gets its own undo step.
+		editor.innerHTML = "<p>Hello world</p>";
+		const undoButton = host.querySelector(
+			'[aria-label="ui.canvas.wysiwyg_markdown_editor.undo"]',
+		);
+		const p2 = editor.querySelector("p");
+		p2.firstChild.data = "Hello world!";
+		const wordRange = document.createRange();
+		wordRange.setStart(p2.firstChild, 6);
+		wordRange.setEnd(p2.firstChild, 11);
+		sel.removeAllRanges();
+		sel.addRange(wordRange);
+		await act(async () => {
+			inlineCodeButton.click();
+		});
+		assert.ok(editor.querySelector("code"));
+		await act(async () => {
+			undoButton.click();
+		});
+		assert.equal(editor.querySelector("code"), null);
+		assert.equal(
+			editor.textContent,
+			"Hello world!",
+			"undoing inline code preserves typed text from immediately before",
+		);
+	} finally {
+		await unmount();
+	}
+});
+
+test("executeSlashCommand('/image') syncs draft immediately even if dialog is cancelled", async () => {
+	const changes = [];
+	const { host, unmount } = await mountEditor({
+		document: {
+			...SAMPLE_DOC,
+			id: "doc-slash-image",
+			content: "/image\n",
+		},
+		draft: {
+			label: "Test draft",
+			onChange: (md) => changes.push(md),
+		},
+	});
+	try {
+		const editor = host.querySelector("[data-wysiwyg-editor-root]");
+		const p = editor.querySelector("p");
+		const slashRange = document.createRange();
+		slashRange.setStart(p.firstChild, p.firstChild.data.length);
+		slashRange.collapse(true);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(slashRange);
+		await act(async () => {
+			editor.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		const imageOpt = host.querySelector('[data-slash-command="image"]');
+		assert.ok(imageOpt);
+		changes.length = 0;
+
+		await act(async () => {
+			imageOpt.click();
+		});
+		assert.equal(editor.textContent.includes("/image"), false);
+		assert.equal(
+			changes.length > 0 && !changes.at(-1).includes("/image"),
+			true,
+			"host draft stays synchronized after removing /image token",
+		);
+	} finally {
+		await unmount();
+	}
+});
+
+test("toggleList('task') converts an existing bullet list in place without stripping list items", async () => {
+	const { host, unmount } = await mountEditor({
+		document: {
+			...SAMPLE_DOC,
+			id: "doc-list-convert",
+			content: "- [ ] First item\n- [ ] Second item\n",
+		},
+	});
+	try {
+		const editor = host.querySelector("[data-wysiwyg-editor-root]");
+		const bulletBtn = host.querySelector(
+			'[aria-label="ui.canvas.wysiwyg_markdown_editor.bullet_list"]',
+		);
+		const checklistBtn = host.querySelector(
+			'[aria-label="ui.canvas.wysiwyg_markdown_editor.checklist"]',
+		);
+
+		const placeCaretInFirstItem = () => {
+			const firstLi = editor.querySelector("li");
+			const textNode = [...firstLi.childNodes].find(
+				(n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0,
+			);
+			const range = document.createRange();
+			range.setStart(textNode, 1);
+			range.collapse(true);
+			window.getSelection().removeAllRanges();
+			window.getSelection().addRange(range);
+		};
+
+		placeCaretInFirstItem();
+		await act(async () => {
+			bulletBtn.click();
+		});
+		assert.equal(editor.querySelectorAll("ul > li").length, 2);
+		assert.equal(editor.querySelectorAll('input[type="checkbox"]').length, 0);
+
+		placeCaretInFirstItem();
+		await act(async () => {
+			checklistBtn.click();
+		});
+		assert.equal(editor.querySelectorAll("ul > li.task-list-item").length, 2);
+		assert.equal(editor.querySelectorAll('input[type="checkbox"]').length, 2);
+		assert.equal(checklistBtn.getAttribute("aria-pressed"), "true");
 	} finally {
 		await unmount();
 	}

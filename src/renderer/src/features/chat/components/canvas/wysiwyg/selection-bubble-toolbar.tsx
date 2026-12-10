@@ -4,6 +4,7 @@ import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
 	useSpeakControl,
+	useSpeakDismissal,
 } from "@shared/components/common/speak-control";
 import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
@@ -43,6 +44,20 @@ const URL_REGEX = /https?:\/\/[^\s]+/i;
 
 const ACTIVE_BUBBLE_CLASS =
 	"bg-accent-wash text-accent hover:bg-accent-wash hover:text-accent";
+
+/** Only allow safe external schemes before surfacing "Open in browser". */
+export function isSafeExternalUrl(raw: string): boolean {
+	try {
+		const parsed = new URL(raw);
+		return (
+			parsed.protocol === "http:" ||
+			parsed.protocol === "https:" ||
+			parsed.protocol === "mailto:"
+		);
+	} catch {
+		return false;
+	}
+}
 
 export type SelectionBubbleToolbarProps = {
 	targetRef: RefObject<HTMLElement>;
@@ -128,12 +143,16 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 	const addAttachment = useConversationInputStore((s) => s.addAttachment);
 
 	const speechScope = conversationId ?? agentId ?? null;
+	const canSpeak = showSpeech && Boolean(speechScope);
 	const speechBinding = useSpeechBindingFor(speechScope);
+	const speechKey =
+		selection.text && canSpeak && speechScope
+			? selectionSpeechKey(speechScope, clipForSpeech(selection.text).text)
+			: null;
+	// Stop selection playback cleanly if the highlight clears, moves, or unmounts.
+	useSpeakDismissal(speechKey);
 	const speechControl = useSpeakControl({
-		key:
-			selection.text && speechScope
-				? selectionSpeechKey(speechScope, clipForSpeech(selection.text).text)
-				: null,
+		key: speechKey,
 		getText: () => selection.text || null,
 		play: ({ text }) => {
 			if (speechScope) {
@@ -143,7 +162,7 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 				);
 			}
 		},
-		available: Boolean(selection.text && speechScope),
+		available: Boolean(selection.text && canSpeak),
 	});
 
 	const readSelection = useCallback(() => {
@@ -188,16 +207,32 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 
 	useEffect(() => {
 		const handler = () => readSelection();
+		const handleKeyUp = (event: KeyboardEvent) => {
+			// Do not re-open the bubble immediately after dismissing it with Escape.
+			if (event.key === "Escape") return;
+			readSelection();
+		};
 		document.addEventListener("selectionchange", handler);
 		document.addEventListener("mouseup", handler);
-		document.addEventListener("keyup", handler);
+		document.addEventListener("keyup", handleKeyUp);
 		readSelection();
 		return () => {
 			document.removeEventListener("selectionchange", handler);
 			document.removeEventListener("mouseup", handler);
-			document.removeEventListener("keyup", handler);
+			document.removeEventListener("keyup", handleKeyUp);
 		};
 	}, [readSelection]);
+
+	useEffect(() => {
+		if (!selection.rect || !selection.text) return;
+		const handleEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || styleMenuOpenRef.current) return;
+			event.stopPropagation();
+			setSelection(EMPTY_SELECTION);
+		};
+		document.addEventListener("keydown", handleEscape);
+		return () => document.removeEventListener("keydown", handleEscape);
+	}, [selection.rect, selection.text]);
 
 	useEffect(() => {
 		if (!selection.range) return;
@@ -274,7 +309,9 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 		const container = document.createElement("div");
 		container.appendChild(selection.range.cloneContents());
 		const linkElement = container.querySelector("a");
-		if (linkElement?.href) return linkElement.href;
+		if (linkElement?.href && isSafeExternalUrl(linkElement.href)) {
+			return linkElement.href;
+		}
 
 		let node: Node | null = selection.range.startContainer;
 		while (node && node !== targetRef.current) {
@@ -283,12 +320,14 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 				(node as Element).tagName === "A"
 			) {
 				const anchor = node as HTMLAnchorElement;
-				if (anchor.href) return anchor.href;
+				if (anchor.href && isSafeExternalUrl(anchor.href)) {
+					return anchor.href;
+				}
 			}
 			node = node.parentNode;
 		}
 		const match = selection.text.match(URL_REGEX);
-		return match ? match[0] : null;
+		return match && isSafeExternalUrl(match[0]) ? match[0] : null;
 	}, [selection.range, selection.text, targetRef]);
 
 	const linkUrl = extractLinkFromSelection();
@@ -317,35 +356,83 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 				})
 			: null;
 
+	const canEdit = showEdit && Boolean(filePath) && Boolean(onEdit);
+	const canRefer = showRefer && Boolean(conversationId) && Boolean(filePath);
+	const hasTrailingActions =
+		canEdit || canRefer || showCopy || canSpeak || Boolean(linkUrl);
+
+	const placedLeft = placed?.left ?? null;
+	const containerLeft = containerRect?.left ?? null;
+	const scrollerLeft = scrollerRect?.left ?? null;
+	const scrollerRight = scrollerRect?.right ?? null;
+	const scrollerMaxWidth =
+		scrollerLeft !== null &&
+		scrollerRight !== null &&
+		scrollerRight > scrollerLeft
+			? Math.max(200, Math.floor(scrollerRight - scrollerLeft - 16))
+			: null;
+
 	// Clamp horizontally inside the visible scroll viewport so the bubble never
 	// clips past the edge of a narrow 400px Right Canvas or docked Library pane.
+	// Observe both the toolbar (Radix SelectValue populates its label after mount,
+	// growing the bubble width) and the scroller (pane drag-resizing).
 	useLayoutEffect(() => {
-		if (!placed || !containerRect || !scrollerRect || !toolbarRef.current) {
+		// Re-measure whenever optional trailing actions (e.g. Open in browser) change width.
+		void hasTrailingActions;
+		void linkUrl;
+		const toolbarEl = toolbarRef.current;
+		if (
+			placedLeft === null ||
+			containerLeft === null ||
+			scrollerLeft === null ||
+			scrollerRight === null ||
+			!toolbarEl
+		) {
 			setClampedLeft(null);
 			return;
 		}
-		const width = toolbarRef.current.offsetWidth;
-		const minLeft = scrollerRect.left - containerRect.left + 8;
-		const maxLeft = Math.max(
-			minLeft,
-			scrollerRect.right - containerRect.left - width - 8,
-		);
-		const nextLeft = Math.min(Math.max(placed.left, minLeft), maxLeft);
-		setClampedLeft((prev) => (prev === nextLeft ? prev : nextLeft));
-	}, [placed, containerRect, scrollerRect]);
+		const recompute = () => {
+			const containerRectNow = targetRef.current?.getBoundingClientRect();
+			const scrollerRectNow =
+				scrollableContainerRef?.current?.getBoundingClientRect() ??
+				containerRectNow;
+			if (!containerRectNow || !scrollerRectNow) return;
+			const width = toolbarEl.offsetWidth;
+			const minLeft = scrollerRectNow.left - containerRectNow.left + 8;
+			const maxLeft = Math.max(
+				minLeft,
+				scrollerRectNow.right - containerRectNow.left - width - 8,
+			);
+			const nextLeft = Math.min(Math.max(placedLeft, minLeft), maxLeft);
+			setClampedLeft((prev) => (prev === nextLeft ? prev : nextLeft));
+		};
+		recompute();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(recompute);
+		observer.observe(toolbarEl);
+		if (scrollableContainerRef?.current) {
+			observer.observe(scrollableContainerRef.current);
+		}
+		return () => observer.disconnect();
+	}, [
+		placedLeft,
+		containerLeft,
+		scrollerLeft,
+		scrollerRight,
+		hasTrailingActions,
+		linkUrl,
+		targetRef,
+		scrollableContainerRef,
+	]);
 
 	if (!selection.rect || !selection.text || !placed) {
 		return null;
 	}
 
-	const canEdit = showEdit && Boolean(filePath) && Boolean(onEdit);
-	const canRefer = showRefer && Boolean(conversationId) && Boolean(filePath);
-	const hasTrailingActions =
-		canEdit || canRefer || showCopy || showSpeech || Boolean(linkUrl);
-
 	const style = {
 		top: placed.top,
 		left: clampedLeft ?? placed.left,
+		maxWidth: scrollerMaxWidth ?? undefined,
 		transform:
 			placed.placement === "above"
 				? "translateY(calc(-100% - 8px))"
@@ -366,21 +453,26 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 				"data-lo-selection-bubble": "",
 			}}
 			label={t("ui.chat.transcript_copy.selection.toolbar")}
-			className="absolute z-20 h-9 gap-0.5 rounded-xl px-1.5"
+			className="absolute z-20 h-auto min-h-8 w-max flex-wrap gap-0.5 px-1 py-0.5"
 			style={style}
 		>
 			<TextStyleDropdown
 				compact
 				currentTextType={currentTextType}
 				onOpenChange={(open) => {
+					styleMenuOpenRef.current = open;
 					setStyleMenuOpen(open);
 					if (open) {
 						onCaptureSelection?.(selection.range);
+					} else {
+						window.requestAnimationFrame(() => readSelection());
 					}
 				}}
 				onTextTypeChange={(type) => {
 					onTextTypeChange(type);
+					styleMenuOpenRef.current = false;
 					setStyleMenuOpen(false);
+					window.requestAnimationFrame(() => readSelection());
 				}}
 			/>
 
@@ -508,7 +600,7 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 							</Button>
 						</Tooltip>
 					)}
-					{showSpeech && <SpeakButton control={speechControl} />}
+					{canSpeak && <SpeakButton control={speechControl} />}
 					{linkUrl && (
 						<Tooltip
 							content={t(

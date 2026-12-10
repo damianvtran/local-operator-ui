@@ -130,7 +130,7 @@ export const SystemPromptEditor = ({
 				/>
 			) : (
 				<div
-					className="h-[min(32rem,65vh)] min-h-64 min-w-0 overflow-hidden rounded-xl border border-hairline/60 bg-canvas"
+					className="h-[min(32rem,65vh)] min-h-64 min-w-0 overflow-hidden rounded-md border border-control bg-surface"
 					{...(disabled ? { inert: "" } : {})}
 				>
 					<WysiwygMarkdownEditor

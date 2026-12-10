@@ -42,7 +42,7 @@ import {
 	Table,
 	Undo,
 } from "lucide-react";
-import { type FC, memo, useMemo } from "react";
+import { type FC, memo, useId, useMemo } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasDocument } from "../../types/canvas";
 import { closeDocumentBuffer } from "./close-report";
@@ -65,8 +65,10 @@ import { SelectionBubbleToolbar } from "./wysiwyg/selection-bubble-toolbar";
 import {
 	type SlashCommandId,
 	SlashCommandMenu,
+	estimateSlashMenuHeight,
 	filterSlashCommands,
 	getSlashCommands,
+	slashOptionId,
 } from "./wysiwyg/slash-command-menu";
 import {
 	TextStyleDropdown,
@@ -278,7 +280,7 @@ const editorProseClasses = cn(
 	"[&_blockquote]:my-3.5 [&_blockquote]:border-s-2 [&_blockquote]:border-ink/25 [&_blockquote]:bg-transparent [&_blockquote]:ps-3.5 [&_blockquote]:py-0.5 [&_blockquote]:text-ink-muted",
 	// Code: glass-safe translucent ink wash for inline code and subtle recessed block for `<pre>`.
 	"[&_code]:rounded-xs [&_code]:bg-ink/6 [&_code]:bg-none [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em]",
-	"[&_pre]:my-3.5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-hairline/60 [&_pre]:bg-ink/4 [&_pre]:bg-none [&_pre]:p-3.5 [&_pre]:font-mono [&_pre]:text-mono-sm",
+	"[&_pre]:my-3.5 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-hairline/60 [&_pre]:bg-ink/4 [&_pre]:bg-none [&_pre]:p-3.5 [&_pre]:font-mono [&_pre]:text-mono-sm",
 	"[&_pre_code]:rounded-none [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-inherit",
 	// Horizontal rules.
 	"[&_hr]:my-6 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-hairline/70",
@@ -465,6 +467,10 @@ const OVERFLOW_TEXT_FORMATS = () =>
 
 const SLASH_TRIGGER_REGEX = /(?:^|\s)\/([^\s/]{0,24})$/;
 const TRAILING_WHITESPACE_REGEX = /\s$/;
+const ZERO_WIDTH_SPACE_REGEX = /\u200B/g;
+const EMPTY_ZWSP_CODE_REGEX = /<code\b[^>]*>\u200B+<\/code>/gi;
+const INLINE_CODE_BLOCK_SELECTOR =
+	"p, div, li, ul, ol, h1, h2, h3, h4, h5, h6, td, th, table, blockquote, pre, hr";
 
 const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	document,
@@ -531,6 +537,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	const editorContentRef = useRef<HTMLDivElement>(null);
 	const relativeContainerRef = useRef<HTMLDivElement>(null);
 	const scrollPositionRef = useRef<number | null>(null);
+	const slashListboxId = useId();
 	const [slashMenu, setSlashMenu] = useState<{
 		query: string;
 		position: { top: number; left: number; placement: "above" | "below" };
@@ -552,11 +559,42 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	const codec = draft?.codec;
 	const readCurrentMarkdown = useCallback(() => {
 		const root = editorRef.current;
-		return root
-			? codec
-				? codec.read(root)
-				: htmlToMarkdown(root.innerHTML)
-			: "";
+		if (!root) return "";
+		if (codec) {
+			if (!root.textContent?.includes("\u200B")) {
+				return codec.read(root);
+			}
+			// Strip transient zero-width caret placeholders outside opaque atoms so
+			// collapsed Ctrl+E toggles never leak U+200B or empty `` into Markdown.
+			const clone = root.cloneNode(true) as HTMLDivElement;
+			const walker = window.document.createTreeWalker(
+				clone,
+				NodeFilter.SHOW_TEXT,
+			);
+			const textNodes: Text[] = [];
+			let node: Node | null = walker.nextNode();
+			while (node) {
+				if (!node.parentElement?.closest("[data-prompt-opaque]")) {
+					textNodes.push(node as Text);
+				}
+				node = walker.nextNode();
+			}
+			for (const textNode of textNodes) {
+				if (textNode.data.includes("\u200B")) {
+					textNode.data = textNode.data.replace(ZERO_WIDTH_SPACE_REGEX, "");
+				}
+			}
+			for (const codeEl of clone.querySelectorAll("code")) {
+				if (!codeEl.closest("[data-prompt-opaque]") && !codeEl.textContent) {
+					codeEl.remove();
+				}
+			}
+			return codec.read(clone);
+		}
+		const cleanHtml = root.innerHTML
+			.replace(EMPTY_ZWSP_CODE_REGEX, "")
+			.replace(ZERO_WIDTH_SPACE_REGEX, "");
+		return htmlToMarkdown(cleanHtml);
 	}, [codec]);
 	const [opaqueEdit, setOpaqueEdit] = useState<{
 		id: string;
@@ -1278,30 +1316,60 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				startNodeBefore?.nodeType === Node.TEXT_NODE
 					? startNodeBefore.parentElement
 					: (startNodeBefore as Element | null);
-			const activeListItem = startElBefore?.closest("li") ?? null;
+			const rawListItem = startElBefore?.closest("li") ?? null;
+			const activeListItem =
+				rawListItem && editorRef.current.contains(rawListItem)
+					? rawListItem
+					: null;
 			const wasTaskItem = Boolean(
 				activeListItem?.classList.contains("task-list-item"),
 			);
 
 			if (type === "task" && wasTaskItem && activeListItem) {
 				// Toggling checklist off converts the task item back to a plain paragraph.
+				undoManagerRef.current?.saveCurrentState();
 				activeListItem.classList.remove("task-list-item");
 				activeListItem.querySelector('input[type="checkbox"]')?.remove();
 				window.document.execCommand("insertUnorderedList", false);
 				handleContentChange();
+				undoManagerRef.current?.saveCurrentState();
 				editorRef.current.focus();
 				return;
+			}
+
+			if (type === "task" && !wasTaskItem && activeListItem) {
+				// Converting an existing bullet `<ul>` to a checklist upgrades its items
+				// in place instead of running `insertUnorderedList` (which would strip
+				// the active `<li>` out of the list).
+				const parentList = activeListItem.closest("ul");
+				if (parentList && editorRef.current.contains(parentList)) {
+					undoManagerRef.current?.saveCurrentState();
+					for (const li of parentList.querySelectorAll(":scope > li")) {
+						if (!li.querySelector('input[type="checkbox"]')) {
+							li.classList.add("task-list-item");
+							const checkbox = window.document.createElement("input");
+							checkbox.type = "checkbox";
+							li.prepend(checkbox, " ");
+						}
+					}
+					handleContentChange();
+					undoManagerRef.current?.saveCurrentState();
+					editorRef.current.focus();
+					return;
+				}
 			}
 
 			if (type === "unordered" && wasTaskItem && activeListItem) {
 				// Switching from checklist to bullet list strips checkboxes without exiting the list.
 				const parentList = activeListItem.closest("ul");
-				if (parentList) {
+				if (parentList && editorRef.current.contains(parentList)) {
+					undoManagerRef.current?.saveCurrentState();
 					for (const li of parentList.querySelectorAll("li.task-list-item")) {
 						li.classList.remove("task-list-item");
 						li.querySelector('input[type="checkbox"]')?.remove();
 					}
 					handleContentChange();
+					undoManagerRef.current?.saveCurrentState();
 					editorRef.current.focus();
 					return;
 				}
@@ -1388,11 +1456,46 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		const range = selection.getRangeAt(0);
 		if (!root.contains(range.commonAncestorContainer)) return;
 
-		const startEl =
-			range.startContainer.nodeType === Node.TEXT_NODE
-				? range.startContainer.parentElement
-				: (range.startContainer as Element | null);
-		if (startEl?.closest("pre")) return;
+		const elementOf = (node: Node): Element | null =>
+			node.nodeType === Node.TEXT_NODE
+				? node.parentElement
+				: (node as Element | null);
+
+		const startEl = elementOf(range.startContainer);
+		const endEl = elementOf(range.endContainer);
+
+		// Never unwrap or mutate fenced `<pre><code>` blocks or opaque prompt atoms.
+		if (
+			startEl?.closest("pre, [data-prompt-opaque]") ||
+			endEl?.closest("pre, [data-prompt-opaque]")
+		) {
+			return;
+		}
+
+		const nearestBlock = (el: Element | null): Element | null => {
+			const block = el?.closest(INLINE_CODE_BLOCK_SELECTOR) ?? null;
+			return block && block !== root && root.contains(block) ? block : null;
+		};
+
+		const inlineCodeOf = (el: Element | null): Element | null => {
+			const code = el?.closest("code") ?? null;
+			if (!code || !root.contains(code) || code.closest("pre")) return null;
+			return code;
+		};
+
+		const clone = range.collapsed ? null : range.cloneContents();
+		if (clone) {
+			// Refuse cross-block ranges or selections containing block/opaque nodes so
+			// inline code can never produce invalid `<code><p>...</p></code>` markup.
+			if (
+				nearestBlock(startEl) !== nearestBlock(endEl) ||
+				clone.querySelector(
+					`${INLINE_CODE_BLOCK_SELECTOR}, [data-prompt-opaque]`,
+				)
+			) {
+				return;
+			}
+		}
 
 		const unwrapCode = (codeNode: Element) => {
 			const parent = codeNode.parentNode;
@@ -1412,39 +1515,41 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			}
 		};
 
-		let existingCode = startEl?.closest("code") ?? null;
-		// When a user drags right to the edge of `<code>...</code>`, browsers often
-		// anchor `startContainer` on the parent `<p>` or the end of the preceding
-		// text node. Detect a selection whose entire non-empty text sits inside a
-		// single `<code>` element so toggling unwraps instead of double-wrapping.
-		if (!existingCode && !range.collapsed) {
-			const endEl =
-				range.endContainer.nodeType === Node.TEXT_NODE
-					? range.endContainer.parentElement
-					: (range.endContainer as Element | null);
-			const endCode = endEl?.closest("code") ?? null;
-			if (endCode && root.contains(endCode)) {
-				existingCode = endCode;
-			} else {
-				const clone = range.cloneContents();
-				const directCodes = [...clone.childNodes].filter(
-					(node) =>
-						node.nodeType === Node.ELEMENT_NODE &&
-						(node as Element).tagName.toLowerCase() === "code",
-				);
-				const hasNonWhitespaceOutsideCode = [...clone.childNodes].some(
-					(node) =>
-						node.nodeType === Node.TEXT_NODE &&
-						(node.textContent ?? "").trim().length > 0,
-				);
-				if (directCodes.length === 1 && !hasNonWhitespaceOutsideCode) {
-					const containerEl =
-						range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-							? (range.commonAncestorContainer as Element)
-							: range.commonAncestorContainer.parentElement;
+		const startCode = inlineCodeOf(startEl);
+		const endCode = inlineCodeOf(endEl);
+		let existingCode: Element | null = null;
+		if (range.collapsed) {
+			existingCode = startCode;
+		} else if (startCode && endCode && startCode === endCode) {
+			existingCode = startCode;
+		} else if (clone) {
+			// Only unwrap a boundary-anchored selection when EVERY non-whitespace
+			// node in the selection sits inside one single inline `<code>` element
+			// (never unwrap on a partial overlap like "Hello `wo").
+			const childNodes = [...clone.childNodes];
+			const hasNonWhitespaceOutsideCode = childNodes.some((node) => {
+				if (
+					node.nodeType === Node.ELEMENT_NODE &&
+					(node as Element).tagName.toLowerCase() === "code"
+				) {
+					return false;
+				}
+				return (node.textContent ?? "").trim().length > 0;
+			});
+			const directCodes = childNodes.filter(
+				(node) =>
+					node.nodeType === Node.ELEMENT_NODE &&
+					(node as Element).tagName.toLowerCase() === "code",
+			);
+			if (!hasNonWhitespaceOutsideCode && directCodes.length === 1) {
+				const candidate = startCode ?? endCode;
+				if (candidate) {
+					existingCode = candidate;
+				} else {
+					const containerEl = elementOf(range.commonAncestorContainer);
 					const matched = containerEl
-						? [...containerEl.querySelectorAll("code")].find((el) =>
-								range.intersectsNode(el),
+						? [...containerEl.querySelectorAll("code")].find(
+								(el) => !el.closest("pre") && range.intersectsNode(el),
 							)
 						: null;
 					if (matched && root.contains(matched)) {
@@ -1453,6 +1558,10 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				}
 			}
 		}
+
+		// Snapshot the pre-mutation DOM immediately so a quick format toggle right
+		// after typing gets its own discrete undo step.
+		undoManagerRef.current?.saveCurrentState();
 
 		if (existingCode && root.contains(existingCode)) {
 			if (window.document.activeElement !== root) root.focus();
@@ -1474,9 +1583,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			selection.removeAllRanges();
 			selection.addRange(caret);
 		} else {
-			const hostBlock = startEl?.closest(
-				"p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote",
-			);
+			const hostBlock = nearestBlock(startEl);
 			const fragment = range.extractContents();
 			// Flatten nested `<code>` elements when wrapping across an existing code span.
 			for (const nested of fragment.querySelectorAll("code")) {
@@ -1489,6 +1596,29 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			}
 			codeEl.appendChild(fragment);
 			range.insertNode(codeEl);
+			// Merge adjacent sibling `<code>` spans produced when wrapping partially
+			// across an existing code span so Markdown never emits `` `a`` `b` ``.
+			if (
+				codeEl.previousSibling instanceof Element &&
+				codeEl.previousSibling.tagName.toLowerCase() === "code"
+			) {
+				const prevCode = codeEl.previousSibling;
+				while (prevCode.lastChild) {
+					codeEl.insertBefore(prevCode.lastChild, codeEl.firstChild);
+				}
+				prevCode.remove();
+			}
+			if (
+				codeEl.nextSibling instanceof Element &&
+				codeEl.nextSibling.tagName.toLowerCase() === "code"
+			) {
+				const nextCode = codeEl.nextSibling;
+				while (nextCode.firstChild) {
+					codeEl.appendChild(nextCode.firstChild);
+				}
+				nextCode.remove();
+			}
+			codeEl.normalize();
 			if (hostBlock) {
 				for (const empty of hostBlock.querySelectorAll("code")) {
 					if (!empty.textContent) empty.remove();
@@ -1517,6 +1647,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	const insertDivider = useCallback(() => {
 		const root = editorRef.current;
 		if (!root) return;
+		undoManagerRef.current?.saveCurrentState();
 		const selection = window.getSelection();
 		const hr = window.document.createElement("hr");
 		const nextParagraph = window.document.createElement("p");
@@ -1853,13 +1984,20 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		const rawLeft = rect.left - containerRect.left;
 		const maxLeft = Math.max(0, containerRect.width - menuWidth);
 		const left = Math.min(Math.max(0, rawLeft), maxLeft);
+		const query = match[1] ?? "";
+		const matchedCount = filterSlashCommands(allSlashCommands, query).length;
+		const estimatedHeight = estimateSlashMenuHeight(
+			matchedCount,
+			typeof window !== "undefined" ? window.innerHeight : 800,
+		);
 		const spaceBelow = scrollerRect.bottom - rect.bottom;
 		const spaceAbove = rect.top - scrollerRect.top;
 		const placement: "above" | "below" =
-			spaceBelow < 240 && spaceAbove > spaceBelow ? "above" : "below";
+			spaceBelow < estimatedHeight && spaceAbove > spaceBelow
+				? "above"
+				: "below";
 		const top =
 			(placement === "above" ? rect.top : rect.bottom) - containerRect.top;
-		const query = match[1] ?? "";
 
 		setSlashMenu((prev) => {
 			if (!prev || prev.query !== query) {
@@ -1871,13 +2009,14 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 				range: triggerRange,
 			};
 		});
-	}, [reviewState, draft?.disabled]);
+	}, [reviewState, draft?.disabled, allSlashCommands]);
 
 	const executeSlashCommand = useCallback(
 		(id: SlashCommandId) => {
 			const root = editorRef.current;
 			if (!root || !slashMenu) return;
 
+			undoManagerRef.current?.saveCurrentState();
 			const selection = window.getSelection();
 			if (selection && root.contains(slashMenu.range.commonAncestorContainer)) {
 				const range = slashMenu.range.cloneRange();
@@ -1889,6 +2028,9 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			selectionRef.current = null;
 			setSlashMenu(null);
 			setSlashActiveIndex(0);
+			// Sync host/draft state immediately after removing the `/command` token
+			// so cancelling modal commands like `/image` never leaves DOM & state split.
+			handleContentChange();
 
 			switch (id) {
 				case "h1":
@@ -1925,6 +2067,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		},
 		[
 			slashMenu,
+			handleContentChange,
 			handleTextTypeChange,
 			toggleList,
 			toggleBlockFormat,
@@ -1935,6 +2078,34 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	);
 
 	const handleEditorInput = useCallback(() => {
+		// Remove transient U+200B placeholder inside `<code>` once real text arrives.
+		const sel = window.getSelection();
+		if (sel?.rangeCount && sel.isCollapsed) {
+			const anchor = sel.anchorNode;
+			if (
+				anchor?.nodeType === Node.TEXT_NODE &&
+				anchor.parentElement?.closest("code") &&
+				!anchor.parentElement.closest("[data-prompt-opaque]")
+			) {
+				const textNode = anchor as Text;
+				if (textNode.data.includes("\u200B") && textNode.data.length > 1) {
+					const beforeCaret = textNode.data.slice(0, sel.anchorOffset);
+					const removedBefore =
+						beforeCaret.length -
+						beforeCaret.replace(ZERO_WIDTH_SPACE_REGEX, "").length;
+					textNode.data = textNode.data.replace(ZERO_WIDTH_SPACE_REGEX, "");
+					const nextOffset = Math.max(
+						0,
+						Math.min(sel.anchorOffset - removedBefore, textNode.data.length),
+					);
+					const nextRange = window.document.createRange();
+					nextRange.setStart(textNode, nextOffset);
+					nextRange.collapse(true);
+					sel.removeAllRanges();
+					sel.addRange(nextRange);
+				}
+			}
+		}
 		handleContentChange();
 		detectSlashCommand();
 	}, [handleContentChange, detectSlashCommand]);
@@ -2915,6 +3086,23 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 						aria-label={draft?.label}
 						aria-multiline="true"
 						aria-disabled={draft?.disabled}
+						aria-controls={
+							slashMenu && !reviewState && !draft?.disabled
+								? slashListboxId
+								: undefined
+						}
+						aria-activedescendant={(() => {
+							if (!slashMenu || reviewState || draft?.disabled)
+								return undefined;
+							const clampedIndex = Math.min(
+								slashActiveIndex,
+								Math.max(0, filteredSlashCommands.length - 1),
+							);
+							const active = filteredSlashCommands[clampedIndex];
+							return active
+								? slashOptionId(slashListboxId, active.id)
+								: undefined;
+						})()}
 						contentEditable={!reviewState && !draft?.disabled}
 						onInput={handleEditorInput}
 						onPaste={
@@ -3012,6 +3200,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 					)}
 					{slashMenu && !reviewState && !draft?.disabled && (
 						<SlashCommandMenu
+							listboxId={slashListboxId}
 							items={filteredSlashCommands}
 							activeIndex={Math.min(
 								slashActiveIndex,

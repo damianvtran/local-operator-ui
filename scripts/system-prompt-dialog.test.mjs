@@ -114,7 +114,7 @@ const bundle = await build({
 							}[path.split("/").pop()];
 							if (path.endsWith("slash-command-menu")) {
 								contents =
-									"export const SlashCommandMenu = () => null; export const getSlashCommands = () => []; export const filterSlashCommands = () => [];";
+									"export const SlashCommandMenu = () => null; export const getSlashCommands = () => []; export const filterSlashCommands = () => []; export const estimateSlashMenuHeight = () => 240; export const slashOptionId = (lb, id) => `${lb}-${id}`;";
 							} else {
 								contents = `export const ${name}=()=>null;`;
 							}
