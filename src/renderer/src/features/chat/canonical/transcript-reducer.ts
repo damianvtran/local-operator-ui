@@ -1141,6 +1141,13 @@ export type TranscriptState = {
 	records: TranscriptRecord[];
 	/** id -> index for O(1) coalescing; rebuilt on every structural change. */
 	index: Map<string, number>;
+	/**
+	 * Sparse candidates from local sends, carried with cached paint even after
+	 * the owner has ACKed delivery. Read through `index`: a page or cache trim
+	 * can settle or drop a candidate without having to update this list. The
+	 * next send compacts it, so settled sends do not accumulate across turns.
+	 */
+	echoCandidates?: readonly string[];
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
 	/**
@@ -2166,16 +2173,18 @@ function isPendingEcho(record: TranscriptRecord): boolean {
  * so a second mechanism for the same question would be two answers.
  */
 export function unsettledEchoIds(state: TranscriptState): string[] {
-	if (state.journalMode) return [];
-	const ids: string[] = [];
-	for (const record of state.records) {
-		if (
-			record.kind === "user" &&
-			(record.provisional === true || record.local === true)
-		)
-			ids.push(record.id);
-	}
-	return ids;
+	return state.journalMode ? [] : paintedEchoIds(state);
+}
+
+function paintedEchoIds(state: TranscriptState): string[] {
+	const ids = (state.echoCandidates ?? []).filter((id) => {
+		const row = state.records[state.index.get(id) ?? -1];
+		return row?.kind === "user" && !isDurableOwnerRow(row);
+	});
+	// Preserve the visible order for a pass whose first read can carry later IDs.
+	return ids.sort(
+		(a, b) => (state.index.get(a) ?? 0) - (state.index.get(b) ?? 0),
+	);
 }
 
 /**
@@ -10039,28 +10048,33 @@ export function appendPendingUser(
 			break;
 		}
 	}
-	return upsert(state, {
-		kind: "user",
-		id,
-		ts: monotonicStamp(state, now),
-		...(predecessorId !== undefined
-			? { sourceAdmissionAnchor: predecessorId }
-			: {}),
-		text,
-		images,
-		...(documents.length ? { documents } : {}),
-		...(skill ? { skill } : {}),
-		local: true,
-		// Every echo holds its place until the owner states the row: "no rows
-		// painted" was never the boundary (agent review round 1, F1/F3 — an
-		// echo over painted rows, cached or live, faces the same unchecked
-		// clock), so the hold is admission order against the merges that
-		// carry rows (`withTimeOrder`'s tail block). `message_start` clears
-		// `local` alone; the owner's stamped row ends the hold — and a page
-		// window strictly beyond the pane releases its ranking early
-		// (`releasedEchoes`), keeping `local` for delivery's sake.
-		provisional: true,
-	});
+	const echoCandidates = paintedEchoIds(state);
+	echoCandidates.push(id);
+	return upsert(
+		{ ...state, echoCandidates },
+		{
+			kind: "user",
+			id,
+			ts: monotonicStamp(state, now),
+			...(predecessorId !== undefined
+				? { sourceAdmissionAnchor: predecessorId }
+				: {}),
+			text,
+			images,
+			...(documents.length ? { documents } : {}),
+			...(skill ? { skill } : {}),
+			local: true,
+			// Every echo holds its place until the owner states the row: "no rows
+			// painted" was never the boundary (agent review round 1, F1/F3 — an
+			// echo over painted rows, cached or live, faces the same unchecked
+			// clock), so the hold is admission order against the merges that
+			// carry rows (`withTimeOrder`'s tail block). `message_start` clears
+			// `local` alone; the owner's stamped row ends the hold — and a page
+			// window strictly beyond the pane releases its ranking early
+			// (`releasedEchoes`), keeping `local` for delivery's sake.
+			provisional: true,
+		},
+	);
 }
 
 /**
