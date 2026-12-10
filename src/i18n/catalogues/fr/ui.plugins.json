@@ -41,5 +41,6 @@
 	"ui.plugins.reset_filters": "Réinitialiser les filtres",
 	"ui.plugins.docs_only": "Documentation uniquement",
 	"ui.plugins.gcloud_setup": "Configurer gcloud via une conversation",
-	"ui.plugins.gcloud_note": "Se connecter à Google Cloud CLI ne connecte pas Gmail."
+	"ui.plugins.gcloud_note": "Se connecter à Google Cloud CLI ne connecte pas Gmail.",
+	"ui.plugins.setup_draft_busy": "La conversation de la cheffe de cabinet contient déjà un brouillon. Terminez-le ou effacez-le, puis réessayez."
 }

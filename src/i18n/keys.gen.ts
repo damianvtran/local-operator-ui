@@ -12477,6 +12477,7 @@ export type MessageParams = {
 	"ui.plugins.scope": undefined;
 	"ui.plugins.scope_all": undefined;
 	"ui.plugins.search": undefined;
+	"ui.plugins.setup_draft_busy": undefined;
 	"ui.plugins.setup_instructions": undefined;
 	"ui.plugins.title": undefined;
 	"ui.presence.days_ago": { count: number };

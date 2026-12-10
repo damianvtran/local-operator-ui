@@ -168,5 +168,10 @@
 	"ui.plugins.gcloud_note": {
 		"role": "Clarification next to the gcloud chat button",
 		"note": "Google Cloud CLI and Gmail are product names. This Cloud sign-in neither signs in to Gmail nor enables Gmail tools."
+	},
+	"ui.plugins.setup_draft_busy": {
+		"role": "Inline notice on the clicked Plugins tile after Set up in chat",
+		"note": "Setup cannot prefill over an existing draft in Aida’s chat, whether it contains text, a file, or a reply. Use the localized chief of staff persona title, not Aida’s name.",
+		"length": "Two short sentences"
 	}
 }

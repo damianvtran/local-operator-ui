@@ -62,7 +62,9 @@ import {
 	pluginChatDraft,
 	pluginDirectory,
 	pluginDocsUrl,
+	providerSetupDraft,
 } from "./plugins-model";
+import { useProviderSetup } from "./use-provider-setup";
 
 export const pluginsQueryKey = ["desktop", "plugins"] as const;
 export const pluginGridClass =
@@ -164,6 +166,14 @@ export function usePluginDirectory({
 	const shelfPending = enabled && (resolvingCwd || list.isPending);
 	const items =
 		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
+	const providerSetup = useProviderSetup(
+		localDraftAvailable &&
+			Boolean(health?.online) &&
+			desktopFeatureEnabled(capabilities.data, "aida", 1) &&
+			!list.isPlaceholderData &&
+			!list.isError &&
+			items.some((plugin) => providerSetupDraft(plugin) !== null),
+	);
 	const entries = pluginDirectory(items, servers);
 	const categories = pluginCategories(items);
 	const category =
@@ -246,8 +256,10 @@ export function usePluginDirectory({
 		const error = install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
 		const draft = pluginChatDraft(plugin, setupAvailable);
+		const canSetUpWithAida =
+			providerSetup.available && providerSetupDraft(plugin) !== null;
 		const isGoogle = plugin.setup_action === "native_google";
-		const docsOnly = plugin.setup_action === "provider_setup";
+		const providerManaged = plugin.setup_action === "provider_setup";
 		// Older native descriptions promise broader scopes than these workflows.
 		// For other rows, backend prose is search metadata, not localized UI copy.
 		const description = isGoogle
@@ -276,7 +288,7 @@ export function usePluginDirectory({
 								plugin.enabled ? "ui.plugins.installed" : "ui.plugins.disabled",
 							)}
 						</span>
-					) : docsOnly ? (
+					) : providerManaged && !canSetUpWithAida ? (
 						<span className="text-meta text-ink-dim">
 							{t("ui.plugins.docs_only")}
 						</span>
@@ -293,11 +305,12 @@ export function usePluginDirectory({
 						{description}
 					</p>
 				)}
-				{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.plugins.provider_setup_note")}
-					</p>
-				)}
+				{providerManaged &&
+					(plugin.id === "slack" || plugin.id === "hubspot") && (
+						<p className="text-body-sm text-ink-muted">
+							{t("ui.plugins.provider_setup_note")}
+						</p>
+					)}
 				{isGoogle && draft && (
 					<p id={googleCloudNote} className="text-body-sm text-ink-muted">
 						{t("ui.plugins.gcloud_note")}
@@ -315,7 +328,12 @@ export function usePluginDirectory({
 							: t("ui.plugins.install_error", { name: plugin.name })}
 					</p>
 				)}
-				{(canInstall || draft || docsUrl) && (
+				{providerSetup.error?.id === plugin.id && (
+					<p role="alert" className="text-body-sm text-danger">
+						{providerSetup.error.text}
+					</p>
+				)}
+				{(canInstall || draft || canSetUpWithAida || docsUrl) && (
 					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
 						{canInstall && (
 							<Button
@@ -363,6 +381,21 @@ export function usePluginDirectory({
 										? "ui.plugins.gcloud_setup"
 										: "ui.plugins.microsoft_setup",
 								)}
+							</Button>
+						)}
+						{canSetUpWithAida && (
+							<Button
+								type="button"
+								variant="tonal"
+								size="sm"
+								aria-disabled={providerSetup.busy}
+								className={cn(
+									wrapPluginAction,
+									"aria-disabled:text-ink-disabled",
+								)}
+								onClick={() => void providerSetup.start(plugin)}
+							>
+								{t("ui.plugins.microsoft_setup")}
 							</Button>
 						)}
 						<PluginDocsLink plugin={plugin} />

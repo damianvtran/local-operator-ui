@@ -1,0 +1,22 @@
+{
+  "auditor": "reviewer",
+  "instance": "c883d6779282-hi",
+  "session": "c883d6779282",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {"agent": "i18n-translator", "session": "5543c4340c6d", "model": "openai/gpt-6.2-sol", "provenance": "task brief"},
+  "date": "2026-12-10",
+  "locale": "hi",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "scope": "Working-tree delta only: ui.plugins.setup_draft_busy",
+  "base_head": "88ffcfade1d1d468835e892f8d8c4506b448ec8f",
+  "paths": {"en": "src/i18n/catalogues/en/ui.plugins.json", "context": "src/i18n/catalogues/en/ui.plugins.context.json", "hi": "src/i18n/catalogues/hi/ui.plugins.json"},
+  "sha256": {"en": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9", "context": "faa59e52add4eaa0bea2198fe6eb2a3d847f2cd813e42bc5875bb2c171f5a054", "hi": "097f9c6719617699986ba40fba55397c7a999367adb2c9815e0024da5a86884a"},
+  "guides": {"repo": "local-operator", "revision": "b42471d3935cb7e95d64428af27c32626665f4c0", "glossary": "i18n/glossary.md", "style": "i18n/style-guides/hi.md"},
+  "audit_notes": [
+    "चीफ़ ऑफ़ स्टाफ़ agrees with the established desktop title; ड्राफ़्ट is a familiar, generic UI term. पूरा करें या मिटाएँ, फिर कोशिश करें keeps both remedies and subsequent retry in polite Hindi; मिटाएँ matches the composer verb. Nukta spelling and danda punctuation follow the guide.",
+    "Checked the catalogue and context patch, UTF-8/NFC and key parity; the new value parses as a single ICU literal with no placeholders or bidi controls and reads as two sentences. No rendered fit claimed."
+  ],
+  "findings": []
+}

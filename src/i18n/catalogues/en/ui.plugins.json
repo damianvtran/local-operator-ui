@@ -41,5 +41,6 @@
 	"ui.plugins.reset_filters": "Reset filters",
 	"ui.plugins.docs_only": "Documentation only",
 	"ui.plugins.gcloud_setup": "Set up gcloud in chat",
-	"ui.plugins.gcloud_note": "Signing in to Google Cloud CLI does not connect Gmail."
+	"ui.plugins.gcloud_note": "Signing in to Google Cloud CLI does not connect Gmail.",
+	"ui.plugins.setup_draft_busy": "The chief of staff’s chat already has a draft. Finish or clear it, then try again."
 }

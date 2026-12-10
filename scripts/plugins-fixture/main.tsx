@@ -1,7 +1,7 @@
 import "../../src/renderer/src/styles/index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, useRoutes } from "react-router-dom";
+import { HashRouter, useParams, useRoutes } from "react-router-dom";
 import { setLocale } from "../../src/i18n/locale";
 import { McpManagementSection } from "../../src/renderer/src/features/settings/components/mcp-management-section";
 import { SettingsCloseButton } from "../../src/renderer/src/features/settings/components/settings-close-surface";
@@ -43,7 +43,8 @@ const rows =
 				);
 const { bridge } = makeBridge({
 	rows,
-	features: mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : {},
+	features:
+		mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : { aida: 1 },
 	servers:
 		mode === "empty"
 			? []
@@ -78,7 +79,14 @@ const { bridge } = makeBridge({
 Object.assign(window, { api: bridge });
 
 function DraftProbe() {
-	const id = useCanonicalSessionsStore((state) => state.activeDraftKey);
+	const { sessionId } = useParams();
+	const id = useCanonicalSessionsStore((state) =>
+		sessionId
+			? state.activeSessionId === sessionId && !state.activeDraftKey
+				? sessionId
+				: null
+			: state.activeDraftKey,
+	);
 	const text = useConversationInputStore((state) =>
 		id ? state.inputByConversation[id]?.currentInput : undefined,
 	);
@@ -101,9 +109,10 @@ function DraftProbe() {
 function SettingsFixture() {
 	const background = useSettingsUrlBridge();
 	const draft = useRoutes(
-		[{ path: "/chat", element: <DraftProbe /> }],
+		[{ path: "/chat/:sessionId?", element: <DraftProbe /> }],
 		background,
 	);
+	const active = useCanonicalSessionsStore((state) => state.activeSessionId);
 	const { open, panel, request, showPanel, closeSettings } =
 		useSettingsDialogStore();
 	if (!open) return draft;
@@ -119,7 +128,7 @@ function SettingsFixture() {
 	const content = (
 		<SettingsPanel id="integrations" active={panel === "integrations"}>
 			<McpManagementSection
-				sessionId={mode === "legacy" ? SESSION : undefined}
+				sessionId={mode === "legacy" ? SESSION : (active ?? undefined)}
 				highlightServer={request?.mcp}
 				requestNonce={request?.nonce}
 			/>
@@ -168,9 +177,9 @@ function Fixture() {
 	useDocumentDirection();
 	return (
 		<LocaleDirectionProvider>
-			<MemoryRouter initialEntries={[params.get("path") ?? "/plugins"]}>
+			<HashRouter>
 				<SettingsFixture />
-			</MemoryRouter>
+			</HashRouter>
 		</LocaleDirectionProvider>
 	);
 }
@@ -178,6 +187,11 @@ function Fixture() {
 const client = new QueryClient({
 	defaultOptions: { queries: { gcTime: 0 }, mutations: { gcTime: 0 } },
 });
+window.history.replaceState(
+	{ idx: 0 },
+	"",
+	`#${params.get("path") ?? "/plugins"}`,
+);
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing plugins fixture root");
 createRoot(root).render(

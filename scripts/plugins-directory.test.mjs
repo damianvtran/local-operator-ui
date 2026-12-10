@@ -41,7 +41,7 @@ const { outputFiles } = await build({
 			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
 			export { useConversationInputStore } from './src/renderer/src/shared/store/conversation-input-store';
 			export { openSettings, useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
-			export { PROJECT, SESSION, catalogue, makeBridge, managedRow, mcpRow } from './scripts/plugins-fixture/bridge';
+			export { AIDA_SESSION, PROJECT, SESSION, catalogue, makeBridge, managedRow, mcpRow } from './scripts/plugins-fixture/bridge';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -60,7 +60,7 @@ const require = createRequire(import.meta.url);
 // Use the same entry points as the bundle; the import and require builds of
 // React Query otherwise provide different contexts.
 const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
-const { MemoryRouter, useRoutes } = require("react-router-dom");
+const { HashRouter, useParams, useRoutes } = require("react-router-dom");
 // Keep the trusted test bundle in memory, not as a temporary worktree file.
 new Function("require", "module", "exports", outputFiles[0].text)(
 	require,
@@ -68,6 +68,7 @@ new Function("require", "module", "exports", outputFiles[0].text)(
 	module.exports,
 );
 const {
+	AIDA_SESSION,
 	applyCapabilities,
 	bundledCatalogues,
 	McpManagementSection,
@@ -150,16 +151,48 @@ const settle = async (condition) => {
 	}
 	assert.ok(condition(), "expected UI did not settle");
 };
+// The probe shows the same session-keyed editor input the chat consumes. It
+// deliberately cannot send, and a mismatched route/store cannot show a draft.
+function ChatArrival() {
+	const { sessionId } = useParams();
+	const inputId = useCanonicalSessionsStore((state) =>
+		sessionId
+			? state.activeSessionId === sessionId && !state.activeDraftKey
+				? sessionId
+				: null
+			: state.activeDraftKey,
+	);
+	const text = useConversationInputStore((state) =>
+		inputId ? state.inputByConversation[inputId]?.currentInput : undefined,
+	);
+	return h(
+		"div",
+		{ "data-chat-arrival": inputId ?? "" },
+		inputId &&
+			h("textarea", {
+				value: text ?? "",
+				onChange: (event) =>
+					useConversationInputStore
+						.getState()
+						.setCurrentInput(inputId, event.target.value),
+			}),
+	);
+}
+
 function PluginsSettingsRoute({ sessionId }) {
 	const background = useSettingsUrlBridge();
 	const draft = useRoutes(
-		[{ path: "/chat", element: h("div", { "data-chat-arrival": "" }) }],
+		[
+			{ path: "/chat/:sessionId?", element: h(ChatArrival) },
+			{ path: "/library", element: null },
+		],
 		background,
 	);
+	const active = useCanonicalSessionsStore((state) => state.activeSessionId);
 	const { open, panel, request } = useSettingsDialogStore();
 	return open && panel === "integrations"
 		? h(McpManagementSection, {
-				sessionId,
+				sessionId: sessionId ?? active ?? undefined,
 				home: request?.mcpHome,
 				highlightServer: request?.mcp,
 				requestNonce: request?.nonce,
@@ -170,6 +203,7 @@ function PluginsSettingsRoute({ sessionId }) {
 async function mount(t, opts) {
 	const fixture = makeBridge(opts);
 	window.api = fixture.bridge;
+	window.history.replaceState({ idx: 0 }, "", `#${opts?.path ?? "/plugins"}`);
 	useSettingsDialogStore.getState().closeSettings();
 	const client = new QueryClient({
 		defaultOptions: {
@@ -184,6 +218,9 @@ async function mount(t, opts) {
 		client.clear();
 		rootElement.remove();
 		window.api = undefined;
+		useCanonicalSessionsStore.getState().setActiveSession(null);
+		useCanonicalSessionsStore.setState({ placementFacts: {} });
+		useConversationInputStore.setState({ inputByConversation: {} });
 	});
 	await act(async () =>
 		root.render(
@@ -191,8 +228,8 @@ async function mount(t, opts) {
 				QueryClientProvider,
 				{ client },
 				h(
-					MemoryRouter,
-					{ initialEntries: [opts?.path ?? "/plugins"] },
+					HashRouter,
+					null,
 					h(PluginsSettingsRoute, { sessionId: opts?.sessionId }),
 				),
 			),
@@ -1040,5 +1077,461 @@ for (const [name, opts, outlook] of [
 			Boolean(byText("Set up in chat", row("microsoft-365"))),
 			outlook,
 		);
+	});
+}
+
+const guided = (id) => byText("Set up in chat", row(id));
+const docs = (id) => row(id)?.querySelector("a");
+const guidedFeatures = { aida: 1 };
+const arrival = () => document.querySelector("[data-chat-arrival]");
+const composerRow = (id = AIDA_SESSION) =>
+	useConversationInputStore.getState().inputByConversation[id];
+const aidaOperations = (requests) =>
+	requests.filter(({ op }) => op === "aida.control");
+const setupGuidance = [
+	/First read guide:\/\/mcp.*guide:\/\/browser.*guide:\/\/console.*guide:\/\/credentials/,
+	/configuration read-only.*overwriting existing grants.*bash for supported noninteractive CLI steps.*browser for verified provider screens.*console only for interactive CLI steps/,
+	/Ask with browser_handoff=true only.*sign-in, MFA or consent.*Keep secrets, callback URLs and payment values out of chat and agent captures.*read-only proof.*exact blocker/,
+];
+const assertGuidedReadAndEnsureOnly = (requests, selectedSession) => {
+	assert.ok(
+		requests.every(
+			({ op, action, sessionId }) =>
+				["capabilities", "plugins.list", "mcp.catalog", "aida.status"].includes(
+					op,
+				) ||
+				(op === "aida.control" && action === "open") ||
+				(op === "sessions.get" &&
+					selectedSession &&
+					sessionId === selectedSession),
+		),
+		JSON.stringify(requests),
+	);
+};
+
+for (const [index, [id, name, urls, constraints]] of [
+	[
+		"slack",
+		"Slack",
+		[
+			"https://slack.com/help/articles/48855576908307-Guide-to-MCP-in-Slack",
+			"https://docs.slack.dev/ai/slack-mcp-server/",
+		],
+		/partner\/client admission.*confidential app.*workspace's admin/,
+	],
+	[
+		"hubspot",
+		"HubSpot",
+		[
+			"https://developers.hubspot.com/docs/apps/developer-platform/build-apps/create-a-custom-mcp-connector",
+		],
+		/approved custom OAuth connector with PKCE.*can't safely store and use/,
+	],
+	[
+		"supabase",
+		"Supabase",
+		["https://supabase.com/docs/guides/ai-tools/mcp"],
+		/development project with read_only.*Don't use production, run write queries, or skip prompts/,
+	],
+	[
+		"vercel",
+		"Vercel",
+		["https://vercel.com/docs/agent-resources/vercel-mcp"],
+		/\(CIMD\).*intended team and project; do not deploy/,
+	],
+	[
+		"figma",
+		"Figma",
+		[
+			"https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
+		],
+		/client catalogue and admission.*read access.*stop if the client isn't supported/,
+	],
+	[
+		"google-developer-knowledge",
+		"Google Developer Knowledge",
+		["https://developers.google.com/knowledge/mcp"],
+		/existing intended Google Cloud project.*API with approval.*key restricted to that API.*isn't Gmail or Application Default Credentials/,
+	],
+].entries()) {
+	test(`${name} opens its actual Aida session and stages a distinct editable prompt`, async (t) => {
+		const ensured = index % 2 === 1;
+		const session = (index + 1).toString(16).padStart(12, "a");
+		const { requests, streamTargets } = await mount(t, {
+			features: guidedFeatures,
+			aida: {
+				sessionId: ensured ? null : session,
+				ensure: async () => session,
+			},
+		});
+		await settle(() => row(id) && guided(id));
+		assert.equal(docs(id).href, `https://example.invalid/docs/${id}`);
+		assert.ok(!row(id).textContent.includes("Documentation only"));
+		assert.equal(
+			aidaOperations(requests).length,
+			0,
+			"reading the shelf cannot ensure or greet",
+		);
+		assert.equal(composerRow(session), undefined);
+
+		await click(guided(id));
+		await settle(() => arrival()?.dataset.chatArrival === session);
+		assert.equal(window.location.hash, `#/chat/${session}`);
+		assert.equal(useCanonicalSessionsStore.getState().activeSessionId, session);
+		assert.equal(useCanonicalSessionsStore.getState().activeDraftKey, null);
+		const input = composerRow(session);
+		const text = input.currentInput;
+		assert.equal(
+			text.split("\n")[0],
+			`Help me set up ${name} MCP in Local Operator.`,
+		);
+		for (const url of urls) assert.ok(text.includes(url), url);
+		assert.match(text, constraints);
+		assert.ok(!text.includes("example.invalid"));
+		for (const guidance of setupGuidance) assert.match(text, guidance);
+		assert.deepEqual(streamTargets, [session]);
+		assert.deepEqual(input.submittedMessages, []);
+		assert.deepEqual(input.attachments, []);
+		assert.deepEqual(input.replies, []);
+		assert.deepEqual(
+			aidaOperations(requests),
+			ensured ? [{ op: "aida.control", action: "open" }] : [],
+		);
+		const editor = arrival().querySelector("textarea");
+		assert.equal(editor.value, text);
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(editor, "An edited setup request");
+			editor.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.equal(composerRow(session).currentInput, "An edited setup request");
+		assertGuidedReadAndEnsureOnly(requests, session);
+	});
+}
+
+for (const [reason, options, statusExpected] of [
+	["no Aida capability", {}, false],
+	["old session catalogue", { features: { session_catalogue: 1 } }, false],
+	["remote attachment", { url: "https://elsewhere.test.invalid" }, false],
+	["unpaired loopback", { paired: false }, false],
+	["disabled Aida", { aida: { enabled: false } }, true],
+	["refused Aida status", { aida: { statusRefused: true } }, true],
+]) {
+	test(`guided setup keeps Docs only for ${reason}`, async (t) => {
+		const { requests } = await mount(t, {
+			features: reason === "no Aida capability" ? {} : guidedFeatures,
+			...options,
+			...(options.features
+				? { features: { ...guidedFeatures, ...options.features } }
+				: {}),
+		});
+		await settle(
+			() =>
+				row("slack") &&
+				(!statusExpected || requests.some(({ op }) => op === "aida.status")),
+		);
+		assert.equal(guided("slack"), undefined);
+		assert.equal(docs("slack").href, "https://example.invalid/docs/slack");
+		assert.ok(row("slack").textContent.includes("Documentation only"));
+		assert.equal(
+			requests.some(({ op }) => op === "aida.status"),
+			statusExpected,
+		);
+		assert.deepEqual(aidaOperations(requests), []);
+		assert.equal(composerRow(), undefined);
+		assertGuidedReadAndEnsureOnly(requests);
+	});
+}
+
+test("setup on the already-open Aida route stages without an ensure", async (t) => {
+	const { requests } = await mount(t, {
+		features: guidedFeatures,
+		path: `/chat/${AIDA_SESSION}`,
+	});
+	await act(async () => {
+		useCanonicalSessionsStore.getState().setActiveSession(AIDA_SESSION);
+		openSettings({ section: "integrations" });
+	});
+	await settle(() => row("slack") && guided("slack"));
+	await click(guided("slack"));
+	assert.equal(arrival()?.dataset.chatArrival, AIDA_SESSION);
+	assert.ok(composerRow().currentInput.startsWith("Help me set up Slack MCP"));
+	assert.equal(useCanonicalSessionsStore.getState().validatingSessionId, null);
+	assert.deepEqual(aidaOperations(requests), []);
+	assertGuidedReadAndEnsureOnly(requests, AIDA_SESSION);
+});
+
+test("the accepted open survives Settings rekeying to the new session", async (t) => {
+	const opening = Promise.withResolvers();
+	const store = useCanonicalSessionsStore;
+	const { openSession } = store.getState();
+	store.setState({
+		openSession: async (...args) => {
+			const result = await openSession(...args);
+			await opening.promise;
+			return result;
+		},
+	});
+	t.after(() => {
+		opening.resolve();
+		store.setState({ openSession });
+	});
+	const { requests } = await mount(t, { features: guidedFeatures });
+	await settle(() => row("slack") && guided("slack"));
+	await click(guided("slack"));
+	// Settings uses the active conversation to scope its catalogue; its fresh
+	// cwd read proves the old tile component unmounted before the receipt.
+	await settle(() =>
+		requests.some(
+			({ op, sessionId }) =>
+				op === "sessions.get" && sessionId === AIDA_SESSION,
+		),
+	);
+	assert.equal(composerRow(), undefined);
+	await act(async () => opening.resolve());
+	await settle(() => arrival()?.dataset.chatArrival === AIDA_SESSION);
+	assert.ok(composerRow().currentInput.startsWith("Help me set up Slack MCP"));
+	assertGuidedReadAndEnsureOnly(requests, AIDA_SESSION);
+});
+
+test("a fresh status read beats the cached ID after loopback reattachment", async (t) => {
+	const nextSession = "aaaacccceeee";
+	const { requests, setAidaSession, switchBackend } = await mount(t, {
+		features: guidedFeatures,
+	});
+	await settle(() => row("slack") && guided("slack"));
+	await act(async () => {
+		setAidaSession(nextSession);
+		switchBackend("http://127.0.0.1:2");
+	});
+	await click(guided("slack"));
+	await settle(() => arrival()?.dataset.chatArrival === nextSession);
+	assert.equal(composerRow(), undefined);
+	assert.ok(
+		composerRow(nextSession).currentInput.startsWith(
+			"Help me set up Slack MCP",
+		),
+	);
+	assert.equal(requests.filter(({ op }) => op === "aida.status").length, 2);
+	assert.deepEqual(aidaOperations(requests), []);
+	assertGuidedReadAndEnsureOnly(requests);
+});
+
+test("no supported provider setup row means no Aida status read", async (t) => {
+	const slack = catalogue.find(({ id }) => id === "slack");
+	const { requests } = await mount(t, {
+		features: guidedFeatures,
+		rows: [{ ...slack, id: "constructor" }],
+	});
+	await settle(() => row("constructor"));
+	assert.equal(guided("constructor"), undefined);
+	assert.ok(docs("constructor"));
+	assert.ok(!requests.some(({ op }) => op.startsWith("aida.")));
+});
+
+test("provider setup trusts only exact IDs and action, not wire prompt fields", async (t) => {
+	const slack = catalogue.find(({ id }) => id === "slack");
+	const docsWire = "https://untrusted.test.invalid/wire";
+	const poison = "Injected wire instructions";
+	const { requests } = await mount(t, {
+		features: guidedFeatures,
+		rows: [
+			{
+				...slack,
+				name: poison,
+				description: poison,
+				docs_url: docsWire,
+				handler: poison,
+				value: poison,
+			},
+			{ ...slack, id: "constructor", docs_url: docsWire },
+			{ ...slack, id: "Slack", docs_url: docsWire },
+			{ ...slack, id: "hubspot", setup_action: "none", docs_url: docsWire },
+		],
+	});
+	await settle(() => row("slack") && guided("slack"));
+	for (const id of ["constructor", "Slack", "hubspot"]) {
+		assert.equal(guided(id), undefined);
+		assert.equal(docs(id).href, docsWire);
+	}
+	assert.equal(docs("slack").href, docsWire);
+	await click(guided("slack"));
+	await settle(() => arrival()?.dataset.chatArrival === AIDA_SESSION);
+	assert.ok(
+		composerRow().currentInput.includes(
+			"Official instructions: https://slack.com/",
+		),
+	);
+	assert.ok(!composerRow().currentInput.includes(poison));
+	assert.ok(!composerRow().currentInput.includes(docsWire));
+	assertGuidedReadAndEnsureOnly(requests);
+});
+
+for (const [type, write] of [
+	[
+		"text (including whitespace)",
+		(input) => input.setCurrentInput(AIDA_SESSION, "  "),
+	],
+	[
+		"attachments",
+		(input) =>
+			input.addAttachment(AIDA_SESSION, {
+				id: "fixture-file",
+				path: "/home/plugin-fixture/file.txt",
+			}),
+	],
+	[
+		"replies",
+		(input) =>
+			input.syncInlineReplies(AIDA_SESSION, [
+				{ id: "fixture-quote", text: "Preserve my quote", index: 1 },
+			]),
+	],
+]) {
+	test(`guided setup preserves an Aida composer with ${type}`, async (t) => {
+		const { requests } = await mount(t, { features: guidedFeatures });
+		await settle(() => row("slack") && guided("slack"));
+		write(useConversationInputStore.getState());
+		const before = composerRow();
+		await click(guided("slack"));
+		assert.equal(composerRow(), before);
+		assert.equal(window.location.hash, "#/chat");
+		assert.ok(docs("slack"));
+		assert.ok(
+			row("slack")
+				.querySelector('[role="alert"]')
+				.textContent.includes("already has a draft"),
+		);
+		assert.deepEqual(aidaOperations(requests), []);
+		assertGuidedReadAndEnsureOnly(requests);
+	});
+}
+
+for (const [reason, aida, expected] of [
+	[
+		"ensure refused",
+		{ sessionId: null, openRefused: true },
+		/fixture chief of staff could not open/,
+	],
+	[
+		"ensure gave no session",
+		{ sessionId: null, ensure: async () => null },
+		/could not reach the backend/,
+	],
+	[
+		"invalid session ID",
+		{ sessionId: "../chat/another" },
+		/could not reach the backend/,
+	],
+]) {
+	test(`guided setup reports ${reason} without leaving Settings or drafting`, async (t) => {
+		const { requests } = await mount(t, { features: guidedFeatures, aida });
+		await settle(() => row("slack") && guided("slack"));
+		await click(guided("slack"));
+		assert.match(
+			row("slack").querySelector('[role="alert"]').textContent,
+			expected,
+		);
+		assert.equal(window.location.hash, "#/chat");
+		assert.ok(docs("slack"));
+		assert.equal(composerRow(), undefined);
+		assertGuidedReadAndEnsureOnly(requests);
+	});
+}
+
+test("an Aida ID known to be on a peer is not a setup destination", async (t) => {
+	const { requests } = await mount(t, { features: guidedFeatures });
+	await settle(() => row("slack") && guided("slack"));
+	await act(async () => {
+		useCanonicalSessionsStore.getState().settlePlacement(AIDA_SESSION, {
+			locality: "remote",
+			owner_device: "fixture-peer",
+		});
+	});
+	await click(guided("slack"));
+	assert.ok(row("slack").querySelector('[role="alert"]'));
+	assert.equal(window.location.hash, "#/chat");
+	assert.equal(composerRow(), undefined);
+	assertGuidedReadAndEnsureOnly(requests);
+});
+
+test("a remote reattachment during a local ensure never receives a setup draft or route read", async (t) => {
+	const waiting = Promise.withResolvers();
+	const { requests, switchBackend } = await mount(t, {
+		features: guidedFeatures,
+		aida: { sessionId: null, ensure: () => waiting.promise },
+	});
+	await settle(() => row("slack") && guided("slack"));
+	await click(guided("slack"));
+	await settle(() => aidaOperations(requests).length === 1);
+	await act(async () => switchBackend("https://elsewhere.test.invalid"));
+	await settle(() => !guided("slack"));
+	const beforeRelease = requests.length;
+	await act(async () => waiting.resolve(AIDA_SESSION));
+	assert.equal(requests.length, beforeRelease);
+	assert.equal(window.location.hash, "#/chat");
+	assert.equal(composerRow(), undefined);
+	assert.ok(docs("slack"));
+	assertGuidedReadAndEnsureOnly(requests);
+});
+
+for (const [reason, supersede] of [
+	[
+		"another route",
+		() => {
+			window.location.hash = "/library";
+		},
+	],
+	[
+		"a competing new chat",
+		() => {
+			useCanonicalSessionsStore.getState().stageDraft();
+		},
+	],
+	[
+		"closing Settings",
+		() => {
+			useSettingsDialogStore.getState().closeSettings();
+		},
+	],
+]) {
+	test(`${reason} cancels setup during ensure and a later press can proceed`, async (t) => {
+		const waiting = Promise.withResolvers();
+		const { requests } = await mount(t, {
+			features: guidedFeatures,
+			aida: { sessionId: null, ensure: () => waiting.promise },
+		});
+		await settle(() => row("slack") && guided("slack"));
+		await click(guided("slack"));
+		await settle(
+			() =>
+				aidaOperations(requests).length === 1 &&
+				guided("slack").getAttribute("aria-disabled") === "true",
+		);
+		assert.equal(guided("hubspot").getAttribute("aria-disabled"), "true");
+		await act(async () => supersede());
+		const afterUserMove = window.location.hash;
+		await act(async () => waiting.resolve(AIDA_SESSION));
+		assert.equal(window.location.hash, afterUserMove);
+		assert.equal(composerRow(), undefined);
+		assert.notEqual(
+			useCanonicalSessionsStore.getState().activeSessionId,
+			AIDA_SESSION,
+		);
+		if (reason === "closing Settings")
+			await act(async () => openSettings({ section: "integrations" }));
+		await settle(
+			() =>
+				row("hubspot") &&
+				guided("hubspot")?.getAttribute("aria-disabled") === "false",
+		);
+		await click(guided("hubspot"));
+		await settle(() => arrival()?.dataset.chatArrival === AIDA_SESSION);
+		assert.ok(
+			composerRow().currentInput.startsWith("Help me set up HubSpot MCP"),
+		);
+		assertGuidedReadAndEnsureOnly(requests);
 	});
 }

@@ -41,5 +41,6 @@
 	"ui.plugins.reset_filters": "فلٹرز ری سیٹ کریں",
 	"ui.plugins.docs_only": "صرف دستاویزات",
 	"ui.plugins.gcloud_setup": "چیٹ میں gcloud کا سیٹ اپ کریں",
-	"ui.plugins.gcloud_note": "Google Cloud CLI میں سائن ان کرنے سے Gmail منسلک نہیں ہوتا۔"
+	"ui.plugins.gcloud_note": "Google Cloud CLI میں سائن ان کرنے سے Gmail منسلک نہیں ہوتا۔",
+	"ui.plugins.setup_draft_busy": "چیف آف اسٹاف کی چیٹ میں پہلے سے ایک مسودہ ہے۔ اسے مکمل کریں یا صاف کریں، پھر دوبارہ کوشش کریں۔"
 }
