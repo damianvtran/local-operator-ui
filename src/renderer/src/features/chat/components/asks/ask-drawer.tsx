@@ -378,6 +378,7 @@ export type AskDrawerProps = {
 	 * scope, not of this container.
 	 */
 	onCommand?: AskPanelProps["onCommand"];
+	browserHandoff?: AskPanelProps["browserHandoff"];
 	commandPlacementOf?: AskPanelProps["commandPlacementOf"];
 	approvalSessionIdOf?: AskPanelProps["approvalSessionIdOf"];
 	approvalPlacement?: AskPanelProps["approvalPlacement"];
@@ -423,6 +424,7 @@ const AskDrawerBase = ({
 	onDraftChange,
 	conversationOf,
 	onCommand,
+	browserHandoff,
 	commandPlacementOf,
 	approvalSessionIdOf,
 	approvalPlacement,
@@ -1529,6 +1531,7 @@ const AskDrawerBase = ({
 							 */
 							conversationOf={conversationOf}
 							onCommand={onCommand}
+							browserHandoff={browserHandoff}
 							commandPlacementOf={commandPlacementOf}
 							approvalSessionIdOf={approvalSessionIdOf}
 							approvalPlacement={approvalPlacement}

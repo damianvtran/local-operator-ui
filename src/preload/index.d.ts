@@ -257,6 +257,10 @@ declare global {
 				 * sessionId }` which main resolves against the live registry. */
 				closeTabs: (intent: unknown) => Promise<unknown>;
 				activateTab: (tabId: number, trusted?: boolean) => Promise<unknown>;
+				activateHandoff?: (
+					sessionId: string,
+					handoff: unknown,
+				) => Promise<boolean>;
 				/** Local address suggestions. The expected tab is the one the field's
 				 * draft belongs to; main refuses a request for a tab that is no longer
 				 * active. */

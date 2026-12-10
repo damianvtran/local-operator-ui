@@ -30,6 +30,10 @@ const pageBundle = await build({
 		contents: [
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
+			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { setDiscoveredBackendUrl } from "./src/renderer/src/shared/config/api-config";',
 			'export { askQueueView, askRevisionEvidence, askAttentionCount, askChipClause, ASK_STATUS_COPY, askStatusWord } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { useAskClock } from "./src/renderer/src/features/chat/use-ask-clock";',
 			'export { setLocale } from "./src/i18n";',
@@ -191,7 +195,9 @@ const PAGE = await import(pageBundlePath.href);
 await unlink(pageBundlePath);
 const { createRoot } = await import("react-dom/client");
 const { act, createElement: h } = await import("react");
-const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { HashRouter, MemoryRouter, Route, Routes } = await import(
+	"react-router-dom"
+);
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
@@ -1727,7 +1733,7 @@ test(
 				ru: "Отозвано",
 				vi: "Đã rút lại",
 				ur: "واپس لیا گیا",
-				hi: "वापस लिया गया",
+				hi: "वपस लय गय",
 			})) {
 				await act(async () => PAGE.setLocale(locale));
 				assert.equal(PAGE.askStatusWord("withdrawn"), label);
@@ -1971,6 +1977,164 @@ for (const surface of ["pane", "fleet"]) {
 		},
 	);
 }
+
+test("Fleet Ask browser handoff opens the owner Canvas, rereads its Ask, and keeps a draft across drawer remount", async () => {
+	const other = "bbbbbbbbbbb2";
+	const target = {
+		surface: "ui:7",
+		origin: "https://fixture.test",
+		key: "a".repeat(64),
+	};
+	const tab = {
+		tabId: 7,
+		sessionId: SESSION,
+		title: "Synthetic tab",
+		browserHandoff: { origin: target.origin, key: target.key },
+	};
+	const ask = {
+		...askRow("a-browser", "Finish in the synthetic browser"),
+		questions: [{ id: "q1", question: "Finish in the synthetic browser" }],
+		browser_handoff: target,
+	};
+	const {
+		useCanonicalSessionsStore: sessions,
+		useCanvasStore: canvas,
+		useUiPreferencesStore: ui,
+	} = PAGE;
+	const saved = [sessions.getState(), canvas.getState(), ui.getState()];
+	const previousApi = window.api;
+	const previousHash = window.location.hash;
+	const reads = [];
+	const calls = [];
+	const draftCache = { current: {} };
+	let activeTabId = 8;
+	const shell = document.createElement("div");
+	document.body.append(shell);
+	const root = createRoot(shell);
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	const noSubscription = () => () => {};
+	const Selector = () =>
+		ui((state) => state.isAskDrawerOpen && state.askDrawerScope === "fleet")
+			? h(PAGE.FleetAskDrawer, {
+					onClose: () => ui.getState().setAskDrawerOpen(false, "fleet"),
+					draftCache,
+				})
+			: null;
+	const see = async (predicate) => {
+		for (let i = 0; i < 30 && !predicate(); i++) {
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+		}
+		assert.ok(predicate());
+	};
+	const handoff = () => shell.querySelector("[data-lo-ask-browser-handoff]");
+	const field = () => shell.querySelector("textarea[data-ask-other]");
+	try {
+		PAGE.setDiscoveredBackendUrl("http://127.0.0.1:1");
+		window.history.replaceState(null, "", `#/chat/${other}`);
+		sessions.setState({
+			activeSessionId: other,
+			activeDraftKey: null,
+			placementFacts: {},
+			sessions: [
+				{ session_id: SESSION, title: "Owner", locality: "local" },
+				{ session_id: other, title: "Other", locality: "local" },
+			],
+		});
+		canvas.setState({ conversations: {} });
+		ui.getState().setAskDrawerOpen(true, "fleet");
+		window.api = {
+			desktop: {
+				request: async ({ op }) => {
+					reads.push([op, window.location.hash]);
+					if (op === "asks.list")
+						return { status: 200, body: { result: { asks: [ask] } } };
+					if (op === "capabilities")
+						return {
+							status: 200,
+							body: {
+								result: {
+									desktop_contract: 1,
+									desktop_available: true,
+									desktop_auth: "bearer",
+									features: {},
+								},
+							},
+						};
+					return { status: 404, body: { detail: "out of fixture scope" } };
+				},
+			},
+			browser: {
+				state: async () => ({ tabs: [tab], activeTabId }),
+				onStateChanged: noSubscription,
+				onConsentChanged: noSubscription,
+				activateHandoff: async (sessionId, hint) => {
+					calls.push({ sessionId, hint, route: window.location.hash });
+					activeTabId = tab.tabId;
+					return true;
+				},
+			},
+		};
+		await act(async () =>
+			root.render(
+				h(HashRouter, null, h(QueryClientProvider, { client }, h(Selector))),
+			),
+		);
+		await see(() => handoff() && field());
+		assert.deepEqual(calls, [], "rendering the fleet card is not a press");
+		await act(async () => {
+			const input = field();
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(input, "Keep the synthetic draft");
+			input.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.deepEqual(draftCache.current[ask.ask_id], {
+			q1: ["Keep the synthetic draft"],
+		});
+		await act(async () => {
+			handoff().click();
+		});
+		await see(
+			() =>
+				canvas.getState().conversations[SESSION]?.activeTabId === "browser:7",
+		);
+		assert.deepEqual(calls, [
+			{ sessionId: SESSION, hint: target, route: `#/chat/${SESSION}` },
+		]);
+		assert.ok(
+			reads.some(
+				([op, hash]) => op === "asks.list" && hash === `#/chat/${SESSION}`,
+			),
+			"the fleet source was refreshed after the owner opened",
+		);
+		assert.equal(canvas.getState().conversations[other], undefined);
+		assert.equal(ui.getState().isAskDrawerOpen, false);
+		assert.equal(handoff(), null, "Canvas has the one right slot");
+		assert.equal(
+			reads.some(([op]) => op === "sessions.answer"),
+			false,
+		);
+		await act(async () => {
+			ui.getState().setAskDrawerOpen(true, "fleet");
+		});
+		await see(() => field()?.value === "Keep the synthetic draft");
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		shell.remove();
+		window.history.replaceState(null, "", `/${previousHash}`);
+		window.api = previousApi;
+		PAGE.setDiscoveredBackendUrl(null);
+		sessions.setState(saved[0]);
+		canvas.setState(saved[1]);
+		ui.setState(saved[2]);
+	}
+});
 
 /*
  * THE PANE'S BOTTOM EDGE (agent review round 1, M1). Taking the bottom padding off

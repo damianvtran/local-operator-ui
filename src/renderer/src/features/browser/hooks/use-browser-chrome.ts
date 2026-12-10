@@ -55,6 +55,8 @@ export interface BrowserTabView {
 	tabId: number;
 	title: string;
 	url: string;
+	/** Native proof of a live allocation and committed origin. Never a capability. */
+	browserHandoff?: { key: string; origin: string };
 	/** Who created it. An AGENT tab is marked in the strip (design 11.8). */
 	owner: "user" | "agent";
 	/**

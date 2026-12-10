@@ -16,6 +16,7 @@
 import { paneApprovalHeaderLabel } from "@features/browser/components/browser-approvals-tray";
 import { BrowserSurface } from "@features/browser/components/browser-surface";
 import { useBrowserChrome } from "@features/browser/hooks/use-browser-chrome";
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import type { SurfaceScope } from "@features/browser/model/tab-index-model";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
 import { ConsolePane } from "@features/console/components/console-pane";
@@ -38,10 +39,15 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
+import {
+	askBrowserHandoffSelecting,
+	browserTabForHandoff,
+} from "../../ask-browser-handoff";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
 import type { useSessionFiles } from "../../canonical/use-session-files";
 import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
@@ -107,9 +113,10 @@ BrowserConversationTabSync.displayName = "BrowserConversationTabSync";
  */
 const RightCanvasBrowserBody: FC<{
 	activeTab: Extract<RightCanvasTab, { kind: "browser" }>;
+	conversationId: string;
 	sessionId: string | null;
 	glassSurface: boolean;
-}> = memo(({ activeTab, sessionId, glassSurface }) => {
+}> = memo(({ activeTab, conversationId, sessionId, glassSurface }) => {
 	const chrome = useBrowserChrome();
 	const navigate = useNavigate();
 
@@ -118,20 +125,76 @@ const RightCanvasBrowserBody: FC<{
 		[sessionId],
 	);
 
+	const { browserHandoff, browserTabId } = activeTab;
+	const handedOffTabId = useRef<number | null>(null);
+	const handoffReady = Boolean(
+		browserHandoff &&
+			sessionId &&
+			browserTabId !== null &&
+			chrome.state?.activeTabId === browserTabId &&
+			browserTabForHandoff(chrome.state, sessionId, {
+				...browserHandoff,
+				tabId: browserTabId,
+			}),
+	);
 	useEffect(() => {
-		if (!chrome.state || activeTab.browserTabId === null) return;
-		const numericId = activeTab.browserTabId;
-		if (!Number.isSafeInteger(numericId) || numericId <= 0) return;
-		if (chrome.state.activeTabId === numericId) return;
-		const exists = chrome.state.tabs.some((tab) => tab.tabId === numericId);
+		if (!chrome.state || browserTabId === null) return;
+		if (browserHandoff) {
+			// The Ask press already selected natively with an identity check. This
+			// mount must never fall through to activating a possibly recycled id.
+			const latest = readBrowserProjection().state;
+			if (
+				handoffReady &&
+				sessionId &&
+				latest?.activeTabId === browserTabId &&
+				browserTabForHandoff(latest, sessionId, {
+					...browserHandoff,
+					tabId: browserTabId,
+				})
+			) {
+				handedOffTabId.current = browserTabId;
+				useCanvasStore
+					.getState()
+					.finishBrowserHandoff(conversationId, activeTab.id, browserHandoff);
+			}
+			return;
+		}
+		// Clearing the one-shot receipt must not trigger another activation for
+		// the same selection. An explicit strip press uses its normal action.
+		if (handedOffTabId.current === browserTabId) return;
+		handedOffTabId.current = null;
+		if (askBrowserHandoffSelecting(conversationId)) return;
+		// An effect from before the reveal must not reselect the previous tab
+		// if it runs after the selection hold has been released.
+		const conversation =
+			useCanvasStore.getState().conversations[conversationId];
+		if (resolveActiveRightCanvasTab(conversation)?.id !== activeTab.id) return;
+		if (!Number.isSafeInteger(browserTabId) || browserTabId <= 0) return;
+		if (chrome.state.activeTabId === browserTabId) return;
+		const exists = chrome.state.tabs.some((tab) => tab.tabId === browserTabId);
 		if (!exists) return;
-		void chrome.activateTab(numericId, true);
-	}, [chrome, activeTab.browserTabId]);
+		void chrome.activateTab(browserTabId, true);
+	}, [
+		chrome,
+		activeTab.id,
+		browserHandoff,
+		browserTabId,
+		conversationId,
+		handoffReady,
+		sessionId,
+	]);
 
 	const handleShowAllTabs = useCallback(() => {
 		navigate("/browser");
 	}, [navigate]);
 
+	if (browserHandoff && !handoffReady) {
+		return (
+			<output className="block p-3 text-body-sm text-ink-muted">
+				{t("ui.browser.errors.browser_unavailable")}
+			</output>
+		);
+	}
 	return (
 		<BrowserSurface
 			tabScope={scope}
@@ -409,6 +472,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 						{activeTab?.kind === "browser" && (
 							<RightCanvasBrowserBody
 								activeTab={activeTab}
+								conversationId={conversationId}
 								sessionId={sessionId ?? null}
 								glassSurface={glassSurface}
 							/>

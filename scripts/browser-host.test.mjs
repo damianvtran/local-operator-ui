@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
@@ -283,6 +284,11 @@ class FakeWebContents extends EventEmitter {
 	isLoading() {
 		this.#assertAlive();
 		return false;
+	}
+
+	isLoadingMainFrame() {
+		this.#assertAlive();
+		return this.mainFrameLoading === true;
 	}
 
 	reload() {}
@@ -3254,6 +3260,92 @@ function makeHost(overrides = {}) {
 		downloads,
 	};
 }
+
+test("Ask handoff IPC selects only the exact live, committed, conversation-owned tab", async () => {
+	const { host, registry } = makeHost();
+	const sessionId = "synthetic-ask-owner";
+	const record = registry.create({ owner: "agent", sessionId });
+	const contents = record.view.webContents;
+	contents.url = "https://handoff.example.test/login?not_in_ask=1";
+	const other = registry.create({ owner: "user" });
+	const token = surfaceToken(record);
+	const origin = "https://handoff.example.test";
+	const handoff = {
+		surface: `ui:${record.tabId}`,
+		origin,
+		key: createHash("sha256").update(token, "utf8").digest("hex"),
+	};
+	const row = host.chromeState().tabs.find((tab) => tab.tabId === record.tabId);
+	assert.deepEqual(row.browserHandoff, { key: handoff.key, origin });
+	assert.ok(!JSON.stringify(row).includes(token));
+
+	const frame = { url: "http://localhost:5173/index.html" };
+	const webContents = { id: 1, mainFrame: frame };
+	const window = { isDestroyed: () => false, webContents };
+	const event = { sender: webContents, senderFrame: frame };
+	ipcMain.reset();
+	registerBrowserIpc({
+		window: () => window,
+		expectedUrl: "http://localhost:5173",
+		headless: true,
+		host: () => host,
+		clearData: async () => {},
+		log: () => {},
+	});
+	try {
+		const activate = ipcMain.handlers.get("browser-activate-handoff");
+		assert.throws(
+			() =>
+				activate({ ...event, senderFrame: { ...frame } }, sessionId, handoff),
+			/cannot use/,
+		);
+		assert.equal(activate(event, "different-session", handoff), false);
+		assert.equal(
+			activate(event, sessionId, { ...handoff, origin: `${origin}/login` }),
+			false,
+		);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		contents.mainFrameLoading = true;
+		assert.equal(
+			activate(event, sessionId, handoff),
+			false,
+			"an uncommitted redirect may still read the previous URL",
+		);
+		contents.mainFrameLoading = false;
+		contents.url = "https://another.example.test/";
+		assert.equal(activate(event, sessionId, handoff), false);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		contents.url = `${origin}/different-path`;
+		assert.equal(activate(event, sessionId, handoff), true);
+		assert.equal(registry.activeTab.tabId, record.tabId);
+		assert.deepEqual(
+			contents.loaded,
+			[],
+			"reveal never navigates or loads a URL",
+		);
+		host.closeTab(record.tabId);
+		assert.equal(activate(event, sessionId, handoff), false);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+	} finally {
+		unregisterBrowserIpc();
+	}
+
+	const restarted = makeHost();
+	const replacement = restarted.registry.create({ owner: "agent", sessionId });
+	replacement.view.webContents.url = `${origin}/login`;
+	const restartActive = restarted.registry.create({ owner: "user" });
+	assert.equal(
+		replacement.tabId,
+		record.tabId,
+		"the new host reused the numeric id",
+	);
+	assert.notEqual(surfaceToken(replacement), token);
+	assert.equal(
+		restarted.host.activateBrowserHandoff(sessionId, handoff),
+		false,
+	);
+	assert.equal(restarted.registry.activeTab.tabId, restartActive.tabId);
+});
 
 test("address history refuses a stale expected tab and reads the live snapshot", async () => {
 	const { host } = makeHost();

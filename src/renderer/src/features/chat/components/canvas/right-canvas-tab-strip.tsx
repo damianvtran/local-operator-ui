@@ -351,7 +351,11 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		const handleSelectTab = useCallback(
 			(tab: RightCanvasTab) => {
 				activateCanvasTab(conversationId, tab.id);
-				if (tab.kind === "browser" && tab.browserTabId !== null) {
+				if (
+					tab.kind === "browser" &&
+					!tab.browserHandoff &&
+					tab.browserTabId !== null
+				) {
 					const numericId = Number(tab.browserTabId);
 					if (Number.isSafeInteger(numericId) && numericId > 0) {
 						void chrome.activateTab(numericId, true);
@@ -382,7 +386,11 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 						: null;
 
 				closeCanvasTab(conversationId, tab.id);
-				if (tab.kind === "browser" && tab.browserTabId !== null) {
+				if (
+					tab.kind === "browser" &&
+					!tab.browserHandoff &&
+					tab.browserTabId !== null
+				) {
 					const numericId = Number(tab.browserTabId);
 					if (Number.isSafeInteger(numericId) && numericId > 0) {
 						void chrome.closeTab(numericId);

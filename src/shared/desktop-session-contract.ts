@@ -1,3 +1,4 @@
+import type { BrowserHandoff } from "./browser-handoff";
 import type {
 	SettingsIntent,
 	SettingsIntentKind,
@@ -947,6 +948,8 @@ export type PendingAsk = {
 	 * absent on a session's own frontend state, where the session is the context.
 	 */
 	session_id?: string | null;
+	/** Optional identity hint for the exact local embedded tab, not a browser capability. */
+	browser_handoff?: BrowserHandoff;
 	/** Epoch milliseconds the ask was queued. */
 	created_at?: number;
 	/**

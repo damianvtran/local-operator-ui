@@ -300,6 +300,56 @@ test("syncBrowserTabs never steals focus on background agent tabs and promotes b
 	assert.equal(afterPromote.activeTabId, "browser:99");
 });
 
+test("a pending Ask browser receipt never falls back to another tab or persists by id", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+	const state = () => useCanvasStore.getState().conversations[conv];
+	const handoff = {
+		surface: "ui:7",
+		origin: "https://fixture.test",
+		key: "a".repeat(64),
+	};
+	const target = createBrowserCanvasTab(7);
+	store.openCanvasTab(conv, createBrowserCanvasTab(8));
+	store.openCanvasTab(conv, target);
+	store.openCanvasTab(conv, { ...target, browserHandoff: handoff });
+	assert.equal(
+		resolveActiveRightCanvasTab(state()).browserHandoff,
+		handoff,
+		"a pre-existing synced row acquires the guard",
+	);
+	assert.equal(
+		JSON.stringify([...persisted.values()]).includes(handoff.key),
+		false,
+	);
+	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
+	assert.equal(
+		state().activeTabId,
+		target.id,
+		"native disappearance does not select the decoy",
+	);
+	assert.deepEqual(
+		browserTabIdsFromCanvasTabs(state().tabs),
+		[8],
+		"a guarded entry cannot close an id-only replacement",
+	);
+	store.finishBrowserHandoff(conv, target.id, { ...handoff });
+	assert.equal(
+		resolveActiveRightCanvasTab(state()).browserHandoff,
+		handoff,
+		"an older receipt cannot clear this one",
+	);
+	store.finishBrowserHandoff(conv, target.id, handoff);
+	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, undefined);
+	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
+	assert.equal(
+		state().activeTabId,
+		"browser:8",
+		"normal Canvas close behavior resumes after a completed reveal",
+	);
+});
+
 test("resolveRightCanvasWidth implements 50% default split and tab-kind floors", () => {
 	assert.equal(rightCanvasTabFloor(createBrowserCanvasTab(1)), 480);
 	assert.equal(rightCanvasTabFloor(CONSOLE_CANVAS_TAB), 480);

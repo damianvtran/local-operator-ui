@@ -122,6 +122,7 @@ export interface DriveableWebContents {
 	reloadIgnoringCache?(): void;
 	stop(): void;
 	isLoading(): boolean;
+	isLoadingMainFrame(): boolean;
 }
 
 /** One entry of a restore-able navigation stack, structurally: Electron's

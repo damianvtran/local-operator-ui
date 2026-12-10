@@ -125,6 +125,7 @@ import {
 	useInRouterContext,
 	useNavigate,
 } from "react-router-dom";
+import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import {
 	answerQueuedAsk,
 	confirmQueuedAsk,
@@ -132,6 +133,10 @@ import {
 	dismissQueuedAsk,
 	reviseQueuedAsk,
 } from "../../ask-answer";
+import {
+	type AskBrowserHandoffAction,
+	openAskBrowserHandoff,
+} from "../../ask-browser-handoff";
 import {
 	askApprovalPlacement,
 	fileFleetAskCommand,
@@ -147,10 +152,12 @@ import type {
 import {
 	FLEET_ASKS_QUERY_KEY,
 	fleetAskConversationLabels,
+	fleetAskRows,
 	fleetAskSessionFor,
 	useFleetAsks,
 } from "../../fleet-asks";
 import { pressLandsOnOverlay } from "../../keyboard-scopes";
+import { openConversation } from "../../open-conversation";
 import { useAskOutcomes } from "../../use-ask-outcomes";
 import { AskDrawer } from "./ask-drawer";
 import type { AskCommandRequest } from "./ask-panel";
@@ -178,6 +185,7 @@ export const FleetAskDrawer = ({
 	onClose,
 	ground,
 	presentation,
+	draftCache,
 }: {
 	/*
 	 * THE SAME TWO-KIND SEAM AS THE DRAWER'S (#1079), forwarded untouched: the X inside
@@ -199,6 +207,8 @@ export const FleetAskDrawer = ({
 	 * followed. See `AskDrawerProps.presentation`.
 	 */
 	presentation?: "docked" | "overlay";
+	/** The shell may replace the drawer with Canvas. Keep only ordinary drafts in memory. */
+	draftCache?: MutableRefObject<Record<string, AskDraft>>;
 }) => {
 	const { rows, frontend } = useFleetAsks();
 	const currentSessionId =
@@ -233,8 +243,12 @@ export const FleetAskDrawer = ({
 		currentSessionId,
 		notificationsEnabled,
 	);
-	const [drafts, setDrafts] =
-		useState<Record<string, AskDraft>>(EMPTY_ASK_DRAFTS);
+	const [drafts, setDrafts] = useState(
+		() => draftCache?.current ?? EMPTY_ASK_DRAFTS,
+	);
+	useEffect(() => {
+		if (draftCache) draftCache.current = drafts;
+	}, [draftCache, drafts]);
 	/*
 	 * WHICH CONVERSATION EACH CARD IS ABOUT: the same name the sessions list gives
 	 * it. The catalogue is the list's own source (`CanonicalSessionsStore`), joined
@@ -344,6 +358,12 @@ export const FleetAskDrawer = ({
 	 */
 	const { lock, outcomes, answering, run } = useAskOutcomes({
 		onAccepted: (act) => {
+			setDrafts((current) => {
+				if (!(act.askId in current)) return current;
+				const next = { ...current };
+				delete next[act.askId];
+				return next;
+			});
 			receipt(act.kind, act.askId);
 			refresh();
 		},
@@ -485,6 +505,63 @@ export const FleetAskDrawer = ({
 	 */
 	const inRouter = useInRouterContext();
 	const navigateRef = useRef<NavigateFunction | null>(null);
+	const outcomesRef = useRef(outcomes);
+	outcomesRef.current = outcomes;
+	const askBrowserHandoff = useMemo<AskBrowserHandoffAction | undefined>(
+		() =>
+			inRouter
+				? {
+						sessionIdOf: (ask) => ask.session_id,
+						open: (ask) => {
+							const sessionId = ask.session_id;
+							const navigate = navigateRef.current;
+							if (!sessionId || !navigate) return Promise.resolve(false);
+							const rowIn = (list: readonly PendingAsk[] | undefined) => {
+								const row = list?.find(
+									(entry) =>
+										entry.session_id === sessionId &&
+										entry.ask_id === ask.ask_id,
+								);
+								return (
+									row &&
+									askWithLocalSettle(
+										row,
+										outcomesRef.current[ask.ask_id],
+										sessionId,
+									)
+								);
+							};
+							return openAskBrowserHandoff({
+								sessionId,
+								ask,
+								readAsk: () =>
+									rowIn(
+										client.getQueryData<PendingAsk[]>(FLEET_ASKS_QUERY_KEY),
+									),
+								fleet: {
+									isOpen: () => {
+										const ui = useUiPreferencesStore.getState();
+										return (
+											ui.isAskDrawerOpen &&
+											ui.askDrawerScope === "fleet" &&
+											(!notificationsEnabled ||
+												useNotificationDrawerTab.getState().tab !== "updates")
+										);
+									},
+									openConversation: () => openConversation(navigate, sessionId),
+									// Polling is for paint, not a click that may cross a conversation
+									// boundary. Re-read the local owner's aggregate before selection.
+									refreshAsk: async () =>
+										rowIn(
+											fleetAskRows(await desktopResult({ op: "asks.list" })),
+										),
+								},
+							});
+						},
+					}
+				: undefined,
+		[client, inRouter, notificationsEnabled],
+	);
 	const onCommand = useCallback(
 		(request: AskCommandRequest): boolean => {
 			const sessionId = fleetAskSessionFor(rows ?? [], request.ask.ask_id);
@@ -590,6 +667,7 @@ export const FleetAskDrawer = ({
 				onDraftChange={onDraftChange}
 				conversationOf={conversationOf}
 				onCommand={inRouter ? onCommand : undefined}
+				browserHandoff={askBrowserHandoff}
 				commandPlacementOf={commandPlacementOf}
 				approvalSessionIdOf={approvalSessionIdOf}
 				approvalPlacement={askApprovalPlacement}

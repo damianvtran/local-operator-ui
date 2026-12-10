@@ -6,6 +6,7 @@ import {
 import type { CanvasDocument } from "@features/chat/types/canvas";
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
+import type { BrowserHandoff } from "../../../../shared/browser-handoff";
 import { quotaSafePersistStorage } from "./quota-safe-storage";
 
 let rightCanvasOpenHandler: ((open: boolean) => void) | null = null;
@@ -59,6 +60,8 @@ export type RightCanvasTab =
 			kind: "browser";
 			browserTabId: number | null;
 			title?: string;
+			/** One-shot guard until the already activated native tab is presented. */
+			browserHandoff?: BrowserHandoff;
 	  }
 	| { id: "console"; kind: "console" }
 	| { id: "code-review"; kind: "code-review" }
@@ -230,6 +233,13 @@ function mergeCanvasTabMetadata(
 		return { ...existing, title: incoming.title };
 	}
 	if (
+		existing.kind === "browser" &&
+		incoming.kind === "browser" &&
+		incoming.browserHandoff
+	) {
+		return { ...existing, ...incoming };
+	}
+	if (
 		(existing.kind === "browser" && incoming.kind === "browser") ||
 		(existing.kind === "project" && incoming.kind === "project") ||
 		(existing.kind === "subagent" && incoming.kind === "subagent")
@@ -369,6 +379,12 @@ export function reconcileBrowserTabs(
 		}
 		const live = liveById.get(tab.browserTabId);
 		if (!live) {
+			// Losing the expected tab during an Ask reveal must not auto-select
+			// a neighbor. Keep the guarded refusal in place until dismissed.
+			if (tab.browserHandoff && nextActiveTabId === tab.id) {
+				nextTabs.push(tab);
+				continue;
+			}
 			if (nextActiveTabId === tab.id) {
 				activeRemovedIndex = nextTabs.length;
 			}
@@ -548,6 +564,11 @@ export type CanvasStoreState = {
 		options?: { openCanvas?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
+	finishBrowserHandoff: (
+		conversationId: string,
+		tabId: string,
+		handoff: BrowserHandoff,
+	) => void;
 	closeCanvasTab: (conversationId: string, tabId: string) => void;
 	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
 	closeCanvasTabsToRight: (conversationId: string, anchorTabId: string) => void;
@@ -755,7 +776,21 @@ function partializeCanvasState(state: CanvasStoreState): PersistedCanvasState {
 		let stripped = partializedCanvasRowCache.get(row);
 		if (!stripped) {
 			const { spreadsheetData: _drop, ...rest } = row;
-			stripped = rest;
+			// A not-yet-presented handoff is not a saved browser selection. A
+			// restart must not replay it by id after its in-memory proof is lost.
+			const guarded = (tab: RightCanvasTab) =>
+				tab.kind === "browser" && !!tab.browserHandoff;
+			stripped = row.tabs.some(guarded)
+				? {
+						...rest,
+						tabs: row.tabs.filter((tab) => !guarded(tab)),
+						activeTabId: row.tabs.some(
+							(tab) => tab.id === row.activeTabId && guarded(tab),
+						)
+							? null
+							: row.activeTabId,
+					}
+				: rest;
 			partializedCanvasRowCache.set(row, stripped);
 		}
 		nextMap[id] = stripped;
@@ -920,6 +955,31 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				if (options?.openCanvas !== false) {
 					rightCanvasOpenHandler?.(true);
 				}
+			},
+			finishBrowserHandoff: (conversationId, tabId, handoff) => {
+				set((state) => {
+					const conv = state.conversations[conversationId];
+					const tab = conv?.tabs.find((candidate) => candidate.id === tabId);
+					if (
+						conv?.activeTabId !== tabId ||
+						tab?.kind !== "browser" ||
+						tab.browserHandoff !== handoff
+					)
+						return state;
+					return {
+						conversations: {
+							...state.conversations,
+							[conversationId]: {
+								...conv,
+								tabs: conv.tabs.map((candidate) =>
+									candidate === tab
+										? createBrowserCanvasTab(tab.browserTabId, tab.title)
+										: candidate,
+								),
+							},
+						},
+					};
+				});
 			},
 			activateCanvasTab: (conversationId, tabId) => {
 				const existing = get().conversations[conversationId];

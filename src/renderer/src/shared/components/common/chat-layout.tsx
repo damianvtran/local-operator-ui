@@ -1,3 +1,4 @@
+import type { AskDraft } from "@features/chat/ask-queue";
 import {
 	chatRegionOf,
 	chatRegionStep,
@@ -249,6 +250,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 		(s) => s.restoreDefaultRightSlotWidth,
 	);
 	const fleetAsksOpen = askDrawerOpen && askDrawerScope === "fleet";
+	const fleetAskDrafts = useRef<Record<string, AskDraft>>({});
 	/*
 	 * WHETHER A CANVAS-FAMILY PANE IS ACTUALLY DRAWN, not whether its flag is up
 	 * (#868, agent review round 1 R2): the flags outlive the route that can draw
@@ -827,6 +829,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 									data-ask-mode={askPresentation.mode}
 								>
 									<FleetAskDrawer
+										draftCache={fleetAskDrafts}
 										/*
 										 * AN OPAQUE GROUND OVER THE CONVERSATION (2026-11-03): the glass
 										 * marker is a TRANSLUCENT ground meant for a pane over window

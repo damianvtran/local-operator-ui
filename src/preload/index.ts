@@ -1413,6 +1413,8 @@ const api = {
 			ipcRenderer.invoke("browser-close-tabs", intent),
 		activateTab: (tabId: number, trusted?: boolean): Promise<unknown> =>
 			ipcRenderer.invoke("browser-activate-tab", tabId, trusted),
+		activateHandoff: (sessionId: string, handoff: unknown): Promise<boolean> =>
+			ipcRenderer.invoke("browser-activate-handoff", sessionId, handoff),
 		addressHistory: (
 			request: AddressHistoryRequest,
 		): Promise<AddressHistoryResponse> =>

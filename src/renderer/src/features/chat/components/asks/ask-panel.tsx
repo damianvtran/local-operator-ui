@@ -82,6 +82,7 @@ import { isolateValue } from "../../../../../../i18n/bidi";
 import { formatNumber } from "../../../../../../i18n/format";
 import { t } from "../../../../../../i18n/messages";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
+import type { AskBrowserHandoffAction } from "../../ask-browser-handoff";
 import { type AskAgentPlacement, askCommandOf } from "../../ask-command";
 import type {
 	AskDismissReason,
@@ -108,6 +109,7 @@ import {
 } from "../../ask-queue";
 import { markdownToText } from "../../utils/markdown-to-text";
 import { ASK_ACTIONS_ATTR, AskScrollBody } from "./ask-bounds";
+import { AskBrowserHandoffButton } from "./ask-browser-handoff-button";
 import { AskCommandRunDialog } from "./ask-command";
 import { AskId } from "./ask-id";
 import {
@@ -265,6 +267,7 @@ export type AskPanelProps = {
 	 * command was filed: a refused Run keeps its dialog open and says so (m3).
 	 */
 	onCommand?: (request: AskCommandRequest) => boolean;
+	browserHandoff?: AskBrowserHandoffAction;
 	/**
 	 * Where the agent of an ask's conversation works, relative to this computer
 	 * (`askAgentPlacement`). Decides whether Run… is offered at all
@@ -324,6 +327,7 @@ const AskRow = ({
 	onConfirm,
 	conversationOf,
 	onCommand,
+	browserHandoff,
 	placement,
 	questionInDisclosure,
 	approvalSessionId,
@@ -343,6 +347,7 @@ const AskRow = ({
 	onConfirm?: AskPanelProps["onConfirm"];
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
+	browserHandoff?: AskPanelProps["browserHandoff"];
 	placement: AskAgentPlacement;
 	questionInDisclosure: boolean;
 	approvalSessionId?: string | null;
@@ -1186,6 +1191,13 @@ const AskRow = ({
 					))}
 				</div>
 			) : null}
+			{canAnswer ? (
+				<AskBrowserHandoffButton
+					ask={ask}
+					action={browserHandoff}
+					disabled={busy}
+				/>
+			) : null}
 			{/*
 			 * THE CONTEXT LINE MOVED under the status line (design spec S2/D11) - see the
 			 * status block above. Nothing sits between the last question and the pinned
@@ -1837,6 +1849,7 @@ export const AskPanel = ({
 	onDraftChange,
 	conversationOf,
 	onCommand,
+	browserHandoff,
 	commandPlacementOf,
 	approvalSessionIdOf,
 	approvalPlacement,
@@ -2350,6 +2363,7 @@ export const AskPanel = ({
 			onConfirm={onConfirm}
 			conversationOf={conversationOf}
 			onCommand={onCommand}
+			browserHandoff={browserHandoff}
 			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
 			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
 			approvalPlacement={approvalPlacement}
