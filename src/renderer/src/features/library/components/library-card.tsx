@@ -1,48 +1,66 @@
 /**
- * The asset grid and list, and the card both share.
+ * The Library editorial masonry grid, compact list rows, and loading skeletons.
  *
- * THE CARD IS TWO CONTROLS, NOT ONE. The whole card selects the asset (a real
- * button, so keyboard order and focus are the browser's), and the overflow
- * menu is a sibling button pinned over the thumbnail. Nesting the menu trigger
- * inside the select button would put a button inside a button and leave the
- * menu's press ambiguous; the shared `rowCurrent` role paints the selected row
- * and `aria-pressed` states the same fact to a reader.
+ * EDITORIAL CARD GRAMMAR:
+ * - Zero stacked metadata footers under grid cards.
+ * - Images are headerless full-bleed with clamped natural aspect ratios,
+ *   hover-revealed title scrim, and floating top-end controls.
+ * - Documents/Markdown/PDF/Code/Text/DOCX use a portrait 4:5 frame;
+ *   Spreadsheets/Presentations/HTML/Video use a landscape 16:9 frame. Each
+ *   carries a slim 40px internal top header whose title fades smoothly under
+ *   the trailing hover actions via a logical RTL-aware CSS mask (zero jump).
+ * - Audio cards keep a 40px header select button beside a sibling compact
+ *   `SoundPlayer` well so transport controls are never nested inside a button.
  *
- * FIXED GEOMETRY IS THE NO-LAYOUT-JUMP RULE: every thumbnail well is the same
- * aspect (16/10) in both the skeleton and the populated card, so the first page
- * arriving does not move the controls above it. The name and subtitle each get
- * a fixed line count, for the same reason - a long filename must not make its
- * card taller than its neighbours.
+ * DETERMINISTIC SHORTEST-COLUMN MASONRY:
+ * Distributes items left-to-right into 1..6 columns using deterministic
+ * aspect-ratio weights measured by ResizeObserver on the grid container.
+ * Appending page 2 on infinite scroll never reshuffles earlier columns.
  */
 
 import { SoundPlayer } from "@features/chat/canonical/sound-player";
 import { rowCurrent } from "@features/chat/components/chat-sidebar";
 import { RemoteFileMark } from "@features/chat/components/remote-file-mark";
 import { Spinner } from "@shared/components/common/spinner";
-import { Badge, Button } from "@shared/components/ui";
+import { Button, Tooltip } from "@shared/components/ui";
 import { useEverInView } from "@shared/hooks/use-ever-in-view";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Heart, LoaderCircle, MessagesSquare, Star } from "lucide-react";
+import { Heart, LoaderCircle, Star } from "lucide-react";
 import type { FC } from "react";
-import { useEffect, useRef, useState } from "react";
+import {
+	memo,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { DesktopLibraryAsset } from "../../../../../shared/desktop-control-contract";
 import {
 	useLibraryBytes,
+	useLibraryThumbnailUrl,
 	useLibraryWaveform,
 	useObjectUrl,
 } from "../hooks/use-library-queries";
 import {
+	absoluteDate,
 	assetDisplayName,
 	assetSubtitle,
 	formatBytes,
-	formatDuration,
 	libraryKindLabel,
 	originGroupLabelKey,
+	relativeTime,
 	remoteDevice,
 } from "../library-model";
 import { LibraryAssetMenu } from "./library-asset-menu";
+import {
+	ImageCardPreview,
+	LibraryCardPreview,
+	cardAspectRatio,
+	cardUsesThumbnail,
+} from "./library-card-preview";
 import { KindGlyph } from "./library-glyph";
 
 export type LibraryCardActions = {
@@ -53,40 +71,90 @@ export type LibraryCardActions = {
 	onToggleFavorite: (asset: DesktopLibraryAsset) => void;
 	onOpenConversation: (sessionId: string) => void;
 	onFilterSession: (sessionId: string) => void;
+	/** Optional debounced hover/focus detail prefetcher owned by LibraryPage. */
+	onPrefetch?: (id: string) => void;
 };
 
-const OriginBadge: FC<{ group: string }> = ({ group }) => (
-	<Badge variant={group === "generated" ? "accent" : "neutral"}>
-		{t(originGroupLabelKey(group))}
-	</Badge>
+/** Responsive masonry column count from measured container width. */
+export function masonryColumnCount(widthPx: number): number {
+	if (widthPx <= 0) return 3;
+	if (widthPx < 440) return 1;
+	if (widthPx < 680) return 2;
+	if (widthPx < 960) return 3;
+	if (widthPx < 1280) return 4;
+	if (widthPx < 1560) return 5;
+	return 6;
+}
+
+/**
+ * Deterministic shortest-column allocator.
+ *
+ * Walks `assets` in order, assigning each asset to the column with the lowest
+ * accumulated normalized height (`1 / aspectRatio` + header weight). Guarantees
+ * chronological left-to-right reading order and zero column reshuffling when
+ * subsequent infinite-scroll pages append.
+ */
+export function distributeMasonryColumns(
+	assets: readonly DesktopLibraryAsset[],
+	columnCount: number,
+): DesktopLibraryAsset[][] {
+	const count = Math.max(1, Math.floor(columnCount));
+	const columns: DesktopLibraryAsset[][] = Array.from(
+		{ length: count },
+		() => [],
+	);
+	const heights = new Array<number>(count).fill(0);
+	for (const asset of assets) {
+		let target = 0;
+		for (let i = 1; i < count; i += 1) {
+			if (heights[i] < heights[target]) target = i;
+		}
+		columns[target].push(asset);
+		const aspect = cardAspectRatio(asset);
+		const headerExtra = asset.kind === "image" ? 0 : 0.18;
+		heights[target] += 1 / aspect + headerExtra;
+	}
+	return columns;
+}
+
+/**
+ * The asset's kind as the user reads it, subscribed at the leaf so a locale
+ * change repaints mounted cards and rows without new props.
+ */
+const KindLabel: FC<{ kind: string }> = ({ kind }) => {
+	useI18nLocale();
+	return <>{libraryKindLabel(kind)}</>;
+};
+
+/** At-rest favorite heart mark (always visible when `asset.favorite` is true). */
+const FavoriteMark: FC = () => (
+	<span
+		className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated/90"
+		title={t("ui.library.menu.favorite")}
+		data-library-favorite-mark=""
+	>
+		<Heart size={12} aria-hidden="true" className="fill-current text-accent" />
+	</span>
 );
 
-/** The image thumbnail, or the kind glyph when the backend serves no picture. */
-const CardPicture: FC<{ asset: DesktopLibraryAsset; large?: boolean }> = ({
-	asset,
-	large = false,
-}) => {
-	/*
-	 * THUMBNAIL READS WAIT UNTIL THE CARD IS NEAR THE VIEWPORT. The renderer
-	 * starts a `library.thumbnail` IPC read per mounted image card, and a page
-	 * is 60 cards; gating on the latch means a grid that is mostly below the
-	 * fold reads the bytes a reader actually scrolls to. `300px` starts the
-	 * read one row ahead so the picture is usually painted by the time the card
-	 * arrives, and `useEverInView` latches so scrolling back never re-reads.
-	 * The kind glyph stays until the bytes land, exactly as for a card with no
-	 * picture at all.
-	 */
-	const [pictureRef, near] = useEverInView("300px");
-	const wantsThumbnail = asset.kind === "image" && asset.exists && near;
-	const thumbnail = useLibraryBytes(asset.id, "thumbnail", wantsThumbnail);
-	const source = useObjectUrl(thumbnail.bytes, thumbnail.mimeType);
+const HighlightMark: FC = () => (
+	<span
+		className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated/90"
+		title={t("ui.library.card.highlighted")}
+	>
+		<Star size={11} aria-hidden="true" className="fill-current text-accent" />
+	</span>
+);
+
+/** Compact 36x36 thumbnail or icon tile for `LibraryRow` list view. */
+const RowThumbnail: FC<{ asset: DesktopLibraryAsset }> = memo(({ asset }) => {
+	const [thumbRef, near] = useEverInView("240px");
+	const wantsThumb = cardUsesThumbnail(asset) && near;
+	const source = useLibraryThumbnailUrl(asset.id, wantsThumb, 160);
 	return (
 		<div
-			ref={pictureRef}
-			className={cn(
-				"relative flex shrink-0 items-center justify-center overflow-hidden bg-canvas",
-				large ? "aspect-[16/10] w-full" : "h-24 w-32",
-			)}
+			ref={thumbRef}
+			className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-sunken/70"
 		>
 			{source ? (
 				<img
@@ -97,98 +165,40 @@ const CardPicture: FC<{ asset: DesktopLibraryAsset; large?: boolean }> = ({
 					className="size-full object-cover"
 				/>
 			) : (
-				<KindGlyph
-					kind={asset.kind}
-					size={large ? 28 : 22}
-					className="text-ink-dim"
-				/>
+				<KindGlyph kind={asset.kind} size={16} className="text-ink-dim" />
 			)}
 		</div>
 	);
-};
+});
+RowThumbnail.displayName = "RowThumbnail";
 
-const HighlightMark: FC = () => (
-	<span
-		className="absolute top-1.5 start-1.5 flex size-5 items-center justify-center rounded-full bg-elevated"
-		title={t("ui.library.card.highlighted")}
-	>
-		<Star size={12} aria-hidden="true" className="fill-current text-accent" />
-	</span>
+/**
+ * Slim 40px internal card header for non-image editorial cards.
+ *
+ * On hover/focus-within, a trailing logical CSS mask fades the title cleanly
+ * under the floating action buttons without changing layout width.
+ */
+const CardHeaderBar: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => (
+	<div className="flex h-10 w-full shrink-0 items-center gap-2 border-b border-hairline/40 px-3">
+		<KindGlyph kind={asset.kind} size={14} className="shrink-0 text-ink-dim" />
+		<span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink group-focus-within:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] group-hover:[mask-image:linear-gradient(to_right,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-focus-within:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))] rtl:group-hover:[mask-image:linear-gradient(to_left,black_calc(100%-64px),transparent_calc(100%-6px))]">
+			{assetDisplayName(asset)}
+		</span>
+		{asset.remote ? <RemoteFileMark device={remoteDevice(asset)} /> : null}
+		{asset.favorite ? (
+			<span className="shrink-0 group-focus-within:opacity-0 group-hover:opacity-0">
+				<FavoriteMark />
+			</span>
+		) : null}
+	</div>
 );
 
 /**
- * THE AT-REST FAVOURITE MARK, AND WHY IT IS A HEART RATHER THAN A STAR.
- *
- * The top-left badge this card already draws is a STAR for `highlighted` — the
- * librarian's own signal, not the user's. A favourite painted with the same
- * glyph in the same corner would be two meanings wearing one mark, which is the
- * defect the operator reported. The heart is the user's own press (the preview's
- * toggle and the card menu write `favorite`), shown at rest in the card's
- * trailing corner so a filter can be verified by looking, not by opening.
- *
- * It is NOT a control: the press lives in the menu and the preview, one door
- * each, and a third hit target on a card whose body is a select button is how a
- * tile ends up with two presses for one pixel.
+ * Audio waveform card well: lazy-loaded near viewport (or click-to-play for
+ * remote mesh assets, matching core §5 "no per-view mesh fetch").
  */
-const FavoriteMark: FC = () => (
-	<span
-		className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated"
-		title={t("ui.library.menu.favorite")}
-		data-library-favorite-mark=""
-	>
-		<Heart size={12} aria-hidden="true" className="fill-current text-accent" />
-	</span>
-);
-
-const TagStrip: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => {
-	if (asset.tags.length === 0) return null;
-	const shown = asset.tags.slice(0, 2);
-	return (
-		<div className="flex flex-wrap items-center gap-1">
-			{shown.map((tag) => (
-				<Badge key={tag.id} variant="outline">
-					{tag.name}
-				</Badge>
-			))}
-			{asset.tags.length > shown.length && (
-				<span className="text-meta text-ink-dim">
-					+{asset.tags.length - shown.length}
-				</span>
-			)}
-		</div>
-	);
-};
-
-/**
- * The audio well: the card's picture slot holding the one shared sound player.
- *
- * WHY A WAVEFORM AND NOT A GLYPH. A sound card cannot be previewed by its
- * bytes, so the thumbnail well - the only place a card shows what the asset IS
- * - painted a speaker glyph and the reader had to open the drawer to hear it.
- * The player draws the stored envelope, plays in place, and seeks on the same
- * press every other sound seat uses; the drawer keeps the full-size player for
- * detail, not as the only way to listen.
- *
- * THE SAME TWO READS THE THUMBNAIL DOES, GATED THE SAME WAY. A page is 60
- * cards, so the content bytes and the peaks sidecar both wait for
- * `useEverInView`'s latch (`300px`, one row ahead) exactly as the image
- * thumbnail does; an unseen card costs no IPC. The well keeps the fixed 16/10
- * box in every state, so the bytes landing cannot move the grid, and the kind
- * glyph stays the fallback while there is no decodable source (a missing file,
- * a route the backend has not shipped yet).
- *
- * PEAKS ARE NOT A GATE. A 404 for the sidecar is a catalog fact, not a
- * failure: `peaks={null}` makes the player draw its flat scrubber, which is
- * still a working transport. Only bytes decide glyph-vs-player.
- */
-const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => {
+const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = memo(({ asset }) => {
 	const [wellRef, near] = useEverInView("300px");
-	/*
-	 * A PEER's sound is fetched over the mesh, so being scrolled into view is
-	 * not a reason to pull it (QA round 1, Q1-2; core §5 "no per-view mesh
-	 * fetch"). Its card shows the glyph as a Play control, and only that press
-	 * arms the read; a local card keeps reading when near, as before.
-	 */
 	const [armed, setArmed] = useState(false);
 	const wantsBytes = asset.exists && (asset.remote ? armed : near);
 	const content = useLibraryBytes(asset.id, "content", wantsBytes);
@@ -201,7 +211,7 @@ const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => {
 		<div
 			ref={wellRef}
 			data-library-audio-well=""
-			className="relative flex aspect-[16/10] w-full shrink-0 items-center justify-center overflow-hidden bg-canvas px-2"
+			className="relative flex aspect-[16/7] w-full shrink-0 items-center justify-center overflow-hidden bg-sunken/35 px-3"
 		>
 			{source ? (
 				<SoundPlayer
@@ -228,7 +238,7 @@ const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => {
 					}}
 					className="flex size-full items-center justify-center rounded-sm text-ink-dim hover:text-ink"
 				>
-					<KindGlyph kind={asset.kind} size={28} />
+					<KindGlyph kind={asset.kind} size={24} />
 				</button>
 			) : armed && content.loading ? (
 				<Spinner
@@ -238,159 +248,188 @@ const CardAudioWell: FC<{ asset: DesktopLibraryAsset }> = ({ asset }) => {
 					})}
 				/>
 			) : (
-				<KindGlyph kind={asset.kind} size={28} className="text-ink-dim" />
+				<KindGlyph kind={asset.kind} size={24} className="text-ink-dim" />
 			)}
 		</div>
 	);
-};
+});
+CardAudioWell.displayName = "CardAudioWell";
 
-/**
- * The asset's kind as the user reads it, subscribed at the leaf.
- *
- * `LibraryRow` is an expression-bodied component that `chat-sidebar-selection`
- * slices by source, so the locale subscription lives here rather than in a
- * block body there; a card or row mounted without the page above it still
- * repaints on a language change.
- */
-const KindLabel: FC<{ kind: string }> = ({ kind }) => {
-	useI18nLocale();
-	return <>{libraryKindLabel(kind)}</>;
-};
+/** Floating top-end hover actions (favorite toggle + overflow menu). */
+const CardFloatingActions: FC<{
+	asset: DesktopLibraryAsset;
+	actions: LibraryCardActions;
+	overMedia?: boolean;
+}> = ({ asset, actions, overMedia = false }) => (
+	<div className="pointer-events-none absolute top-1.5 end-1.5 z-20 flex items-center gap-1">
+		{/* Resting favorite mark on headerless image cards */}
+		{overMedia && asset.favorite && (
+			<span className="group-focus-within:hidden group-hover:hidden">
+				<FavoriteMark />
+			</span>
+		)}
+		<div className="invisible pointer-events-auto flex items-center gap-0.5 rounded-md bg-elevated/95 p-0.5 group-focus-within:visible group-hover:visible [@media(pointer:coarse)]:visible">
+			<Tooltip
+				content={
+					asset.favorite
+						? t("ui.library.menu.unfavorite")
+						: t("ui.library.menu.favorite")
+				}
+			>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-pressed={asset.favorite}
+					aria-label={
+						asset.favorite
+							? t("ui.library.menu.unfavorite")
+							: t("ui.library.menu.favorite")
+					}
+					onClick={(event) => {
+						event.stopPropagation();
+						actions.onToggleFavorite(asset);
+					}}
+					className="size-6 rounded-xs"
+				>
+					<Heart
+						size={13}
+						aria-hidden="true"
+						className={asset.favorite ? "fill-current text-accent" : undefined}
+					/>
+				</Button>
+			</Tooltip>
+			<LibraryAssetMenu
+				asset={asset}
+				onAsk={() => actions.onAsk(asset)}
+				onEditMetadata={() => actions.onEditMetadata(asset)}
+				onEditTags={() => actions.onEditTags(asset)}
+				onToggleFavorite={() => actions.onToggleFavorite(asset)}
+				onOpenConversation={actions.onOpenConversation}
+				onFilterSession={actions.onFilterSession}
+				triggerClassName="size-6 rounded-xs"
+			/>
+		</div>
+	</div>
+);
 
-/** One grid tile. */
+/** One editorial grid card. */
 export const LibraryCard: FC<
 	LibraryCardActions & { asset: DesktopLibraryAsset; selected: boolean }
-> = ({ asset, selected, ...actions }) => {
-	/*
-	 * THE AUDIO CARD IS THREE SIBLING CONTROLS, NOT ONE. The player's transport
-	 * buttons cannot live inside the select button: a button inside a button is
-	 * invalid, focus order becomes ambiguous, and the play press would also
-	 * select the asset and navigate the grid away from itself. So for audio the
-	 * well (and its player) sits beside the select button instead of inside it,
-	 * while the title area keeps the whole-card press. Every other kind keeps
-	 * the original single-button card: their picture is inert, so nothing needs
-	 * splitting. The overflow menu stays the third sibling, on both shapes.
-	 */
-	const audio = asset.kind === "audio";
-	const details = (
-		<div className="flex w-full flex-col gap-1 p-3">
-			<span className="line-clamp-1 text-body-sm font-medium text-ink">
-				{assetDisplayName(asset)}
-			</span>
-			<span className="line-clamp-1 text-meta text-ink-dim">
-				{assetSubtitle(asset)}
-			</span>
-			<div className="flex items-center gap-2 text-meta text-ink-muted">
-				<span className="truncate">
-					<KindLabel kind={asset.kind} />
-				</span>
-				<span aria-hidden="true">·</span>
-				{/* <bdi>: in an RTL locale a bare "2.4 kB" paints as "kB 2.4" (digit,
-				 * neutral space, Latin letter); the size is its own isolate. */}
-				<span>
-					<bdi>{formatBytes(asset.size_bytes)}</bdi>
-				</span>
-				{asset.duration_s ? (
-					<>
-						<span aria-hidden="true">·</span>
-						<span>{formatDuration(asset.duration_s)}</span>
-					</>
-				) : null}
-			</div>
-			<TagStrip asset={asset} />
-			{asset.occurrences[0]?.session_title && (
-				<span className="flex min-w-0 items-center gap-1 text-meta text-ink-dim">
-					<MessagesSquare size={12} aria-hidden="true" />
-					<span className="truncate">{asset.occurrences[0].session_title}</span>
-				</span>
-			)}
-			<div className="flex items-center justify-between gap-2 pt-1">
-				<OriginBadge group={asset.origin_group} />
-				<div className="flex items-center gap-2">
-					{asset.session_count > 1 && (
-						<span className="text-meta text-ink-dim">
-							{t("ui.library.card.conversations", {
-								count: asset.session_count,
-							})}
-						</span>
-					)}
-					{asset.remote ? (
-						<RemoteFileMark device={remoteDevice(asset)} />
-					) : null}
-					{asset.favorite && <FavoriteMark />}
-				</div>
-			</div>
-		</div>
-	);
-	const select = (
-		<button
-			type="button"
-			onClick={() => actions.onSelect(asset.id)}
-			aria-pressed={selected}
-			className="flex w-full flex-1 flex-col text-start focus-visible:outline-offset-2"
-		>
-			{audio ? null : (
-				<div className="relative">
-					<CardPicture asset={asset} large />
-					{asset.highlighted && <HighlightMark />}
-				</div>
-			)}
-			{details}
-		</button>
-	);
+> = memo(({ asset, selected, ...actions }) => {
+	const isImage = asset.kind === "image";
+	const isAudio = asset.kind === "audio";
+	const handlePrefetch = actions.onPrefetch
+		? () => actions.onPrefetch?.(asset.id)
+		: undefined;
+
 	return (
 		<article
 			data-library-card-id={asset.id}
 			data-glass-block=""
+			onPointerEnter={handlePrefetch}
 			className={cn(
-				"group relative flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface",
+				"group relative flex flex-col overflow-hidden rounded-2xl border border-hairline/60 bg-surface",
 				selected && rowCurrent,
 			)}
 		>
-			{audio && (
-				<div className="relative">
-					<CardAudioWell asset={asset} />
-					{asset.highlighted && <HighlightMark />}
-				</div>
-			)}
-			{select}
-			<div className="invisible absolute top-1.5 end-1.5 group-focus-within:visible group-hover:visible [@media(pointer:coarse)]:visible">
-				<LibraryAssetMenu
-					asset={asset}
-					onAsk={() => actions.onAsk(asset)}
-					onEditMetadata={() => actions.onEditMetadata(asset)}
-					onEditTags={() => actions.onEditTags(asset)}
-					onToggleFavorite={() => actions.onToggleFavorite(asset)}
-					onOpenConversation={actions.onOpenConversation}
-					onFilterSession={actions.onFilterSession}
-					triggerClassName="bg-elevated"
-				/>
-			</div>
+			{/*
+			 * Primary select control is ALWAYS a direct `> button` child so card
+			 * activation and keyboard navigation stay uniform across every kind.
+			 * For audio, only the 40px header is the select button; the waveform
+			 * well sits below as a sibling so Play/Seek never trigger selection.
+			 */}
+			<button
+				type="button"
+				onClick={() => actions.onSelect(asset.id)}
+				onFocus={handlePrefetch}
+				aria-pressed={selected}
+				className="flex w-full flex-col text-start focus-visible:outline-offset-[-2px]"
+			>
+				<span className="sr-only">
+					{assetDisplayName(asset)} — <KindLabel kind={asset.kind} />
+				</span>
+				{isImage ? (
+					<div className="relative w-full">
+						<ImageCardPreview asset={asset} />
+						{asset.highlighted && (
+							<div className="pointer-events-none absolute top-2 start-2 z-10">
+								<HighlightMark />
+							</div>
+						)}
+						{asset.remote && (
+							<div className="pointer-events-none absolute start-2 bottom-2 z-10">
+								<RemoteFileMark device={remoteDevice(asset)} />
+							</div>
+						)}
+					</div>
+				) : isAudio ? (
+					<CardHeaderBar asset={asset} />
+				) : (
+					<>
+						<CardHeaderBar asset={asset} />
+						<LibraryCardPreview asset={asset} />
+					</>
+				)}
+			</button>
+
+			{isAudio && <CardAudioWell asset={asset} />}
+
+			{/* Soft zero-layout-shift hover veil */}
+			<span
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-0 z-10 rounded-2xl bg-ink/[0.025] opacity-0 transition-opacity duration-fast group-hover:opacity-100 dark:bg-ink/[0.04]"
+			/>
+
+			<CardFloatingActions
+				asset={asset}
+				actions={actions}
+				overMedia={isImage}
+			/>
 		</article>
 	);
-};
+});
+LibraryCard.displayName = "LibraryCard";
 
-/** One list row: the dense view for names and documents. */
+/** One sleek compact 48px list row (`@container` responsive columns). */
 export const LibraryRow: FC<
-	LibraryCardActions & { asset: DesktopLibraryAsset; selected: boolean }
-> = ({ asset, selected, ...actions }) => (
-	<article
-		data-library-card-id={asset.id}
-		data-glass-block=""
-		className={cn(
-			"group relative flex items-center gap-3 rounded-md border border-hairline bg-surface px-3 py-2",
-			selected && rowCurrent,
-		)}
-	>
-		<button
-			type="button"
-			onClick={() => actions.onSelect(asset.id)}
-			aria-pressed={selected}
-			className="flex min-w-0 flex-1 items-center gap-3 text-start"
+	LibraryCardActions & {
+		asset: DesktopLibraryAsset;
+		selected: boolean;
+		nowMs?: number;
+	}
+> = memo(({ asset, selected, nowMs, ...actions }) => {
+	const handlePrefetch = actions.onPrefetch
+		? () => actions.onPrefetch?.(asset.id)
+		: undefined;
+	const subtitle = assetSubtitle(asset);
+	const displayName = assetDisplayName(asset);
+	const showSubtitle = Boolean(subtitle && subtitle !== displayName);
+	const visibleTags = asset.tags.slice(0, 2);
+	const dateText = nowMs
+		? relativeTime(asset.last_seen_at || asset.modified_at, nowMs)
+		: absoluteDate(asset.modified_at || asset.last_seen_at);
+
+	return (
+		<article
+			data-library-card-id={asset.id}
+			data-glass-block=""
+			onPointerEnter={handlePrefetch}
+			className={cn(
+				"group relative flex h-12 items-center gap-3 rounded-lg border border-hairline/50 bg-surface px-2.5",
+				selected && rowCurrent,
+			)}
 		>
-			<CardPicture asset={asset} />
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<span className="flex items-center gap-1.5 truncate text-body-sm font-medium text-ink">
+			<button
+				type="button"
+				onClick={() => actions.onSelect(asset.id)}
+				onFocus={handlePrefetch}
+				aria-pressed={selected}
+				className="flex min-w-0 flex-1 items-center gap-3 text-start focus-visible:outline-offset-1"
+			>
+				<RowThumbnail asset={asset} />
+
+				{/* Name + optional muted filename */}
+				<div className="flex min-w-0 flex-1 items-center gap-2">
 					{asset.highlighted && (
 						<Star
 							size={12}
@@ -398,118 +437,213 @@ export const LibraryRow: FC<
 							className="shrink-0 fill-current text-accent"
 						/>
 					)}
-					{assetDisplayName(asset)}
-				</span>
-				<span className="truncate text-meta text-ink-dim">
-					{assetSubtitle(asset)}
-				</span>
-			</div>
-			<div className="flex shrink-0 items-center gap-3 text-meta text-ink-muted">
-				<TagStrip asset={asset} />
-				<span>
+					<span className="truncate text-body-sm font-medium text-ink">
+						{displayName}
+					</span>
+					{showSubtitle && (
+						<span className="hidden min-w-0 truncate text-meta text-ink-dim @[580px]:inline">
+							{subtitle}
+						</span>
+					)}
+				</div>
+
+				{/* Fixed-width inline tags column so trailing columns stay aligned */}
+				<div className="hidden w-36 shrink-0 items-center justify-end gap-1 @[680px]:flex">
+					{visibleTags.map((tag) => (
+						<span
+							key={tag.id}
+							className="max-w-20 truncate rounded-sm bg-sunken/80 px-1.5 py-0.5 text-meta text-ink-muted"
+						>
+							{tag.name}
+						</span>
+					))}
+					{asset.tags.length > visibleTags.length && (
+						<span className="text-meta tabular-nums text-ink-dim">
+							+{asset.tags.length - visibleTags.length}
+						</span>
+					)}
+				</div>
+
+				{/* Kind */}
+				<span className="w-24 shrink-0 truncate text-meta text-ink-muted max-sm:sr-only">
 					<KindLabel kind={asset.kind} />
 				</span>
-				<span>
+
+				{/* Source */}
+				<span className="hidden w-20 shrink-0 truncate text-meta text-ink-dim @[780px]:block">
+					{t(originGroupLabelKey(asset.origin_group))}
+				</span>
+
+				{/* Date */}
+				<span className="hidden w-20 shrink-0 text-end text-meta tabular-nums text-ink-dim @[900px]:block">
+					{dateText}
+				</span>
+
+				{/* Size */}
+				<span className="w-16 shrink-0 text-end text-meta tabular-nums text-ink-dim">
 					<bdi>{formatBytes(asset.size_bytes)}</bdi>
 				</span>
-				<OriginBadge group={asset.origin_group} />
-				{asset.remote ? <RemoteFileMark device={remoteDevice(asset)} /> : null}
-				{asset.favorite && <FavoriteMark />}
-			</div>
-		</button>
-		<LibraryAssetMenu
-			asset={asset}
-			onAsk={() => actions.onAsk(asset)}
-			onEditMetadata={() => actions.onEditMetadata(asset)}
-			onEditTags={() => actions.onEditTags(asset)}
-			onToggleFavorite={() => actions.onToggleFavorite(asset)}
-			onOpenConversation={actions.onOpenConversation}
-			onFilterSession={actions.onFilterSession}
-		/>
-	</article>
-);
 
-/** The grid, its pagination sentinel, and the loading tail. */
+				{asset.remote ? <RemoteFileMark device={remoteDevice(asset)} /> : null}
+				<span className="flex w-5 shrink-0 items-center justify-center">
+					{asset.favorite ? <FavoriteMark /> : null}
+				</span>
+			</button>
+
+			<LibraryAssetMenu
+				asset={asset}
+				onAsk={() => actions.onAsk(asset)}
+				onEditMetadata={() => actions.onEditMetadata(asset)}
+				onEditTags={() => actions.onEditTags(asset)}
+				onToggleFavorite={() => actions.onToggleFavorite(asset)}
+				onOpenConversation={actions.onOpenConversation}
+				onFilterSession={actions.onFilterSession}
+			/>
+		</article>
+	);
+});
+LibraryRow.displayName = "LibraryRow";
+
+/** The masonry grid / compact list, pagination sentinel, and loading tail. */
 export const LibraryGrid: FC<
 	LibraryCardActions & {
 		assets: DesktopLibraryAsset[];
 		selectedId: string | null;
 		view: "grid" | "list";
+		nowMs?: number;
 		hasMore: boolean;
 		loadingMore: boolean;
 		onLoadMore: () => void;
 	}
-> = ({
-	assets,
-	selectedId,
-	view,
-	hasMore,
-	loadingMore,
-	onLoadMore,
-	...actions
-}) => {
-	const sentinel = useRef<HTMLDivElement>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the observer re-arms when the page tail or its availability changes.
-	useEffect(() => {
-		const node = sentinel.current;
-		if (!node || !hasMore) return;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) onLoadMore();
-			},
-			{ rootMargin: "600px 0px" },
+> = memo(
+	({
+		assets,
+		selectedId,
+		view,
+		nowMs,
+		hasMore,
+		loadingMore,
+		onLoadMore,
+		...actions
+	}) => {
+		const containerRef = useRef<HTMLDivElement>(null);
+		const sentinel = useRef<HTMLDivElement>(null);
+		const [gridWidth, setGridWidth] = useState(0);
+
+		useLayoutEffect(() => {
+			if (view !== "grid") return;
+			const node = containerRef.current;
+			if (!node) return;
+			const updateWidth = (next: number) => {
+				setGridWidth((prev) => (Math.abs(prev - next) < 4 ? prev : next));
+			};
+			updateWidth(node.getBoundingClientRect().width);
+			const observer = new ResizeObserver((entries) => {
+				const entry = entries[0];
+				if (entry) updateWidth(entry.contentRect.width);
+			});
+			observer.observe(node);
+			return () => observer.disconnect();
+		}, [view]);
+
+		const columnCount = masonryColumnCount(gridWidth);
+		const columns = useMemo(
+			() =>
+				view === "grid" ? distributeMasonryColumns(assets, columnCount) : [],
+			[assets, columnCount, view],
 		);
-		observer.observe(node);
-		return () => observer.disconnect();
-	}, [hasMore, onLoadMore, assets.length]);
 
-	return (
-		<div className="flex flex-col gap-4">
-			{view === "grid" ? (
-				<div className="grid grid-cols-[repeat(auto-fill,minmax(208px,1fr))] gap-4">
-					{assets.map((asset) => (
-						<LibraryCard
-							key={asset.id}
-							asset={asset}
-							selected={asset.id === selectedId}
-							{...actions}
-						/>
-					))}
-				</div>
-			) : (
-				<div className="flex flex-col gap-1.5">
-					{assets.map((asset) => (
-						<LibraryRow
-							key={asset.id}
-							asset={asset}
-							selected={asset.id === selectedId}
-							{...actions}
-						/>
-					))}
-				</div>
-			)}
-			<div ref={sentinel} className="flex justify-center py-6">
-				{loadingMore && (
-					<span className="flex items-center gap-2 text-body-sm text-ink-muted">
-						<LoaderCircle
-							size={14}
-							aria-hidden="true"
-							className="motion-safe:animate-spin"
-						/>
-						{t("ui.library.grid.loading_more")}
-					</span>
+		// biome-ignore lint/correctness/useExhaustiveDependencies: re-arm observer when tail availability or length changes.
+		useEffect(() => {
+			const node = sentinel.current;
+			if (!node || !hasMore) return;
+			const observer = new IntersectionObserver(
+				(entries) => {
+					if (entries.some((entry) => entry.isIntersecting)) onLoadMore();
+				},
+				{ rootMargin: "600px 0px" },
+			);
+			observer.observe(node);
+			return () => observer.disconnect();
+		}, [hasMore, onLoadMore, assets.length]);
+
+		return (
+			<div ref={containerRef} className="@container flex flex-col gap-4">
+				{view === "grid" ? (
+					<div
+						data-library-masonry=""
+						data-library-columns={columnCount}
+						className="flex items-start gap-3 sm:gap-4"
+					>
+						{columns.map((column, colIndex) => (
+							<div
+								// biome-ignore lint/suspicious/noArrayIndexKey: fixed column slot indices
+								key={colIndex}
+								className="flex min-w-0 flex-1 flex-col gap-3 sm:gap-4"
+							>
+								{column.map((asset) => (
+									<LibraryCard
+										key={asset.id}
+										asset={asset}
+										selected={asset.id === selectedId}
+										{...actions}
+									/>
+								))}
+							</div>
+						))}
+					</div>
+				) : (
+					<div className="flex flex-col gap-1.5">
+						{assets.map((asset) => (
+							<LibraryRow
+								key={asset.id}
+								asset={asset}
+								selected={asset.id === selectedId}
+								nowMs={nowMs}
+								{...actions}
+							/>
+						))}
+					</div>
 				)}
-				{!loadingMore && hasMore && (
-					<Button variant="ghost" size="sm" onClick={onLoadMore}>
-						{t("ui.library.grid.load_more")}
-					</Button>
-				)}
+				<div ref={sentinel} className="flex justify-center py-6">
+					{loadingMore && (
+						<span className="flex items-center gap-2 text-body-sm text-ink-muted">
+							<LoaderCircle
+								size={14}
+								aria-hidden="true"
+								className="motion-safe:animate-spin"
+							/>
+							{t("ui.library.grid.loading_more")}
+						</span>
+					)}
+					{!loadingMore && hasMore && (
+						<Button variant="ghost" size="sm" onClick={onLoadMore}>
+							{t("ui.library.grid.load_more")}
+						</Button>
+					)}
+				</div>
 			</div>
-		</div>
-	);
-};
+		);
+	},
+);
+LibraryGrid.displayName = "LibraryGrid";
 
-/** The first-page skeleton: the same geometry as the populated grid. */
+const SKELETON_ASPECTS = [
+	"aspect-[4/5]",
+	"aspect-[16/9]",
+	"aspect-[4/3]",
+	"aspect-[4/5]",
+	"aspect-[16/9]",
+	"aspect-[3/4]",
+	"aspect-[4/3]",
+	"aspect-[4/5]",
+	"aspect-[16/9]",
+	"aspect-[4/5]",
+	"aspect-[4/3]",
+	"aspect-[16/9]",
+] as const;
+
+/** The first-page skeleton matching the editorial masonry & compact list rhythm. */
 export const LibraryGridSkeleton: FC<{ view: "grid" | "list" }> = ({
 	view,
 }) => {
@@ -520,17 +654,15 @@ export const LibraryGridSkeleton: FC<{ view: "grid" | "list" }> = ({
 				aria-hidden="true"
 				data-library-skeleton=""
 			>
-				{Array.from({ length: 8 }, (_, index) => (
+				{Array.from({ length: 10 }, (_, index) => (
 					<div
-						// biome-ignore lint/suspicious/noArrayIndexKey: a skeleton has no identity beyond its slot.
+						// biome-ignore lint/suspicious/noArrayIndexKey: static skeleton slot
 						key={index}
-						className="flex h-28 items-center gap-3 rounded-md border border-hairline bg-surface px-3"
+						className="flex h-12 items-center gap-3 rounded-lg border border-hairline/50 bg-surface px-2.5"
 					>
-						<div className="h-24 w-32 rounded-sm bg-sunken" />
-						<div className="flex flex-1 flex-col gap-2">
-							<div className="h-3 w-1/3 rounded-xs bg-sunken" />
-							<div className="h-3 w-1/2 rounded-xs bg-sunken" />
-						</div>
+						<div className="size-9 shrink-0 rounded-md bg-sunken" />
+						<div className="h-3 w-1/3 rounded-xs bg-sunken" />
+						<div className="ms-auto h-3 w-16 rounded-xs bg-sunken" />
 					</div>
 				))}
 			</div>
@@ -538,21 +670,27 @@ export const LibraryGridSkeleton: FC<{ view: "grid" | "list" }> = ({
 	}
 	return (
 		<div
-			className="grid grid-cols-[repeat(auto-fill,minmax(208px,1fr))] gap-4"
+			className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] items-start gap-3 sm:gap-4"
 			aria-hidden="true"
 			data-library-skeleton=""
 		>
-			{Array.from({ length: 12 }, (_, index) => (
+			{SKELETON_ASPECTS.map((aspectClass, index) => (
 				<div
-					// biome-ignore lint/suspicious/noArrayIndexKey: a skeleton has no identity beyond its slot.
+					// biome-ignore lint/suspicious/noArrayIndexKey: static skeleton slot
 					key={index}
-					className="flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface"
+					className={cn(
+						"overflow-hidden rounded-2xl border border-hairline/50 bg-surface",
+						aspectClass,
+					)}
 				>
-					<div className="aspect-[16/10] bg-sunken" />
-					<div className="flex flex-col gap-2 p-3">
+					<div className="h-10 border-b border-hairline/30 px-3 flex items-center gap-2">
+						<div className="size-3.5 rounded-xs bg-sunken" />
 						<div className="h-3 w-2/3 rounded-xs bg-sunken" />
-						<div className="h-3 w-1/2 rounded-xs bg-sunken" />
-						<div className="h-3 w-1/3 rounded-xs bg-sunken" />
+					</div>
+					<div className="flex flex-col gap-2 p-3.5">
+						<div className="h-3 w-3/4 rounded-xs bg-sunken/80" />
+						<div className="h-3 w-full rounded-xs bg-sunken/60" />
+						<div className="h-3 w-1/2 rounded-xs bg-sunken/60" />
 					</div>
 				</div>
 			))}

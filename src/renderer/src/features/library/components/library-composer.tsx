@@ -78,8 +78,8 @@ import type { FC } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopRequest } from "../../../../../shared/desktop-contract";
 import type { DesktopLibraryAsset } from "../../../../../shared/desktop-control-contract";
+import { requestLibraryContent } from "../hooks/library-media-cache";
 import {
-	useLibraryBytes,
 	useLinkAssetChat,
 	useUnlinkAssetChat,
 } from "../hooks/use-library-queries";
@@ -205,12 +205,6 @@ export const LibraryComposer: FC<LibraryComposerProps> = ({
 	const linkFailed = linkFailedFor === asset.id;
 	const link = useLinkAssetChat();
 	const unlink = useUnlinkAssetChat();
-	/*
-	 * Only an image needs bytes at send time. The hook stays disabled for every
-	 * other kind, so selecting a document does not download it twice (the viewer
-	 * already has the bytes).
-	 */
-	const image = useLibraryBytes(asset.id, "content", asset.kind === "image");
 
 	/*
 	 * ONE KEY IS ONE DRAFT. Before a session exists the key is the asset's own
@@ -260,7 +254,18 @@ export const LibraryComposer: FC<LibraryComposerProps> = ({
 		const streaming = liveStreaming ?? frontend?.streaming === true;
 		let target: string | null = sessionId;
 		try {
-			const extra = imageAttachment(asset, image.bytes, image.mimeType);
+			/*
+			 * Lazily resolve full image bytes only when the user actually sends a
+			 * message — hitting the shared LRU content cache populated by ImageViewer
+			 * instead of eagerly downloading every clicked image on mount.
+			 */
+			let extra: string | null = null;
+			if (asset.kind === "image") {
+				const resolved = await requestLibraryContent(asset.id);
+				if (resolved.kind === "ok") {
+					extra = imageAttachment(asset, resolved.bytes, resolved.mimeType);
+				}
+			}
 			const { images, files, failures, overflow, fileOverflow } =
 				await encodeAttachments(
 					extra ? [...attachments, extra] : attachments,

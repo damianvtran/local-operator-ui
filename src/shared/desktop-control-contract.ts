@@ -903,6 +903,79 @@ export type DesktopLibraryOccurrence = {
 	label: string | null;
 };
 
+/**
+ * Structured per-kind card preview metadata returned inside `asset.preview.meta`.
+ *
+ * Strictly additive: older backends omit `meta`, `snippet`, and `has_thumbnail`,
+ * and every card renderer degrades cleanly without making extra IPC calls.
+ */
+export type DesktopLibraryPreviewMeta =
+	| {
+			format: "markdown";
+			headings?: string[];
+			lines?: string[];
+			line_count?: number;
+			word_count?: number;
+	  }
+	| {
+			format: "code";
+			language?: string;
+			lines?: string[];
+			line_count?: number;
+	  }
+	| {
+			format: "text";
+			lines?: string[];
+			line_count?: number;
+	  }
+	| {
+			format: "spreadsheet";
+			sheet_name?: string;
+			sheet_count?: number;
+			headers?: string[];
+			rows?: string[][];
+			row_count?: number;
+			col_count?: number;
+	  }
+	| {
+			format: "pdf";
+			pages?: number;
+			title?: string;
+			excerpt?: string;
+	  }
+	| {
+			format: "pptx";
+			slide_count?: number;
+			title?: string;
+			excerpt?: string;
+	  }
+	| {
+			format: "docx";
+			headings?: string[];
+			excerpt?: string;
+	  }
+	| {
+			format: "html";
+			title?: string;
+			excerpt?: string;
+	  };
+
+export type DesktopLibraryPreview = {
+	state: "ready" | "unsupported";
+	mime_type: string | null;
+	pages: number | null;
+	/** Additive plain-text card excerpt (<= 600 chars). Absent on older backends. */
+	snippet?: string | null;
+	/** Additive structured per-kind card metadata (<= 2 KiB JSON). Absent on older backends. */
+	meta?: DesktopLibraryPreviewMeta | null;
+	/**
+	 * True when `/thumbnail` serves a cached raster preview for this asset
+	 * (images, plus PPTX/DOCX with embedded `docProps/thumbnail.*`).
+	 * Absent on older backends -> UI falls back to `asset.kind === "image"`.
+	 */
+	has_thumbnail?: boolean;
+};
+
 /** One catalog row, as `library.list` and `library.get` answer it. */
 export type DesktopLibraryAsset = {
 	id: string;
@@ -936,11 +1009,7 @@ export type DesktopLibraryAsset = {
 	occurrences: DesktopLibraryOccurrence[];
 	session_count: number;
 	chat: { session_id: string; title: string; updated_at: number } | null;
-	preview: {
-		state: "ready" | "unsupported";
-		mime_type: string | null;
-		pages: number | null;
-	};
+	preview: DesktopLibraryPreview;
 	organized: {
 		at: number;
 		by: string | null;

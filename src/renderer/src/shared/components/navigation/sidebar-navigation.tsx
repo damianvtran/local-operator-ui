@@ -32,6 +32,10 @@ import { newChatCurrent } from "@features/chat/draft-rows";
 import { newChatShortcutCap } from "@features/chat/new-chat-shortcut";
 import { openConversation } from "@features/chat/open-conversation";
 import {
+	prefetchLibraryListing,
+	preloadLibraryPage,
+} from "@features/library/hooks/use-library-queries";
+import {
 	useMeshApprovals,
 	waitingApprovalCount,
 } from "@features/mesh/mesh-approvals";
@@ -81,6 +85,7 @@ import {
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
+import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useCurrentView } from "@shared/hooks/use-route-params";
 import { isolateLtr } from "@shared/i18n/isolate-ltr";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
@@ -233,6 +238,8 @@ type NavItem = {
 	 * row's own key in the list.
 	 */
 	onSelect?: () => void;
+	/** Optional hover/focus route + data warmer (used by Library). */
+	onWarm?: () => void;
 };
 
 /**
@@ -373,6 +380,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const rtl = useTextDirection() === "rtl";
 	const navigate = useNavigate();
+	const queryClient = useOptionalQueryClient();
 	const currentView = useCurrentView();
 	const { expanded } = useSidebarFrame();
 	/*
@@ -675,12 +683,19 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * above the things they own. Gated on `features.library`.
 	 */
 	if (libraryEnabled) {
+		const warmLibrary = () => {
+			preloadLibraryPage();
+			if (queryClient.provided) {
+				void prefetchLibraryListing(queryClient.client);
+			}
+		};
 		destinationItems.set("library", {
 			icon: LibraryBig,
 			label: t("ui.library.page.title"),
 			path: "/library",
 			isActive: currentView === "library",
 			tourTag: "nav-item-library",
+			onWarm: warmLibrary,
 		});
 	}
 	/*
@@ -1551,6 +1566,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					if (item.onSelect) item.onSelect();
 					else navigate(item.path);
 				}}
+				onPointerEnter={item.onWarm}
+				onFocus={item.onWarm}
 				onPointerDown={
 					canCustomise ? (event) => startRowDrag(id, event) : undefined
 				}
