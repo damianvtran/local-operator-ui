@@ -7360,10 +7360,10 @@ export function applyEvent(
 				 * `local` clears — the owner has the message, and the store's
 				 * unknown-outcome arm reads exactly that (`peekLocalEcho` === "owner"
 				 * is its delivered test) — but `provisional` stays, and the stamp
-				 * stays OFF the client clock: on a reconnect these frames replay
-				 * BEFORE the snapshot's page, and letting the swap end the hold is
-				 * what sorted the echo above the page's pre-send rows. The durable
-				 * row still ends the hold by replacing the record entirely.
+				 * stays unchanged: on a reconnect these frames replay BEFORE the
+				 * snapshot's page, and letting the swap end the hold is what sorted
+				 * the echo above the page's pre-send rows. The durable row still ends
+				 * the hold by replacing the record entirely.
 				 */
 				const keepsHold =
 					current?.kind === "user" && current.provisional === true;
@@ -7399,10 +7399,15 @@ export function applyEvent(
 				return upsert(state, {
 					kind: "user",
 					id: messageId,
-					// `monotonicStamp` on live frames (and held echoes) ensures a lagging
-					// client clock never lifts a newly started row above earlier history,
-					// while seeded replays keep their historical `seededClock`.
-					ts: keepsHold || !options.seed ? monotonicStamp(state, now) : now,
+					// A restatement has no journal instant. Stamping a painted user at
+					// receipt moved old messages to the tail on the next bounded merge.
+					// Only mint a stamp for a newly observed user, never for the same ID.
+					ts:
+						current?.kind === "user"
+							? current.ts
+							: options.seed
+								? now
+								: monotonicStamp(state, now),
 					text,
 					images: extractImages(
 						message,

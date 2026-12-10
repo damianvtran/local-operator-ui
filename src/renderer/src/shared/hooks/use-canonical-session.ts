@@ -1409,6 +1409,7 @@ type WalkSeam = {
 	hasMore: boolean;
 	joined: boolean;
 	reachedHeld: boolean;
+	echoBeforeMs: number;
 };
 
 /** A reconcile that is not a label read: connect to the painted rows and to what the pane held, nothing more. */
@@ -2839,6 +2840,17 @@ function markPageBorn(
  */
 const SAFE_AROUND_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
+// These facts only license asking for the ID. Only a page carrying the ID
+// can promote the echo: the renderer's stamp is not journal order.
+type EchoProbe = { beforeMs?: number; resumed?: TranscriptState["index"] };
+
+function echoWindowStartMs(page: DesktopHistoryPage): number {
+	if (!page.has_more || page.cursor_missing) return 0;
+	const row = Math.round((page.entries[0]?.ts ?? 0) * 1000);
+	const span = Math.round((page.collapsed_segments?.[0]?.first_ts ?? 0) * 1000);
+	return row > 0 && span > 0 ? Math.min(row, span) : row || span;
+}
+
 /**
  * Settle passes (one per run ending or snapshot) an unsettled echo may cost
  * before the pane stops asking the owner about it.
@@ -3294,7 +3306,9 @@ export function useCanonicalSessionStream(
 	 * always the latest closure, so a settle asked for by a snapshot runs for
 	 * the session on screen.
 	 */
-	const settleHeldEchoesRef = useRef<() => Promise<void>>(async () => {});
+	const settleHeldEchoesRef = useRef<(probe?: EchoProbe) => Promise<void>>(
+		async () => {},
+	);
 	const commitView = useCallback(
 		(
 			update: (current: CanonicalSessionView) => CanonicalSessionView,
@@ -4076,6 +4090,7 @@ export function useCanonicalSessionStream(
 				hasMore: false,
 				joined: false,
 				reachedHeld: held.size === 0,
+				echoBeforeMs: 0,
 			};
 			const epochAtStart = viewRef.current.transcript.viewEpoch;
 			const handedOff = await walkPages(
@@ -4091,10 +4106,15 @@ export function useCanonicalSessionStream(
 			if (
 				handedOff ||
 				generationRef.current !== generation ||
-				seam.reachedHeld ||
 				viewRef.current.transcript.viewEpoch !== epochAtStart
 			)
 				return handedOff;
+			// Some snapshots owe the existing tail walk (e.g. an empty or
+			// cursor-missing page). Let the whole walk carry the echo first;
+			// its last bounded page can then expose the same stale-echo debt.
+			if (seam.echoBeforeMs > 0 && viewRef.current.frontend?.streaming === true)
+				void settleHeldEchoesRef.current({ beforeMs: seam.echoBeforeMs });
+			if (seam.reachedHeld) return handedOff;
 			/*
 			 * A BATCH THAT ALREADY TOUCHES WHAT THE PANE HELD IS ONE BLOCK, so a chain
 			 * joined to it is joined to the held rows too, whatever else ended the walk.
@@ -4738,6 +4758,7 @@ export function useCanonicalSessionStream(
 									}
 								: null;
 				if (oldestEdge) seam.oldest = oldestEdge;
+				seam.echoBeforeMs = echoWindowStartMs(page);
 				seam.hasMore = page.has_more;
 				seam.joined = joined;
 				seam.reachedHeld = reachedHeld;
@@ -5222,6 +5243,8 @@ export function useCanonicalSessionStream(
 
 			let nextHydratedFromCold = hydratedFromColdRef.current;
 			let warmedFromCold = false;
+			let settleIdle = false;
+			let probe: EchoProbe | undefined;
 			commitView((current) => {
 				// Copy-on-write: keep `current` identity until a view field actually changes.
 				let next = current;
@@ -5484,6 +5507,10 @@ export function useCanonicalSessionStream(
 							};
 							nextHydratedFromCold = resumedCold;
 							warmedFromCold = false;
+							// No page is coming. Check only acknowledged echoes carried
+							// from the paint, never a send made during this attach.
+							const resumed = readPaint(sessionId)?.transcript.index;
+							if (resumed) probe = { ...probe, resumed };
 							snapshotted = true;
 							replayTranscript = null;
 						}
@@ -5525,6 +5552,12 @@ export function useCanonicalSessionStream(
 								pageUsable &&
 								(snapshot.history.entries.length > 0 ||
 									(snapshot.history.collapsed_segments?.length ?? 0) > 0);
+							if (snapshot.frontend.snapshot.streaming === false) {
+								settleIdle = true;
+							} else if (pageProvesHistory) {
+								const beforeMs = echoWindowStartMs(snapshot.history);
+								if (beforeMs > 0) probe = { ...probe, beforeMs };
+							}
 							// Order matters and is the contract: replayed events, then
 							// the durable page (authoritative for every id it names),
 							// then the live seed for the turn still in flight.
@@ -6331,29 +6364,11 @@ export function useCanonicalSessionStream(
 					batchEdge,
 				);
 			}
-			/*
-			 * A SNAPSHOT'S PAGE IS IN: ask the owner about a send it left unsettled
-			 * (agent review round 1, R4). A queued send drained and answered while
-			 * the user was on another conversation has no round ending left to
-			 * settle it here, and the switch-back page (`through_id=<history_cursor>`
-			 * or a tail) can stop short of its row — so the press-time label would
-			 * stand for good once the session went idle. So only a snapshot that
-			 * says the owner is IDLE asks: while it is streaming, the run in
-			 * flight ends with an `agent_end` here and that ending asks
-			 * (`runsEnded`), so asking now as well would pay a read the ending
-			 * pays anyway. Asked only AFTER the page was committed, so a page that
-			 * carried the row costs nothing, and the settle itself reads nothing
-			 * when no echo is unsettled: a plain mount or a switch-back with
-			 * nothing pending keeps its read budget (`reconnect-page-gap.test.mjs`).
-			 */
-			if (
-				frames.some(
-					(frame) =>
-						frame.type === "snapshot" &&
-						frame.payload.frontend.snapshot.streaming === false,
-				)
-			)
-				void settleHeldEchoesRef.current();
+			// Check after authority folds: if the page or replay carried the ID,
+			// there is no debt. An old opener can outlive the window with no older
+			// row to discharge it; do not make it wait for an unrelated busy run.
+			if (settleIdle) void settleHeldEchoesRef.current();
+			else if (probe) void settleHeldEchoesRef.current(probe);
 			// Witness the actual flush, not the wire callback that only enqueued
 			// frames. React/CSS settlement is a separate driver observation AFTER
 			// this completion; no payload or model value enters the witness.
@@ -9016,18 +9031,13 @@ export function useCanonicalSessionStream(
 	 * `applyHistoryPage` ends the hold by carriage, exactly as a tail read that
 	 * happened to reach it would.
 	 *
-	 * WHEN: once per RUN ending (`runsEnded`, `agent_end` only — a run also
-	 * emits a `turn_end` per round, and pulsing on both read every held id
-	 * twice per run), and once after a snapshot's page is committed (the flush
-	 * loop, for a send answered while the pane was away). Never before that
-	 * page: an anchored read there would be paid before the page that may
-	 * already carry the row (the read budget `reconnect-page-gap.test.mjs`
-	 * pins). A spooled send is recorded when the owner's drain starts its run,
-	 * so the run that answers it ends after the record exists; a read made
-	 * while it still waits finds no anchor (`cursor_missing`, no entries) and
-	 * changes nothing, and the next ending asks again — at most
-	 * `SETTLE_ECHO_MAX_PASSES` times per id. One read per unsettled id per
-	 * pass; a pane with no unsettled echo reads nothing.
+	 * WHEN: once per RUN ending (`agent_end`, not each `turn_end`) or after
+	 * an idle snapshot. A busy page can also expose a held echo older than
+	 * its bounded window, and a verified resume has no snapshot to heal an
+	 * acknowledged cached echo. Each such open-time probe buys at most one
+	 * extra read per eligible id per pane, after the incoming page or replay
+	 * had its chance to carry the id. A miss moves nothing and does not spend
+	 * a queued send's run-ending retry budget. With no echo debt, no read.
 	 *
 	 * Not for a peer's conversation: the owner cannot anchor a peer's window
 	 * (the backend answers an empty page by design), so the read would be paid
@@ -9039,158 +9049,196 @@ export function useCanonicalSessionStream(
 	 * for the conversation left behind can neither clear the new one's
 	 * single-flight nor spend or latch its owed rerun.
 	 * - `running`: single-flight; one pass reads at a time.
-	 * - `again`: a run ending (or snapshot) that landed while a pass was reading
-	 *   must not be lost — the read in flight may have been answered before the
-	 *   owner recorded the send, and this ending may be the one after the
-	 *   record. One rerun is owed, however many land meanwhile.
-	 * - `passes`: per id, the passes that asked about it without carrying it
-	 *   (`SETTLE_ECHO_MAX_PASSES`).
+	 * - `again`: coalesces an owed rerun while a read is out. A run ending or
+	 *   idle snapshot (`true`) supersedes an open-time probe; a probe never
+	 *   broadens to a full pass just because it waited.
+	 * - `passes` bounds normal retries; `probed` deduplicates early reads
+	 *   across repeated busy reconnects without consuming those retries.
 	 */
 	const settleStateRef = useRef({
 		token: 0,
 		running: false,
-		again: false,
+		again: undefined as true | EchoProbe | undefined,
 		passes: new Map<string, number>(),
+		probed: new Set<string>(),
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the session change IS the trigger.
 	useEffect(() => {
 		const settle = settleStateRef.current;
 		settle.token += 1;
 		settle.running = false;
-		settle.again = false;
-		settle.passes = new Map();
+		settle.again = undefined;
+		settle.passes.clear();
+		settle.probed.clear();
 	}, [sessionId]);
-	const settleHeldEchoes = useCallback(async (): Promise<void> => {
-		const settle = settleStateRef.current;
-		if (settle.running) {
-			settle.again = true;
-			return;
-		}
-		// The ref, not the render's `sessionId`: a rerun owed from an earlier
-		// pass must ask about the conversation on screen, never a stale one.
-		const requested = sessionRef.current;
-		if (!requested) return;
-		const store = useCanonicalSessionsStore.getState();
-		if (remoteOwnedId(store.sessions, store.placementFacts, requested)) return;
-		/*
-		 * A send a server answer already PROVED undelivered (`undelivered`, the
-		 * row that wears `Not delivered`) has no owner row to read; a refused one
-		 * was retracted and is not in the transcript at all.
-		 */
-		const undelivered = new Set(
-			Object.values(store.drafts).flatMap((draft) =>
-				draft.undelivered ? [draft.undelivered.recordId] : [],
-			),
-		);
-		const asked = new Set<string>();
-		// Recomputed before EACH read (review round 1, N1): a window read for an
-		// earlier id may already have carried a later one.
-		const nextToAsk = (): string | undefined =>
-			unsettledEchoIds(viewRef.current.transcript).find(
-				(id) =>
-					!asked.has(id) &&
-					SAFE_AROUND_ID_RE.test(id) &&
-					!undelivered.has(id) &&
-					(settle.passes.get(id) ?? 0) < SETTLE_ECHO_MAX_PASSES,
+	const settleHeldEchoes = useCallback(
+		async (probe?: EchoProbe) => {
+			const settle = settleStateRef.current;
+			if (settle.running) {
+				if (!probe) settle.again = true;
+				else if (settle.again !== true) {
+					settle.again = {
+						beforeMs: Math.max(
+							probe.beforeMs ?? 0,
+							settle.again?.beforeMs ?? 0,
+						),
+						resumed: probe.resumed ?? settle.again?.resumed,
+					};
+				}
+				return;
+			}
+			// The ref, not the render's `sessionId`: a rerun owed from an earlier
+			// pass must ask about the conversation on screen, never a stale one.
+			const requested = sessionRef.current;
+			if (!requested) return;
+			const ids = unsettledEchoIds(viewRef.current.transcript);
+			if (ids.length === 0) return;
+			const store = useCanonicalSessionsStore.getState();
+			if (remoteOwnedId(store.sessions, store.placementFacts, requested))
+				return;
+			// Known failures have no owner row. The pass only owns IDs that existed
+			// when it started, not a new send painted during an older read.
+			const undelivered = new Set(
+				Object.values(store.drafts).flatMap((draft) =>
+					draft.undelivered ? [draft.undelivered.recordId] : [],
+				),
 			);
-		if (nextToAsk() === undefined) return;
-		const token = settle.token;
-		const epoch = epochRef.current.epoch;
-		const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
-		const stale = () =>
-			settle.token !== token ||
-			epochRef.current.epoch !== epoch ||
-			sessionRef.current !== requested ||
-			viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch;
-		settle.running = true;
-		try {
-			for (
-				let aroundId = nextToAsk();
-				aroundId !== undefined;
-				aroundId = nextToAsk()
-			) {
-				asked.add(aroundId);
-				settle.passes.set(aroundId, (settle.passes.get(aroundId) ?? 0) + 1);
-				let page: DesktopHistoryPage | undefined;
-				try {
-					page = await desktopResult<DesktopHistoryPage>(
-						{
-							op: "sessions.history",
-							inlineUi: inlineUiRef.current,
-							sessionId: requested,
-							aroundId,
-							limit: 12,
-							openFrame: openFrameRef.current,
-							...condensedQueryArgs(),
-							...(journalOrderRef.current
-								? {
-										journalOrder: true,
-										orderIds: journalLookupIds(
-											viewRef.current.transcript,
-										).slice(0, 512),
-									}
-								: {}),
-						},
-						{ signal: getSessionSignal() },
-					);
-				} catch {
-					// A failed read concludes nothing: the hold stands, and the next
-					// run ending asks again.
+			const echoAt = (id: string) => {
+				const { transcript } = viewRef.current;
+				const record = transcript.records[transcript.index.get(id) ?? -1];
+				return !transcript.journalMode &&
+					record?.kind === "user" &&
+					!isDurableOwnerRow(record)
+					? record
+					: undefined;
+			};
+			const token = settle.token;
+			const epoch = epochRef.current.epoch;
+			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+			const signal = getSessionSignal();
+			const stale = () =>
+				signal.aborted ||
+				settle.token !== token ||
+				epochRef.current.epoch !== epoch ||
+				sessionRef.current !== requested ||
+				viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch;
+			settle.running = true;
+			try {
+				for (const aroundId of ids) {
+					const echo = echoAt(aroundId);
+					// An earlier anchor read can already have settled this ID.
+					if (
+						!echo ||
+						!SAFE_AROUND_ID_RE.test(aroundId) ||
+						undelivered.has(aroundId)
+					)
+						continue;
+					if (probe) {
+						if (
+							settle.probed.has(aroundId) ||
+							!(
+								echo.ts < (probe.beforeMs ?? 0) ||
+								(echo.local !== true && probe.resumed?.has(aroundId))
+							)
+						)
+							continue;
+						settle.probed.add(aroundId);
+					} else {
+						const passes = settle.passes.get(aroundId) ?? 0;
+						if (passes >= SETTLE_ECHO_MAX_PASSES) continue;
+						settle.passes.set(aroundId, passes + 1);
+					}
+					const readWitness = receiptRef.current;
+					let page: DesktopHistoryPage | undefined;
+					try {
+						page = await desktopResult<DesktopHistoryPage>(
+							{
+								op: "sessions.history",
+								inlineUi: inlineUiRef.current,
+								sessionId: requested,
+								aroundId,
+								limit: 12,
+								openFrame: openFrameRef.current,
+								...condensedQueryArgs(),
+								...(journalOrderRef.current
+									? {
+											journalOrder: true,
+											orderIds: journalLookupIds(
+												viewRef.current.transcript,
+											).slice(0, 512),
+										}
+									: {}),
+							},
+							{ signal },
+						);
+					} catch {
+						// A failed read concludes nothing: the hold stands, and the next
+						// run ending asks again.
+						if (stale()) return;
+						continue;
+					}
 					if (stale()) return;
-					continue;
-				}
-				if (stale()) return;
-				// Only a page that NAMES the id is the owner's answer about it; the
-				// window around a missing anchor states nothing about the send, and a
-				// 200 with no result (`desktopResult` resolves `undefined`) is a failed
-				// read like any other (QA round 1, Q1).
-				if (!page?.entries?.some((entry) => entry.id === aroundId)) continue;
-				const carried = page;
-				admitPageDiffBindings(
-					carried,
-					requested,
-					openFrameRef.current || condensedNow(),
-				);
-				commitView((current) => {
-					if (current.transcript.viewEpoch !== viewEpochAtDispatch)
-						return current;
-					const transcript = applyHistoryPage(current.transcript, carried, {
-						keepPaging: true,
-						peerSource: streamDeclaredNow(),
+					// Only a page that NAMES the id is the owner's answer about it; the
+					// window around a missing anchor states nothing about the send, and a
+					// 200 with no result (`desktopResult` resolves `undefined`) is a failed
+					// read like any other (QA round 1, Q1).
+					if (
+						!echoAt(aroundId) ||
+						page?.cursor_missing ||
+						!page?.entries?.some((entry) => entry.id === aroundId)
+					)
+						continue;
+					const carried = page;
+					admitPageDiffBindings(
+						carried,
+						requested,
+						openFrameRef.current || condensedNow(),
+					);
+					commitView((current) => {
+						if (current.transcript.viewEpoch !== viewEpochAtDispatch)
+							return current;
+						const transcript = applyHistoryPage(current.transcript, carried, {
+							keepPaging: true,
+							peerSource: streamDeclaredNow(),
+							readWitness,
+						});
+						return transcript === current.transcript
+							? current
+							: { ...current, transcript };
 					});
-					return transcript === current.transcript
-						? current
-						: { ...current, transcript };
-				});
-				forgetReplayBorn(replayBornIds.current, carried.entries);
-				markPageBorn(
-					pageBornIds.current,
-					carried.entries,
-					carried.collapsed_segments,
-				);
-			}
-		} finally {
-			/*
-			 * IN `finally`, so every exit — a stale return included — releases
-			 * the single-flight and pays the owed rerun (review round 1, R2). A
-			 * pass whose conversation was left behind touches nothing: the session
-			 * change already reset this state for the new one.
-			 */
-			if (settle.token === token) {
-				settle.running = false;
-				if (settle.again) {
-					settle.again = false;
-					void settleHeldEchoesRef.current();
+					forgetReplayBorn(replayBornIds.current, carried.entries);
+					markPageBorn(
+						pageBornIds.current,
+						carried.entries,
+						carried.collapsed_segments,
+					);
+				}
+			} finally {
+				/*
+				 * IN `finally`, so every exit — a stale return included — releases
+				 * the single-flight and pays the owed rerun (review round 1, R2). A
+				 * pass whose conversation was left behind touches nothing: the session
+				 * change already reset this state for the new one.
+				 */
+				if (settle.token === token) {
+					settle.running = false;
+					const again = settle.again;
+					settle.again = undefined;
+					if (again && !signal.aborted)
+						void settleHeldEchoesRef.current(
+							again === true ? undefined : again,
+						);
 				}
 			}
-		}
-	}, [
-		commitView,
-		condensedNow,
-		condensedQueryArgs,
-		streamDeclaredNow,
-		getSessionSignal,
-	]);
+		},
+		[
+			commitView,
+			condensedNow,
+			condensedQueryArgs,
+			streamDeclaredNow,
+			getSessionSignal,
+		],
+	);
 	settleHeldEchoesRef.current = settleHeldEchoes;
 	useEffect(() => {
 		// Zero is a fresh mount or a switched conversation: no run has ended
