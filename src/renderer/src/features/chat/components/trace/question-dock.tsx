@@ -12,17 +12,22 @@
  *
  * ## What the card is
  *
- * One elevated card, radius 14, with a 1px `accent` border - the accent's one spend
+ * A legacy ask keeps its elevated, accent-bordered card. Session approvals use
+ * AskBar's quiet surface and spacing below, but still answer the blocking gate,
+ * not the Ask queue.
+ *
+ * On the legacy card, the 1px `accent` border is the accent's one spend
  * on this card (branding § 2); the options inside are rows (`AskOptions`), not
  * controls with edges of their own. The header line names what is happening
  * (`The agent is asking` / `Sending your answer…`), the question is at
  * `text-heading` in `ink`, and a hint line under the options names the keys that
  * actually work.
  *
- * ## Esc collapses it to a pill, and only that
+ * ## Esc collapses it, and only that
  *
- * `Esc` inside the card collapses it to a `? The agent is asking · Show` pill at
- * the same docked position and hands focus back to the composer - visible and
+ * `Esc` inside the card collapses it to a Show control at the same docked
+ * position (a legacy ask pill or a compact approval row) and hands focus back
+ * to the composer - visible and
  * reversible, so the reader who wanted the transcript back has it without losing
  * the question. It never stops the turn: nothing is running while a question is
  * pending, and this is the one place Esc's meaning is not "stop". The press is
@@ -65,11 +70,12 @@
  * mask it.
  */
 
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button, Input } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { MessageCircleQuestion } from "lucide-react";
+import { ChevronUp, MessageCircleQuestion, Shield } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PendingDesktopGate } from "../../../../../../shared/desktop-session-contract";
 import { approvalOptionDisplay } from "../../approval-words";
@@ -368,6 +374,11 @@ export const QuestionDock = ({
 }: QuestionDockProps) => {
 	useI18nLocale();
 	const key = questionKeyOf(gate);
+	const isApproval = gate.kind === "approval";
+	// This existing tool ID suppresses unrelated mode switches: this action is
+	// person-only even in auto mode. Only the runtime can enforce that policy.
+	const credentialDelete = isApproval && gate.title === "credential delete";
+	const GateIcon = isApproval ? Shield : MessageCircleQuestion;
 	const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
 	const collapsed = collapsedKey === key;
 	const cardRef = useRef<HTMLElement>(null);
@@ -390,8 +401,9 @@ export const QuestionDock = ({
 		const first = cardRef.current?.querySelector<HTMLElement>(
 			"button[data-ask-option]:not([disabled]), [data-ask-secret] input:not([disabled])",
 		);
-		first?.focus();
-	}, [expandedByPress, collapsed]);
+		// A held approval without mode switches still needs a focus landing.
+		(first ?? (isApproval ? cardRef.current : null))?.focus();
+	}, [expandedByPress, collapsed, isApproval]);
 
 	const busy = answering || answer !== null;
 	const sending = answering || Boolean(answer?.sending);
@@ -493,7 +505,7 @@ export const QuestionDock = ({
 	 * expression for both, because the eyebrow below, the option band and the
 	 * hint's digit clause all have to count the same set.
 	 */
-	const options = gate.kind === "approval" ? APPROVAL_OPTIONS : gate.options;
+	const options = isApproval ? APPROVAL_OPTIONS : gate.options;
 	/*
 	 * A profile/team/skill proposal (the core's `account profile save` approval)
 	 * gets its review link and its compact summary: the contract's lines are
@@ -502,8 +514,14 @@ export const QuestionDock = ({
 	 * anything an older runtime appended), at body size - the 3-line text set as
 	 * one heading-weight paragraph was design D2.
 	 */
-	const fromDetail = parseProfileProposalCard(gate.detail);
-	const proposal = fromDetail ?? parseProfileProposalCard(gate.title);
+	const fromDetail = credentialDelete
+		? null
+		: parseProfileProposalCard(gate.detail);
+	const proposal =
+		fromDetail ??
+		(credentialDelete ? null : parseProfileProposalCard(gate.title));
+	// A proposal keeps its own full-width headline and separate review link.
+	const actionInHeader = isApproval && !proposal;
 	/*
 	 * THE PINNED HEADLINE (design round 2, D6/S3): what is being approved, kept
 	 * outside every scroller so no squeeze can take it.
@@ -545,41 +563,73 @@ export const QuestionDock = ({
 			? gate.detail
 			: gate.title;
 	const hasNotice = Boolean(proposal?.changes || proposal?.origin);
+	const keyHint = options.length > 0 && (
+		<p aria-hidden="true" className="ml-auto shrink-0 text-ink-dim text-meta">
+			{options.length === 1
+				? t("ui.chat.ask_panel.dock.keys_one")
+				: t("ui.chat.ask_panel.dock.keys_range", {
+						max: Math.min(options.length, 9),
+					})}
+		</p>
+	);
 
 	if (collapsed) {
 		return (
 			<div
-				className={cn("flex pb-2", className)}
+				className={cn(
+					isApproval ? "rounded-md bg-surface" : "flex pb-2",
+					className,
+				)}
 				data-lo-question-dock="collapsed"
+				data-glass-panel={isApproval ? "subtle" : undefined}
 			>
-				{/*
-				 * THE PILL: one control, at the dock's own position, in the same accent
-				 * border so the reader still sees that the agent is waiting. A button
-				 * rather than a status line because its only job is "Show".
-				 */}
 				<button
 					type="button"
-					aria-label={t("ui.chat.question_dock.show_question_label")}
+					aria-label={
+						isApproval
+							? undefined
+							: t("ui.chat.question_dock.show_question_label")
+					}
+					aria-expanded={isApproval ? false : undefined}
 					onClick={() => {
 						setCollapsedKey(null);
 						setExpandedByPress(true);
 					}}
 					className={cn(
-						"inline-flex h-7 items-center gap-2 rounded-full border border-accent bg-elevated px-3",
-						"text-body-sm text-ink transition-colors duration-fast ease-out-quart hover:bg-sunken",
+						"items-center gap-2 px-3 text-body-sm text-ink transition-colors duration-fast ease-out-quart",
+						isApproval
+							? "flex h-9 w-full cursor-pointer rounded-md text-start hover:bg-row-hover"
+							: "inline-flex h-7 rounded-full border border-accent bg-elevated hover:bg-sunken",
+						isApproval && USER_CONTENT_CLASS,
 					)}
 				>
-					<MessageCircleQuestion
-						aria-hidden={true}
-						className="size-3.5 text-accent"
+					<GateIcon
+						aria-hidden="true"
+						className={cn("size-3.5 text-accent", isApproval && "shrink-0")}
 					/>
-					<span>{t("ui.chat.question_dock.asking")}</span>
-					<span aria-hidden={true} className="text-ink-dim">
-						·
-					</span>
-					<span className="text-ink-muted">
-						{t("ui.chat.question_dock.show")}
-					</span>
+					{/* The minimized approval previews the action at the same measure as AskBar. */}
+					{isApproval ? (
+						<>
+							<span className="min-w-0 flex-1 truncate font-medium">
+								{headline || t("ui.chat.question_dock.asking")}
+							</span>
+							<span className="sr-only">{t("ui.chat.question_dock.show")}</span>
+							<ChevronUp
+								aria-hidden="true"
+								className="size-3.5 shrink-0 text-ink-muted"
+							/>
+						</>
+					) : (
+						<>
+							<span>{t("ui.chat.question_dock.asking")}</span>
+							<span aria-hidden="true" className="text-ink-dim">
+								·
+							</span>
+							<span className="text-ink-muted">
+								{t("ui.chat.question_dock.show")}
+							</span>
+						</>
+					)}
 				</button>
 			</div>
 		);
@@ -591,16 +641,20 @@ export const QuestionDock = ({
 		 * `chat-content.tsx` is given (see the BOUNDED note on the card below).
 		 */
 		<div
-			className={cn("flex min-h-0 flex-col pb-2", className)}
+			className={cn("flex min-h-0 flex-col", !isApproval && "pb-2", className)}
 			data-lo-question-dock="expanded"
 		>
 			<section
 				ref={cardRef}
-				aria-label={t("ui.chat.question_dock.from_agent_label")}
+				aria-label={
+					(isApproval && headline) ||
+					t("ui.chat.question_dock.from_agent_label")
+				}
+				data-glass-panel={isApproval ? "subtle" : undefined}
 				/*
 				 * Focusable by pointer (`-1`, not in the Tab order): a press anywhere on
 				 * the card makes it the focus scope, so Escape reaches the handler
-				 * below even on an approval, which has no option to focus.
+				 * below even when the answer controls are held.
 				 */
 				tabIndex={-1}
 				onKeyDown={(event) => {
@@ -623,57 +677,63 @@ export const QuestionDock = ({
 				 * design round 2, S1).
 				 */
 				className={cn(
-					"flex min-h-0 flex-col gap-2 rounded-lg border border-accent bg-elevated p-4 outline-none",
+					"flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain",
 					ASK_CARD_MAX_H,
-					"overflow-y-auto overscroll-contain",
+					// Match AskBar's in-flow ground step and inset, not its answer flow.
+					isApproval
+						? cn(
+								"rounded-md bg-surface px-3 pb-2 text-ink focus:outline-none",
+								USER_CONTENT_CLASS,
+							)
+						: "rounded-lg border border-accent bg-elevated p-4 outline-none",
 				)}
 			>
 				{/*
-				 * THE HEADER ROW, PINNED (design round 2, S2): the eyebrow, the
-				 * proposal's Review changes (moved here from the bottom of the notice so
-				 * it never scrolls) and the key hint. It WRAPS and clips its second
-				 * line, and the hint is the last item, so on a narrow card the hint is
-				 * what goes - never the button (the hint is `aria-hidden`, and the
-				 * secondary hint repeats it). `overflow-clip` rather than `hidden` so
-				 * the row is not a scroll container, and its 4 px clip margin keeps the
-				 * button's focus ring.
+				 * The header keeps a proposal's review link outside the detail scroller.
+				 * Ordinary approvals put the action in this row, so it wraps rather
+				 * than clips. The other headers clip only the secondary key hint,
+				 * with room for the review link's focus outline.
 				 */}
-				<div className="flex max-h-[26px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 overflow-clip [overflow-clip-margin:4px]">
+				<div
+					className={cn(
+						"flex shrink-0 flex-wrap items-center gap-x-2",
+						actionInHeader
+							? "min-h-9 py-1"
+							: "max-h-[26px] gap-y-2 overflow-clip [overflow-clip-margin:4px]",
+					)}
+				>
 					<div className="flex min-w-0 flex-1 items-center gap-2">
-						<MessageCircleQuestion
-							aria-hidden={true}
-							className="size-4 shrink-0 text-accent"
+						<GateIcon
+							aria-hidden="true"
+							className={cn(
+								"shrink-0 text-accent",
+								isApproval ? "size-3.5" : "size-4",
+							)}
 						/>
-						{/*
-						 * The eyebrow says what is happening, and switches while an answer
-						 * is on its way so a press on a slow round trip visibly landed
-						 * (design round 1, D3; UX round 1, U2).
-						 */}
-						<p className="min-w-0 truncate font-medium text-ink-muted text-meta">
-							{sending
-								? t("ui.chat.ask_panel.dock.sending")
-								: t("ui.chat.ask_panel.dock.asking")}
-						</p>
+						{actionInHeader ? (
+							<p
+								data-lo-ask-headline=""
+								className="min-w-0 font-medium text-body-sm text-ink [overflow-wrap:anywhere]"
+							>
+								{headline || t("ui.chat.question_dock.asking")}
+							</p>
+						) : (
+							<p className="min-w-0 truncate font-medium text-ink-muted text-meta">
+								{sending
+									? t("ui.chat.ask_panel.dock.sending")
+									: t("ui.chat.ask_panel.dock.asking")}
+							</p>
+						)}
 						{proposal ? (
 							<ProposalReviewButton proposal={proposal} className="ml-auto" />
 						) : null}
 					</div>
-					{/*
-					 * The ordinal eyebrow, for every kind whose rows print digits: an ask's
-					 * model-authored set, and the approval pair this card now draws. The `1-2`
-					 * matches the rows' own ordinals (`AskOptions`) and the sentence below.
-					 */}
-					{options.length > 0 && (
-						<p
-							aria-hidden={true}
-							className="ml-auto shrink-0 text-ink-dim text-meta"
-						>
-							{options.length === 1
-								? t("ui.chat.ask_panel.dock.keys_one")
-								: t("ui.chat.ask_panel.dock.keys_range", {
-										max: Math.min(options.length, 9),
-									})}
-						</p>
+					{actionInHeader && sending ? (
+						<output className="text-ink-muted text-meta">
+							{t("ui.chat.ask_panel.dock.sending")}
+						</output>
+					) : (
+						keyHint
 					)}
 				</div>
 				{/*
@@ -684,7 +744,7 @@ export const QuestionDock = ({
 				 * shrinks only after the secondary rows and the transcript have given
 				 * theirs. The review link is in the header row, never down here.
 				 */}
-				{headline ? (
+				{!actionInHeader && headline ? (
 					<p
 						data-lo-ask-headline=""
 						title={headline}
@@ -704,7 +764,15 @@ export const QuestionDock = ({
 						{askTitle ? (
 							<MarkdownRenderer content={askTitle} className="mb-2 font-bold" />
 						) : null}
-						{content ? <MarkdownRenderer content={content} /> : null}
+						{credentialDelete ? (
+							// The owner describes the action, exact name and store as plain
+							// text. Markdown could reinterpret part of the identifier.
+							<p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+								{content}
+							</p>
+						) : content ? (
+							<MarkdownRenderer content={content} />
+						) : null}
 						{proposal && hasNotice ? (
 							<ProposalReviewNotice
 								proposal={proposal}
@@ -781,7 +849,7 @@ export const QuestionDock = ({
 					 * these two links; a policy failure never disables Approve or Deny.
 					 * They are absent where there is no session to address.
 					 */}
-					{gate.kind === "approval" && sessionId ? (
+					{isApproval && !credentialDelete && sessionId ? (
 						approvalGateIsBridgeLatched(gate) ? (
 							/*
 							 * A conversation holding a teammate agent's message cannot be
