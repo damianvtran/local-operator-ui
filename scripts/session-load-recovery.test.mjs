@@ -1514,6 +1514,82 @@ test("Retry during a pending stream retry opens ONE subscription and leaves no o
 	);
 });
 
+for (const boundary of ["in-band gap", "stream backoff"]) {
+	test(`old history cannot hydrate or page the pane during ${boundary}`, async (t) => {
+		test_state.streams.length = 0;
+		test_state.historyRequests.length = 0;
+		timerQueue.length = 0;
+		rafQueue.length = 0;
+		const network = test_state.network;
+		t.after(() => {
+			test_state.network = network;
+			timerQueue.length = 0;
+			rafQueue.length = 0;
+		});
+		const retryInBackoff = boundary === "stream backoff";
+		let answerHistory;
+		test_state.network = () => {
+			if (retryInBackoff && test_state.historyRequests.length === 1)
+				return Promise.reject(new Error("history unavailable"));
+			return new Promise((resolve) => {
+				answerHistory = resolve;
+			});
+		};
+
+		const mounted = mountHook(await loadHook(boundary), SESSION);
+		await settle();
+		send(openFrame());
+		send(cursorMissingSnapshotFrame());
+		await settle();
+		assert.equal(test_state.historyRequests.length, 1);
+		if (retryInBackoff) {
+			const retry = timerQueue.find((entry) => entry.delay === 500);
+			assert.ok(retry, "the history read has its own retry queued");
+			fail("The event stream ended.");
+			timerQueue.splice(timerQueue.indexOf(retry), 1);
+			retry.callback();
+		} else {
+			send({ type: "gap", session_id: SESSION });
+		}
+		await settle();
+		const before = mounted.view();
+		assert.equal(before.status, "reconnecting");
+		assert.equal(
+			before.historyReadPending,
+			true,
+			"the walk still owns its read",
+		);
+		assert.ok(
+			answerHistory,
+			"the HTTP lifecycle continues without a new stream",
+		);
+		answerHistory({
+			entries: [userEntry("obsolete", "Previous owner body")],
+			has_more: true,
+			next_before_id: "obsolete",
+			cursor_missing: false,
+		});
+		await settle();
+		assert.equal(
+			mounted.view().transcript,
+			before.transcript,
+			"body and paging unchanged",
+		);
+		assert.equal(
+			mounted.view().hydrated,
+			false,
+			"the old page is not hydration proof",
+		);
+		assert.equal(
+			mounted.view().historyReadPending,
+			false,
+			"the walk settles its own indicator",
+		);
+		assert.equal(test_state.historyRequests.length, retryInBackoff ? 2 : 1);
+		assert.equal(test_state.streams.length, 1);
+	});
+}
+
 test("resync during a pending stream retry opens ONE subscription and leaves no orphan (round 2, M2)", async () => {
 	/*
 	 * The sibling case above pins the Retry control's cancellation; this pins the
