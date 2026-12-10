@@ -93,6 +93,8 @@ const hookBundle = await build({
 		contents: `
 			export {
 				catalogueRowIndicatesBusy,
+				discardPendingSends,
+				paintPendingSend,
 				subordinateColdMetadata,
 				useCanonicalSessionStream,
 			} from "./src/renderer/src/shared/hooks/use-canonical-session";
@@ -161,6 +163,8 @@ const hookBundle = await build({
 
 const {
 	catalogueRowIndicatesBusy,
+	discardPendingSends,
+	paintPendingSend,
 	subordinateColdMetadata,
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore,
@@ -415,6 +419,7 @@ function snapshotFrame(
 		attaching = false,
 		coldReason = null,
 		entries = [],
+		hasMore = false,
 		frontendOverrides = {},
 		epoch = "bridge-1",
 	} = {},
@@ -435,7 +440,7 @@ function snapshotFrame(
 			},
 			history: {
 				entries,
-				has_more: false,
+				has_more: hasMore,
 				cursor_missing: false,
 			},
 			cold,
@@ -1362,6 +1367,292 @@ test("delta_resume=1 settles immediately over cachedFrontend + replayed deltas a
 	assert.equal(noCache.latest().status, "connecting");
 	noCache.runtime.unmount();
 });
+
+for (const clear of ["owner reset", "view clear", "confirmed empty tail"]) {
+	test(`${clear} cannot resurrect a previous paint when reopening`, async (t) => {
+		resetHarness();
+		writePaint(SESSION, {
+			transcript: makePaintedTranscript(),
+			cachedFrontend: makeFrontend(),
+			streamEpoch: "bridge-1",
+			lastSeq: 20,
+		});
+		const first = mountStream();
+		t.after(() => first.runtime.unmount());
+		assert.equal(first.latest().transcript.records[0]?.id, "e1");
+
+		if (clear === "confirmed empty tail") {
+			deliver(openFrame(22));
+			deliver(
+				snapshotFrame(22, { frontendOverrides: { history_cursor: null } }),
+			);
+		} else {
+			deliver(openFrame(20, { deltaResumed: true }));
+			await pump();
+			if (clear === "view clear") {
+				first.latest().clearView();
+			} else {
+				deliver({
+					session_id: SESSION,
+					epoch: "bridge-1",
+					seq: 21,
+					type: "event",
+					payload: { type: "history_delta", reset: true, messages: [] },
+				});
+			}
+		}
+		await pump();
+		assert.deepEqual(first.latest().transcript.records, []);
+		assert.equal(first.latest().stale, false);
+		first.runtime.unmount();
+
+		const reopened = mountStream();
+		t.after(() => reopened.runtime.unmount());
+		assert.deepEqual(reopened.latest().transcript.records, []);
+		assert.equal(subscriptions.at(-1).args.afterSeq, undefined);
+		assert.equal(subscriptions.at(-1).args.deltaResume, undefined);
+		if (clear === "view clear") {
+			// /clear only invalidated the pane. A later owner tail can name the row again.
+			deliver(openFrame(22));
+			deliver(
+				snapshotFrame(22, { entries: [makeDurableEntry("e1", "Owner row")] }),
+			);
+			await pump();
+			assert.deepEqual(
+				reopened.latest().transcript.records.map((r) => r.id),
+				["e1"],
+			);
+		}
+		assert.equal(
+			historyRequests.filter((r) => r.op === "sessions.history").length,
+			clear === "confirmed empty tail" ? 1 : 0,
+		);
+	});
+}
+
+test("a confirmed empty tail retires old paint but keeps a held send and later live rows", async (t) => {
+	resetHarness();
+	writePaint(SESSION, { transcript: makePaintedTranscript() });
+	const { runtime, latest } = mountStream();
+	t.after(() => {
+		discardPendingSends(SESSION);
+		runtime.unmount();
+	});
+	paintPendingSend(SESSION, { id: "held-send", text: "Pending", images: [] });
+	let finishRead;
+	historyResponder = () =>
+		new Promise((resolve) => {
+			finishRead = resolve;
+		});
+	deliver(openFrame(2));
+	deliver(
+		snapshotFrame(2, {
+			frontendOverrides: { history_cursor: null, streaming: true },
+		}),
+	);
+	await pump();
+	assert.ok(finishRead);
+	assert.ok(
+		latest().transcript.index.has("e1"),
+		"the snapshot alone cannot clear the paint",
+	);
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "event",
+		payload: {
+			type: "message_start",
+			message: { id: "new-user", role: "user", content: "New owner row" },
+		},
+	});
+	await pump();
+	finishRead({ entries: [], has_more: false, cursor_missing: false });
+	await pump();
+	const { transcript } = latest();
+	assert.deepEqual(
+		transcript.records.map((r) => r.id),
+		["held-send", "new-user"],
+	);
+	assert.equal(transcript.records[0].local, true);
+	assert.ok(transcript.echoCandidates?.includes("held-send"));
+	assert.equal(readPaint(SESSION), null);
+	assert.equal(
+		historyRequests.filter((r) => r.op === "sessions.history").length,
+		1,
+	);
+});
+
+for (const cold of [true, false]) {
+	test(`${cold ? "a cold empty" : "a failed warm"} history read preserves verified paint`, async (t) => {
+		resetHarness();
+		writePaint(SESSION, { transcript: makePaintedTranscript() });
+		if (!cold)
+			historyResponder = async () => {
+				throw new Error("unavailable");
+			};
+		const first = mountStream();
+		t.after(() => first.runtime.unmount());
+		deliver(openFrame(2));
+		deliver(
+			snapshotFrame(2, { cold, frontendOverrides: { history_cursor: null } }),
+		);
+		await pump();
+		assert.ok(first.latest().transcript.index.has("e1"));
+		first.runtime.unmount();
+		const reopened = mountStream();
+		t.after(() => reopened.runtime.unmount());
+		assert.ok(reopened.latest().transcript.index.has("e1"));
+		assert.equal(
+			historyRequests.filter((r) => r.op === "sessions.history").length,
+			cold ? 1 : 2,
+		);
+	});
+}
+
+for (const replacement of ["owner reset", "new subscription"]) {
+	test(`a parked tail cannot repaint history after ${replacement}`, async (t) => {
+		resetHarness();
+		let finishRead;
+		historyResponder = () =>
+			new Promise((resolve) => {
+				finishRead = resolve;
+			});
+		const { runtime, latest } = mountStream();
+		t.after(() => runtime.unmount());
+		deliver(openFrame(2));
+		deliver(snapshotFrame(2)); // Empty snapshot leaves exactly one tail read owed.
+		await pump();
+		assert.equal(latest().historyReadPending, true);
+		assert.ok(finishRead);
+
+		if (replacement === "owner reset") {
+			deliver({
+				session_id: SESSION,
+				epoch: "bridge-1",
+				seq: 3,
+				type: "event",
+				payload: { type: "history_delta", reset: true, messages: [] },
+			});
+		} else {
+			subscriptions[0].onEvent({ kind: "error", detail: "stream ended" });
+			for (const { fn } of [...activeTimers.values()]) fn();
+			await pump();
+			assert.equal(subscriptions.length, 2);
+			deliver(openFrame(1, { gap: true, epoch: "bridge-2" }));
+			deliver(
+				snapshotFrame(1, {
+					epoch: "bridge-2",
+					entries: [makeDurableEntry("current", "New owner")],
+					frontendOverrides: { epoch: "owner-2", history_cursor: "current" },
+				}),
+			);
+		}
+		await pump();
+		const ids = () => latest().transcript.records.map((r) => r.id);
+		const wanted = replacement === "owner reset" ? [] : ["current"];
+		assert.deepEqual(ids(), wanted);
+		assert.equal(
+			latest().historyReadPending,
+			false,
+			"obsolete work no longer owns the indicator",
+		);
+		finishRead({
+			entries: [makeDurableEntry("obsolete", "Old journal")],
+			has_more: false,
+			cursor_missing: false,
+		});
+		await pump();
+		assert.deepEqual(ids(), wanted);
+		assert.equal(latest().historyReadPending, false);
+		assert.equal(
+			historyRequests.filter((r) => r.op === "sessions.history").length,
+			1,
+		);
+	});
+}
+
+for (const read of ["loadOlder", "refreshTail"]) {
+	test(`a parked ${read} cannot repaint history after owner reset`, async (t) => {
+		resetHarness();
+		let finishRead;
+		historyResponder = () =>
+			new Promise((resolve) => {
+				finishRead = resolve;
+			});
+		const { runtime, latest } = mountStream();
+		t.after(() => runtime.unmount());
+		deliver(openFrame(2));
+		deliver(
+			snapshotFrame(2, {
+				entries: [makeDurableEntry("e1", "Current")],
+				hasMore: true,
+			}),
+		);
+		await pump();
+		const previousEpoch = latest().transcript.viewEpoch;
+		const pending =
+			read === "loadOlder"
+				? latest().loadOlder()
+				: latest().refreshTail(0, previousEpoch);
+		await pump();
+		assert.ok(finishRead);
+		deliver({
+			session_id: SESSION,
+			epoch: "bridge-1",
+			seq: 3,
+			type: "event",
+			payload: { type: "history_delta", reset: true, messages: [] },
+		});
+		await pump();
+		assert.equal(latest().transcript.viewEpoch, previousEpoch + 1);
+		finishRead({
+			entries: [makeDurableEntry("old", "Obsolete")],
+			has_more: false,
+			cursor_missing: false,
+		});
+		await pending;
+		await pump();
+		assert.deepEqual(
+			latest().transcript.records.map((r) => r.id),
+			[],
+		);
+		assert.equal(latest().loadingOlder, false);
+		assert.equal(
+			historyRequests.filter((r) => r.op === "sessions.history").length,
+			1,
+		);
+	});
+}
+
+for (const gap of [false, true]) {
+	test(`a ${gap ? "gapped" : "legacy"} open cannot advance the cursor before replay or snapshot`, async (t) => {
+		resetHarness();
+		writePaint(SESSION, {
+			transcript: makePaintedTranscript(),
+			cachedFrontend: makeFrontend(),
+			streamEpoch: "bridge-1",
+			lastSeq: 20,
+		});
+		const { runtime, latest } = mountStream();
+		t.after(() => runtime.unmount());
+		deliver(openFrame(80, { gap, epoch: gap ? "bridge-2" : "bridge-1" }));
+		await pump();
+		assert.equal(latest().status, "connecting");
+		assert.equal(latest().transcript.records[0]?.id, "e1");
+
+		// IPC terminates after open, before the first replay/snapshot frame.
+		subscriptions[0].onEvent({ kind: "error", detail: "stream ended" });
+		for (const { fn } of [...activeTimers.values()]) fn();
+		await pump();
+		assert.equal(subscriptions.length, 2);
+		assert.notEqual(subscriptions[1].args.afterSeq, 80);
+		assert.notEqual(subscriptions[1].args.epoch, "bridge-2");
+		runtime.unmount();
+		assert.equal(readPaint(SESSION)?.lastSeq, 20);
+		assert.equal(readPaint(SESSION)?.streamEpoch, "bridge-1");
+	});
+}
 
 test("prewarmSessionStream and takePrewarmedStream enforce deltaResume parity", async () => {
 	const nativeCalls = [];

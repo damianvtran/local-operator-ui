@@ -2790,6 +2790,18 @@ function pageIsJournalTail(snapshot: DesktopSnapshot): boolean {
 	);
 }
 
+/** An unresolved cut, an off-tail page, and a collapsed range are not emptiness. */
+function pageIsCompleteEmpty(page: DesktopHistoryPage): boolean {
+	return (
+		!page.reconcile &&
+		!page.cursor_missing &&
+		!page.has_more &&
+		!page.next_before_id &&
+		page.entries.length === 0 &&
+		!page.collapsed_segments?.length
+	);
+}
+
 /*
  * `entryRecordKey` - the id a durable page entry paints under (#876) - lives in
  * `open-frame.ts` now (agent review round 4, B3): the plan's identity for the page
@@ -3558,6 +3570,15 @@ export function useCanonicalSessionStream(
 		afterSeq?: number;
 		deltaResume?: boolean;
 	}>(initialCursorRef.current ?? {});
+	const invalidatePaint = useCallback((id: string) => {
+		dropPaint(id);
+		// The instant paint and the baseline/cursor that attest to it are a unit.
+		// A retry must not request a zero-snapshot resume over withdrawn rows.
+		seedCursorRef.current = null;
+		seedCachedColdRef.current = false;
+		seedDeltaResumeBaselineRef.current = null;
+		reconnectRef.current = {};
+	}, []);
 	// Lazy allocation avoids instantiating a discarded `AbortController` on every
 	// render, and `getSessionSignal()` replaces an aborted controller immediately
 	// so effect-order differences on an in-place session switch never pass a dead
@@ -3592,13 +3613,7 @@ export function useCanonicalSessionStream(
 	 * changed (or after unmount) cannot re-read the old session.
 	 */
 	const hydrateRef = useRef<(() => void) | null>(null);
-	/*
-	 * How many `reconcileTail` walks are out for this view, so the pending paint
-	 * and the no-stack guard read one number. A count rather than a flag because
-	 * the walks OVERLAP - a label walk and the warm re-arm's walk can be in
-	 * flight for one conversation - and only the last exit may clear the paint.
-	 */
-	const historyReadsRef = useRef(0);
+	const retireHistoryWorkRef = useRef<(() => void) | null>(null);
 	const generationRef = useRef(0);
 	/**
 	 * Identity of the LIVE SUBSCRIPTION, superseded on every `connect`.
@@ -3684,12 +3699,28 @@ export function useCanonicalSessionStream(
 		let attempt = 0;
 		let retryTimer = 0;
 		let reconcileTimer = 0;
-		// Only this visit's walks may delay its probes; the view's pending-paint
-		// count can briefly include an aborted walk from the previous visit.
-		let tailWalks = 0;
+		// Recovery belongs to the history currently being painted, not merely to
+		// the session visit. When an open/reset replaces it, old promises no longer
+		// own the pending indicator, label holds, or the right to retry or seal.
+		const newHistoryWork = () => ({
+			pending: 0,
+			labels: new Map<string, symbol>(),
+		});
+		let historyWork = newHistoryWork();
 		let earlyEchoProbe:
 			| { sources: EchoProbeSources; viewEpoch: number }
 			| undefined;
+		const supersedeHistoryWork = () => {
+			if (reconcileTimer) window.clearTimeout(reconcileTimer);
+			reconcileTimer = 0;
+			for (const id of historyWork.labels.keys()) {
+				labelGapRef.current.inFlight.delete(id);
+				inFlightOwned.current.delete(id);
+			}
+			historyWork = newHistoryWork();
+			earlyEchoProbe = undefined;
+		};
+		retireHistoryWorkRef.current = supersedeHistoryWork;
 		let verifiedResumeOpen: DesktopSessionFrame | undefined;
 		let resumeEchoes:
 			| {
@@ -3720,7 +3751,7 @@ export function useCanonicalSessionStream(
 		const flushEarlyEchoProbe = () => {
 			if (
 				!earlyEchoProbe ||
-				tailWalks > 0 ||
+				historyWork.pending > 0 ||
 				reconcileTimer ||
 				generationRef.current !== generation
 			)
@@ -4018,16 +4049,16 @@ export function useCanonicalSessionStream(
 			batchEdge: { id: string; ts: number } | null = null,
 			echoBeforeMs = 0,
 		) => {
-			/*
-			 * THIS WALK IS A READ THE PANE CAN PAINT (remote-load-hydration, U1): the
-			 * count is raised here and lowered in the finally below, so the slot's
-			 * `historyReadPending` is true for exactly the span a `/history` read is
-			 * out - including between this walk's own pages. The view write is
-			 * skipped for a superseded generation; the COUNT is kept balanced either
-			 * way, because a leaked count would block every later press.
-			 */
-			historyReadsRef.current += 1;
-			tailWalks += 1;
+			const work = historyWork;
+			const connection = connectionRef.current;
+			const viewEpoch = viewRef.current.transcript.viewEpoch;
+			const sameWork = () =>
+				generationRef.current === generation && historyWork === work;
+			const isCurrent = () =>
+				sameWork() &&
+				connectionRef.current === connection &&
+				viewRef.current.transcript.viewEpoch === viewEpoch;
+			work.pending += 1;
 			if (generationRef.current === generation) {
 				commitView((current) =>
 					current.historyReadPending
@@ -4051,7 +4082,9 @@ export function useCanonicalSessionStream(
 			 * `inFlightOwned` records what this MOUNT put there so a tear-down can drop
 			 * its own and nothing else (see its declaration).
 			 */
+			const labelOwner = Symbol();
 			for (const id of labels.targets) {
+				work.labels.set(id, labelOwner);
 				labelGapRef.current.inFlight.add(id);
 				inFlightOwned.current.add(id);
 			}
@@ -4065,6 +4098,7 @@ export function useCanonicalSessionStream(
 					labels,
 					historyAttempt,
 					echoBeforeMs,
+					isCurrent,
 					onSpend,
 				);
 			} finally {
@@ -4099,17 +4133,21 @@ export function useCanonicalSessionStream(
 				 * the write is unconditional because false on a view that is already
 				 * false is free, and a live walk's count keeps it true.
 				 */
-				historyReadsRef.current = Math.max(0, historyReadsRef.current - 1);
-				if (historyReadsRef.current === 0) {
+				work.pending -= 1;
+				if (sameWork() && work.pending === 0) {
 					commitView((current) =>
 						current.historyReadPending
 							? { ...current, historyReadPending: false }
 							: current,
 					);
 				}
-				if (!handedOff) {
-					for (const id of labels.targets)
+				if (!handedOff && sameWork()) {
+					for (const id of labels.targets) {
+						if (work.labels.get(id) !== labelOwner) continue;
+						work.labels.delete(id);
+						inFlightOwned.current.delete(id);
 						labelGapRef.current.inFlight.delete(id);
+					}
 					/*
 					 * AND WHEN THE ROUTE REFUSED, THE HOLD BECOMES THE MARK (round 4). The read this
 					 * walk was for is over and it named nothing; what the row shows next depends on
@@ -4122,13 +4160,12 @@ export function useCanonicalSessionStream(
 					 * `labelPending`, so the release that follows cannot paint the very stand-in the
 					 * mark exists to keep off the row.
 					 */
-					if (labelGapRef.current.refused) markRefusedTargets(labels.targets);
+					if (isCurrent() && labelGapRef.current.refused)
+						markRefusedTargets(labels.targets);
 					releaseLabelPending();
+					// Only the last current walk out can release a probe after sealing.
+					flushEarlyEchoProbe();
 				}
-				// A walk may carry the echo or seal away a disjoint durable row.
-				// Only the last walk out, after both writes, can release a probe.
-				tailWalks -= 1;
-				if (!handedOff) flushEarlyEchoProbe();
 			}
 		};
 
@@ -4150,9 +4187,8 @@ export function useCanonicalSessionStream(
 		 *  - a timer owns the walk (`handedOff`): the walk is not over, and the
 		 *    re-entry carries the same held set;
 		 *  - the generation moved: this pane no longer shows these rows;
-		 *  - the view was cleared under the walk (`viewEpoch`): sealing would set
-		 *    `hasMore` over a transcript the reader just emptied, offering the
-		 *    cleared history back;
+		 *  - the connection or history was replaced (including `/clear`): the
+		 *    old seam cannot set paging over the replacement viewport;
 		 *  - the held seam was reached (`reachedHeld`), or nothing was held: the
 		 *    fetched chain is contiguous with every row the pane has;
 		 *  - the journal ran out (`!hasMore`): there is nothing behind the fetched
@@ -4169,6 +4205,7 @@ export function useCanonicalSessionStream(
 			labels: LabelWalk,
 			historyAttempt: number,
 			echoBeforeMs: number,
+			isCurrent: () => boolean,
 			onSpend?: (rows: number) => void,
 		): Promise<boolean> => {
 			const seam: WalkSeam = {
@@ -4181,7 +4218,6 @@ export function useCanonicalSessionStream(
 				// if the route fails without providing a usable page.
 				echoBeforeMs,
 			};
-			const epochAtStart = viewRef.current.transcript.viewEpoch;
 			const handedOff = await walkPages(
 				generation,
 				painted,
@@ -4190,14 +4226,10 @@ export function useCanonicalSessionStream(
 				labels,
 				historyAttempt,
 				seam,
+				isCurrent,
 				onSpend,
 			);
-			if (
-				handedOff ||
-				generationRef.current !== generation ||
-				viewRef.current.transcript.viewEpoch !== epochAtStart
-			)
-				return handedOff;
+			if (handedOff || !isCurrent()) return handedOff;
 			// Some snapshots owe the existing tail walk (e.g. an empty or
 			// cursor-missing page). Let the whole walk carry the echo first;
 			// its last bounded page can then expose the same stale-echo debt.
@@ -4277,20 +4309,9 @@ export function useCanonicalSessionStream(
 			labels: LabelWalk,
 			historyAttempt: number,
 			seam: WalkSeam,
+			isCurrent: () => boolean,
 			onSpend?: (rows: number) => void,
 		): Promise<boolean> => {
-			/*
-			 * THE VIEW THIS WALK WAS STARTED FOR (#876, QA round 3, Q3-2). A `/clear`
-			 * bumps `viewEpoch` and is view-only, so nothing else tells a walk that the
-			 * rows it is about to merge are the rows the reader just removed. The walk
-			 * is up to 500 rows / 6 requests wide now, so the window in which a page
-			 * could repaint a cleared history is no longer one request. Checked after
-			 * every await that precedes a commit (the failure arm and the page merge),
-			 * and by `walkTail` before it seals. A superseded walk commits nothing.
-			 */
-			const epochAtStart = viewRef.current.transcript.viewEpoch;
-			const cleared = () =>
-				viewRef.current.transcript.viewEpoch !== epochAtStart;
 			const fetchedIds = new Set<string>();
 			let beforeId: string | undefined;
 			let rows = 0;
@@ -4412,7 +4433,8 @@ export function useCanonicalSessionStream(
 			) {
 				requests += 1;
 				let page: DesktopHistoryPage;
-				const orderRead = journalOrderRead(viewRef.current.transcript);
+				const atDispatch = viewRef.current;
+				const orderRead = journalOrderRead(atDispatch.transcript);
 				const orderAtDispatch = orderRead.revision;
 				try {
 					const condensedArgs = condensedQueryArgs();
@@ -4443,16 +4465,15 @@ export function useCanonicalSessionStream(
 						},
 						{ signal: getSessionSignal() },
 					);
+					if (!isCurrent()) return false;
 					admitPageDiffBindings(
 						page,
 						sessionId,
 						openFrameRef.current || Boolean(condensedArgs.condensed),
 					);
 				} catch {
-					// A cleared view has nothing left to read for: without this the
-					// nothing-painted branch below would take the emptied pane for a pane
-					// that never loaded, and retry the read that repaints the history.
-					if (cleared()) return false;
+					// The replacement owns any new reads; a stale failure isn't debt.
+					if (!isCurrent()) return false;
 					/*
 					 * The failure arm, where this branch's hardening meets #152's walk, and the
 					 * two cases here are not the same case:
@@ -4491,11 +4512,7 @@ export function useCanonicalSessionStream(
 							reconcileTimer = 0;
 							// The retry is for the view it was scheduled against: a `/clear` in
 							// the backoff gap must not be answered with the history it removed.
-							if (generationRef.current !== generation || cleared()) {
-								releaseLabelPending();
-								flushEarlyEchoProbe();
-								return;
-							}
+							if (!isCurrent()) return;
 							void reconcileTail(
 								generation,
 								painted,
@@ -4565,9 +4582,9 @@ export function useCanonicalSessionStream(
 					 * the budget of. Re-evaluating what is held is also what makes this
 					 * call idempotent and safe from every arm.
 					 */
-					releaseLabelPending();
+					if (isCurrent()) releaseLabelPending();
 				}
-				if (generationRef.current !== generation || cleared()) return false;
+				if (!isCurrent()) return false;
 				if (
 					currentOrderRevision(viewRef.current.transcript) !== orderAtDispatch
 				) {
@@ -4598,6 +4615,22 @@ export function useCanonicalSessionStream(
 				 * refusing still knows that it was.
 				 */
 				labelGapRef.current.refused = false;
+				// An empty snapshot still owes a read. Withdraw the old paint only
+				// when a bound owner's cursorless, empty snapshot agrees with the
+				// complete tail read. A lonely empty label/attention read must not
+				// contradict an already painted owner page (#876).
+				const confirmedEmpty =
+					beforeId === undefined &&
+					!atDispatch.cold &&
+					!atDispatch.attaching &&
+					atDispatch.frontend?.history_cursor === null &&
+					atDispatch.history !== null &&
+					pageIsCompleteEmpty(atDispatch.history) &&
+					pageIsCompleteEmpty(page);
+				if (confirmedEmpty) {
+					if (sessionId) invalidatePaint(sessionId);
+					supersedeHistoryWork();
+				}
 				const oldest = page.entries[0];
 				rows += page.entries.length;
 				onSpend?.(page.entries.length);
@@ -4616,6 +4649,18 @@ export function useCanonicalSessionStream(
 						authoritative: true,
 						orderRead,
 						peerSource: streamDeclaredNow(),
+						...(confirmedEmpty
+							? {
+									replace: true,
+									// Retain viewer-owned rows and any work folded while this
+									// read was out, including unstamped user/tool records.
+									preserveOnReplace: (record: TranscriptRecord) =>
+										!isDurableOwnerRow(record) ||
+										atDispatch.transcript.records[
+											atDispatch.transcript.index.get(record.id) ?? -1
+										] !== record,
+								}
+							: {}),
 						/*
 						 * The receipt the pane had when THIS read went out: a row a newer
 						 * live frame wrote must not be rewritten by an older answer
@@ -4654,6 +4699,16 @@ export function useCanonicalSessionStream(
 					for (const id of named) left.delete(id);
 					return {
 						...state,
+						...(confirmedEmpty
+							? {
+									stale: false,
+									paintScroll: null,
+									history: null,
+									historyReadPending: false,
+									loadingOlder: false,
+									olderFailed: false,
+								}
+							: {}),
 						/*
 						 * A PAGE PROVES HYDRATION WHEN IT COULD SEE THE CONVERSATION
 						 * (remote-load-hydration). A resolved page normally is the proof the
@@ -4745,6 +4800,11 @@ export function useCanonicalSessionStream(
 							page.entries,
 							!page.cursor_missing,
 						);
+				}
+				// No seam to walk (or to seal) after an authoritative empty tail.
+				if (confirmedEmpty) {
+					releaseLabelPending();
+					return false;
 				}
 				/*
 				 * How many target calls were still behind what had been read when this
@@ -5492,31 +5552,28 @@ export function useCanonicalSessionStream(
 					// against it: checking the value this very frame is about to write
 					// would reject every replacement (remediation contract § C).
 					const priorCursor = receiptRef.current;
+					// Plain/gapped opens have not applied any state. Only a verified
+					// delta resume may publish a position at open (the seed we just
+					// accepted); replay and snapshots publish their own positions.
 					if (
-						(frame.type === "open" || "seq" in frame) &&
-						!isJournalOrderCorrection(frame)
+						(frame.type === "open"
+							? isDeltaResumeOpen
+							: "seq" in frame && !isJournalOrderCorrection(frame)) &&
+						acceptedReceipt !== null
 					) {
-						// For zero-snapshot `delta_resume`, `open.seq` is the replay
-						// cutoff (`bridge.sequence`), NOT the applied state position (which
-						// is still `seedCursorRef.current.afterSeq`). Seeding `receiptRef`
-						// to `afterSeq` lets replayed `frontend.replace` frames (`after_seq
-						// < seq <= cutoff`) pass strict `frame.seq > priorCursor.seq` and
-						// ensures an unmount before replay drains never skips unreceived
-						// frames `afterSeq+1..cutoff`. Each replayed frame advances it.
-						receiptRef.current =
-							isDeltaResumeOpen && seedCursorRef.current !== null
-								? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
-								: { epoch: frame.epoch, seq: frame.seq };
+						receiptRef.current = acceptedReceipt;
 						receiptMoved = true;
 					}
 
 					if (frame.type === "open") {
+						supersedeHistoryWork();
 						resumeEchoes = undefined;
 						const verifiedProbeOpen = verifiedResumeOpen === frame;
 						if (verifiedProbeOpen) verifiedResumeOpen = undefined;
 						next = {
 							...next,
 							subscriptionId: frame.payload.subscription_id,
+							historyReadPending: false,
 						};
 						if (frame.payload.gap) {
 							// The same hold as the `gap` arm above, for the same reason:
@@ -5639,6 +5696,29 @@ export function useCanonicalSessionStream(
 							replayTranscript = null;
 						}
 						continue;
+					}
+					if (
+						frame.type === "event" &&
+						frame.payload.type === "history_delta" &&
+						frame.payload.reset === true
+					) {
+						// A reset supersedes the old cache/read even if its replacement
+						// contains no cacheable rows. This runs for replay and live folds.
+						supersedeHistoryWork();
+						if (sessionId) invalidatePaint(sessionId);
+						next = {
+							...next,
+							stale: false,
+							hydrated: true,
+							historyReadPending: false,
+							loadingOlder: false,
+							olderFailed: false,
+							history: null,
+							paintScroll: null,
+							paintComplete: null,
+							cachedOpenFrame: null,
+							cachedHasMore: false,
+						};
 					}
 					if (!snapshotted) {
 						if (frame.type === "event") {
@@ -7285,6 +7365,7 @@ export function useCanonicalSessionStream(
 				 */
 				transcript: markSourceUnavailable(current.transcript, false),
 			}));
+			if (!dispose) connect();
 			if (!viewRef.current.hydrated) {
 				// The painted set comes from the VIEW here, not from a batch of frames:
 				// a Retry arrives with no frames in hand, and what the walk's connection
@@ -7294,8 +7375,6 @@ export function useCanonicalSessionStream(
 					new Set(viewRef.current.transcript.index.keys()),
 				);
 			}
-			if (dispose) return;
-			connect();
 		};
 
 		connect();
@@ -7359,7 +7438,7 @@ export function useCanonicalSessionStream(
 			 * read in flight is already asking it, and the pending paint is the
 			 * view's half of the same acknowledgement.
 			 */
-			if (!viewRef.current.hydrated && historyReadsRef.current === 0) {
+			if (!viewRef.current.hydrated && historyWork.pending === 0) {
 				void reconcileTail(
 					generation,
 					new Set(viewRef.current.transcript.index.keys()),
@@ -7409,6 +7488,7 @@ export function useCanonicalSessionStream(
 			generationRef.current += 1;
 			retryRef.current = null;
 			hydrateRef.current = null;
+			retireHistoryWorkRef.current = null;
 			reloadRef.current = null;
 			ensurePeerRebindRef.current = null;
 			unsubscribePeerRebind();
@@ -7444,6 +7524,7 @@ export function useCanonicalSessionStream(
 		};
 	}, [
 		commitView,
+		invalidatePaint,
 		sessionId,
 		enabled,
 		/*
@@ -8563,7 +8644,7 @@ export function useCanonicalSessionStream(
 			 * counter `clearTranscript` bumps for exactly this.
 			 */
 			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
-			const notCleared = () =>
+			const sameViewport = () =>
 				viewRef.current.transcript.viewEpoch === viewEpochAtDispatch;
 			const openingCursor = viewRef.current.transcript.oldestId;
 			const openingStillCurrent = () =>
@@ -8573,73 +8654,80 @@ export function useCanonicalSessionStream(
 			// out for a previous visit to this conversation resolves `stale`, and handing
 			// that promise to the returning reader would answer their ask with a dropped
 			// page instead of one for the transcript they are looking at.
-			const outcome = await loader.load(`${requested}#${epoch}`, {
-				getTranscript: () => viewRef.current.transcript,
-				readPage: (beforeId) => {
-					// Read once: the page is judged under the flag it was ASKED with.
-					const projected = openFrameRef.current;
-					const condensedArgs = condensedQueryArgs();
-					return desktopResult<DesktopHistoryPage>(
-						{
-							op: "sessions.history",
-							inlineUi: true,
-							sessionId: requested,
-							beforeId,
-							limit: condensedArgs.condensed ? 12 : 100,
-							openFrame: projected,
-							...condensedArgs,
-							...(journalOrderRef.current
-								? {
-										journalOrder: true,
-										orderIds: journalLookupIds(
-											viewRef.current.transcript,
-										).slice(0, 512),
-										// Peer-scoped like the stream's own declaration; see `peerScopedNow`.
-										...(peerScopedNow() ? { peerJournalSource: true } : {}),
-									}
-								: {}),
-						},
-						{ signal: getSessionSignal() },
-					).then((page) =>
-						admitPageDiffBindings(
-							page,
-							requested,
-							projected || Boolean(condensedArgs.condensed),
-						),
-					);
+			const outcome = await loader.load(
+				`${requested}#${epoch}#${viewEpochAtDispatch}`,
+				{
+					getTranscript: () => viewRef.current.transcript,
+					readPage: (beforeId) => {
+						// Read once: the page is judged under the flag it was ASKED with.
+						const projected = openFrameRef.current;
+						const condensedArgs = condensedQueryArgs();
+						return desktopResult<DesktopHistoryPage>(
+							{
+								op: "sessions.history",
+								inlineUi: true,
+								sessionId: requested,
+								beforeId,
+								limit: condensedArgs.condensed ? 12 : 100,
+								openFrame: projected,
+								...condensedArgs,
+								...(journalOrderRef.current
+									? {
+											journalOrder: true,
+											orderIds: journalLookupIds(
+												viewRef.current.transcript,
+											).slice(0, 512),
+											// Peer-scoped like the stream's own declaration; see `peerScopedNow`.
+											...(peerScopedNow() ? { peerJournalSource: true } : {}),
+										}
+									: {}),
+							},
+							{ signal: getSessionSignal() },
+						).then((page) =>
+							stillHere() && sameViewport()
+								? admitPageDiffBindings(
+										page,
+										requested,
+										projected || Boolean(condensedArgs.condensed),
+									)
+								: page,
+						);
+					},
+					reanchorOnCursorMiss: !bootstrap,
+					isCurrent: () =>
+						stillHere() &&
+						sameViewport() &&
+						(!bootstrap || openingStillCurrent()),
+					commit: (update) =>
+						commitView((current) => {
+							const transcript = update(current.transcript);
+							return transcript === current.transcript
+								? current
+								: { ...current, transcript };
+						}).transcript,
+					/*
+					 * The in-flight flag is written for the conversation that OWNS the page,
+					 * so a switch mid-request cannot leave the OLD session's spinner disabled
+					 * ("Loading earlier messages" with no request out and no way to retry).
+					 */
+					setLoading: (loading) => {
+						if (!stillHere() || !sameViewport()) return;
+						commitView((current) =>
+							current.loadingOlder === loading
+								? current
+								: { ...current, loadingOlder: loading },
+						);
+					},
+					peerSource: streamDeclaredNow,
 				},
-				reanchorOnCursorMiss: !bootstrap,
-				isCurrent: () =>
-					stillHere() && notCleared() && (!bootstrap || openingStillCurrent()),
-				commit: (update) =>
-					commitView((current) => {
-						const transcript = update(current.transcript);
-						return transcript === current.transcript
-							? current
-							: { ...current, transcript };
-					}).transcript,
-				/*
-				 * The in-flight flag is written for the conversation that OWNS the page,
-				 * so a switch mid-request cannot leave the OLD session's spinner disabled
-				 * ("Loading earlier messages" with no request out and no way to retry).
-				 */
-				setLoading: (loading) => {
-					if (!stillHere()) return;
-					commitView((current) =>
-						current.loadingOlder === loading
-							? current
-							: { ...current, loadingOlder: loading },
-					);
-				},
-				peerSource: streamDeclaredNow,
-			});
+			);
 			/*
 			 * The failed row's single writer (R2): every caller lands here, so a failure
 			 * from the align fetch, the jump walk or the mentioned-files scan reaches the
 			 * slot, and any applied page clears it. `stale` and `nothing-to-load` touch
 			 * nothing - they say nothing about the health of the journal on screen.
 			 */
-			if (stillHere() && (!bootstrap || notCleared())) {
+			if (stillHere() && sameViewport()) {
 				if (outcome.kind === "failed")
 					commitView((current) =>
 						current.olderFailed ? current : { ...current, olderFailed: true },
@@ -8773,23 +8861,17 @@ export function useCanonicalSessionStream(
 					},
 					{ signal: getSessionSignal() },
 				);
+				if (
+					sessionRef.current !== requested ||
+					viewRef.current.transcript.viewEpoch !== epoch ||
+					currentOrderRevision(viewRef.current.transcript) !== sourceRevision
+				)
+					return false;
 				admitPageDiffBindings(
 					page,
 					requested,
 					openFrameRef.current || Boolean(condensedArgs.condensed),
 				);
-				if (
-					sessionRef.current !== requested ||
-					currentOrderRevision(viewRef.current.transcript) !== sourceRevision
-				)
-					return false;
-				/*
-				 * The cleared-view guard, and it is the only reason this compares
-				 * epochs: a `/clear` is view-only, so nothing else would notice that the
-				 * view this read was scheduled for is gone — and the page it is holding
-				 * is the durable tail, i.e. exactly the rows `/clear` removed.
-				 */
-				if (viewRef.current.transcript.viewEpoch !== epoch) return false;
 				commitView((current) =>
 					currentOrderRevision(current.transcript) !== sourceRevision
 						? current
@@ -8883,9 +8965,15 @@ export function useCanonicalSessionStream(
 	}, [identity, view.transcript]);
 
 	const clearView = useCallback(() => {
+		if (sessionId) invalidatePaint(sessionId);
+		retireHistoryWorkRef.current?.();
 		commitView((current) => ({
 			...current,
 			transcript: clearTranscript(current.transcript),
+			stale: false,
+			historyReadPending: false,
+			loadingOlder: false,
+			paintScroll: null,
 			paintComplete: null,
 			cachedOpenFrame: null,
 			cachedHasMore: false,
@@ -8903,7 +8991,7 @@ export function useCanonicalSessionStream(
 			 */
 			heldFrontend: null,
 		}));
-	}, [commitView]);
+	}, [commitView, invalidatePaint, sessionId]);
 
 	const retry = useCallback(() => {
 		retryRef.current?.();

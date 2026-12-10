@@ -5691,6 +5691,8 @@ export function applyHistoryPage(
 	page: DesktopHistoryPage,
 	options: {
 		replace?: boolean;
+		/** Rows outside the replaced history, e.g. local or newer than an empty tail read. */
+		preserveOnReplace?: (record: TranscriptRecord) => boolean;
 		/**
 		 * Replace unhydrated `collapsed_segment` placeholders with this page's
 		 * projection while keeping already-hydrated spans and raw records intact.
@@ -5832,21 +5834,22 @@ export function applyHistoryPage(
 	 * - `/clear` is view-only by contract, so a page read afterwards repaints every
 	 *   row it removed (`/compact`, `/clear`, `/compact` put the conversation back —
 	 *   UX round 4's U17);
-	 * - the test is the EPOCH, not "is the view empty": the first read painting the
-	 *   pass's own row made the view non-empty, so the second scheduled read landed
-	 *   whole (round 5's R5-2/U20, bracketed in the backend's request log);
+	 * - the test is a prior explicit clear, not "is the view empty": the first read
+	 *   painting the pass's own row made the view non-empty, so the second
+	 *   scheduled read landed whole (round 5's R5-2/U20);
 	 * - and the row set is scoped by the read's OWN instant, because "outcome rows"
 	 *   includes the pre-clear passes' rows, which is what put a bare
 	 *   `Context compacted` per old pass back under the new one (round 6's Q14).
 	 *
-	 * `keepPaging` is set by exactly one caller (the tail read), the epoch and the
-	 * clear instant are written by exactly one function (`clearTranscript`), and the
-	 * instant is the boundary the rule needs rather than the read's own receipt
+	 * `keepPaging` is set by the tail refresh. Only `/clear` sets the clear instant;
+	 * an owner replacement also advances the epoch but does not set this filter.
+	 * The instant is the boundary the rule needs rather than the read's own receipt
 	 * (which a fast refusal can precede — see `clearedAt`). A read that is not the
 	 * tail read still repaints, which is parity with `origin/main` and deliberately
 	 * unchanged.
 	 */
-	const clearedView = options.keepPaging === true && state.viewEpoch > 0;
+	const clearedView =
+		options.keepPaging === true && state.clearedAt !== undefined;
 	/*
 	 * The row a continuation's new rows are stamped as loaded IN FRONT OF
 	 * (`JournalPosition.sourcePrecedes`): the cursor row the page was read
@@ -6094,13 +6097,16 @@ export function applyHistoryPage(
 	 * assessment finding 2, reset reading).
 	 */
 	const incomingIds = new Set(page.entries.map((entry) => entry.id));
-	const preservedHolds =
-		options.peerSource === true && options.replace === true
+	const preserveOnReplace = options.preserveOnReplace;
+	const preservedRows =
+		options.replace && (options.peerSource || preserveOnReplace)
 			? state.records.filter(
 					(record) =>
-						record.kind === "user" &&
-						(record.provisional === true || record.local === true) &&
-						!incomingIds.has(record.id),
+						!incomingIds.has(record.id) &&
+						((options.peerSource === true &&
+							record.kind === "user" &&
+							(record.provisional === true || record.local === true)) ||
+							preserveOnReplace?.(record)),
 				)
 			: [];
 	const generationRotated =
@@ -6208,11 +6214,11 @@ export function applyHistoryPage(
 	}
 	const incomingRecordIds = new Set(incoming.map((record) => record.id));
 	const base = options.replace
-		? preservedHolds.length > 0
+		? preservedRows.length > 0
 			? {
 					...EMPTY_TRANSCRIPT,
-					records: preservedHolds,
-					index: withIndex(preservedHolds),
+					records: preservedRows,
+					index: withIndex(preservedRows),
 				}
 			: EMPTY_TRANSCRIPT
 		: { ...state, records: backfilled };
@@ -6543,6 +6549,8 @@ export function applyHistoryPage(
 		...state,
 		records,
 		index: withIndex(records),
+		// A replacing page changes what any older/history request was issued for.
+		viewEpoch: options.replace ? initialState.viewEpoch + 1 : state.viewEpoch,
 		oldestId,
 		oldestTs,
 		hasMore,
@@ -9861,8 +9869,10 @@ export function clearTranscript(
 		state.records.length === 0 &&
 		!state.profileHistoryPending?.length &&
 		!state.hiddenMcpPage
-	)
-		return state;
+	) {
+		// Explicit clear also wins on an empty pane that has a read in flight.
+		return { ...state, viewEpoch: state.viewEpoch + 1, clearedAt: at };
+	}
 	// `argsByCall` survives for the same reason it survives a `replace`: the
 	// history this clears is still on the backend, and repainting it must not
 	// lose the arguments the durable rows do not carry themselves.
