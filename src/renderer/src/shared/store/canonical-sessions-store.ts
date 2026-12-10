@@ -88,6 +88,10 @@ import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
+	sameDraftTarget,
+	targetDraftEntryKey,
+} from "../../features/chat/draft-target-entry";
+import {
 	type FailureCause,
 	failureCauseOf,
 } from "../../features/chat/send-recovery";
@@ -5962,11 +5966,15 @@ type CanonicalSessionsState = {
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
-	 * Re-stage the active unsent draft, carrying its composer and choices across
-	 * the key flip. An explicit `carry` is the slash command's remaining text.
-	 * `undefined` as the target selects the default agent.
+	 * Change the active unsent draft's recipient in place. Only a blank, unused
+	 * box may reopen a saved draft. An explicit `carry` replaces the command with
+	 * its remaining text. An undefined target selects the default agent; null
+	 * means the edit was refused.
 	 */
-	restageDraft: (target: ChatTarget | undefined, carry?: string) => string;
+	restageDraft: (
+		target: ChatTarget | undefined,
+		carry?: string,
+	) => string | null;
 	/**
 	 * The missing-session notice's way out: a fresh new chat, carrying the box the
 	 * dead conversation still held.
@@ -5980,8 +5988,8 @@ type CanonicalSessionsState = {
 	 * new-chat composer, or it is discarded" is a rule about the DRAFT, so it
 	 * lives where drafts and their composer rows already meet.
 	 *
-	 * `returnInFlight` also hands back a send claim from the dead conversation.
-	 * A normal `restageDraft` moves only the unsent composer, not that claim.
+	 * `returnInFlight` hands back a send claim from the dead conversation. A
+	 * recipient change on an unsent draft leaves its composer row in place.
 	 *
 	 * AND IT CLEARS THE SELECTION (QA round 1, Q1). Staging alone left
 	 * `activeSessionId` (and the route) naming the dead conversation, so a reload
@@ -6731,24 +6739,25 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-function targetDraftKey(target: ChatTarget): string {
-	return `draft:${target.kind}:${target.name}`;
-}
-
 function hasDraftChoices(draft: ChatDraft | undefined): boolean {
 	return !!(draft?.model !== undefined || draft?.peer || draft?.temporary);
 }
 
-function hasDraftAdmission(
+function canRetargetDraft(
 	draft: ChatDraft | undefined,
 	input: ConversationInputState | undefined,
-): boolean {
-	return !!(
-		draft?.sessionId ||
-		draft?.pending ||
-		draft?.earlyAdmitted ||
-		draft?.admissionAttempted ||
-		input?.inFlight
+): draft is ChatDraft {
+	// Leave send claims and credential-capture text with their owner.
+	return (
+		!!draft &&
+		!(
+			draft.sessionId ||
+			draft.pending ||
+			draft.earlyAdmitted ||
+			draft.admissionAttempted ||
+			input?.inFlight ||
+			input?.volatilePendingText
+		)
 	);
 }
 
@@ -9378,8 +9387,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {
-				const stable = !fresh && target ? targetDraftKey(target) : null;
-				const key = stable ?? `draft:${crypto.randomUUID()}`;
+				const key =
+					!fresh && target
+						? targetDraftEntryKey(get().drafts, target)
+						: `draft:${crypto.randomUUID()}`;
 				const existing = get().drafts[key];
 				/*
 				 * A NEW-CHAT PRESS IS NOT A CONVERSATION, WHICH IS THE WHOLE DEFECT THIS
@@ -9464,91 +9475,47 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			},
 			restageDraft: (target, carry) => {
 				const state = get();
-				const from = state.activeDraftKey;
-				const source = from ? state.drafts[from] : undefined;
+				const key = state.activeDraftKey;
+				if (!key) return null;
+				const source = state.drafts[key];
 				const input = useConversationInputStore.getState();
-				const sourceInput = from ? input.inputByConversation[from] : undefined;
-				if (from && source) {
-					// The picker only re-addresses unsent input, never a live send or
-					// text marked volatile by credential capture.
-					if (
-						hasDraftAdmission(source, sourceInput) ||
-						sourceInput?.volatilePendingText
-					)
-						return from;
-					if (
-						source.target?.kind === target?.kind &&
-						source.target?.name === target?.name
-					) {
-						// Same target needn't remount. An empty slash tail is still a write.
-						if (carry !== undefined) input.setComposerText(from, carry);
-						return from;
-					}
-				}
+				const row = input.inputByConversation[key];
+				if (!canRetargetDraft(source, row)) return null;
 
-				const stable = target ? targetDraftKey(target) : null;
-				const existing = stable ? state.drafts[stable] : undefined;
-				const existingInput = stable
-					? input.inputByConversation[stable]
-					: undefined;
-				const reserved =
-					hasDraftAdmission(existing, existingInput) ||
-					existingInput?.volatilePendingText ||
-					(stable !== null && hasPendingAttachmentIntake(stable));
-				// An untouched box can still open the team's saved draft. Once the
-				// source has work, never merge two independently composed boxes.
-				if (
-					stable &&
-					!reserved &&
-					carry === undefined &&
-					!hasDraftChoices(source) &&
-					!composerHasUnsentPayload(sourceInput)
-				)
-					return state.stageDraft(target);
-				const occupied =
-					reserved ||
-					hasDraftChoices(existing) ||
-					composerHasUnsentPayload(existingInput) ||
-					existing?.warmId ||
-					existing?.draftRequestId ||
-					hasDraftRetry(existing);
-				const key =
-					stable && !occupied ? stable : `draft:${crypto.randomUUID()}`;
-
-				// The key flip remounts the composer (#780). Move its data before
-				// publishing the new active key, with no runtime or send ids inherited.
-				if (from && source) input.moveDraftComposer(from, key, carry);
-				else if (carry) input.setComposerText(key, carry);
-				set((current) => {
-					const drafts = { ...current.drafts };
-					// An unfinished picker/drop still writes to its original key;
-					// a failed attempt likewise keeps its original retry row.
+				if (!sameDraftTarget(source.target, target)) {
+					// A genuinely untouched box may reopen the target's saved draft.
+					// A file picker/read can already own this key before a chip exists.
 					if (
-						from &&
+						target &&
+						carry === undefined &&
+						!hasDraftChoices(source) &&
 						!hasDraftRetry(source) &&
-						!hasPendingAttachmentIntake(from)
+						!source.warmId &&
+						!draftWarmInFlight.has(key) &&
+						!composerHasUnsentPayload(row) &&
+						!hasPendingAttachmentIntake(key)
 					) {
-						delete drafts[from];
-						lastAdmissionSeam.delete(from);
-						draftWarmInFlight.delete(from);
+						const savedKey = targetDraftEntryKey(state.drafts, target);
+						const saved = state.drafts[savedKey];
+						const savedRow = input.inputByConversation[savedKey];
+						if (
+							canRetargetDraft(saved, savedRow) &&
+							!hasPendingAttachmentIntake(savedKey) &&
+							(hasDraftChoices(saved) || composerHasUnsentPayload(savedRow))
+						)
+							return state.stageDraft(target);
 					}
-					drafts[key] = {
-						key,
+
+					// The target changes the create and warm bodies, not the logical
+					// draft. History and async attachment writers keep using `key`.
+					state.updateDraft(key, {
 						target,
 						createRequestId: crypto.randomUUID(),
-						admissionRequestId: crypto.randomUUID(),
-						model: source?.model,
-						peer: source?.peer,
-						temporary: source?.temporary,
-					};
-					return {
-						drafts,
-						activeDraftKey: key,
-						validatingSessionId: null,
-						sessionValidationReceipt: null,
-						error: null,
-					};
-				});
+						draftRequestId: crypto.randomUUID(),
+						warmId: undefined,
+					});
+				}
+				if (carry !== undefined) input.setComposerText(key, carry);
 				return key;
 			},
 			startNewChat: (from) => {

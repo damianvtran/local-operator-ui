@@ -124,9 +124,10 @@ const bundle = await build({
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { FILES_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
 			export { useMessageInput } from "./src/renderer/src/shared/hooks/use-message-input";
+			export { untargetedDraftRows } from "./src/renderer/src/features/chat/draft-rows";
 			export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";
 			export { useCanonicalSessionsStore, admitChatDraft } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { useConversationInputStore, withAttachmentIntake } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
@@ -200,7 +201,7 @@ const {
 	useConversationInputStore,
 	useMessageInput,
 	useUiPreferencesStore,
-	withAttachmentIntake,
+	untargetedDraftRows,
 } = await import(pathToFileURL(bundlePath).href);
 const React = await import("react");
 const { act } = React;
@@ -227,6 +228,7 @@ function reset() {
 	requests.length = 0;
 	useCanonicalSessionsStore.setState({
 		sessions: [],
+		cwd: "/tmp",
 		activeSessionId: null,
 		activeDraftKey: null,
 		drafts: {},
@@ -319,11 +321,11 @@ test("re-picking the staged row is a no-op; anything else restages", () => {
 test("an agent pick carries the typed text and the send creates an agent-bound session", async () => {
 	reset();
 	const from = store().stageDraft(undefined, true);
+	assert.match(from, BARE_DRAFT_KEY);
 	input().setComposerText(from, "half a thought");
 	const key = store().restageDraft({ kind: "agent", name: "scout" });
-	assert.equal(key, "draft:agent:scout");
+	assert.equal(key, from);
 	assert.equal(input().getCurrentInput(key), "half a thought", "text survives");
-	assert.equal(input().getCurrentInput(from), "");
 	await admitChatDraft(key, SEND);
 	const create = requests.find((request) => request.op === "sessions.create");
 	assert.deepEqual(create?.target, { kind: "agent", name: "scout" });
@@ -343,11 +345,14 @@ test("choosing the default clears the target, keeps the text, and the create nam
 	const from = store().stageDraft({ kind: "team", name: "lopdev" });
 	input().setComposerText(from, "keep me");
 	const key = store().restageDraft(undefined);
-	assert.match(key, BARE_DRAFT_KEY, "a fresh bare draft");
+	assert.equal(
+		key,
+		from,
+		"clearing the recipient does not clear the draft key",
+	);
 	assert.equal(store().activeDraftKey, key);
 	assert.equal(store().drafts[key]?.target, undefined);
 	assert.equal(input().getCurrentInput(key), "keep me");
-	assert.equal(input().getCurrentInput(from), "");
 	await admitChatDraft(key, SEND);
 	const create = requests.find((request) => request.op === "sessions.create");
 	assert.ok(create, "the send created a session");
@@ -355,6 +360,7 @@ test("choosing the default clears the target, keeps the text, and the create nam
 });
 
 const TEAM = { kind: "team", name: "lopdev" };
+const OPS = { kind: "team", name: "ops" };
 const DRAFT_MODEL = {
 	provider: "fixture-provider",
 	model_id: "fixture-model",
@@ -388,25 +394,28 @@ function assertDraftPayload(key, text) {
 	assert.equal(store().drafts[key]?.temporary, true);
 }
 
-test("retargeting moves draft choices and payload without reusing runtime or request identity", () => {
+test("retargeting keeps the draft and send identity but rotates target-bound request ids", () => {
 	reset();
+	store().setCwd("/fixture/cwd");
 	const from = store().stageDraft();
 	composeDraft(from, "a draft worth keeping");
 	store().updateDraft(from, { warmId: "old-warm", draftRequestId: "old-mint" });
 	const source = store().drafts[from];
+	const composer = input().inputByConversation[from];
 	const key = store().restageDraft(TEAM);
+	assert.equal(key, from);
+	assert.strictEqual(input().inputByConversation[key], composer);
+	assert.equal(store().cwd, "/fixture/cwd");
 	assertDraftPayload(key, "a draft worth keeping");
 	const restaged = store().drafts[key];
 	assert.equal(restaged.warmId, undefined);
 	assert.notEqual(restaged.draftRequestId, source.draftRequestId);
 	assert.notEqual(restaged.createRequestId, source.createRequestId);
-	assert.notEqual(restaged.admissionRequestId, source.admissionRequestId);
-	assert.equal(input().getCurrentInput(from), "");
-	assert.equal(input().inputByConversation[from]?.attachments?.length ?? 0, 0);
-	assert.equal(store().drafts[from]?.model, undefined);
+	// Admission identifies the unsent message, not the body used to create its chat.
+	assert.equal(restaged.admissionRequestId, source.admissionRequestId);
 
 	const defaultKey = store().restageDraft(undefined);
-	assert.match(defaultKey, BARE_DRAFT_KEY);
+	assert.equal(defaultKey, from);
 	assert.equal(store().drafts[defaultKey].target, undefined);
 	assertDraftPayload(defaultKey, "a draft worth keeping");
 });
@@ -427,39 +436,82 @@ test("retargeting a composed draft leaves an occupied or pending team draft unto
 		const existingInput = input().inputByConversation[existing];
 		const from = store().stageDraft();
 		composeDraft(from, "active work");
-		const moved = store().restageDraft(TEAM);
-		assert.notEqual(moved, existing);
-		assert.deepEqual(store().drafts[moved].target, TEAM);
-		assertDraftPayload(moved, "active work");
-		assert.equal(store().drafts[existing] === existingDraft, true);
-		assert.equal(input().inputByConversation[existing] === existingInput, true);
+		assert.equal(store().restageDraft(TEAM), from);
+		assert.deepEqual(store().drafts[from].target, TEAM);
+		assertDraftPayload(from, "active work");
+		assert.strictEqual(store().drafts[existing], existingDraft);
+		assert.strictEqual(input().inputByConversation[existing], existingInput);
+		assert.deepEqual(
+			untargetedDraftRows(store().drafts, input().inputByConversation).map(
+				(row) => row.key,
+			),
+			[from],
+			"a UUID draft stays independently listed; the target entry opens its own draft",
+		);
 	}
 });
 
-test("attachment reads in flight keep their originating draft ownership", async () => {
+test("a sidebar team press never reopens a slot addressed elsewhere", () => {
 	reset();
-	const existing = store().stageDraft(TEAM);
-	const from = store().stageDraft();
-	composeDraft(from, "active work");
-	const fromFile = { id: "from-file", path: "/tmp/from.txt" };
-	const teamFile = { id: "team-file", path: "/tmp/team.txt" };
-	await withAttachmentIntake(existing, () =>
-		withAttachmentIntake(from, async () => {
-			const moved = store().restageDraft(TEAM);
-			assert.notEqual(moved, existing, "the team's intake reserves its key");
-			assert.ok(store().drafts[from], "the original intake still owns its key");
-			await Promise.resolve();
-			input().addAttachment(from, fromFile);
-			input().addAttachment(existing, teamFile);
-			assert.deepEqual(input().inputByConversation[from].attachments, [
-				fromFile,
-			]);
-			assert.deepEqual(input().inputByConversation[existing].attachments, [
-				teamFile,
-			]);
-			assertDraftPayload(moved, "active work");
-		}),
+	const primary = store().stageDraft(TEAM);
+	input().setCurrentInput(primary, "first prompt");
+	assert.equal(store().restageDraft(OPS), primary);
+
+	const alternate = store().stageDraft(TEAM);
+	assert.notEqual(alternate, primary);
+	assert.deepEqual(store().drafts[alternate].target, TEAM);
+	assert.deepEqual(store().drafts[primary].target, OPS);
+	input().setCurrentInput(alternate, "second prompt");
+	assert.equal(store().stageDraft(TEAM), alternate);
+
+	// If the legacy key returns to its original recipient, both drafts still
+	// exist but only the primary is reopened from the team's row.
+	store().openDraft(primary);
+	assert.equal(store().restageDraft(TEAM), primary);
+	assert.equal(store().stageDraft(TEAM), primary);
+	assert.deepEqual(
+		untargetedDraftRows(store().drafts, input().inputByConversation).map(
+			(row) => row.key,
+		),
+		[alternate],
 	);
+	assert.equal(input().getCurrentInput(primary), "first prompt");
+	store().discardDraft(primary);
+	assert.equal(
+		store().stageDraft(TEAM),
+		alternate,
+		"the fallback remains reopenable after clearing the primary slot",
+	);
+	assert.equal(input().getCurrentInput(alternate), "second prompt");
+});
+
+test("retargeting refuses drafts with a send claim or volatile-only text", () => {
+	for (const override of [
+		(key) => store().updateDraft(key, { pending: true }),
+		(key) => store().updateDraft(key, { sessionId: "abcdefabcdef" }),
+		(key) => store().updateDraft(key, { earlyAdmitted: true }),
+		(key) => store().updateDraft(key, { admissionAttempted: true }),
+		(key) =>
+			useConversationInputStore.setState((state) => ({
+				inputByConversation: {
+					...state.inputByConversation,
+					[key]: {
+						...state.inputByConversation[key],
+						volatilePendingText: true,
+					},
+				},
+			})),
+	]) {
+		reset();
+		const key = store().stageDraft(TEAM);
+		input().setComposerText(key, "original text");
+		override(key);
+		const before = store().drafts[key];
+		assert.equal(store().restageDraft(OPS, "replacement"), null);
+		assert.equal(store().restageDraft(TEAM, ""), null);
+		assert.strictEqual(store().drafts[key], before);
+		assert.equal(input().getCurrentInput(key), "original text");
+	}
 });
 
 test("an untouched draft can still open a team's existing unsent draft", () => {
@@ -469,14 +521,26 @@ test("an untouched draft can still open a team's existing unsent draft", () => {
 	store().stageDraft();
 	assert.equal(store().restageDraft(TEAM), existing);
 	assertDraftPayload(existing, "saved work");
+
+	const withChoice = store().stageDraft();
+	store().setDraftModel(withChoice, DRAFT_MODEL);
+	assert.equal(
+		store().restageDraft(TEAM),
+		withChoice,
+		"an empty box can still have choices",
+	);
+	assert.deepEqual(store().drafts[withChoice].model, DRAFT_MODEL);
+	assertDraftPayload(existing, "saved work");
 });
 
-test("a same-target slash pick consumes an explicit empty tail without remounting", () => {
+test("a same-target slash pick consumes an explicit empty tail without minting", () => {
 	reset();
 	const key = store().stageDraft(TEAM);
 	input().setCurrentInput(key, "/team lopdev");
 	const revision = input().inputByConversation[key].textRevision ?? 0;
+	const draft = store().drafts[key];
 	assert.equal(store().restageDraft(TEAM, ""), key);
+	assert.strictEqual(store().drafts[key], draft);
 	assert.equal(input().getCurrentInput(key), "");
 	assert.ok(input().inputByConversation[key].textRevision > revision);
 	const fresh = store().stageDraft(TEAM, true);
@@ -881,14 +945,16 @@ const { HashRouter, MemoryRouter, useNavigate } = await import(
 	"react-router-dom"
 );
 
-test("ChatSplashTarget keeps suggestions available after typing and reopens the retargeted draft through Back", async () => {
+test("recent-team retargeting preserves older Back entries and independent sidebar opens", async () => {
 	reset();
 	window.history.replaceState(null, "", "#/chat");
+	const savedOps = store().stageDraft(OPS);
+	input().setCurrentInput(savedOps, "the Ops team's saved draft");
 	const other = store().stageDraft(undefined, true);
 	input().setCurrentInput(other, "independent work");
-	store().stageDraft(undefined, true);
+	const sourceKey = store().stageDraft(TEAM);
 	useUiPreferencesStore.setState({
-		profileRecents: { agent: [], team: ["lopdev"] },
+		profileRecents: { agent: [], team: ["lopdev", "ops"] },
 	});
 	const container = document.createElement("div");
 	document.body.appendChild(container);
@@ -931,9 +997,28 @@ test("ChatSplashTarget keeps suggestions available after typing and reopens the 
 			React.createElement(ComposerField, { draftKey }),
 		);
 	}
-	const quickTeam = () =>
-		container.querySelector('[data-splash-recent-team="lopdev"]');
-	const composerText = () => container.querySelector("textarea")?.value;
+	const quickOps = () =>
+		container.querySelector('[data-splash-recent-team="ops"]');
+	const field = () => container.querySelector("textarea");
+	const open = (select) =>
+		act(async () => {
+			select();
+			navigate("/chat");
+		});
+	const go = (delta) =>
+		act(async () => {
+			const pop = once(window, "popstate", {
+				signal: AbortSignal.timeout(500),
+			});
+			navigate(delta);
+			await pop;
+		});
+	const assertSource = () => {
+		assert.equal(store().activeDraftKey, sourceKey);
+		assert.deepEqual(store().drafts[sourceKey].target, OPS);
+		assertDraftPayload(sourceKey, "Draft prompt");
+		assert.equal(field()?.value, "Draft prompt");
+	};
 	try {
 		await act(async () => {
 			root.render(
@@ -954,84 +1039,64 @@ test("ChatSplashTarget keeps suggestions available after typing and reopens the 
 				),
 			);
 		});
-		for (let tick = 0; tick < 40 && !quickTeam(); tick += 1)
-			await act(async () => new Promise((done) => setTimeout(done, 5)));
-		assert.ok(
-			container.querySelector("[data-splash-device]"),
-			"multi-device slot sits beside the primary splash selector",
-		);
-		const quickChip = quickTeam();
-		assert.ok(quickChip, "recent team quick-pick chip renders");
-		assert.equal(quickChip.getAttribute("aria-pressed"), "false");
-
-		// Clicking stages the team directly and updates profileRecents.
-		await act(async () => {
-			quickChip.click();
-		});
-		assert.deepEqual(store().drafts[store().activeDraftKey]?.target, {
-			kind: "team",
-			name: "lopdev",
-		});
-
-		// Re-clicking active quick-pick chip toggles back to default.
-		const activeChip = quickTeam();
-		assert.equal(activeChip?.getAttribute("aria-pressed"), "true");
-		await act(async () => {
-			activeChip.click();
-		});
-		assert.equal(store().drafts[store().activeDraftKey]?.target, undefined);
-
-		// The real composer hook writes to the active key after the blank toggles.
-		const sourceKey = store().activeDraftKey;
+		assert.ok(container.querySelector("[data-splash-device]"));
+		assert.equal(quickOps()?.getAttribute("aria-pressed"), "false");
 		await act(async () => {
 			setDraftChoicesAndChips(sourceKey);
-			const field = container.querySelector("textarea");
 			const { set } = Object.getOwnPropertyDescriptor(
 				window.HTMLTextAreaElement.prototype,
 				"value",
 			);
-			set.call(field, "Draft prompt");
-			field.dispatchEvent(new Event("input", { bubbles: true }));
+			set.call(field(), "Draft prompt");
+			field().dispatchEvent(new Event("input", { bubbles: true }));
 		});
 		assertDraftPayload(sourceKey, "Draft prompt");
-		assert.equal(composerText(), "Draft prompt");
-		assert.ok(
-			quickTeam(),
-			"recent team quick-pick stays available after typing",
+		assert.ok(quickOps(), "the quick pick stays available after typing");
+
+		// A → B → A, using the sidebar's select-then-route order on each visit.
+		await open(() => store().openDraft(other));
+		assert.equal(field()?.value, "independent work");
+		await open(() => assert.equal(store().stageDraft(TEAM), sourceKey));
+		const composer = field();
+		await act(async () => quickOps().click());
+		assertSource();
+		assert.strictEqual(
+			field(),
+			composer,
+			"retargeting does not remount the box",
 		);
-		await act(async () => quickTeam().click());
-		const pickedKey = store().activeDraftKey;
-		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "true");
-		assert.deepEqual(store().drafts[pickedKey]?.target, TEAM);
-		assertDraftPayload(pickedKey, "Draft prompt");
-		assert.equal(composerText(), "Draft prompt");
-		assert.ok(container.querySelector("[data-draft-target-chip]"));
+		assert.equal(quickOps()?.getAttribute("aria-pressed"), "true");
 
-		// Stage the other draft before routing, like the sidebar. The same-hash
-		// history entry must remember the key selected by the click above.
-		await act(async () => {
-			store().openDraft(other);
-			navigate("/chat");
-		});
+		// Updating only the newest history entry cannot satisfy the second Back.
+		await go(-1);
 		assert.equal(store().activeDraftKey, other);
-		assert.equal(composerText(), "independent work");
-		await act(async () => {
-			const pop = once(window, "popstate", {
-				signal: AbortSignal.timeout(500),
-			});
-			navigate(-1);
-			await pop;
-		});
-		assert.equal(store().activeDraftKey, pickedKey);
-		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "true");
-		assertDraftPayload(pickedKey, "Draft prompt");
-		assert.equal(composerText(), "Draft prompt");
+		assert.equal(field()?.value, "independent work");
+		await go(-1);
+		assertSource();
+		await go(1);
+		assert.equal(store().activeDraftKey, other);
+		await go(1);
+		assertSource();
 
-		await act(async () => quickTeam().click());
-		const defaultKey = store().activeDraftKey;
-		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "false");
-		assertDraftPayload(defaultKey, "Draft prompt");
-		assert.equal(composerText(), "Draft prompt");
+		// Exercise both sidebar actions: the entity row and the independent Drafts row.
+		await open(() => store().stageDraft(OPS));
+		assert.equal(store().activeDraftKey, savedOps);
+		assert.equal(field()?.value, "the Ops team's saved draft");
+		const rows = untargetedDraftRows(
+			store().drafts,
+			input().inputByConversation,
+		);
+		const listed = rows.find((row) => row.key === sourceKey);
+		assert.equal(listed?.text, "Draft prompt");
+		assert.ok(!rows.some((row) => row.key === savedOps));
+		await open(() => store().openDraft(listed.key));
+		assertSource();
+
+		await act(async () => quickOps().click());
+		assert.equal(store().activeDraftKey, sourceKey);
+		assert.equal(store().drafts[sourceKey].target, undefined);
+		assert.equal(quickOps()?.getAttribute("aria-pressed"), "false");
+		assertDraftPayload(sourceKey, "Draft prompt");
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();

@@ -9,12 +9,10 @@
  * already looking. The rules (when it shows, what it lists, what a pick does)
  * are `chat-header-draft-target-model.ts`; this file maps them onto pixels.
  *
- * ONE ACT, THREE DOORS. A pick re-stages the pane's draft through
- * `restageDraft` - the store action the `/agent` `/team` draft route and the
- * picker dialog's draft mode already call - so the composer's text moves across
- * the key flip, the draft title reads "New chat with …" from the same `target`,
- * and the first send's `sessions.create` carries it. Arriving from the sidebar's
- * "New chat with <team>" stages the same field, so the chip simply reads it.
+ * ONE ACT, THREE DOORS. A pick uses `restageDraft`, the action the `/agent`
+ * and `/team` draft routes and the picker dialog use. The recipient changes
+ * without moving the composer. The title and the first send's `sessions.create`
+ * read the same `target`, including when the draft was opened from the sidebar.
  *
  * THE DEVICE CHIP'S SIBLING, BY CONSTRUCTION. Same 20px `rounded-xs` geometry,
  * same zero-width baseline carrier, same `DropdownMenu` idiom (arrow keys,
@@ -202,10 +200,10 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 	const pick = (row: DraftTargetRow | null) => {
 		const next = draftTargetPick(target, row);
 		if (!next) return;
-		if (row) {
+		const key = useCanonicalSessionsStore.getState().restageDraft(next.target);
+		if (row && key) {
 			useUiPreferencesStore.getState().rememberProfile(row.kind, row.name);
 		}
-		useCanonicalSessionsStore.getState().restageDraft(next.target);
 	};
 
 	const section = (
@@ -424,10 +422,10 @@ export const ChatSplashTarget: FC<
 			useCanonicalSessionsStore.getState().restageDraft(undefined);
 			return;
 		}
-		useUiPreferencesStore.getState().rememberProfile("team", row.name);
-		useCanonicalSessionsStore
+		const key = useCanonicalSessionsStore
 			.getState()
 			.restageDraft({ kind: "team", name: row.name });
+		if (key) useUiPreferencesStore.getState().rememberProfile("team", row.name);
 	};
 
 	return (

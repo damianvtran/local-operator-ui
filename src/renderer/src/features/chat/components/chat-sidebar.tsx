@@ -330,6 +330,7 @@ import {
 	unsentSessionIds,
 	untargetedDraftRows,
 } from "../draft-rows";
+import { isTargetDraftEntry } from "../draft-target-entry";
 import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
@@ -6436,7 +6437,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}
 		};
 		if (!entityQueryAdmits(name, rows.length, query, displayName)) return null;
-		const staged = draft?.target?.kind === kind && draft.target.name === name;
+		// A separate draft addressed to this team is current in Drafts, not
+		// on the entity row that opens the team's own saved draft.
+		const staged =
+			draft?.target?.kind === kind &&
+			draft.target.name === name &&
+			activeDraftKey !== null &&
+			isTargetDraftEntry(drafts, activeDraftKey);
 		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
 			entityHubFacts(kind, name);
 		const proposalCount = proposalsEnabled
@@ -8848,8 +8855,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{/*
 					 * THE CLEAR-ALL (operator, same message: "also a subtle clear all
 					 * UX"). It clears EXACTLY the rows this section lists - the keys
-					 * `untargetedDraftRows` produced, never a targeted/agent draft that is
-					 * not on screen here - through ONE store write (`discardDrafts`), and
+					 * `untargetedDraftRows` produced, never a draft represented by its
+					 * own team/agent row - through ONE store write (`discardDrafts`), and
 					 * it is a `data-chat-row` of its own so the arrow walk reaches it from
 					 * the rows above; clearing must not strand the caret, so focus moves
 					 * to the row that takes its place. Hidden with the section, which is

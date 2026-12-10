@@ -25,10 +25,9 @@
  *    `send:<sessionId>` key (a live send writes no field), and the row stands only
  *    while the session's own row is ABSENT from the list the caller is drawing
  *    (D6: no duplicate; U6: the presence that survives a lagging catalogue).
- *  - **no `target`** — a draft addressed to an agent or a team
- *    (`draft:agent:<name>`) is reachable by pressing that entity's own row, which
- *    is the gesture that CREATED it; a `Draft:` row beside it would be a second
- *    way to the same pane and a second thing to keep in step with it.
+ *  - **no matching target entry** — the draft an agent/team row actually opens
+ *    needs no duplicate. An independently composed draft with the same recipient,
+ *    or a legacy key whose recipient changed, still needs its own `Draft:` row.
  *  - **non-empty text** — an untouched draft is the pane the user is looking at,
  *    and the launch seed (`launchDraftSeed`) writes one on every cold start. A
  *    list that opened with an empty `Draft:` row on a brand-new install would be
@@ -47,6 +46,7 @@
  */
 import { t } from "@shared/i18n";
 import type { ChatDraft } from "@shared/store/canonical-sessions-store";
+import { isTargetDraftEntry } from "./draft-target-entry";
 
 /**
  * A draft row's label: the title with the `Draft:` marker that states what the
@@ -189,7 +189,6 @@ export function untargetedDraftRows(
 			draft.sessionId ??
 			(key.startsWith("send:") ? key.slice("send:".length) : undefined);
 		if (owner && listedSessionIds.has(owner)) continue;
-		if (draft.target) continue;
 		const typed = inputByConversation[key]?.currentInput ?? "";
 		/*
 		 * THE CLAIM'S TEXT IS THE FALLBACK (design review round 1, D3). The composer
@@ -212,6 +211,7 @@ export function untargetedDraftRows(
 				? typed
 				: (draft.submittedText ?? draft.undelivered?.text ?? "");
 		if (text.trim().length === 0) continue;
+		if (isTargetDraftEntry(drafts, key)) continue;
 		rows.push({
 			key,
 			label: draftRowLabel(draftRowTitle(text)),

@@ -647,8 +647,6 @@ type ConversationInputStoreState = {
 	 * defect that shipped without it.
 	 */
 	setComposerText: (conversationId: string, value: string) => void;
-	/** Move the unsent box to a vacant draft key, not its send history or receipts. */
-	moveDraftComposer: (from: string, to: string, carry?: string) => void;
 
 	/**
 	 * How many characters of a conversation's draft are disclosed plain text.
@@ -2065,49 +2063,6 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
-			moveDraftComposer: (from, to, carry) => {
-				const rows = get().inputByConversation;
-				const source = rows[from];
-				if (
-					from === to ||
-					(!source && !carry) ||
-					source?.inFlight ||
-					source?.volatilePendingText
-				)
-					return;
-				const text = mergeReturnedText(
-					carry ?? source?.currentInput ?? "",
-					source?.pendingText ?? "",
-				);
-				const attachments = source?.attachments ?? [];
-				const replies = source?.replies ?? [];
-				const next = { ...rows };
-				if (source) {
-					next[from] = {
-						...source,
-						currentInput: "",
-						attachments: [],
-						replies: [],
-						pendingText: undefined,
-						unredactedChars: 0,
-						textRevision: (source.textRevision ?? 0) + 1,
-					};
-				}
-				// The chips themselves move: rebuilding them from paths loses staged
-				// image digests/metadata, and releasing them invalidates the preview.
-				if (text || attachments.length || replies.length) {
-					next[to] = {
-						...EMPTY_ROW,
-						currentInput: text,
-						attachments,
-						replies,
-						unredactedChars: text ? source?.unredactedChars : 0,
-						textRevision: (rows[to]?.textRevision ?? 0) + 1,
-					};
-				}
-				set({ inputByConversation: next });
-			},
-
 			/*
 			 * THE STORE WROTE THE BOX, for a writer that is not the box.
 			 *
@@ -2152,10 +2107,8 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 							 * KEPT, NOT ZEROED (agent review round 2, N-3): the store's own
 							 * convention, set by `beginInFlight`, is that a disclosure survives
 							 * a box write that does not CONSUME the text it measured
-							 * (`textLeaves ? 0 : row.unredactedChars`). An app-side write moves
-							 * text between rows without sending any, so clearing here told the
-							 * user a plaintext disclosure was gone while the characters it
-							 * described were still on the row.
+							 * (`textLeaves ? 0 : row.unredactedChars`). An app-side edit need
+							 * not send the disclosed text, so the row keeps that count.
 							 */
 							unredactedChars: existing.unredactedChars ?? 0,
 							textRevision: (existing.textRevision ?? 0) + 1,
