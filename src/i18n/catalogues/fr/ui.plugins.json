@@ -18,6 +18,6 @@
 	"ui.plugins.provider_setup_note": "Ce fournisseur a ses propres exigences de configuration et d’approbation.",
 	"ui.plugins.google_verification": "Le grand public ne peut pas se connecter tant que Google n’a pas vérifié le projet OAuth.",
 	"ui.plugins.microsoft_setup": "Configurer via une conversation",
-	"ui.plugins.microsoft_note": "Vérifiez le brouillon, puis envoyez-le dans une nouvelle conversation locale pour lancer la configuration.",
-	"ui.plugins.microsoft_unavailable": "Pour configurer Outlook, il faut un backend compatible et une conversation locale dont vous êtes propriétaire."
+	"ui.plugins.microsoft_note": "Pour lancer la configuration, le propriétaire de l’instance locale doit vérifier le brouillon puis l’envoyer dans une nouvelle conversation locale.",
+	"ui.plugins.microsoft_unavailable": "Seul le propriétaire de l’instance locale peut configurer Outlook. Il faut un backend compatible et une conversation locale."
 }

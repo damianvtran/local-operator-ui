@@ -143947,8 +143947,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "073a3d7f5db8025eb18a224b2703bac1a12665141a850a9d6adf3b7289c53ec4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -143956,21 +143956,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "57d961169791-plugins-r2-es",
+					"instance": "reviewer-fa5d1878bd4e-01",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r2-es.json",
-					"receipt_sha256": "e263d251f6c8230971ab71803291a1102daaf69df9d1f7d16a9630499fd72678",
-					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
-					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-01-plugins-outlook-es.json",
+					"receipt_sha256": "5b198c2393155cbbdf8e3a6daeb5f6a3d092dea73e19615462bb4f70286cf471",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes el propietario de la instancia local review and send the draft in a new local chat to start setup, not grant OAuth. ui.plugins.microsoft_unavailable restricts the actor to that owner and separately requires a compatible backend and a local chat. Both are unchanged through ICU literal formatting; no manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-es-plugins-outlook-es.json",
+					"receipt_sha256": "c975a9a3ca744ce6858459606fec12b7c9cea9b68ffb9294f188076a1b4402a1",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propietario de la instancia local’ identifies the instance owner rather than a chat owner. Reviewing and sending the draft in a new local chat starts setup; it does not imply OAuth consent. The hint separately requires both a compatible backend and a local chat. Both messages format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -143998,14 +144015,38 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "57d961169791-plugins-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r2-es.json",
+							"receipt_sha256": "e263d251f6c8230971ab71803291a1102daaf69df9d1f7d16a9630499fd72678",
+							"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+							"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "845760bf6caf0ab77fe09dcedcad438317ee0a3898ce3ff41dd12100871f6343",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144013,21 +144054,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "57d961169791-plugins-r2-fr",
+					"instance": "reviewer-fa5d1878bd4e-02",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r2-fr.json",
-					"receipt_sha256": "132746d08da5c3f710c56aeb1768e457d41b0b73052eb574fc2b508d5f2865fb",
-					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
-					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-02-plugins-outlook-fr.json",
+					"receipt_sha256": "d3bdee4c79ae31ac3499864240c613d3dd2cfd56d2096ce134480ceaa797d879",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns verification then sending to the owner of l’instance locale in a new local conversation, only to launch setup. ui.plugins.microsoft_unavailable uses Seul to restrict who can act and requires both a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-fr-plugins-outlook-fr.json",
+					"receipt_sha256": "c79e4bd9751a51bfa516ec83ea0d655a41eafdc424ca1bb20b410e7ab319b04a",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Propriétaire de l’instance locale’ owns the instance, not the conversation. ‘Vérifier le brouillon puis l’envoyer’ is review then send in a new local conversation to initiate setup, not OAuth consent. The hint separately requires a compatible backend and a local conversation. Both values format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144055,14 +144113,38 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "57d961169791-plugins-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r2-fr.json",
+							"receipt_sha256": "132746d08da5c3f710c56aeb1768e457d41b0b73052eb574fc2b508d5f2865fb",
+							"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+							"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "f9c3cfb0a180f65f22bbd7246084fc99f06456a1617c43bb70dac38d94d95f7e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144070,52 +144152,112 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean-with-findings",
-					"instance": "57d961169791-plugins-r1-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 1,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r1-hi.json",
-					"receipt_sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9",
-					"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
-					"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
-				}
-			],
-			"status": "audited"
-		},
-		{
-			"locale": "ru",
-			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "62ffa503dd7ca814350283ef94c938260500277de3bd10bfdfb311459a0ef6d1",
-			"translator": {
-				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
-			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "57d961169791-plugins-r2-ru",
+					"instance": "reviewer-fa5d1878bd4e-03",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r2-ru.json",
-					"receipt_sha256": "fecdb1c5af51966d807a1516ec9f57fdbb5702b9a1642bc0c2cc225677cefc97",
-					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
-					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-03-plugins-outlook-hi.json",
+					"receipt_sha256": "98ea20dc7bcc94a70da1429a74b38911e1ef27a93629678010bcd88f488d0f82",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note makes the लोकल इंस्टेंस के मालिक review then send the draft in a new local chat to start setup, not authorize OAuth. ui.plugins.microsoft_unavailable restricts the actor with सिर्फ़ and requires a compatible backend and a local chat together. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-hi-plugins-outlook-hi.json",
+					"receipt_sha256": "cd5638b273d2fb14b3bac917fd189c371665af7f66071d820d801d08b11b170e",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘लोकल इंस्टेंस के मालिक’ makes authority belong to the local instance owner, who must review and then send the draft in a new local chat to start setup, not to grant OAuth consent. ‘संगत बैकएंड और लोकल चैट’ makes the backend and chat separate requirements. Both values format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean-with-findings",
+							"instance": "57d961169791-plugins-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-hi.json",
+							"receipt_sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "728a288e355059eb1f7f0575ba76d5aea68e6c13e8ba02acdaf07473f251ae22",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "reviewer-fa5d1878bd4e-04",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-04-plugins-outlook-ru.json",
+					"receipt_sha256": "570723116d58500fa7b08a7b5f7107eb69b7b0818aeedfe7d8bc0069d18e2029",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note says владелец локального экземпляра must check and send the draft in a new local chat only to begin setup. ui.plugins.microsoft_unavailable reserves setup for that owner and lists the compatible backend and local chat as separate requirements. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-ru-plugins-outlook-ru.json",
+					"receipt_sha256": "87c90e76086ae5fc14d07cc4ccb214fadbd6d3418531779e2d1ce46cd3d6d0db",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Владелец локального экземпляра’ is the owner of the local instance, not of a chat. Checking and sending the draft in a new local chat only starts setup and does not imply OAuth consent. The hint needs both ‘совместимый бэкенд’ and ‘локальный чат’, independent of owner identity. Both values format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144143,14 +144285,38 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "62ffa503dd7ca814350283ef94c938260500277de3bd10bfdfb311459a0ef6d1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "57d961169791-plugins-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r2-ru.json",
+							"receipt_sha256": "fecdb1c5af51966d807a1516ec9f57fdbb5702b9a1642bc0c2cc225677cefc97",
+							"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+							"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "c706299b0d56af42a09a7fdf442a582afc01adecc3a713d36375c1609b457d1c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144158,30 +144324,73 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "57d961169791-plugins-r1-ur",
+					"instance": "reviewer-fa5d1878bd4e-05",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r1-ur.json",
-					"receipt_sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0",
-					"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
-					"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-05-plugins-outlook-ur.json",
+					"receipt_sha256": "1ef2c5b9eea4475f0678ff9e51a780dee16f86a675e93335ac4fee0c74ffb6e9",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note specifies مقامی انسٹینس کے مالک as the actor reviewing and sending the draft in a new local chat to initiate setup, not grant OAuth. ui.plugins.microsoft_unavailable uses صرف to limit setup to that owner, plus both a compatible backend and local chat. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only, no RTL render claim.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-ur-plugins-outlook-ur.json",
+					"receipt_sha256": "0264821bd2bff9b1e993f458a75444056ba58a6025a43555815ea05ba4da51bc",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘مقامی انسٹینس کا مالک’ is the local instance owner, not a chat owner. The owner must review and send the draft in a new local chat to start setup; this wording does not imply OAuth consent. The hint separately requires a compatible backend and a local chat. Both values format as literal ICU text without manual bidi controls.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "57d961169791-plugins-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r1-ur.json",
+							"receipt_sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0",
+							"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+							"note": "First independent nonvisual audit. Native fit/RTL and second independent high-visibility review are separate gates."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "bcb33ca05c5dbc4c0f314860d98017146f43328b02c54b365783343bded6c6ca",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144189,21 +144398,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
-					"result": "clean-with-findings",
-					"instance": "57d961169791-plugins-r2-vi",
+					"result": "clean",
+					"instance": "reviewer-fa5d1878bd4e-06",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r2-vi.json",
-					"receipt_sha256": "72ef35b82186ea50ed74f09ce9755bc13e35c344222fe56f1ce7b0fbb3a85987",
-					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
-					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-06-plugins-outlook-vi.json",
+					"receipt_sha256": "ae575ca1c9bd888362aa1e067f632f85b0432e6d2fdd69f1c3d39088b2811c7a",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note names the owner of the Local Operator installation on this machine, who must review then send the draft in a new local conversation to begin setup. ui.plugins.microsoft_unavailable uses Chỉ…mới to restrict the actor, and requires a compatible backend and local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-vi-plugins-outlook-vi.json",
+					"receipt_sha256": "f7c50d959bda58ff7cefdf80d5d9c83b3f44561cfd1284084a1fe2e364437bc9",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘Chủ sở hữu bản cài Local Operator trên máy này’ ties ownership to the local installation, not a chat. ‘Xem lại rồi gửi bản nháp’ in a new local chat begins setup, not OAuth consent. The hint keeps backend compatibility and a local chat as two distinct prerequisites. Both values format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144231,14 +144457,38 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean-with-findings",
+							"instance": "57d961169791-plugins-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r2-vi.json",
+							"receipt_sha256": "72ef35b82186ea50ed74f09ce9755bc13e35c344222fe56f1ce7b0fbb3a85987",
+							"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+							"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins",
-			"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
-			"target_sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475",
+			"source_sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8",
+			"target_sha256": "9052513a90cfec7206e9fe6b94d73a8936166c7098820466db45ad08fdc2952b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
@@ -144246,21 +144496,38 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "57d961169791-plugins-r2-zh-CN",
+					"instance": "reviewer-fa5d1878bd4e-07",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/57d961169791-plugins-r2-zh-CN.json",
-					"receipt_sha256": "fb48dbbb7eca850386749e00e2aa4238e1c78fd536bd72e2aaadc755f431e2a5",
-					"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
-					"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+					"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-07-plugins-outlook-zh-CN.json",
+					"receipt_sha256": "c928e4a11d3cf5549ea10d50bd752ac543d680b434257f58d664b5989089cb54",
+					"scope": "PLUGINS-OWNER-01, frozen two-value delta at 457ca67ec0c1: ui.plugins.microsoft_note assigns reviewing and sending the draft to 本地实例所有者, in a new local conversation and only to start setup. ui.plugins.microsoft_unavailable restricts the actor with 只有…才能 and independently requires a compatible backend and a local conversation. No OAuth approval is implied. Both round-trip as ICU literals without manual bidi controls. Semantic and syntax check only.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "7d8ef45d0a20-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/7d8ef45d0a20-zh-CN-plugins-outlook-zh-CN.json",
+					"receipt_sha256": "941b426d896ae168433d84d5991d6c570b9f9576328f4ef462a24b4d7f7d511d",
+					"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘本地实例所有者’ denotes the local instance owner rather than a chat owner. ‘审阅并发送草稿’ in a new local chat starts setup and does not imply OAuth consent. ‘兼容的后端和本地对话’ states two separate prerequisites in the hint. Both values format as literal ICU text.",
+					"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
 				}
 			],
 			"status": "audited",
@@ -144288,6 +144555,30 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+					"target_sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "57d961169791-plugins-r2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/57d961169791-plugins-r2-zh-CN.json",
+							"receipt_sha256": "fb48dbbb7eca850386749e00e2aa4238e1c78fd536bd72e2aaadc755f431e2a5",
+							"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+							"note": "Nonvisual delta passed. Wave 1 failed result retained; native fit and the separate high-visibility auditor remain independently gated."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		}

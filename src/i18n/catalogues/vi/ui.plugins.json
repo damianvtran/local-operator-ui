@@ -18,6 +18,6 @@
 	"ui.plugins.provider_setup_note": "Nhà cung cấp này có yêu cầu riêng về thiết lập và phê duyệt.",
 	"ui.plugins.google_verification": "Tính năng đăng nhập chưa mở cho tất cả người dùng vì Google chưa xác minh dự án OAuth.",
 	"ui.plugins.microsoft_setup": "Thiết lập qua trò chuyện",
-	"ui.plugins.microsoft_note": "Kiểm tra và gửi bản nháp trong một cuộc trò chuyện cục bộ mới để bắt đầu thiết lập.",
-	"ui.plugins.microsoft_unavailable": "Cần backend tương thích và một cuộc trò chuyện cục bộ do bạn sở hữu để thiết lập Outlook."
+	"ui.plugins.microsoft_note": "Để bắt đầu thiết lập, chủ sở hữu bản cài Local Operator trên máy này phải xem lại rồi gửi bản nháp trong một cuộc trò chuyện cục bộ mới.",
+	"ui.plugins.microsoft_unavailable": "Chỉ chủ sở hữu bản cài Local Operator trên máy này mới có thể thiết lập Outlook. Cần backend tương thích và một cuộc trò chuyện cục bộ."
 }

@@ -18,6 +18,6 @@
 	"ui.plugins.provider_setup_note": "Este proveedor tiene sus propios requisitos de configuración y aprobación.",
 	"ui.plugins.google_verification": "El público general no puede iniciar sesión hasta que Google verifique el proyecto OAuth.",
 	"ui.plugins.microsoft_setup": "Configurar en el chat",
-	"ui.plugins.microsoft_note": "Revisa y envía el borrador en un chat local nuevo para iniciar la configuración.",
-	"ui.plugins.microsoft_unavailable": "Para configurar Outlook, necesitas un backend compatible y un chat local del que seas propietario."
+	"ui.plugins.microsoft_note": "Para iniciar la configuración, el propietario de la instancia local debe revisar y enviar el borrador en un nuevo chat local.",
+	"ui.plugins.microsoft_unavailable": "Solo el propietario de la instancia local puede configurar Outlook. Se necesitan un backend compatible y un chat local."
 }

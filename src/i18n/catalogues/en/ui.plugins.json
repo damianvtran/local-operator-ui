@@ -18,6 +18,6 @@
 	"ui.plugins.provider_setup_note": "This provider has its own setup and approval requirements.",
 	"ui.plugins.google_verification": "Public sign-in is unavailable while the Google OAuth project awaits verification.",
 	"ui.plugins.microsoft_setup": "Set up in chat",
-	"ui.plugins.microsoft_note": "Review and send the draft in a new local chat to start setup.",
-	"ui.plugins.microsoft_unavailable": "Outlook setup needs a supported engine and a local owner chat."
+	"ui.plugins.microsoft_note": "To start setup, the local owner must review and send the draft in a new local chat.",
+	"ui.plugins.microsoft_unavailable": "Only the local owner can set up Outlook. A supported backend and a local chat are required."
 }

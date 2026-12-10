@@ -1,0 +1,312 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"scope": "PLUGINS-OWNER-01: localized Outlook setup authority and draft-send distinction only; previous receipts remain evidence of older bytes.",
+	"reviewed_worktree_base": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+	"date": "2026-12-10",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "27a9a9a8be7639118c08ac24feab4e1e0d9f1b938242575bc6f96a88ebfddfc8"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "2f471d3898a7878c4bfaef756b74f40c1ff2ebb80a0b782570d368a07859f177"
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "3f77dd59144d",
+		"model": "openai/gpt-6.2-sol",
+		"receipt_sha256": "18735258c8e173f36a80948297b6baf9b6a012e2bedf7db01604a8fb2c5d1619",
+		"scope": "Two remediated values per target locale; original semantic scope unchanged."
+	},
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"historical": [
+		{
+			"path": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-manifest.json",
+			"sha256": "8b7446a07ee59e406575be699b4757dfaf02c7ce7b3976a721a6c007774cb073"
+		},
+		{
+			"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-manifest.json",
+			"sha256": "0c8b51f94ad522eb3e70b7ad9d17f617edcd7b48ebb51db00b377d6cdeb4db5e"
+		},
+		{
+			"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-native-fit.json",
+			"sha256": "14d7d364731b1bd67b1d9d495b315f8b795efa7c47748a6255259c2cec42b964"
+		}
+	],
+	"resolved_finding": {
+		"id": "PLUGINS-OWNER-01",
+		"review": "https://github.com/damianvtran/local-operator-ui/pull/2318#issuecomment-7577935814"
+	},
+	"status": "semantic-pass",
+	"nonblocking": "Receipt findings and dispositions are preserved. Neither fresh semantic audit asserts native rendered fit or live account authorization.",
+	"records": [
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-01",
+			"locale": "es",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-01-plugins-outlook-es.json",
+			"receipt_sha256": "5b198c2393155cbbdf8e3a6daeb5f6a3d092dea73e19615462bb4f70286cf471",
+			"target_sha256": "073a3d7f5db8025eb18a224b2703bac1a12665141a850a9d6adf3b7289c53ec4",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-02",
+			"locale": "fr",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-02-plugins-outlook-fr.json",
+			"receipt_sha256": "d3bdee4c79ae31ac3499864240c613d3dd2cfd56d2096ce134480ceaa797d879",
+			"target_sha256": "845760bf6caf0ab77fe09dcedcad438317ee0a3898ce3ff41dd12100871f6343",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-03",
+			"locale": "hi",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-03-plugins-outlook-hi.json",
+			"receipt_sha256": "98ea20dc7bcc94a70da1429a74b38911e1ef27a93629678010bcd88f488d0f82",
+			"target_sha256": "f9c3cfb0a180f65f22bbd7246084fc99f06456a1617c43bb70dac38d94d95f7e",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-04",
+			"locale": "ru",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-04-plugins-outlook-ru.json",
+			"receipt_sha256": "570723116d58500fa7b08a7b5f7107eb69b7b0818aeedfe7d8bc0069d18e2029",
+			"target_sha256": "728a288e355059eb1f7f0575ba76d5aea68e6c13e8ba02acdaf07473f251ae22",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-05",
+			"locale": "ur",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-05-plugins-outlook-ur.json",
+			"receipt_sha256": "1ef2c5b9eea4475f0678ff9e51a780dee16f86a675e93335ac4fee0c74ffb6e9",
+			"target_sha256": "c706299b0d56af42a09a7fdf442a582afc01adecc3a713d36375c1609b457d1c",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-06",
+			"locale": "vi",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-06-plugins-outlook-vi.json",
+			"receipt_sha256": "ae575ca1c9bd888362aa1e067f632f85b0432e6d2fdd69f1c3d39088b2811c7a",
+			"target_sha256": "bcb33ca05c5dbc4c0f314860d98017146f43328b02c54b365783343bded6c6ca",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "fa5d1878bd4e",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "reviewer-fa5d1878bd4e-07",
+			"locale": "zh-CN",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/reviewer-fa5d1878bd4e-07-plugins-outlook-zh-CN.json",
+			"receipt_sha256": "c928e4a11d3cf5549ea10d50bd752ac543d680b434257f58d664b5989089cb54",
+			"target_sha256": "9052513a90cfec7206e9fe6b94d73a8936166c7098820466db45ad08fdc2952b",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-es",
+			"locale": "es",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-es-plugins-outlook-es.json",
+			"receipt_sha256": "c975a9a3ca744ce6858459606fec12b7c9cea9b68ffb9294f188076a1b4402a1",
+			"target_sha256": "073a3d7f5db8025eb18a224b2703bac1a12665141a850a9d6adf3b7289c53ec4",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-fr",
+			"locale": "fr",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-fr-plugins-outlook-fr.json",
+			"receipt_sha256": "c79e4bd9751a51bfa516ec83ea0d655a41eafdc424ca1bb20b410e7ab319b04a",
+			"target_sha256": "845760bf6caf0ab77fe09dcedcad438317ee0a3898ce3ff41dd12100871f6343",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-hi",
+			"locale": "hi",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-hi-plugins-outlook-hi.json",
+			"receipt_sha256": "cd5638b273d2fb14b3bac917fd189c371665af7f66071d820d801d08b11b170e",
+			"target_sha256": "f9c3cfb0a180f65f22bbd7246084fc99f06456a1617c43bb70dac38d94d95f7e",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-ru",
+			"locale": "ru",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-ru-plugins-outlook-ru.json",
+			"receipt_sha256": "87c90e76086ae5fc14d07cc4ccb214fadbd6d3418531779e2d1ce46cd3d6d0db",
+			"target_sha256": "728a288e355059eb1f7f0575ba76d5aea68e6c13e8ba02acdaf07473f251ae22",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-ur",
+			"locale": "ur",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-ur-plugins-outlook-ur.json",
+			"receipt_sha256": "0264821bd2bff9b1e993f458a75444056ba58a6025a43555815ea05ba4da51bc",
+			"target_sha256": "c706299b0d56af42a09a7fdf442a582afc01adecc3a713d36375c1609b457d1c",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-vi",
+			"locale": "vi",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-vi-plugins-outlook-vi.json",
+			"receipt_sha256": "f7c50d959bda58ff7cefdf80d5d9c83b3f44561cfd1284084a1fe2e364437bc9",
+			"target_sha256": "bcb33ca05c5dbc4c0f314860d98017146f43328b02c54b365783343bded6c6ca",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		},
+		{
+			"agent": "reviewer",
+			"session": "7d8ef45d0a20",
+			"model": "openai/gpt-6.2-sol",
+			"instance": "7d8ef45d0a20-zh-CN",
+			"locale": "zh-CN",
+			"reviewed_checkout": "457ca67ec0c1ee8768f257ab18aada7861a468ea",
+			"receipt": "i18n/receipts/7d8ef45d0a20-zh-CN-plugins-outlook-zh-CN.json",
+			"receipt_sha256": "941b426d896ae168433d84d5991d6c570b9f9576328f4ef462a24b4d7f7d511d",
+			"target_sha256": "9052513a90cfec7206e9fe6b94d73a8936166c7098820466db45ad08fdc2952b",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"finding_ids": []
+		}
+	]
+}

@@ -18,6 +18,6 @@
 	"ui.plugins.provider_setup_note": "此提供商有单独的配置和审批要求。",
 	"ui.plugins.google_verification": "Google尚未验证OAuth项目，登录暂未向公众开放。",
 	"ui.plugins.microsoft_setup": "在对话中配置",
-	"ui.plugins.microsoft_note": "在新的本地对话中检查并发送草稿，即可开始配置。",
-	"ui.plugins.microsoft_unavailable": "配置Outlook需要兼容的后端，并且只能在你自己的本地对话中进行。"
+	"ui.plugins.microsoft_note": "要开始配置，本地实例所有者需在新的本地对话中审阅并发送草稿。",
+	"ui.plugins.microsoft_unavailable": "只有本地实例所有者才能配置Outlook。配置需要兼容的后端和本地对话。"
 }
