@@ -2448,8 +2448,17 @@ const optionOf = (spec, { listingName = true } = {}) => ({
 	].filter((term) => typeof term === "string" && term.trim() !== ""),
 });
 
-const [OPUS, OPUS55, GPT54, SONNET, GROK, LUNA, NANO, OPENROUTER_AUTO, RADIENT_AUTO] =
-	SPECS.map((spec) => optionOf(spec));
+const [
+	OPUS,
+	OPUS55,
+	GPT54,
+	SONNET,
+	GROK,
+	LUNA,
+	NANO,
+	OPENROUTER_AUTO,
+	RADIENT_AUTO,
+] = SPECS.map((spec) => optionOf(spec));
 const CATALOGUE_OPTIONS = [
 	OPUS,
 	OPUS55,
@@ -2680,13 +2689,16 @@ test("a query that matches nothing returns nothing, and the tiers survive", () =
 	assert.deepEqual(valuesOf(matchModelPickerOptions([LUNA, GROK], "luna")), [
 		"openrouter/openai/gpt-6-luna",
 	]);
-	assert.deepEqual(valuesOf(matchModelPickerOptions(CATALOGUE_OPTIONS, "o")), [
-		"radient/auto",
-		...CATALOGUE_OPTIONS.filter((option) => option.value !== "radient/auto").map(
-			(option) => option.value,
-		),
-	],
-	"every row matched, catalogue order with radient/auto lifted first");
+	assert.deepEqual(
+		valuesOf(matchModelPickerOptions(CATALOGUE_OPTIONS, "o")),
+		[
+			"radient/auto",
+			...CATALOGUE_OPTIONS.filter(
+				(option) => option.value !== "radient/auto",
+			).map((option) => option.value),
+		],
+		"every row matched, catalogue order with radient/auto lifted first",
+	);
 	const ordered = [GROK, OPUS, LUNA];
 	assert.deepEqual(
 		valuesOf(matchModelPickerOptions(ordered, "opus")),
