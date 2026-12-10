@@ -983,6 +983,7 @@ export const AgentHubPage: React.FC = () => {
 				{canSubscribeToTeams && accountId && orgScopeId && (
 					<OrgTeamSubscription
 						key={JSON.stringify([authorityToken, orgScopeId])}
+						accountId={accountId}
 						tenantId={orgScopeId}
 						authorityToken={authorityToken}
 					/>

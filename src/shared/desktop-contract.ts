@@ -4590,8 +4590,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				})
 				.strict()
 				.superRefine(({ operation, ...fields }, ctx) => {
-					// Never let a missing tenant turn a tenant preference into a
-					// default, or a read carry fields that belong to a write.
+					// Subscription consent is for the displayed person and tenant.
+					// Neither may default, and reads may not carry write fields.
 					if (
 						operation !== "org_team_subscription.get" &&
 						operation !== "org_team_subscription.set"
@@ -4599,9 +4599,10 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						return;
 					const shape =
 						operation === "org_team_subscription.get"
-							? z.object({ tenant_id: id }).strict()
+							? z.object({ account_id: id, tenant_id: id }).strict()
 							: z
 									.object({
+										account_id: id,
 										tenant_id: id,
 										request_id: requestId,
 										payload: z.object({ enabled: z.boolean() }).strict(),

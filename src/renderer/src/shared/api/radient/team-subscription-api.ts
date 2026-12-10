@@ -8,18 +8,23 @@ function confirmedEnabled(result: unknown): boolean {
 	return enabled;
 }
 
+// The account is an expectation, not a credential selector: Core refuses if
+// the credential it resolves now no longer matches the displayed identity.
 export async function getOrgTeamSubscription(
+	accountId: string,
 	tenantId: string,
 ): Promise<boolean> {
 	return confirmedEnabled(
 		await radientProxy<unknown>({
 			operation: "org_team_subscription.get",
+			accountId,
 			tenantId,
 		}),
 	);
 }
 
 export async function setOrgTeamSubscription(
+	accountId: string,
 	tenantId: string,
 	enabled: boolean,
 	requestId: string,
@@ -27,6 +32,7 @@ export async function setOrgTeamSubscription(
 	const confirmed = confirmedEnabled(
 		await radientProxy<unknown>({
 			operation: "org_team_subscription.set",
+			accountId,
 			tenantId,
 			requestId,
 			payload: { enabled },

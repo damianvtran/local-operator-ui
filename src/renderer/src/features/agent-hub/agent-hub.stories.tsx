@@ -62,6 +62,7 @@ type BridgeRequest = {
 		query?: Record<string, string | number>;
 		/** The org an `org_agents.list` read names, which rides the path server-side. */
 		tenant_id?: string;
+		account_id?: string;
 		request_id?: string;
 		payload?: { enabled?: boolean };
 	};
@@ -526,6 +527,11 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 				}
 				case "org_team_subscription.get":
 				case "org_team_subscription.set": {
+					if (request.control?.account_id !== "acct-1")
+						return {
+							status: 409,
+							body: { detail: { code: "radient_credential_refused" } },
+						};
 					const tenantId = request.control?.tenant_id ?? "";
 					if (!subscriptions.has(tenantId))
 						return {
@@ -553,7 +559,8 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 							return { status: 503, body: { detail: "Fixture write failed" } };
 						subscriptions.set(tenantId, enabled);
 					}
-					return proxy({ result: { enabled: subscriptions.get(tenantId) } });
+					// This local preference has no upstream Hub envelope.
+					return ok({ data: { enabled: subscriptions.get(tenantId) } });
 				}
 				case "account":
 					// The signed-out shape: the proxy answers 409 with this sentence

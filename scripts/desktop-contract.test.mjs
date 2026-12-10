@@ -1561,9 +1561,14 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 			"POST",
 		],
 		...[
-			{ operation: "org_team_subscription.get", tenant_id: "tenant-fixture" },
+			{
+				operation: "org_team_subscription.get",
+				account_id: "account-fixture",
+				tenant_id: "tenant-fixture",
+			},
 			{
 				operation: "org_team_subscription.set",
+				account_id: "account-fixture",
 				tenant_id: "tenant-fixture",
 				request_id: requestId,
 				payload: { enabled: false },
@@ -1782,28 +1787,35 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 	assert.equal(seen.length, count);
 });
 
-test("subscription operations require a tenant and only a write carries the exact boolean intent", async () => {
+test("subscription operations require the displayed account, tenant and exact intent shape", async () => {
 	const count = seen.length;
 	const requestId = crypto.randomUUID();
 	const get = {
 		operation: "org_team_subscription.get",
+		account_id: "account-fixture",
 		tenant_id: "tenant-fixture",
 	};
 	const set = {
 		operation: "org_team_subscription.set",
+		account_id: "account-fixture",
 		tenant_id: "tenant-fixture",
 		request_id: requestId,
 		payload: { enabled: true },
 	};
 	for (const control of [
-		{ operation: get.operation },
+		{ ...get, account_id: undefined },
+		{ ...get, account_id: 1 },
+		{ ...get, tenant_id: undefined },
 		{ ...get, request_id: requestId },
 		{ ...get, payload: { enabled: true } },
+		{ ...set, account_id: undefined },
+		{ ...set, account_id: "account/other" },
 		{ ...set, tenant_id: undefined },
 		{ ...set, request_id: undefined },
 		{ ...set, payload: {} },
 		{ ...set, payload: { enabled: "false" } },
 		{ ...set, payload: { enabled: false, confirm: true } },
+		{ ...set, payload: { enabled: true, account_id: set.account_id } },
 	]) {
 		assert.equal(
 			(await requestDesktop({ op: "radient.request", control }, url, token))
