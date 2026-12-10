@@ -7,6 +7,7 @@ import {
 import { badgeVariants } from "@shared/components/ui/badge";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { cn } from "@shared/lib/utils";
+import { Unlink2 } from "lucide-react";
 import type { FC } from "react";
 
 /**
@@ -133,6 +134,28 @@ export type TeamAvatarBubbleProps = {
 	 * press, so the mark's keyboard activation is the row's, guard included, rather
 	 * than a second way of opening a conversation. */
 	onActivate?: () => void;
+	/** The DETACHED line (`remoteTeamDetachedClause`, `team not attached on
+	 * <device>`), present only when the row's owner device reported the team as
+	 * recorded but not in force (`binding.team_attached === false`, core #5040).
+	 *
+	 * Absent or `""` draws today's mark byte-for-byte - no attribute, no glyph,
+	 * the same tooltip - which is what lets the core field and this build ship in
+	 * either order. Present, the mark keeps its face and adds:
+	 *
+	 *  - a 12px `Unlink2` glyph INSIDE the plate, after the initials. It inherits
+	 *    the plate's own `ink-dim` on `elevated` (the badge root's `[&_svg]:size-3`
+	 *    and `gap-1` size and space it), so it spends no new colour role and stays
+	 *    on the pair the "sidebar team monogram" contrast row already measures;
+	 *    a warning hue was considered and refused because sidebar glyphs stay
+	 *    neutral (AGENTS.md) and the remote mark's own "something is off" state
+	 *    (unreachable) is likewise a shape change in `ink-dim`, not a colour.
+	 *  - the line as the tooltip's second row, so hovering the mark says WHY it
+	 *    is broken.
+	 *
+	 * The accessible name stays the team's name: the row already joins this same
+	 * line into its `sr-only` sentence, and repeating it here would announce it
+	 * twice. `data-team-detached` is the address tests and evidence rigs use. */
+	detached?: string;
 	className?: string;
 };
 
@@ -142,9 +165,11 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 	slug,
 	showTooltip = true,
 	onActivate,
+	detached,
 	className,
 }) => {
 	const initials = teamInitials(name);
+	const detachedLine = detached?.trim() ?? "";
 	const mark = (
 		<span
 			/*
@@ -155,6 +180,8 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 			 */
 			data-team-bubble
 			data-team-slug={slug}
+			/* Undefined when attached or unreported, so React writes no attribute. */
+			data-team-detached={detachedLine ? "" : undefined}
 			/*
 			 * A focusable READOUT rather than a control, the arrangement
 			 * `session-status-strip.tsx` states for its own tooltip: what it opens
@@ -244,6 +271,9 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 					{initials}
 				</AvatarFallback>
 			</Avatar>
+			{detachedLine ? (
+				<Unlink2 aria-hidden="true" data-team-detached-glyph="" />
+			) : null}
 		</span>
 	);
 	if (!showTooltip) return mark;
@@ -260,7 +290,16 @@ export const TeamAvatarBubble: FC<TeamAvatarBubbleProps> = ({
 			 * shape does not need it (its tooltip body is a longer reading than its
 			 * label, so its two announcements differ).
 			 */
-			content={<span aria-hidden="true">{name}</span>}
+			content={
+				detachedLine ? (
+					<span aria-hidden="true">
+						<span className="block">{name}</span>
+						<span className="block">{detachedLine}</span>
+					</span>
+				) : (
+					<span aria-hidden="true">{name}</span>
+				)
+			}
 		>
 			{mark}
 		</Tooltip>

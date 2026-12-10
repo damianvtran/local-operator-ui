@@ -135,3 +135,34 @@ export function remoteUnreachableClause(row: CanonicalSessionRow): string {
 		? t("ui.chat.sidebar_notes.remote_unreachable_reason", { reason })
 		: t("ui.chat.sidebar_notes.remote_unreachable_no_answer");
 }
+
+/**
+ * The detached-team line: `team not attached on <device>`, or `""` when there
+ * is nothing to say.
+ *
+ * WHY IT EXISTS (operator, 2026-12-07): editing a team's definition on the head
+ * device can leave a REMOTE session running without that team - its brief no
+ * longer in force on the device that owns it - while the row still names the
+ * team it was bound to. Until reattachment is automatic, the list has to say
+ * which remote sessions are in that state rather than let the team badge imply
+ * a brief that is not running.
+ *
+ * THE WIRE CONTRACT (core damianvtran/local-operator#5040, `SessionBinding`'s
+ * note): only `binding.team_attached === false` speaks. `true` and an ABSENT key
+ * (older core or owner, no team) return `""`, so every row the field does not
+ * describe renders byte-for-byte as it did before the field existed - which is
+ * what lets this build and the core change merge in either order. The key only
+ * arrives on remote rows with a team; the locality and team guards restate that
+ * here so a malformed local row can never claim a device it is not on.
+ *
+ * ONE STRING, READ BY THREE CHANNELS (the module's rule): the row's flyout line,
+ * the row's `sr-only` accessible name, and the team bubble's own tooltip.
+ */
+export function remoteTeamDetachedClause(row: CanonicalSessionRow): string {
+	if (row.locality !== "remote") return "";
+	if (!row.binding?.team) return "";
+	if (row.binding.team_attached !== false) return "";
+	return t("ui.chat.sidebar_notes.remote_team_detached", {
+		device: remoteDeviceLabel(row),
+	});
+}

@@ -249,6 +249,7 @@ import {
 import {
 	deviceNetworkNames,
 	remoteClause,
+	remoteTeamDetachedClause,
 	remoteUnreachableClause,
 } from "../chat-remote";
 import {
@@ -5089,6 +5090,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 			: "";
 		const remoteUnreachable = remote ? remoteUnreachableClause(row) : "";
 		/*
+		 * THE DETACHED-TEAM LINE (operator, 2026-12-07): a remote session whose
+		 * owner reports its team as recorded but not in force
+		 * (`binding.team_attached === false`, core #5040) is running WITHOUT that
+		 * team's brief. `""` for `true`, an absent key and every local row, so the
+		 * three reads below (the team mark, the flyout line, the `sr-only` clause)
+		 * draw nothing new on any row the field does not describe. Read on its
+		 * own rather than through the team mark, because a nested row and a
+		 * link-down row draw no mark and the fact must still reach the flyout and
+		 * the accessible name.
+		 */
+		const teamDetached = remote ? remoteTeamDetachedClause(row) : "";
+		/*
 		 * THE SUBAGENT INDICATOR (the operator's report, 2026-09-29).
 		 *
 		 * One derivation, two independent glyphs, and it is here rather than in
@@ -5160,6 +5173,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					name={name}
 					slug={slug}
 					onActivate={() => pressRow(null)}
+					detached={teamDetached}
 				/>
 			</span>
 		);
@@ -5433,6 +5447,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				{remoteUnreachable && (
 					<span className="block">{remoteUnreachable}</span>
 				)}
+				{teamDetached && <span className="block">{teamDetached}</span>}
 			</>
 		);
 		const peerUncertain = peerUncertainLabel(row);
@@ -5741,6 +5756,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					<span className="sr-only">
 						{listSeparator()}
 						{remoteUnreachable}
+					</span>
+				)}
+				{teamDetached && (
+					<span className="sr-only">
+						{listSeparator()}
+						{teamDetached}
 					</span>
 				)}
 				{pinned && !nested && (

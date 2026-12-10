@@ -81,6 +81,15 @@
 		"role": "location clause for a chat running on another device, with its network",
 		"tone": "lowercase prepositional phrase, no full stop"
 	},
+	"ui.chat.sidebar_notes.remote_team_detached": {
+		"length": "short; one line in a tooltip about 256px wide",
+		"note": "Shown for a chat running on another of the user's computers when the agent team the chat is assigned to is not active there: the chat keeps running, but without the team's instructions. 'Team' is the product's agent-team feature (a named group of agents). Shown on its own line in the chat row's hover flyout and the team badge's tooltip, and read by screen readers after a list comma.",
+		"placeholders": {
+			"device": "the other computer's name, e.g. cloud-node-1; shown verbatim"
+		},
+		"role": "status line for a remote chat whose agent team is not in force on its device",
+		"tone": "lowercase clause, no full stop"
+	},
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": {
 		"length": "short; one line in a tooltip about 256px wide",
 		"note": "Shown when the other computer could not be reached and gave no reason. Keep the middle dot ( · ) after the status word.",

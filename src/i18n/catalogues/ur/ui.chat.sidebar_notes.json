@@ -9,6 +9,7 @@
 	"ui.chat.sidebar_notes.remote_another_device": "کوئی اور ڈیوائس",
 	"ui.chat.sidebar_notes.remote_on_device": "{device} پر",
 	"ui.chat.sidebar_notes.remote_on_device_network": "{device} پر · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "{device} پر ٹیم منسلک نہیں",
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "رسائی ممکن نہیں · اس نے جواب نہیں دیا",
 	"ui.chat.sidebar_notes.remote_unreachable_reason": "رسائی ممکن نہیں · {reason}",
 	"ui.chat.sidebar_notes.running_none": "فی الحال کچھ نہیں چل رہا۔",
