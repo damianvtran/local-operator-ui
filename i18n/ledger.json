@@ -117061,29 +117061,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "f7da13eedab40c8322f73b1d365031904fecd24da10d72fa0fad60b857621086",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "47ab9ad749ebd6f85cf0d8490b0656db1cddd4e25269675cbab5e1afcf3c91e4",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-es",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "6c743634ca7f-approval-punctuation-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-es.json",
-					"receipt_sha256": "f094e973c7162cf371f85acc6b17a99d53d245dee80f12417966678d9448ea00",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-es.json",
+					"receipt_sha256": "76f2f3eda36f9296f4df6ccd0c1e7109eca4407dea6dcaa75ae52309a2049458",
+					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 				}
 			],
 			"status": "audited",
@@ -117154,6 +117155,29 @@
 							"receipt": "i18n/receipts/2f78dd26d3ba-apprmode-r2-es.json",
 							"receipt_sha256": "3930fd6abc1c8d55b3fed5208bb23d154284b446481c73a7bfcbfa8ba391136c",
 							"scope": "ui.chat.approval: PR #2093 copy round 2 — 8 new/changed keys audited; 16 others byte-identical to base, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "f7da13eedab40c8322f73b1d365031904fecd24da10d72fa0fad60b857621086",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-es.json",
+							"receipt_sha256": "f094e973c7162cf371f85acc6b17a99d53d245dee80f12417966678d9448ea00",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
 						}
 					],
 					"status": "audited"
@@ -118087,29 +118111,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "ae91682be7a6f0f5c4eda492e968865a97b151afd047c75c84e7aa192c790a2e",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "367f501c6dcc98712e91f36aafa4377d8b87337e1a9237016e6a511b1c735e97",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-fr",
+					"instance": "da434f05d515-approval-punctuation-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-fr.json",
-					"receipt_sha256": "1e234e30741a9030fc9554193287fc713d2d0664c7c1421a0e4739c66bb39ffb",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-fr.json",
+					"receipt_sha256": "51dc13808aea1636276a611ffc043ba88b9670fe519f533b245e32475aa483a7",
+					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
 				}
 			],
 			"status": "audited",
@@ -118183,6 +118208,52 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "ae91682be7a6f0f5c4eda492e968865a97b151afd047c75c84e7aa192c790a2e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-fr.json",
+							"receipt_sha256": "1e234e30741a9030fc9554193287fc713d2d0664c7c1421a0e4739c66bb39ffb",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "85f14fc640736fd0e672f509dab5b9b733dcd7cb5aafa0e3f25d4e1cf31cd5b4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "6c743634ca7f-approval-punctuation-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-fr.json",
+							"receipt_sha256": "3af31bc730c32953d561af6072b9d24ffba5916a038980b0a7539f77a94b6b28",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
@@ -119113,29 +119184,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "f7d903b7a8c759caba2b947d030f377547615e113f4c99fed9e92a1a5d92ae06",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "5f11567c890fb6cd0b24764e54f21b9121b4fdd751d7890b638c8b8fce3af5e7",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-hi",
+					"instance": "6c743634ca7f-approval-punctuation-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-hi.json",
-					"receipt_sha256": "c4665d3822786e5a2db751f88d5c018971beedf20e0d2c598d187cfe24bd0341",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-hi.json",
+					"receipt_sha256": "37b94921b5c8a5db38fa5dd44b088f65d58294992d8327b9f95d73c7a2f02d24",
+					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 				}
 			],
 			"status": "audited",
@@ -119206,6 +119278,29 @@
 							"receipt": "i18n/receipts/2f78dd26d3ba-apprmode-r2-hi.json",
 							"receipt_sha256": "42a3b11d74dc2ae05223eaa541b19592ad9e9ec0fe203dedcbdb98d5ff1f195d",
 							"scope": "ui.chat.approval: PR #2093 copy round 2 — 8 new/changed keys audited; 16 others byte-identical to base, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "f7d903b7a8c759caba2b947d030f377547615e113f4c99fed9e92a1a5d92ae06",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-hi.json",
+							"receipt_sha256": "c4665d3822786e5a2db751f88d5c018971beedf20e0d2c598d187cfe24bd0341",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
 						}
 					],
 					"status": "audited"
@@ -120115,29 +120210,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "0a1e884fb6796300543011f453dfb7ac20895547827a793b36a16d7e98370b60",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "fdd7bf3781fb467f44fc50aca3204a23a6dec2918b1b4661ee3fa7cdbe37f603",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-ru",
+					"instance": "da434f05d515-approval-punctuation-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-ru.json",
-					"receipt_sha256": "687709de8ae986f84e24f6399cada9a2b16b9eae87b9a0172d30a82238508661",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-ru.json",
+					"receipt_sha256": "2645b5e893d36053d3d7023a999a996dba230bbd1c16b7289ba7a4ca1e7be04e",
+					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
 				}
 			],
 			"status": "audited",
@@ -120211,6 +120307,52 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "0a1e884fb6796300543011f453dfb7ac20895547827a793b36a16d7e98370b60",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-ru.json",
+							"receipt_sha256": "687709de8ae986f84e24f6399cada9a2b16b9eae87b9a0172d30a82238508661",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "c449716f92d5891f254752d2ff03e0175ffde5716d99022980af209eaefdbac7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "6c743634ca7f-approval-punctuation-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ru.json",
+							"receipt_sha256": "2b1f1f4e781aa30dc54fdb0dc91af707ecc7d38b2856411ac2c7766c7df8e6d6",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
@@ -121141,29 +121283,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "3d49441f4b1be119c38e6b48a1e873a0a967094bd7eb0c990df95255d211eca7",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "d8e94066c1c13590516fa0e4af780feb41af75c7836fd8d77c77f60ad6168ba9",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-ur",
+					"instance": "6c743634ca7f-approval-punctuation-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-ur.json",
-					"receipt_sha256": "6cfd22bfaf902bd86e1edeb04354ab6d269088632899ea6172fc4c1ba0d393e2",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ur.json",
+					"receipt_sha256": "0cfc64b492e637f208797fe7d555b258fcc6a7feae68cb6a8cf21a342c2a5219",
+					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 				}
 			],
 			"status": "audited",
@@ -121234,6 +121377,29 @@
 							"receipt": "i18n/receipts/2f78dd26d3ba-apprmode-r2-ur.json",
 							"receipt_sha256": "ee16f09c2610d84e0fa8fdb4a7f7cdade8acc08588f17f416e40b9f400b12a6e",
 							"scope": "ui.chat.approval: PR #2093 copy round 2 — 8 new/changed keys audited; 16 others byte-identical to base, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "3d49441f4b1be119c38e6b48a1e873a0a967094bd7eb0c990df95255d211eca7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-ur.json",
+							"receipt_sha256": "6cfd22bfaf902bd86e1edeb04354ab6d269088632899ea6172fc4c1ba0d393e2",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
 						}
 					],
 					"status": "audited"
@@ -122143,29 +122309,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "941b740265a2e9f41e71c5d869e18824ef1b363402d54d69335511fae5ac4ffb",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "ba7b0bc373ccb754357f835c141f8f1d710623de653dc5c8717acfdae3c3153b",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-vi",
+					"instance": "da434f05d515-approval-punctuation-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-vi.json",
-					"receipt_sha256": "1eabb11ed7b29719e63ab907dcb9001875dc76e4beb44bcb3378be9778904fc5",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-vi.json",
+					"receipt_sha256": "da3116985b61352b9784df73c1fa5d34229ac05c6d19d5ce4c1aa6a99589da25",
+					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
 				}
 			],
 			"status": "audited",
@@ -122239,6 +122406,52 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "941b740265a2e9f41e71c5d869e18824ef1b363402d54d69335511fae5ac4ffb",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-vi.json",
+							"receipt_sha256": "1eabb11ed7b29719e63ab907dcb9001875dc76e4beb44bcb3378be9778904fc5",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "86d3363f20e405f79eaa36f927dcd14705689ce61ce504284e578178772705f1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "6c743634ca7f-approval-punctuation-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-vi.json",
+							"receipt_sha256": "b0dc0baf4abcf42021b23bbbccc319574f711b03b419e88c88182cdfbe1659a1",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
@@ -123145,29 +123358,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
-			"target_sha256": "f86b28d423c7d65746be1029fceb1731ff07fda62738c77d7bdde01fdf7e6dc7",
+			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+			"target_sha256": "67d869d8e720df4175ccfa035f4b6ea10462ce867cd99ecb8585067de713d07a",
 			"translator": {
 				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean",
-					"instance": "12abfd116490-apprmode-r3-zh-CN",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "6c743634ca7f-approval-punctuation-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/12abfd116490-apprmode-r3-zh-CN.json",
-					"receipt_sha256": "6c7f4998486eee6210695a8366ef2fc20d06ffd951cdd0faadeaf2cf5c2aebae",
-					"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-zh-CN.json",
+					"receipt_sha256": "309cf500b00e30639dc7e9250b01ab6c543e521ed30ddae94352b4c1a5f0d8bd",
+					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 				}
 			],
 			"status": "audited",
@@ -123238,6 +123452,29 @@
 							"receipt": "i18n/receipts/2f78dd26d3ba-apprmode-r2-zh-CN.json",
 							"receipt_sha256": "5de252a92982cfff7aad50e087b38913c1362012d7ab1589d58df950baa54739",
 							"scope": "ui.chat.approval: PR #2093 copy round 2 — 8 new/changed keys audited; 16 others byte-identical to base, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f0e1904036f2f4643243f3f3503f4c9c818195018e90f6b33290dab5c9ecd77d",
+					"target_sha256": "f86b28d423c7d65746be1029fceb1731ff07fda62738c77d7bdde01fdf7e6dc7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "12abfd116490-apprmode-r3-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-zh-CN.json",
+							"receipt_sha256": "6c7f4998486eee6210695a8366ef2fc20d06ffd951cdd0faadeaf2cf5c2aebae",
+							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
 						}
 					],
 					"status": "audited"

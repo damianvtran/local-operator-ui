@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "namespace": "ui.chat.approval",
+  "date": "2026-12-10",
+  "canonical_evidence_root": "i18n/audits/evidence/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.chat.approval.json",
+    "sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.chat.approval.context.json",
+    "sha256": "4e65596524cb46e3a7dee58938e1cfcc5efacc9dfa65b13d974b2db29da5376b"
+  },
+  "translator": {
+    "agent": "translator",
+    "session": "a210fb983178",
+    "model": "openai/gpt-6.2-sol",
+    "scope": "Six policy messages in each of seven supported locales; three confirmation corrections applied from the independent first audit."
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "agent": "i18n-auditor",
+      "session": "6c743634ca7f",
+      "model": "openai/gpt-6.2-sol",
+      "scope": "42 revised values; 19 unchanged messages per locale carried."
+    },
+    {
+      "round": 2,
+      "agent": "i18n-auditor",
+      "session": "da434f05d515",
+      "model": "openai/gpt-6.2-sol",
+      "scope": "Three corrected Always ask confirmations; 24 unchanged messages in each retested locale carried."
+    }
+  ],
+  "records": [
+    {
+      "locale": "es",
+      "path": "src/i18n/catalogues/es/ui.chat.approval.json",
+      "sha256": "47ab9ad749ebd6f85cf0d8490b0656db1cddd4e25269675cbab5e1afcf3c91e4",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-es.json",
+      "initial_receipt_sha256": "76f2f3eda36f9296f4df6ccd0c1e7109eca4407dea6dcaa75ae52309a2049458",
+      "final_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-es.json",
+      "final_receipt_sha256": "76f2f3eda36f9296f4df6ccd0c1e7109eca4407dea6dcaa75ae52309a2049458",
+      "result": "clean-with-findings",
+      "findings": [
+        {
+          "id": "es-1",
+          "severity": "MINOR",
+          "disposition": "Deferred as nonblocking wording polish"
+        },
+        {
+          "id": "es-2",
+          "severity": "MINOR",
+          "disposition": "Deferred as nonblocking wording polish"
+        }
+      ]
+    },
+    {
+      "locale": "fr",
+      "path": "src/i18n/catalogues/fr/ui.chat.approval.json",
+      "sha256": "367f501c6dcc98712e91f36aafa4377d8b87337e1a9237016e6a511b1c735e97",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-fr.json",
+      "initial_receipt_sha256": "3af31bc730c32953d561af6072b9d24ffba5916a038980b0a7539f77a94b6b28",
+      "final_receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-fr.json",
+      "final_receipt_sha256": "51dc13808aea1636276a611ffc043ba88b9670fe519f533b245e32475aa483a7",
+      "result": "clean",
+      "findings": [
+        {
+          "id": "fr-1",
+          "severity": "MAJOR",
+          "disposition": "Fixed and independently retested"
+        }
+      ]
+    },
+    {
+      "locale": "hi",
+      "path": "src/i18n/catalogues/hi/ui.chat.approval.json",
+      "sha256": "5f11567c890fb6cd0b24764e54f21b9121b4fdd751d7890b638c8b8fce3af5e7",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-hi.json",
+      "initial_receipt_sha256": "37b94921b5c8a5db38fa5dd44b088f65d58294992d8327b9f95d73c7a2f02d24",
+      "final_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-hi.json",
+      "final_receipt_sha256": "37b94921b5c8a5db38fa5dd44b088f65d58294992d8327b9f95d73c7a2f02d24",
+      "result": "clean",
+      "findings": []
+    },
+    {
+      "locale": "ru",
+      "path": "src/i18n/catalogues/ru/ui.chat.approval.json",
+      "sha256": "fdd7bf3781fb467f44fc50aca3204a23a6dec2918b1b4661ee3fa7cdbe37f603",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ru.json",
+      "initial_receipt_sha256": "2b1f1f4e781aa30dc54fdb0dc91af707ecc7d38b2856411ac2c7766c7df8e6d6",
+      "final_receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-ru.json",
+      "final_receipt_sha256": "2645b5e893d36053d3d7023a999a996dba230bbd1c16b7289ba7a4ca1e7be04e",
+      "result": "clean",
+      "findings": [
+        {
+          "id": "ru-1",
+          "severity": "MAJOR",
+          "disposition": "Fixed and independently retested"
+        }
+      ]
+    },
+    {
+      "locale": "ur",
+      "path": "src/i18n/catalogues/ur/ui.chat.approval.json",
+      "sha256": "d8e94066c1c13590516fa0e4af780feb41af75c7836fd8d77c77f60ad6168ba9",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ur.json",
+      "initial_receipt_sha256": "0cfc64b492e637f208797fe7d555b258fcc6a7feae68cb6a8cf21a342c2a5219",
+      "final_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ur.json",
+      "final_receipt_sha256": "0cfc64b492e637f208797fe7d555b258fcc6a7feae68cb6a8cf21a342c2a5219",
+      "result": "clean",
+      "findings": []
+    },
+    {
+      "locale": "vi",
+      "path": "src/i18n/catalogues/vi/ui.chat.approval.json",
+      "sha256": "ba7b0bc373ccb754357f835c141f8f1d710623de653dc5c8717acfdae3c3153b",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-vi.json",
+      "initial_receipt_sha256": "b0dc0baf4abcf42021b23bbbccc319574f711b03b419e88c88182cdfbe1659a1",
+      "final_receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-vi.json",
+      "final_receipt_sha256": "da3116985b61352b9784df73c1fa5d34229ac05c6d19d5ce4c1aa6a99589da25",
+      "result": "clean",
+      "findings": [
+        {
+          "id": "vi-1",
+          "severity": "MAJOR",
+          "disposition": "Fixed and independently retested"
+        }
+      ]
+    },
+    {
+      "locale": "zh-CN",
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.approval.json",
+      "sha256": "67d869d8e720df4175ccfa035f4b6ea10462ce867cd99ecb8585067de713d07a",
+      "initial_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-zh-CN.json",
+      "initial_receipt_sha256": "309cf500b00e30639dc7e9250b01ab6c543e521ed30ddae94352b4c1a5f0d8bd",
+      "final_receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-zh-CN.json",
+      "final_receipt_sha256": "309cf500b00e30639dc7e9250b01ab6c543e521ed30ddae94352b4c1a5f0d8bd",
+      "result": "clean-with-findings",
+      "findings": [
+        {
+          "id": "zh-CN-1",
+          "severity": "MINOR",
+          "disposition": "Deferred as nonblocking wording polish"
+        },
+        {
+          "id": "zh-CN-2",
+          "severity": "MINOR",
+          "disposition": "Deferred as nonblocking wording polish"
+        }
+      ]
+    }
+  ]
+}
