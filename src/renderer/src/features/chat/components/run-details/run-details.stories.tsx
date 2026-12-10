@@ -46,6 +46,7 @@ import "../../../../styles/index.css";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import type { Message } from "../../types/message";
+import { RightCanvasSubagentBody } from "../canvas/right-canvas-subagent-body";
 import { ChatHeader } from "../chat-header";
 import { MessageItem } from "../message-item";
 import { TraceGroup, TraceLine } from "../trace";
@@ -3721,4 +3722,206 @@ const VideoJobCancelBusyGround = () => {
 export const VideoJobCancelBusy: Story = {
 	render: () => <VideoJobCancelBusyGround />,
 	decorators: [withCanvasClosed],
+};
+
+/*
+ * ---------------------------------------------------------------------------
+ * RIGHT CANVAS SUBAGENT HEADER CONSOLIDATION
+ *
+ * Interactive frames of the real `RightCanvasSubagentBody` + `RunChildReader`
+ * consolidated header: sibling stepping (`10/228`) with a long model-authored
+ * title, nested multi-level ancestor breadcrumb trails (`Root / Parent`) with
+ * siblings + children count, and the narrow (`380px`) pane width floor.
+ */
+
+const CANVAS_HEADER_LONG_TITLE =
+	"Coder — Team Bridge message edit H1 (feed parser/reader floor, dark, C1)";
+
+const canvasHeaderFixtureInput = (): RunDetailsInput => {
+	const base = fixtures.FIXTURE_NOW_MS / 1000;
+	const makeJob = ({
+		id,
+		label,
+		parentJobId,
+		status = "running",
+		role = "coder",
+		startedAgo = 132,
+		settledAgo,
+	}: {
+		id: string;
+		label: string;
+		parentJobId?: string;
+		status?: string;
+		role?: string;
+		startedAgo?: number;
+		settledAgo?: number;
+	}): Record<string, unknown> => ({
+		id,
+		type: "task",
+		status,
+		queued: false,
+		label,
+		agent: "core",
+		agent_role: role,
+		latest_details:
+			status === "running"
+				? { progress: "Verifying feed parser floor layout" }
+				: null,
+		error_text: "",
+		result_text: "",
+		session_id: `sess-${id}`,
+		model_label: "anthropic/claude-sonnet-4-5",
+		context_window: 200_000,
+		usage: { context_tokens: 92_000 },
+		direct_cost: 0.31,
+		start_time: base - startedAgo,
+		settled_at: settledAgo === undefined ? null : base - settledAgo,
+		...(parentJobId ? { parent_job_id: parentJobId } : {}),
+	});
+
+	const siblings = Array.from({ length: 228 }, (_, index) =>
+		makeJob({
+			id: `canvas-sib-${index + 1}`,
+			label:
+				index === 0
+					? "Team Bridge coordinator"
+					: index === 9
+						? CANVAS_HEADER_LONG_TITLE
+						: `Team Bridge worker #${index + 1}`,
+			status: index === 9 ? "running" : "done",
+			startedAgo: 600 - index,
+			settledAgo: index === 9 ? undefined : 540 - index,
+		}),
+	);
+
+	return {
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [
+			...siblings,
+			makeJob({
+				id: "canvas-nested-parent",
+				label: "Review wave 1",
+				parentJobId: "canvas-sib-1",
+				status: "running",
+				role: "reviewer",
+				startedAgo: 94,
+			}),
+			makeJob({
+				id: "canvas-nested-child",
+				label: "Verify RTL header alignment and token contrast",
+				parentJobId: "canvas-nested-parent",
+				status: "running",
+				role: "verifier",
+				startedAgo: 48,
+			}),
+			makeJob({
+				id: "canvas-nested-sibling",
+				label: "Capture light theme contrast pass",
+				parentJobId: "canvas-nested-parent",
+				status: "done",
+				role: "designer",
+				startedAgo: 62,
+				settledAgo: 18,
+			}),
+			makeJob({
+				id: "canvas-nested-grandchild",
+				label: "Audit narrow 380px viewport floor",
+				parentJobId: "canvas-nested-child",
+				status: "done",
+				role: "qa",
+				startedAgo: 25,
+				settledAgo: 6,
+			}),
+		],
+		todos: [],
+	};
+};
+
+const RightCanvasSubagentStoryFrame = ({
+	initialChildId,
+	paneWidth = 480,
+}: {
+	initialChildId: string;
+	paneWidth?: number;
+}) => {
+	const details = useMemo(
+		() => deriveRunDetails(canvasHeaderFixtureInput()),
+		[],
+	);
+	const [activeChildId, setActiveChildId] = useState(initialChildId);
+	const previewPage = useMemo(
+		() => fixtures.childPage({ includeTool: true, launchTurn: true }),
+		[],
+	);
+
+	return (
+		<div className="flex h-screen overflow-hidden bg-canvas">
+			<div className="flex min-w-0 flex-1 flex-col">
+				<ChatHeader
+					agentName="Core"
+					description="Team Bridge workspace · on this machine"
+					onOpenOptions={() => undefined}
+					runDetails={details}
+				/>
+				<TranscriptGround />
+			</div>
+			<ResizableDivider
+				sidebarWidth={paneWidth}
+				onSidebarWidthChange={() => undefined}
+				minWidth={360}
+				maxWidth={640}
+				side="left"
+				label="Resize right canvas"
+			/>
+			<PaneSlot width={paneWidth} minWidth={paneWidth}>
+				<div className="flex h-full flex-col">
+					<RightCanvasSubagentBody
+						childId={activeChildId}
+						conversationId="story-canvas-subagent-header"
+						details={details}
+						sessionId="a1b2c3d4e5f6"
+						pulses={{}}
+						childrenOpenable={true}
+						messagingEnabled={false}
+						busyDefault="steer"
+						olderTransportDown={false}
+						paneWidth={paneWidth}
+						previewPage={previewPage}
+						onOpenChild={(nextId) => setActiveChildId(nextId)}
+						onCloseTab={() => undefined}
+					/>
+				</div>
+			</PaneSlot>
+		</div>
+	);
+};
+
+/** Consolidated subagent header with 228 siblings (`10/228`) and a long title. */
+export const CanvasSubagentSiblings: Story = {
+	render: () => (
+		<RightCanvasSubagentStoryFrame
+			initialChildId="canvas-sib-10"
+			paneWidth={480}
+		/>
+	),
+};
+
+/** Nested subagent with clickable `Root / Parent` ancestor trail, siblings, and child count. */
+export const CanvasSubagentNestedLineage: Story = {
+	render: () => (
+		<RightCanvasSubagentStoryFrame
+			initialChildId="canvas-nested-child"
+			paneWidth={480}
+		/>
+	),
+};
+
+/** Narrow (`380px`) pane proving clean title truncation with zero collision against `< 10/228 >`. */
+export const CanvasSubagentNarrow: Story = {
+	render: () => (
+		<RightCanvasSubagentStoryFrame
+			initialChildId="canvas-sib-10"
+			paneWidth={380}
+		/>
+	),
 };
