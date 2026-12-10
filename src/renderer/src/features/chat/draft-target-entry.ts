@@ -34,7 +34,7 @@ export function targetDraftEntryKey(
 	if (!drafts[stable]) return stable;
 
 	let index = 1;
-	let key = `draft:alternate:${index}:${target.kind}:${target.name}`;
+	let key = `draft:alternate:${index}:${target.kind}:${target.name}`; // i18n: ignore persisted draft key, not UI copy
 	while (drafts[key]) {
 		index++;
 		key = `draft:alternate:${index}:${target.kind}:${target.name}`;

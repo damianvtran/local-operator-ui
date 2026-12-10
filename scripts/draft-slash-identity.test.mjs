@@ -159,6 +159,7 @@ const bundle = await build({
 			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
 			'export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";',
 			'export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";',
+			'export { untargetedDraftRows } from "./src/renderer/src/features/chat/draft-rows";',
 			'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
 			'export { MemoryRouter } from "react-router-dom";',
 		].join("\n"),
@@ -210,6 +211,7 @@ let useCanonicalSessionsStore;
 let useConversationInputStore;
 let MessageInput;
 let useSlashDispatch;
+let untargetedDraftRows;
 let QueryClient;
 let QueryClientProvider;
 let MemoryRouter;
@@ -226,6 +228,7 @@ try {
 		useConversationInputStore,
 		MessageInput,
 		useSlashDispatch,
+		untargetedDraftRows,
 		QueryClient,
 		QueryClientProvider,
 		MemoryRouter,
@@ -592,7 +595,7 @@ test("a bare restage carries the box as it stands", () => {
 	);
 });
 
-test("submitting /team keeps same- and changed-team tails, consumes an empty tail, and sends nothing", async (t) => {
+test("submitting /team keeps its tails and reopens an attachment-only draft without sending", async (t) => {
 	const React = await import("react");
 	const { act } = React;
 	const { createRoot } = await import("react-dom/client");
@@ -647,10 +650,23 @@ test("submitting /team keeps same- and changed-team tails, consumes an empty tai
 	client.setQueryData(["desktop", "commands", "en"], commands);
 	client.setQueryData(["desktop", "teams"], teams);
 	const canonical = () => useCanonicalSessionsStore.getState();
+	const input = () => useConversationInputStore.getState();
+	const unrelated = canonical().stageDraft(undefined, true);
+	input().setComposerText(unrelated, "independent draft");
+	const unrelatedDraft = canonical().drafts[unrelated];
+	const unrelatedInput = input().inputByConversation[unrelated];
 	const origin = canonical().stageDraft(
 		{ kind: "team", name: "qa-team" },
 		true,
 	);
+	const file = { id: "fixture-file", path: "/fixture/notes.txt" };
+	const model = {
+		provider: "fixture-provider",
+		model_id: "fixture-model",
+		reasoning_effort: "high",
+	};
+	input().addAttachment(origin, file);
+	canonical().setDraftModel(origin, model);
 	const outcomes = [];
 	const sends = [];
 	function Composer() {
@@ -700,7 +716,7 @@ test("submitting /team keeps same- and changed-team tails, consumes an empty tai
 	for (const [name, tail] of [
 		["qa-team", "Keep the same-team tail"],
 		["ops", "Keep the changed-team tail"],
-		["ops", ""],
+		["qa-team", ""],
 	]) {
 		const command = ["/team", name, tail].filter(Boolean).join(" ");
 		await act(() => {
@@ -719,11 +735,34 @@ test("submitting /team keeps same- and changed-team tails, consumes an empty tai
 		assert.equal(canonical().activeDraftKey, origin);
 		assert.deepEqual(canonical().drafts[origin].target, { kind: "team", name });
 		assert.equal(field.value, tail);
-		assert.equal(
-			useConversationInputStore.getState().getCurrentInput(origin),
-			tail,
-		);
+		assert.equal(input().getCurrentInput(origin), tail);
 	}
+
+	// The team row still opens its own draft. The independent draft needs its
+	// own normal sidebar entry when the command leaves a file but no text.
+	let dedicated;
+	await act(() => {
+		dedicated = canonical().stageDraft({ kind: "team", name: "qa-team" });
+	});
+	assert.notEqual(dedicated, origin);
+	assert.equal(canonical().activeDraftKey, dedicated);
+	assert.deepEqual(
+		input().inputByConversation[dedicated]?.attachments ?? [],
+		[],
+	);
+	const listed = untargetedDraftRows(
+		canonical().drafts,
+		input().inputByConversation,
+	).find((row) => row.key === origin);
+	assert.ok(listed, "the original file-only draft needs a reopen row");
+	assert.equal(listed.label, "Draft: New chat");
+	await act(() => canonical().openDraft(listed.key));
+	assert.equal(canonical().activeDraftKey, origin);
+	assert.equal(input().getCurrentInput(origin), "");
+	assert.deepEqual(input().inputByConversation[origin].attachments, [file]);
+	assert.deepEqual(canonical().drafts[origin].model, model);
+	assert.strictEqual(canonical().drafts[unrelated], unrelatedDraft);
+	assert.strictEqual(input().inputByConversation[unrelated], unrelatedInput);
 	assert.deepEqual(outcomes, [
 		"draft-applied",
 		"draft-applied",

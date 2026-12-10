@@ -28,14 +28,12 @@
  *  - **no matching target entry** — the draft an agent/team row actually opens
  *    needs no duplicate. An independently composed draft with the same recipient,
  *    or a legacy key whose recipient changed, still needs its own `Draft:` row.
- *  - **non-empty text** — an untouched draft is the pane the user is looking at,
- *    and the launch seed (`launchDraftSeed`) writes one on every cold start. A
- *    list that opened with an empty `Draft:` row on a brand-new install would be
- *    one row of noise that says nothing. THE TEXT HAS TWO SOURCES: the composer,
- *    and - when the box has cleared at a press - the claim's own `submittedText`,
- *    because a chat whose first send is in flight is exactly the chat a reader
- *    needs to find in this list (design review round 1's D3; UX round 1's U2 for
- *    the create that dies in that window).
+ *  - **text or a staged file** — the launch seed (`launchDraftSeed`) writes an
+ *    untouched draft on every cold start, and an empty `Draft:` row would be
+ *    noise. Text can also come from a send claim or refusal after the composer
+ *    cleared. A new chat can have a file without text, e.g. after a bare `/team`
+ *    command keeps its draft key but consumes its text. That draft still needs
+ *    a row; use a localized title without exposing the file's path.
  *
  * THE TEXT COMES FROM THE INPUT STORE, or from the draft's claim, not from a
  * third place: the composer writes on every change
@@ -59,6 +57,18 @@ export const draftRowLabel = (title: string): string =>
 
 /** The default `listedSessionIds`: a caller that lists no sessions owns no row. */
 const EMPTY_LISTED_SESSIONS: ReadonlySet<string> = new Set();
+
+/** Any non-space character; stops at the first, so cost is not the draft's length. */
+const NON_BLANK = /\S/;
+
+type DraftInput = {
+	currentInput?: string;
+	attachments?: readonly unknown[];
+};
+
+// Do not turn an attachment staged on an ordinary session into a draft row.
+const hasDraftFiles = (key: string, input: DraftInput | undefined): boolean =>
+	key.startsWith("draft:") && (input?.attachments?.length ?? 0) > 0;
 
 /**
  * One row the sidebar draws.
@@ -174,7 +184,7 @@ export function discardSuccessorIndex(
  */
 export function untargetedDraftRows(
 	drafts: Record<string, ChatDraft>,
-	inputByConversation: Record<string, { currentInput?: string } | undefined>,
+	inputByConversation: Record<string, DraftInput | undefined>,
 	listedSessionIds: ReadonlySet<string> = EMPTY_LISTED_SESSIONS,
 ): DraftRow[] {
 	const rows: DraftRow[] = [];
@@ -189,7 +199,8 @@ export function untargetedDraftRows(
 			draft.sessionId ??
 			(key.startsWith("send:") ? key.slice("send:".length) : undefined);
 		if (owner && listedSessionIds.has(owner)) continue;
-		const typed = inputByConversation[key]?.currentInput ?? "";
+		const input = inputByConversation[key];
+		const typed = input?.currentInput ?? "";
 		/*
 		 * THE CLAIM'S TEXT IS THE FALLBACK (design review round 1, D3). The composer
 		 * clears at the press, and this row used to clear with it - so the chat lost
@@ -206,16 +217,17 @@ export function untargetedDraftRows(
 		 * string the ROW paints from (`resynthesisePendingSend`'s resolved arm), so
 		 * the list and the row read one source rather than two.
 		 */
-		const text =
-			typed.trim().length > 0
-				? typed
-				: (draft.submittedText ?? draft.undelivered?.text ?? "");
-		if (text.trim().length === 0) continue;
+		const text = NON_BLANK.test(typed)
+			? typed
+			: (draft.submittedText ?? draft.undelivered?.text ?? "");
+		const hasText = NON_BLANK.test(text);
+		if (!hasText && (owner || !hasDraftFiles(key, input))) continue;
 		if (isTargetDraftEntry(drafts, key)) continue;
+		const title = hasText ? draftRowTitle(text) : t("ui.chat.header.new_chat");
 		rows.push({
 			key,
-			label: draftRowLabel(draftRowTitle(text)),
-			title: draftRowTitle(text),
+			label: draftRowLabel(title),
+			title,
 			text,
 			pending: draft.pending === true,
 		});
@@ -223,11 +235,8 @@ export function untargetedDraftRows(
 	return rows.reverse();
 }
 
-/** Any non-space character; stops at the first, so cost is not the draft's length. */
-const NON_BLANK = /\S/;
-
 /**
- * Which conversation keys hold a non-blank typed draft, as ONE string.
+ * Which conversation keys have text and/or a staged draft file, as ONE string.
  *
  * WHY THIS EXISTS (composer typing perf, 2026-11-23). The sidebar used to
  * subscribe to the whole `inputByConversation` map, and the composer writes a
@@ -235,24 +244,26 @@ const NON_BLANK = /\S/;
  * tree re-rendered per keypress: measured on the new-chat splash at 4x CPU
  * throttle (Storybook rig, 120 rows), 12-15 ms of sidebar commit per keystroke,
  * ~70% of each keystroke's React work, enough to starve the helix's frames.
- * The only fact the sidebar's ROW LIST depends on per keystroke is whether a
- * draft's typed text is blank (`untargetedDraftRows` skips blank ones); the
- * words themselves are painted by `liveDraftRow` in a per-row subscriber.
+ * The row list needs presence, not the words or files themselves. Keep separate
+ * bits: clearing text with a file still staged keeps the row, but its title must
+ * switch to the fallback. `liveDraftRow` paints edits within non-blank text.
  *
- * A string rather than an array so the zustand selector's default `Object.is`
- * equality holds across keystrokes without a shallow-compare helper: it changes
- * only when a draft crosses blank <-> non-blank. NUL cannot occur in a key.
+ * A string rather than an array makes Zustand's default `Object.is` hold across
+ * keystrokes and changes within a non-empty attachment list. NUL cannot occur
+ * in a key.
  */
-export function typedDraftKeys(
-	inputByConversation: Record<string, { currentInput?: string } | undefined>,
+export function draftInputPresence(
+	inputByConversation: Record<string, DraftInput | undefined>,
 ): string {
-	let keys = "";
+	let presence = "";
 	for (const [key, row] of Object.entries(inputByConversation)) {
 		// Not `trim()`, which would copy the whole draft per keystroke.
-		if (row?.currentInput && NON_BLANK.test(row.currentInput))
-			keys += `${key}\0`;
+		const hasText = !!row?.currentInput && NON_BLANK.test(row.currentInput);
+		const hasFiles = hasDraftFiles(key, row);
+		if (hasText || hasFiles)
+			presence += `${hasText ? 1 : 0}${hasFiles ? 1 : 0}${key}\0`;
 	}
-	return keys;
+	return presence;
 }
 
 /**
