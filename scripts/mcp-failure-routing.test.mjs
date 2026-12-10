@@ -427,7 +427,10 @@ test("the route lands on the row, and it is the one the settings page reads", ()
 	);
 	assert.match(target, /"setting", "filter", "provider", "mcp"/);
 	assert.match(settingsPage, /request\?\.mcp/);
-	assert.match(settingsPage, /highlightServer=\{mcpTarget\}/);
+	assert.match(
+		settingsPage,
+		/highlightServer=\{panel === "integrations" \? mcpTarget : undefined\}/,
+	);
 });
 
 test("no surface prints the caught message as copy", () => {

@@ -98,7 +98,6 @@ const inventory = [
 		paths: ["/library", "/library/assets/:assetId"],
 		gate: "libraryState",
 	},
-	{ page: "PluginsPage", paths: ["/plugins"] },
 	{
 		page: "TeamBridgePage",
 		paths: ["/team-bridge"],
@@ -108,18 +107,6 @@ const inventory = [
 	{ page: "MeshPage", paths: ["/mesh"], gate: "meshState" },
 ];
 
-// Use the app's feature predicate so a fixture cannot silently open the shelf
-// for an unpaired or older backend. The hooks and IPC imports are not exercised.
-const { desktopFeatureEnabled } = compile(
-	read("shared/api/local-operator/desktop-hooks.ts"),
-	{
-		"@shared/hooks/use-optional-query-client": {},
-		"@tanstack/react-query": {},
-		"./backend-error": {},
-		"./desktop-api": {},
-		"./desktop-stream-capabilities": {},
-	},
-);
 const declarationsAt = app.indexOf(
 	'const notificationsEnabled = notificationsState === "enabled";',
 );
@@ -132,7 +119,6 @@ const { resolve } = compile(`
 	export function resolve(bindings, pathname) {
 		const useMemo = (fn) => fn();
 		const { Navigate, Route, createRoutesFromElements, matchRoutes,
-			desktopFeatureEnabled, capabilities, PluginsFallback,
 			${inventory.map(({ page }) => page).join(", ")},
 			${inventory.flatMap(({ gate }) => gate ?? []).join(", ")}
 		} = bindings;
@@ -145,13 +131,6 @@ const bindings = {
 	Route,
 	createRoutesFromElements,
 	matchRoutes,
-	desktopFeatureEnabled,
-	capabilities: {
-		data: { desktop_available: true, features: { plugins: 1 } },
-		isPending: false,
-	},
-	PluginsFallback: () =>
-		createElement("div", { "data-fixture-plugins-fallback": "" }),
 	...Object.fromEntries(inventory.map(({ page }) => [page, page])),
 	...Object.fromEntries(
 		inventory.flatMap(({ gate }) => (gate ? [[gate, "enabled"]] : [])),
@@ -223,6 +202,7 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 		// (the URL bridge renders the background location instead), so the
 		// table has no row for it and a direct match takes the catch-all.
 		"/settings",
+		"/plugins",
 		"/agents/id/unknown",
 	]) {
 		assertRedirect(url, bindings);
@@ -233,41 +213,6 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 			for (const path of paths)
 				assertRedirect(example(path), { ...bindings, [gate]: state });
 		}
-	}
-});
-
-test("a pending Plugins direct link keeps its route without a page or fallback", () => {
-	const url = "/plugins";
-	const { routes, outletWrapsRoute } = resolve(
-		{ ...bindings, capabilities: { data: undefined, isPending: true } },
-		url,
-	);
-	const route = settledRoute(routes, url);
-	assert.equal(route.path, url);
-	assert.equal(route.handle, "redirect");
-	assert.equal(route.element, null);
-	assert.equal(outletWrapsRoute, false);
-});
-
-test("an unsupported Plugins direct link renders the dedicated fallback, not the shelf or catch-all", () => {
-	const url = "/plugins";
-	for (const data of [
-		{ desktop_available: true, features: {} },
-		{ desktop_available: false, features: { plugins: 1 } },
-	]) {
-		const { routes, outletWrapsRoute } = resolve(
-			{ ...bindings, capabilities: { data, isPending: false } },
-			url,
-		);
-		const route = settledRoute(routes, url);
-		assert.equal(route.path, url);
-		assert.equal(route.handle, "redirect");
-		assert.equal(route.element.type, bindings.PluginsFallback);
-		assert.equal(
-			renderToStaticMarkup(route.element),
-			'<div data-fixture-plugins-fallback=""></div>',
-		);
-		assert.equal(outletWrapsRoute, false);
 	}
 });
 
@@ -400,11 +345,11 @@ function settledFixture(mode) {
 	return body;
 }
 
-test("all 17 live patterns render exactly one effective body frame pending and settled", () => {
+test("all 16 live patterns render exactly one effective body frame pending and settled", () => {
 	const paths = inventory.flatMap(({ paths, handle }) =>
 		paths.map((path) => [example(path), handle === "full-height"]),
 	);
-	assert.equal(paths.length, 17);
+	assert.equal(paths.length, 16);
 	for (const [url, fullHeight] of paths) {
 		for (const pending of [true, false]) {
 			const markup = renderToStaticMarkup(

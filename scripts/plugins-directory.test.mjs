@@ -30,12 +30,16 @@ const { outputFiles } = await build({
 		contents: `
 			export { bundledCatalogues } from './src/i18n/keys.gen';
 			export { applyCapabilities } from './src/i18n/locale';
-			export { PluginsPage } from './src/renderer/src/features/plugins/plugins-page';
-			export { filterPlugins, pluginCategories, pluginDocsUrl } from './src/renderer/src/features/plugins/plugins-model';
+			export { McpManagementSection } from './src/renderer/src/features/settings/components/mcp-management-section';
+			export { useSettingsUrlBridge } from './src/renderer/src/shared/hooks/use-settings-route';
+			export { filterPluginDirectory, pluginDirectory, pluginCategories, pluginDocsUrl } from './src/renderer/src/features/plugins/plugins-model';
+			export { pluginsQueryKey } from './src/renderer/src/features/plugins/plugins-page';
+			export { mcpCatalogKeys } from './src/renderer/src/shared/api/local-operator/mcp-catalog';
+			export { useUiPreferencesStore } from './src/renderer/src/shared/store/ui-preferences-store';
 			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
 			export { useConversationInputStore } from './src/renderer/src/shared/store/conversation-input-store';
-			export { useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
-			export { catalogue, makeBridge } from './scripts/plugins-fixture/bridge';
+			export { openSettings, useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
+			export { PROJECT, SESSION, catalogue, makeBridge, managedRow, mcpRow } from './scripts/plugins-fixture/bridge';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -46,7 +50,7 @@ const { outputFiles } = await build({
 	packages: "external",
 	jsx: "automatic",
 	define: { "import.meta.env": "{}" },
-	loader: { ".css": "empty", ".svg": "text", ".png": "empty" },
+	loader: { ".css": "empty", ".svg": "text", ".png": "dataurl" },
 	write: false,
 });
 const module = { exports: {} };
@@ -54,7 +58,7 @@ const require = createRequire(import.meta.url);
 // Use the same entry points as the bundle; the import and require builds of
 // React Query otherwise provide different contexts.
 const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
-const { MemoryRouter, Route, Routes } = require("react-router-dom");
+const { MemoryRouter, useRoutes } = require("react-router-dom");
 // Keep the trusted test bundle in memory, not as a temporary worktree file.
 new Function("require", "module", "exports", outputFiles[0].text)(
 	require,
@@ -64,13 +68,23 @@ new Function("require", "module", "exports", outputFiles[0].text)(
 const {
 	applyCapabilities,
 	bundledCatalogues,
-	PluginsPage,
+	McpManagementSection,
+	PROJECT,
+	SESSION,
 	catalogue,
 	makeBridge,
+	managedRow,
+	mcpRow,
+	mcpCatalogKeys,
+	openSettings,
 	pluginCategories,
-	filterPlugins,
+	pluginDirectory,
+	filterPluginDirectory,
 	pluginDocsUrl,
+	pluginsQueryKey,
 	useSettingsDialogStore,
+	useSettingsUrlBridge,
+	useUiPreferencesStore,
 	useCanonicalSessionsStore,
 	useConversationInputStore,
 } = module.exports;
@@ -78,6 +92,12 @@ const {
 const byText = (text, root = document) =>
 	[...root.querySelectorAll("button")].find((b) => b.textContent === text);
 const row = (id) => document.querySelector(`[data-plugin-id="${id}"]`);
+const configured = (name) =>
+	document.querySelector(`[data-integration="${name}"]`);
+const categoryButton = () =>
+	document.querySelector(
+		'button[aria-haspopup="menu"]:not([data-integration-menu])',
+	);
 const ids = () =>
 	[...document.querySelectorAll("[data-plugin-id]")].map(
 		(el) => el.dataset.pluginId,
@@ -113,9 +133,27 @@ const settle = async (condition) => {
 	}
 	assert.ok(condition(), "expected UI did not settle");
 };
+function PluginsSettingsRoute({ sessionId }) {
+	const background = useSettingsUrlBridge();
+	const draft = useRoutes(
+		[{ path: "/chat", element: h("div", { "data-chat-arrival": "" }) }],
+		background,
+	);
+	const { open, panel, request } = useSettingsDialogStore();
+	return open && panel === "integrations"
+		? h(McpManagementSection, {
+				sessionId,
+				home: request?.mcpHome,
+				highlightServer: request?.mcp,
+				requestNonce: request?.nonce,
+			})
+		: draft;
+}
+
 async function mount(t, opts) {
-	const { bridge, requests } = makeBridge(opts);
-	window.api = bridge;
+	const fixture = makeBridge(opts);
+	window.api = fixture.bridge;
+	useSettingsDialogStore.getState().closeSettings();
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: { gcTime: 0, retryDelay: 0 },
@@ -137,22 +175,19 @@ async function mount(t, opts) {
 				{ client },
 				h(
 					MemoryRouter,
-					{ initialEntries: ["/plugins"] },
-					h(
-						Routes,
-						null,
-						h(Route, { path: "/plugins", element: h(PluginsPage) }),
-						h(Route, {
-							path: "/chat",
-							element: h("div", { "data-chat-arrival": "" }),
-						}),
-					),
+					{ initialEntries: [opts?.path ?? "/plugins"] },
+					h(PluginsSettingsRoute, { sessionId: opts?.sessionId }),
 				),
 			),
 		),
 	);
-	return requests;
+	return { ...fixture, client };
 }
+
+const filterPlugins = (plugins, filters) =>
+	filterPluginDirectory(pluginDirectory(plugins, []), filters).map(
+		({ plugin }) => plugin,
+	);
 
 test("category metadata never invents rows, falls back for the old shelf, and accepts future additions", () => {
 	const old = catalogue.slice(0, 9);
@@ -202,7 +237,7 @@ test("category metadata never invents rows, falls back for the old shelf, and ac
 test("the catalogue combines keyboard filters and resets without a visible title or intro", async (t) => {
 	await mount(t);
 	await settle(() => ids().length === 17);
-	const heading = document.querySelector("section[aria-labelledby] > div > h1");
+	const heading = document.querySelector("section[aria-labelledby] > h2");
 	assert.ok(heading.classList.contains("sr-only"));
 	assert.equal(
 		heading.closest("section").getAttribute("aria-labelledby"),
@@ -214,15 +249,18 @@ test("the catalogue combines keyboard filters and resets without a visible title
 	await click(document.querySelector('[aria-label="Clear search"]'));
 	assert.equal(document.activeElement, search());
 	assert.equal(ids().length, 17);
-	const category = document.querySelector('[role="combobox"]');
+	const category = categoryButton();
+	assert.match(category.textContent, /Category.*All/);
+	assert.match(category.className, /font-normal text-ink-dim/);
 	await keyDown(category, "ArrowDown");
-	await settle(() => document.querySelector('[role="listbox"]'));
-	const option = [...document.querySelectorAll('[role="option"]')].find(
+	await settle(() => document.querySelector('[role="menu"]'));
+	const option = [...document.querySelectorAll('[role="menuitemradio"]')].find(
 		(el) => el.textContent === "Design and media",
 	);
 	assert.ok(option);
 	await keyDown(option, "Enter");
 	assert.deepEqual(ids(), ["figma"]);
+	assert.match(category.className, /bg-row-selected/);
 	assert.equal(row("figma").querySelector("button"), null);
 	assert.ok(row("figma").textContent.includes("Documentation only"));
 	assert.ok(!row("figma").textContent.includes("requirements"));
@@ -293,7 +331,7 @@ test("an unknown connector keeps its wire actions and search metadata, not wire 
 		category: "future-category",
 		description: "Searchable wire-only details.",
 	};
-	const requests = await mount(t, { rows: [future] });
+	const { requests } = await mount(t, { rows: [future] });
 	t.after(() => applyCapabilities(null));
 	await settle(() => ids().length === 1);
 
@@ -313,42 +351,72 @@ test("an unknown connector keeps its wire actions and search metadata, not wire 
 		assert.deepEqual(ids(), [future.id]);
 	}
 	assert.deepEqual(
-		requests.map(({ op }) => op),
-		["capabilities", "plugins.list"],
+		requests.filter(({ op }) => op.startsWith("plugins.")).map(({ op }) => op),
+		["plugins.list"],
 	);
 });
 
-test("installation preserves All order and focus, then manages the owned home server", async (t) => {
+test("installation reveals and focuses one neutral MCP tile without losing discovery", async (t) => {
 	const disabled = {
 		...catalogue.find((x) => x.id === "github"),
 		installed: true,
 	};
 	const rows = catalogue.map((x) => (x.id === disabled.id ? disabled : x));
-	const requests = await mount(t, { rows });
+	const { requests } = await mount(t, { rows });
 	await settle(() => ids().length === 17);
 	const all = ids();
+	await enterQuery("roadmaps");
+	assert.deepEqual(ids(), ["linear"]);
 	await click(byText("Install", row("linear")));
-	await settle(() => byText("Manage sign-in", row("linear")));
-	assert.deepEqual(ids(), all);
-	assert.equal(document.activeElement, byText("Manage sign-in", row("linear")));
+	const signIn = () =>
+		configured("linear")?.querySelector('[data-integration-action="sign_in"]');
+	await settle(() => signIn() && document.activeElement === signIn());
+	assert.equal(
+		search().value,
+		"",
+		"reveal the neutral result, not shelf aliases",
+	);
 	assert.deepEqual(
-		requests.filter((x) => x.op.startsWith("plugins.")),
-		[{ op: "plugins.list" }, { op: "plugins.install", id: "linear" }],
+		ids(),
+		all.filter((id) => id !== "linear"),
+	);
+	assert.equal(row("linear"), null);
+	assert.ok(configured("linear").querySelector(".lucide-plug"));
+	assert.equal(configured("linear").querySelector("a[href]"), null);
+	assert.equal(document.querySelectorAll('input[type="search"]').length, 1);
+	assert.equal(document.querySelectorAll("[data-plugins-grid]").length, 1);
+	assert.equal(
+		document.querySelector("[data-plugins-grid]").children.length,
+		17,
+	);
+	assert.deepEqual(
+		requests.filter((x) => x.op === "plugins.install"),
+		[{ op: "plugins.install", id: "linear" }],
+	);
+	assert.equal(
+		requests.some((x) => x.op === "mcp.catalog.control"),
+		false,
 	);
 	await click(byText("Installed"));
-	assert.deepEqual(ids(), ["linear", "github"]);
+	assert.deepEqual(ids(), ["github"]);
+	assert.ok(configured("linear"));
 	assert.ok(row("github").textContent.includes("Disabled"));
 	assert.equal(row("github").querySelector("button"), null);
 	await enterQuery("roadmaps");
 	assert.deepEqual(ids(), ["linear"]);
-	await click(byText("Manage sign-in", row("linear")));
-	const { nonce, ...request } = useSettingsDialogStore.getState().request;
-	assert.ok(nonce);
-	assert.deepEqual(request, {
-		panel: "integrations",
-		mcp: "linear",
-		mcpHome: true,
-	});
+	assert.equal(configured("linear"), null);
+	assert.ok(row("linear").querySelector("img"));
+	assert.ok(row("linear").querySelector("a[href]"));
+	assert.equal(row("linear").querySelector("button"), null);
+	await enterQuery("linear");
+	assert.equal(row("linear"), null);
+	await click(signIn());
+	assert.ok(document.querySelector('[role="dialog"]'));
+	assert.equal(
+		requests.some((x) => x.op === "mcp.catalog.control"),
+		false,
+		"opening a credential dialog is not authorization",
+	);
 });
 
 test("legacy catalogue retains typed refusals and restores focus to an installed row without Manage", async (t) => {
@@ -361,27 +429,357 @@ test("legacy catalogue retains typed refusals and restores focus to an installed
 	await click(byText("Install", row("github")));
 	await settle(() => row("github").querySelector('[role="alert"]'));
 	assert.ok(row("github").textContent.includes("already exists"));
-	assert.equal(document.activeElement, byText("Install", row("github")));
+	assert.ok(document.activeElement === byText("Install", row("github")));
 	await click(byText("Install", row("linear")));
 	await settle(() => row("linear").textContent.includes("Installed"));
 	assert.equal(row("linear").querySelector("button"), null);
-	assert.ok(
-		row("linear").textContent.includes(
-			"Check sign-in and saved keys in Integrations.",
+	assert.equal(
+		configured("linear"),
+		null,
+		"no sessionless MCP management row is available",
+	);
+	assert.ok(document.activeElement === row("linear"));
+});
+
+const installedLinear = {
+	...catalogue.find(({ id }) => id === "linear"),
+	installed: true,
+	enabled: true,
+	server_name: "linear",
+};
+
+const selectedSearch = () => document.activeElement === search();
+
+test("legacy aliases reveal the actual workspace row, clearing filters and focusing repeat requests", async (t) => {
+	const global = managedRow("linear");
+	const shadow = mcpRow("linear", {
+		...global,
+		scope: "project",
+		project_cwd: PROJECT,
+		source: {
+			...global.source,
+			path: `${PROJECT}/.local-operator/mcp.json`,
+			owned_scope: "project",
+		},
+		endpoint: { ...global.endpoint, url: "https://shadow.test.invalid/mcp" },
+		actions: ["test", "remove"],
+	});
+	const { requests } = await mount(t, {
+		rows: [installedLinear],
+		servers: [global],
+		projectServers: [shadow, mcpRow("local-helper")],
+		sessionId: SESSION,
+		path: "/settings?section=integrations&mcp=reauth%20linear",
+	});
+	await settle(
+		() =>
+			configured("linear")?.contains(document.activeElement) && row("linear"),
+	);
+	assert.ok(configured("linear") !== row("linear"));
+	assert.equal(row("linear").querySelector("[data-integration-menu]"), null);
+	assert.equal(configured("linear").querySelector("img"), null);
+	assert.match(configured("linear").textContent, /This project/);
+	assert.ok(requests.some((r) => r.op === "plugins.list" && r.cwd === PROJECT));
+	await keyDown(
+		configured("linear").querySelector("[data-integration-menu]"),
+		"ArrowDown",
+	);
+	const testItem = () =>
+		[...document.querySelectorAll('[role="menuitem"]')].find(
+			(item) => item.textContent === "Test connection",
+		);
+	await settle(testItem);
+	await keyDown(testItem(), "Enter");
+	await settle(() =>
+		requests.some(
+			(r) =>
+				r.op === "mcp.catalog.control" &&
+				r.cwd === PROJECT &&
+				r.control.name === "linear",
 		),
 	);
-	assert.equal(document.activeElement, row("linear"));
+	await click(byText("Installed"));
+	await enterQuery("local-helper");
+	assert.ok(configured("local-helper"));
+	assert.ok(!configured("linear"));
+	assert.ok(selectedSearch());
+	await act(async () => openSettings({ mcp: "reauth linear" }));
+	await settle(() => configured("linear")?.contains(document.activeElement));
+	assert.equal(search().value, "");
+
+	const globalToggle = () => byText("Global");
+	await click(globalToggle());
+	await settle(
+		() => configured("linear") && !row("linear") && !configured("local-helper"),
+	);
+	assert.ok(configured("linear").querySelector(".lucide-plug"));
+	assert.equal(configured("linear").querySelector("a[href]"), null);
+	assert.ok(
+		document.activeElement === globalToggle(),
+		"focus returns to the scope toggle",
+	);
+	assert.equal(globalToggle().getAttribute("aria-pressed"), "true");
+	assert.ok(!configured("local-helper"));
+	await click(globalToggle());
+	await settle(
+		() =>
+			configured("local-helper") && document.activeElement === globalToggle(),
+	);
+	assert.equal(globalToggle().getAttribute("aria-pressed"), "false");
+});
+
+test("a held shelf reply cannot open a branded key dialog for an indistinguishable replacement", async (t) => {
+	const installedGithub = {
+		...catalogue.find(({ id }) => id === "github"),
+		installed: true,
+		enabled: true,
+		server_name: "github",
+	};
+	const projection = managedRow("github", true);
+	let hold = false;
+	let release;
+	const { client, replaceManaged, requests } = await mount(t, {
+		rows: [installedGithub],
+		servers: [projection],
+		settleShelf: async (items) => {
+			if (hold) {
+				hold = false;
+				await new Promise((resolve) => {
+					release = resolve;
+				});
+			}
+			return items;
+		},
+	});
+	t.after(() => release?.());
+	const shelfRead = { queryKey: pluginsQueryKey };
+	const catalogRead = { queryKey: mcpCatalogKeys.all };
+	const publicRows = () =>
+		client.getQueryData(mcpCatalogKeys.catalog(null, null))?.servers;
+	const controllerReads = () =>
+		requests.filter(({ op }) => op === "mcp.catalog").length;
+	const keyAction = '[data-integration-action="set_key"]';
+	const dialog = () => document.querySelector('[role="dialog"]');
+	await settle(
+		() =>
+			configured("github")?.querySelector(keyAction) &&
+			client.getQueriesData(shelfRead).some(([, data]) => data) &&
+			client.isFetching(shelfRead) === 0,
+	);
+	const before = publicRows();
+	assert.deepEqual(before, [projection]);
+
+	hold = true;
+	let staleRead;
+	await act(async () => {
+		staleRead = client.invalidateQueries(shelfRead);
+	});
+	await settle(() => Boolean(release));
+	// A header binding can change shelf ownership without changing any public
+	// MCP row field. Model that backend observation without storing a credential.
+	replaceManaged("github", structuredClone(projection));
+	await act(async () => client.invalidateQueries(catalogRead));
+	assert.deepEqual(
+		publicRows(),
+		before,
+		"the replacement projects identically",
+	);
+	const beforeRelease = controllerReads();
+	await act(async () => {
+		release();
+		await staleRead;
+	});
+	await settle(() => client.isFetching(shelfRead) === 0);
+
+	const brandedKeyAction = row("github")?.querySelector(keyAction);
+	if (brandedKeyAction) await click(brandedKeyAction);
+	assert.equal(
+		Boolean(dialog()),
+		false,
+		"stale provider discovery must not be able to open a credential dialog",
+	);
+	assert.equal(
+		row("github"),
+		null,
+		"only one tile represents installed status",
+	);
+	const neutral = configured("github");
+	assert.ok(neutral);
+	assert.equal(neutral.querySelector("a[href]"), null);
+	assert.ok(neutral.querySelector(".lucide-plug"));
+	assert.equal(controllerReads(), beforeRelease, "the shelf does not read MCP");
+
+	await act(async () => client.invalidateQueries(shelfRead));
+	await settle(() => row("github") && byText("Install", row("github")));
+	assert.equal(
+		configured("github"),
+		neutral,
+		"shelf changes do not remount MCP",
+	);
+	assert.equal(row("github").querySelector(keyAction), null);
+	assert.equal(
+		row("github").querySelector("a[href]").href,
+		"https://example.invalid/docs/github",
+	);
+	await click(neutral.querySelector(keyAction));
+	assert.ok(dialog(), "the neutral MCP key dialog is still available");
+	assert.deepEqual(
+		requests.filter(({ op }) =>
+			[
+				"mcp.catalog.credentials",
+				"mcp.catalog.control",
+				"plugins.install",
+			].includes(op),
+		),
+		[],
+		"opening the neutral dialog must not send a credential or start an operation",
+	);
+});
+
+test("an observable endpoint change still dismisses the neutral OAuth dialog", async (t) => {
+	const original = managedRow("linear");
+	const replacement = {
+		...original,
+		endpoint: { ...original.endpoint, url: "https://custom.test.invalid/mcp" },
+	};
+	let hold = false;
+	let release;
+	const { client, replaceManaged } = await mount(t, {
+		rows: [installedLinear],
+		servers: [original],
+		settleShelf: (items) =>
+			hold
+				? new Promise((resolve) => {
+						release = () => resolve(items);
+						hold = false;
+					})
+				: Promise.resolve(items),
+	});
+	await settle(
+		() =>
+			configured("linear") && client.getQueryData([...pluginsQueryKey, null]),
+	);
+	await keyDown(categoryButton(), "ArrowDown");
+	const productivity = () =>
+		[...document.querySelectorAll('[role="menuitemradio"]')].find(
+			(item) => item.textContent === "Productivity",
+		);
+	await settle(productivity);
+	await keyDown(productivity(), "Enter");
+	assert.equal(configured("linear"), null, "MCP does not inherit a category");
+	assert.ok(row("linear").querySelector("a[href]"));
+	await act(async () =>
+		useUiPreferencesStore.getState().setTheme("localOperatorDark"),
+	);
+	const priorSrc = row("linear").querySelector("img").getAttribute("src");
+	await act(async () =>
+		useUiPreferencesStore.getState().setTheme("localOperatorLight"),
+	);
+	assert.notEqual(
+		row("linear").querySelector("img").getAttribute("src"),
+		priorSrc,
+	);
+	await keyDown(categoryButton(), "ArrowDown");
+	const allCategory = () =>
+		[...document.querySelectorAll('[role="menuitemradio"]')].find(
+			(item) =>
+				item.textContent === bundledCatalogues.en["ui.plugins.category_all"],
+		);
+	await settle(allCategory);
+	await keyDown(allCategory(), "Enter");
+	await click(
+		configured("linear").querySelector('[data-integration-action="sign_in"]'),
+	);
+	assert.ok(document.querySelector('[role="dialog"]'));
+	hold = true;
+	let staleRead;
+	await act(async () => {
+		staleRead = client.invalidateQueries({ queryKey: pluginsQueryKey });
+	});
+	await settle(() => Boolean(release));
+	replaceManaged("linear", replacement);
+	hold = false;
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: mcpCatalogKeys.all });
+	});
+	assert.equal(
+		client.getQueryData(mcpCatalogKeys.catalog(null, null))?.servers[0]
+			?.endpoint.url,
+		replacement.endpoint.url,
+	);
+	await settle(
+		() => configured("linear") && !document.querySelector('[role="dialog"]'),
+	);
+	assert.equal(configured("linear").querySelector("img"), null);
+	assert.equal(
+		document.querySelector('[role="dialog"]'),
+		null,
+		"the earlier OAuth prompt must not survive replacement",
+	);
+	await act(async () => {
+		release();
+		await staleRead;
+	});
+	assert.equal(
+		row("linear"),
+		null,
+		"the held installed status is duplicate display only",
+	);
+	await act(async () =>
+		client.invalidateQueries({ queryKey: pluginsQueryKey }),
+	);
+	await settle(() => row("linear") && byText("Install", row("linear")));
+	assert.ok(configured("linear").querySelector(".lucide-plug"));
+	assert.ok(configured("linear").querySelector("[data-integration-menu]"));
+	await click(byText("Installed"));
+	assert.deepEqual(ids(), []);
+	await enterQuery("unrelated fixture");
+	assert.ok(!configured("linear"));
+	await enterQuery("linear");
+	assert.ok(configured("linear"));
+});
+
+test("a capability-less shelf retains session-route MCP management", async (t) => {
+	const { requests } = await mount(t, {
+		features: { plugins: 0, mcp_catalog: 0, mcp: 1 },
+		sessionId: SESSION,
+		path: "/plugins?mcp=fixture-older",
+		legacySession: {
+			servers: [
+				{
+					name: "fixture-older",
+					source: null,
+					owned_scope: null,
+					status: "disconnected",
+					transport: "stdio",
+				},
+			],
+			operations: [],
+		},
+	});
+	await settle(() =>
+		configured("fixture-older")?.contains(document.activeElement),
+	);
+	await click(byText("Installed"));
+	assert.ok(
+		configured("fixture-older").querySelector("[data-integration-menu]"),
+	);
+	assert.equal(
+		requests.some((r) => r.op === "mcp.list" && r.sessionId === SESSION),
+		true,
+	);
+	assert.equal(
+		requests.some((r) => r.op.startsWith("plugins.")),
+		false,
+	);
 });
 
 test("empty, refused, and retried catalogue reads are distinct", async (t) => {
 	// One automatic read retry precedes the page's explicit Retry control.
-	const requests = await mount(t, { rows: [], listFailures: 2 });
+	const { requests } = await mount(t, { rows: [], listFailures: 2 });
 	await settle(() => byText("Retry"));
 	assert.ok(search().disabled);
-	assert.equal(
-		document.querySelector('[role="combobox"]').matches(":disabled"),
-		true,
-	);
+	assert.equal(categoryButton().matches(":disabled"), true);
 	await click(byText("Retry"));
 	await settle(
 		() =>
@@ -410,7 +808,7 @@ for (const [id, label, text, features] of [
 ]) {
 	test(`${id} stages a fresh untargeted draft without any send or install`, async (t) => {
 		const previous = useCanonicalSessionsStore.getState().activeDraftKey;
-		const requests = await mount(t, { features });
+		const { requests } = await mount(t, { features });
 		await settle(() => row(id) && byText(label, row(id)));
 		if (id === "google-workspace") {
 			assert.ok(
@@ -428,10 +826,11 @@ for (const [id, label, text, features] of [
 			useConversationInputStore.getState().inputByConversation[activeDraftKey];
 		assert.equal(input.currentInput, text);
 		assert.deepEqual(input.submittedMessages, []);
-		assert.deepEqual(
-			requests.map((request) => request.op),
-			["capabilities", "plugins.list"],
-		);
+		assert.deepEqual(requests.map((request) => request.op).sort(), [
+			"capabilities",
+			"mcp.catalog",
+			"plugins.list",
+		]);
 	});
 }
 

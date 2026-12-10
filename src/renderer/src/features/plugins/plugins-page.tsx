@@ -1,5 +1,6 @@
 import { isLoopbackBackendUrl } from "@features/chat/ask-command";
-import { openSettings } from "@features/settings/settings-dialog-store";
+import type { IntegrationRow } from "@features/settings/components/integrations/integration-model";
+import { closeSettingsDialog } from "@features/settings/settings-dialog-store";
 import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
 import {
 	DesktopControlError,
@@ -9,16 +10,19 @@ import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
-import { mcpCatalogKeys } from "@shared/api/local-operator/mcp-catalog";
-import { Button } from "@shared/components/ui/button";
-import { Input } from "@shared/components/ui/input";
 import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@shared/components/ui/select";
+	mcpCatalogKeys,
+	mcpTransportCwd,
+} from "@shared/api/local-operator/mcp-catalog";
+import { Button } from "@shared/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuTrigger,
+} from "@shared/components/ui/dropdown-menu";
+import { Input } from "@shared/components/ui/input";
 import { useServerHealth } from "@shared/hooks/use-connectivity-status";
 import { USER_TEXT_ALIGN, t, userTextDir } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -26,8 +30,14 @@ import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Search, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, Search, X } from "lucide-react";
+import {
+	type ReactNode,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import type {
@@ -35,21 +45,29 @@ import type {
 	DesktopPlugin,
 	DesktopPluginsResponse,
 } from "../../../../shared/desktop-control-contract";
-import { pluginIcon } from "./plugins-icons";
+import {
+	PluginDocsLink,
+	PluginTile,
+	localizedPluginSummary,
+	wrapPluginAction,
+} from "./plugin-tile";
 import {
 	type PluginFilters,
-	filterPlugins,
-	pluginAction,
+	canInstallPlugin,
+	filterPluginDirectory,
+	hideDuplicateInstalledDiscovery,
+	installedShelfServer,
 	pluginCategories,
 	pluginChatDraft,
-	pluginDescriptionKey,
+	pluginDirectory,
 	pluginDocsUrl,
 } from "./plugins-model";
 
-const pluginsQueryKey = ["desktop", "plugins"] as const;
-// A translated action can need two lines even after its group has wrapped.
-const wrapAction =
-	"h-auto min-h-7 max-w-full whitespace-normal break-words py-1 text-start";
+export const pluginsQueryKey = ["desktop", "plugins"] as const;
+export const pluginGridClass =
+	"grid grid-cols-1 gap-x-6 @min-[37.5rem]/plugins:grid-cols-2 @min-[57rem]/plugins:grid-cols-3";
+const EMPTY_PLUGINS: readonly DesktopPlugin[] = [];
+type InstallFocus = { pluginId: string; serverName: string | null };
 
 type PluginsRequest = Extract<
 	DesktopRequest,
@@ -65,21 +83,24 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 	return result.data.items;
 }
 
-function localizedPluginSummary(id: string) {
-	const key = pluginDescriptionKey(id);
-	return key ? t(key) : undefined;
-}
-
-export function PluginsPage() {
+export function usePluginDirectory({
+	servers,
+	catalogCwd: requestedCwd,
+	catalogManagementAvailable,
+	resolvingCwd,
+}: {
+	servers: readonly IntegrationRow[];
+	catalogCwd: string | null;
+	catalogManagementAvailable: boolean;
+	resolvingCwd: boolean;
+}) {
 	useI18nLocale();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
-	const integrationsAvailable = desktopFeatureEnabled(
-		capabilities.data,
-		"mcp_catalog",
-	);
+	const catalogCwd = mcpTransportCwd(requestedCwd);
+	const queryKey = [...pluginsQueryKey, catalogCwd] as const;
 	const { data: health } = useServerHealth();
 	const localDraftAvailable =
 		desktopFeatureEnabled(capabilities.data, "session_catalogue", 2) &&
@@ -93,98 +114,130 @@ export function PluginsPage() {
 			localDraftAvailable &&
 			desktopFeatureEnabled(capabilities.data, "gcloud_chat_setup"),
 	};
+	const cwdArg = catalogCwd ? { cwd: catalogCwd } : {};
 	const list = useQuery({
-		queryKey: pluginsQueryKey,
-		enabled,
-		queryFn: () => pluginItems({ op: "plugins.list" }),
+		queryKey,
+		enabled: enabled && !resolvingCwd,
+		placeholderData: (previous) => previous,
+		queryFn: () => pluginItems({ op: "plugins.list", ...cwdArg }),
 		retry: retryDesktopQuery,
 	});
 
-	// The row stays in All, but its Install control is replaced. Restore focus
-	// within that row without pulling it back from another control.
 	const installTrigger = useRef<HTMLButtonElement | null>(null);
 	const grid = useRef<HTMLUListElement | null>(null);
-	const [focusId, setFocusId] = useState<string | null>(null);
+	const [installFocus, setInstallFocus] = useState<InstallFocus | null>(null);
 	const install = useMutation({
 		mutationFn: (id: string) => {
 			if (!enabled) throw new Error("Plugins capability unavailable");
-			return pluginItems({ op: "plugins.install", id });
+			// The install is still global. Lending cwd asks the server to check for
+			// a project shadow as well as a collision in the home configuration.
+			return pluginItems({ op: "plugins.install", id, ...cwdArg });
 		},
-		onMutate: () => queryClient.cancelQueries({ queryKey: pluginsQueryKey }),
-		onSuccess: (items, id) => {
-			if (
-				document.activeElement === installTrigger.current &&
-				items.some((item) => item.id === id && item.installed)
-			) {
-				setFocusId(id);
+		onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
+		onSuccess: async (items, id) => {
+			const restoreFocus = document.activeElement === installTrigger.current;
+			queryClient.setQueryData(queryKey, items);
+			// A global install can affect both lenses and the composer MCP picker.
+			void queryClient.invalidateQueries({
+				queryKey: pluginsQueryKey,
+				predicate: (query) =>
+					query.queryKey.at(pluginsQueryKey.length) !== catalogCwd,
+			});
+			await queryClient.invalidateQueries({ queryKey: mcpCatalogKeys.all });
+			const installed = items.find((item) => item.id === id && item.installed);
+			if (restoreFocus && installed) {
+				setInstallFocus({
+					pluginId: id,
+					serverName: installedShelfServer(installed),
+				});
 			}
-			queryClient.setQueryData(pluginsQueryKey, items);
-			// Integrations and the slash picker share this cache; both must see the
-			// newly installed configuration, not a previously cached absence.
-			void queryClient.invalidateQueries({ queryKey: mcpCatalogKeys.all });
 		},
 	});
-	useLayoutEffect(() => {
-		if (
-			focusId === null ||
-			!list.data?.some((item) => item.id === focusId && item.installed)
-		)
-			return;
-		const row = Array.from(grid.current?.children ?? []).find(
-			(child) =>
-				child instanceof HTMLElement && child.dataset.pluginId === focusId,
-		);
-		if (
-			row instanceof HTMLElement &&
-			(document.activeElement === document.body ||
-				document.activeElement === installTrigger.current)
-		) {
-			(row.querySelector<HTMLElement>("[data-plugin-manage]") ?? row).focus();
-		}
-		setFocusId(null);
-	}, [focusId, list.data]);
 
-	const heading = useId();
 	const googleCloudNote = useId();
 	const search = useRef<HTMLInputElement>(null);
 	const [query, setQuery] = useState("");
 	const [installedOnly, setInstalledOnly] = useState(false);
 	const [selectedCategory, setCategory] =
 		useState<PluginFilters["category"]>("all");
-	if (!enabled) return null;
-
-	const items = list.data ?? [];
+	const shelfPending = enabled && (resolvingCwd || list.isPending);
+	const items =
+		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
+	const entries = pluginDirectory(items, servers);
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
-	const visible = filterPlugins(
-		items,
+	const filtered = filterPluginDirectory(
+		entries,
 		{ query, installedOnly, category },
 		localizedPluginSummary,
 	);
+	const visible =
+		catalogManagementAvailable && !list.isPlaceholderData
+			? hideDuplicateInstalledDiscovery(filtered)
+			: filtered;
+	useLayoutEffect(() => {
+		if (!installFocus) return;
+		if (
+			document.activeElement === document.body ||
+			document.activeElement === installTrigger.current
+		) {
+			// The install reply names a destination for focus, not authorization.
+			// Only the MCP controller can supply the destination and its controls.
+			const server = catalogManagementAvailable
+				? servers.find(
+						(row) =>
+							row.name === installFocus.serverName && row.scope === "global",
+					)
+				: undefined;
+			const tiles = Array.from(grid.current?.children ?? []).filter(
+				(child): child is HTMLElement => child instanceof HTMLElement,
+			);
+			const managed =
+				server &&
+				tiles.find((tile) => tile.dataset.integration === server.name);
+			if (server && !managed && (query.trim() !== "" || category !== "all")) {
+				// An alias or category can hide the neutral row. Reveal it once for
+				// the completed install, without giving it discovery metadata.
+				setQuery("");
+				setCategory("all");
+				return;
+			}
+			const row =
+				managed ??
+				tiles.find((tile) => tile.dataset.pluginId === installFocus.pluginId);
+			(
+				row?.querySelector<HTMLElement>(
+					"[data-integration-action], [data-integration-menu]",
+				) ?? row
+			)?.focus();
+		}
+		setInstallFocus(null);
+	}, [installFocus, catalogManagementAvailable, servers, query, category]);
+	const categoryLabel = (value: PluginFilters["category"]) =>
+		value === "all"
+			? t("ui.plugins.category_all")
+			: t(`ui.plugins.category.${value}`);
 	const hasFilters = query.trim() !== "" || category !== "all";
+	const clearFilters = () => {
+		setQuery("");
+		setCategory("all");
+		setInstalledOnly(false);
+	};
 	const clearSearch = () => {
 		setQuery("");
 		search.current?.focus();
 	};
 	const resetFilters = () => {
-		setInstalledOnly(false);
-		setCategory("all");
-		clearSearch();
+		clearFilters();
+		search.current?.focus();
 	};
 
 	const renderRow = (plugin: DesktopPlugin) => {
-		const availableAction = pluginAction(plugin);
-		// The legacy session-only view can borrow a different workspace. Only
-		// the sessionless catalogue can focus the same home configuration.
-		const action =
-			availableAction?.kind === "settings" && !integrationsAvailable
-				? null
-				: availableAction;
+		const canInstall = !list.isPlaceholderData && canInstallPlugin(plugin);
 		const docsUrl = pluginDocsUrl(plugin.docs_url);
 		const error = install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
-		const Icon = pluginIcon(plugin);
 		const draft = pluginChatDraft(plugin, setupAvailable);
 		const isGoogle = plugin.setup_action === "native_google";
 		const docsOnly = plugin.setup_action === "provider_setup";
@@ -199,307 +252,297 @@ export function PluginsPage() {
 				: localizedPluginSummary(plugin.id);
 
 		return (
-			<li
-				key={plugin.id}
-				data-plugin-id={plugin.id}
-				tabIndex={-1}
-				className="flex min-w-0 items-start gap-3 border-hairline border-b py-4"
-			>
-				<Icon
-					aria-hidden="true"
-					className="mt-0.5 size-5 shrink-0 text-ink-muted"
-				/>
-				<div className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
-					<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-						<h2
-							className={cn(
-								USER_TEXT_ALIGN,
-								"min-w-0 break-words text-body font-semibold text-ink",
+			<PluginTile plugin={plugin} key={`plugin:${plugin.id}`}>
+				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+					<h2
+						className={cn(
+							USER_TEXT_ALIGN,
+							"min-w-0 break-words text-body font-semibold text-ink",
+						)}
+						dir="auto"
+					>
+						{plugin.name}
+					</h2>
+					{plugin.installed ? (
+						<span className="text-meta text-ink-dim">
+							{t(
+								plugin.enabled ? "ui.plugins.installed" : "ui.plugins.disabled",
 							)}
-							dir="auto"
-						>
-							{plugin.name}
-						</h2>
-						{plugin.installed ? (
-							<span className="text-meta text-ink-dim">
-								{t(
-									plugin.enabled
-										? "ui.plugins.installed"
-										: "ui.plugins.disabled",
-								)}
-							</span>
-						) : docsOnly ? (
-							<span className="text-meta text-ink-dim">
-								{t("ui.plugins.docs_only")}
-							</span>
-						) : null}
-					</div>
-					{description && (
-						<p
-							className={cn(
-								USER_TEXT_ALIGN,
-								"break-words text-body-sm text-ink-muted",
-							)}
-							dir="auto"
-						>
-							{description}
-						</p>
-					)}
-					{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
-						<p className="text-body-sm text-ink-muted">
-							{t("ui.plugins.provider_setup_note")}
-						</p>
-					)}
-					{availableAction?.kind === "settings" && !integrationsAvailable && (
-						<p className="text-body-sm text-ink-muted">
-							{t("ui.plugins.installed_note")}
-						</p>
-					)}
-					{isGoogle && draft && (
-						<p id={googleCloudNote} className="text-body-sm text-ink-muted">
-							{t("ui.plugins.gcloud_note")}
-						</p>
-					)}
-					{error && (
-						<p role="alert" className="text-body-sm text-danger">
-							{error instanceof DesktopControlError &&
-							error.status === 409 &&
-							error.code === "exists"
-								? t(
-										"ui.settings.integrations.integration_model.an_integration_named_trimmed_already_exists",
-										{ trimmed: plugin.name },
-									)
-								: t("ui.plugins.install_error", { name: plugin.name })}
-						</p>
-					)}
-					{(action || draft || docsUrl) && (
-						<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
-							{action?.kind === "install" && (
-								<Button
-									type="button"
-									variant="tonal"
-									size="sm"
-									aria-disabled={install.isPending}
-									className={cn(wrapAction, "aria-disabled:text-ink-disabled")}
-									onClick={(event) => {
-										if (install.isPending) return;
-										installTrigger.current = event.currentTarget;
-										install.mutate(plugin.id);
-									}}
-								>
-									{installing
-										? t("ui.plugins.installing")
-										: t("ui.plugins.install")}
-								</Button>
-							)}
-							{action?.kind === "settings" && (
-								<Button
-									type="button"
-									variant="tonal"
-									size="sm"
-									className={wrapAction}
-									data-plugin-manage=""
-									onClick={() =>
-										openSettings({
-											panel: "integrations",
-											mcp: action.server,
-											mcpHome: true,
-										})
-									}
-								>
-									{action.credential === "oauth"
-										? t("ui.plugins.manage_sign_in")
-										: t("ui.plugins.manage_key")}
-								</Button>
-							)}
-							{draft && (
-								<Button
-									type="button"
-									variant={isGoogle ? "ghost" : "tonal"}
-									size="sm"
-									className={wrapAction}
-									aria-describedby={isGoogle ? googleCloudNote : undefined}
-									onClick={() => {
-										// Start a fresh untargeted local chat; never submit the draft.
-										// Outlook's owner check still runs on an actual Send.
-										const id = useCanonicalSessionsStore
-											.getState()
-											.stageDraft(undefined, true);
-										useConversationInputStore
-											.getState()
-											.setComposerText(id, draft);
-										navigate("/chat");
-									}}
-								>
-									{t(
-										isGoogle
-											? "ui.plugins.gcloud_setup"
-											: "ui.plugins.microsoft_setup",
-									)}
-								</Button>
-							)}
-							{docsUrl && (
-								<Button
-									asChild
-									variant="ghost"
-									size="sm"
-									className={wrapAction}
-								>
-									<a href={docsUrl} target="_blank" rel="noopener noreferrer">
-										<ExternalLink aria-hidden="true" />
-										{t("ui.plugins.setup_instructions")}
-									</a>
-								</Button>
-							)}
-						</div>
-					)}
+						</span>
+					) : docsOnly ? (
+						<span className="text-meta text-ink-dim">
+							{t("ui.plugins.docs_only")}
+						</span>
+					) : null}
 				</div>
-			</li>
+				{description && (
+					<p
+						className={cn(
+							USER_TEXT_ALIGN,
+							"break-words text-body-sm text-ink-muted",
+						)}
+						dir="auto"
+					>
+						{description}
+					</p>
+				)}
+				{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
+					<p className="text-body-sm text-ink-muted">
+						{t("ui.plugins.provider_setup_note")}
+					</p>
+				)}
+				{isGoogle && draft && (
+					<p id={googleCloudNote} className="text-body-sm text-ink-muted">
+						{t("ui.plugins.gcloud_note")}
+					</p>
+				)}
+				{error && (
+					<p role="alert" className="text-body-sm text-danger">
+						{error instanceof DesktopControlError &&
+						error.status === 409 &&
+						error.code === "exists"
+							? t(
+									"ui.settings.integrations.integration_model.an_integration_named_trimmed_already_exists",
+									{ trimmed: plugin.name },
+								)
+							: t("ui.plugins.install_error", { name: plugin.name })}
+					</p>
+				)}
+				{(canInstall || draft || docsUrl) && (
+					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
+						{canInstall && (
+							<Button
+								type="button"
+								variant="tonal"
+								size="sm"
+								aria-disabled={install.isPending}
+								className={cn(
+									wrapPluginAction,
+									"aria-disabled:text-ink-disabled",
+								)}
+								onClick={(event) => {
+									if (install.isPending) return;
+									installTrigger.current = event.currentTarget;
+									install.mutate(plugin.id);
+								}}
+							>
+								{installing
+									? t("ui.plugins.installing")
+									: t("ui.plugins.install")}
+							</Button>
+						)}
+						{draft && (
+							<Button
+								type="button"
+								variant={isGoogle ? "ghost" : "tonal"}
+								size="sm"
+								className={wrapPluginAction}
+								aria-describedby={isGoogle ? googleCloudNote : undefined}
+								onClick={() => {
+									// Start a fresh untargeted local chat; never submit the draft.
+									// Outlook's owner check still runs on an actual Send.
+									const id = useCanonicalSessionsStore
+										.getState()
+										.stageDraft(undefined, true);
+									useConversationInputStore
+										.getState()
+										.setComposerText(id, draft);
+									closeSettingsDialog();
+									navigate("/chat");
+								}}
+							>
+								{t(
+									isGoogle
+										? "ui.plugins.gcloud_setup"
+										: "ui.plugins.microsoft_setup",
+								)}
+							</Button>
+						)}
+						<PluginDocsLink plugin={plugin} />
+					</div>
+				)}
+			</PluginTile>
 		);
 	};
 
-	return (
-		<section
-			aria-labelledby={heading}
-			data-lo-pane-edge-cues=""
-			className="h-full min-h-0 overflow-y-auto bg-canvas"
-		>
-			<div className="@container/plugins mx-auto flex max-w-6xl flex-col gap-4 p-5">
-				<h1 id={heading} className="sr-only">
-					{t("ui.plugins.title")}
-				</h1>
-				<div className="flex flex-wrap items-center gap-2">
-					<div className="relative min-w-0 flex-[1_1_16rem] @min-[37.5rem]/plugins:max-w-sm">
-						<Search
-							aria-hidden="true"
-							className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-dim"
-						/>
-						<Input
-							ref={search}
-							type="search"
-							aria-label={t("ui.plugins.search")}
-							placeholder={t("ui.plugins.search")}
-							value={query}
-							dir={userTextDir(query)}
-							disabled={items.length === 0}
-							className={cn(
-								USER_TEXT_ALIGN,
-								"px-8 [&::-webkit-search-cancel-button]:hidden",
-							)}
-							onChange={(event) => setQuery(event.target.value)}
-						/>
-						{query && items.length > 0 && (
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								className="absolute end-0.5 top-0.5"
-								aria-label={t("ui.plugins.clear_search")}
-								title={t("ui.plugins.clear_search")}
-								onClick={clearSearch}
-							>
-								<X aria-hidden="true" />
-							</Button>
-						)}
-					</div>
-					<fieldset
-						disabled={items.length === 0}
-						className="flex min-w-0 flex-wrap items-center gap-0.5"
+	const renderToolbar = (actions: ReactNode) => (
+		<div className="flex flex-wrap items-center gap-2">
+			<div className="relative min-w-0 flex-[1_1_16rem] @min-[37.5rem]/plugins:max-w-sm">
+				<Search
+					aria-hidden="true"
+					className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-dim"
+				/>
+				<Input
+					ref={search}
+					type="search"
+					aria-label={t("ui.plugins.search")}
+					placeholder={t("ui.plugins.search")}
+					value={query}
+					dir={userTextDir(query)}
+					disabled={entries.length === 0}
+					className={cn(
+						USER_TEXT_ALIGN,
+						"px-8 [&::-webkit-search-cancel-button]:hidden",
+					)}
+					data-settings-escape-owner={query ? "" : undefined}
+					onChange={(event) => setQuery(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key !== "Escape" || !query) return;
+						event.preventDefault();
+						clearSearch();
+					}}
+				/>
+				{query && entries.length > 0 && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						className="absolute end-0.5 top-0.5"
+						aria-label={t("ui.plugins.clear_search")}
+						title={t("ui.plugins.clear_search")}
+						onClick={clearSearch}
 					>
-						<legend className="sr-only">{t("ui.plugins.scope")}</legend>
-						<Button
-							type="button"
-							variant={installedOnly ? "ghost" : "tonal"}
-							aria-pressed={!installedOnly}
-							onClick={() => setInstalledOnly(false)}
-						>
-							{t("ui.plugins.scope_all")}
-						</Button>
-						<Button
-							type="button"
-							variant={installedOnly ? "tonal" : "ghost"}
-							aria-pressed={installedOnly}
-							onClick={() => setInstalledOnly(true)}
-						>
-							{t("ui.plugins.installed")}
-						</Button>
-					</fieldset>
-					<Select
-						value={category}
+						<X aria-hidden="true" />
+					</Button>
+				)}
+			</div>
+			<fieldset
+				disabled={entries.length === 0}
+				className="flex min-w-0 flex-wrap items-center gap-0.5"
+			>
+				<legend className="sr-only">{t("ui.plugins.scope")}</legend>
+				<Button
+					type="button"
+					variant={installedOnly ? "ghost" : "tonal"}
+					aria-pressed={!installedOnly}
+					onClick={() => setInstalledOnly(false)}
+				>
+					{t("ui.plugins.scope_all")}
+				</Button>
+				<Button
+					type="button"
+					variant={installedOnly ? "tonal" : "ghost"}
+					aria-pressed={installedOnly}
+					onClick={() => setInstalledOnly(true)}
+				>
+					{t("ui.plugins.installed")}
+				</Button>
+			</fieldset>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<Button
+						variant="ghost"
+						size="sm"
 						disabled={categories.length === 0}
+						className={cn(
+							wrapPluginAction,
+							"disabled:[&_span]:text-ink-disabled disabled:[&_svg]:text-ink-disabled",
+							category === "all"
+								? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
+								: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
+						)}
+					>
+						<CategoryChipText
+							value={categoryLabel(category)}
+							active={category !== "all"}
+						/>
+						<ChevronDown className="size-3! text-ink-dim" aria-hidden="true" />
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start">
+					<DropdownMenuRadioGroup
+						value={category}
 						onValueChange={(value) =>
 							setCategory(categories.find((item) => item === value) ?? "all")
 						}
 					>
-						<SelectTrigger
-							aria-label={t("ui.plugins.category")}
-							className="w-auto max-w-full"
-						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="all">
-								{t("ui.plugins.category_all")}
-							</SelectItem>
-							{categories.map((item) => (
-								<SelectItem key={item} value={item}>
-									{t(`ui.plugins.category.${item}`)}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				</div>
-				{list.isPending ? (
-					<output className="text-body-sm text-ink-muted">
-						{t("ui.plugins.loading")}
-					</output>
-				) : list.isError && !list.data ? (
-					<div className="flex flex-wrap items-center gap-2">
-						<p role="alert" className="text-body-sm text-danger">
-							{t("ui.plugins.load_error")}
-						</p>
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							onClick={() => void list.refetch()}
-						>
-							{t("ui.common.actions.retry")}
-						</Button>
-					</div>
-				) : visible.length > 0 ? (
-					// Two or three 18rem slots plus 1.5rem gutters fit the pane,
-					// independently of sidebar and window widths.
-					<ul
-						ref={grid}
-						className="grid grid-cols-1 gap-x-6 @min-[37.5rem]/plugins:grid-cols-2 @min-[57rem]/plugins:grid-cols-3"
-					>
-						{visible.map(renderRow)}
-					</ul>
-				) : (
-					<div className="flex flex-wrap items-center gap-2 py-2">
-						<output className="text-body-sm text-ink-muted">
-							{t(
-								items.length === 0
-									? "ui.plugins.empty"
-									: installedOnly && !hasFilters
-										? "ui.plugins.installed_empty"
-										: "ui.plugins.no_results",
-							)}
-						</output>
-						{items.length > 0 && (hasFilters || installedOnly) && (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								onClick={resetFilters}
+						{(["all", ...categories] as const).map((item) => (
+							<DropdownMenuRadioItem
+								key={item}
+								value={item}
+								className="whitespace-normal break-words"
 							>
-								{t("ui.plugins.reset_filters")}
-							</Button>
-						)}
-					</div>
+								{categoryLabel(item)}
+							</DropdownMenuRadioItem>
+						))}
+					</DropdownMenuRadioGroup>
+				</DropdownMenuContent>
+			</DropdownMenu>
+			{actions}
+		</div>
+	);
+	const shelfFeedback = shelfPending ? (
+		<output className="text-body-sm text-ink-muted">
+			{t("ui.plugins.loading")}
+		</output>
+	) : enabled && list.isError && !list.data ? (
+		<div className="flex flex-wrap items-center gap-2">
+			<p role="alert" className="text-body-sm text-danger">
+				{t("ui.plugins.load_error")}
+			</p>
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				onClick={() => void list.refetch()}
+			>
+				{t("ui.common.actions.retry")}
+			</Button>
+		</div>
+	) : null;
+	const empty =
+		visible.length === 0 && !shelfFeedback ? (
+			<div className="flex flex-wrap items-center gap-2 py-2">
+				<output className="text-body-sm text-ink-muted">
+					{t(
+						entries.length === 0
+							? "ui.plugins.empty"
+							: installedOnly && !hasFilters
+								? "ui.plugins.installed_empty"
+								: "ui.plugins.no_results",
+					)}
+				</output>
+				{entries.length > 0 && (hasFilters || installedOnly) && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						onClick={resetFilters}
+					>
+						{t("ui.plugins.reset_filters")}
+					</Button>
 				)}
 			</div>
-		</section>
+		) : null;
+	return {
+		renderToolbar,
+		clearFilters,
+		shelfFeedback,
+		empty,
+		renderRow,
+		grid,
+		visible,
+	};
+}
+
+// Same ICU chip label and ink steps as Notifications; the value may wrap.
+function CategoryChipText({
+	value,
+	active,
+}: { value: string; active: boolean }) {
+	const text = t("ui.notifications.filter.chip", {
+		label: t("ui.plugins.category"),
+		value,
+	});
+	const at = text.lastIndexOf(value);
+	if (at < 0) return <span>{text}</span>;
+	return (
+		<span className="min-w-0">
+			<span className="text-ink-dim">{text.slice(0, at)}</span>
+			<span className={active ? "font-medium text-ink" : "text-ink-muted"}>
+				{value}
+			</span>
+			<span className="text-ink-dim">{text.slice(at + value.length)}</span>
+		</span>
 	);
 }
