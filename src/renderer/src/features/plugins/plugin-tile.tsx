@@ -35,28 +35,22 @@ function PluginMark({ plugin }: { plugin?: DesktopPlugin }) {
 	const dark = useAppearanceIsDark();
 	// Only discovery supplies a plugin. Never look up art using a configured
 	// server's name, endpoint or other data that can be edited or imported.
-	const artwork = plugin && pluginArtwork(plugin.id, dark ? "dark" : "light");
+	const src = plugin && pluginArtwork(plugin.id, dark ? "dark" : "light");
 	const Icon = plugin ? pluginCategoryIcon(plugin) : Plug;
 	return (
 		<span
 			aria-hidden="true"
-			data-plugin-mark={artwork?.kind ?? "neutral"}
-			className={cn(
-				"mt-0.5 flex size-6 shrink-0 items-center justify-center",
-				artwork?.kind === "monogram" &&
-					"rounded-sm bg-row-hover font-semibold text-ink text-meta leading-none tracking-tight",
-			)}
+			data-plugin-mark={src ? "image" : "neutral"}
+			className="mt-0.5 flex size-6 shrink-0 items-center justify-center"
 		>
-			{artwork?.kind === "image" ? (
+			{src ? (
 				<img
-					src={artwork.src}
+					src={src}
 					alt=""
 					width={24}
 					height={24}
 					className="size-full object-contain"
 				/>
-			) : artwork?.kind === "monogram" ? (
-				<bdi dir="ltr">{artwork.text}</bdi>
 			) : (
 				<Icon className="size-5 text-ink-muted" />
 			)}

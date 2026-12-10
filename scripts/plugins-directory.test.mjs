@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
@@ -102,7 +103,7 @@ const assertNeutral = (tile, icon = "plug") => {
 	assert.ok(mark(tile).querySelector(`.lucide-${icon}`));
 };
 const assertDiscoveryOnly = (tile) => {
-	assert.ok(["image", "monogram"].includes(mark(tile).dataset.pluginMark));
+	assert.equal(mark(tile).dataset.pluginMark, "image");
 	assert.equal(
 		tile.querySelector(
 			"[data-integration-action], [data-integration-menu], input",
@@ -300,26 +301,32 @@ test("the catalogue combines keyboard filters and resets without a visible title
 	assert.equal(ids().length, 17);
 });
 
-test("all 17 curated IDs render the correct offline image or distinct text mark in both schemes", async (t) => {
+test("all 17 curated IDs render distinct, packaged provider images in both schemes", async (t) => {
 	const expected = {
-		"google-workspace": "GW",
-		"microsoft-365": "365",
-		slack: "SL",
+		"google-workspace": ["google-workspace-on-light.png"],
+		"microsoft-365": ["microsoft-365-on-light.png"],
+		slack: ["slack-on-light.png"],
 		linear: ["linear-on-light.png", "linear-on-dark.png"],
-		github: "GH",
-		gitlab: "GL",
+		github: ["github-on-light.png", "github-on-dark.png"],
+		gitlab: ["gitlab-on-light.png"],
 		posthog: ["posthog-on-light.png", "posthog-on-dark.png"],
-		hubspot: "HS",
+		hubspot: ["hubspot-on-light.png"],
 		minerva: ["minerva-on-light.png", "minerva-on-dark.png"],
-		notion: "NT",
-		atlassian: "AT",
-		sentry: "SE",
-		stripe: "ST",
+		notion: ["notion-on-light.png"],
+		atlassian: ["atlassian-on-light.png", "atlassian-on-dark.png"],
+		sentry: ["sentry-on-light.png", "sentry-on-dark.png"],
+		stripe: ["stripe-on-light.png"],
 		supabase: ["supabase.png"],
-		vercel: "VC",
+		vercel: ["vercel-on-light.png", "vercel-on-dark.png"],
 		figma: ["figma-on-light.png", "figma-on-dark.png"],
-		"google-developer-knowledge": "DK",
+		"google-developer-knowledge": ["google-developer-knowledge-on-light.png"],
 	};
+	// Keep the previously shipped dark-purple and white Minerva wings byte for
+	// byte, not just whichever PNG happens to have the expected name.
+	const minervaWings = [
+		"e943cc2914d96deff697ddc2f04f60d8c781c97f9798a6a2e96c0b67687d5151",
+		"77435ede481d59b8fa7a69d268c52e5d6492eb51b24df6dee0271fbb9ff23610",
+	];
 	const rows = catalogue.map((item) =>
 		item.id === "minerva"
 			? { ...item, installed: true, enabled: true, server_name: "minerva" }
@@ -351,43 +358,55 @@ test("all 17 curated IDs render the correct offline image or distinct text mark 
 		() => ids().length === 17 && configured("figma") && configured("minerva"),
 	);
 
+	const lightDigests = new Map();
 	for (const [index, theme] of [
 		"localOperatorLight",
 		"localOperatorDark",
 	].entries()) {
 		await act(async () => useUiPreferencesStore.getState().setTheme(theme));
 		assert.deepEqual(ids(), Object.keys(expected));
-		const monograms = new Set();
-		for (const [id, artwork] of Object.entries(expected)) {
+		const digests = new Set();
+		for (const [id, files] of Object.entries(expected)) {
 			const tile = row(id);
 			assertDiscoveryOnly(tile);
 			const slot = mark(tile);
 			assert.equal(slot.getAttribute("aria-hidden"), "true", id);
-			assert.equal(slot.querySelector("svg"), null, id);
-			if (typeof artwork === "string") {
-				assert.equal(slot.dataset.pluginMark, "monogram", id);
-				assert.equal(slot.textContent, artwork, id);
-				assert.equal(slot.querySelector("img"), null, id);
-				assert.ok(!monograms.has(artwork), `${id}: duplicate monogram`);
-				monograms.add(artwork);
-			} else {
-				assert.equal(slot.dataset.pluginMark, "image", id);
-				const file = artwork[index] ?? artwork[0];
-				const png = readFileSync(
-					new URL(
-						`../src/renderer/src/assets/plugin-logos/${file}`,
-						import.meta.url,
-					),
-				);
-				const img = slot.querySelector("img");
-				assert.equal(
-					img.getAttribute("src"),
+			assert.equal(slot.textContent, "", id);
+			assert.equal(slot.children.length, 1, id);
+			const file = files[index] ?? files[0];
+			const png = readFileSync(
+				new URL(
+					`../src/renderer/src/assets/plugin-logos/${file}`,
+					import.meta.url,
+				),
+			);
+			assert.equal(
+				png.subarray(0, 8).toString("hex"),
+				"89504e470d0a1a0a",
+				file,
+			);
+			const img = slot.querySelector("img");
+			assert.ok(img, `${id}/${theme}: missing image`);
+			assert.ok(
+				img.getAttribute("src") ===
 					`data:image/png;base64,${png.toString("base64")}`,
-					`${id}/${theme}: expected ${file}`,
-				);
-				assert.equal(img.getAttribute("alt"), "", id);
-			}
+				`${id}/${theme}: expected ${file}`,
+			);
+			assert.equal(img.getAttribute("alt"), "", id);
+			assert.equal(img.width, 24, id);
+			assert.equal(img.height, 24, id);
+			const digest = createHash("sha256").update(png).digest("hex");
+			assert.ok(!digests.has(digest), `${id}/${theme}: duplicate image`);
+			digests.add(digest);
+			if (index === 0) lightDigests.set(id, digest);
+			else
+				assert.equal(digest === lightDigests.get(id), files.length === 1, id);
+			if (id === "minerva") assert.equal(digest, minervaWings[index], theme);
 		}
+		assert.equal(
+			document.querySelectorAll('[data-plugin-mark="image"] img').length,
+			17,
+		);
 		for (const name of ["minerva", "figma"]) {
 			const tile = configured(name);
 			assertNeutral(tile);
@@ -464,11 +483,16 @@ test("an unknown connector keeps its wire actions and search metadata, not wire 
 		description: "",
 	};
 	const { requests } = await mount(t, { rows: [future, caseVariant] });
+	const initialTheme = useUiPreferencesStore.getState().themeName;
+	t.after(() => useUiPreferencesStore.getState().setTheme(initialTheme));
 	t.after(() => applyCapabilities(null));
 	await settle(() => ids().length === 2);
-	// No brand match by display name, case-insensitive ID or inherited object key.
-	assertNeutral(row(future.id), "puzzle");
-	assertNeutral(row(caseVariant.id), "wrench");
+	for (const theme of ["localOperatorLight", "localOperatorDark"]) {
+		await act(async () => useUiPreferencesStore.getState().setTheme(theme));
+		// No brand match by display name, case-insensitive ID or inherited key.
+		assertNeutral(row(future.id), "puzzle");
+		assertNeutral(row(caseVariant.id), "wrench");
+	}
 
 	for (const language of ["fr", "ur"]) {
 		await act(async () =>
@@ -546,7 +570,9 @@ test("installation reveals and focuses one neutral MCP tile without losing disco
 	await enterQuery("linear");
 	assert.equal(row("linear"), null);
 	await click(signIn());
-	assert.ok(document.querySelector('[role="dialog"]'));
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.ok(dialog);
+	assert.equal(dialog.querySelector("img"), null);
 	assert.equal(
 		requests.some((x) => x.op === "mcp.catalog.control"),
 		false,
