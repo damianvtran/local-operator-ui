@@ -11835,33 +11835,59 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "ce7d73189831afa843ed7bb8b8ce702a6123588c3190365d5c98441fef90eb57",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "0017731b4ba6a8fb3a1e2d963f9576409dd3e4e3885451f399c75a36e5f495de",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/es/ui.settings.imports/ebeb0decd80f-import-settings-ux-es/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"instance": "ea3629c2a645",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
+					"instance": "ebeb0decd80f-import-settings-ux-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ea3629c2a645.json",
-					"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
-					"scope": "Full semantic read; exhaustive mechanical checks."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-es.json",
+					"receipt_sha256": "1f19fe5b8732058de583dfa2bf35a26807edf96f176e6e987db2dd596cd0081c",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/es/ui.settings.imports/ebeb0decd80f-import-settings-ux-es/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "ce7d73189831afa843ed7bb8b8ce702a6123588c3190365d5c98441fef90eb57",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"instance": "ea3629c2a645",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ea3629c2a645.json",
+							"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
+							"scope": "Full semantic read; exhaustive mechanical checks."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -27242,34 +27268,60 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "52e9e1f6fa01119c548726c50ac606815fe4dfb4b8ce1e457e3b410691f212fc",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "6c2cae4d51efe7b623b5c052b24b54ad16dfbf2d1aafc247bcfc7c8639aeaef7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/fr/ui.settings.imports/ebeb0decd80f-import-settings-ux-fr/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"instance": "c30073d4167f",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
+					"instance": "ebeb0decd80f-import-settings-ux-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c30073d4167f.json",
-					"receipt_sha256": "384b9a6c0380589c8f2b2dad6f1e929275d213c813d99b564438f82337297c7d",
-					"scope": "Chunk D at 1516984ec99ae09e635b0cb58c4f2e747de1483c; full 206 new keys plus prior408 full coverage retained with typography-only delta.",
-					"note": "Actual automatic quota-fallback model verified; same resumed auditor, not second independent auditor. Nonblocking minors retained as deferred."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-fr.json",
+					"receipt_sha256": "fd5297e726114aff52033af252fa93eafbcd509cc97f4c1e17dc52b7eadfdc81",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/fr/ui.settings.imports/ebeb0decd80f-import-settings-ux-fr/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "52e9e1f6fa01119c548726c50ac606815fe4dfb4b8ce1e457e3b410691f212fc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"instance": "c30073d4167f",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c30073d4167f.json",
+							"receipt_sha256": "384b9a6c0380589c8f2b2dad6f1e929275d213c813d99b564438f82337297c7d",
+							"scope": "Chunk D at 1516984ec99ae09e635b0cb58c4f2e747de1483c; full 206 new keys plus prior408 full coverage retained with typography-only delta.",
+							"note": "Actual automatic quota-fallback model verified; same resumed auditor, not second independent auditor. Nonblocking minors retained as deferred."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -42687,34 +42739,60 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "92586260bf13ec863bf900dadb3525e8cca43947a2430e91bd05a7890f4e6ca7",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "a5a63df07075de1bc23230c5a1b3a005c446b20a149657e2c3486b9e9519ebe5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/hi/ui.settings.imports/ebeb0decd80f-import-settings-ux-hi/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-19",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "eb574eea2c14",
+					"instance": "ebeb0decd80f-import-settings-ux-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/eb574eea2c14.json",
-					"receipt_sha256": "e32f0689ba384be88a36ff918eed3217cc3dc1ef18ee1d29fe2fa1de7044079f",
-					"scope": "hi ui.settings.imports vs en source — round 2 remediation-diff audit on final bytes",
-					"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-hi.json",
+					"receipt_sha256": "ef5fc159ffdf0ffe18d4a566a1cb73960f1b20f8e864ebf4e44f58e07f121186",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/hi/ui.settings.imports/ebeb0decd80f-import-settings-ux-hi/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "92586260bf13ec863bf900dadb3525e8cca43947a2430e91bd05a7890f4e6ca7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-19",
+							"result": "clean",
+							"instance": "eb574eea2c14",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/eb574eea2c14.json",
+							"receipt_sha256": "e32f0689ba384be88a36ff918eed3217cc3dc1ef18ee1d29fe2fa1de7044079f",
+							"scope": "hi ui.settings.imports vs en source — round 2 remediation-diff audit on final bytes",
+							"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -57611,35 +57689,60 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "1c226bda871e4f2e68629b0c807d423a90068178789873cb290545ad5bda06f6",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "91b87b865165b2deb75a873cd3be95eb6550d7387908bbd947e28e9269d70070",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18",
-				"note": "Remediation translator receipt i18n/receipts/ui-ru-batch-2.json; SHA256 2993d20528aba86aaf73b54ccb9a8e204127bdda086f9ebeb226ceacf49769c5."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/ru/ui.settings.imports/ebeb0decd80f-import-settings-ux-ru/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"instance": "574208d0389d",
-					"result": "clean",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "ebeb0decd80f-import-settings-ux-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/574208d0389d.json",
-					"receipt_sha256": "543b80cfc298f45cda1530dfef825f4ad61d165a4a85fa66763eafd73d1e3a60",
-					"scope": "Prior full audit 69efd21a56e0 plus 65ad12e767..2ee9bcd2f9 remediation delta; unmodified values and source/context bytes retained.",
-					"note": "All original findings fixed in 2ee9bcd2f9. Actual fallback model; copy audit only, not rendered fit or release eligibility."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-ru.json",
+					"receipt_sha256": "7a6f672f73a63cc5a08020b7d2d778442afb9347257f0c28d55bf533778eb648",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/ru/ui.settings.imports/ebeb0decd80f-import-settings-ux-ru/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "1c226bda871e4f2e68629b0c807d423a90068178789873cb290545ad5bda06f6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"instance": "574208d0389d",
+							"result": "clean",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/574208d0389d.json",
+							"receipt_sha256": "543b80cfc298f45cda1530dfef825f4ad61d165a4a85fa66763eafd73d1e3a60",
+							"scope": "Prior full audit 69efd21a56e0 plus 65ad12e767..2ee9bcd2f9 remediation delta; unmodified values and source/context bytes retained.",
+							"note": "All original findings fixed in 2ee9bcd2f9. Actual fallback model; copy audit only, not rendered fit or release eligibility."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -72807,34 +72910,84 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "6a367aa0b0c70b9e3dbfd8fd759e311370dd85791d735c336b571c9efc58db94",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "8bea8a2f3c6b544dc15b2a489ca011a6407414acb867e4e9283873d0023e4a4e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-ur/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-19",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "4fef4415bb3f",
+					"instance": "ebeb0decd80f-import-settings-ux-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4fef4415bb3f.json",
-					"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
-					"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
-					"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-r2-ur.json",
+					"receipt_sha256": "cbb8f604c93cf46fe278e5485c69eeb02e74e5b226a7e20f26951429bbf56255",
+					"scope": "R2 Urdu-only: UR-1/2/3; prior adverse record retained",
+					"note": "R2 record: i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "6a367aa0b0c70b9e3dbfd8fd759e311370dd85791d735c336b571c9efc58db94",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-19",
+							"result": "clean",
+							"instance": "4fef4415bb3f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4fef4415bb3f.json",
+							"receipt_sha256": "c0d9e6dfc0abb5d4ff312c2a37b75449529b55e7252eea0eb0739dd005608e3c",
+							"scope": "Remediation delta audit: changed keys and direct composition neighbours; zero findings at the final bytes.",
+							"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+					"target_sha256": "109d8c02d9c7fa17bfbb9e165d341528ac57985594d8fee99beb30ab7c5d1dcd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "changes_requested",
+							"instance": "ebeb0decd80f-import-settings-ux-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 1,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-ur.json",
+							"receipt_sha256": "b6f4edc947c79b3249c9a1acc0d8e2b2bf76038bc050945033167a1d7ec6cdfa",
+							"scope": "Nine changed settings import messages; round 1 delta only",
+							"note": "Record: i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-ur/record.json"
+						}
+					],
+					"status": "changes_requested"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -88230,34 +88383,60 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "21fd357c25cc8f99b15b2f27dc19e2fce989e8f98dd23ab13318a3eb881bf9fe",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "5b4bc7c7b57d83e7cf2bd9e397f00264f84c3bef7d2eca059c40c934c7d1a256",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/vi/ui.settings.imports/ebeb0decd80f-import-settings-ux-vi/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
-					"result": "clean",
-					"instance": "9e3f8a2b6c47",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "ebeb0decd80f-import-settings-ux-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e3f8a2b6c47.json",
-					"receipt_sha256": "8d032c3981834cee2a412dca0012528b697b81f214aae00328f79f1b3bb17711",
-					"scope": "full namespace; post-remediation verification of round-1 native audit findings",
-					"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-vi.json",
+					"receipt_sha256": "ccc210caa6e391037ea911b1211a2bc89b0a94aac58659843b6475530981cc75",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/vi/ui.settings.imports/ebeb0decd80f-import-settings-ux-vi/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "21fd357c25cc8f99b15b2f27dc19e2fce989e8f98dd23ab13318a3eb881bf9fe",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"instance": "9e3f8a2b6c47",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9e3f8a2b6c47.json",
+							"receipt_sha256": "8d032c3981834cee2a412dca0012528b697b81f214aae00328f79f1b3bb17711",
+							"scope": "full namespace; post-remediation verification of round-1 native audit findings",
+							"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -104268,34 +104447,60 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
-			"target_sha256": "a3e913824b7b4dc0598cf388fb16f1650249380d60e7517c02fa0fd89ba37f27",
+			"source_sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+			"target_sha256": "7a106218c99cef8e25878f350ed2ad87a7f4505cd16f2c80d7ef77881478ee28",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/zh-CN/ui.settings.imports/ebeb0decd80f-import-settings-ux-zh-CN/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-10-18",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "37675258247c",
+					"instance": "ebeb0decd80f-import-settings-ux-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/37675258247c.json",
-					"receipt_sha256": "76bff713ad227dc3b457b96b465a669fb73f33f59fdbfc372b59764b9c241ef7",
-					"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
-					"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+					"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-zh-CN.json",
+					"receipt_sha256": "c84ccee6214c1b1f34751c10eb7d9236aaa77a95160b60431c8d6d1ea64682ac",
+					"scope": "Nine changed settings import messages; round 1 delta only",
+					"note": "Record: i18n/audits/evidence/zh-CN/ui.settings.imports/ebeb0decd80f-import-settings-ux-zh-CN/record.json"
 				}
 			],
 			"status": "audited",
-			"superseded": []
+			"superseded": [
+				{
+					"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+					"target_sha256": "a3e913824b7b4dc0598cf388fb16f1650249380d60e7517c02fa0fd89ba37f27",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-10-18",
+							"result": "clean",
+							"instance": "37675258247c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/37675258247c.json",
+							"receipt_sha256": "76bff713ad227dc3b457b96b465a669fb73f33f59fdbfc372b59764b9c241ef7",
+							"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
+							"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
