@@ -124109,46 +124109,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "c02fc66e56a5f2cf3693de7d461d68140aff63e3fa199f3a08ae991f298f1ed5",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "d3b172b1343ce3b9d59ca1dc16ac50db606cd59e27f583d463e7b9bd77d38de1",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-es-909a2c50a0bd",
+					"instance": "d0ae2b92110f-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-es-909a2c50a0bd.json",
-					"receipt_sha256": "28a6e583c4f93a74bc67fc48dba81bdbf17751f52936f3795c0238f127868cd9",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
-					"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-es.json",
+					"receipt_sha256": "2fb1bb9c16af00543db68cba34b1d1dd14879f5f6e1bb20bd4314d5c4f98f69b",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -124217,6 +124201,45 @@
 							"receipt_sha256": "11d7fe4f23d0322249df6d7d2f247fea0d9c1284674b95d985f0e84d662cc214",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for es; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "c02fc66e56a5f2cf3693de7d461d68140aff63e3fa199f3a08ae991f298f1ed5",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-es-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-es-909a2c50a0bd.json",
+							"receipt_sha256": "28a6e583c4f93a74bc67fc48dba81bdbf17751f52936f3795c0238f127868cd9",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
+							"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -124393,46 +124416,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "daa092528485fabb3dc80093b9e2683319fe30a7b831315e7e83076f7776caf4",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "81124443161a3d0a22e0f24743005525accabd8c858dcdd062cf704ee9c80a41",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-fr-909a2c50a0bd",
+					"instance": "d0ae2b92110f-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-fr-909a2c50a0bd.json",
-					"receipt_sha256": "8a1c1bc19845d95bc32c85951ec1286ca21e5c688cdaa24c76c1e94540536c3d",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
-					"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-fr.json",
+					"receipt_sha256": "613588f0a087419935c20c831b69b500708fcdd36b94ccab22f67f1916ec16ef",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -124502,6 +124509,45 @@
 							"receipt_sha256": "1111042d2e0b21d26d31d74ad493ef7e607f6cd5ce78dd619e5063a7fa04d46b",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for fr; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "daa092528485fabb3dc80093b9e2683319fe30a7b831315e7e83076f7776caf4",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-fr-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-fr-909a2c50a0bd.json",
+							"receipt_sha256": "8a1c1bc19845d95bc32c85951ec1286ca21e5c688cdaa24c76c1e94540536c3d",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
+							"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -124678,46 +124724,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "9603b4f22f923405a47c12f92e31acd7b0789f14e6fa3df63d2ff6036b5a476d",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "e43de765aafdf76d791da84f28d9193372984698d3b53aab0579abd03e18718b",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-hi-909a2c50a0bd",
+					"instance": "d0ae2b92110f-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-hi-909a2c50a0bd.json",
-					"receipt_sha256": "83107d49a6718229bd62ac88f0ae8d5055a345699d5322b83eae740c936a44c2",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
-					"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-hi.json",
+					"receipt_sha256": "b37faba106cb51ff30547e983883c9318cc0274276717c0fe76a77fa66fb7b18",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -124786,6 +124816,45 @@
 							"receipt_sha256": "4fb77fed4ec612de9d6e9050c60371f0894b2dcb07277974ef1765ce1580efa7",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for hi; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "9603b4f22f923405a47c12f92e31acd7b0789f14e6fa3df63d2ff6036b5a476d",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-hi-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-hi-909a2c50a0bd.json",
+							"receipt_sha256": "83107d49a6718229bd62ac88f0ae8d5055a345699d5322b83eae740c936a44c2",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
+							"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -124962,46 +125031,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "90494f6a40cad0406bf8d2a0b13527645f4b85e82f6f02c05fc4f6493b514f1f",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "86ea1c41f9213619f146351ab6abfee8c7130dd1ccf9d0122ffee808f6097869",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-ru-909a2c50a0bd",
+					"instance": "d0ae2b92110f-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-ru-909a2c50a0bd.json",
-					"receipt_sha256": "21c2e7b19b7069a0db89cc5c5dae8d558a9820710bee8dfc990df8e243e0c3ab",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
-					"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-ru.json",
+					"receipt_sha256": "9b7e47a60b01bd4b11874e8778055176b19f7b4c505ae5e733adbc16ee44f3c1",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -125070,6 +125123,45 @@
 							"receipt_sha256": "15e24b5b2383a64de8bf83bb26f1edaf952e34d47d4afda6169b772eb9935883",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for ru; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "90494f6a40cad0406bf8d2a0b13527645f4b85e82f6f02c05fc4f6493b514f1f",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-ru-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-ru-909a2c50a0bd.json",
+							"receipt_sha256": "21c2e7b19b7069a0db89cc5c5dae8d558a9820710bee8dfc990df8e243e0c3ab",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
+							"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -125246,46 +125338,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "d9f10a425992116c7bee3bd2e2a521d31a54bb81a9d3d9e91a9577a6e206bf62",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "930c93d1e199c9367b2693f1c7397edf7d14e9c42ef6c97cab72ddec9721fdf5",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-ur-909a2c50a0bd",
+					"instance": "d0ae2b92110f-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-ur-909a2c50a0bd.json",
-					"receipt_sha256": "47387e85824fbf08a53cac4ab211212baf28df9c25621d3c16e10debd7567bd7",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
-					"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-ur.json",
+					"receipt_sha256": "0c45a2f17bee19bd8402644a2907cd116ff230e4b3f8b1960b84d92b1b10169a",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -125355,6 +125431,45 @@
 							"receipt_sha256": "84838f764622937f6467d779fbf0430ff90c41f35a224f4ba885c7cf4a7960b0",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for ur; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "d9f10a425992116c7bee3bd2e2a521d31a54bb81a9d3d9e91a9577a6e206bf62",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-ur-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-ur-909a2c50a0bd.json",
+							"receipt_sha256": "47387e85824fbf08a53cac4ab211212baf28df9c25621d3c16e10debd7567bd7",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
+							"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -125548,46 +125663,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "3913d6c7c8527c8b841b8cbd0ec1c24b3e6315ae3b2728793a2a152f643d6bcd",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "2da60fc4fbd56975e206b0826991d1619e776e1435a7c1390540bfbdc5787522",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-vi-909a2c50a0bd",
+					"instance": "d0ae2b92110f-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-vi-909a2c50a0bd.json",
-					"receipt_sha256": "869c0466ce1356b2c011ee6ec88e7b73f6e23dc3b1baa52b1ca8cc3eb4b5270a",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
-					"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-vi.json",
+					"receipt_sha256": "55a60b9d5b910a4207463efd67bea3f7a3670d30abf37c55e646bd23bd6db370",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -125657,6 +125756,45 @@
 							"receipt_sha256": "8b052341757e7157a3403fd65a6903c65077d897666e43b5693fb6e4679a8fb5",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for vi; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "3913d6c7c8527c8b841b8cbd0ec1c24b3e6315ae3b2728793a2a152f643d6bcd",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-vi-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-vi-909a2c50a0bd.json",
+							"receipt_sha256": "869c0466ce1356b2c011ee6ec88e7b73f6e23dc3b1baa52b1ca8cc3eb4b5270a",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
+							"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -125850,46 +125988,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.hub.teams",
-			"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
-			"target_sha256": "4cd4840af2093fe2c6d99d1dcf70fe9d2a25b7594412c7dedbcd58aaaf06c6eb",
+			"source_sha256": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+			"target_sha256": "3581aec12dffb600ef9975063b56d1601a7037e90b1a01894b7867bcc686dfd4",
 			"translator": {
-				"agent": "coder",
-				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
-				"date": "2026-11-09",
-				"note": "Onboarding value clarity; translator session 4d5802c5f0fc. Existing unchanged keys retained."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Translator session 2aaf5caf4cdd; separate auditor session d0ae2b92110f."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "onboarding-value-zh-cn-909a2c50a0bd",
+					"instance": "d0ae2b92110f-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-zh-cn-909a2c50a0bd.json",
-					"receipt_sha256": "fb243e9901f6041271900010583ab3c9656b299a389841a62e19683e6261d44e",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
-					"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d0ae2b92110f-zh-CN.json",
+					"receipt_sha256": "9743220701de6c632572cccdea24945f626ea644b662aab8292f2f67aff1a7be",
+					"scope": "Five added private-hub subscription keys; unchanged translations retained."
 				}
 			],
 			"status": "audited",
@@ -125958,6 +126080,45 @@
 							"receipt_sha256": "4e59d9317a6faf3ce70b6361b2331dc9b558aa4ae0de846597ccfca025b5d980",
 							"scope": "the 1 key(s) this PR adds to ui.hub.teams for zh-CN; every other key in the namespace is byte-identical to the base and was not re-audited",
 							"note": "translated by a per-locale lane; lanes that hit provider quota served on deepseek/deepseek-flash, disclosed in the PR"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "827495d3c9a421808b13fd0918dae4db741086b5d9378a6f58e031c2c7d27d25",
+					"target_sha256": "4cd4840af2093fe2c6d99d1dcf70fe9d2a25b7594412c7dedbcd58aaaf06c6eb",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-zh-cn-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-zh-cn-909a2c50a0bd.json",
+							"receipt_sha256": "fb243e9901f6041271900010583ab3c9656b299a389841a62e19683e6261d44e",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
+							"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"

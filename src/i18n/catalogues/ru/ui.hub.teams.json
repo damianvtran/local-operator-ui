@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "Загрузка…",
 	"ui.hub.teams.recency.created": "создано {when}",
 	"ui.hub.teams.recency.updated": "обновлено {when}",
+	"ui.hub.teams.subscription.description": "Если настройка включена, новые команды этой организации добавляются на это устройство. Если её выключить, уже добавленные команды и их настройки обновления сохранятся.",
+	"ui.hub.teams.subscription.label": "Автоматически добавлять новые команды",
+	"ui.hub.teams.subscription.load_failed": "Не удалось загрузить настройку автоимпорта.",
+	"ui.hub.teams.subscription.loading": "Загрузка настройки автоимпорта…",
+	"ui.hub.teams.subscription.save_failed": "Не удалось подтвердить изменение.",
 	"ui.hub.teams.unnamed_team": "эту команду"
 }

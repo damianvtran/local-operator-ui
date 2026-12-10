@@ -252,6 +252,31 @@
 		},
 		"note": "ONE whole sentence, so the target language can put the time before the verb. It is used when updated_at supplied the date; the created sibling is used only when updated_at is missing or unparseable, and the two must stay distinguishable. Never put 'updated' over a creation date."
 	},
+	"ui.hub.teams.subscription.description": {
+		"role": "Visible help and accessible description for the private Hub automatic team subscription switch",
+		"tone": "Quiet and factual; wraps on narrow screens.",
+		"note": "The selected Radient organization is the source. New teams are agent team definitions published there, and adding them means importing them onto this device, not creating an organization or joining a chat. Turning the switch off stops future automatic additions only; it does not remove installed teams or change whether an installed team follows updates. This is not a billing subscription."
+	},
+	"ui.hub.teams.subscription.label": {
+		"role": "Visible and accessible name of a switch for the selected private Hub organization",
+		"tone": "Short, sentence case; the label stays the same when the switch is off.",
+		"note": "Describes automatically importing newly published team definitions onto the device, not creating new teams, joining Team Bridge conversations, or paying for a plan."
+	},
+	"ui.hub.teams.subscription.load_failed": {
+		"role": "Inline feedback when reading an organization's automatic team subscription fails, beside a Try again button",
+		"tone": "Short and factual.",
+		"note": "The read failed; do not imply that the saved setting is off or that the team's catalogue failed."
+	},
+	"ui.hub.teams.subscription.loading": {
+		"role": "Quiet live status while reading the organization's team-subscription setting",
+		"tone": "Brief progress phrase.",
+		"note": "Subscription means the automatic import preference for private teams, not a paid plan."
+	},
+	"ui.hub.teams.subscription.save_failed": {
+		"role": "Inline feedback after the app did not get a confirmed response to changing the switch, beside a Try again button",
+		"tone": "Short and factual.",
+		"note": "The app still shows the previously confirmed setting. A lost response can mean the write reached the backend; avoid claiming that the write definitely did not happen."
+	},
 	"ui.hub.teams.unnamed_team": {
 		"role": "fallback name for a team whose roster row could not be resolved when a pull from the hub fails",
 		"tone": "plain, factual, lowercase",
