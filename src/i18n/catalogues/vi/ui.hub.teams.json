@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "Đang tải về…",
 	"ui.hub.teams.recency.created": "tạo {when}",
 	"ui.hub.teams.recency.updated": "cập nhật {when}",
+	"ui.hub.teams.subscription.description": "Khi bật, nhóm mới từ tổ chức này sẽ được thêm vào thiết bị này. Khi tắt, các nhóm hiện có và cài đặt cập nhật của từng nhóm vẫn được giữ nguyên.",
+	"ui.hub.teams.subscription.label": "Tự động thêm nhóm mới",
+	"ui.hub.teams.subscription.load_failed": "Không tải được cài đặt tự động thêm nhóm.",
+	"ui.hub.teams.subscription.loading": "Đang tải cài đặt tự động thêm nhóm…",
+	"ui.hub.teams.subscription.save_failed": "Không xác nhận được thay đổi.",
 	"ui.hub.teams.unnamed_team": "nhóm này"
 }

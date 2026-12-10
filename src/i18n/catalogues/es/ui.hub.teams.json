@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "Haciendo pull…",
 	"ui.hub.teams.recency.created": "creado {when}",
 	"ui.hub.teams.recency.updated": "actualizado {when}",
+	"ui.hub.teams.subscription.description": "Con esta opción activada, los nuevos equipos de esta organización se añaden a este dispositivo. Si la desactivas, conservas los equipos que ya tienes y sus ajustes de actualización.",
+	"ui.hub.teams.subscription.label": "Añadir nuevos equipos automáticamente",
+	"ui.hub.teams.subscription.load_failed": "No se pudo cargar el ajuste de importación automática.",
+	"ui.hub.teams.subscription.loading": "Cargando el ajuste de importación automática…",
+	"ui.hub.teams.subscription.save_failed": "No se pudo confirmar el cambio.",
 	"ui.hub.teams.unnamed_team": "este equipo"
 }
