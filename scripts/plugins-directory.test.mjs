@@ -1,0 +1,385 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import { act, createElement as h } from "react";
+
+// Exercise the shipped page, queries and stores across a fixture preload. This
+// is React in a DOM, not a pixel, Electron IPC, or real provider sign-in claim.
+const dom = new JSDOM("<!doctype html><body></body>", {
+	url: "https://plugins.test.invalid/",
+	pretendToBeVisual: true,
+});
+for (const key of Object.getOwnPropertyNames(dom.window)) {
+	if (key in globalThis) continue;
+	try {
+		globalThis[key] = dom.window[key];
+	} catch {
+		// Own getters on the JSDOM document require its realm.
+	}
+}
+globalThis.Event = dom.window.Event;
+globalThis.CustomEvent = dom.window.CustomEvent;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+dom.window.Element.prototype.scrollIntoView = () => {};
+after(() => dom.window.close());
+const { createRoot } = await import("react-dom/client");
+const { outputFiles } = await build({
+	stdin: {
+		contents: `
+			export { PluginsPage } from './src/renderer/src/features/plugins/plugins-page';
+			export { filterPlugins, pluginCategories, pluginDocsUrl } from './src/renderer/src/features/plugins/plugins-model';
+			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
+			export { useConversationInputStore } from './src/renderer/src/shared/store/conversation-input-store';
+			export { useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
+			export { catalogue, makeBridge } from './scripts/plugins-fixture/bridge';
+		`,
+		resolveDir: process.cwd(),
+	},
+	tsconfig: "tsconfig.app.json",
+	bundle: true,
+	platform: "node",
+	format: "cjs",
+	packages: "external",
+	jsx: "automatic",
+	define: { "import.meta.env": "{}" },
+	loader: { ".css": "empty", ".svg": "text", ".png": "empty" },
+	write: false,
+});
+const module = { exports: {} };
+const require = createRequire(import.meta.url);
+// Use the same entry points as the bundle; the import and require builds of
+// React Query otherwise provide different contexts.
+const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
+const { MemoryRouter, Route, Routes } = require("react-router-dom");
+// Keep the trusted test bundle in memory, not as a temporary worktree file.
+new Function("require", "module", "exports", outputFiles[0].text)(
+	require,
+	module,
+	module.exports,
+);
+const {
+	PluginsPage,
+	catalogue,
+	makeBridge,
+	pluginCategories,
+	filterPlugins,
+	pluginDocsUrl,
+	useSettingsDialogStore,
+	useCanonicalSessionsStore,
+	useConversationInputStore,
+} = module.exports;
+
+const byText = (text, root = document) =>
+	[...root.querySelectorAll("button")].find((b) => b.textContent === text);
+const row = (id) => document.querySelector(`[data-plugin-id="${id}"]`);
+const ids = () =>
+	[...document.querySelectorAll("[data-plugin-id]")].map(
+		(el) => el.dataset.pluginId,
+	);
+const search = () => document.querySelector('input[type="search"]');
+const click = async (button) => {
+	assert.ok(button, "action must exist before clicking");
+	await act(async () => {
+		button.focus();
+		button.click();
+	});
+};
+const enterQuery = async (value) => {
+	await act(async () => {
+		const field = search();
+		field.focus();
+		Object.getOwnPropertyDescriptor(
+			window.HTMLInputElement.prototype,
+			"value",
+		).set.call(field, value);
+		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+};
+const keyDown = (el, key) =>
+	act(async () => {
+		el.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key, bubbles: true }),
+		);
+	});
+const settle = async (condition) => {
+	for (let i = 0; !condition() && i < 24; i++) {
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 1)));
+	}
+	assert.ok(condition(), "expected UI did not settle");
+};
+async function mount(t, opts) {
+	const { bridge, requests } = makeBridge(opts);
+	window.api = bridge;
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { gcTime: 0, retryDelay: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const rootElement = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(rootElement);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		client.clear();
+		rootElement.remove();
+		window.api = undefined;
+	});
+	await act(async () =>
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(
+					MemoryRouter,
+					{ initialEntries: ["/plugins"] },
+					h(
+						Routes,
+						null,
+						h(Route, { path: "/plugins", element: h(PluginsPage) }),
+						h(Route, {
+							path: "/chat",
+							element: h("div", { "data-chat-arrival": "" }),
+						}),
+					),
+				),
+			),
+		),
+	);
+	return requests;
+}
+
+test("category metadata never invents rows, falls back for the old shelf, and accepts future additions", () => {
+	const old = catalogue.slice(0, 9);
+	assert.deepEqual(pluginCategories(old), [
+		"productivity",
+		"communication",
+		"developer",
+		"crm_commerce",
+		"data_analytics",
+		"research_legal",
+	]);
+	const future = {
+		...old[0],
+		id: "future",
+		name: "नमस्ते",
+		category: "future-category",
+	};
+	assert.deepEqual(pluginCategories([future]), []);
+	assert.deepEqual(
+		filterPlugins([future], {
+			query: "नमस्ते",
+			installedOnly: false,
+			category: "all",
+		}),
+		[future],
+	);
+	assert.deepEqual(
+		filterPlugins(old, {
+			query: "Figma",
+			installedOnly: false,
+			category: "all",
+		}),
+		[],
+	);
+	for (const input of [
+		"http://example.invalid",
+		"https://user:pass@example.invalid",
+		"file:///tmp/helper",
+		"app:oauth",
+		"not a url",
+		null,
+	]) {
+		assert.equal(pluginDocsUrl(input), null);
+	}
+});
+
+test("the catalogue combines keyboard filters and resets without a visible title or intro", async (t) => {
+	await mount(t);
+	await settle(() => ids().length === 17);
+	const heading = document.querySelector("section[aria-labelledby] > div > h1");
+	assert.ok(heading.classList.contains("sr-only"));
+	assert.equal(
+		heading.closest("section").getAttribute("aria-labelledby"),
+		heading.id,
+	);
+	assert.ok(heading.nextElementSibling.contains(search()));
+	await enterQuery("JIRA / confluence");
+	assert.deepEqual(ids(), ["atlassian"]);
+	await click(document.querySelector('[aria-label="Clear search"]'));
+	assert.equal(document.activeElement, search());
+	assert.equal(ids().length, 17);
+	const category = document.querySelector('[role="combobox"]');
+	await keyDown(category, "ArrowDown");
+	await settle(() => document.querySelector('[role="listbox"]'));
+	const option = [...document.querySelectorAll('[role="option"]')].find(
+		(el) => el.textContent === "Design and media",
+	);
+	assert.ok(option);
+	await keyDown(option, "Enter");
+	assert.deepEqual(ids(), ["figma"]);
+	assert.equal(row("figma").querySelector("button"), null);
+	assert.ok(row("figma").textContent.includes("Documentation only"));
+	assert.ok(!row("figma").textContent.includes("requirements"));
+	assert.equal(
+		row("figma").querySelector("a").href,
+		"https://example.invalid/docs/figma",
+	);
+	await enterQuery("gcloud");
+	assert.equal(
+		document.querySelector("output")?.textContent,
+		"No plugins match your filters.",
+	);
+	await click(byText("Reset filters"));
+	assert.equal(document.activeElement, search());
+	await click(byText("Installed"));
+	assert.equal(
+		document.querySelector("output")?.textContent,
+		"No plugins installed yet.",
+	);
+	await click(byText("Reset filters"));
+	assert.equal(ids().length, 17);
+});
+
+test("installation preserves All order and focus, then manages the owned home server", async (t) => {
+	const disabled = {
+		...catalogue.find((x) => x.id === "github"),
+		installed: true,
+	};
+	const rows = catalogue.map((x) => (x.id === disabled.id ? disabled : x));
+	const requests = await mount(t, { rows });
+	await settle(() => ids().length === 17);
+	const all = ids();
+	await click(byText("Install", row("linear")));
+	await settle(() => byText("Manage sign-in", row("linear")));
+	assert.deepEqual(ids(), all);
+	assert.equal(document.activeElement, byText("Manage sign-in", row("linear")));
+	assert.deepEqual(
+		requests.filter((x) => x.op.startsWith("plugins.")),
+		[{ op: "plugins.list" }, { op: "plugins.install", id: "linear" }],
+	);
+	await click(byText("Installed"));
+	assert.deepEqual(ids(), ["linear", "github"]);
+	assert.ok(row("github").textContent.includes("Disabled"));
+	assert.equal(row("github").querySelector("button"), null);
+	await enterQuery("roadmaps");
+	assert.deepEqual(ids(), ["linear"]);
+	await click(byText("Manage sign-in", row("linear")));
+	const { nonce, ...request } = useSettingsDialogStore.getState().request;
+	assert.ok(nonce);
+	assert.deepEqual(request, {
+		panel: "integrations",
+		mcp: "linear",
+		mcpHome: true,
+	});
+});
+
+test("legacy catalogue retains typed refusals and restores focus to an installed row without Manage", async (t) => {
+	await mount(t, {
+		rows: catalogue.slice(0, 9),
+		refused: "github",
+		features: { mcp_catalog: 0, gcloud_chat_setup: 0 },
+	});
+	await settle(() => ids().length === 9);
+	await click(byText("Install", row("github")));
+	await settle(() => row("github").querySelector('[role="alert"]'));
+	assert.ok(row("github").textContent.includes("already exists"));
+	assert.equal(document.activeElement, byText("Install", row("github")));
+	await click(byText("Install", row("linear")));
+	await settle(() => row("linear").textContent.includes("Installed"));
+	assert.equal(row("linear").querySelector("button"), null);
+	assert.ok(
+		row("linear").textContent.includes(
+			"Check sign-in and saved keys in Integrations.",
+		),
+	);
+	assert.equal(document.activeElement, row("linear"));
+});
+
+test("empty, refused, and retried catalogue reads are distinct", async (t) => {
+	// One automatic read retry precedes the page's explicit Retry control.
+	const requests = await mount(t, { rows: [], listFailures: 2 });
+	await settle(() => byText("Retry"));
+	assert.ok(search().disabled);
+	assert.equal(
+		document.querySelector('[role="combobox"]').matches(":disabled"),
+		true,
+	);
+	await click(byText("Retry"));
+	await settle(
+		() =>
+			document.querySelector("output")?.textContent === "No plugins available.",
+	);
+	assert.ok(search().disabled);
+	assert.equal(
+		requests.filter((request) => request.op === "plugins.list").length,
+		3,
+	);
+});
+
+for (const [id, label, text, features] of [
+	[
+		"google-workspace",
+		"Set up gcloud in chat",
+		"Set up Google Cloud CLI for me",
+		{ native_plugins: 0 },
+	],
+	[
+		"microsoft-365",
+		"Set up in chat",
+		"Set up Outlook for me",
+		{ gcloud_chat_setup: 0 },
+	],
+]) {
+	test(`${id} stages a fresh untargeted draft without any send or install`, async (t) => {
+		const previous = useCanonicalSessionsStore.getState().activeDraftKey;
+		const requests = await mount(t, { features });
+		await settle(() => row(id) && byText(label, row(id)));
+		if (id === "google-workspace") {
+			assert.ok(
+				row(id).textContent.includes("Public Gmail sign-in is unavailable"),
+			);
+			assert.ok(row(id).textContent.includes("does not connect Gmail"));
+		}
+		await click(byText(label, row(id)));
+		assert.ok(document.querySelector("[data-chat-arrival]"));
+		const { activeDraftKey, drafts } = useCanonicalSessionsStore.getState();
+		assert.ok(activeDraftKey.startsWith("draft:"));
+		assert.notEqual(activeDraftKey, previous);
+		assert.equal(drafts[activeDraftKey].target, undefined);
+		const input =
+			useConversationInputStore.getState().inputByConversation[activeDraftKey];
+		assert.equal(input.currentInput, text);
+		assert.deepEqual(input.submittedMessages, []);
+		assert.deepEqual(
+			requests.map((request) => request.op),
+			["capabilities", "plugins.list"],
+		);
+	});
+}
+
+for (const [name, opts, outlook] of [
+	["pre-gcloud engine", { features: { gcloud_chat_setup: 0 } }, true],
+	["old session catalogue", { features: { session_catalogue: 1 } }, false],
+	["remote attachment", { url: "https://elsewhere.test.invalid" }, false],
+	["unpaired local snapshot", { paired: false }, false],
+]) {
+	test(`${name} cannot stage the Google Cloud CLI draft`, async (t) => {
+		await mount(t, opts);
+		await settle(() => row("google-workspace"));
+		assert.equal(
+			byText("Set up gcloud in chat", row("google-workspace")),
+			undefined,
+		);
+		assert.ok(
+			row("google-workspace").textContent.includes(
+				"Public Gmail sign-in is unavailable",
+			),
+		);
+		assert.equal(
+			Boolean(byText("Set up in chat", row("microsoft-365"))),
+			outlook,
+		);
+	});
+}

@@ -638,6 +638,8 @@ export type DesktopFeature =
 	| "plugins"
 	/** The engine can authorize curated native account setup from an owner turn. */
 	| "native_plugins"
+	/** The engine has the Google Cloud CLI setup workflow for local owner chats. */
+	| "gcloud_chat_setup"
 	/**
 	 * The provider-catalogue contract: the census's additive row fields
 	 * (`brand`, `capabilities`, `state`, `identity`, `account_count`) AND the

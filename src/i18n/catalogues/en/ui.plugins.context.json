@@ -68,8 +68,8 @@
 		"note": "No built-in sign-in is available; official requirements vary by provider."
 	},
 	"ui.plugins.google_verification": {
-		"role": "Note on Google Workspace with no sign-in button",
-		"note": "The OAuth project must be verified by Google. This is not a request for the operator to verify their own account."
+		"role": "Note on public Gmail sign-in in the Google Workspace row",
+		"note": "Public Gmail sign-in needs verification from Google; do not imply that verification has been submitted or started. This is separate from Google Cloud CLI sign-in."
 	},
 	"ui.plugins.microsoft_setup": {
 		"role": "Microsoft 365 button to stage an editable draft",
@@ -83,5 +83,90 @@
 	"ui.plugins.microsoft_unavailable": {
 		"role": "Note shown instead of a button when native setup cannot run",
 		"note": "Engine means the Local Operator backend; only the local owner can approve setup in their chat."
+	},
+	"ui.plugins.search": {
+		"role": "Directory search field label and placeholder",
+		"length": "short"
+	},
+	"ui.plugins.clear_search": {
+		"role": "Accessible name for the search clear button"
+	},
+	"ui.plugins.scope": {
+		"role": "Accessible group name for the All and Installed controls"
+	},
+	"ui.plugins.scope_all": {
+		"role": "Button that shows all plugins, not only installed",
+		"length": "short"
+	},
+	"ui.plugins.category": {
+		"role": "Accessible label for the plugin category dropdown"
+	},
+	"ui.plugins.category_all": {
+		"role": "Option that removes the category filter",
+		"length": "short"
+	},
+	"ui.plugins.category.productivity": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.communication": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.developer": {
+		"role": "Plugin category filter option for software development tools",
+		"length": "short"
+	},
+	"ui.plugins.category.cloud_hosting": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.design_media": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.crm_commerce": {
+		"role": "Plugin category filter option for customer relationship management and commerce",
+		"length": "short"
+	},
+	"ui.plugins.category.data_analytics": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.security": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.research_legal": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.automation": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.empty": {
+		"role": "Empty state when the backend returned no catalogue entries"
+	},
+	"ui.plugins.no_results": {
+		"role": "Empty state when active search or category filters match no results"
+	},
+	"ui.plugins.reset_filters": {
+		"role": "Button that clears search, category, and installed-only filters",
+		"length": "short"
+	},
+	"ui.plugins.docs_only": {
+		"role": "Status on a plugin row with provider documentation and no Install action",
+		"note": "This does not imply that the provider requires creating an app or getting approval.",
+		"length": "short"
+	},
+	"ui.plugins.gcloud_setup": {
+		"role": "Button on Google Workspace to stage an editable Google Cloud CLI setup draft",
+		"note": "Keep the gcloud executable name unchanged. Opens a new local chat without sending anything. Not a Gmail action.",
+		"length": "short"
+	},
+	"ui.plugins.gcloud_note": {
+		"role": "Clarification next to the gcloud chat button",
+		"note": "Google Cloud CLI and Gmail are product names. This Cloud sign-in neither signs in to Gmail nor enables Gmail tools."
 	}
 }
