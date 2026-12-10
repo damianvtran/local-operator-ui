@@ -145190,6 +145190,342 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-es.json",
+					"receipt_sha256": "927cf88bf2087a885b1ebc74a31d54bac77f791a71a01128d42365be0aa2c2c5",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-es.json",
+					"receipt_sha256": "3b7e5bf34fe1e4f8e13bb99e78a0bed7fa9d17ddb882e3c1808db11249a8c154",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-fr.json",
+					"receipt_sha256": "8625409d476b9b4675fccf05247de4b20905d320238ba1703bc268349a5264ad",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-fr.json",
+					"receipt_sha256": "bc0ae8c14caee56d0e409d3274fcd690b8201a089bcc5f6013f472334d59e001",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-hi.json",
+					"receipt_sha256": "dc91873428717627bc46e0cce513cad6d1c2773cb38b2b80f2ce7bd0b02d5669",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-hi.json",
+					"receipt_sha256": "415e26250ee64255a60a44e8a10474cf82117aa6b49c962ac010aa9438081847",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-ru.json",
+					"receipt_sha256": "51beb26c2d8fdb5e34a7a9d72374693b1df36cfae92d6847bf736668c2d337ec",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ru.json",
+					"receipt_sha256": "f20a38f1a736d264bd02a516138d5c33e1f2150361ed3994f347d7ab327a2e0e",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-ur.json",
+					"receipt_sha256": "b065651e34f9cc9a0d8c567dd43c049890922c4e7cd64878179ba48a59437bc5",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ur.json",
+					"receipt_sha256": "30fe33f45db68801741cb057268eb53c2d587d20029d42377cf5b3ece8e93776",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-vi.json",
+					"receipt_sha256": "acacd4629728467e2fc2e9bc9830239fe435937e459631b033e17905c566f30a",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-vi.json",
+					"receipt_sha256": "615d773bb6f52656af432d953c67437cab1d69ebea7ebbd1c1d97a0bb2deb31e",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.plugins.descriptions",
+			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+			"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "564020a715c5-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/564020a715c5-zh-CN.json",
+					"receipt_sha256": "66465fda2d40f49199f9263bd5420a19e5d9eba3eba7c4eb939c3baf9e3dacb0",
+					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "d55d263261f7-plugins-descriptions-second-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-zh-CN.json",
+					"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
+					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

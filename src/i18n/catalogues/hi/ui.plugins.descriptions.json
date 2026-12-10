@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "Jira के इश्यू और Confluence के पेजों पर काम करें।",
+	"ui.plugins.descriptions.figma": "Figma की डिज़ाइन फ़ाइलों और कंपोनेंट से जुड़े दस्तावेज़।",
+	"ui.plugins.descriptions.github": "रिपॉज़िटरी देखें और pull requests की समीक्षा करें।",
+	"ui.plugins.descriptions.gitlab": "प्रोजेक्ट, इश्यू और merge requests पर काम करें।",
+	"ui.plugins.descriptions.google_developer_knowledge": "डेवलपरों के लिए Google के आधिकारिक दस्तावेज़।",
+	"ui.plugins.descriptions.hubspot": "HubSpot CRM के सेटअप निर्देश।",
+	"ui.plugins.descriptions.linear": "इश्यू, प्रोजेक्ट और रोडमैप संभालें।",
+	"ui.plugins.descriptions.minerva": "जोखिम और अनुपालन के टूल तक पहुँचें।",
+	"ui.plugins.descriptions.notion": "पेज, डेटाबेस और टीम विकी खोजें।",
+	"ui.plugins.descriptions.posthog": "प्रोडक्ट एनालिटिक्स, फ़नल और प्रयोगों पर क्वेरी चलाएँ।",
+	"ui.plugins.descriptions.sentry": "त्रुटियों और परफ़ॉर्मेंस की समस्याओं की जाँच करें।",
+	"ui.plugins.descriptions.slack": "Slack के सेटअप निर्देश।",
+	"ui.plugins.descriptions.stripe": "भुगतान, ग्राहकों और इनवॉइस से जुड़े काम करें।",
+	"ui.plugins.descriptions.supabase": "Supabase के प्रोजेक्ट और डेटाबेस से जुड़े दस्तावेज़।",
+	"ui.plugins.descriptions.vercel": "Vercel के प्रोजेक्ट और डिप्लॉयमेंट से जुड़े दस्तावेज़।"
+}

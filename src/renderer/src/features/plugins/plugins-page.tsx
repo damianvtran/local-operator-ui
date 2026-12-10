@@ -42,6 +42,7 @@ import {
 	pluginAction,
 	pluginCategories,
 	pluginChatDraft,
+	pluginDescriptionKey,
 	pluginDocsUrl,
 } from "./plugins-model";
 
@@ -62,6 +63,11 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 		throw new Error("Invalid plugins catalogue response");
 	}
 	return result.data.items;
+}
+
+function localizedPluginSummary(id: string) {
+	const key = pluginDescriptionKey(id);
+	return key ? t(key) : undefined;
 }
 
 export function PluginsPage() {
@@ -151,7 +157,11 @@ export function PluginsPage() {
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
-	const visible = filterPlugins(items, { query, installedOnly, category });
+	const visible = filterPlugins(
+		items,
+		{ query, installedOnly, category },
+		localizedPluginSummary,
+	);
 	const hasFilters = query.trim() !== "" || category !== "all";
 	const clearSearch = () => {
 		setQuery("");
@@ -178,15 +188,15 @@ export function PluginsPage() {
 		const draft = pluginChatDraft(plugin, setupAvailable);
 		const isGoogle = plugin.setup_action === "native_google";
 		const docsOnly = plugin.setup_action === "provider_setup";
-		// Older native descriptions predate the owner-assisted flow and promise
-		// broader scopes. Describe the setup this page can actually stage.
+		// Older native descriptions promise broader scopes than these workflows.
+		// For other rows, backend prose is search metadata, not localized UI copy.
 		const description = isGoogle
 			? t("ui.plugins.google_verification")
 			: plugin.setup_action === "native_microsoft"
 				? setupAvailable.outlook
 					? t("ui.plugins.microsoft_note")
 					: t("ui.plugins.microsoft_unavailable")
-				: plugin.description;
+				: localizedPluginSummary(plugin.id);
 
 		return (
 			<li
@@ -224,15 +234,17 @@ export function PluginsPage() {
 							</span>
 						) : null}
 					</div>
-					<p
-						className={cn(
-							USER_TEXT_ALIGN,
-							"break-words text-body-sm text-ink-muted",
-						)}
-						dir="auto"
-					>
-						{description}
-					</p>
+					{description && (
+						<p
+							className={cn(
+								USER_TEXT_ALIGN,
+								"break-words text-body-sm text-ink-muted",
+							)}
+							dir="auto"
+						>
+							{description}
+						</p>
+					)}
 					{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
 						<p className="text-body-sm text-ink-muted">
 							{t("ui.plugins.provider_setup_note")}

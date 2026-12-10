@@ -1,3 +1,4 @@
+import type { WithoutParams } from "@shared/i18n";
 import type {
 	DesktopPlugin,
 	DesktopPluginCategory,
@@ -47,6 +48,40 @@ const LEGACY_CATEGORIES = new Map<string, DesktopPluginCategory>([
 	["minerva", "research_legal"],
 ]);
 
+type PluginDescriptionKey = Extract<
+	WithoutParams,
+	`ui.plugins.descriptions.${string}`
+>;
+
+// Copy only, keyed by the stable desktop shelf ID, never by a display name or
+// by wire prose that can change with the engine. This map cannot invent a row.
+const DESCRIPTION_KEYS = new Map<string, PluginDescriptionKey>([
+	["atlassian", "ui.plugins.descriptions.atlassian"],
+	["figma", "ui.plugins.descriptions.figma"],
+	["github", "ui.plugins.descriptions.github"],
+	["gitlab", "ui.plugins.descriptions.gitlab"],
+	[
+		"google-developer-knowledge",
+		"ui.plugins.descriptions.google_developer_knowledge",
+	],
+	["hubspot", "ui.plugins.descriptions.hubspot"],
+	["linear", "ui.plugins.descriptions.linear"],
+	["minerva", "ui.plugins.descriptions.minerva"],
+	["notion", "ui.plugins.descriptions.notion"],
+	["posthog", "ui.plugins.descriptions.posthog"],
+	["sentry", "ui.plugins.descriptions.sentry"],
+	["slack", "ui.plugins.descriptions.slack"],
+	["stripe", "ui.plugins.descriptions.stripe"],
+	["supabase", "ui.plugins.descriptions.supabase"],
+	["vercel", "ui.plugins.descriptions.vercel"],
+]);
+
+export function pluginDescriptionKey(
+	id: string,
+): PluginDescriptionKey | undefined {
+	return DESCRIPTION_KEYS.get(id);
+}
+
 const ALIASES = new Map([
 	[
 		"google-workspace",
@@ -93,6 +128,7 @@ function searchable(value: string): string {
 export function filterPlugins(
 	items: readonly DesktopPlugin[],
 	filters: PluginFilters,
+	localizedSummary?: (id: string) => string | undefined,
 ) {
 	const words = searchable(filters.query).split(" ").filter(Boolean);
 	return items.filter((plugin) => {
@@ -103,10 +139,15 @@ export function filterPlugins(
 		)
 			return false;
 		if (words.length === 0) return true;
+		// Keep wire metadata searchable, including for rows with no display copy.
 		const haystack = searchable(
-			[plugin.id, plugin.name, plugin.description, ALIASES.get(plugin.id)].join(
-				" ",
-			),
+			[
+				plugin.id,
+				plugin.name,
+				plugin.description,
+				ALIASES.get(plugin.id),
+				localizedSummary?.(plugin.id),
+			].join(" "),
 		);
 		return words.every((word) => haystack.includes(word));
 	});

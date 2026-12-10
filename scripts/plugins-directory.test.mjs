@@ -28,6 +28,8 @@ const { createRoot } = await import("react-dom/client");
 const { outputFiles } = await build({
 	stdin: {
 		contents: `
+			export { bundledCatalogues } from './src/i18n/keys.gen';
+			export { applyCapabilities } from './src/i18n/locale';
 			export { PluginsPage } from './src/renderer/src/features/plugins/plugins-page';
 			export { filterPlugins, pluginCategories, pluginDocsUrl } from './src/renderer/src/features/plugins/plugins-model';
 			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
@@ -60,6 +62,8 @@ new Function("require", "module", "exports", outputFiles[0].text)(
 	module.exports,
 );
 const {
+	applyCapabilities,
+	bundledCatalogues,
 	PluginsPage,
 	catalogue,
 	makeBridge,
@@ -240,6 +244,78 @@ test("the catalogue combines keyboard filters and resets without a visible title
 	);
 	await click(byText("Reset filters"));
 	assert.equal(ids().length, 17);
+});
+
+test("curated summaries render and search in French and Urdu without changing native notices", async (t) => {
+	await mount(t);
+	t.after(() => applyCapabilities(null));
+	await settle(() => ids().length === catalogue.length);
+
+	for (const language of ["fr", "ur"]) {
+		await act(async () =>
+			applyCapabilities({ language, features: { i18n: 1 } }),
+		);
+		const messages = bundledCatalogues[language];
+		for (const plugin of catalogue) {
+			const summary = row(plugin.id).querySelector("p")?.textContent;
+			assert.notEqual(
+				summary,
+				plugin.description,
+				`${language}/${plugin.id}: wire copy`,
+			);
+			const key =
+				plugin.id === "google-workspace"
+					? "ui.plugins.google_verification"
+					: plugin.id === "microsoft-365"
+						? "ui.plugins.microsoft_note"
+						: `ui.plugins.descriptions.${plugin.id.replaceAll("-", "_")}`;
+			assert.ok(messages[key], `${language}/${key}: missing translation`);
+			assert.equal(summary, messages[key], `${language}/${plugin.id}`);
+			assert.notEqual(
+				summary,
+				bundledCatalogues.en[key],
+				`${language}/${key}: English fallback`,
+			);
+		}
+
+		await enterQuery(messages["ui.plugins.descriptions.figma"]);
+		assert.deepEqual(ids(), ["figma"]);
+		assert.equal(row("figma").querySelector("button"), null);
+		await enterQuery("");
+	}
+});
+
+test("an unknown connector keeps its wire actions and search metadata, not wire prose", async (t) => {
+	const future = {
+		...catalogue.find(({ id }) => id === "linear"),
+		id: "future-connector",
+		name: "Future Connector",
+		category: "future-category",
+		description: "Searchable wire-only details.",
+	};
+	const requests = await mount(t, { rows: [future] });
+	t.after(() => applyCapabilities(null));
+	await settle(() => ids().length === 1);
+
+	for (const language of ["fr", "ur"]) {
+		await act(async () =>
+			applyCapabilities({ language, features: { i18n: 1 } }),
+		);
+		assert.deepEqual(ids(), [future.id]);
+		const entry = row(future.id);
+		assert.equal(entry.querySelector("h2")?.textContent, future.name);
+		assert.equal(entry.querySelector("p")?.textContent, undefined);
+		assert.ok(byText(bundledCatalogues[language]["ui.plugins.install"], entry));
+
+		await enterQuery("no matching connector");
+		assert.deepEqual(ids(), []);
+		await enterQuery("wire-only details");
+		assert.deepEqual(ids(), [future.id]);
+	}
+	assert.deepEqual(
+		requests.map(({ op }) => op),
+		["capabilities", "plugins.list"],
+	);
 });
 
 test("installation preserves All order and focus, then manages the owned home server", async (t) => {
