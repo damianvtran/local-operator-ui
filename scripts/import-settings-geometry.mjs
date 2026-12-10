@@ -93,8 +93,14 @@ const VIEWPORT = { width: 1380, height: 900 };
  * row existing rather than the document being non-empty.
  */
 const READY = `(() => {
+	const panel = document.querySelector('[data-settings-panel="imports"]');
+	if (panel?.hidden) {
+		const destination = [...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === 'Import conversations');
+		destination?.click();
+		return false;
+	}
 	const heading = [...document.querySelectorAll('h2')].find((h) => h.textContent.trim() === 'Import conversations');
-	return Boolean(heading) && document.querySelectorAll('[role="checkbox"]').length > 0 && document.fonts.status === 'loaded';
+	return Boolean(heading) && (panel ?? document).querySelectorAll('[role="checkbox"]').length > 0 && document.fonts.status === 'loaded';
 })()`;
 
 /**
@@ -111,7 +117,8 @@ const PROBE = `(() => {
 	const round = (n) => Math.round(n * 10) / 10;
 	const shell = document.querySelector('div.relative.flex.h-screen');
 	const content = document.querySelector('[data-settings-content]');
-	const rows = [...document.querySelectorAll('[role="checkbox"]')];
+	const panel = document.querySelector('[data-settings-panel="imports"]') ?? document;
+	const rows = [...panel.querySelectorAll('[role="checkbox"]')];
 	const session = rows.find((box) => {
 		const label = box.getAttribute('aria-label') || '';
 		return !/^I understand/.test(label);
@@ -119,15 +126,15 @@ const PROBE = `(() => {
 	const confirm = rows.find((box) => /^I understand/.test(box.getAttribute('aria-label') || ''));
 	const indicator = session ? session.querySelector('span[data-state]') : null;
 	const glyph = session ? session.querySelector('svg') : null;
-	const row = session ? session.closest('div.rounded-md') : null;
+	const mark = session?.querySelector('[data-checkbox-paint]') ?? session;
 	const importButton = [...document.querySelectorAll('button')].find((b) => /^Import \\d/.test(b.textContent.trim()));
-	const selectedRows = [...document.querySelectorAll('div.rounded-md')].filter((node) => node.querySelector('[role="checkbox"]'));
+	const selectedRows = [...panel.querySelectorAll('[data-import-sessions] li, div.rounded-md')].filter((node) => node.querySelector('[role="checkbox"]'));
 	const selectedRow = selectedRows.find((node) => {
 		const box = node.querySelector('[role="checkbox"]');
 		return box && box.getAttribute('data-state') === 'checked';
 	});
 	const style = (el) => (el ? getComputedStyle(el) : null);
-	const sessionStyle = style(session);
+	const sessionStyle = style(mark);
 	const rowStyle = style(selectedRow);
 	return {
 		window: { scrollY: window.scrollY, scrollX: window.scrollX },
@@ -146,6 +153,7 @@ const PROBE = `(() => {
 		sessionCheckbox: session ? {
 			dataState: session.getAttribute('data-state'),
 			ariaChecked: session.getAttribute('aria-checked'),
+			hitTarget: { width: round(session.getBoundingClientRect().width), height: round(session.getBoundingClientRect().height) },
 			indicatorMounted: Boolean(indicator),
 			fill: sessionStyle.backgroundColor,
 			border: sessionStyle.borderColor,
@@ -182,7 +190,7 @@ const PROBE = `(() => {
 		 * if the failure were only in the section banner above the list.
 		 */
 		previewFailure: (() => {
-			const gate = importButton ? importButton.closest('div.rounded-lg') : null;
+			const gate = importButton?.closest('[data-import-actions], div.rounded-lg');
 			const retryAnywhere = [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Retry');
 			/*
 			 * The Retry is looked for INSIDE the gate, not in the document:
@@ -223,20 +231,19 @@ const PROBE = `(() => {
  * The two states the rig measures.
  *
  * `before` is the surface as the operator finds it: the import section in
- * view, nothing selected, no preview. `after` is the surface once the flow has
- * been walked - a conversation selected, the preview built, the acknowledgement
- * given, the Import button live.
+ * view, nothing selected, no preview. `after` is the reviewed selection, with
+ * the Import button live on the single-approval build.
  */
 
 /**
  * Waits for the automatic preview to have been built.
  *
- * The pattern is the preview SUMMARY's own shape - a session count, a message
- * count and a compaction count separated by the middot - rather than "some
- * paragraph with a number in it": the source cards also print a session count,
- * and a looser match would report the preview as built before it was.
+ * Use the current write gate or the older preview paragraph when comparing
+ * historical builds that required another checkbox after the read.
  */
 const PREVIEW_BUILT = `(() => {
+	const current = document.querySelector('[data-import-start]');
+	if (current) return !current.disabled;
 	const summary = [...document.querySelectorAll('p')].find((p) => /^\\d+ sessions? · \\d+ messages? · \\d+ compactions?$/.test(p.textContent.trim()));
 	return Boolean(summary);
 })()`;
@@ -261,11 +268,12 @@ const SCROLL_TO_SECTION = `(() => {
 })()`;
 
 /**
- * The one interaction a user makes to select a conversation: the row's title
- * button. The checkbox is a second way to the same toggle, and the operator
- * reaches for whichever they see first, so the rig presses the title.
+ * Current rows are full-size checkbox hit areas. The label and title-button
+ * fallbacks are only for the historical comparison builds.
  */
 const SELECT_A_ROW = `(() => {
+	const current = document.querySelector('[data-import-sessions] [role="checkbox"]:not(:disabled)');
+	if (current) { current.click(); return true; }
 	const box = [...document.querySelectorAll('[role="checkbox"]')].find((b) => !/^I understand/.test(b.getAttribute('aria-label') || ''));
 	if (!box) return false;
 	const row = box.closest('div.rounded-md');
@@ -514,7 +522,7 @@ const measureFlow = async (cdp) => {
 	}
 	await waitFor(cdp, PREVIEW_BUILT, "the preview to be built");
 
-	// 3. Acknowledge the copy - the gate the Import button holds shut.
+	// 3. A separate acknowledgement exists only on historical builds.
 	if ((await evaluate(cdp, importLive)) !== true) {
 		await step("tick the acknowledgement", TICK_ACKNOWLEDGEMENT);
 	}
@@ -594,8 +602,8 @@ const CLICK_IMPORT = `(() => {
  * The states round-1 review asked to see, each measured and captured.
  *
  * `pending` is the frame a user sees between selecting a row and the preview
- * arriving - the debounce window. It is a frame, not an inference: the spinner
- * is the only thing on screen that says the build is coming.
+ * arriving - the debounce window. The disabled Import action and its status
+ * distinguish that frame from the reviewed selection.
  */
 const captureStates = async (cdp, out) => {
 	const states = {};
@@ -626,7 +634,8 @@ const captureStates = async (cdp, out) => {
 	await openState(cdp, { complete: true });
 	await evaluate(cdp, SELECT_A_ROW);
 	await waitFor(cdp, PREVIEW_BUILT, "the automatic preview");
-	await evaluate(cdp, TICK_ACK);
+	if ((await evaluate(cdp, IMPORT_LIVE)) !== true)
+		await evaluate(cdp, TICK_ACK);
 	await waitFor(cdp, IMPORT_LIVE, "an enabled Import button");
 	await evaluate(cdp, CLICK_IMPORT);
 	await waitFor(

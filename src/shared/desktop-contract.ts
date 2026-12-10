@@ -653,19 +653,33 @@ const profileName = z
 const target = z
 	.object({ kind: z.enum(["agent", "team"]), name: profileName })
 	.strict();
-const importSourceName = z.enum(["claude", "codex", "omp"]);
+// The backend's adapter registry owns which sources exist. Match the fixed
+// sessions route's 16-character token bound without compiling in today's list.
+const importSourceName = z
+	.string()
+	.min(1)
+	.max(16)
+	.regex(/^[a-z][a-z0-9_-]*$/);
+const MAX_IMPORT_SESSIONS = 5000;
 /*
  * A selected-session map keyed by source. The backend caps the whole job at
  * 5,000 rows; the client states the same ceiling so a selection cannot grow a
  * body the control plane refuses after the user has waited for a preview.
  */
-const importSessionIds = z.record(
-	z.string(),
-	z.array(z.string().min(1).max(512)).max(5000),
-);
+const importSessionIds = z
+	.record(
+		importSourceName,
+		z.array(z.string().min(1).max(512)).max(MAX_IMPORT_SESSIONS),
+	)
+	.refine(
+		(ids) =>
+			Object.values(ids).reduce((total, rows) => total + rows.length, 0) <=
+			MAX_IMPORT_SESSIONS,
+	);
 const importRequestFields = {
-	sources: z.array(importSourceName).max(3).optional(),
+	sources: z.array(importSourceName).max(MAX_IMPORT_SESSIONS).optional(),
 	sessionIds: importSessionIds.optional(),
+	requireSourceScopedBatches: z.literal(true).optional(),
 	/*
 	 * Kept on the wire for the CLI/TUI and future callers, but the Settings
 	 * surface never sets it: no-default-all is enforced in the UI by requiring
@@ -676,7 +690,7 @@ const importRequestFields = {
 	includeClearedSegments: z.boolean().optional(),
 	includeMemory: z.boolean().optional(),
 	includeInstructions: z.boolean().optional(),
-	maxSessions: z.number().int().min(1).max(5000).optional(),
+	maxSessions: z.number().int().min(1).max(MAX_IMPORT_SESSIONS).optional(),
 };
 /**
  * The model a NEW conversation will be born on, picked on the draft pane.
@@ -11134,6 +11148,11 @@ function harnessImportBody(
 		include_cleared_segments: request.includeClearedSegments ?? false,
 		include_memory: request.includeMemory ?? true,
 		include_instructions: request.includeInstructions ?? true,
+		// An older core rejects this field before writing if discovery went
+		// stale across a serving-runtime change.
+		...(request.requireSourceScopedBatches === true
+			? { require_source_scoped_batches: true }
+			: {}),
 		...(request.maxSessions === undefined
 			? {}
 			: { max_sessions: request.maxSessions }),

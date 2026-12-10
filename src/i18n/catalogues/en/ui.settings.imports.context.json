@@ -15,7 +15,7 @@
 		"role": "Settings import surface",
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
-		"note": "Subheading above the three harness cards."
+		"note": "Accessible name of the compact source switcher. Choices come from the backend."
 	},
 	"ui.settings.imports.source_not_found": {
 		"role": "Settings import surface",
@@ -123,13 +123,13 @@
 		"role": "Settings import surface",
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
-		"note": "Explicitly select every visible session."
+		"note": "Compact bulk action: selects only matching conversations in the current source, not the whole import."
 	},
 	"ui.settings.imports.clear_all": {
 		"role": "Settings import surface",
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
-		"note": "Clear the current selection."
+		"note": "Compact bulk action: deselects only matching conversations in the current source. Hidden and other-source selections remain."
 	},
 	"ui.settings.imports.selected": {
 		"role": "Settings import surface",
@@ -183,7 +183,22 @@
 		"role": "Settings import surface",
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
-		"note": "Shown when import is attempted before preview."
+		"note": "Hint beside the selection count when no conversations are selected."
+	},
+	"ui.settings.imports.review_scope": {
+		"role": "Read-only preview summary beside the only import approval",
+		"note": "Names the exact reviewed count and all harnesses selected, not just the one being browsed.",
+		"placeholders": {
+			"sessions": "Number of selected conversations in the current preview",
+			"sources": "Already localized list of harness names (e.g. Claude Code and Codex)"
+		}
+	},
+	"ui.settings.imports.preview_changed": {
+		"role": "Warning when the source changed during selection",
+		"note": "The import is disabled because the preview no longer contains every selected conversation. Refresh rereads sources and removes entries no longer present."
+	},
+	"ui.settings.imports.details": {
+		"role": "Disclosure label for optional preview, progress, result or diagnostic details"
 	},
 	"ui.settings.imports.confirm_label": {
 		"role": "Settings import surface",
@@ -220,6 +235,13 @@
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
 		"note": "Count of sessions not yet started in a progress list."
+	},
+	"ui.settings.imports.progress_count": {
+		"role": "Live progress summary for a single import job across sources",
+		"placeholders": {
+			"completed": "Number of conversations handled so far",
+			"total": "Total number of conversations in the job"
+		}
 	},
 	"ui.settings.imports.cancel": {
 		"role": "Settings import surface",

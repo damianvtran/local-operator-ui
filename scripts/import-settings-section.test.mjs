@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
 /*
- * The STATEFUL Settings import container, driven end to end against a mocked
- * desktop API. The sibling `import-settings-view.test.mjs` proves the shipped
- * presentational gates; this file proves the sequencing that can only break
- * in the container: preview -> acknowledgement -> import, keeping a running
- * job's monitor when a source card is pressed, recovering from one failed job
- * read, and Refresh reloading both source cards and rows.
+ * The STATEFUL Settings import container. Timing tests substitute the imports
+ * API; compatibility tests take the real API through the preload contract to
+ * a synthetic wire peer. Both drive the shipped UI, proving which IDs are
+ * reviewed and written and how the screen recovers from stale responses.
  */
 
 const ROOT = process.cwd();
@@ -35,6 +33,9 @@ for (const key of Object.getOwnPropertyNames(dom.window)) {
 }
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
+// Radix sends a document event from its portal; Node's Event classes belong to a different realm.
+globalThis.Event = dom.window.Event;
+globalThis.CustomEvent = dom.window.CustomEvent;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.CSS = { escape: (value) => String(value) };
 dom.window.Element.prototype.scrollIntoView = () => {};
@@ -44,6 +45,7 @@ const bundle = await build({
 		contents: `
 			export { ImportSettingsSection } from "./src/renderer/src/features/settings/components/import-settings-section";
 			export { setLocale } from "./src/i18n/locale";
+			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
 		`,
 		loader: "tsx",
 		resolveDir: ROOT,
@@ -65,8 +67,10 @@ const bundle = await build({
 				}));
 				buildApi.onLoad({ filter: /.*/, namespace: "import-mock" }, () => ({
 					loader: "js",
+					resolveDir: ROOT,
 					contents: `
-							const mock = () => globalThis.__importMock;
+							import * as actual from "./src/renderer/src/features/settings/components/imports-api";
+							const mock = () => globalThis.__importMock ?? actual;
 							export const fetchImportSources = (...args) => mock().fetchImportSources(...args);
 							export const fetchImportSessions = (...args) => mock().fetchImportSessions(...args);
 							export const previewImport = (...args) => mock().previewImport(...args);
@@ -81,9 +85,12 @@ const bundle = await build({
 	write: false,
 });
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
-const { ImportSettingsSection, setLocale } = await import(
-	`file://${bundlePath}`
-);
+const {
+	ImportSettingsSection,
+	setLocale,
+	desktopEndpoint,
+	desktopRequestSchema,
+} = await import(`file://${bundlePath}`);
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
@@ -131,6 +138,11 @@ const secondSession = {
 	sourceId: "omp-two",
 	title: "Second conversation",
 	messageCount: 4,
+};
+const claudeSession = {
+	...sessions[0],
+	source: "claude",
+	title: "Claude conversation",
 };
 const preview = {
 	totalSessions: 1,
@@ -184,30 +196,41 @@ const running = {
 	updatedAt: 0,
 };
 
+const requestedCount = (request) =>
+	Object.values(request.sessionIds).flat().length;
 const makeMock = (overrides = {}) => {
-	const calls = { sources: 0, sessions: [], preview: 0, start: 0, job: 0 };
+	const calls = {
+		sources: 0,
+		sessions: [],
+		preview: [],
+		start: [],
+		job: 0,
+		cancel: [],
+	};
 	const mock = {
 		fetchImportSources: async () => {
 			calls.sources += 1;
-			return sources;
+			return { sources, supportsSourceScopedBatches: true };
 		},
 		fetchImportSessions: async (source) => {
 			calls.sessions.push(source);
-			return source === "omp" ? sessions : [];
+			return source === "omp" ? [...sessions, secondSession] : [claudeSession];
 		},
-		previewImport: async () => {
-			calls.preview += 1;
-			return preview;
+		previewImport: async (request) => {
+			calls.preview.push(request);
+			return { ...preview, totalSessions: requestedCount(request) };
 		},
-		startImport: async () => {
-			calls.start += 1;
+		startImport: async (request) => {
+			calls.start.push(request);
 			return "job-1";
 		},
 		fetchImportJob: async () => {
 			calls.job += 1;
-			return { ...running, result };
+			return { ...running, state: "done", completed: 1, result };
 		},
-		cancelImport: async () => undefined,
+		cancelImport: async (id) => {
+			calls.cancel.push(id);
+		},
 		...overrides,
 	};
 	return { mock, calls };
@@ -253,6 +276,7 @@ const unmount = async () => {
 
 beforeEach(async () => {
 	await unmount();
+	Reflect.deleteProperty(dom.window, "api");
 });
 
 after(async () => {
@@ -265,404 +289,677 @@ after(async () => {
 	}
 });
 
-test("preview, acknowledgement and import are a container gate", async () => {
+const row = (id) =>
+	[...host.querySelectorAll("[data-import-sessions] [role=checkbox]")].find(
+		(box) =>
+			document.getElementById(box.getAttribute("aria-labelledby"))
+				?.textContent === id,
+	);
+const selectFirst = () => click(row("First conversation"));
+const mounted = async (mock) => {
+	await mount(mock);
+	await waitFor(() => row("First conversation"), "initial sessions");
+};
+const importButton = () => host.querySelector("[data-import-start]");
+const ready = () =>
+	waitFor(() => importButton()?.disabled === false, "review ready");
+const setFilter = async (value) => {
+	const input = host.querySelector('input[type="search"]');
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			dom.window.HTMLInputElement.prototype,
+			"value",
+		).set.call(input, value);
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+};
+const chooseSource = async (label) => {
+	const picker = host.querySelector('[role="combobox"]');
+	await act(async () => {
+		picker.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	const option = [...document.body.querySelectorAll('[role="option"]')].find(
+		(node) => text(node).trim() === label,
+	);
+	assert.ok(option, `the source picker offers ${label}`);
+	await act(async () => {
+		option.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+};
+const jointRequest = {
+	sources: ["claude", "omp"],
+	sessionIds: { claude: ["omp-one"], omp: ["omp-one"] },
+};
+
+const deferred = () => {
+	let resolve;
+	const promise = new Promise((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+};
+
+test("one approval starts exactly the reviewed collection even on a double click", async () => {
 	const { mock, calls } = makeMock();
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	assert.equal(buttonContaining("Import 1 session"), undefined);
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => text(host).includes("1 selected"), "selection");
-	// The preview is built from the selection, so it arrives on its own.
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview",
-	);
-	assert.equal(buttonContaining("Import 1 session")?.disabled, true);
-	const boxes = host.querySelectorAll('[role="checkbox"]');
-	assert.ok(boxes.length >= 2);
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled",
-	);
-	await click(buttonContaining("Import 1 session"));
-	await waitFor(() => text(host).includes("Import result"), "result");
-	await waitFor(() => text(host).includes("New session target-one"), "target");
-	assert.equal(calls.start, 1);
-	assert.equal(calls.preview, 1);
-});
-
-test("a selection change builds the preview without the user asking", async () => {
-	const second = {
-		...sessions[0],
-		sourceId: "omp-two",
-		title: "Second conversation",
+	const start = deferred();
+	mock.startImport = (request) => {
+		calls.start.push(request);
+		return start.promise;
 	};
-	const { mock, calls } = makeMock({
-		fetchImportSessions: async () => [sessions[0], second],
-	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	assert.equal(calls.preview, 0);
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	// The preview is debounced, so a second row does not ask the core again
-	// for every tick of the selection.
-	await click(host.querySelectorAll('[role="checkbox"]')[1]);
-	await waitFor(() => calls.preview === 2, "rebuilt preview");
-	// An empty selection has nothing to preview, and asking for one is what
-	// used to be a silent no-op at the user.
-	await click(host.querySelectorAll('[role="checkbox"]')[1]);
-	await click(host.querySelectorAll('[role="checkbox"]')[0]);
+	await mounted(mock);
+	assert.equal(importButton(), null);
+	assert.equal(calls.preview.length, 0);
+	await selectFirst();
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	assert.equal(
+		calls.preview.length,
+		1,
+		"browsing another source kept the same preview",
+	);
+	assert.equal(
+		row("Claude conversation").getAttribute("aria-checked"),
+		"false",
+	);
+	await click(row("Claude conversation"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), jointRequest);
+	assert.ok(text(host).includes("2 sessions from Claude Code, omp"));
+	assert.equal(
+		host.querySelectorAll('[role="checkbox"]').length,
+		1,
+		"the only checkbox is selection, not approval",
+	);
+	const approve = importButton();
 	await act(async () => {
-		await sleep(600);
+		approve.click();
+		approve.click();
 	});
-	assert.equal(calls.preview, 2);
+	assert.deepEqual(calls.start, [jointRequest]);
+	assert.equal(
+		host.querySelector('[role="combobox"]').disabled,
+		true,
+		"writing locks the browse controls before a job ID returns",
+	);
+	await act(async () => start.resolve("job-1"));
+	await waitFor(() => text(host).includes("Import result"), "completion");
+	assert.equal(calls.start.length, 1);
 });
 
-test("a running job keeps its monitor when a source card is pressed", async () => {
-	const { mock, calls } = makeMock({
-		fetchImportJob: async () => ({ ...running }),
-	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => text(host).includes("1 selected"), "selection");
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview",
-	);
-	const boxes = host.querySelectorAll('[role="checkbox"]');
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled",
-	);
-	await click(buttonContaining("Import 1 session"));
-	await waitFor(
-		() => text(host).includes("Importing conversations"),
-		"progress",
-	);
-	const card = buttonContaining("Claude Code");
-	assert.ok(card);
-	assert.equal(card.disabled, true);
-	await click(card);
-	await act(async () => {
-		await sleep(120);
-	});
-	assert.equal(calls.start, 1);
-	assert.deepEqual(calls.sessions, ["omp"]);
-	assert.match(text(host), /Cancel import/);
+const wireSessions = [...sessions, secondSession, claudeSession].map((row) => ({
+	source: row.source,
+	source_id: row.sourceId,
+	title: row.title,
+	cwd: row.cwd,
+	created_ts: row.createdTs,
+	updated_ts: row.updatedTs,
+	message_count: row.messageCount,
+	compaction_count: row.compactionCount,
+	kind: row.kind,
+	availability: row.availability,
+	parent_source_id: row.parentSourceId,
+}));
+const bridgeBody = (sessionIds) => ({
+	sources: Object.keys(sessionIds),
+	session_ids: sessionIds,
+	all: false,
+	include_subagents: false,
+	include_cleared_segments: false,
+	include_memory: true,
+	include_instructions: true,
+	...(Object.keys(sessionIds).length > 1
+		? { require_source_scoped_batches: true }
+		: {}),
 });
+const ok = (result) => ({ status: 200, body: { result } });
 
-test("one failed job read is retried and clears its error on success", async () => {
-	let jobReads = 0;
-	const { mock, calls } = makeMock({
-		fetchImportJob: async () => {
-			jobReads += 1;
-			if (jobReads === 1) throw new Error("transient desktop read");
-			return { ...running, state: "done", result };
+const mountBridge = async ({ support, partial = false } = {}) => {
+	const calls = { preview: [], start: [], acceptedStarts: [] };
+	const capabilities = { support };
+	const oldCoreRefuses = (body) =>
+		capabilities.support !== true &&
+		Object.hasOwn(body, "require_source_scoped_batches");
+	const unrecognizedMarker = {
+		status: 422,
+		body: { detail: "Extra inputs are not permitted" },
+	};
+	let started = [];
+	dom.window.api = {
+		desktop: {
+			request: async (raw) => {
+				const request = desktopRequestSchema.parse(raw);
+				const endpoint = desktopEndpoint(request);
+				switch (request.op) {
+					case "imports.sources":
+						assert.equal(endpoint.method, "GET");
+						assert.equal(endpoint.path, "/v1/desktop/imports/sources");
+						return ok({
+							sources: sources.map(({ sessionCount, ...source }) => ({
+								...source,
+								session_count: sessionCount,
+							})),
+							...(capabilities.support === undefined
+								? {}
+								: { supports_source_scoped_batches: capabilities.support }),
+						});
+					case "imports.sessions":
+						return ok({
+							sessions: wireSessions.filter(
+								(row) => row.source === request.source,
+							),
+						});
+					case "imports.preview":
+						assert.equal(endpoint.path, "/v1/desktop/imports/preview");
+						calls.preview.push(endpoint.body);
+						if (oldCoreRefuses(endpoint.body)) return unrecognizedMarker;
+						return ok({
+							total_sessions: Object.values(endpoint.body.session_ids).flat()
+								.length,
+							total_messages: 4,
+							message_counts_estimated: true,
+							total_compactions: 1,
+							total_memory_records: 3,
+							projected_memory_tokens: 1250,
+							projected_global_tokens: 0,
+							warnings: [],
+							instruction_review_paths: ["/fixture/private/instructions.md"],
+						});
+					case "imports.start":
+						assert.equal(endpoint.method, "POST");
+						assert.equal(endpoint.path, "/v1/desktop/imports/jobs");
+						calls.start.push(endpoint.body);
+						if (oldCoreRefuses(endpoint.body)) return unrecognizedMarker;
+						calls.acceptedStarts.push(endpoint.body);
+						started = wireSessions.filter((row) =>
+							endpoint.body.session_ids[row.source]?.includes(row.source_id),
+						);
+						return ok({ job_id: "bridge-job" });
+					case "imports.status": {
+						const rows = started.map((row, index) => ({
+							source: row.source,
+							source_id: row.source_id,
+							target_session_id: index && partial ? "" : `target-${row.source}`,
+							outcome: index && partial ? "failed" : "imported",
+							messages: index && partial ? 0 : 4,
+							compactions: 0,
+							redactions: 0,
+							skipped: 0,
+							warnings:
+								index && partial
+									? ["Read failed at /fixture/private/transcript"]
+									: [],
+						}));
+						return ok({
+							job_id: "bridge-job",
+							state: "done",
+							phase: "done",
+							source: "",
+							session_id: "",
+							completed: rows.length,
+							total: rows.length,
+							results: rows,
+							warnings: [],
+							error: "",
+							started_at: 0,
+							updated_at: 0,
+							...(partial && {
+								result: {
+									job_id: "bridge-job",
+									state: "done",
+									sessions: rows,
+									messages: 4,
+									compactions: 0,
+									memory_imported: 0,
+									memory_skipped: 0,
+									memory_review_path: "",
+									instruction_review_path: "",
+									redactions: 0,
+									warnings: [],
+									error: "",
+								},
+							}),
+						});
+					}
+					default:
+						throw new Error(`Unexpected bridge op: ${request.op}`);
+				}
+			},
 		},
+	};
+	await mounted();
+	return { calls, capabilities };
+};
+
+const actionText = () => text(host.querySelector("[data-import-actions]"));
+const chooseClaude = async () => {
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+};
+
+test("older bridge never previews or starts duplicate IDs across sources", async () => {
+	const { calls } = await mountBridge();
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	assert.equal(
+		importButton(),
+		null,
+		"an inactive selection cannot be approved",
+	);
+	await click(row("Claude conversation"));
+	await ready();
+	assert.match(actionText(), /1 session from Claude Code/);
+	assert.doesNotMatch(actionText(), /\bomp\b/);
+	await chooseSource("omp");
+	assert.equal(
+		importButton().disabled,
+		true,
+		"the same ID needs a new preview for omp",
+	);
+	await ready();
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+	await chooseClaude();
+	await ready();
+	const omp = bridgeBody({ omp: ["omp-one"] });
+	const claude = bridgeBody({ claude: ["omp-one"] });
+	assert.deepEqual(calls.preview, [omp, claude, omp, claude]);
+	assert.deepEqual(calls.start, []);
+	await click(importButton());
+	await waitFor(
+		() => buttonContaining("Import more conversations"),
+		"legacy result",
+	);
+	assert.deepEqual(calls.start, [claude]);
+	await click(buttonContaining("Import more conversations"));
+	await waitFor(() => row("Claude conversation"), "reconciled Claude sessions");
+	await chooseSource("omp");
+	await ready();
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+});
+
+test("a modern bridge copies the reviewed duplicate IDs in one job and shows its partial outcome", async () => {
+	const { calls } = await mountBridge({ support: true, partial: true });
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	assert.equal(
+		importButton().disabled,
+		false,
+		"browsing does not change modern scope",
+	);
+	await click(row("Claude conversation"));
+	await ready();
+	assert.match(actionText(), /2 sessions from Claude Code, omp/);
+	assert.match(actionText(), /3 memory records · ~1,250 tokens/);
+	assert.match(actionText(), /Instructions saved for review/);
+	assert.doesNotMatch(actionText(), /\/fixture\/private/);
+	const body = bridgeBody(jointRequest.sessionIds);
+	assert.deepEqual(calls.preview.at(-1), body);
+	assert.deepEqual(calls.start, []);
+	await click(importButton());
+	await waitFor(
+		() => buttonContaining("Import more conversations"),
+		"partial result",
+	);
+	assert.deepEqual(calls.start, [body]);
+	assert.match(actionText(), /imported: 1, failed: 1/);
+	assert.ok(buttonContaining("Retry"));
+	assert.doesNotMatch(actionText(), /done|\/fixture\/private/);
+	assert.equal(host.querySelector("details").open, false);
+	assert.match(
+		text(host.querySelector("details")),
+		/\/fixture\/private\/transcript/,
+	);
+});
+
+test("a stale mixed approval cannot write against an older core; refresh narrows the scope", async () => {
+	const { calls, capabilities } = await mountBridge({ support: true });
+	await selectFirst();
+	await ready();
+	await chooseClaude();
+	await click(row("Claude conversation"));
+	await ready();
+	const staleBody = bridgeBody(jointRequest.sessionIds);
+	capabilities.support = "true"; // Only the JSON boolean true can enable a batch.
+	await click(importButton());
+	await waitFor(
+		() => actionText().includes("Could not start the import"),
+		"legacy rejection",
+	);
+	assert.deepEqual(calls.start, [staleBody]);
+	assert.deepEqual(
+		calls.acceptedStarts,
+		[],
+		"the legacy backend made no write",
+	);
+	const priorApproval = importButton();
+	const refresh = buttonContaining("Refresh");
+	await act(async () => {
+		refresh.click();
+		priorApproval.click();
 	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => text(host).includes("1 selected"), "selection");
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview",
+	assert.deepEqual(calls.start, [staleBody]);
+	await ready();
+	assert.match(actionText(), /1 session from Claude Code/);
+	const body = bridgeBody({ claude: ["omp-one"] });
+	assert.deepEqual(calls.preview.slice(-2), [staleBody, body]);
+	await click(importButton());
+	assert.deepEqual(calls.start, [staleBody, body]);
+	assert.deepEqual(calls.acceptedStarts, [body]);
+});
+
+test("search, bulk select and clear affect only matches in the current source", async () => {
+	const { mock, calls } = makeMock();
+	await mounted(mock);
+	await click(buttonContaining("Select all shown"));
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	await click(buttonContaining("Select all shown"));
+	await ready();
+	assert.equal(requestedCount(calls.preview.at(-1)), 3);
+	await chooseSource("omp");
+	await waitFor(() => row("First conversation"), "omp sessions");
+	assert.equal(row("First conversation").getAttribute("aria-checked"), "true");
+	await setFilter("/work/one");
+	assert.match(text(host), /No sessions match/);
+	await setFilter("First");
+	assert.equal(row("Second conversation"), undefined);
+	await click(buttonContaining("Clear shown"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), {
+		...jointRequest,
+		sessionIds: { claude: ["omp-one"], omp: ["omp-two"] },
+	});
+	await click(buttonContaining("Select all shown"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), {
+		...jointRequest,
+		sessionIds: { claude: ["omp-one"], omp: ["omp-one", "omp-two"] },
+	});
+});
+
+test("selection changes synchronously invalidate even the prior rendered approval", async () => {
+	const { mock, calls } = makeMock();
+	const second = deferred();
+	const previewRead = mock.previewImport;
+	mock.previewImport = async (request) => {
+		const reply = await previewRead(request);
+		return reply.totalSessions === 2 ? second.promise : reply;
+	};
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	const prior = importButton();
+	const choice = row("Second conversation");
+	await act(async () => {
+		choice.click();
+		prior.click();
+	});
+	assert.equal(
+		calls.start.length,
+		0,
+		"the old DOM cannot approve a newly changed selection",
 	);
-	const boxes = host.querySelectorAll('[role="checkbox"]');
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled",
+	assert.equal(importButton().disabled, true);
+	assert.match(text(host), /Building the preview/);
+	await waitFor(() => calls.preview.length === 2, "new review request");
+	await act(async () => second.resolve({ ...preview, totalSessions: 2 }));
+	await ready();
+	assert.equal(calls.start.length, 0, "a fresh review does not auto-start");
+});
+
+test("an out-of-order preview response cannot overwrite the current review", async () => {
+	const { mock, calls } = makeMock();
+	const first = deferred();
+	const second = deferred();
+	mock.previewImport = (request) => {
+		calls.preview.push(request);
+		return (calls.preview.length === 1 ? first : second).promise;
+	};
+	await mounted(mock);
+	await selectFirst();
+	await waitFor(() => calls.preview.length === 1, "in-flight first review");
+	await click(row("Second conversation"));
+	await waitFor(() => calls.preview.length === 2, "in-flight second review");
+	await act(async () =>
+		second.resolve({ ...preview, totalSessions: 2, totalMessages: 8 }),
 	);
-	await click(buttonContaining("Import 1 session"));
+	await ready();
+	await act(async () => first.resolve({ ...preview, totalMessages: 154 }));
+	assert.match(text(host), /2 sessions from omp/);
+	assert.match(text(host.querySelector("details")), /8 messages/);
+	assert.doesNotMatch(text(host), /154 messages/);
+	assert.equal(importButton().disabled, false);
+	assert.equal(calls.preview.length, 2);
+});
+
+test("a failed review is stable and Retry rebuilds it without rescanning stores", async () => {
+	const { mock, calls } = makeMock();
+	const previewRead = mock.previewImport;
+	mock.previewImport = async (request) => {
+		const value = await previewRead(request);
+		if (calls.preview.length === 1) throw new Error("preview refused");
+		return value;
+	};
+	await mounted(mock);
+	await selectFirst();
+	await waitFor(
+		() => text(host).includes("Could not build the preview"),
+		"inline error",
+	);
+	assert.equal(importButton().disabled, true);
+	await act(async () => sleep(320));
+	assert.equal(
+		calls.preview.length,
+		1,
+		"a settled failure does not retry on a loop",
+	);
+	const retry = buttonContaining("Retry");
+	assert.ok(retry.closest("[data-import-actions]"));
+	await click(retry);
+	await ready();
+	assert.equal(calls.preview.length, 2);
+	assert.equal(calls.sources, 1);
+	assert.doesNotMatch(text(host), /Could not build the preview/);
+});
+
+test("a short preview cannot start; Refresh reconciles missing IDs on inactive sources", async () => {
+	const { mock, calls } = makeMock();
+	const read = mock.fetchImportSessions;
+	let disappeared = false;
+	mock.fetchImportSessions = (source) => {
+		if (source !== "omp" || !disappeared) return read(source);
+		calls.sessions.push(source);
+		return Promise.resolve([secondSession]);
+	};
+	mock.previewImport = async (request) => {
+		calls.preview.push(request);
+		return {
+			...preview,
+			totalSessions:
+				requestedCount(request) -
+				(disappeared && request.sources.includes("omp") ? 1 : 0),
+		};
+	};
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	disappeared = true;
+	await click(row("Claude conversation"));
+	await waitFor(
+		() => text(host).includes("no longer available"),
+		"short preview warning",
+	);
+	assert.equal(importButton().disabled, true);
+	await click(importButton());
+	assert.equal(calls.start.length, 0);
+	await click(buttonContaining("Refresh"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), {
+		sources: ["claude"],
+		sessionIds: { claude: ["omp-one"] },
+	});
+	assert.deepEqual(calls.sessions.slice(0, 2), ["omp", "claude"]);
+	assert.deepEqual(calls.sessions.slice(2).sort(), ["claude", "omp"]);
+});
+
+test("start failure returns to the same review; only Import retries the write", async () => {
+	const { mock, calls } = makeMock();
+	const start = mock.startImport;
+	mock.startImport = async (request) => {
+		const job = await start(request);
+		if (calls.start.length === 1) throw new Error("job refused");
+		return job;
+	};
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await click(importButton());
+	await waitFor(
+		() => text(host).includes("Could not start the import"),
+		"start error",
+	);
+	assert.equal(importButton().disabled, false);
+	assert.equal(calls.preview.length, 1);
+	await click(importButton());
+	await waitFor(() => text(host).includes("Import result"), "retried job");
+	assert.deepEqual(calls.start, [calls.preview[0], calls.preview[0]]);
+});
+
+test("a failed job read keeps the running monitor and Retry reads progress only", async () => {
+	const { mock, calls } = makeMock();
+	mock.fetchImportJob = async () => {
+		calls.job += 1;
+		if (calls.job === 1) throw new Error("transient desktop read");
+		return { ...running, state: "done", result };
+	};
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await click(importButton());
 	await waitFor(
 		() => text(host).includes("Could not read import progress"),
 		"poll error",
 	);
-	await waitFor(
-		() => text(host).includes("Import result"),
-		"recovered result",
-		6000,
+	assert.match(text(host), /Cancel import/);
+	assert.equal(
+		host.querySelector('[role="combobox"]'),
+		null,
+		"browsing cannot drop the running monitor",
 	);
-	assert.equal(jobReads >= 2, true);
+	await click(buttonContaining("Retry"));
+	await waitFor(() => text(host).includes("Import result"), "recovered result");
+	assert.equal(calls.job, 2);
+	assert.equal(calls.start.length, 1);
 	assert.doesNotMatch(text(host), /Could not read import progress/);
 });
 
-test("Refresh reloads source cards and the active session list", async () => {
+test("cancel errors can be retried; a partial mixed-source job retains its rows and retries by review", async () => {
 	const { mock, calls } = makeMock();
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(buttonContaining("Refresh"));
+	let cancelled = false;
+	mock.cancelImport = async (id) => {
+		calls.cancel.push(id);
+		if (calls.cancel.length === 1) throw new Error("cancellation unavailable");
+		cancelled = true;
+	};
+	mock.fetchImportJob = async () =>
+		cancelled
+			? {
+					...running,
+					state: "cancelled",
+					completed: 1,
+					total: 2,
+					results: result.sessions,
+				}
+			: { ...running, source: "claude", total: 2, sessionId: "omp-one" };
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await chooseSource("Claude Code");
+	await waitFor(() => row("Claude conversation"), "Claude sessions");
+	await click(row("Claude conversation"));
+	await ready();
+	await click(importButton());
 	await waitFor(
-		() => calls.sources >= 2 && calls.sessions.length >= 2,
-		"refresh",
-		4000,
+		() => text(host).includes("0 of 2 sessions · Claude Code"),
+		"Claude progress",
 	);
-	assert.equal(calls.sources >= 2, true);
+	await click(buttonContaining("Cancel import"));
+	await waitFor(
+		() => text(host).includes("Could not cancel the import"),
+		"cancel failure",
+	);
+	const cancel = buttonContaining("Cancel import");
+	await act(async () => {
+		cancel.click();
+		cancel.click();
+	});
+	assert.deepEqual(calls.cancel, ["job-1", "job-1"]);
+	await waitFor(
+		() => text(host).includes("1 of 2 sessions"),
+		"partial result without nested report",
+	);
+	assert.match(text(host), /cancelled · 1 of 2 sessions/);
+	assert.match(text(host.querySelector("details")), /omp-one/);
+	await click(buttonContaining("Retry"));
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), jointRequest);
 	assert.equal(
-		calls.sessions.filter((source) => source === "omp").length >= 2,
-		true,
+		calls.start.length,
+		1,
+		"retry returns to review without a write",
 	);
 });
 
-/*
- * A LANGUAGE CHANGE RELOADS THE SOURCE CARDS. Their detail and availability
- * copy is rendered by the backend in its resolved language, and this section
- * holds them in component state rather than a react-query cache, so the
- * language-change query refresh cannot reach them: the section reloads on its
- * own when the locale store moves (fr census, row 1).
- */
-test("a language change reloads the source cards", async () => {
+test("Refresh and language changes reload discovery without default selection", async () => {
 	const { mock, calls } = makeMock();
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	assert.equal(calls.sources, 1, "the first mount reads the sources once");
+	await mounted(mock);
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => calls.sources === 2 && calls.sessions.length === 2,
+		"refresh",
+	);
+	assert.equal(importButton(), null);
 	try {
 		await act(async () => setLocale("fr"));
-		await waitFor(() => calls.sources >= 2, "the language-change reload");
-		await act(async () => sleep(120));
-		assert.equal(calls.sources, 2, "one reload per language change");
+		await waitFor(
+			() => calls.sources === 3 && calls.sessions.length === 3,
+			"locale reload",
+		);
+		assert.equal(calls.preview.length, 0);
 	} finally {
 		await act(async () => setLocale("en"));
 	}
 });
 
-/*
- * THE INTERLEAVING THAT WEDGED THE SCREEN. A selection change starts a second
- * build while the first is in flight (the debounce delays each build's start,
- * it does not serialize them), and the two responses can land in either order.
- * Before the request guard, the OLD response overwrote the newer preview and
- * signature, and the failure marker recorded by the newer attempt then stopped
- * the effect from ever rebuilding: a permanent "Building the preview..." with
- * the acknowledgement and Import disabled and no error to retry.
- */
-test("an out-of-order preview response cannot overwrite the current one", async () => {
-	const { mock, calls } = makeMock({
-		fetchImportSessions: async () => [sessions[0], secondSession],
-		previewImport: async (request) => {
-			calls.preview += 1;
-			const attempt = calls.preview;
-			const ids = request.sessionIds[request.sources[0]] ?? [];
-			// The FIRST request answers LAST.
-			await sleep(attempt === 1 ? 900 : 60);
-			return {
-				...preview,
-				totalSessions: ids.length,
-				totalMessages: ids.length === 2 ? 8 : 154,
-			};
-		},
-	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelectorAll('[role="checkbox"]')[0]);
-	await waitFor(() => calls.preview === 1, "first preview request");
-	await waitFor(() => text(host).includes("1 selected"), "first selection");
-	// Add the second row while the first build is still in flight.
-	await click(host.querySelectorAll('[role="checkbox"]')[1]);
-	await waitFor(() => calls.preview === 2, "second preview request");
-	// Let the older response land after the newer one.
-	await act(async () => {
-		await sleep(1500);
-	});
-	assert.equal(calls.preview, 2, "exactly one build per settled selection");
-	// The current selection's own numbers, not the superseded request's.
-	assert.match(text(host), /2 sessions · 8 messages/);
-	assert.doesNotMatch(text(host), /1 session · 154 messages/);
-	// `previewStale` is false: the acknowledgement is usable again.
-	const boxes = host.querySelectorAll('[role="checkbox"]');
-	const acknowledgement = boxes.item(boxes.length - 1);
-	assert.equal(acknowledgement.disabled, false);
-	await click(acknowledgement);
-	await waitFor(
-		() => buttonContaining("Import 2 sessions")?.disabled === false,
-		"import enabled",
-	);
-});
-
-/*
- * THE LATCH THAT OUTLIVED ITS PREVIEW. `onImportAnother` drops the preview but
- * used to keep the record of the failed attempt; re-selecting the SAME set
- * produces the same signature, so the build was never scheduled again and the
- * spinner stood forever. Reachable from the primary flow.
- */
-test("re-selecting the same set after an import builds a new preview", async () => {
+test("Import more resets the collection; selecting the same IDs requires a new review", async () => {
 	const { mock, calls } = makeMock();
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview",
-	);
-	const boxes = host.querySelectorAll('[role="checkbox"]');
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled",
-	);
-	await click(buttonContaining("Import 1 session"));
-	await waitFor(() => text(host).includes("Import result"), "result", 6000);
+	await mounted(mock);
+	await selectFirst();
+	await ready();
+	await click(importButton());
+	await waitFor(() => buttonContaining("Import more conversations"), "result");
 	await click(buttonContaining("Import more conversations"));
-	await waitFor(() => text(host).includes("0 selected"), "reset");
-	// The SAME source and the SAME ids as before: the same selection signature.
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(() => calls.preview === 2, "rebuilt preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview again",
-	);
-	const again = host.querySelectorAll('[role="checkbox"]');
-	await click(again.item(again.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled again",
-	);
-	assert.equal(calls.preview, 2);
-});
-
-/*
- * THE SAFETY INVARIANT UNDER AUTO-PREVIEW. A tick stated for one set of
- * conversations must not authorize a different set once the new preview
- * arrives: the acknowledgement is a statement about THAT copy.
- */
-test("a selection change clears the acknowledgement and disables Import", async () => {
-	const { mock, calls } = makeMock({
-		fetchImportSessions: async () => [sessions[0], secondSession],
-		previewImport: async (request) => {
-			calls.preview += 1;
-			const ids = request.sessionIds[request.sources[0]] ?? [];
-			return {
-				...preview,
-				totalSessions: ids.length,
-				totalMessages: ids.length === 2 ? 8 : 154,
-			};
-		},
-	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelectorAll('[role="checkbox"]')[0]);
-	await waitFor(() => calls.preview === 1, "automatic preview");
-	await waitFor(
-		() => text(host).includes("I understand these conversations"),
-		"preview",
-	);
-	let boxes = host.querySelectorAll('[role="checkbox"]');
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 1 session")?.disabled === false,
-		"enabled",
-	);
-	// Add a row: a different copy, so the acknowledgement must be re-stated.
-	await click(host.querySelectorAll('[role="checkbox"]')[1]);
-	await waitFor(() => calls.preview === 2, "rebuilt preview");
-	await waitFor(
-		() => text(host).includes("2 sessions · 8 messages"),
-		"preview",
-	);
-	boxes = host.querySelectorAll('[role="checkbox"]');
-	assert.equal(
-		boxes.item(boxes.length - 1).getAttribute("data-state"),
-		"unchecked",
-	);
-	assert.equal(
-		buttonContaining("Import 2 sessions")?.disabled,
-		true,
-		"the new preview does not re-arm the acknowledgement",
-	);
-	// Re-stating it is what re-enables the action.
-	await click(boxes.item(boxes.length - 1));
-	await waitFor(
-		() => buttonContaining("Import 2 sessions")?.disabled === false,
-		"enabled again",
-	);
-});
-
-/*
- * THE FAILURE WAS REPORTED IN THE WRONG PLACE. It lived only in the section
- * banner, which sits above the source cards and the session list; at the
- * preview block the operator saw a disabled acknowledgement and a grey Import
- * with nothing beside them saying why. The preview's failure now renders in
- * the preview block, next to the controls it explains, and Retry rebuilds.
- */
-test("a failed preview is stated where it happened and Retry rebuilds it", async () => {
-	let attempts = 0;
-	const { mock, calls } = makeMock({
-		previewImport: async () => {
-			calls.preview += 1;
-			attempts += 1;
-			if (attempts === 1) throw new Error("preview refused");
-			return preview;
-		},
-	});
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	await click(host.querySelector('[role="checkbox"]'));
-	await waitFor(
-		() => text(host).includes("Could not build the preview"),
-		"inline preview failure",
-	);
-	// ONE Retry: the preview failure is no longer duplicated in the section
-	// banner, which stays for source, session and job errors.
-	const retries = [...host.querySelectorAll("button")].filter(
-		(node) => node.textContent?.trim() === "Retry",
-	);
-	assert.equal(retries.length, 1);
-	// The failure and its Retry are in the block that holds the gate.
-	const block = retries[0].closest("div.rounded-lg");
-	assert.ok(block?.contains(retries[0]));
-	assert.match(text(host), /I understand these conversations/);
-	await click(retries[0]);
-	await waitFor(() => calls.preview === 2, "rebuilt preview");
-	await waitFor(
-		() => text(host).includes("1 session · 4 messages"),
-		"preview recovered",
-	);
-	assert.doesNotMatch(text(host), /Could not build the preview/);
-});
-
-/*
- * ONE CONTROL PER ROW, ONE TOGGLE PER CLICK. The row text used to be a second
- * button with the same action as the checkbox: two focus stops for one action,
- * and the second one did not expose the checked state. The text is now the
- * checkbox's label, so the row has one focusable control and the large pointer
- * target is preserved.
- */
-test("a row has one focus stop and its label toggles exactly once", async () => {
-	const { mock } = makeMock();
-	await mount(mock);
-	await waitFor(() => text(host).includes("First conversation"), "sessions");
-	const row = [...host.querySelectorAll("div.rounded-md")].find((node) =>
-		node.querySelector('[role="checkbox"]'),
-	);
-	assert.ok(row);
-	const checkbox = row.querySelector('[role="checkbox"]');
-	const label = row.querySelector("label");
-	assert.ok(checkbox);
-	assert.ok(label, "the row text is a label, not a second button");
-	assert.equal(
-		label.getAttribute("for"),
-		checkbox.id,
-		"the label is associated with the row's checkbox",
-	);
-	// (a) exactly one focusable control in the row.
-	const focusable = row.querySelectorAll(
-		'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-	);
-	assert.equal(focusable.length, 1);
-	assert.equal(focusable[0], checkbox);
-	// (b) one click on the label toggles exactly once.
-	await click(label);
-	await waitFor(() => text(host).includes("1 selected"), "selected once");
-	assert.equal(text(host).includes("2 selected"), false);
-	// (c) no double toggle: it goes back to empty in one more click.
-	await click(label);
-	await waitFor(() => text(host).includes("0 selected"), "deselected once");
+	await waitFor(() => row("First conversation"), "fresh sessions");
+	assert.equal(importButton(), null);
+	await selectFirst();
+	await ready();
+	assert.equal(calls.preview.length, 2);
+	assert.deepEqual(calls.preview[0], calls.preview[1]);
 });
