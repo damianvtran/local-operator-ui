@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "正在拉取……",
 	"ui.hub.teams.recency.created": "{when}创建",
 	"ui.hub.teams.recency.updated": "{when}更新",
+	"ui.hub.teams.subscription.description": "开启后，此组织的新团队会自动添加到此设备。关闭后，已添加的团队及其更新设置不变。",
+	"ui.hub.teams.subscription.label": "自动添加新团队",
+	"ui.hub.teams.subscription.load_failed": "无法加载自动添加团队的设置。",
+	"ui.hub.teams.subscription.loading": "正在加载自动添加团队的设置……",
+	"ui.hub.teams.subscription.save_failed": "无法确认更改。",
 	"ui.hub.teams.unnamed_team": "此团队"
 }

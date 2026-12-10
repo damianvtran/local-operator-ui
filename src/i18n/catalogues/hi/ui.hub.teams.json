@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "pull हो रहा है…",
 	"ui.hub.teams.recency.created": "{when} बनाया गया",
 	"ui.hub.teams.recency.updated": "{when} अपडेट किया गया",
+	"ui.hub.teams.subscription.description": "यह विकल्प चालू होने पर इस संगठन की नई टीमें इस डिवाइस पर अपने आप जुड़ जाएँगी। इसे बंद करने पर मौजूदा टीमें और उनके अपडेट की सेटिंग्स बनी रहेंगी।",
+	"ui.hub.teams.subscription.label": "नई टीमें अपने आप जोड़ें",
+	"ui.hub.teams.subscription.load_failed": "टीमें अपने आप जोड़ने की सेटिंग लोड नहीं हो सकी।",
+	"ui.hub.teams.subscription.loading": "टीमें अपने आप जोड़ने की सेटिंग लोड हो रही है…",
+	"ui.hub.teams.subscription.save_failed": "बदलाव की पुष्टि नहीं हो सकी।",
 	"ui.hub.teams.unnamed_team": "इस टीम"
 }

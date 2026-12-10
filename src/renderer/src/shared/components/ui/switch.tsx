@@ -49,9 +49,10 @@ export const Switch = forwardRef<
 			className={cn(
 				"pointer-events-none block size-4 rounded-full bg-ink-muted",
 				"transition-transform duration-fast ease-out-quart",
-				// The thumb still travels when disabled — its position is the value,
-				// not a hover affordance — but it takes the disabled ink.
-				"data-[state=checked]:translate-x-4",
+				// Checked moves toward inline end. The flex start mirrors in RTL,
+				// so physical positive X there would move the thumb off the track.
+				"data-[state=checked]:translate-x-4 rtl:data-[state=checked]:-translate-x-4",
+				// Disabled still conveys the value by thumb position, with disabled ink.
 				"data-[state=checked]:not-data-[disabled]:bg-on-accent",
 				"data-[disabled]:bg-ink-disabled",
 			)}
