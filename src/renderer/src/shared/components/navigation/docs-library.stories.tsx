@@ -676,7 +676,10 @@ const SUBAGENT_CHILD_STATUS: DesktopChildStatus = {
 	model: {
 		provider: "openai",
 		model_id: "gpt-5",
-		label: "gpt-5",
+		// Keep the selector distinct from the name so this story exercises the
+		// same child-status path as a live composer, not just its roster fallback.
+		label: "openai/gpt-5",
+		display_name: "GPT-5",
 	},
 	effort: "medium",
 	effort_choices: ["low", "medium", "high"],
