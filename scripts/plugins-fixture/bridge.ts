@@ -1,3 +1,5 @@
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { useEffect } from "react";
 import type {
 	DesktopRequest,
 	DesktopStreamEvent,
@@ -209,10 +211,41 @@ export const catalogue = [
 	),
 ];
 
+type FixtureValidation = "live" | "missing" | "unavailable";
+const live = () => "live" as const;
+
+// The fixture substitutes only the composer's stream report. Settings still
+// observes and consumes the canonical store's real validation receipt.
+export function useFixtureChatValidation(
+	sessionId?: string,
+	reply: (id: string) => FixtureValidation | Promise<FixtureValidation> = live,
+) {
+	const ticket = useCanonicalSessionsStore((state) =>
+		state.activeSessionId === sessionId && !state.activeDraftKey
+			? state.sessionValidationReceipt?.ticket
+			: undefined,
+	);
+	useEffect(() => {
+		if (!sessionId || !ticket) return;
+		let disposed = false;
+		void Promise.resolve(reply(sessionId)).then((outcome) => {
+			const store = useCanonicalSessionsStore.getState();
+			if (disposed || store.sessionValidationReceipt?.ticket !== ticket) return;
+			if (outcome === "missing") store.confirmSessionMissing(sessionId);
+			else if (outcome === "live") store.confirmSessionLive(sessionId);
+			else store.endSessionValidation(ticket, "refused");
+		});
+		return () => {
+			disposed = true;
+		};
+	}, [sessionId, ticket, reply]);
+}
+
 export function makeBridge({
 	rows = catalogue,
 	features = {},
 	url = "http://127.0.0.1:1",
+	instanceId = "fixture-daemon-1",
 	paired = true,
 	refused = "",
 	listFailures = 0,
@@ -225,6 +258,7 @@ export function makeBridge({
 	rows?: DesktopPlugin[];
 	features?: Record<string, number>;
 	url?: string;
+	instanceId?: string | null;
 	paired?: boolean;
 	refused?: string;
 	listFailures?: number;
@@ -235,15 +269,17 @@ export function makeBridge({
 	settleShelf?: (items: DesktopPlugin[]) => Promise<DesktopPlugin[]>;
 	aida?: {
 		enabled?: boolean;
+		name?: string | null;
 		sessionId?: string | null;
 		statusRefused?: boolean;
+		settleStatus?: (status: DesktopAidaState) => Promise<DesktopAidaState>;
 		openRefused?: boolean;
 		ensure?: () => Promise<string | null>;
 	};
 } = {}) {
 	const aidaState: DesktopAidaState = {
 		enabled: aida.enabled ?? true,
-		name: "Fixture Chief",
+		...(aida.name !== undefined ? { name: aida.name } : {}),
 		session_id: aida.sessionId === undefined ? AIDA_SESSION : aida.sessionId,
 		paused: false,
 		greeted: false,
@@ -292,6 +328,7 @@ export function makeBridge({
 	let backendStatus = {
 		state: "attached",
 		url,
+		instanceId,
 		pairing: { available: paired },
 	};
 	const statusListeners = new Set<(status: typeof backendStatus) => void>();
@@ -336,7 +373,11 @@ export function makeBridge({
 					case "aida.status":
 						return aida.statusRefused
 							? { status: 403, body: { detail: { code: "forbidden" } } }
-							: ok({ ...aidaState });
+							: ok(
+									aida.settleStatus
+										? await aida.settleStatus({ ...aidaState })
+										: { ...aidaState },
+								);
 					case "aida.control": {
 						if (request.action !== "open")
 							throw new Error(
@@ -478,8 +519,15 @@ export function makeBridge({
 		setAidaSession: (sessionId: string | null) => {
 			aidaState.session_id = sessionId;
 		},
-		switchBackend: (nextUrl: string) => {
-			backendStatus = { ...backendStatus, url: nextUrl };
+		switchBackend: (
+			nextUrl: string,
+			nextInstance = backendStatus.instanceId,
+		) => {
+			backendStatus = {
+				...backendStatus,
+				url: nextUrl,
+				instanceId: nextInstance,
+			};
 			for (const listener of statusListeners) listener(backendStatus);
 		},
 	};

@@ -16,7 +16,14 @@ import { useDocumentDirection } from "../../src/renderer/src/shared/i18n/use-doc
 import { useCanonicalSessionsStore } from "../../src/renderer/src/shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "../../src/renderer/src/shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "../../src/renderer/src/shared/store/ui-preferences-store";
-import { SESSION, catalogue, makeBridge, managedRow, mcpRow } from "./bridge";
+import {
+	SESSION,
+	catalogue,
+	makeBridge,
+	managedRow,
+	mcpRow,
+	useFixtureChatValidation,
+} from "./bridge";
 
 // The shipped route/stylesheet, around a wholly synthetic Desktop preload.
 // For geometry/interaction QA only; this is not the native shell or composer.
@@ -43,6 +50,7 @@ const rows =
 				);
 const { bridge } = makeBridge({
 	rows,
+	aida: { name: params.get("chief") ?? undefined },
 	features:
 		mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : { aida: 1 },
 	servers:
@@ -78,8 +86,11 @@ const { bridge } = makeBridge({
 });
 Object.assign(window, { api: bridge });
 
+const chatValidation = () => (mode === "missing-aida" ? "missing" : "live");
+
 function DraftProbe() {
 	const { sessionId } = useParams();
+	useFixtureChatValidation(sessionId, chatValidation);
 	const id = useCanonicalSessionsStore((state) =>
 		sessionId
 			? state.activeSessionId === sessionId && !state.activeDraftKey
@@ -112,10 +123,18 @@ function SettingsFixture() {
 		[{ path: "/chat/:sessionId?", element: <DraftProbe /> }],
 		background,
 	);
+	const open = useSettingsDialogStore((state) => state.open);
+	return (
+		<>
+			<div hidden={open}>{draft}</div>
+			{open && <SettingsFixturePanel />}
+		</>
+	);
+}
+
+function SettingsFixturePanel() {
 	const active = useCanonicalSessionsStore((state) => state.activeSessionId);
-	const { open, panel, request, showPanel, closeSettings } =
-		useSettingsDialogStore();
-	if (!open) return draft;
+	const { panel, request, showPanel, closeSettings } = useSettingsDialogStore();
 	const rail = (
 		<div className="flex w-52 shrink-0 flex-col">
 			<SettingsSidebar

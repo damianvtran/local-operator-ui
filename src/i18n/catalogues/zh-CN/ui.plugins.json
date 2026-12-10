@@ -42,5 +42,6 @@
 	"ui.plugins.docs_only": "仅提供文档",
 	"ui.plugins.gcloud_setup": "在对话中配置gcloud",
 	"ui.plugins.gcloud_note": "登录Google Cloud CLI不会连接Gmail。",
-	"ui.plugins.setup_draft_busy": "首席助理的对话中已有草稿。完成或清除草稿后重试。"
+	"ui.plugins.setup_draft_busy": "首席助理的对话中已有草稿。完成或清除草稿后重试。",
+	"ui.plugins.setup_with_chief": "与{name}一起配置"
 }

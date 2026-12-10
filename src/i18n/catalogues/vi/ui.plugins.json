@@ -42,5 +42,6 @@
 	"ui.plugins.docs_only": "Chỉ có tài liệu",
 	"ui.plugins.gcloud_setup": "Thiết lập gcloud qua trò chuyện",
 	"ui.plugins.gcloud_note": "Đăng nhập Google Cloud CLI không kết nối Gmail.",
-	"ui.plugins.setup_draft_busy": "Cuộc trò chuyện với chánh văn phòng đã có bản nháp. Hoàn tất hoặc xóa bản nháp rồi thử lại."
+	"ui.plugins.setup_draft_busy": "Cuộc trò chuyện với chánh văn phòng đã có bản nháp. Hoàn tất hoặc xóa bản nháp rồi thử lại.",
+	"ui.plugins.setup_with_chief": "Thiết lập cùng {name}"
 }

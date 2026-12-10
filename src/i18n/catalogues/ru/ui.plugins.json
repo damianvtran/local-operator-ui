@@ -42,5 +42,6 @@
 	"ui.plugins.docs_only": "Только документация",
 	"ui.plugins.gcloud_setup": "Настроить gcloud в чате",
 	"ui.plugins.gcloud_note": "Вход в Google Cloud CLI не подключает Gmail.",
-	"ui.plugins.setup_draft_busy": "В чате координатора уже есть черновик. Завершите или удалите его и попробуйте снова."
+	"ui.plugins.setup_draft_busy": "В чате координатора уже есть черновик. Завершите или удалите его и попробуйте снова.",
+	"ui.plugins.setup_with_chief": "Настроить ({name} поможет)"
 }
