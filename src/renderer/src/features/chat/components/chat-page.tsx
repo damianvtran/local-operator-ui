@@ -5600,7 +5600,6 @@ function SessionPanel({
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
-								draftKey={draftKey}
 								deviceSlot={
 									<ChatDeviceSlot
 										sessionId={undefined}

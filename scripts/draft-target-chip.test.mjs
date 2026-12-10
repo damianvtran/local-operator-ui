@@ -15,6 +15,7 @@
  */
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -122,8 +123,10 @@ const bundle = await build({
 			export { ChatHeaderDraftTarget, ChatSplashTarget } from "./src/renderer/src/features/chat/components/chat-header-draft-target";
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { FILES_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
+			export { useMessageInput } from "./src/renderer/src/shared/hooks/use-message-input";
+			export { DesktopNavigationRouter } from "./src/renderer/src/shared/components/navigation/desktop-navigation-router";
 			export { useCanonicalSessionsStore, admitChatDraft } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { useConversationInputStore, withAttachmentIntake } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
@@ -174,6 +177,7 @@ const {
 	ChatHeader,
 	ChatHeaderDraftTarget,
 	ChatSplashTarget,
+	DesktopNavigationRouter,
 	FILES_CANVAS_TAB,
 	QueryClient,
 	QueryClientProvider,
@@ -194,7 +198,9 @@ const {
 	useCanvasStore,
 	useCanonicalSessionsStore,
 	useConversationInputStore,
+	useMessageInput,
 	useUiPreferencesStore,
+	withAttachmentIntake,
 } = await import(pathToFileURL(bundlePath).href);
 const React = await import("react");
 const { act } = React;
@@ -346,6 +352,135 @@ test("choosing the default clears the target, keeps the text, and the create nam
 	const create = requests.find((request) => request.op === "sessions.create");
 	assert.ok(create, "the send created a session");
 	assert.equal("target" in create, false, "a default create carries no target");
+});
+
+const TEAM = { kind: "team", name: "lopdev" };
+const DRAFT_MODEL = {
+	provider: "fixture-provider",
+	model_id: "fixture-model",
+	reasoning_effort: "high",
+	fast_mode: true,
+};
+const DRAFT_FILE = { id: "draft-file", path: "/tmp/notes.txt" };
+const DRAFT_REPLY = { id: "draft-reply", text: "an earlier message", index: 1 };
+
+function setDraftChoicesAndChips(key) {
+	store().setDraftModel(key, DRAFT_MODEL);
+	store().setDraftPeer(key, "fixture-peer");
+	store().setDraftTemporary(key, true);
+	input().addAttachment(key, DRAFT_FILE);
+	input().addReply(key, DRAFT_REPLY);
+}
+
+function composeDraft(key, text) {
+	setDraftChoicesAndChips(key);
+	input().setCurrentInput(key, text, 5);
+}
+
+function assertDraftPayload(key, text) {
+	const row = input().inputByConversation[key];
+	assert.equal(row?.currentInput, text);
+	assert.deepEqual(row?.attachments, [DRAFT_FILE]);
+	assert.deepEqual(row?.replies, [DRAFT_REPLY]);
+	assert.equal(row?.unredactedChars, 5);
+	assert.deepEqual(store().drafts[key]?.model, DRAFT_MODEL);
+	assert.equal(store().drafts[key]?.peer, "fixture-peer");
+	assert.equal(store().drafts[key]?.temporary, true);
+}
+
+test("retargeting moves draft choices and payload without reusing runtime or request identity", () => {
+	reset();
+	const from = store().stageDraft();
+	composeDraft(from, "a draft worth keeping");
+	store().updateDraft(from, { warmId: "old-warm", draftRequestId: "old-mint" });
+	const source = store().drafts[from];
+	const key = store().restageDraft(TEAM);
+	assertDraftPayload(key, "a draft worth keeping");
+	const restaged = store().drafts[key];
+	assert.equal(restaged.warmId, undefined);
+	assert.notEqual(restaged.draftRequestId, source.draftRequestId);
+	assert.notEqual(restaged.createRequestId, source.createRequestId);
+	assert.notEqual(restaged.admissionRequestId, source.admissionRequestId);
+	assert.equal(input().getCurrentInput(from), "");
+	assert.equal(input().inputByConversation[from]?.attachments?.length ?? 0, 0);
+	assert.equal(store().drafts[from]?.model, undefined);
+
+	const defaultKey = store().restageDraft(undefined);
+	assert.match(defaultKey, BARE_DRAFT_KEY);
+	assert.equal(store().drafts[defaultKey].target, undefined);
+	assertDraftPayload(defaultKey, "a draft worth keeping");
+});
+
+test("retargeting a composed draft leaves an occupied or pending team draft untouched", () => {
+	for (const occupy of [
+		(key) => input().setCurrentInput(key, "another draft's work"),
+		(key) =>
+			input().addAttachment(key, { id: "other", path: "/tmp/other.txt" }),
+		(key) => store().setDraftModel(key, DRAFT_MODEL),
+		(key) => store().updateDraft(key, { pending: true }),
+		(key) => store().updateDraft(key, { sessionId: "abcdefabcdef" }),
+	]) {
+		reset();
+		const existing = store().stageDraft(TEAM);
+		occupy(existing);
+		const existingDraft = store().drafts[existing];
+		const existingInput = input().inputByConversation[existing];
+		const from = store().stageDraft();
+		composeDraft(from, "active work");
+		const moved = store().restageDraft(TEAM);
+		assert.notEqual(moved, existing);
+		assert.deepEqual(store().drafts[moved].target, TEAM);
+		assertDraftPayload(moved, "active work");
+		assert.equal(store().drafts[existing] === existingDraft, true);
+		assert.equal(input().inputByConversation[existing] === existingInput, true);
+	}
+});
+
+test("attachment reads in flight keep their originating draft ownership", async () => {
+	reset();
+	const existing = store().stageDraft(TEAM);
+	const from = store().stageDraft();
+	composeDraft(from, "active work");
+	const fromFile = { id: "from-file", path: "/tmp/from.txt" };
+	const teamFile = { id: "team-file", path: "/tmp/team.txt" };
+	await withAttachmentIntake(existing, () =>
+		withAttachmentIntake(from, async () => {
+			const moved = store().restageDraft(TEAM);
+			assert.notEqual(moved, existing, "the team's intake reserves its key");
+			assert.ok(store().drafts[from], "the original intake still owns its key");
+			await Promise.resolve();
+			input().addAttachment(from, fromFile);
+			input().addAttachment(existing, teamFile);
+			assert.deepEqual(input().inputByConversation[from].attachments, [
+				fromFile,
+			]);
+			assert.deepEqual(input().inputByConversation[existing].attachments, [
+				teamFile,
+			]);
+			assertDraftPayload(moved, "active work");
+		}),
+	);
+});
+
+test("an untouched draft can still open a team's existing unsent draft", () => {
+	reset();
+	const existing = store().stageDraft(TEAM);
+	composeDraft(existing, "saved work");
+	store().stageDraft();
+	assert.equal(store().restageDraft(TEAM), existing);
+	assertDraftPayload(existing, "saved work");
+});
+
+test("a same-target slash pick consumes an explicit empty tail without remounting", () => {
+	reset();
+	const key = store().stageDraft(TEAM);
+	input().setCurrentInput(key, "/team lopdev");
+	const revision = input().inputByConversation[key].textRevision ?? 0;
+	assert.equal(store().restageDraft(TEAM, ""), key);
+	assert.equal(input().getCurrentInput(key), "");
+	assert.ok(input().inputByConversation[key].textRevision > revision);
+	const fresh = store().stageDraft(TEAM, true);
+	assert.equal(store().restageDraft(TEAM), fresh);
 });
 
 // ------------------------------------------------------------------ mounted chip
@@ -742,9 +877,16 @@ test("ChatHeaderDraftTarget shows search input when combined roster exceeds 8 ro
 	}
 });
 
-test("ChatSplashTarget renders 1-click recent team quick-pick chips and hides them once a draft is typed", async () => {
+const { HashRouter, MemoryRouter, useNavigate } = await import(
+	"react-router-dom"
+);
+
+test("ChatSplashTarget keeps suggestions available after typing and reopens the retargeted draft through Back", async () => {
 	reset();
-	const draftKey = store().stageDraft(undefined, true);
+	window.history.replaceState(null, "", "#/chat");
+	const other = store().stageDraft(undefined, true);
+	input().setCurrentInput(other, "independent work");
+	store().stageDraft(undefined, true);
 	useUiPreferencesStore.setState({
 		profileRecents: { agent: [], team: ["lopdev"] },
 	});
@@ -758,40 +900,67 @@ test("ChatSplashTarget renders 1-click recent team quick-pick chips and hides th
 	client.setQueryData(["desktop", "profiles"], PROFILES);
 	client.setQueryData(["desktop", "teams"], TEAMS);
 	const root = createRoot(container);
-	const renderSplash = async (target) => {
+	let navigate;
+	function ComposerField({ draftKey }) {
+		const composer = useMessageInput({
+			conversationId: draftKey,
+			draftUnredacted: () => 5,
+		});
+		return React.createElement("textarea", {
+			ref: composer.textareaRef,
+			value: composer.inputValue,
+			onChange: (event) => composer.setInputValue(event.target.value),
+		});
+	}
+	function ActiveDraftSplash() {
+		navigate = useNavigate();
+		const draftKey = useCanonicalSessionsStore((state) => state.activeDraftKey);
+		const draft = useCanonicalSessionsStore((state) => state.drafts[draftKey]);
+		if (!draft) return null;
+		return React.createElement(
+			React.Fragment,
+			{ key: draftKey },
+			React.createElement(ChatSplashTarget, {
+				target: draft.target,
+				capabilities: CAPABILITIES,
+				busy: Boolean(draft.pending),
+				deviceSlot: React.createElement("button", {
+					"data-splash-device": "",
+				}),
+			}),
+			React.createElement(ComposerField, { draftKey }),
+		);
+	}
+	const quickTeam = () =>
+		container.querySelector('[data-splash-recent-team="lopdev"]');
+	const composerText = () => container.querySelector("textarea")?.value;
+	try {
 		await act(async () => {
 			root.render(
 				React.createElement(
 					QueryClientProvider,
 					{ client },
-					React.createElement(ChatSplashTarget, {
-						target,
-						capabilities: CAPABILITIES,
-						draftKey,
-						deviceSlot: React.createElement("button", {
-							"data-splash-device": "",
-						}),
-					}),
+					React.createElement(
+						HashRouter,
+						{
+							future: { v7_startTransition: true, v7_relativeSplatPath: true },
+						},
+						React.createElement(
+							DesktopNavigationRouter,
+							null,
+							React.createElement(ActiveDraftSplash),
+						),
+					),
 				),
 			);
 		});
-	};
-	try {
-		await renderSplash(undefined);
-		for (
-			let tick = 0;
-			tick < 40 &&
-			!container.querySelector('[data-splash-recent-team="lopdev"]');
-			tick += 1
-		)
+		for (let tick = 0; tick < 40 && !quickTeam(); tick += 1)
 			await act(async () => new Promise((done) => setTimeout(done, 5)));
 		assert.ok(
 			container.querySelector("[data-splash-device]"),
 			"multi-device slot sits beside the primary splash selector",
 		);
-		const quickChip = container.querySelector(
-			'[data-splash-recent-team="lopdev"]',
-		);
+		const quickChip = quickTeam();
 		assert.ok(quickChip, "recent team quick-pick chip renders");
 		assert.equal(quickChip.getAttribute("aria-pressed"), "false");
 
@@ -805,29 +974,64 @@ test("ChatSplashTarget renders 1-click recent team quick-pick chips and hides th
 		});
 
 		// Re-clicking active quick-pick chip toggles back to default.
-		await renderSplash({ kind: "team", name: "lopdev" });
-		const activeChip = container.querySelector(
-			'[data-splash-recent-team="lopdev"]',
-		);
-		assert.equal(activeChip.getAttribute("aria-pressed"), "true");
+		const activeChip = quickTeam();
+		assert.equal(activeChip?.getAttribute("aria-pressed"), "true");
 		await act(async () => {
 			activeChip.click();
 		});
 		assert.equal(store().drafts[store().activeDraftKey]?.target, undefined);
 
-		// Typing in the composer hides the quiet quick-pick row while keeping the primary picker.
+		// The real composer hook writes to the active key after the blank toggles.
+		const sourceKey = store().activeDraftKey;
 		await act(async () => {
-			input().setCurrentInput(draftKey, "Draft prompt");
+			setDraftChoicesAndChips(sourceKey);
+			const field = container.querySelector("textarea");
+			const { set } = Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			);
+			set.call(field, "Draft prompt");
+			field.dispatchEvent(new Event("input", { bubbles: true }));
 		});
-		assert.equal(
-			container.querySelector("[data-lo-splash-recent-teams]"),
-			null,
-			"quick-pick chips yield once the user starts typing",
-		);
+		assertDraftPayload(sourceKey, "Draft prompt");
+		assert.equal(composerText(), "Draft prompt");
 		assert.ok(
-			container.querySelector("[data-draft-target-chip]"),
-			"primary splash selector remains mounted",
+			quickTeam(),
+			"recent team quick-pick stays available after typing",
 		);
+		await act(async () => quickTeam().click());
+		const pickedKey = store().activeDraftKey;
+		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "true");
+		assert.deepEqual(store().drafts[pickedKey]?.target, TEAM);
+		assertDraftPayload(pickedKey, "Draft prompt");
+		assert.equal(composerText(), "Draft prompt");
+		assert.ok(container.querySelector("[data-draft-target-chip]"));
+
+		// Stage the other draft before routing, like the sidebar. The same-hash
+		// history entry must remember the key selected by the click above.
+		await act(async () => {
+			store().openDraft(other);
+			navigate("/chat");
+		});
+		assert.equal(store().activeDraftKey, other);
+		assert.equal(composerText(), "independent work");
+		await act(async () => {
+			const pop = once(window, "popstate", {
+				signal: AbortSignal.timeout(500),
+			});
+			navigate(-1);
+			await pop;
+		});
+		assert.equal(store().activeDraftKey, pickedKey);
+		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "true");
+		assertDraftPayload(pickedKey, "Draft prompt");
+		assert.equal(composerText(), "Draft prompt");
+
+		await act(async () => quickTeam().click());
+		const defaultKey = store().activeDraftKey;
+		assert.equal(quickTeam()?.getAttribute("aria-pressed"), "false");
+		assertDraftPayload(defaultKey, "Draft prompt");
+		assert.equal(composerText(), "Draft prompt");
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();
@@ -838,7 +1042,6 @@ test("ChatSplashTarget renders 1-click recent team quick-pick chips and hides th
 // ------------------------------------------------ minimal top-bar ChatHeader
 
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { MemoryRouter } = await import("react-router-dom");
 
 function renderMinimalHeader(props = {}) {
 	const markup = renderToStaticMarkup(
@@ -1198,7 +1401,6 @@ test("subtle new-chat splash triggers use ghost rest chrome and drop repeated qu
 					React.createElement(ChatSplashTarget, {
 						target: undefined,
 						capabilities: CAPABILITIES,
-						draftKey: "draft:subtle",
 						deviceSlot: React.createElement(
 							"button",
 							{ type: "button", "data-test-device-btn": "" },

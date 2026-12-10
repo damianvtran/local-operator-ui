@@ -26,6 +26,8 @@ import {
  */
 import {
 	type ConversationInputState,
+	composerHasUnsentPayload,
+	hasPendingAttachmentIntake,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -5960,11 +5962,9 @@ type CanonicalSessionsState = {
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
-	 * Re-stage the pane's ACTIVE draft under a picked identity, carrying the
-	 * box's text across the key flip. See the action's own comment for why the
-	 * flip is a remount and why the text has to move with it (issue #780).
-	 * `undefined` re-stages a bare (default-agent) draft: the New chat header's
-	 * target chip offers "Default agent" as a way back from a picked identity.
+	 * Re-stage the active unsent draft, carrying its composer and choices across
+	 * the key flip. An explicit `carry` is the slash command's remaining text.
+	 * `undefined` as the target selects the default agent.
 	 */
 	restageDraft: (target: ChatTarget | undefined, carry?: string) => string;
 	/**
@@ -5980,13 +5980,8 @@ type CanonicalSessionsState = {
 	 * new-chat composer, or it is discarded" is a rule about the DRAFT, so it
 	 * lives where drafts and their composer rows already meet.
 	 *
-	 * THE MOVE IS THE WHOLE-ROW ONE (`returnInFlight`), not the text-only flip
-	 * `restageDraft` performs (agent review round 1, R1-1): the box holds chips as
-	 * well as words (`inputByConversation[key].attachments`), and a reader whose
-	 * file followed them to a dead conversation would lose it while the words came
-	 * home. The same primitive carries the retired-draft payload, so "the user's
-	 * payload" answers with one list everywhere. It is a MOVE: the source row is
-	 * deleted, which is what clears the old key.
+	 * `returnInFlight` also hands back a send claim from the dead conversation.
+	 * A normal `restageDraft` moves only the unsent composer, not that claim.
 	 *
 	 * AND IT CLEARS THE SELECTION (QA round 1, Q1). Staging alone left
 	 * `activeSessionId` (and the route) naming the dead conversation, so a reload
@@ -6736,33 +6731,33 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-/**
- * Move the composer's TEXT from one identity to another, once.
- *
- * THE ONE EXPRESSION for a key flip that must not lose what the user typed
- * (issue #780): the box's value lives under the identity the pane carried, and a
- * flip to a new identity is a remount that reads the NEW key. `carry` is text the
- * caller has already decided survives the gesture (a picker's spliced tail);
- * absent, the box as it stands is carried. A move, never a copy - the source is
- * cleared, so the old key cannot resurrect the words if it is ever opened again
- * (`openDraft`). The target is written only when there is something to write, so
- * a gesture with an empty box does not materialise a row for the new key.
- *
- * TEXT ONLY, deliberately: this is the picker/re-stage flip, where the caller
- * hands over words and the box follows the same draft. A gesture that promises
- * the whole box - the missing notice's way out - uses the store's own
- * whole-row move (`returnInFlight`, see `startNewChat`) rather than growing a
- * second payload rule here (agent review round 1, R1-1).
- */
-function carryComposerText(
-	from: string | null | undefined,
-	to: string,
-	carry?: string,
-): void {
-	const input = useConversationInputStore.getState();
-	const text = carry ?? (from ? input.getCurrentInput(from) : "");
-	if (text) input.setComposerText(to, text);
-	if (from && from !== to) input.setComposerText(from, "");
+function targetDraftKey(target: ChatTarget): string {
+	return `draft:${target.kind}:${target.name}`;
+}
+
+function hasDraftChoices(draft: ChatDraft | undefined): boolean {
+	return !!(draft?.model !== undefined || draft?.peer || draft?.temporary);
+}
+
+function hasDraftAdmission(
+	draft: ChatDraft | undefined,
+	input: ConversationInputState | undefined,
+): boolean {
+	return !!(
+		draft?.sessionId ||
+		draft?.pending ||
+		draft?.earlyAdmitted ||
+		draft?.admissionAttempted ||
+		input?.inFlight
+	);
+}
+
+function hasDraftRetry(draft: ChatDraft | undefined): boolean {
+	return !!(
+		draft?.error ||
+		draft?.submittedText !== undefined ||
+		draft?.undelivered
+	);
 }
 
 /**
@@ -9383,8 +9378,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {
-				const stable =
-					!fresh && target ? `draft:${target.kind}:${target.name}` : null;
+				const stable = !fresh && target ? targetDraftKey(target) : null;
 				const key = stable ?? `draft:${crypto.randomUUID()}`;
 				const existing = get().drafts[key];
 				/*
@@ -9468,47 +9462,93 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}));
 				return key;
 			},
-			/*
-			 * RE-STAGE THE PANE'S DRAFT UNDER A PICKED IDENTITY, CARRYING THE BOX'S
-			 * TEXT (issue #780).
-			 *
-			 * The same act the sidebar's "New chat with <team>" performs through
-			 * `stageDraft({kind, name})` — with one addition the picking pane forces:
-			 * the user is standing ON a draft, mid-composition, and the stage flips
-			 * the pane's identity (`draft:<uuid>` -> `draft:<kind>:<name>`), which is
-			 * a REMOUNT. The composer reads its text from `conversation-input-store`
-			 * under the NEW key, so prose left behind under the old one would vanish
-			 * from the box at the exact moment the user picks their team — the text
-			 * is where it was, but the pane is not (`panelIdentityFor`, "THE FLIP IS
-			 * A REMOUNT").
-			 *
-			 * `carry` is the text the CALLER has already decided survives the
-			 * gesture: the composer's pick splices the command token out and passes
-			 * the rest, the dispatcher passes the tail of `/team <name> <tail>`.
-			 * `undefined` (the picker dialog's pick, which never re-parses the
-			 * draft) carries the box as it stands. The store does not parse drafts.
-			 *
-			 * The source row's text is CLEARED — a move, not a copy: leaving the
-			 * old key holding a token whose command has just been consumed would
-			 * resurrect it the next time that key is opened (`openDraft`). A row the
-			 * stage REUSES (`draft:<kind>:<name>` already exists) keeps its own text
-			 * when nothing is carried, and is overwritten only by text the user is
-			 * looking at right now.
-			 */
 			restageDraft: (target, carry) => {
-				const from = get().activeDraftKey;
-				/*
-				 * NO TARGET IS A FRESH BARE DRAFT, never the source row reused: a
-				 * bare draft's key is a `draft:<uuid>` mint, and `stageDraft()` with
-				 * no target mints one, so "back to the default agent" lands on a row
-				 * that carries no `target` and the first send creates a default
-				 * session (`sessions.create` omits `target`).
-				 */
-				const key = get().stageDraft(target);
-				// The flip is a remount; `carryComposerText` is the one expression that
-				// moves the box with it (its own note carries the why and the source's
-				// clear).
-				carryComposerText(from, key, carry);
+				const state = get();
+				const from = state.activeDraftKey;
+				const source = from ? state.drafts[from] : undefined;
+				const input = useConversationInputStore.getState();
+				const sourceInput = from ? input.inputByConversation[from] : undefined;
+				if (from && source) {
+					// The picker only re-addresses unsent input, never a live send or
+					// text marked volatile by credential capture.
+					if (
+						hasDraftAdmission(source, sourceInput) ||
+						sourceInput?.volatilePendingText
+					)
+						return from;
+					if (
+						source.target?.kind === target?.kind &&
+						source.target?.name === target?.name
+					) {
+						// Same target needn't remount. An empty slash tail is still a write.
+						if (carry !== undefined) input.setComposerText(from, carry);
+						return from;
+					}
+				}
+
+				const stable = target ? targetDraftKey(target) : null;
+				const existing = stable ? state.drafts[stable] : undefined;
+				const existingInput = stable
+					? input.inputByConversation[stable]
+					: undefined;
+				const reserved =
+					hasDraftAdmission(existing, existingInput) ||
+					existingInput?.volatilePendingText ||
+					(stable !== null && hasPendingAttachmentIntake(stable));
+				// An untouched box can still open the team's saved draft. Once the
+				// source has work, never merge two independently composed boxes.
+				if (
+					stable &&
+					!reserved &&
+					carry === undefined &&
+					!hasDraftChoices(source) &&
+					!composerHasUnsentPayload(sourceInput)
+				)
+					return state.stageDraft(target);
+				const occupied =
+					reserved ||
+					hasDraftChoices(existing) ||
+					composerHasUnsentPayload(existingInput) ||
+					existing?.warmId ||
+					existing?.draftRequestId ||
+					hasDraftRetry(existing);
+				const key =
+					stable && !occupied ? stable : `draft:${crypto.randomUUID()}`;
+
+				// The key flip remounts the composer (#780). Move its data before
+				// publishing the new active key, with no runtime or send ids inherited.
+				if (from && source) input.moveDraftComposer(from, key, carry);
+				else if (carry) input.setComposerText(key, carry);
+				set((current) => {
+					const drafts = { ...current.drafts };
+					// An unfinished picker/drop still writes to its original key;
+					// a failed attempt likewise keeps its original retry row.
+					if (
+						from &&
+						!hasDraftRetry(source) &&
+						!hasPendingAttachmentIntake(from)
+					) {
+						delete drafts[from];
+						lastAdmissionSeam.delete(from);
+						draftWarmInFlight.delete(from);
+					}
+					drafts[key] = {
+						key,
+						target,
+						createRequestId: crypto.randomUUID(),
+						admissionRequestId: crypto.randomUUID(),
+						model: source?.model,
+						peer: source?.peer,
+						temporary: source?.temporary,
+					};
+					return {
+						drafts,
+						activeDraftKey: key,
+						validatingSessionId: null,
+						sessionValidationReceipt: null,
+						error: null,
+					};
+				});
 				return key;
 			},
 			startNewChat: (from) => {

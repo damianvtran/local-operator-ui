@@ -647,6 +647,8 @@ type ConversationInputStoreState = {
 	 * defect that shipped without it.
 	 */
 	setComposerText: (conversationId: string, value: string) => void;
+	/** Move the unsent box to a vacant draft key, not its send history or receipts. */
+	moveDraftComposer: (from: string, to: string, carry?: string) => void;
 
 	/**
 	 * How many characters of a conversation's draft are disclosed plain text.
@@ -2063,6 +2065,49 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
+			moveDraftComposer: (from, to, carry) => {
+				const rows = get().inputByConversation;
+				const source = rows[from];
+				if (
+					from === to ||
+					(!source && !carry) ||
+					source?.inFlight ||
+					source?.volatilePendingText
+				)
+					return;
+				const text = mergeReturnedText(
+					carry ?? source?.currentInput ?? "",
+					source?.pendingText ?? "",
+				);
+				const attachments = source?.attachments ?? [];
+				const replies = source?.replies ?? [];
+				const next = { ...rows };
+				if (source) {
+					next[from] = {
+						...source,
+						currentInput: "",
+						attachments: [],
+						replies: [],
+						pendingText: undefined,
+						unredactedChars: 0,
+						textRevision: (source.textRevision ?? 0) + 1,
+					};
+				}
+				// The chips themselves move: rebuilding them from paths loses staged
+				// image digests/metadata, and releasing them invalidates the preview.
+				if (text || attachments.length || replies.length) {
+					next[to] = {
+						...EMPTY_ROW,
+						currentInput: text,
+						attachments,
+						replies,
+						unredactedChars: text ? source?.unredactedChars : 0,
+						textRevision: (rows[to]?.textRevision ?? 0) + 1,
+					};
+				}
+				set({ inputByConversation: next });
+			},
+
 			/*
 			 * THE STORE WROTE THE BOX, for a writer that is not the box.
 			 *
@@ -2073,9 +2118,8 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			 * store text only when the revision says the store is the author.
 			 *
 			 * ITS CALLERS TODAY are the agent-config box (`config-composer.tsx` seeds it
-			 * with a starting request and clears it) and the draft restage
-			 * (`restageDraft` in `canonical-sessions-store.ts`, which carries text into
-			 * the staged draft's row and empties the row it came from). Measured
+			 * with a starting request and clears it) and a draft restage that consumes
+			 * a slash command without changing the draft's key. Measured
 			 * consequence before this action existed, from its FIRST caller - the asks
 			 * drawer's draft swap, which no longer exists (design 5.0's R7, retired on
 			 * 2026-10-07 when the main composer stopped answering asks): it wrote

@@ -43,7 +43,6 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { Bot, Check, ChevronDown, Search, Users } from "lucide-react";
 import { type FC, type ReactNode, useMemo, useState } from "react";
@@ -385,15 +384,15 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 /**
  * Centered new-chat splash target controls (`redesign-spec.md` §1.5):
  * primary Team/Agent selector pill + conditional multi-device pill, followed
- * by a quiet row of up to 4 one-click recent team chips when recent teams exist
- * and the composer draft is empty.
+ * by a quiet row of up to 4 one-click recent team chips when recent teams exist.
+ * Suggestions remain visible and selectable even after typing has begun in the
+ * composer.
  */
 export const ChatSplashTarget: FC<
 	ChatHeaderDraftTargetProps & {
-		draftKey?: string | null;
 		deviceSlot?: ReactNode;
 	}
-> = ({ target, capabilities, busy = false, draftKey, deviceSlot }) => {
+> = ({ target, capabilities, busy = false, deviceSlot }) => {
 	useI18nLocale();
 	const teamsOffered = desktopFeatureEnabled(capabilities, "team_catalogue");
 	const agentsOffered = desktopFeatureEnabled(
@@ -402,12 +401,6 @@ export const ChatSplashTarget: FC<
 	);
 	const profileRecents = useUiPreferencesStore((state) => state.profileRecents);
 	const sessions = useCanonicalSessionsStore((state) => state.sessions);
-	const hasComposerDraft = useConversationInputStore((state) =>
-		draftKey
-			? (state.inputByConversation[draftKey]?.currentInput ?? "").trim()
-					.length > 0
-			: false,
-	);
 	const teams = useTeams(teamsOffered);
 	const roster = useMemo(
 		() => draftTargetRoster({ teams: teams.data }),
@@ -465,7 +458,7 @@ export const ChatSplashTarget: FC<
 					</span>
 				) : null}
 			</div>
-			{teamsOffered && recentTeams.length > 0 && !hasComposerDraft ? (
+			{teamsOffered && recentTeams.length > 0 ? (
 				<fieldset
 					data-lo-splash-recent-teams=""
 					aria-label={t("ui.chat.draft_target.recent_teams_group")}
