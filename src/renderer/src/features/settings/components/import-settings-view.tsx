@@ -223,8 +223,9 @@ const IssueDetails: FC<{ issue: ImportIssue | null }> = ({ issue }) =>
 const ReviewPath: FC<{
 	path: string;
 	label: string;
+	sourceLabel?: string;
 	onCopyPath: (path: string) => Promise<boolean>;
-}> = ({ path, label, onCopyPath }) => {
+}> = ({ path, label, sourceLabel, onCopyPath }) => {
 	const [copied, setCopied] = useState(false);
 	const labelId = useId();
 	return (
@@ -232,6 +233,12 @@ const ReviewPath: FC<{
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 				<span id={labelId} className="text-ink">
 					{label}
+					{sourceLabel && (
+						<>
+							{" · "}
+							<bdi>{sourceLabel}</bdi>
+						</>
+					)}
 				</span>
 				<Button
 					variant="ghost"
@@ -473,6 +480,27 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		selectionNotice,
 		onCopyPath,
 	} = props;
+	const reviewPaths = result
+		? (
+				[
+					[
+						"ui.settings.imports.review_instructions",
+						result.instructionReviewPaths,
+						result.instructionReviewPath,
+					],
+					[
+						"ui.settings.imports.review_memory",
+						result.memoryReviewPaths,
+						result.memoryReviewPath,
+					],
+				] as const
+			).flatMap(([label, paths, legacy]) => {
+				const entries = Object.entries(paths ?? {});
+				// On newer cores the singular path aliases one of the source entries.
+				if (!entries.length && legacy) entries.push(["", legacy]);
+				return entries.map(([source, path]) => ({ label, source, path }));
+			})
+		: [];
 	const locale = useI18nLocale();
 	const direction = textDirectionFor(locale);
 	const active = sources.find((source) => source.source === activeSource);
@@ -916,8 +944,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 					{(result.sessions.length > 0 ||
 						result.warnings.length > 0 ||
 						result.error ||
-						result.instructionReviewPath ||
-						result.memoryReviewPath) && (
+						reviewPaths.length > 0) && (
 						<Details
 							label={
 								result.warnings.length
@@ -940,20 +967,17 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								sources={sources}
 								cancelled={result.state === "cancelled"}
 							/>
-							{result.instructionReviewPath && (
+							{reviewPaths.map(({ label, source, path }) => (
 								<ReviewPath
-									path={result.instructionReviewPath}
-									label={t("ui.settings.imports.review_instructions")}
+									key={JSON.stringify([label, source, path])}
+									path={path}
+									label={t(label)}
+									sourceLabel={
+										source ? sourceLabel(sources, source) : undefined
+									}
 									onCopyPath={onCopyPath}
 								/>
-							)}
-							{result.memoryReviewPath && (
-								<ReviewPath
-									path={result.memoryReviewPath}
-									label={t("ui.settings.imports.review_memory")}
-									onCopyPath={onCopyPath}
-								/>
-							)}
+							))}
 						</Details>
 					)}
 				</div>

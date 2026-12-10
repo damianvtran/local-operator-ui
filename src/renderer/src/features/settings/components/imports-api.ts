@@ -111,6 +111,8 @@ export type ImportResult = {
 	memorySkipped: number;
 	memoryReviewPath: string;
 	instructionReviewPath: string;
+	memoryReviewPaths?: Record<ImportSourceName, string>;
+	instructionReviewPaths?: Record<ImportSourceName, string>;
 	redactions: number;
 	warnings: ImportWarning[];
 	error: string;
@@ -179,8 +181,10 @@ type RawResult = {
 	compactions: number;
 	memory_imported: number;
 	memory_skipped: number;
-	memory_review_path: string;
-	instruction_review_path: string;
+	memory_review_path?: string;
+	instruction_review_path?: string;
+	memory_review_paths?: unknown;
+	instruction_review_paths?: unknown;
 	redactions: number;
 	warnings: RawWarning[];
 	error: string;
@@ -221,6 +225,18 @@ const mapSessionResult = (row: RawSessionResult): ImportSessionResult => ({
 	warnings: row.warnings,
 });
 
+// Keep usable source entries even if another entry is malformed. Treat old or
+// unusable maps as empty so Details can still show the legacy path.
+const mapReviewPaths = (raw: unknown): Record<ImportSourceName, string> => {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	return Object.fromEntries(
+		Object.entries(raw).filter(
+			([source, path]) =>
+				source.trim() && typeof path === "string" && path.trim(),
+		),
+	);
+};
+
 const mapResult = (raw: RawResult): ImportResult => ({
 	jobId: raw.job_id,
 	state: raw.state,
@@ -229,8 +245,10 @@ const mapResult = (raw: RawResult): ImportResult => ({
 	compactions: raw.compactions,
 	memoryImported: raw.memory_imported,
 	memorySkipped: raw.memory_skipped,
-	memoryReviewPath: raw.memory_review_path,
-	instructionReviewPath: raw.instruction_review_path,
+	memoryReviewPath: raw.memory_review_path ?? "",
+	instructionReviewPath: raw.instruction_review_path ?? "",
+	memoryReviewPaths: mapReviewPaths(raw.memory_review_paths),
+	instructionReviewPaths: mapReviewPaths(raw.instruction_review_paths),
 	redactions: raw.redactions,
 	warnings: raw.warnings.map(mapWarning),
 	error: raw.error,

@@ -469,6 +469,141 @@ test("mixed results label each row by source and keep paths in optional details"
 	);
 });
 
+test("terminal status keeps each source's review artifacts copyable in collapsed Details", async (t) => {
+	const instructions = {
+		omp: result.instructionReviewPath,
+		claude: "/example/imports/instructions/claude.md",
+	};
+	const memory = {
+		omp: result.memoryReviewPath,
+		claude: "/example/imports/memory/claude.jsonl",
+	};
+	const legacy = {
+		instruction_review_path: instructions.omp,
+		memory_review_path: memory.claude,
+	};
+	const maps = {
+		instruction_review_paths: instructions,
+		memory_review_paths: memory,
+	};
+	const allPaths = [...Object.values(instructions), ...Object.values(memory)];
+	const allSources = ["omp", "Claude Code", "omp", "Claude Code"];
+	const jobId = "imp-artifacts";
+	const terminal = {
+		job_id: jobId,
+		state: "done",
+		phase: "done",
+		source: "",
+		session_id: "",
+		completed: 0,
+		total: 0,
+		results: [],
+		warnings: [],
+		error: "",
+		started_at: 1,
+		updated_at: 2,
+		result: {
+			job_id: jobId,
+			state: "done",
+			sessions: [],
+			messages: 0,
+			compactions: 0,
+			memory_imported: 0,
+			memory_skipped: 0,
+			redactions: 0,
+			warnings: [],
+			error: "",
+		},
+	};
+	for (const [name, fields, paths, sourceNames] of [
+		[
+			"source maps supersede their aliases",
+			{ ...legacy, ...maps },
+			allPaths,
+			allSources,
+		],
+		["maps alone warrant Details", maps, allPaths, allSources],
+		["old cores keep both aliases", legacy, Object.values(legacy), ["", ""]],
+		[
+			"invalid entries are ignored and an unusable map falls back independently",
+			{
+				...legacy,
+				instruction_review_paths: {
+					bad: null,
+					empty: " ",
+					claude: instructions.claude,
+				},
+				memory_review_paths: [memory.omp],
+			},
+			[instructions.claude, memory.claude],
+			["Claude Code", ""],
+		],
+	]) {
+		await t.test(name, async (t) => {
+			window.api = {
+				desktop: {
+					request: async (request) => {
+						assert.deepEqual(request, { op: "imports.status", jobId });
+						return {
+							status: 200,
+							body: {
+								result: {
+									...terminal,
+									result: { ...terminal.result, ...fields },
+								},
+							},
+						};
+					},
+				},
+			};
+			t.after(() => Reflect.deleteProperty(window, "api"));
+			const progress = await fetchImportJob(jobId);
+			const copied = [];
+			const { host, click, root } = await render({
+				sources: mixedSources,
+				result: progress.result,
+				onCopyPath: async (path) => {
+					copied.push(path);
+					return true;
+				},
+			});
+			t.after(() => act(() => root.unmount()));
+			const disclosure = details(host);
+			assert.ok(disclosure);
+			assert.equal(disclosure.open, false);
+			const actions = host.querySelector("[data-import-actions]");
+			assert.equal(actions.textContent.includes("/example/"), false);
+			await click(disclosure.querySelector("summary"));
+			assert.equal(disclosure.open, true);
+			assert.deepEqual(
+				[...disclosure.querySelectorAll('p[dir="ltr"]')].map(
+					(node) => node.textContent,
+				),
+				paths,
+			);
+			const controls = [...disclosure.querySelectorAll("button")];
+			assert.equal(controls.length, paths.length);
+			for (const [index, button] of controls.entries()) {
+				const description = document.getElementById(
+					button.getAttribute("aria-describedby"),
+				);
+				const label = paths[index].includes("/instructions/")
+					? "Instructions saved for review"
+					: "Unattached memory saved for review";
+				const source = sourceNames[index];
+				assert.equal(
+					description.textContent,
+					source ? `${label} · ${source}` : label,
+				);
+				assert.equal(button.textContent, "Copy path");
+				await click(button);
+				assert.equal(button.textContent, "Copied");
+			}
+			assert.deepEqual(copied, paths);
+		});
+	}
+});
+
 test("partial cancellation labels the interrupted row and hides its empty target", async () => {
 	const { host } = await render({
 		progress: { ...progress, state: "cancelled", total: 5 },
