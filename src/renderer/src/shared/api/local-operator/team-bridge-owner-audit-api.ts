@@ -34,14 +34,13 @@ const attachmentTuple = (scope: OwnerAuditAttachmentInput) => ({
 
 /** Deliberately no member-history or agent-tool fallback. A refusal must remain
  * a refusal, not become a read under different authority. Attachment bytes use
- * only the dedicated owner-audit relay. Generic files were metadata-only until
- * the operator's decision a-fdf0 (download, never preview): `fileBytes` is the
- * owner's Save of one file, through this same relay and receipt, and its bytes
- * go to a save dialog only - no blob cache, preview or inline rendering. */
+ * only the dedicated owner-audit relay. The operator's later PDF-cover request
+ * adds a user-initiated rasterization to the existing Save grant (a-fdf0).
+ * The cover never navigates to, embeds or persists the audited response. */
 export const TeamBridgeOwnerAuditApi = {
-	/** One audited generic file for the owner's Save: exactly octet-stream, up
-	 * to 25 MiB; main answers 413 over that ceiling (see `fileBytes` on the
-	 * member API for the shared status vocabulary). */
+	/** One audited generic file, only on an explicit owner action: exactly
+	 * octet-stream, up to 25 MiB. Main answers 413 over the ceiling; see the
+	 * member API's `fileBytes` for the shared status vocabulary. */
 	async fileBytes(scope: OwnerAuditAttachmentInput): Promise<Uint8Array> {
 		const result = await desktopMedia(
 			{

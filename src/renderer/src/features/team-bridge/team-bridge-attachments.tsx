@@ -1043,6 +1043,11 @@ const ScopedMemberAttachments: FC<MemberAttachmentProps> = ({
 				fileCount={fileCount}
 				openOverflow={readFile ? openImage : undefined}
 				readFile={readFile}
+				pdfCover={
+					scope && readFile
+						? { activation: "visible", scopeKey: scope }
+						: undefined
+				}
 				getFilePreview={
 					readFile && canvas?.scope === scope
 						? (kind) => (!isBridgeRaster(kind) ? previewFile : undefined)
