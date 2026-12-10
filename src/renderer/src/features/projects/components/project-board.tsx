@@ -1405,7 +1405,8 @@ const BoardCard: FC<BoardCardProps> = ({
 					{boardProgressText(age)}
 				</span>
 				<span className="flex shrink-0 items-center gap-1.5">
-					{(project.progress_stale || !age) && (
+					{/* No report says nothing about freshness; the daemon owns that flag. */}
+					{project.progress_stale && (
 						<span
 							aria-label={t("ui.projects.project_model.stale")}
 							title={t("ui.projects.project_model.stale")}

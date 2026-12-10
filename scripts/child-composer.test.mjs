@@ -27,6 +27,7 @@ const bundle = await build({
 			'export * from "./src/renderer/src/features/chat/components/run-details/child-composer-model";',
 			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
 			'export { sessionCost } from "./src/renderer/src/features/chat/session-status/session-cost";',
+			'export { modelIdentity, modelSelector } from "./src/renderer/src/features/chat/session-status/session-model";',
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
 			'export { resolveRightSlotWidth, resolveRightCanvasWidth, DEFAULT_RIGHT_SLOT_WIDTH } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { CANVAS_PANE_MIN_PX, CHAT_PANE_MIN_PX, RIGHT_SLOT_MAX_PX } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
@@ -58,6 +59,8 @@ const {
 	childJobDuration,
 	deriveRunDetails,
 	sessionCost,
+	modelIdentity,
+	modelSelector,
 	childSteerHintKey,
 	cardPlacement,
 	CARD_WIDTH,
@@ -262,6 +265,10 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		reasoning_efforts: ["low", "medium", "high"],
 	});
 	assert.equal(frontend.selected_model, frontend.effective_model);
+	assert.deepEqual(modelIdentity(frontend.effective_model), {
+		name: "Claude X",
+		selector: "anthropic/claude-x",
+	});
 	// THE ROW'S `streaming` OUTRANKS THE STATUS READ'S (round 1, m1): the row
 	// rides the live roster channel, the status read is a one-shot at open.
 	assert.equal(frontend.streaming, false);
@@ -280,8 +287,11 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		status: null,
 		row: { ...absentReadings, modelLabel: "gpt-9", streaming: true },
 	});
-	assert.equal(fallback.effective_model?.model_id, "gpt-9");
-	assert.equal(fallback.effective_model?.display_name, "gpt-9");
+	assert.equal(fallback.effective_model?.display_name, null);
+	assert.deepEqual(modelIdentity(fallback.effective_model), {
+		name: "gpt-9",
+		selector: "gpt-9",
+	});
 	assert.equal(fallback.streaming, true);
 	// No model anywhere is null, not an empty spec.
 	assert.equal(
@@ -299,6 +309,65 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		`subagent:${sessionId}:${childId}`,
 	);
 	assert.equal(childSpeechRegistrationId(childId), `subagent:${childId}`);
+});
+
+const geminiSelector = "google-vertex/gemini-4-neon";
+const childModelReading = (model, modelLabel = "Previous Child Model") =>
+	childStatusFrontend({
+		sessionId,
+		status: { model },
+		row: { ...absentReadings, modelLabel },
+	});
+
+test("child status uses the canonical display name without changing the selected child identity", () => {
+	const { effective_model, selected_model } = childModelReading({
+		provider: "google-vertex",
+		model_id: "gemini-4-neon",
+		label: geminiSelector,
+		display_name: " Gemini 4 Neon ",
+		requested_label: "openai/gpt-5",
+	});
+	assert.deepEqual(modelIdentity(effective_model), {
+		name: "Gemini 4 Neon",
+		selector: geminiSelector,
+	});
+	assert.equal(selected_model.model_id, "gemini-4-neon");
+	assert.equal(modelSelector(selected_model), geminiSelector);
+});
+
+test("legacy child status renders the compact ID, not the full selector as a name", () => {
+	const { effective_model } = childModelReading({
+		provider: "google-vertex",
+		model_id: "gemini-4-neon",
+		label: geminiSelector,
+	});
+	assert.deepEqual(modelIdentity(effective_model), {
+		name: "gemini-4-neon",
+		selector: geminiSelector,
+	});
+});
+
+test("unknown child display metadata cannot borrow a name from the roster", () => {
+	for (const display_name of [null, "", "   ", "Unknown", 7, geminiSelector]) {
+		const { effective_model } = childModelReading({
+			provider: "google-vertex",
+			model_id: "gemini-4-neon",
+			display_name,
+		});
+		assert.deepEqual(modelIdentity(effective_model), {
+			name: "gemini-4-neon",
+			selector: geminiSelector,
+		});
+	}
+	assert.deepEqual(
+		modelIdentity(childModelReading(null, geminiSelector).effective_model),
+		{ name: "gemini-4-neon", selector: geminiSelector },
+	);
+	assert.equal(
+		childModelReading({ display_name: "Gemini 4 Neon" }, null).effective_model,
+		null,
+		"unattached display metadata cannot become an ID",
+	);
 });
 
 test("child shelf reads only child occupancy and reported subtree spend", () => {
