@@ -187,16 +187,6 @@ const MESH_PAGE = {
 	keywords: ["networks", "peers", "devices", "relay", "mesh"],
 };
 
-const PLUGINS_PAGE = {
-	id: "plugins",
-	get name() {
-		return t("ui.plugins.title");
-	},
-	path: "/plugins",
-	icon: "integrations" as const,
-	keywords: ["plugins", "connectors", "catalog", "mcp"],
-};
-
 export type PaletteChatState = {
 	/** A query is out and its answer has not landed yet. */
 	awaiting: boolean;
@@ -391,14 +381,12 @@ export function usePaletteItems({
 		"projects",
 		1,
 	);
-	const pluginsEnabled = desktopFeatureEnabled(capabilities.data, "plugins");
 	const pages = useMemo(
 		() => [
 			...PAGES.filter((page) => page.id !== "projects" || projectsEnabled),
 			...(meshMembership === "member" ? [MESH_PAGE] : []),
-			...(pluginsEnabled ? [PLUGINS_PAGE] : []),
 		],
-		[meshMembership, pluginsEnabled, projectsEnabled],
+		[meshMembership, projectsEnabled],
 	);
 	/*
 	 * Team Bridge: the destination row (gated on the route's capability, as the

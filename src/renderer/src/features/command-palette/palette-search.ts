@@ -1768,7 +1768,18 @@ const SETTINGS_META: Record<
 	},
 	integrations: {
 		icon: "integrations",
-		keywords: ["slack", "google", "notion", "connections", "mcp", "apps"],
+		keywords: [
+			"integrations",
+			"plugins",
+			"connectors",
+			"catalog",
+			"slack",
+			"google",
+			"notion",
+			"connections",
+			"mcp",
+			"apps",
+		],
 	},
 	providers: {
 		icon: "providers",

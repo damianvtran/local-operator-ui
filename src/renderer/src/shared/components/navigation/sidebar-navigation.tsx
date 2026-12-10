@@ -108,7 +108,6 @@ import {
 	LoaderCircle,
 	MessageSquarePlus,
 	Network,
-	Puzzle,
 	Store,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -498,7 +497,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * fail-closed rule omits. The route repeats this gate for a hand-typed URL.
 	 */
 	const libraryEnabled = desktopFeatureEnabled(capabilities.data, "library", 1);
-	const pluginsEnabled = desktopFeatureEnabled(capabilities.data, "plugins");
 	/*
 	 * The Notifications destination and its badge number, on its own capability
 	 * (see the row below). The count read is the cheap `/count` route the feed's
@@ -783,15 +781,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					count,
 					countText: String(count),
 				}),
-		});
-	}
-	if (pluginsEnabled) {
-		destinationItems.set("plugins", {
-			icon: Puzzle,
-			label: t("ui.plugins.title"),
-			path: "/plugins",
-			isActive: currentView === "plugins",
-			tourTag: "nav-item-plugins",
 		});
 	}
 	/*

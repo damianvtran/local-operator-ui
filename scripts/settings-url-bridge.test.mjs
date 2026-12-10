@@ -66,14 +66,29 @@ test("a cold launch on /settings renders /chat underneath", () => {
 	assert.equal(step.lastOutside, null);
 });
 
-test("only the Settings route itself is a hit", () => {
+test("only exact Settings and legacy Plugins paths are hits", () => {
 	assert.equal(isSettingsPath("/settings"), true);
+	assert.equal(isSettingsPath("/plugins"), true);
+	assert.equal(isSettingsPath("/plugins-old"), false);
 	assert.equal(isSettingsPath("/settings-old"), false);
 	assert.equal(isSettingsPath("/settings/x"), false);
 	assert.equal(isSettingsPath("/chat"), false);
 });
 
-test("the shell always passes a location to useRoutes and routes no /settings", () => {
+test("legacy Plugins preserves the outside route or cold chat, just like Settings", () => {
+	const hit = at("/plugins", "?mcp=linear");
+	const before = at("/chat/other", "?fixture=1");
+	assert.deepEqual(nextSettingsBackground(before, hit), {
+		background: before,
+		lastOutside: before,
+	});
+	assert.deepEqual(nextSettingsBackground(null, hit), {
+		background: COLD_BACKGROUND,
+		lastOutside: null,
+	});
+});
+
+test("the shell always passes a location to useRoutes and routes no dialog URL", () => {
 	const app = readFileSync("src/renderer/src/app.tsx", "utf8");
 	/*
 	 * React Router adds its LocationContext wrapper only when `useRoutes` gets
@@ -90,14 +105,21 @@ test("the shell always passes a location to useRoutes and routes no /settings", 
 		/useLocation\(\)/,
 		"every route reading uses the background",
 	);
-	assert.doesNotMatch(app, /path="\/settings"/, "no Settings route element");
+	assert.doesNotMatch(
+		app,
+		/path="\/(?:settings|plugins)"/,
+		"no route element for a settings dialog URL",
+	);
 	assert.doesNotMatch(app, /SettingsPage/);
 	assert.match(app, /<SettingsDialog \/>/);
 	const hook = readFileSync(
 		"src/renderer/src/shared/hooks/use-settings-route.ts",
 		"utf8",
 	);
-	assert.match(hook, /openSettings\(parseSettingsHref\(location\.search\)\)/);
+	assert.match(
+		hook,
+		/openSettings\(parseSettingsHref\(`\$\{location\.pathname\}\$\{location\.search\}`\)\)/,
+	);
 	assert.match(hook, /\{ replace: true, state: background\.state \}/);
 	assert.doesNotMatch(hook, /^\s*navigate\(-1\)/m);
 });

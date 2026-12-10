@@ -70,7 +70,6 @@ export const useCurrentView = ():
 	| "browser"
 	| "library"
 	| "notifications"
-	| "plugins"
 	| "team-bridge" => {
 	const currentPath = getCurrentPath();
 
@@ -112,10 +111,6 @@ export const useCurrentView = ():
 
 	if (pathIncludes(currentPath, "/notifications")) {
 		return "notifications";
-	}
-
-	if (pathIncludes(currentPath, "/plugins")) {
-		return "plugins";
 	}
 
 	// Default to chat if no match

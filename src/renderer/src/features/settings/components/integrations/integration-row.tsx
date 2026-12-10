@@ -23,6 +23,12 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { compactPath } from "@features/chat/components/trace/tool-row-model";
+import {
+	PluginDocsLink,
+	PluginTile,
+	localizedPluginSummary,
+	wrapPluginAction,
+} from "@features/plugins/plugin-tile";
 import { Spinner } from "@shared/components/common/spinner";
 import {
 	Button,
@@ -33,10 +39,14 @@ import {
 	DropdownMenuTrigger,
 	Tooltip,
 } from "@shared/components/ui";
+import { USER_TEXT_ALIGN } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { MoreHorizontal } from "lucide-react";
 import type { FC, KeyboardEvent, Ref } from "react";
-import type { McpCatalogOperation } from "../../../../../../shared/desktop-control-contract";
+import type {
+	DesktopPlugin,
+	McpCatalogOperation,
+} from "../../../../../../shared/desktop-control-contract";
 import {
 	type IntegrationRow as IntegrationRowData,
 	type OverflowItem,
@@ -86,6 +96,8 @@ export type RowConfirm = { kind: "remove" | "sign_out" } | null;
 
 export type IntegrationRowProps = {
 	row: IntegrationRowData;
+	/** Present only when the backend shelf vouches for this very declaration. */
+	plugin?: DesktopPlugin;
 	operations: readonly McpCatalogOperation[];
 	/** What the page remembers about each row (see `RowMemories`). */
 	memories?: RowMemories;
@@ -112,6 +124,7 @@ export type IntegrationRowProps = {
 
 export const IntegrationRow: FC<IntegrationRowProps> = ({
 	row,
+	plugin,
 	operations,
 	memories,
 	now,
@@ -142,13 +155,16 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	const primary = primaryAction(row, operations, memories);
 	const items = overflowItems(row, operations, memories);
 	const meta = integrationMeta(row, projectScopeAvailable);
+	const name = plugin?.name ?? row.name;
+	const summary = plugin ? localizedPluginSummary(plugin.id) : undefined;
 	const destructiveAt = items.findIndex(
 		(item) => item.kind === "remove" || item.kind === "remove_elsewhere",
 	);
 
 	return (
-		<li
-			ref={rowRef}
+		<PluginTile
+			tileRef={rowRef}
+			plugin={plugin}
 			data-integration={row.name}
 			/* While the row asks a question, Escape dismisses it rather than
 			   closing the settings dialog (`settings-escape.ts`). */
@@ -162,10 +178,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-search-row={`integration.${row.id}`}
 			data-search-control
 			data-status={row.status}
-			className={cn(
-				"flex min-h-14 flex-col justify-center gap-1 px-4 py-2.5",
-				highlighted && "bg-row-selected",
-			)}
+			className={highlighted ? "rounded-md bg-row-selected" : undefined}
 			/*
 			 * ESCAPE DISMISSES A QUESTION THIS ROW IS ASKING (U5, Q3), and it is
 			 * caught HERE rather than on the confirm itself: dismissing the menu
@@ -182,60 +195,66 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				onCancelConfirm();
 			}}
 		>
-			<div className="flex items-center gap-3">
-				<span className="flex size-4 shrink-0 items-center justify-center">
-					{status.busy ? (
-						<Spinner size="xs" />
+			<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+				<h3
+					className={cn(
+						USER_TEXT_ALIGN,
+						"min-w-0 break-words text-body font-semibold text-ink",
+					)}
+					dir="auto"
+				>
+					{name}
+				</h3>
+				<span
+					className={cn(
+						"flex min-w-0 items-center gap-1.5 break-words text-meta",
+						statusInk,
+					)}
+				>
+					<span className="flex size-3 shrink-0 items-center justify-center">
+						{status.busy ? (
+							<Spinner size="xs" />
+						) : (
+							<span
+								aria-hidden="true"
+								data-tone={status.tone}
+								className={cn("size-2 rounded-full", DOT_FILL[status.tone])}
+							/>
+						)}
+					</span>
+					{status.explanation ? (
+						<Tooltip content={status.explanation}>
+							<span className="min-w-0">{status.label}</span>
+						</Tooltip>
 					) : (
-						<span
-							aria-hidden="true"
-							data-tone={status.tone}
-							className={cn("size-2 rounded-full", DOT_FILL[status.tone])}
-						/>
+						<span className="min-w-0">{status.label}</span>
 					)}
 				</span>
-				<div className="flex min-w-0 flex-1 flex-col">
-					{/* The full name, for a row narrow enough to truncate it (Q5):
-					    at the 800 px window minimum a long name has an ellipsis and
-					    nowhere else on the row to be read. */}
-					<span
-						className="truncate font-medium text-body text-ink"
-						title={row.name}
-					>
-						{row.name}
-					</span>
-					<span className="truncate text-ink-dim text-meta">
-						{meta.map((part, index) => (
-							<span key={part.text}>
-								{index > 0 ? " · " : null}
-								{/* The source file is the tooltip of the "Imported from" part:
+			</div>
+			{summary && (
+				<p className="break-words text-body-sm text-ink-muted">{summary}</p>
+			)}
+			<p className="break-words text-ink-dim text-meta">
+				{meta.map((part, index) => (
+					<span key={part.text}>
+						{index > 0 ? " · " : null}
+						{/* The source file is the tooltip of the "Imported from" part:
 								    the path is where it is fixed, and quiet until asked for.
 								    `importSource` is the model's structural flag, not a match on
 								    the rendered sentence: the sentence is catalogue copy. */}
-								{part.importSource && row.source.path ? (
-									<Tooltip content={compactPath(row.source.path)}>
-										<span className="underline decoration-dotted underline-offset-2">
-											{part.text}
-										</span>
-									</Tooltip>
-								) : (
-									part.text
-								)}
-							</span>
-						))}
+						{part.importSource && row.source.path ? (
+							<Tooltip content={compactPath(row.source.path)}>
+								<span className="underline decoration-dotted underline-offset-2">
+									{part.text}
+								</span>
+							</Tooltip>
+						) : (
+							part.text
+						)}
 					</span>
-				</div>
-				{status.explanation ? (
-					<Tooltip content={status.explanation}>
-						<span className={cn("shrink-0 text-body-sm", statusInk)}>
-							{status.label}
-						</span>
-					</Tooltip>
-				) : (
-					<span className={cn("shrink-0 text-body-sm", statusInk)}>
-						{status.label}
-					</span>
-				)}
+				))}
+			</p>
+			<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
 				{primary ? (
 					<Button
 						ref={primaryRef}
@@ -245,15 +264,16 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 						 * asking for something, or the list reads as a column of
 						 * identical buttons again (audit D8).
 						 */
-						variant={primary.variant ?? "secondary"}
+						variant={primary.variant ?? "tonal"}
 						size="sm"
+						className={wrapPluginAction}
 						/**
 						 * The accessible name carries the ROW, because six rows all
 						 * offering "Test" are six identical buttons to a screen
 						 * reader or to voice control (Q3). The visible label leads
 						 * the name, so "Test" still matches by voice.
 						 */
-						aria-label={`${primary.label} ${row.name}`}
+						aria-label={`${primary.label} ${name}`}
 						disabled={pending}
 						data-integration-action={primary.kind}
 						onClick={() => onPrimary(primary)}
@@ -270,8 +290,9 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 							size="icon-sm"
 							aria-label={t(
 								"ui.settings.integrations.integration_row.more_actions_for_name",
-								{ name: String(row.name) },
+								{ name: String(name) },
 							)}
+							data-integration-menu=""
 							disabled={pending}
 						>
 							<MoreHorizontal aria-hidden="true" />
@@ -288,11 +309,12 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 						))}
 					</DropdownMenuContent>
 				</DropdownMenu>
+				{plugin && <PluginDocsLink plugin={plugin} />}
 			</div>
 			{status.detail ? (
 				<p
 					className={cn(
-						"ps-7 text-body-sm",
+						"break-words text-body-sm",
 						status.tone === "danger" ? "text-ink-muted" : "text-ink-dim",
 					)}
 				>
@@ -302,7 +324,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			{failure ? (
 				<p
 					className={cn(
-						"ps-7 text-body-sm",
+						"break-words text-body-sm",
 						// Same rule as the status words: `danger` text is under 4.5:1 on
 						// a deep-linked row's ground in six palettes.
 						highlighted ? "text-ink" : "text-danger",
@@ -313,7 +335,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				</p>
 			) : null}
 			{confirm ? (
-				<div className="flex flex-wrap items-center gap-2 ps-7">
+				<div className="flex min-w-0 flex-wrap items-center gap-2 break-words">
 					<span className="text-body-sm text-ink">
 						{confirm.kind === "remove"
 							? t("ui.settings.integrations.integration_row.remove_name", {
@@ -354,7 +376,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 					</Button>
 				</div>
 			) : null}
-		</li>
+		</PluginTile>
 	);
 };
 

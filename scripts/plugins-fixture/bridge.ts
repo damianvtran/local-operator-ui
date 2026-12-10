@@ -1,5 +1,62 @@
 import type { DesktopRequest } from "../../src/shared/desktop-contract";
-import type { DesktopPlugin } from "../../src/shared/desktop-control-contract";
+import type {
+	DesktopMcpState,
+	DesktopPlugin,
+	McpCatalog,
+	McpCatalogRow,
+} from "../../src/shared/desktop-control-contract";
+
+const HOME = "/home/plugin-fixture";
+export const GLOBAL_FILE = `${HOME}/.local-operator/mcp.json`;
+export const PROJECT = `${HOME}/workspace`;
+export const SESSION = "f54e4c55-b127-4db5-9103-763847a7f9d1";
+
+export function mcpRow(
+	name: string,
+	patch: Partial<McpCatalogRow> = {},
+): McpCatalogRow {
+	return {
+		id: name,
+		name,
+		scope: "global",
+		project_cwd: null,
+		source: {
+			kind: "local-operator",
+			path: GLOBAL_FILE,
+			editable: true,
+			owned_scope: "global",
+		},
+		transport: "remote_url",
+		endpoint: {
+			command: null,
+			url: `https://mcp.test.invalid/${name}`,
+			endpoint_redacted: false,
+		},
+		status: "not_started",
+		status_reason: null,
+		status_observed_at: null,
+		status_basis: "stored",
+		auth: { kind: "none", signed_in: null, secret_refs: [] },
+		tool_count: null,
+		tool_count_basis: null,
+		last_seen_at: null,
+		actions: ["test", "remove"],
+		...patch,
+	};
+}
+
+export const managedRow = (id: string, token = false) =>
+	mcpRow(id, {
+		status: "needs_sign_in",
+		auth: {
+			kind: token ? "api_key" : "oauth",
+			signed_in: false,
+			secret_refs: token ? [{ id: "FIXTURE_MCP_TOKEN", state: "missing" }] : [],
+		},
+		actions: token
+			? ["set_key", "test", "remove"]
+			: ["sign_in", "test", "remove"],
+	});
 
 type Setup = DesktopPlugin["setup_action"];
 const row = (
@@ -154,6 +211,10 @@ export function makeBridge({
 	paired = true,
 	refused = "",
 	listFailures = 0,
+	servers = [],
+	projectServers,
+	legacySession,
+	settleShelf,
 }: {
 	rows?: DesktopPlugin[];
 	features?: Record<string, number>;
@@ -161,8 +222,47 @@ export function makeBridge({
 	paired?: boolean;
 	refused?: string;
 	listFailures?: number;
+	servers?: McpCatalogRow[];
+	projectServers?: McpCatalogRow[];
+	legacySession?: DesktopMcpState;
+	/** The fixture may hold an in-flight reply to model the two GETs racing. */
+	settleShelf?: (items: DesktopPlugin[]) => Promise<DesktopPlugin[]>;
 } = {}) {
 	let items = structuredClone(rows);
+	const global = new Map(
+		servers.map((row) => [row.name, structuredClone(row)]),
+	);
+	const project = new Map(
+		projectServers?.map((row) => [row.name, structuredClone(row)]),
+	);
+	const listFor = (cwd?: string) =>
+		items.map((plugin) =>
+			cwd === PROJECT && plugin.server_name && project.has(plugin.server_name)
+				? { ...plugin, enabled: false, server_name: null }
+				: plugin,
+		);
+	const catalogFor = (cwd?: string): McpCatalog => ({
+		cwd: cwd ?? HOME,
+		project_scope_available: cwd === PROJECT,
+		global_path: GLOBAL_FILE,
+		project_path:
+			cwd === PROJECT ? `${PROJECT}/.local-operator/mcp.json` : null,
+		status_source: "config",
+		session_id: null,
+		servers: [
+			...new Map([...global, ...(cwd === PROJECT ? project : [])]).values(),
+		],
+		operations: [],
+	});
+	const replaceManaged = (name: string, row?: McpCatalogRow) => {
+		items = items.map((plugin) =>
+			plugin.server_name === name
+				? { ...plugin, installed: false, enabled: false, server_name: null }
+				: plugin,
+		);
+		if (row) global.set(name, row);
+		else global.delete(name);
+	};
 	const requests: DesktopRequest[] = [];
 	const ok = (result: unknown) => ({ status: 200, body: { result } });
 	const bridge = {
@@ -196,8 +296,14 @@ export function makeBridge({
 							listFailures -= 1;
 							return { status: 403, body: { detail: { code: "forbidden" } } };
 						}
-						return ok({ data: { items } });
-					case "plugins.install":
+						return ok({
+							data: {
+								items: settleShelf
+									? await settleShelf(listFor(request.cwd))
+									: listFor(request.cwd),
+							},
+						});
+					case "plugins.install": {
 						if (request.id === refused)
 							return { status: 409, body: { detail: { code: "exists" } } };
 						if (
@@ -208,6 +314,16 @@ export function makeBridge({
 							)
 						)
 							throw new Error(`Unexpected fixture install: ${request.id}`);
+						const plugin = items.find((item) => item.id === request.id);
+						if (
+							global.has(request.id) ||
+							(request.cwd === PROJECT && project.has(request.id))
+						)
+							return { status: 409, body: { detail: { code: "exists" } } };
+						global.set(
+							request.id,
+							managedRow(request.id, plugin?.setup_action === "token"),
+						);
 						items = items.map((item) =>
 							item.id === request.id
 								? {
@@ -218,12 +334,73 @@ export function makeBridge({
 									}
 								: item,
 						);
-						return ok({ data: { items } });
+						return ok({ data: { items: listFor(request.cwd) } });
+					}
+					case "mcp.catalog":
+						return ok({ data: catalogFor(request.cwd) });
+					case "mcp.catalog.control": {
+						const { action, name, scope, url, command } = request.control;
+						if (!name) throw new Error(`Missing fixture target for ${action}`);
+						if (action === "add") {
+							const local = command !== undefined;
+							const inProject = scope === "project" && request.cwd === PROJECT;
+							const added = mcpRow(name, {
+								transport: local ? "local_command" : "remote_url",
+								endpoint: {
+									command: command ?? null,
+									url: url ?? null,
+									endpoint_redacted: false,
+								},
+								...(inProject
+									? {
+											scope: "project",
+											project_cwd: PROJECT,
+											source: {
+												kind: "local-operator",
+												path: `${PROJECT}/.local-operator/mcp.json`,
+												editable: true,
+												owned_scope: "project",
+											},
+										}
+									: {}),
+							});
+							(inProject ? project : global).set(name, added);
+						} else if (action === "remove" && request.control.confirmed) {
+							if (scope === "project" && request.cwd === PROJECT)
+								project.delete(name);
+							else if (scope === "global") replaceManaged(name);
+						} else if (action !== "test") {
+							throw new Error(`Unexpected fixture MCP control: ${action}`);
+						}
+						return ok({ data: catalogFor(request.cwd) });
+					}
+					case "mcp.catalog.credentials":
+						return ok({
+							data: {
+								catalog: catalogFor(request.cwd),
+								code: "saved",
+								failed_ids: [],
+							},
+						});
+					case "mcp.list":
+						return ok({
+							data: legacySession ?? { servers: [], operations: [] },
+						});
+					case "sessions.list":
+						return ok({ sessions: [], truncated: false });
+					case "sessions.get":
+						return ok({
+							payload: {
+								frontend: {
+									snapshot: { cwd: projectServers ? PROJECT : HOME },
+								},
+							},
+						});
 					default:
 						throw new Error(`Unexpected fixture request: ${request.op}`);
 				}
 			},
 		},
 	};
-	return { bridge, requests };
+	return { bridge, requests, replaceManaged };
 }

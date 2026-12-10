@@ -31,8 +31,8 @@ import type {
 } from "../../../../shared/desktop-control-contract";
 import { pluginCategory } from "./plugins-model";
 
-// Use familiar metaphors from our own icon set, not downloaded provider marks.
-// The category fallback also covers new rows without linking artwork to the wire.
+// Familiar neutral glyphs where there is no reviewed bundled mark.
+// The category fallback covers new rows without linking artwork to the wire.
 const byId = new Map<string, LucideIcon>([
 	["google-workspace", Mail],
 	["microsoft-365", PanelsTopLeft],

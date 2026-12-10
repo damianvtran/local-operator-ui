@@ -2,6 +2,7 @@ import type { WithoutParams } from "@shared/i18n";
 import type {
 	DesktopPlugin,
 	DesktopPluginCategory,
+	McpCatalogRow,
 } from "../../../../shared/desktop-control-contract";
 
 // These strings are protocol: #5051 recognizes Outlook's owner intent and the
@@ -125,28 +126,106 @@ function searchable(value: string): string {
 		.trim();
 }
 
-export function filterPlugins(
+type ConfiguredPlugin = Pick<
+	McpCatalogRow,
+	"id" | "name" | "scope" | "source" | "transport" | "endpoint" | "auth"
+>;
+
+/** Ignore live facts and secret values; a new configured endpoint is a new tile binding. */
+export function declarationIdentity(row: ConfiguredPlugin): string {
+	return JSON.stringify([
+		row.id,
+		row.name,
+		row.scope,
+		row.source.kind,
+		row.source.path,
+		row.source.owned_scope,
+		row.transport,
+		row.endpoint.command,
+		row.endpoint.url,
+		row.endpoint.endpoint_redacted,
+		row.auth.kind,
+		row.auth.secret_refs.map(({ id }) => id).sort(),
+	]);
+}
+
+export type PluginDirectoryEntry<Row extends ConfiguredPlugin> =
+	| { key: string; plugin: DesktopPlugin; server?: Row }
+	| { key: string; plugin?: undefined; server: Row };
+
+/**
+ * The caller pairs reads for the SAME requested cwd. The shelf only supplies
+ * `server_name` for an effective, release-owned global declaration in that cwd
+ * (backend `_Shelf.installed` checks both provenance and config). The catalog
+ * must still identify that same source: a project/import may arrive first when
+ * a file changed between reads. Session-route rows never supply this proof.
+ */
+export function pluginDirectory<Row extends ConfiguredPlugin>(
 	items: readonly DesktopPlugin[],
+	servers: readonly Row[],
+	globalPath?: string,
+	verifiedDeclarations: readonly string[] = [],
+): PluginDirectoryEntry<Row>[] {
+	const claimed = new Set<Row>();
+	const entries = items.map((plugin): PluginDirectoryEntry<Row> => {
+		const server =
+			globalPath &&
+			plugin.kind === "mcp" &&
+			plugin.installed &&
+			plugin.enabled &&
+			plugin.server_name &&
+			(plugin.setup_action === "oauth" || plugin.setup_action === "token")
+				? servers.find(
+						(row) =>
+							!claimed.has(row) &&
+							row.name === plugin.server_name &&
+							row.scope === "global" &&
+							row.source.kind === "local-operator" &&
+							row.source.owned_scope === "global" &&
+							row.source.path === globalPath &&
+							row.transport === "remote_url" &&
+							row.endpoint.url !== null &&
+							!row.endpoint.endpoint_redacted &&
+							verifiedDeclarations.includes(declarationIdentity(row)) &&
+							row.auth.kind ===
+								(plugin.setup_action === "oauth" ? "oauth" : "api_key"),
+					)
+				: undefined;
+		if (server) claimed.add(server);
+		return { key: `plugin:${plugin.id}`, plugin, server };
+	});
+	for (const server of servers) {
+		if (!claimed.has(server)) {
+			entries.push({ key: `config:${declarationIdentity(server)}`, server });
+		}
+	}
+	return entries;
+}
+
+export function filterPluginDirectory<Row extends ConfiguredPlugin>(
+	entries: readonly PluginDirectoryEntry<Row>[],
 	filters: PluginFilters,
 	localizedSummary?: (id: string) => string | undefined,
 ) {
 	const words = searchable(filters.query).split(" ").filter(Boolean);
-	return items.filter((plugin) => {
-		if (filters.installedOnly && !plugin.installed) return false;
+	return entries.filter(({ plugin, server }) => {
+		// A configured custom/imported row belongs in Installed, with or without credentials.
+		if (filters.installedOnly && !server && !plugin?.installed) return false;
 		if (
 			filters.category !== "all" &&
-			pluginCategory(plugin) !== filters.category
+			(!plugin || pluginCategory(plugin) !== filters.category)
 		)
 			return false;
 		if (words.length === 0) return true;
-		// Keep wire metadata searchable, including for rows with no display copy.
+		// Wire catalogue prose is searchable metadata, not localized UI copy.
 		const haystack = searchable(
 			[
-				plugin.id,
-				plugin.name,
-				plugin.description,
-				ALIASES.get(plugin.id),
-				localizedSummary?.(plugin.id),
+				server?.name,
+				plugin?.id,
+				plugin?.name,
+				plugin?.description,
+				plugin && ALIASES.get(plugin.id),
+				plugin && localizedSummary?.(plugin.id),
 			].join(" "),
 		);
 		return words.every((word) => haystack.includes(word));

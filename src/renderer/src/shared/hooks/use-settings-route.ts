@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { type Location, useLocation, useNavigate } from "react-router-dom";
 /**
- * The `/settings` URL, kept only as a SHIM onto the settings dialog.
+ * The `/settings` and legacy `/plugins` URLs, kept only as a SHIM onto the dialog.
  *
  * Settings is a dialog over the current view now (`SettingsDialog`, opened
  * through `useSettingsDialogStore`), and every in-app entry point opens it
@@ -14,8 +14,8 @@ import { type Location, useLocation, useNavigate } from "react-router-dom";
  *
  * So the shell renders its routes over a BACKGROUND location:
  *
- *  - off `/settings`, the background IS the real location;
- *  - on `/settings`, it is the last location that was not Settings (a cold
+ *  - off a dialog URL, the background IS the real location;
+ *  - on a dialog URL, it is the last location that was not Settings (a cold
  *    launch has none and falls back to `/chat`, the route `/` redirects to).
  *
  * and an effect turns the hit into `openSettings(parseSettingsHref(search))`
@@ -37,7 +37,10 @@ import { type Location, useLocation, useNavigate } from "react-router-dom";
  * `/settings` was itself a `replace`.
  */
 import { openSettings } from "../../features/settings/settings-dialog-store";
-import { parseSettingsHref } from "../../features/settings/settings-target";
+import {
+	isSettingsHref,
+	parseSettingsHref,
+} from "../../features/settings/settings-target";
 
 /** The old Settings route's path. */
 export const SETTINGS_PATH = "/settings";
@@ -45,9 +48,9 @@ export const SETTINGS_PATH = "/settings";
 /** Where a cold `/settings` hit lands underneath the dialog. */
 export const SETTINGS_CLOSE_FALLBACK = "/chat";
 
-/** True only for the Settings route itself (not `/settings-old`). */
+/** True only for exact Settings/Plugins compatibility paths. */
 export function isSettingsPath(pathname: string): boolean {
-	return pathname === SETTINGS_PATH;
+	return isSettingsHref(pathname);
 }
 
 /** The cold-launch background: `/chat`, with no state. */
@@ -92,7 +95,7 @@ export function useSettingsUrlBridge(): Location {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: one hit per history entry (`location.key`); `background` is that entry's own answer.
 	useEffect(() => {
 		if (!onSettings) return;
-		openSettings(parseSettingsHref(location.search));
+		openSettings(parseSettingsHref(`${location.pathname}${location.search}`));
 		navigate(
 			{
 				pathname: background.pathname,

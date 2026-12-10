@@ -1,8 +1,15 @@
+import { wrapPluginAction } from "@features/plugins/plugin-tile";
+import { declarationIdentity } from "@features/plugins/plugins-model";
+import {
+	pluginGridClass,
+	pluginsQueryKey,
+	usePluginDirectory,
+} from "@features/plugins/plugins-page";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
- * Settings > Integrations: the MCP servers agents can use, and what each one
- * needs from the user right now.
+ * Settings > Plugins: release-owned discovery and configured MCP servers in
+ * one grid. The MCP controller remains authoritative for management.
  *
  * ## What this page is for
  *
@@ -17,9 +24,9 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  *   so adding, testing and signing in need no chat, no runtime and no model.
  *   The session route stays as the fallback for older backends, rendered
  *   through the same rows.
- * - Rows are grouped (Needs attention, Connected, Ready), say their status in
- *   plain words with a dot beside them, and lead with ONE action the backend
- *   says this row can take. Everything else is in the overflow.
+ * - Configured tiles say their status in plain words with a dot beside them,
+ *   and lead with ONE action the backend says this row can take. Everything
+ *   else is in the overflow.
  * - No wire vocabulary in primary text: no `cold`, `auth-required`, `stdio`,
  *   `http` or "transport".
  * - The list re-reads only while something on it is moving, and a control's
@@ -31,8 +38,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  * - `?mcp=<argument>` is RESOLVED against the loaded list
  *   (`resolveMcpServerTarget`), so `/mcp reauth hubspot` lands on `hubspot`,
  *   and an argument that names nothing says so.
- * - The section has its own search box (from six rows up, where a list stops
- *   fitting on one glance).
+ * - The same search and Installed filter reach managed, custom and imported rows.
  * - On the session-route fallback with no active conversation, the section
  *   still borrows the newest roster row and says which.
  */
@@ -40,22 +46,23 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { openLocalTarget, openUrlTarget } from "@features/chat/utils/link-open";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { Spinner } from "@shared/components/common/spinner";
-import { Alert, Button, Input } from "@shared/components/ui";
-import { cn } from "@shared/lib/utils";
+import { Alert, Button } from "@shared/components/ui";
 import { showInfoToast } from "@shared/utils/toast-manager";
-import { Plug, Plus, Search } from "lucide-react";
-import type { FC, RefObject } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import type { FC } from "react";
 import {
 	useCallback,
-	useContext,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import type { McpFailurePhase } from "../../chat/components/run-details/mcp-failure";
-import { parseMcpIntent } from "../../chat/pickers/mcp-command";
+import { resolveMcpServerTarget } from "../mcp-settings-target";
+import { closeSettingsDialog } from "../settings-dialog-store";
 import {
 	AddIntegrationForm,
 	type AddIntegrationValues,
@@ -73,8 +80,6 @@ import {
 	type IntegrationRow as IntegrationRowData,
 	type OverflowItem,
 	type PrimaryAction,
-	groupIntegrations,
-	integrationCountLabel,
 	integrationFailureMessage,
 	isSignInAction,
 	offersKey,
@@ -90,71 +95,18 @@ import {
 	type SignInPhase,
 } from "./integrations/integration-sign-in-dialog";
 import { useIntegrations } from "./integrations/use-integrations";
-import {
-	SettingsHeadingRoleContext,
-	SettingsSection,
-} from "./settings-section";
-
-export { newestRosterRow } from "./integrations/use-integrations";
-
-/**
- * The server a `/mcp <argument>` deep link names, or why nothing matched.
- *
- * Resolution is against the LOADED list rather than against a grammar of verbs,
- * and that is the whole design: the renderer holds no copy of the backend's
- * subcommand vocabulary (`MCP_SUBCOMMANDS`, `session/frontend_state.py:862`), and
- * `docs/desktop-controls.md` forbids authoring a second command list here. So
- * `/mcp reauth hubspot` resolves by taking the LAST whitespace token that is a
- * configured server name — the verb is simply a token that is not a server —
- * which covers `login notion` and any verb the backend adds later, without the
- * renderer knowing one verb from another.
- *
- * `null` is "no argument was passed" (nothing to say, no line to render).
- * `miss` is an argument that names nothing, and the section states it: the old
- * effect returned silently for exactly this case, which is why the operator's
- * own remedy line (`/mcp reauth hubspot`) did nothing at all rather than
- * something wrong.
- *
- * `unresolved` is the residual that rule cannot fix, stated rather than hidden
- * (code review round 1, finding 4): with a server named like a verb — `login` —
- * `/mcp login hubspo` (a typo) resolves to `login` and reveals it, because the
- * last token that IS configured wins and no verb list may exist here. The cost
- * of guessing wrong is a silent landing on the wrong server, so a match that
- * needed a token other than the LAST one carries that last token back and the
- * section says which server it resolved to. It is `null` for every resolution
- * the last token alone explains, including the operator's own `reauth hubspot`,
- * so the note never appears on the case this rule exists for.
- */
-export type McpTarget =
-	| { kind: "matched"; name: string; unresolved: string | null }
-	| { kind: "miss"; asked: string }
-	| null;
-
-export const resolveMcpServerTarget = (
-	raw: string | undefined,
-	names: readonly string[],
-): McpTarget => {
-	const asked = raw?.trim();
-	if (!asked) return null;
-	const intent = parseMcpIntent(asked, names);
-	return intent.kind === "auth"
-		? { kind: "matched", name: intent.name, unresolved: null }
-		: { kind: "miss", asked };
-};
 
 /** The dialog open over the list, if any. */
-type Dialog =
-	| { kind: "sign_in"; name: string; action: "login" | "reauth" }
-	| { kind: "key"; name: string; keyNames: string[] }
-	| null;
-
-/** From this many rows up the list gets a search box. */
-const SEARCH_THRESHOLD = 6;
-
-const SECTION_TITLE =
-	"ui.settings.integrations.mcp_management_section.copy_section_title";
-const SECTION_DESCRIPTION =
-	"ui.settings.integrations.mcp_management_section.copy_section_description";
+type DeclarationTarget = { name: string; identity: string };
+type Dialog = DeclarationTarget &
+	(
+		| { kind: "sign_in"; action: "login" | "reauth" }
+		| { kind: "key"; keyNames: string[] }
+	);
+const declarationTarget = (row: IntegrationRowData): DeclarationTarget => ({
+	name: row.name,
+	identity: declarationIdentity(row),
+});
 
 /** The phase a control is worded as when it fails. */
 const PHASE: Record<string, McpFailurePhase> = {
@@ -201,44 +153,93 @@ type FocusMove = {
 	reanchors: number;
 };
 
-export const McpManagementSection: FC<{
+type ManagementProps = {
 	sessionId?: string;
-	sectionRef?: RefObject<HTMLDivElement>;
-	/**
-	 * The argument of `/mcp <argument>`, from the deep link's `&mcp=`.
-	 *
-	 * An ARGUMENT rather than a server name: `/mcp reauth hubspot` passes
-	 * `"reauth hubspot"`, and resolving that is this section's job (see
-	 * `resolveMcpServerTarget`).
-	 */
+	home?: boolean;
+	/** The verbatim `/mcp <argument>`, not a catalogue id. */
 	highlightServer?: string;
-}> = ({ sessionId, sectionRef, highlightServer }) => {
+	requestNonce?: number;
+};
+
+export const McpManagementSection: FC<ManagementProps> = ({
+	sessionId,
+	home = false,
+	highlightServer,
+	requestNonce,
+}) => {
+	const [override, setOverride] = useState<{ nonce?: number; home: boolean }>();
+	const currentOverride =
+		override?.nonce === requestNonce ? override : undefined;
+	const homeOnly = currentOverride?.home ?? home;
+	const focusScope = useRef(false);
+	return (
+		<PluginsManagement
+			// A dialog or confirm for one folder must never migrate to the next.
+			key={`${sessionId ?? ""}:${homeOnly ? "home" : "workspace"}`}
+			sessionId={homeOnly ? undefined : sessionId}
+			home={homeOnly}
+			highlightServer={currentOverride ? undefined : highlightServer}
+			requestNonce={requestNonce}
+			focusScope={focusScope}
+			onToggleHome={
+				sessionId
+					? () => {
+							focusScope.current = true;
+							setOverride({ nonce: requestNonce, home: !homeOnly });
+						}
+					: undefined
+			}
+		/>
+	);
+};
+
+const NO_SERVERS: readonly IntegrationRowData[] = [];
+
+const PluginsManagement: FC<
+	ManagementProps & {
+		focusScope: { current: boolean };
+		onToggleHome?: () => void;
+	}
+> = ({
+	sessionId,
+	highlightServer,
+	requestNonce,
+	home,
+	focusScope,
+	onToggleHome,
+}) => {
 	useI18nLocale();
-	/*
-	 * This section supplies its own heading row (the Add button sits beside the
-	 * title), so it bypasses `SettingsSection`'s heading and has to make the
-	 * same choice itself: as the Integrations panel's only block it is the
-	 * panel's title (`text-title`, like every other panel); in a story or any
-	 * other host it keeps the route-era `text-heading`. Without this it was the
-	 * one 16px panel title among 20px ones (design review round 1, D4).
-	 */
-	const leadHeading = useContext(SettingsHeadingRoleContext) === "lead";
+	const heading = useId();
+	const queryClient = useQueryClient();
 	const integrations = useIntegrations({ sessionId });
 	const { document, control, readDocument } = integrations;
 	const navigate = useNavigate();
-	const servers = document?.servers ?? [];
+	const servers = document?.servers ?? NO_SERVERS;
 	const operations = document?.operations ?? [];
 	const projectScopeAvailable = document?.project_scope_available ?? false;
 
+	const directory = usePluginDirectory({
+		servers,
+		catalogCwd: integrations.catalogCwd,
+		resolvingCwd: integrations.resolvingCwd,
+		globalPath:
+			integrations.route === "catalog" &&
+			!integrations.isError &&
+			!integrations.resolvingCwd
+				? document?.global_path
+				: undefined,
+	});
+	const { clearFilters } = directory;
+	const visible = directory.visible.flatMap(({ server }) =>
+		server ? [server] : [],
+	);
 	const [showAdd, setShowAdd] = useState(false);
-	const [filter, setFilter] = useState("");
 	const [pending, setPending] = useState<string | null>(null);
 	const [failures, setFailures] = useState<Record<string, string>>({});
-	const [confirm, setConfirm] = useState<{
-		name: string;
-		kind: "remove" | "sign_out";
-	} | null>(null);
-	const [dialog, setDialog] = useState<Dialog>(null);
+	const [confirm, setConfirm] = useState<
+		(DeclarationTarget & NonNullable<RowConfirm>) | null
+	>(null);
+	const [dialog, setDialog] = useState<Dialog | null>(null);
 	const [signIn, setSignIn] = useState<SignInPhase>({ kind: "ready" });
 	const [signInOperation, setSignInOperation] = useState<string | null>(null);
 	const [keyFailure, setKeyFailure] = useState<string | null>(null);
@@ -287,11 +288,6 @@ export const McpManagementSection: FC<{
 	 */
 	const rowMovingAtRef = useRef(0);
 	const addSlotRef = useRef<HTMLButtonElement>(null);
-	/**
-	 * The search field, so "Clear search" (and Escape) can hand focus back to the
-	 * control the user was typing in rather than to `<body>` (n1, n2).
-	 */
-	const searchRef = useRef<HTMLInputElement>(null);
 	const dialogReturn = useRef<HTMLElement | null>(null);
 	const [focusAfterAdd, setFocusAfterAdd] = useState<string | null>(null);
 	/*
@@ -381,45 +377,46 @@ export const McpManagementSection: FC<{
 		[highlightServer, servers],
 	);
 	const named = target?.kind === "matched" ? target.name : null;
-	const highlightRef = useRef<HTMLLIElement | null>(null);
-	const revealed = useRef<string | null>(null);
+	const revealed = useRef<{ name: string; nonce?: number } | null>(null);
 
-	const search = filter.trim().toLowerCase();
-	const visible = useMemo(
-		() =>
-			search
-				? servers.filter((server) => server.name.toLowerCase().includes(search))
-				: servers,
-		[servers, search],
-	);
-	// Not memoized: group titles come from t(), so a memo keyed on data alone would
-	// keep the previous language after a live switch. IDs and ordering stay stable.
-	const groups = groupIntegrations(visible, operations, integrations.memories);
-
-	/* The row the sign-in dialog belongs to, or none while it is closed. */
-	const signInRow =
-		dialog?.kind === "sign_in"
-			? (servers.find((server) => server.name === dialog.name) ?? null)
-			: null;
-
-	/*
-	 * A filter typed BEFORE the command ran must not hide the row the command
-	 * exists to reveal, so the first arrival clears it - and only the first.
-	 */
+	const dialogRow =
+		dialog &&
+		servers.find(
+			(server) =>
+				server.name === dialog.name &&
+				declarationIdentity(server) === dialog.identity,
+		);
+	// A poll can replace a same-named source while a dialog is open. Do not
+	// keep a key/consent prompt pointed at whatever now answers to that name.
 	useEffect(() => {
-		if (!named || revealed.current === named || !filter) return;
-		setFilter("");
-	}, [named, filter]);
+		if (dialog && !dialogRow) closeDialog();
+	}, [dialog, dialogRow, closeDialog]);
 
 	useEffect(() => {
-		if (!named || revealed.current === named) return;
-		if (!visible.some((server) => server.name === named)) return;
-		revealed.current = named;
-		highlightRef.current?.scrollIntoView({
-			block: "center",
-			behavior: "smooth",
-		});
-	}, [named, visible]);
+		if (!named) {
+			revealed.current = null;
+			return;
+		}
+		if (
+			revealed.current?.name === named &&
+			revealed.current.nonce === requestNonce
+		)
+			return;
+		if (!visible.some((server) => server.name === named)) {
+			// A deep link outranks the existing filter once, not on every poll.
+			clearFilters();
+			return;
+		}
+		const row = rowRefs.current[named];
+		if (!row) return;
+		revealed.current = { name: named, nonce: requestNonce };
+		(
+			rowPrimaryRefs.current[named] ??
+			rowOverflowRefs.current[named] ??
+			row
+		).focus({ preventScroll: true });
+		row.scrollIntoView({ block: "center" });
+	}, [named, requestNonce, visible, clearFilters]);
 
 	/*
 	 * The sign-in dialog follows its operation through the document the list
@@ -566,8 +563,11 @@ export const McpManagementSection: FC<{
 		return { operationId, failed };
 	};
 
-	const rowByName = (name: string) =>
-		servers.find((server) => server.name === name);
+	const isCurrentDeclaration = ({ name, identity }: DeclarationTarget) =>
+		(readDocument() ?? document)?.servers.some(
+			(server) =>
+				server.name === name && declarationIdentity(server) === identity,
+		) ?? false;
 
 	const openConfig = (row: IntegrationRowData) => {
 		if (row.source.path) void openLocalTarget(row.source.path);
@@ -600,6 +600,8 @@ export const McpManagementSection: FC<{
 	};
 
 	const onPrimary = (row: IntegrationRowData, action: PrimaryAction) => {
+		const target = declarationTarget(row);
+		if (!isCurrentDeclaration(target)) return;
 		switch (action.kind) {
 			case "sign_in":
 			case "reauth": {
@@ -621,7 +623,7 @@ export const McpManagementSection: FC<{
 				}
 				openDialog({
 					kind: "sign_in",
-					name: row.name,
+					...target,
 					action: action.kind === "reauth" ? "reauth" : "login",
 				});
 				return;
@@ -630,7 +632,7 @@ export const McpManagementSection: FC<{
 				setKeyFailure(null);
 				openDialog({
 					kind: "key",
-					name: row.name,
+					...target,
 					keyNames: row.auth.secret_refs.map((ref) => ref.id),
 				});
 				return;
@@ -643,7 +645,7 @@ export const McpManagementSection: FC<{
 				 * the same confirm the overflow item does: the action carries the
 				 * user's intent, so no second path may diverge from it.
 				 */
-				setConfirm({ name: row.name, kind: "sign_out" });
+				setConfirm({ ...target, kind: "sign_out" });
 				return;
 			default: {
 				// `test` or `connect`: the two primaries that are one request.
@@ -656,10 +658,12 @@ export const McpManagementSection: FC<{
 	};
 
 	const onOverflow = (row: IntegrationRowData, item: OverflowItem) => {
+		const target = declarationTarget(row);
+		if (!isCurrentDeclaration(target)) return;
 		switch (item.kind) {
 			case "remove":
 			case "sign_out":
-				setConfirm({ name: row.name, kind: item.kind });
+				setConfirm({ ...target, kind: item.kind });
 				return;
 			case "sign_in":
 			case "reauth":
@@ -710,6 +714,7 @@ export const McpManagementSection: FC<{
 		kind: "remove" | "sign_out",
 	) => {
 		setConfirm(null);
+		if (!confirm || !isCurrentDeclaration(confirm)) return;
 		if (kind === "remove") {
 			const scope = row.source.owned_scope;
 			if (!scope) return;
@@ -733,6 +738,7 @@ export const McpManagementSection: FC<{
 				 * own move instead, which is where the caret can actually act.
 				 */
 				if (failed || operationId !== null) return;
+				void queryClient.invalidateQueries({ queryKey: pluginsQueryKey });
 				showInfoToast(
 					t("ui.settings.integrations.mcp_management_section.removed_name", {
 						name: String(row.name),
@@ -769,6 +775,8 @@ export const McpManagementSection: FC<{
 					: { url: values.url }),
 			});
 			setShowAdd(false);
+			clearFilters();
+			void queryClient.invalidateQueries({ queryKey: pluginsQueryKey });
 			// The row that just appeared is where the user's attention is going.
 			setFocusAfterAdd(values.name);
 			return null;
@@ -777,55 +785,22 @@ export const McpManagementSection: FC<{
 		}
 	};
 
-	const header = (
-		<div className="flex items-start justify-between gap-4">
-			<div className="min-w-0">
-				<h2
-					className={cn(
-						leadHeading ? "text-title" : "text-heading",
-						"text-ink",
-					)}
-				>
-					{t(SECTION_TITLE)}
-				</h2>
-				<p className="mt-1 max-w-2xl text-body-sm text-ink-muted">
-					{t(SECTION_DESCRIPTION)}
-				</p>
-			</div>
-			{integrations.enabled && servers.length > 0 && !showAdd ? (
-				<Button
-					ref={addSlotRef}
-					variant="secondary"
-					size="sm"
-					onClick={() => setShowAdd(true)}
-					data-tour-tag="mcp-add-server"
-				>
-					<Plus aria-hidden="true" />
-					{t("ui.settings.integrations.mcp_management_section.add_integration")}
-				</Button>
-			) : null}
-		</div>
+	const canAdd = Boolean(
+		document && integrations.enabled && !integrations.resolvingCwd,
 	);
-
-	if (!integrations.enabled && !integrations.isLoading) {
-		return (
-			<SettingsSection
-				title={t(SECTION_TITLE)}
-				titleComponent={header}
-				sectionRef={sectionRef}
-				searchSection="integrations"
-				searchSectionLabel={t(
-					"ui.settings.navigation.settings_sidebar.integrations",
-				)}
-			>
-				<Alert variant="warning">
-					{t(
-						"ui.settings.integrations.mcp_management_section.integrations_need_a_newer_local_operator_backend_update_it_and_re",
-					)}
-				</Alert>
-			</SettingsSection>
-		);
-	}
+	const canToggleHome = Boolean(
+		onToggleHome &&
+			integrations.route === "catalog" &&
+			(home || projectScopeAvailable),
+	);
+	const scopeSlotRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (!canToggleHome || !focusScope.current) return;
+		focusScope.current = false;
+		if (window.document.activeElement === window.document.body) {
+			scopeSlotRef.current?.focus();
+		}
+	}, [canToggleHome, focusScope]);
 
 	const addForm = (
 		<AddIntegrationForm
@@ -847,7 +822,6 @@ export const McpManagementSection: FC<{
 		/>
 	);
 
-	const dialogRow = dialog ? rowByName(dialog.name) : undefined;
 	/** Failures whose row is gone: the list moved on, the sentence should not. */
 	const orphanFailures = Object.entries(failures).filter(
 		([name]) => !servers.some((server) => server.name === name),
@@ -1183,16 +1157,55 @@ export const McpManagementSection: FC<{
 	}, [focusRow]);
 
 	return (
-		<SettingsSection
-			title={t(SECTION_TITLE)}
-			titleComponent={header}
-			sectionRef={sectionRef}
-			searchSection="integrations"
-			searchSectionLabel={t(
-				"ui.settings.navigation.settings_sidebar.integrations",
-			)}
+		<section
+			aria-labelledby={heading}
+			data-search-section="integrations"
+			data-search-section-label={t("ui.plugins.title")}
+			className="@container/plugins"
 		>
+			<h2 id={heading} className="sr-only">
+				{t("ui.plugins.title")}
+			</h2>
 			<div className="flex flex-col gap-4">
+				{directory.renderToolbar(
+					<>
+						{canToggleHome && (
+							<Button
+								ref={scopeSlotRef}
+								variant={home ? "tonal" : "ghost"}
+								size="sm"
+								className={wrapPluginAction}
+								aria-pressed={home}
+								onClick={onToggleHome}
+							>
+								{t("ui.settings.integrations.integration_model.global")}
+							</Button>
+						)}
+						{canAdd && !showAdd && (
+							<Button
+								ref={addSlotRef}
+								variant="tonal"
+								size="sm"
+								className={wrapPluginAction}
+								onClick={() => setShowAdd(true)}
+								data-tour-tag="mcp-add-server"
+							>
+								<Plus aria-hidden="true" />
+								{t(
+									"ui.settings.integrations.mcp_management_section.add_integration",
+								)}
+							</Button>
+						)}
+					</>,
+				)}
+				{directory.shelfFeedback}
+				{!integrations.enabled && !integrations.isLoading && (
+					<Alert variant="warning">
+						{t(
+							"ui.settings.integrations.mcp_management_section.integrations_need_a_newer_local_operator_backend_update_it_and_re",
+						)}
+					</Alert>
+				)}
 				{integrations.route === "session" && integrations.borrowed ? (
 					<p className="text-body-sm text-ink-muted">
 						{t(
@@ -1217,7 +1230,10 @@ export const McpManagementSection: FC<{
 						<Button
 							variant="primary"
 							size="sm"
-							onClick={() => navigate("/chat")}
+							onClick={() => {
+								closeSettingsDialog();
+								navigate("/chat");
+							}}
 						>
 							{t(
 								"ui.settings.integrations.mcp_management_section.start_a_chat",
@@ -1295,40 +1311,7 @@ export const McpManagementSection: FC<{
 						</div>
 					</Alert>
 				))}
-				{showAdd && servers.length > 0 ? addForm : null}
-				{servers.length >= SEARCH_THRESHOLD ? (
-					<div className="relative">
-						<Search
-							aria-hidden="true"
-							className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-ink-dim"
-						/>
-						<Input
-							ref={searchRef}
-							value={filter}
-							onChange={(event) => setFilter(event.target.value)}
-							/*
-							 * Escape clears the field, matching the search control's own
-							 * affordance: with a filter that matches nothing the only way
-							 * back used to be select-all-and-delete (n1, round 2). The event
-							 * is left alone when there is nothing to clear, so Escape keeps
-							 * whatever meaning the surface around it has.
-							 */
-							onKeyDown={(event) => {
-								if (event.key !== "Escape" || !filter) return;
-								event.preventDefault();
-								setFilter("");
-							}}
-							placeholder={t(
-								"ui.settings.integrations.mcp_management_section.search_integrations_placeholder",
-								{ integrations: integrationCountLabel(servers.length) },
-							)}
-							aria-label={t(
-								"ui.settings.integrations.mcp_management_section.search_integrations",
-							)}
-							className="ps-9"
-						/>
-					</div>
-				) : null}
+				{showAdd && canAdd ? addForm : null}
 				{target?.kind === "miss" && servers.length > 0 ? (
 					<p className="text-body-sm text-ink-muted">
 						{t(
@@ -1348,84 +1331,17 @@ export const McpManagementSection: FC<{
 						)}
 					</p>
 				) : null}
-				{document && servers.length === 0 && !integrations.isLoading ? (
-					showAdd ? (
-						addForm
-					) : (
-						<div className="flex flex-col items-start gap-3 rounded-lg bg-surface p-6">
-							<Plug aria-hidden="true" className="size-5 text-ink-muted" />
-							<div className="flex flex-col gap-1">
-								<h3 className="text-heading text-ink">
-									{t(
-										"ui.settings.integrations.mcp_management_section.no_integrations_yet",
-									)}
-								</h3>
-								<p className="max-w-xl text-body-sm text-ink-muted">
-									{t(
-										"ui.settings.integrations.mcp_management_section.integrations_let_agents_read_and_act_in_your_other_tools_like_not",
-									)}
-								</p>
-							</div>
-							<Button
-								variant="primary"
-								size="md"
-								onClick={() => setShowAdd(true)}
-								data-tour-tag="mcp-add-server"
-							>
-								<Plus aria-hidden="true" />
-								{t(
-									"ui.settings.integrations.mcp_management_section.add_integration",
-								)}
-							</Button>
-						</div>
-					)
-				) : null}
-				{servers.length > 0 && visible.length === 0 ? (
-					<div className="flex flex-col items-start gap-2">
-						<p className="text-body-sm text-ink-muted">
-							{t(
-								"ui.settings.integrations.mcp_management_section.no_integrations_match_this_search",
-							)}
-						</p>
-						<Button
-							variant="secondary"
-							size="sm"
-							onClick={() => {
-								setFilter("");
-								/*
-								 * The button unmounts with the empty state it belongs to, so
-								 * focus has to be moved after that render - and the field it
-								 * just emptied is where the user was typing (n2, round 2;
-								`<body>` is where it used to land). The Add control is the
-								fallback for the case where the box itself is gone.
-								 */
-								window.setTimeout(() => {
-									(searchRef.current ?? addSlotRef.current)?.focus();
-								}, 0);
-							}}
-						>
-							{t(
-								"ui.settings.integrations.mcp_management_section.clear_search",
-							)}
-						</Button>
-					</div>
-				) : null}
-				{groups.map((group) => (
-					<section
-						key={group.id}
-						aria-labelledby={`integrations-group-${group.id}`}
-						className="flex flex-col gap-1.5"
+				{directory.visible.length > 0 ? (
+					<ul
+						ref={directory.grid}
+						className={pluginGridClass}
+						data-plugins-grid=""
 					>
-						<h3
-							id={`integrations-group-${group.id}`}
-							className="px-1 text-ink-dim text-meta"
-						>
-							{group.title} · {group.rows.length}
-						</h3>
-						<ul className="flex flex-col divide-y divide-hairline overflow-hidden rounded-lg bg-surface">
-							{group.rows.map((row) => (
+						{directory.visible.map(({ key, plugin, server: row }) =>
+							row ? (
 								<IntegrationRow
-									key={row.id}
+									key={key}
+									plugin={plugin}
 									row={row}
 									operations={operations}
 									memories={integrations.memories}
@@ -1435,7 +1351,6 @@ export const McpManagementSection: FC<{
 										// The row's own element, for the pointer rule, and the deep
 										// link's scroll target when this is the named row.
 										rowRefs.current[row.name] = element;
-										if (row.name === named) highlightRef.current = element;
 									}}
 									primaryRef={(element) => {
 										rowPrimaryRefs.current[row.name] = element;
@@ -1446,7 +1361,8 @@ export const McpManagementSection: FC<{
 									pending={pending === row.name}
 									failure={failures[row.name] ?? null}
 									confirm={
-										confirm?.name === row.name
+										confirm?.name === row.name &&
+										confirm.identity === declarationIdentity(row)
 											? ({ kind: confirm.kind } satisfies RowConfirm)
 											: null
 									}
@@ -1462,12 +1378,19 @@ export const McpManagementSection: FC<{
 										}, 0);
 									}}
 								/>
-							))}
-						</ul>
-					</section>
-				))}
+							) : plugin ? (
+								directory.renderRow(plugin)
+							) : null,
+						)}
+					</ul>
+				) : !showAdd &&
+					!integrations.isLoading &&
+					!integrations.isError &&
+					!integrations.noConversation ? (
+					directory.empty
+				) : null}
 			</div>
-			{dialog?.kind === "sign_in" ? (
+			{dialog?.kind === "sign_in" && dialogRow ? (
 				<IntegrationSignInDialog
 					name={dialog.name}
 					action={dialog.action}
@@ -1478,9 +1401,13 @@ export const McpManagementSection: FC<{
 					 * `add_key` and no secret reference - has none, so its overflow is
 					 * Test / Open config file / Remove.
 					 */
-					keyRoute={signInRow ? offersKey(signInRow) : false}
+					keyRoute={offersKey(dialogRow)}
 					phase={signIn}
-					onStart={() => void startSignIn(dialog.name, dialog.action)}
+					onStart={() => {
+						if (isCurrentDeclaration(dialog))
+							void startSignIn(dialog.name, dialog.action);
+						else closeDialog();
+					}}
 					onCancel={(operationId) =>
 						void control({ action: "cancel", operationId }).catch(
 							() => undefined,
@@ -1490,7 +1417,7 @@ export const McpManagementSection: FC<{
 					onClose={(outcome) => closeSignIn(dialog.name, outcome)}
 				/>
 			) : null}
-			{dialog?.kind === "key" ? (
+			{dialog?.kind === "key" && dialogRow ? (
 				<IntegrationKeyDialog
 					name={dialog.name}
 					keyNames={
@@ -1512,6 +1439,10 @@ export const McpManagementSection: FC<{
 					failure={keyFailure}
 					onClose={closeDialog}
 					onSave={(values, confirmedReplace, header) => {
+						if (!isCurrentDeclaration(dialog)) {
+							closeDialog();
+							return;
+						}
 						setKeySaving(true);
 						setKeyFailure(null);
 						void integrations
@@ -1542,7 +1473,7 @@ export const McpManagementSection: FC<{
 					}}
 				/>
 			) : null}
-		</SettingsSection>
+		</section>
 	);
 };
 

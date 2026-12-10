@@ -75,9 +75,9 @@ export type SettingsTarget = {
 	filter?: string;
 	/** A provider id to open in the Models panel's provider grid (`?provider=`). */
 	provider?: string;
-	/** The MCP argument, verbatim, for the Integrations panel (`?mcp=`). */
+	/** The MCP argument, verbatim, for the Plugins panel (`?mcp=`). */
 	mcp?: string;
-	/** In-app Plugins handoff: use its home catalogue, not the last chat's overlay. */
+	/** Use the home catalogue, not the last chat's workspace overlay. */
 	mcpHome?: boolean;
 };
 
@@ -100,6 +100,8 @@ export const LEGACY_SECTION_PANEL: Readonly<Record<string, SettingsPanelId>> = {
 	// Blocks that moved out of General into their own homes.
 	"system-prompt": "instructions",
 	configuration: "about",
+	// Keep `integrations` as the internal ID for old links and the tour.
+	plugins: "integrations",
 };
 
 /** The panel a legacy section (or panel) id lives in, or `null` if unknown. */
@@ -174,7 +176,8 @@ function splitHref(href: string): { pathname: string; search: string } {
 /** True when `href` points at the Settings route (with or without a query). */
 export function isSettingsHref(href: string | null | undefined): boolean {
 	if (typeof href !== "string") return false;
-	return splitHref(href).pathname === SETTINGS_PATH;
+	const { pathname } = splitHref(href);
+	return pathname === SETTINGS_PATH || pathname === "/plugins";
 }
 
 /**
@@ -186,7 +189,7 @@ export function parseSettingsHref(href: string): SettingsTarget {
 	const query = pathname.startsWith("?") ? pathname : search;
 	const params = new URLSearchParams(query);
 	const target: SettingsTarget = {};
-	const section = params.get("section");
+	const section = pathname === "/plugins" ? "plugins" : params.get("section");
 	if (section) target.panel = section;
 	for (const key of ["setting", "filter", "provider", "mcp"] as const) {
 		const value = params.get(key);

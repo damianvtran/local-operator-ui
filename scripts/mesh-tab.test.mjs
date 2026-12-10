@@ -2856,15 +2856,15 @@ test("the palette's destinations are the rail's destinations (R1-3)", () => {
 		/\.\.\.PAGES\.filter\(\(page\) => page\.id !== "projects" \|\| projectsEnabled\),/,
 		"and main's Projects gate, inside the same list rather than beside it",
 	);
-	assert.match(
+	assert.doesNotMatch(
 		palette,
-		/\.\.\.\(pluginsEnabled \? \[PLUGINS_PAGE\] : \[\]\),/,
-		"the same list gates Plugins instead of building a dead destination",
+		/PLUGINS_PAGE|path: "\/plugins"/,
+		"Plugins is a Settings panel, not a second destination",
 	);
 	assert.match(
 		palette,
-		/\[meshMembership, pluginsEnabled, projectsEnabled\],/,
-		"all three gates can refresh the memoized destination set",
+		/\[meshMembership, projectsEnabled\],/,
+		"both gates can refresh the memoized destination set",
 	);
 	assert.match(
 		palette,

@@ -1,15 +1,21 @@
 import "../../src/renderer/src/styles/index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, useRoutes } from "react-router-dom";
 import { setLocale } from "../../src/i18n/locale";
-import { PluginsPage } from "../../src/renderer/src/features/plugins/plugins-page";
+import { McpManagementSection } from "../../src/renderer/src/features/settings/components/mcp-management-section";
+import { SettingsPanel } from "../../src/renderer/src/features/settings/components/settings-panel";
+import { SettingsSidebar } from "../../src/renderer/src/features/settings/components/settings-sidebar";
+import { useSettingsDialogStore } from "../../src/renderer/src/features/settings/settings-dialog-store";
+import { settingsPanel } from "../../src/renderer/src/features/settings/settings-panels";
 import { WorkspaceFrame } from "../../src/renderer/src/shared/components/common/workspace-frame";
+import { useSettingsUrlBridge } from "../../src/renderer/src/shared/hooks/use-settings-route";
 import { LocaleDirectionProvider } from "../../src/renderer/src/shared/i18n/locale-direction";
 import { useDocumentDirection } from "../../src/renderer/src/shared/i18n/use-document-direction";
 import { useCanonicalSessionsStore } from "../../src/renderer/src/shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "../../src/renderer/src/shared/store/conversation-input-store";
-import { catalogue, makeBridge } from "./bridge";
+import { useUiPreferencesStore } from "../../src/renderer/src/shared/store/ui-preferences-store";
+import { SESSION, catalogue, makeBridge, managedRow, mcpRow } from "./bridge";
 
 // The shipped route/stylesheet, around a wholly synthetic Desktop preload.
 // For geometry/interaction QA only; this is not the native shell or composer.
@@ -17,14 +23,17 @@ const params = new URLSearchParams(location.search);
 const mode = params.get("mode");
 const width = Number(params.get("width")) || undefined;
 const locale = params.get("locale") || "en";
-document.documentElement.dataset.theme =
-	params.get("theme") === "light" ? "localOperatorLight" : "localOperatorDark";
+const light = params.get("theme") === "light";
+const theme = light ? "localOperatorLight" : "localOperatorDark";
+document.documentElement.dataset.theme = theme;
+document.documentElement.classList.toggle("dark", !light);
+useUiPreferencesStore.getState().setTheme(theme);
 setLocale(locale);
 const rows =
 	mode === "empty"
 		? []
 		: mode === "legacy"
-			? catalogue.slice(0, 9)
+			? []
 			: catalogue.map((row) =>
 					row.id === "github"
 						? { ...row, installed: true, enabled: true, server_name: "github" }
@@ -32,7 +41,35 @@ const rows =
 				);
 const { bridge } = makeBridge({
 	rows,
-	features: mode === "legacy" ? { gcloud_chat_setup: 0, mcp_catalog: 0 } : {},
+	features: mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : {},
+	servers:
+		mode === "empty"
+			? []
+			: [
+					managedRow("github", true),
+					mcpRow("fixture-local-command", { transport: "local_command" }),
+					mcpRow("fixture-import", {
+						source: {
+							kind: "codex",
+							path: "/home/plugin-fixture/.codex/config.toml",
+							owned_scope: null,
+							editable: false,
+						},
+						actions: ["test"],
+					}),
+				],
+	legacySession: {
+		servers: [
+			{
+				name: "legacy-fixture",
+				source: null,
+				owned_scope: null,
+				status: "disconnected",
+				transport: "stdio",
+			},
+		],
+		operations: [],
+	},
 	url: mode === "remote" ? "https://remote.test.invalid" : undefined,
 	listFailures: mode === "error" ? 2 : 0,
 });
@@ -59,22 +96,47 @@ function DraftProbe() {
 	);
 }
 
+function SettingsFixture() {
+	const background = useSettingsUrlBridge();
+	const draft = useRoutes(
+		[{ path: "/chat", element: <DraftProbe /> }],
+		background,
+	);
+	const { open, panel, request, showPanel } = useSettingsDialogStore();
+	if (!open) return draft;
+	return (
+		<div className="flex h-dvh max-w-full bg-surface" style={{ width }}>
+			<div className="flex w-52 shrink-0 flex-col">
+				<SettingsSidebar
+					activePanel={panel}
+					onSelectPanel={showPanel}
+					panels={[settingsPanel("integrations")]}
+				/>
+			</div>
+			<WorkspaceFrame variant="full-height">
+				<div
+					data-lo-pane-edge-cues=""
+					className="min-h-0 flex-1 overflow-y-auto bg-canvas p-5"
+				>
+					<SettingsPanel id="integrations" active={panel === "integrations"}>
+						<McpManagementSection
+							sessionId={mode === "legacy" ? SESSION : undefined}
+							highlightServer={request?.mcp}
+							requestNonce={request?.nonce}
+						/>
+					</SettingsPanel>
+				</div>
+			</WorkspaceFrame>
+		</div>
+	);
+}
+
 function Fixture() {
 	useDocumentDirection();
 	return (
 		<LocaleDirectionProvider>
-			<MemoryRouter initialEntries={["/plugins"]}>
-				<div
-					className="flex h-dvh max-w-full flex-col bg-surface pt-2"
-					style={{ width }}
-				>
-					<WorkspaceFrame>
-						<Routes>
-							<Route path="/plugins" element={<PluginsPage />} />
-							<Route path="/chat" element={<DraftProbe />} />
-						</Routes>
-					</WorkspaceFrame>
-				</div>
+			<MemoryRouter initialEntries={[params.get("path") ?? "/plugins"]}>
+				<SettingsFixture />
 			</MemoryRouter>
 		</LocaleDirectionProvider>
 	);
