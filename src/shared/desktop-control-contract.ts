@@ -1094,11 +1094,25 @@ export type DesktopPluginSetupAction =
 	| "token"
 	| "provider_setup";
 
+export type DesktopPluginCategory =
+	| "productivity"
+	| "communication"
+	| "developer"
+	| "cloud_hosting"
+	| "design_media"
+	| "crm_commerce"
+	| "data_analytics"
+	| "security"
+	| "research_legal"
+	| "automation";
+
 export type DesktopPlugin = {
 	id: string;
 	name: string;
 	kind: "builtin" | "mcp";
 	description: string;
+	/** Older engines omit this; the desktop can still list their catalogue. */
+	category?: DesktopPluginCategory;
 	installed: boolean;
 	enabled: boolean;
 	/** Effective, owned MCP configuration name, if one exists. */

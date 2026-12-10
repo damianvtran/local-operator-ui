@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "Работайте с задачами Jira и страницами Confluence.",
+	"ui.plugins.descriptions.figma": "Документация Figma по файлам дизайна и компонентам.",
+	"ui.plugins.descriptions.github": "Просматривайте репозитории и проверяйте pull request.",
+	"ui.plugins.descriptions.gitlab": "Работайте с проектами, задачами и merge request.",
+	"ui.plugins.descriptions.google_developer_knowledge": "Официальная документация Google для разработчиков.",
+	"ui.plugins.descriptions.hubspot": "Инструкции по настройке HubSpot CRM.",
+	"ui.plugins.descriptions.linear": "Управляйте задачами, проектами и дорожными картами.",
+	"ui.plugins.descriptions.minerva": "Доступ к инструментам для управления рисками и соблюдения норм.",
+	"ui.plugins.descriptions.notion": "Ищите страницы, базы данных и командные вики.",
+	"ui.plugins.descriptions.posthog": "Запрашивайте данные по аналитике продукта, воронкам и экспериментам.",
+	"ui.plugins.descriptions.sentry": "Анализируйте ошибки и проблемы с производительностью.",
+	"ui.plugins.descriptions.slack": "Инструкции по настройке Slack.",
+	"ui.plugins.descriptions.stripe": "Работайте с платежами, клиентами и счетами.",
+	"ui.plugins.descriptions.supabase": "Документация Supabase по проектам и базам данных.",
+	"ui.plugins.descriptions.vercel": "Документация Vercel по проектам и развёртываниям."
+}

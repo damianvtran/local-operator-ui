@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "آپ Jira کے ایشوز اور Confluence کے صفحات پر کام کر سکتے ہیں۔",
+	"ui.plugins.descriptions.figma": "ڈیزائن فائلوں اور کمپوننٹس کے لیے Figma کی دستاویزات۔",
+	"ui.plugins.descriptions.github": "ریپوزٹریاں دیکھیں اور pull requests کا جائزہ لیں۔",
+	"ui.plugins.descriptions.gitlab": "پروجیکٹس، ایشوز اور merge requests پر کام کریں۔",
+	"ui.plugins.descriptions.google_developer_knowledge": "ڈویلپرز کے لیے Google کی باضابطہ دستاویزات۔",
+	"ui.plugins.descriptions.hubspot": "سیٹ اپ کی ہدایات برائے HubSpot CRM۔",
+	"ui.plugins.descriptions.linear": "ایشوز، پروجیکٹس اور روڈ میپس سنبھالیں۔",
+	"ui.plugins.descriptions.minerva": "خطرات کے انتظام اور ضوابط کی تعمیل کے ٹولز تک رسائی۔",
+	"ui.plugins.descriptions.notion": "صفحات، ڈیٹا بیس اور ٹیم ویکیز تلاش کریں۔",
+	"ui.plugins.descriptions.posthog": "پروڈکٹ اینالیٹکس، فنلز اور تجربات کے ڈیٹا پر کوئری چلائیں۔",
+	"ui.plugins.descriptions.sentry": "خرابیوں اور کارکردگی کے مسائل کی جانچ کریں۔",
+	"ui.plugins.descriptions.slack": "سیٹ اپ کی ہدایات برائے Slack۔",
+	"ui.plugins.descriptions.stripe": "ادائیگیوں، گاہکوں اور انوائسز سے متعلق کام کریں۔",
+	"ui.plugins.descriptions.supabase": "پروجیکٹس اور ڈیٹا بیس کے لیے Supabase کی دستاویزات۔",
+	"ui.plugins.descriptions.vercel": "پروجیکٹس اور ڈیپلائمنٹس کے لیے Vercel کی دستاویزات۔"
+}

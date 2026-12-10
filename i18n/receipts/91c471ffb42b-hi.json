@@ -1,0 +1,81 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.2-sol",
+	"fallback": null,
+	"session": "91c471ffb42b",
+	"instance": "91c471ffb42b-hi",
+	"date": "2026-12-10",
+	"locale": "hi",
+	"namespace": "ui.plugins",
+	"status": "passed",
+	"reviewed_worktree_base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+	"independence": "Independent of the translator; no catalogue edits by this auditor.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "d4a1d4d9aca3",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"job": "1a18c74920bb",
+		"evidence": "i18n/audits/evidence/desktop-plugins-directory-refresh-7215553743a0-translation.json"
+	},
+	"sha256": {
+		"en": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+		"hi": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "df23e5786f165b3d0810c5a3f6f2ae75e2a20b58cc0deafa800a88a6d10ca2a1"
+	},
+	"target": {
+		"path": "src/i18n/catalogues/hi/ui.plugins.json",
+		"sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850"
+	},
+	"shared_style": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"locale_guide": {
+			"path": "i18n/style-guides/hi.md",
+			"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+		}
+	},
+	"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+	"changed_keys": {
+		"added": [
+			"ui.plugins.category",
+			"ui.plugins.category.automation",
+			"ui.plugins.category.cloud_hosting",
+			"ui.plugins.category.communication",
+			"ui.plugins.category.crm_commerce",
+			"ui.plugins.category.data_analytics",
+			"ui.plugins.category.design_media",
+			"ui.plugins.category.developer",
+			"ui.plugins.category.productivity",
+			"ui.plugins.category.research_legal",
+			"ui.plugins.category.security",
+			"ui.plugins.category_all",
+			"ui.plugins.clear_search",
+			"ui.plugins.docs_only",
+			"ui.plugins.empty",
+			"ui.plugins.gcloud_note",
+			"ui.plugins.gcloud_setup",
+			"ui.plugins.no_results",
+			"ui.plugins.reset_filters",
+			"ui.plugins.scope",
+			"ui.plugins.scope_all",
+			"ui.plugins.search"
+		],
+		"revised": [
+			"ui.plugins.google_verification"
+		]
+	},
+	"evidence_manifest": "i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json",
+	"findings": []
+}
