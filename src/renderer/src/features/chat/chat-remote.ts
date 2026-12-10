@@ -135,3 +135,70 @@ export function remoteUnreachableClause(row: CanonicalSessionRow): string {
 		? t("ui.chat.sidebar_notes.remote_unreachable_reason", { reason })
 		: t("ui.chat.sidebar_notes.remote_unreachable_no_answer");
 }
+
+/**
+ * The detached-team line: `team not attached on <device>`, or `""` when there
+ * is nothing to say.
+ *
+ * WHY IT EXISTS (operator, 2026-12-07): editing a team's definition on the head
+ * device can leave a REMOTE session running without that team - its brief no
+ * longer in force on the device that owns it - while the row still names the
+ * team it was bound to. Until reattachment is automatic, the list has to say
+ * which remote sessions are in that state rather than let the team badge imply
+ * a brief that is not running.
+ *
+ * THE WIRE CONTRACT (core damianvtran/local-operator#5040, `SessionBinding`'s
+ * note): only `binding.team_attached === false` speaks. `true` and an ABSENT key
+ * (older core or owner, no team) return `""`, so every row the field does not
+ * describe renders byte-for-byte as it did before the field existed - which is
+ * what lets this build and the core change merge in either order. The key only
+ * arrives on remote rows with a team; the locality and team guards restate that
+ * here so a malformed local row can never claim a device it is not on.
+ *
+ * A HELD OR STORED ROW SAYS "AT LAST REPORT" (agent review round 1, MINOR-1):
+ * `team_attached` is a fact about a running session on a device that answered.
+ * The store keeps a row across an owner outage and only projects reachability
+ * onto it, so a `false` from before the outage would otherwise read as a
+ * present-tense claim about a device nobody can ask. `remoteTeamStateIsCurrent`
+ * decides which wording applies; core #5040 deliberately adds no wire key for
+ * this, because the row already carries `live_state` and reachability.
+ *
+ * ONE STRING, READ BY THREE CHANNELS (the module's rule): the row's flyout line,
+ * the row's `sr-only` accessible name, and the team bubble's own tooltip.
+ */
+export function remoteTeamDetachedClause(row: CanonicalSessionRow): string {
+	if (row.locality !== "remote") return "";
+	if (!row.binding?.team) return "";
+	if (row.binding.team_attached !== false) return "";
+	const device = remoteDeviceLabel(row);
+	return remoteTeamStateIsCurrent(row)
+		? t("ui.chat.sidebar_notes.remote_team_detached", { device })
+		: t("ui.chat.sidebar_notes.remote_team_detached_last_report", { device });
+}
+
+/**
+ * Whether a remote row's `binding` describes the session AS IT IS NOW.
+ *
+ * Two things make it a cached report instead (core #5040's decision, no new
+ * wire key):
+ *
+ *  - the OWNER is not answering: `link_down`, `reachable: false`, or a reach
+ *    the sidebar already words as uncertain (`not-attempted` / `unknown`, the
+ *    same set `peerUncertainLabel` reads). The row is the last snapshot held
+ *    across the outage (`settlePeerCatalogue` keeps it).
+ *  - the SESSION is not running: `live_state` is `""` (or absent) for a stored
+ *    session, and only `busy`/`idle`/`attached`/`wedged` mean a live process.
+ *    A stopped session has no team "in force" to report on; the flag is what
+ *    the owner recorded when it last ran.
+ *
+ * Only the detached clause reads this today; the attached case draws nothing,
+ * so there is nothing for it to qualify.
+ */
+function remoteTeamStateIsCurrent(row: CanonicalSessionRow): boolean {
+	if (row.link_down === true || row.reachable === false) return false;
+	if (row.peer_reach === "not-attempted" || row.peer_reach === "unknown") {
+		return false;
+	}
+	const live = typeof row.live_state === "string" ? row.live_state.trim() : "";
+	return live !== "";
+}

@@ -476,7 +476,13 @@ export type MeshSessionRow = {
 	status?: { code: string; label: string };
 	created_at?: number | null;
 	pinned?: boolean;
-	binding?: { agent: string | null; team: string | null };
+	/** `team_attached` is the owner device's report (`SessionBinding`'s note):
+	 * carried only when the wire sent a boolean, so an absent key stays absent. */
+	binding?: {
+		agent: string | null;
+		team: string | null;
+		team_attached?: boolean;
+	};
 	opened_by?: {
 		agent: string | null;
 		label: string | null;
@@ -564,6 +570,15 @@ export function sessionRows(value: unknown): MeshSessionRow[] {
 			? {
 					agent: textOrNull(raw.binding.agent),
 					team: textOrNull(raw.binding.team),
+					/*
+					 * ONLY A BOOLEAN IS A REPORT (core #5040): the key is absent on an
+					 * older core/owner or a team-less row, and absent must stay absent
+					 * here rather than become `false` - a defaulted `false` would draw
+					 * the detached mark on every remote team row an older owner sends.
+					 */
+					...(typeof raw.binding.team_attached === "boolean"
+						? { team_attached: raw.binding.team_attached }
+						: {}),
 				}
 			: null;
 		const openedBy = isRecord(raw.opened_by)

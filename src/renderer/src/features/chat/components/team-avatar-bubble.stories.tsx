@@ -62,13 +62,14 @@ const MARKS = [
 	{ name: "", note: "nothing to take - the deterministic placeholder" },
 ];
 
-const Row: FC<{ name: string; note: string; imageUrl?: string | null }> = ({
-	name,
-	note,
-	imageUrl,
-}) => (
+const Row: FC<{
+	name: string;
+	note: string;
+	imageUrl?: string | null;
+	detached?: string;
+}> = ({ name, note, imageUrl, detached }) => (
 	<div className="flex items-center gap-2">
-		<TeamAvatarBubble name={name} imageUrl={imageUrl} />
+		<TeamAvatarBubble name={name} imageUrl={imageUrl} detached={detached} />
 		<span className="w-56 shrink-0 font-mono text-meta-sm text-ink">
 			{name === "" ? "(empty name)" : name}
 		</span>
@@ -100,6 +101,25 @@ const Page: FC = () => (
 				name="Data Quality"
 				note="a URL that FAILS to load falls back to the initials"
 				imageUrl={BROKEN}
+			/>
+		</section>
+		{/*
+		 * THE DETACHED STATE (operator, 2026-12-07; core #5040's
+		 * `binding.team_attached === false`): a remote session running without its
+		 * team. The attached row beside it is today's mark, which is also what an
+		 * unreported (absent) key draws. The line is the clause the sidebar passes,
+		 * spelled here as the English catalogue spells it.
+		 */}
+		<section className="space-y-2">
+			<p className="text-title">A remote team that is not attached</p>
+			<Row
+				name="Local Operator Development"
+				note="attached, or not reported - today's mark"
+			/>
+			<Row
+				name="Local Operator Development"
+				note="team_attached: false - the unlink glyph joins the plate"
+				detached="team not attached on cloud-node-1"
 			/>
 		</section>
 		<section className="max-w-[60ch] space-y-1 text-meta-sm text-ink-muted">
