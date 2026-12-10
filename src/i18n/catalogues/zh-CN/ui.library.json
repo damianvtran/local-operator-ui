@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "来源",
 	"ui.library.tag_category.status": "状态",
 	"ui.library.tag_category.topic": "主题",
-	"ui.library.tag_category.type": "种类"
+	"ui.library.tag_category.type": "种类",
+	"ui.library.card.lines": "{count, plural, other {{count}行}}",
+	"ui.library.card.pages": "{count, plural, other {{count}页}}",
+	"ui.library.card.sheets": "{count, plural, other {{count}个工作表}}",
+	"ui.library.card.slides": "{count, plural, other {{count}张幻灯片}}",
+	"ui.library.librarian.pause": "暂停",
+	"ui.library.librarian.resume": "恢复",
+	"ui.library.page.clear_search": "清除搜索",
+	"ui.library.preview.conversations": "对话",
+	"ui.library.preview.dimensions": "尺寸",
+	"ui.library.preview.info": "信息",
+	"ui.library.preview.info_panel": "资源详情",
+	"ui.library.preview.location": "位置"
 }
