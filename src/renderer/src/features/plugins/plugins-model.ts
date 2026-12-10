@@ -153,6 +153,7 @@ export function installedShelfServer(plugin: DesktopPlugin): string | null {
 
 export function hideDuplicateInstalledDiscovery<Row extends ConfiguredPlugin>(
 	visible: readonly PluginDirectoryEntry<Row>[],
+	keepDiscovery?: (id: string) => boolean,
 ) {
 	const configuredNames = new Set(
 		visible.flatMap((entry) =>
@@ -161,11 +162,12 @@ export function hideDuplicateInstalledDiscovery<Row extends ConfiguredPlugin>(
 				: [],
 		),
 	);
-	// Suppress only redundant status in the current results. Category or alias
-	// searches can still show discovery on its own terms, with docs but no MCP
-	// controls. Configured entries are never changed or filtered by the shelf.
+	// Suppress only redundant status in the current results. Category/alias
+	// searches and curated entries in All can show discovery on its own terms.
+	// Configured entries are never changed or filtered by the shelf.
 	return visible.filter((entry) => {
-		if (entry.kind === "configured") return true;
+		if (entry.kind === "configured" || keepDiscovery?.(entry.plugin.id))
+			return true;
 		const name = installedShelfServer(entry.plugin);
 		return name === null || !configuredNames.has(name);
 	});
