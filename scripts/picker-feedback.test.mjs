@@ -2400,6 +2400,31 @@ const SPECS = [
 		meta: "33k",
 		aggregated: true,
 	},
+	/*
+	 * The OpenRouter auto-router, placed BEFORE `radient/auto` below so the
+	 * catalogue order is the worst case the lift has to overcome (see the
+	 * preferred-router test): provider-grouped order serves openrouter's rows
+	 * first, which is exactly how `openrouter/openrouter/auto` came to lead a
+	 * search for `auto`.
+	 */
+	{
+		provider: "openrouter",
+		model_id: "openrouter/auto",
+		label: "Auto",
+		listing_name: "Auto",
+		price: "$3/15",
+		meta: "200k",
+		aggregated: true,
+	},
+	{
+		provider: "radient",
+		model_id: "auto",
+		label: "Auto",
+		listing_name: "Automatic",
+		price: "$3/15",
+		meta: "200k",
+		aggregated: true,
+	},
 ];
 
 /**
@@ -2423,10 +2448,28 @@ const optionOf = (spec, { listingName = true } = {}) => ({
 	].filter((term) => typeof term === "string" && term.trim() !== ""),
 });
 
-const [OPUS, OPUS55, GPT54, SONNET, GROK, LUNA, NANO] = SPECS.map((spec) =>
-	optionOf(spec),
-);
-const CATALOGUE_OPTIONS = [OPUS, OPUS55, GPT54, SONNET, GROK, LUNA, NANO];
+const [
+	OPUS,
+	OPUS55,
+	GPT54,
+	SONNET,
+	GROK,
+	LUNA,
+	NANO,
+	OPENROUTER_AUTO,
+	RADIENT_AUTO,
+] = SPECS.map((spec) => optionOf(spec));
+const CATALOGUE_OPTIONS = [
+	OPUS,
+	OPUS55,
+	GPT54,
+	SONNET,
+	GROK,
+	LUNA,
+	NANO,
+	OPENROUTER_AUTO,
+	RADIENT_AUTO,
+];
 
 /** The same rows as the PRE-PR haystack: no `listing_name`, everything else alike. */
 const PRE_PR_OPTIONS = SPECS.map((spec) =>
@@ -2635,18 +2678,26 @@ test("a query that matches nothing returns nothing, and the tiers survive", () =
 	);
 
 	/*
-	 * MEMBERSHIP ONLY, NEVER ORDERING. The picker already has tiers — the row
-	 * builder's grouping and the catalogue's own order — and adding the name as a
-	 * match target must not disturb them: an aggregator whose NAME scored better
-	 * must not be promoted over a direct provider's row.
+	 * MEMBERSHIP ONLY, with the one named exception pinned by the preferred-
+	 * router test below. The picker's tiers are untouched: an aggregator whose
+	 * NAME scored better must not be promoted over a direct provider's row.
+	 * The `o` case matches every row in catalogue order EXCEPT that
+	 * `radient/auto` is lifted first by that exception — the assertion is the
+	 * lifted order, not the input order, and it is stated so the exception
+	 * cannot quietly widen.
 	 */
 	assert.deepEqual(valuesOf(matchModelPickerOptions([LUNA, GROK], "luna")), [
 		"openrouter/openai/gpt-6-luna",
 	]);
 	assert.deepEqual(
 		valuesOf(matchModelPickerOptions(CATALOGUE_OPTIONS, "o")),
-		valuesOf(CATALOGUE_OPTIONS),
-		"every row matched, in the order they came in",
+		[
+			"radient/auto",
+			...CATALOGUE_OPTIONS.filter(
+				(option) => option.value !== "radient/auto",
+			).map((option) => option.value),
+		],
+		"every row matched, catalogue order with radient/auto lifted first",
 	);
 	const ordered = [GROK, OPUS, LUNA];
 	assert.deepEqual(
@@ -2786,6 +2837,51 @@ test("the default filter is untouched, so the commands picker still lists on `/`
 		picker,
 		/matcher=\{matchModelPickerOptions\}/,
 		"the model picker is the one surface that opts into its own rule",
+	);
+});
+
+/*
+ * The preferred-router lift. Typing `auto` previously led with
+ * `openrouter/openrouter/auto` because the catalogue is provider-grouped
+ * (openrouter before radient) and the matcher preserved that order — so the
+ * first row a user could hit Enter on was a different router than the one they
+ * meant. The lift mirrors `ranking.py`'s `_PREFERRED_ROUTER` rung: query-
+ * independent, but NEVER across the connected tier, so an unconnected
+ * radient/auto stays below a connected row.
+ */
+test("radient/auto leads an `auto` search, within its own group", () => {
+	const SIGNED_IN = "Signed in";
+	const inGroup = (option, group) => ({ ...option, group });
+	for (const query of ["auto", "aut", "au"]) {
+		for (const group of [undefined, SIGNED_IN]) {
+			const rows = [
+				inGroup(OPENROUTER_AUTO, group),
+				inGroup(RADIENT_AUTO, group),
+			];
+			assert.equal(
+				matchModelPickerOptions(rows, query)[0].value,
+				"radient/auto",
+				`"${query}" must lead with radient/auto, not openrouter/openrouter/auto`,
+			);
+		}
+	}
+	// The full catalogue, worst-case order: openrouter/auto merely present is
+	// no excuse for radient/auto to sit behind it, and every other row keeps
+	// its relative order around the lifted row.
+	assert.deepEqual(
+		valuesOf(matchModelPickerOptions(CATALOGUE_OPTIONS, "auto")),
+		["radient/auto", "openrouter/openrouter/auto"],
+	);
+	// The connected tier still outranks the preference: a needs-sign-in
+	// radient/auto never displaces a connected openrouter/auto.
+	const acrossTiers = [
+		inGroup(OPENROUTER_AUTO, SIGNED_IN),
+		inGroup(RADIENT_AUTO, "Needs sign-in"),
+	];
+	assert.equal(
+		matchModelPickerOptions(acrossTiers, "auto")[0].value,
+		"openrouter/openrouter/auto",
+		"an unconnected radient/auto must not outrank a connected row",
 	);
 });
 
