@@ -117722,8 +117722,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "31fc803f9bf2e1d3b754e9ef215c7e5a2a8ee56cba53a7daf2148a86119d8391",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "1ac01061fe55d9ca558325096afa498a550e56259e084215dba68ed8e826ff3c",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -117736,16 +117736,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-es",
+					"instance": "f5c18ccd7111-pr2313-r2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-es.json",
-					"receipt_sha256": "7d0f17c4af8233136b47f37a2c32cf0ea839c80a960298fa63b3551b8f6bd6a9",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (es), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-es."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-es.json",
+					"receipt_sha256": "f5676fc2919c71e4a6d23da957c3a2c58bd12148e8b9ee3fb87c5bd3afb69f09",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (es), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-es."
 				}
 			],
 			"status": "audited",
@@ -117793,6 +117793,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-es-sidebar-notes-e725029c.json",
 							"receipt_sha256": "a171b9a80ed3b5e5633fef619d93353c2718e6645a73b43a00103f98ed34df32",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (es), audited on d494bee5200; receipt pr2107-r1-es-sidebar-notes-e725029c."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "31fc803f9bf2e1d3b754e9ef215c7e5a2a8ee56cba53a7daf2148a86119d8391",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-es.json",
+							"receipt_sha256": "7d0f17c4af8233136b47f37a2c32cf0ea839c80a960298fa63b3551b8f6bd6a9",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (es), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-es."
 						}
 					],
 					"status": "audited"
@@ -118725,8 +118748,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "bba9fc5310a2f3585dec4ca3c40a6e3663339b5d579b7d82c47a270a942c1630",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "aadb7bc7cc290a5dfe8df3a1a070f353b49116335ce338b684ffa99bbeba6cb8",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -118739,16 +118762,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-fr",
+					"instance": "f5c18ccd7111-pr2313-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-fr.json",
-					"receipt_sha256": "3951496f77fb0a567e1554e47aa16f91a356cdae0d8255bc97c6819983c35ec0",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (fr), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-fr."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-fr.json",
+					"receipt_sha256": "e5924b1bf27fedfca6046db09f6cc559356bb4ccfdb177ada69292542d1bcebb",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (fr), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-fr."
 				}
 			],
 			"status": "audited",
@@ -118796,6 +118819,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-fr-sidebar-notes-c2622e4a.json",
 							"receipt_sha256": "fc046a981e597b8bc088c5a7669fa272c0fc0e7443568f34c9574bd3baa256a1",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (fr), audited on d494bee5200; receipt pr2107-r1-fr-sidebar-notes-c2622e4a."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "bba9fc5310a2f3585dec4ca3c40a6e3663339b5d579b7d82c47a270a942c1630",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-fr.json",
+							"receipt_sha256": "3951496f77fb0a567e1554e47aa16f91a356cdae0d8255bc97c6819983c35ec0",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (fr), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-fr."
 						}
 					],
 					"status": "audited"
@@ -119704,8 +119750,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "97b03b2f1e62316309521e1a844eb075762df045bd71d5b2f169d4c871f7f3f8",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "c638371b095629ac7a606f267869cf1cd84b85a9f984e207c09cf67854547bd2",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -119718,16 +119764,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-hi",
+					"instance": "f5c18ccd7111-pr2313-r2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-hi.json",
-					"receipt_sha256": "5358d8929f34c1143cc4435df035b540ae5d811348413cc36b53086963c6b1f9",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (hi), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-hi."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-hi.json",
+					"receipt_sha256": "a51ff50738231faa018cd4556c62c7f25a3f5187ce3020e98d44634fa320006f",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (hi), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-hi."
 				}
 			],
 			"status": "audited",
@@ -119775,6 +119821,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-hi-sidebar-notes-682e6692.json",
 							"receipt_sha256": "6919e795a4ead41ae16421e0c7dc6a66cf8833aba54252b844f2f0d2a2f6e2bd",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (hi), audited on d494bee5200; receipt pr2107-r1-hi-sidebar-notes-682e6692."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "97b03b2f1e62316309521e1a844eb075762df045bd71d5b2f169d4c871f7f3f8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-hi.json",
+							"receipt_sha256": "5358d8929f34c1143cc4435df035b540ae5d811348413cc36b53086963c6b1f9",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (hi), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-hi."
 						}
 					],
 					"status": "audited"
@@ -120707,8 +120776,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "56d1242c72f4755666030022b75dbc61fe49a6fa81e6a5241425f5fd947c2589",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "c633b5b179b9444ed32c46f86540342d91a8fba47c79156a3d96d449352aad62",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -120720,17 +120789,17 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
-					"result": "clean-with-findings",
-					"instance": "f5c18ccd7111-pr2313-ru",
+					"result": "clean",
+					"instance": "f5c18ccd7111-pr2313-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-ru.json",
-					"receipt_sha256": "4b6fe933fe4a4efa9c6d97286c997744399aee6a154fdb11459c0e3e25273a37",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (ru), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-ru."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-ru.json",
+					"receipt_sha256": "8cdd9309e03ed3d3f16305de2130f6f6d832222b671c5ba4d9378529fb2774b2",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report + changed ru remote_team_detached (ru), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-ru."
 				}
 			],
 			"status": "audited",
@@ -120778,6 +120847,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-ru-sidebar-notes-54bd814f.json",
 							"receipt_sha256": "ad149e6b53d69abdce96fe3415fa51fc7840e8c8b0eda8a740731157b951a01e",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (ru), audited on d494bee5200; receipt pr2107-r1-ru-sidebar-notes-54bd814f."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "56d1242c72f4755666030022b75dbc61fe49a6fa81e6a5241425f5fd947c2589",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean-with-findings",
+							"instance": "f5c18ccd7111-pr2313-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-ru.json",
+							"receipt_sha256": "4b6fe933fe4a4efa9c6d97286c997744399aee6a154fdb11459c0e3e25273a37",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (ru), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-ru."
 						}
 					],
 					"status": "audited"
@@ -121686,8 +121778,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "0d39d480f4cf10a35031ebb30a7b5e2bd493cf18340079cf269be9a2fec81490",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "e7a0275f8ddb64bbbfbcb97cf7ffa9a294aff24b70fb3a621db021b9941711dd",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -121700,16 +121792,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-ur",
+					"instance": "f5c18ccd7111-pr2313-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-ur.json",
-					"receipt_sha256": "ddad6d9abd06ae7e6da7aa232e8d1de0d2db4aa2c2ecafc3e150822b2e31cc83",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (ur), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-ur."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-ur.json",
+					"receipt_sha256": "08ccfd961ae11b8d79beccef6952a9e65bd6c07f220ce2f73c89f3e9159408c4",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (ur), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-ur."
 				}
 			],
 			"status": "audited",
@@ -121757,6 +121849,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-ur-chat-sidebar-notes-d5548c76.json",
 							"receipt_sha256": "27f51643c2ea71a9fdd64b7cc37ac167d9639b583882c91ce6fb2b6a562d2126",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (ur), audited on d494bee5200; receipt pr2107-r1-ur-chat-sidebar-notes-d5548c76."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "0d39d480f4cf10a35031ebb30a7b5e2bd493cf18340079cf269be9a2fec81490",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-ur.json",
+							"receipt_sha256": "ddad6d9abd06ae7e6da7aa232e8d1de0d2db4aa2c2ecafc3e150822b2e31cc83",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (ur), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-ur."
 						}
 					],
 					"status": "audited"
@@ -122665,8 +122780,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "892af0c2f52b44a51174b00062fa834ca129a7f25b8f0df6e7415d3992e3b259",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "facbf19eb10a075b7ece757c3d0ad67af4cec0c26065be606fa0588252617340",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -122679,16 +122794,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-vi",
+					"instance": "f5c18ccd7111-pr2313-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-vi.json",
-					"receipt_sha256": "4548d44a066b3ce230ae65d7a5b7ba499384644a0ffcac05c6de795127f1195e",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (vi), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-vi."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-vi.json",
+					"receipt_sha256": "d784120e851f7c78b98ed0ef4ee28fea0faafa8abc136dfaabf435fd90c0d490",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (vi), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-vi."
 				}
 			],
 			"status": "audited",
@@ -122736,6 +122851,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-vi-sidebar-notes-718ef332.json",
 							"receipt_sha256": "8a2c4d6e4f69dd23a21330ddc2d74818836c6e30fed191a8b487deb4434e2483",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (vi), audited on d494bee5200; receipt pr2107-r1-vi-sidebar-notes-718ef332."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "892af0c2f52b44a51174b00062fa834ca129a7f25b8f0df6e7415d3992e3b259",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-vi.json",
+							"receipt_sha256": "4548d44a066b3ce230ae65d7a5b7ba499384644a0ffcac05c6de795127f1195e",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (vi), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-vi."
 						}
 					],
 					"status": "audited"
@@ -123644,8 +123782,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.sidebar_notes",
-			"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
-			"target_sha256": "604f4b942ec73cdf6e91e9aa4b243092a5e8f13bd6f52185f7dea4ae5b00a583",
+			"source_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+			"target_sha256": "08f64c0a84a9f3084d2277ebde830d3202fa226ed87a24e9f74e2e8eb7433d0d",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -123658,16 +123796,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "f5c18ccd7111-pr2313-zh-CN",
+					"instance": "f5c18ccd7111-pr2313-r2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-zh-CN.json",
-					"receipt_sha256": "ddeff595cbc9b043bbfae1a743678609ee9aa05de417c3c2a135f4093579f6b4",
-					"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (zh-CN), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-zh-CN."
+					"receipt": "i18n/receipts/f5c18ccd7111-pr2313-r2-zh-CN.json",
+					"receipt_sha256": "61b04053a0a66b0f2b7858247a76fe08b6629caff566284d1f3e97418478f883",
+					"scope": "PR #2313 r2: new key ui.chat.sidebar_notes.remote_team_detached_last_report (zh-CN), audited at 27ab227dbcbc; receipt f5c18ccd7111-pr2313-r2-zh-CN."
 				}
 			],
 			"status": "audited",
@@ -123715,6 +123853,29 @@
 							"receipt": "i18n/receipts/pr2107-r1-zh-cn-sidebar-notes-e5ce4f9a.json",
 							"receipt_sha256": "19e935ea38b892dca051628c44c471c4efd4258bec2a14b7dcec82dc3be689fe",
 							"scope": "PR #2107 round 1: the keys this PR adds to ui.chat.sidebar_notes (zh-CN), audited on d494bee5200; receipt pr2107-r1-zh-cn-sidebar-notes-e5ce4f9a."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+					"target_sha256": "604f4b942ec73cdf6e91e9aa4b243092a5e8f13bd6f52185f7dea4ae5b00a583",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "f5c18ccd7111-pr2313-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f5c18ccd7111-pr2313-zh-CN.json",
+							"receipt_sha256": "ddeff595cbc9b043bbfae1a743678609ee9aa05de417c3c2a135f4093579f6b4",
+							"scope": "PR #2313 r1: new key ui.chat.sidebar_notes.remote_team_detached (zh-CN), audited at b89818ba5bac; receipt f5c18ccd7111-pr2313-zh-CN."
 						}
 					],
 					"status": "audited"
