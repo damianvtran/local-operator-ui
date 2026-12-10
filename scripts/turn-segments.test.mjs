@@ -1166,10 +1166,9 @@ test("the operator's journal: the bar's totals belong to the turn, and the follo
 	assert.equal(toolsAfter, 8, "and 8 more belong to the follow-up");
 	const follow = run.segments.filter((s) => s.afterAnswer);
 	/*
-	 * R3 combined architect ruling: replace the old single-follow-up membership
-	 * expectation intentionally. The two peers form their own zero-action episode;
-	 * notice 1206 must remain inline between it and the eight-action tail. Folding
-	 * the notice or assigning whole-run totals to either bar would be dishonest.
+	 * The two peers form their own zero-action episode. The typed MCP notice
+	 * between it and the eight-action tail stays in the journal, not in the
+	 * transcript; visible narration still splits the tail into five tool spans.
 	 */
 	assert.equal(
 		follow.length,
@@ -1181,29 +1180,49 @@ test("the operator's journal: the bar's totals belong to the turn, and the follo
 	assert.equal(follow[0].internal.receipts, 2);
 	assert.ok(
 		follow.slice(1).every((s) => s.internal === null && s.completed === true),
-		"every ordinary follow-up tool span after the notice has settled",
+		"every ordinary follow-up tool span has settled",
 	);
 	assert.equal(
 		follow.slice(1).reduce((sum, s) => sum + s.facts.actions, 0),
 		toolsAfter,
 		"the follow-up tool spans partition all 8 post-answer actions",
 	);
+	const noticeId = "entry-001206";
+	const noticeIndex = indexOfId.get(noticeId);
+	const notice = journal.entries[noticeIndex];
+	assert.ok(notice, "the raw journal contains the MCP notice");
+	assert.equal(kindOf(notice), "message:session_mcp_unavailable");
+	assert.equal(rowAt.has(noticeId), false, "typed MCP notices do not render");
+
 	const hidden = new Set(run.segments.flatMap((segment) => segment.segmentIds));
-	assert.equal(
-		hidden.has("entry-001206"),
-		false,
-		"notice stays visible inline",
-	);
+	assert.equal(hidden.has(noticeId), false, "the notice is not folded either");
 	assert.equal(
 		hidden.has("entry-001196"),
 		false,
 		"genuine final stays visible",
 	);
 	assert.ok(indexOfId.get(follow[0].firstId) > 1196);
-	assert.ok(
-		indexOfId.get(follow[0].segmentIds.at(-1)) < indexOfId.get("entry-001206"),
+	const lastPeerId = follow[0].segmentIds.at(-1);
+	// Tool-span anchors are synthesized during reduction, so use the visible
+	// follow-up narration to check the order in the raw journal as well.
+	const narrationId = "entry-001208";
+	assert.equal(
+		hidden.has(narrationId),
+		false,
+		"follow-up narration stays visible",
 	);
-	assert.ok(rowAt.get("entry-001206") < rowAt.get(follow[1].firstId));
+	assert.ok(
+		indexOfId.get(lastPeerId) < noticeIndex &&
+			noticeIndex < indexOfId.get(narrationId),
+		"the raw notice sits between the peers and the follow-up narration",
+	);
+	const narrationSlot = rowAt.get(narrationId);
+	assert.ok(
+		rowAt.get("entry-001196") < rowAt.get(follow[0].firstId) &&
+			rowAt.get(lastPeerId) < narrationSlot &&
+			narrationSlot < rowAt.get(follow[1].firstId),
+		"the final, peers, narration, and first tool span render in order",
+	);
 
 	assert.equal(
 		run.segments

@@ -8389,119 +8389,184 @@ export function useCanonicalSessionStream(
 		getSessionSignal,
 	]);
 
-	const loadOlderDetailed = useCallback(async (): Promise<LoadOlderOutcome> => {
-		const loader = olderLoader.current;
-		if (!sessionId || !loader) return { kind: "nothing-to-load" };
-		// The session this request is being made for. A page that resolves after
-		// the reader has switched conversations describes a transcript that is no
-		// longer on screen, and `applyHistoryPage` would happily splice it into the
-		// new one (clause H); the loader checks `isCurrent` before it applies.
-		const requested = sessionId;
-		const epoch = epochRef.current.epoch;
-		const stillHere = () => epochRef.current.epoch === epoch;
-		/*
-		 * A `/clear` is view-only and does not move the session epoch above, so
-		 * `stillHere` alone cannot tell this read that the rows it is about to merge
-		 * are the rows the reader just removed (#876, review round 4; the same
-		 * defect as the walk's, through the loader's arm). `viewEpoch` is the
-		 * counter `clearTranscript` bumps for exactly this.
-		 */
-		const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
-		const notCleared = () =>
-			viewRef.current.transcript.viewEpoch === viewEpochAtDispatch;
-		// Single-flight is per VIEW for the same reason `isCurrent` is: a page left
-		// out for a previous visit to this conversation resolves `stale`, and handing
-		// that promise to the returning reader would answer their ask with a dropped
-		// page instead of one for the transcript they are looking at.
-		const outcome = await loader.load(`${requested}#${epoch}`, {
-			getTranscript: () => viewRef.current.transcript,
-			readPage: (beforeId) => {
-				// Read once: the page is judged under the flag it was ASKED with.
-				const projected = openFrameRef.current;
-				const condensedArgs = condensedQueryArgs();
-				return desktopResult<DesktopHistoryPage>(
-					{
-						op: "sessions.history",
-						inlineUi: true,
-						sessionId: requested,
-						beforeId,
-						limit: condensedArgs.condensed ? 12 : 100,
-						openFrame: projected,
-						...condensedArgs,
-						...(journalOrderRef.current
-							? {
-									journalOrder: true,
-									orderIds: journalLookupIds(viewRef.current.transcript).slice(
-										0,
-										512,
-									),
-									// Peer-scoped like the stream's own declaration; see `peerScopedNow`.
-									...(peerScopedNow() ? { peerJournalSource: true } : {}),
-								}
-							: {}),
-					},
-					{ signal: getSessionSignal() },
-				).then((page) =>
-					admitPageDiffBindings(
-						page,
-						requested,
-						projected || Boolean(condensedArgs.condensed),
-					),
-				);
-			},
-			isCurrent: () => stillHere() && notCleared(),
-			commit: (update) =>
-				commitView((current) => {
-					const transcript = update(current.transcript);
-					return transcript === current.transcript
-						? current
-						: { ...current, transcript };
-				}).transcript,
+	const loadOlderForView = useCallback(
+		async (bootstrap = false) => {
+			const loader = olderLoader.current;
+			if (!sessionId || !loader) return { kind: "nothing-to-load" } as const;
+			// The session this request is being made for. A page that resolves after
+			// the reader has switched conversations describes a transcript that is no
+			// longer on screen, and `applyHistoryPage` would happily splice it into the
+			// new one (clause H); the loader checks `isCurrent` before it applies.
+			const requested = sessionId;
+			const epoch = epochRef.current.epoch;
+			const stillHere = () => epochRef.current.epoch === epoch;
 			/*
-			 * The in-flight flag is written for the conversation that OWNS the page,
-			 * so a switch mid-request cannot leave the OLD session's spinner disabled
-			 * ("Loading earlier messages" with no request out and no way to retry).
+			 * A `/clear` is view-only and does not move the session epoch above, so
+			 * `stillHere` alone cannot tell this read that the rows it is about to merge
+			 * are the rows the reader just removed (#876, review round 4; the same
+			 * defect as the walk's, through the loader's arm). `viewEpoch` is the
+			 * counter `clearTranscript` bumps for exactly this.
 			 */
-			setLoading: (loading) => {
-				if (!stillHere()) return;
-				commitView((current) =>
-					current.loadingOlder === loading
-						? current
-						: { ...current, loadingOlder: loading },
-				);
-			},
-			peerSource: streamDeclaredNow,
-		});
-		/*
-		 * The failed row's single writer (R2): every caller lands here, so a failure
-		 * from the align fetch, the jump walk or the mentioned-files scan reaches the
-		 * slot, and any applied page clears it. `stale` and `nothing-to-load` touch
-		 * nothing - they say nothing about the health of the journal on screen.
-		 */
-		if (stillHere()) {
-			if (outcome.kind === "failed")
-				commitView((current) =>
-					current.olderFailed ? current : { ...current, olderFailed: true },
-				);
-			else if (outcome.kind === "applied")
-				commitView((current) =>
-					current.olderFailed ? { ...current, olderFailed: false } : current,
-				);
-		}
-		return outcome;
-	}, [
-		commitView,
-		sessionId,
-		peerScopedNow,
-		streamDeclaredNow,
-		condensedQueryArgs,
-		getSessionSignal,
-	]);
+			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+			const notCleared = () =>
+				viewRef.current.transcript.viewEpoch === viewEpochAtDispatch;
+			const openingCursor = viewRef.current.transcript.oldestId;
+			const openingStillCurrent = () =>
+				viewRef.current.transcript.hiddenMcpPage === true &&
+				viewRef.current.transcript.oldestId === openingCursor;
+			// Single-flight is per VIEW for the same reason `isCurrent` is: a page left
+			// out for a previous visit to this conversation resolves `stale`, and handing
+			// that promise to the returning reader would answer their ask with a dropped
+			// page instead of one for the transcript they are looking at.
+			const outcome = await loader.load(`${requested}#${epoch}`, {
+				getTranscript: () => viewRef.current.transcript,
+				readPage: (beforeId) => {
+					// Read once: the page is judged under the flag it was ASKED with.
+					const projected = openFrameRef.current;
+					const condensedArgs = condensedQueryArgs();
+					return desktopResult<DesktopHistoryPage>(
+						{
+							op: "sessions.history",
+							inlineUi: true,
+							sessionId: requested,
+							beforeId,
+							limit: condensedArgs.condensed ? 12 : 100,
+							openFrame: projected,
+							...condensedArgs,
+							...(journalOrderRef.current
+								? {
+										journalOrder: true,
+										orderIds: journalLookupIds(
+											viewRef.current.transcript,
+										).slice(0, 512),
+										// Peer-scoped like the stream's own declaration; see `peerScopedNow`.
+										...(peerScopedNow() ? { peerJournalSource: true } : {}),
+									}
+								: {}),
+						},
+						{ signal: getSessionSignal() },
+					).then((page) =>
+						admitPageDiffBindings(
+							page,
+							requested,
+							projected || Boolean(condensedArgs.condensed),
+						),
+					);
+				},
+				reanchorOnCursorMiss: !bootstrap,
+				isCurrent: () =>
+					stillHere() && notCleared() && (!bootstrap || openingStillCurrent()),
+				commit: (update) =>
+					commitView((current) => {
+						const transcript = update(current.transcript);
+						return transcript === current.transcript
+							? current
+							: { ...current, transcript };
+					}).transcript,
+				/*
+				 * The in-flight flag is written for the conversation that OWNS the page,
+				 * so a switch mid-request cannot leave the OLD session's spinner disabled
+				 * ("Loading earlier messages" with no request out and no way to retry).
+				 */
+				setLoading: (loading) => {
+					if (!stillHere()) return;
+					commitView((current) =>
+						current.loadingOlder === loading
+							? current
+							: { ...current, loadingOlder: loading },
+					);
+				},
+				peerSource: streamDeclaredNow,
+			});
+			/*
+			 * The failed row's single writer (R2): every caller lands here, so a failure
+			 * from the align fetch, the jump walk or the mentioned-files scan reaches the
+			 * slot, and any applied page clears it. `stale` and `nothing-to-load` touch
+			 * nothing - they say nothing about the health of the journal on screen.
+			 */
+			if (stillHere() && (!bootstrap || notCleared())) {
+				if (outcome.kind === "failed")
+					commitView((current) =>
+						current.olderFailed ? current : { ...current, olderFailed: true },
+					);
+				else if (outcome.kind === "applied")
+					commitView((current) =>
+						current.olderFailed ? { ...current, olderFailed: false } : current,
+					);
+			}
+			return outcome;
+		},
+		[
+			commitView,
+			sessionId,
+			peerScopedNow,
+			streamDeclaredNow,
+			condensedQueryArgs,
+			getSessionSignal,
+		],
+	);
+	const loadOlderDetailed = useCallback(
+		() => loadOlderForView(),
+		[loadOlderForView],
+	);
 	const loadOlder = useCallback(
 		async (): Promise<boolean> =>
 			(await loadOlderDetailed()).kind === "applied",
 		[loadOlderDetailed],
 	);
+
+	const openingAttempts = useRef<{
+		epoch: number;
+		viewEpoch: number;
+		cursors: Set<string>;
+	} | null>(null);
+	useEffect(() => {
+		const { hiddenMcpPage, oldestId, hasMore, records, viewEpoch } =
+			view.transcript;
+		if (
+			!enabled ||
+			!isSession ||
+			!sessionId ||
+			!view.hydrated ||
+			view.stale ||
+			view.status !== "live" ||
+			view.historyReadPending ||
+			view.loadingOlder ||
+			view.olderFailed ||
+			!hiddenMcpPage ||
+			records.length !== 0 ||
+			!hasMore ||
+			!oldestId ||
+			viewRef.current.transcript !== view.transcript
+		)
+			return;
+		// An older Core may have filled the authoritative opening with hidden
+		// guidance. The empty pane has no scroll geometry or older-history slot;
+		// use the normal single flight until a row paints or the raw cursor stops
+		// progressing. Never buy the same cursor twice, even on a cycling reply.
+		const { epoch } = epochRef.current;
+		if (
+			openingAttempts.current?.epoch !== epoch ||
+			openingAttempts.current.viewEpoch !== viewEpoch
+		)
+			openingAttempts.current = { epoch, viewEpoch, cursors: new Set() };
+		const { cursors } = openingAttempts.current;
+		if (cursors.has(oldestId)) return;
+		cursors.add(oldestId);
+		void loadOlderForView(true);
+	}, [
+		enabled,
+		isSession,
+		sessionId,
+		loadOlderForView,
+		view.hydrated,
+		view.stale,
+		view.status,
+		view.historyReadPending,
+		view.loadingOlder,
+		view.olderFailed,
+		view.transcript,
+	]);
 
 	const refreshingTailRef = useRef(false);
 	/*

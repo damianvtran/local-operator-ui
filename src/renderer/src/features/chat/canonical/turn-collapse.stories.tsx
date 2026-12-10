@@ -1847,11 +1847,8 @@ export const PeerMidCycle: Story = {
  * story rendered this shape (design's own finding, agent review round 1's frame
  * prerequisite), which is why the capture could not exist until this cell did.
  *
- * THE ROW IS THE ONE THE OPERATOR SAW: `session_mcp_unavailable` at level `info`
- * (`transcript-reducer.ts`'s `customRow`), the harness's MCP verdict - a
- * statement that paints and is NOT a boundary, which is why the vocabulary clause
- * alone cannot fix this shape and `nothingHasRunYet` is the clause that has to
- * (`scripts/turn-partition-predicate.test.mjs`, shape (b)).
+ * A model switch is a statement that paints but is NOT a boundary, so the
+ * vocabulary clause alone cannot fix this shape; `nothingHasRunYet` must.
  *
  * BUILT THROUGH THE LIVE DOOR, because that is the door a fresh conversation's
  * prefix row comes through: a harness custom has no live event of its own - the
@@ -1869,11 +1866,8 @@ export const PeerMidCycle: Story = {
  * empty preamble never condenses) and the reader's turn keeps its own bar over
  * its own work.
  */
-const MCP_WARNING =
-	"[session warning] MCP server 'minerva-qa' is unavailable: its tools are gone for now.\nReason: /mcp reauth minerva-qa — sign-in expired\nIts tools are not callable until the user restores it, and the agent should not retry them in a loop.";
-
-const FRESH_ANSWER =
-	"It is unavailable until you run the reauth command, so I will work without it.";
+const MODEL_SWITCH_NOTICE =
+	"[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).";
 
 const freshConversationTurn = (): TranscriptState => {
 	let state = applyEvent(
@@ -1883,8 +1877,8 @@ const freshConversationTurn = (): TranscriptState => {
 			messages: [
 				{
 					id: "w1",
-					custom_type: "session_mcp_unavailable",
-					details: { text: MCP_WARNING },
+					custom_type: "session_model_switch",
+					details: { text: MODEL_SWITCH_NOTICE },
 				},
 			],
 		},
@@ -1903,7 +1897,7 @@ const freshConversationTurn = (): TranscriptState => {
 	);
 	return applyEvent(
 		state,
-		{ type: "message_end", message: assistantMessage("a1", FRESH_ANSWER) },
+		{ type: "message_end", message: assistantMessage("a1", ANSWER) },
 		TS + 10_000,
 	);
 };
@@ -1916,7 +1910,7 @@ export const FreshConversation: Story = {
 	render: () => (
 		<Frame
 			transcript={freshConversationTurn()}
-			caption="A fresh conversation — the harness's MCP warning above the reader's own first message and a short answer."
+			caption="A fresh conversation — the reader's first turn after a model switch."
 		/>
 	),
 };
@@ -3641,16 +3635,13 @@ const SequentialWakesGroupedFrame = () => {
 				},
 			},
 			{
-				id: "sw-s-mcp",
+				id: "sw-s-switch",
 				ts: baseS + 1,
 				type: "message",
 				payload: {
 					kind: "custom",
-					custom_type: "session_mcp_unavailable",
-					level: "warning",
-					details: {
-						text: "MCP server unavailable for this session.",
-					},
+					custom_type: "session_model_switch",
+					details: { text: MODEL_SWITCH_NOTICE },
 				},
 			},
 		];
