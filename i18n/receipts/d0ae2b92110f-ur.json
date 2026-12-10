@@ -1,0 +1,15 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "session": "d0ae2b92110f",
+  "instance": "d0ae2b92110f-ur",
+  "status": "passed",
+  "namespace": "ui.hub.teams",
+  "locale": "ur",
+  "sha256": {
+    "en": "b5eabd6b0ce02a017696acb78772ff375d344b0e3c3b4b2cc2b133c1a64917c8",
+    "ur": "930c93d1e199c9367b2693f1c7397edf7d14e9c42ef6c97cab72ddec9721fdf5"
+  },
+  "findings": [],
+  "scope": "First pass: all five added ui.hub.teams.subscription.* keys only; frozen catalogue bytes."
+}

@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "pull ہو رہا ہے…",
 	"ui.hub.teams.recency.created": "{when} بنایا گیا",
 	"ui.hub.teams.recency.updated": "{when} اپ ڈیٹ کیا گیا",
+	"ui.hub.teams.subscription.description": "یہ ترتیب فعال ہو تو اس تنظیم کی نئی ٹیمیں اس ڈیوائس پر شامل ہوتی رہیں گی۔ اسے بند کرنے پر موجودہ ٹیمیں اور ان کی اپ ڈیٹ کی ترتیبات برقرار رہیں گی۔",
+	"ui.hub.teams.subscription.label": "نئی ٹیمیں خودکار طور پر شامل کریں",
+	"ui.hub.teams.subscription.load_failed": "خودکار درآمد کی ترتیب لوڈ نہیں ہو سکی۔",
+	"ui.hub.teams.subscription.loading": "خودکار درآمد کی ترتیب لوڈ ہو رہی ہے…",
+	"ui.hub.teams.subscription.save_failed": "تبدیلی کی تصدیق نہیں ہو سکی۔",
 	"ui.hub.teams.unnamed_team": "اس ٹیم"
 }

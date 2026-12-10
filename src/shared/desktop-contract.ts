@@ -4566,6 +4566,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						"org_agents.list",
 						"org_team.get",
 						"org_teams.list",
+						"org_team_subscription.get",
+						"org_team_subscription.set",
 						"org_skills.list",
 						"org_skill.get",
 						/*
@@ -4600,7 +4602,30 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 					payload: z.record(z.unknown()).optional(),
 					confirmed: z.boolean().optional(),
 				})
-				.strict(),
+				.strict()
+				.superRefine(({ operation, ...fields }, ctx) => {
+					// Subscription consent is for the displayed person and tenant.
+					// Neither may default, and reads may not carry write fields.
+					if (
+						operation !== "org_team_subscription.get" &&
+						operation !== "org_team_subscription.set"
+					)
+						return;
+					const shape =
+						operation === "org_team_subscription.get"
+							? z.object({ account_id: id, tenant_id: id }).strict()
+							: z
+									.object({
+										account_id: id,
+										tenant_id: id,
+										request_id: requestId,
+										payload: z.object({ enabled: z.boolean() }).strict(),
+									})
+									.strict();
+					const result = shape.safeParse(fields);
+					if (!result.success)
+						for (const issue of result.error.issues) ctx.addIssue(issue);
+				}),
 		})
 		.strict(),
 	z.object({ op: z.literal("providers.list") }).strict(),

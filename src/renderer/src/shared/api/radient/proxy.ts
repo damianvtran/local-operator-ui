@@ -68,6 +68,8 @@ export type RadientOperation =
 	| "org_agents.list"
 	| "org_team.get"
 	| "org_teams.list"
+	| "org_team_subscription.get"
+	| "org_team_subscription.set"
 	| "org_skills.list"
 	| "org_skill.get"
 	/*
