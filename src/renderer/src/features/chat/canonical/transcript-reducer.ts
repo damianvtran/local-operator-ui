@@ -1237,8 +1237,10 @@ export type TranscriptState = {
 	 * clock guess standing in for a fact the state can hold.
 	 */
 	clearedAt?: number;
-	/** Oldest durable id painted; the cursor for `sessions.history` paging. */
+	/** Oldest durable entry id; the cursor for `sessions.history` paging. */
 	oldestId: string | null;
+	/** A legacy MCP-only opening can page even before it has a display row. */
+	hiddenMcpPage?: boolean;
 	/**
 	 * The instant (ms; 0 = none) of the journal entry `oldestId` names, STORED
 	 * beside it rather than derived from it.
@@ -2900,6 +2902,15 @@ function supersedesRekey(
 // MCP health is shown separately in Overview, never inferred from row text.
 const MCP_UNAVAILABLE_CUSTOM_TYPE = "session_mcp_unavailable";
 
+function isMcpGuidanceEntry(
+	entry: DesktopHistoryPage["entries"][number],
+): boolean {
+	return (
+		(entry.type === "message" || entry.type === "custom") &&
+		entry.payload?.custom_type === MCP_UNAVAILABLE_CUSTOM_TYPE
+	);
+}
+
 /** Custom transcript rows that are bookkeeping, never conversation. */
 const SILENT_CUSTOM_TYPES = new Set([
 	"frontend_state_checkpoint_v1",
@@ -3968,10 +3979,7 @@ function durableRecord(
 	previous?: TranscriptRecord,
 	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
-	if (
-		(entry.type === "message" || entry.type === "custom") &&
-		entry.payload?.custom_type === MCP_UNAVAILABLE_CUSTOM_TYPE
-	) {
+	if (isMcpGuidanceEntry(entry)) {
 		// Drop before the clipped-row fallback can turn it into a placeholder.
 		return null;
 	}
@@ -6450,9 +6458,25 @@ export function applyHistoryPage(
 	}
 	const cursorMoved =
 		oldestId !== state.oldestId || oldestTs !== state.oldestTs;
+	// This is provenance for the existing cursor, not a second cursor. An
+	// authoritative legacy page can spend its whole opening budget on filtered
+	// warnings; continuations may also contain other silent journal rows.
+	const hiddenMcpPage =
+		!options.keepPaging &&
+		(cursorMoved || options.replace || options.authoritative)
+			? hasMore &&
+				!!oldestPageId &&
+				oldestId === oldestPageId &&
+				!page.cursor_missing &&
+				options.statedByOwner !== false &&
+				page.entries.length > 0 &&
+				((options.pagedBefore !== undefined && state.hiddenMcpPage === true) ||
+					page.entries.some(isMcpGuidanceEntry))
+			: state.hiddenMcpPage;
 	if (
 		!changed &&
 		!cursorMoved &&
+		Boolean(state.hiddenMcpPage) === Boolean(hiddenMcpPage) &&
 		state.hasMore === hasMore &&
 		!retiresPass &&
 		released.size === 0
@@ -6513,6 +6537,7 @@ export function applyHistoryPage(
 		oldestId,
 		oldestTs,
 		hasMore,
+		hiddenMcpPage: hiddenMcpPage || undefined,
 		// Retained even on `replace`: a reseed repaints the rows but does not
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
@@ -9818,7 +9843,11 @@ export function clearTranscript(
 	state: TranscriptState,
 	at: number = Date.now(),
 ): TranscriptState {
-	if (state.records.length === 0 && !state.profileHistoryPending?.length)
+	if (
+		state.records.length === 0 &&
+		!state.profileHistoryPending?.length &&
+		!state.hiddenMcpPage
+	)
 		return state;
 	// `argsByCall` survives for the same reason it survives a `replace`: the
 	// history this clears is still on the backend, and repainting it must not
