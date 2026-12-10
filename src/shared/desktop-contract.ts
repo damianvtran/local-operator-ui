@@ -38,6 +38,10 @@ import type {
 	TeamBridgeNotifyRequest,
 	TeamBridgeOpenResult,
 } from "./team-bridge-notify";
+import {
+	vaultOnboardingAccountIdSchema,
+	vaultOnboardingTenantIdSchema,
+} from "./vault-onboarding-contract";
 
 const DOT_ONLY_VARIABLE_KEY = /^\.+$/;
 const PUBLICATION_FORMAT_POINT = /\p{Cf}/u;
@@ -5508,6 +5512,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	 */
 	z
 		.object({
+			op: z.literal("vault.onboarding.read"),
+			expected_account_id: vaultOnboardingAccountIdSchema,
+			tenant_id: vaultOnboardingTenantIdSchema.optional(),
+		})
+		.strict(),
+	z
+		.object({
 			op: z.literal("vault.status"),
 			tenant_id: id,
 		})
@@ -9359,6 +9370,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"vault.onboarding.read",
 	"vault.status",
 	"vault.item.status",
 	"vault.vaults.list",
@@ -13982,6 +13994,15 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * `^vit_[0-9a-f]{24}$` and still encoded; query values go through
 		 * URLSearchParams. Reveal/Put routes are intentionally absent.
 		 */
+		case "vault.onboarding.read": {
+			// Core verifies the person before considering any Team. An omitted Team
+			// asks Core to select a sole eligible workspace or return a choice.
+			const query = new URLSearchParams({
+				expected_account_id: request.expected_account_id,
+			});
+			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
+			return { path: `/v1/desktop/vault/onboarding?${query}`, method: "GET" };
+		}
 		case "vault.status":
 			return {
 				path: `/v1/desktop/vault/status?${new URLSearchParams({ tenant_id: request.tenant_id })}`,

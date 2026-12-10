@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import Module from "node:module";
 import { beforeEach, test } from "node:test";
 import { build } from "esbuild";
@@ -94,6 +96,7 @@ export {
 	desktopEndpoint,
 	desktopRequestDeadlineDetail,
 } from './src/shared/desktop-contract';
+export { requestDesktop } from './src/main/desktop-transport';
 export { DesktopControlError } from './src/renderer/src/shared/api/local-operator/desktop-api';
 export {
 	DesktopVaultApi,
@@ -340,6 +343,113 @@ test("teamBridgeMessageSchema parses vault_items and catches malformed values wi
 	assert.equal(duplicateInbound.vault_items, undefined);
 });
 
+test("Vault onboarding IPC is a strict account-bound GET, optionally scoped to a Team", () => {
+	const unscoped = {
+		op: "vault.onboarding.read",
+		expected_account_id: "acc_member",
+	};
+	const tenantId = "957b902e-bc3b-4e74-a992-2a33d3b3165f";
+	const otherAccount = "8a240760-866c-48bc-bbd6-2e254800f14d";
+	assert.deepEqual(m.desktopEndpoint(m.desktopRequestSchema.parse(unscoped)), {
+		path: "/v1/desktop/vault/onboarding?expected_account_id=acc_member",
+		method: "GET",
+	});
+	assert.deepEqual(
+		m.desktopEndpoint(
+			m.desktopRequestSchema.parse({
+				...unscoped,
+				expected_account_id: otherAccount,
+				tenant_id: tenantId,
+			}),
+		),
+		{
+			path: `/v1/desktop/vault/onboarding?expected_account_id=${otherAccount}&tenant_id=${tenantId}`,
+			method: "GET",
+		},
+	);
+	for (const invalid of [
+		{ op: unscoped.op },
+		{ ...unscoped, expected_account_id: "acc_member&tenant_id=other" },
+		{ ...unscoped, tenant_id: "ten_home" },
+		{ ...unscoped, tenant_id: null },
+		{ ...unscoped, proof: "not a discovery input" },
+		{ ...unscoped, method: "POST" },
+		{ ...unscoped, op: "vault.onboarding.start" },
+	]) {
+		assert.equal(m.desktopRequestSchema.safeParse(invalid).success, false);
+	}
+});
+
+test("main sends only a bodyless no-cache discovery GET and rejects a mixed-scope HTTP receipt before IPC", async (t) => {
+	const accountId = "acc_member";
+	const tenantId = "957b902e-bc3b-4e74-a992-2a33d3b3165f";
+	const verified = {
+		version: 1,
+		account_id: accountId,
+		workspaces: [{ tenant_id: tenantId, name: "Northwind" }],
+		tenant_id: tenantId,
+		state: "enroll_required",
+		setup: "identity_binding_unavailable",
+	};
+	let response = verified;
+	const calls = [];
+	const server = createServer(async (req, res) => {
+		let body = "";
+		for await (const chunk of req) body += chunk;
+		calls.push({
+			method: req.method,
+			url: req.url,
+			cacheControl: req.headers["cache-control"],
+			body,
+		});
+		res.writeHead(200, {
+			"Content-Type": "application/json",
+			"Cache-Control": "no-store",
+		});
+		res.end(
+			JSON.stringify({ result: response, ignored: "not part of the receipt" }),
+		);
+	});
+	server.listen(0, "127.0.0.1");
+	t.after(() => new Promise((resolve) => server.close(resolve)));
+	await once(server, "listening");
+	const base = `http://127.0.0.1:${server.address().port}`;
+	const request = {
+		op: "vault.onboarding.read",
+		expected_account_id: accountId,
+		tenant_id: tenantId,
+	};
+	const read = () => m.requestDesktop(request, base, "fixture");
+	assert.deepEqual(await read(), { status: 200, body: { result: verified } });
+	assert.deepEqual(calls[0], {
+		method: "GET",
+		url: `/v1/desktop/vault/onboarding?expected_account_id=${accountId}&tenant_id=${tenantId}`,
+		cacheControl: "no-cache",
+		body: "",
+	});
+	for (const invalid of [
+		{ ...verified, account_id: "acc_different" },
+		{
+			...verified,
+			workspaces: [{ ...verified.workspaces[0], secret: "do not cross IPC" }],
+		},
+	]) {
+		response = invalid;
+		assert.deepEqual(await read(), {
+			status: 502,
+			body: { detail: { code: "vault_onboarding_invalid_receipt" } },
+		});
+	}
+	assert.deepEqual(
+		await m.requestDesktop({ ...request, method: "POST" }, base, "fixture"),
+		{
+			status: 422,
+			body: { detail: "Invalid desktop operation." },
+		},
+	);
+	assert.equal(calls.length, 3, "invalid request must not touch Core");
+});
+
 test("desktopRequestSchema and desktopEndpoint wire the four metadata-only vault routes and empty-body vault_items send", () => {
 	const orgStatusReq = m.desktopRequestSchema.parse({
 		op: "vault.status",
@@ -430,6 +540,76 @@ test("desktopRequestSchema and desktopEndpoint wire the four metadata-only vault
 		body: "   ",
 	});
 	assert.equal(empty.success, false);
+});
+
+test("Vault discovery rejects the whole receipt on version, shape, person or Team mismatch", async () => {
+	const accountId = "acc_member";
+	const tenantId = "957b902e-bc3b-4e74-a992-2a33d3b3165f";
+	const otherTeam = "8a240760-866c-48bc-bbd6-2e254800f14d";
+	const workspace = { tenant_id: tenantId, name: "Northwind" };
+	const workspaces = [workspace, { tenant_id: otherTeam, name: "Contoso" }];
+	const scoped = {
+		version: 1,
+		account_id: accountId,
+		workspaces,
+		tenant_id: tenantId,
+		state: "enroll_required",
+		setup: "identity_binding_unavailable",
+	};
+	const select = {
+		...scoped,
+		tenant_id: null,
+		state: "select_workspace",
+		setup: "not_applicable",
+	};
+	let response = scoped;
+	dom.window.api.desktop.request = async (req) => {
+		desktopCalls.push(req);
+		return { status: 200, body: { result: response } };
+	};
+	assert.deepEqual(
+		await m.DesktopVaultApi.onboarding(accountId, tenantId),
+		scoped,
+	);
+	assert.deepEqual(desktopCalls[0], {
+		op: "vault.onboarding.read",
+		expected_account_id: accountId,
+		tenant_id: tenantId,
+	});
+	await assert.rejects(() => m.DesktopVaultApi.onboarding(accountId));
+	await assert.rejects(() =>
+		m.DesktopVaultApi.onboarding(accountId, otherTeam),
+	);
+	response = select;
+	assert.deepEqual(await m.DesktopVaultApi.onboarding(accountId), select);
+	await assert.rejects(() => m.DesktopVaultApi.onboarding(accountId, tenantId));
+	response = { ...scoped, workspaces: [workspace] };
+	assert.deepEqual(await m.DesktopVaultApi.onboarding(accountId), response);
+	for (const invalid of [
+		{ ...scoped, version: 2 },
+		{ ...scoped, version: "1" },
+		{ ...scoped, account_id: "acc_different" },
+		{ ...scoped, tenant_id: null },
+		{ ...scoped, workspaces: [workspaces[1]] },
+		{
+			...scoped,
+			workspaces: [
+				workspace,
+				{ ...workspace, tenant_id: tenantId.toUpperCase() },
+			],
+		},
+		{ ...scoped, workspaces: [{ ...workspace, name: " " }] },
+		{ ...scoped, workspaces: [{ ...workspace, receipt: "unexpected" }] },
+		{ ...scoped, state: "ready" },
+		{ ...scoped, setup: "pretend" },
+		{ ...scoped, token: "unexpected" },
+	]) {
+		response = invalid;
+		await assert.rejects(() =>
+			m.DesktopVaultApi.onboarding(accountId, tenantId),
+		);
+	}
+	assert.ok(desktopCalls.every(({ op }) => op === "vault.onboarding.read"));
 });
 
 test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send forwards vault_items", async () => {

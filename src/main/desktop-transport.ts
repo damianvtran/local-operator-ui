@@ -11,6 +11,7 @@ import {
 	desktopRequestTooLargeDetail,
 	isServeReloadFence,
 } from "../shared/desktop-contract";
+import { parseVaultOnboardingResult } from "../shared/vault-onboarding-contract";
 
 /**
  * A desktop request in two parts that a caller must not conflate: what the app
@@ -242,9 +243,12 @@ export async function requestDesktopOutcome(
 			},
 			body,
 			redirect: "error",
-			// A capabilities read can disambiguate a stale-schema 422; do not let
-			// an intermediary reuse the very advertisement we are rechecking.
-			...(request.op === "capabilities" ? { cache: "no-store" as const } : {}),
+			// Capabilities disambiguates stale schema; discovery rechecks the
+			// current account and Team after returning from web checkout.
+			...(request.op === "capabilities" ||
+			request.op === "vault.onboarding.read"
+				? { cache: "no-store" as const }
+				: {}),
 			signal: signal
 				? AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])
 				: AbortSignal.timeout(deadlineMs),
@@ -256,6 +260,25 @@ export async function requestDesktopOutcome(
 				response: { status: 503, body: serverUpdatingBody() },
 				answered: true,
 				serverUpdating: true,
+				admittedPath,
+			};
+		}
+		if (request.op === "vault.onboarding.read" && response.ok) {
+			// Forward only the closed, person-bound receipt across Electron IPC,
+			// never arbitrary fields in an unexpected Core result or envelope.
+			const receipt = parseVaultOnboardingResult(
+				result?.result,
+				request.expected_account_id,
+				request.tenant_id,
+			);
+			return {
+				response: receipt
+					? { status: response.status, body: { result: receipt } }
+					: {
+							status: 502,
+							body: { detail: { code: "vault_onboarding_invalid_receipt" } },
+						},
+				answered,
 				admittedPath,
 			};
 		}

@@ -1,0 +1,18 @@
+{
+	"ui.settings.vault_onboarding.title": {
+		"role": "Account settings subsection heading",
+		"note": "Radient Vault is the product name. This quiet discovery row never implies access to a specific vault or credential."
+	},
+	"ui.settings.vault_onboarding.choose_team": {
+		"role": "Label and initial placeholder for the workspace selector",
+		"note": "Team refers to a Radient Team workspace, not a group of Local Operator agents. The person has more than one eligible workspace; Desktop does not choose one for them."
+	},
+	"ui.settings.vault_onboarding.desktop_setup_unavailable": {
+		"role": "Short, neutral account settings status beside the manual Console link",
+		"note": "Desktop has no guided setup for this state. This is not an error, an instruction to enroll the device, or a claim that the person has been granted access. Desktop refers to the Local Operator desktop app."
+	},
+	"ui.settings.vault_onboarding.paused": {
+		"role": "Short, neutral account settings status",
+		"note": "The verified Team's Vault or its use on this device is paused. Do not ascribe a cause such as billing or trial expiry."
+	}
+}

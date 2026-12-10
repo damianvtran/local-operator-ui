@@ -30,8 +30,10 @@ import {
 } from "@shared/utils/radient-account-copy";
 import { Info, LogOut } from "lucide-react";
 import { type FC, useCallback } from "react";
+import { vaultOnboardingAccountIdSchema } from "../../../../../shared/vault-onboarding-contract";
 import { AccountProfileSection } from "./account-profile-section";
 import { InfoGrid, InfoItem } from "./settings-section";
+import { VaultOnboardingEntry } from "./vault-onboarding-entry";
 
 type RadientAccountSectionProps = {
 	onAfterCredentialUpdate?: () => void;
@@ -228,6 +230,16 @@ export const RadientAccountSection: FC<RadientAccountSectionProps> = ({
 						{t("ui.teamBridge.plan.see_plan")}
 					</Button>
 				</p>
+
+				{/* A different signed-in person must not inherit a Team choice or receipt. */}
+				{!isSigningOut &&
+					vaultOnboardingAccountIdSchema.safeParse(account.id).success && (
+						<VaultOnboardingEntry
+							key={account.id}
+							accountId={account.id}
+							className="mt-8"
+						/>
+					)}
 
 				{/*
 				 * A section-tier gap replaces the rule that used to sit here: the

@@ -2,8 +2,9 @@
  * The renderer's metadata-only Radient Vault client (C4 Spec §5.2, RFC v2 §3.5).
  *
  * SECURITY BOUNDARY. Every call goes through `desktopResult` and maps ONLY to
- * the four read-only metadata/status desktop proxy endpoints plus ONE
+ * the read-only discovery/metadata/status desktop proxy endpoints plus ONE
  * monotone-reducing emergency virtual-card freeze endpoint:
+ *   - `GET /v1/desktop/vault/onboarding?expected_account_id={account_id}[&tenant_id={tenant_id}]`
  *   - `GET /v1/desktop/vault/status?tenant_id={tenant_id}`
  *   - `GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`
  *   - `GET /v1/desktop/vault/vaults?tenant_id={tenant_id}`
@@ -13,8 +14,8 @@
  * Secret reveal (`POST .../reveal`), card unfreeze/cancel, ephemeral keys, and
  * secret creation (`POST .../items`) are deliberately absent: plaintext
  * credential values and raw PAN/CVC NEVER enter the Electron renderer or main
- * process. Every response is parsed through closed Zod schemas (without
- * `.passthrough()`) so unexpected keys are stripped at the boundary.
+ * process. Closed Zod schemas strip unknown metadata fields; the discovery
+ * receipt instead refuses any unknown field or scope mismatch.
  */
 import {
 	type DesktopVaultItemList,
@@ -30,7 +31,15 @@ import {
 	vaultFreezeCardResultSchema,
 	vaultItemStatusSchema,
 } from "../../../../../shared/team-bridge-contract";
-import { DesktopControlError, desktopResult } from "./desktop-api";
+import {
+	type VaultOnboardingResult,
+	parseVaultOnboardingResult,
+} from "../../../../../shared/vault-onboarding-contract";
+import {
+	DesktopControlError,
+	type DesktopRequestOptions,
+	desktopResult,
+} from "./desktop-api";
 
 /** Console entry point for managing or adding Radient Vault items externally. */
 export const RADIENT_VAULT_CONSOLE_URL =
@@ -125,6 +134,24 @@ export function vaultErrorStatus(error: unknown): number | null {
 }
 
 export const DesktopVaultApi = {
+	async onboarding(
+		accountId: string,
+		tenantId?: string,
+		options?: DesktopRequestOptions,
+	): Promise<VaultOnboardingResult> {
+		const answer = await desktopResult<unknown>(
+			{
+				op: "vault.onboarding.read",
+				expected_account_id: accountId,
+				...(tenantId === undefined ? {} : { tenant_id: tenantId }),
+			},
+			options,
+		);
+		const result = parseVaultOnboardingResult(answer, accountId, tenantId);
+		if (!result) throw new Error("vault_onboarding_invalid_receipt");
+		return result;
+	},
+
 	async status(tenantId: string): Promise<DesktopVaultStatus> {
 		const answer = await desktopResult<unknown>({
 			op: "vault.status",

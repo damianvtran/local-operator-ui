@@ -1,0 +1,6 @@
+{
+	"ui.settings.vault_onboarding.title": "Radient Vault",
+	"ui.settings.vault_onboarding.choose_team": "Choose a Team",
+	"ui.settings.vault_onboarding.desktop_setup_unavailable": "Guided setup isn’t available in Desktop.",
+	"ui.settings.vault_onboarding.paused": "Vault is paused."
+}

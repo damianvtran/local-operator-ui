@@ -28,15 +28,29 @@ import type { Meta, StoryObj } from "@storybook/react";
 import type { FC } from "react";
 import "../../../styles/index.css";
 
-type BridgeRequest = { op?: string; control?: { operation?: string } };
+type BridgeRequest = {
+	op?: string;
+	control?: { operation?: string };
+	expected_account_id?: string;
+	tenant_id?: string;
+};
 type DesktopResponse = { status: number; body: unknown };
 
 type GrantState = "pending" | "expired" | "none" | "claimed";
+type VaultFixture = "paid" | "multiple" | "paused" | "old-core";
+const PAID = {
+	tenant_id: "957b902e-bc3b-4e74-a992-2a33d3b3165f",
+	name: "Northwind",
+};
+const TRIAL = {
+	tenant_id: "8a240760-866c-48bc-bbd6-2e254800f14d",
+	name: "Contoso",
+};
 type MediaRequest = { op?: string; expectedAccountId?: string };
 type MediaResponse = { status: number; kind: "json"; body: unknown };
 
 const ACCOUNT = {
-	id: "acct_storybook_verify",
+	id: "acc_storybook_verify",
 	tenant_id: "ten_storybook_verify",
 	email: "verify@example.test",
 	name: "Verification Fixture",
@@ -116,7 +130,7 @@ const profileBody = (): MediaResponse => ({
 	},
 });
 
-const installBridge = (grant: GrantState) => {
+const installBridge = (grant: GrantState, vault: VaultFixture) => {
 	const ok = (result: unknown): DesktopResponse => ({
 		status: 200,
 		body: { result },
@@ -134,6 +148,33 @@ const installBridge = (grant: GrantState) => {
 						? { radient: 1, account_profile: 1 }
 						: { radient: 1 },
 				});
+			case "vault.onboarding.read": {
+				if (vault === "old-core" || request.expected_account_id !== ACCOUNT.id)
+					break;
+				const workspaces = vault === "multiple" ? [PAID, TRIAL] : [PAID];
+				const tenantId =
+					request.tenant_id ??
+					(workspaces.length === 1 ? PAID.tenant_id : null);
+				if (tenantId && !workspaces.some((row) => row.tenant_id === tenantId))
+					break;
+				const state =
+					tenantId === null
+						? "select_workspace"
+						: vault === "paused"
+							? "paused"
+							: "enroll_required";
+				return ok({
+					version: 1,
+					account_id: ACCOUNT.id,
+					workspaces,
+					tenant_id: tenantId,
+					state,
+					setup:
+						state === "enroll_required"
+							? "identity_binding_unavailable"
+							: "not_applicable",
+				});
+			}
 			case "radient.request":
 				if (request?.control?.operation === "account")
 					return accountBody(grant);
@@ -195,12 +236,13 @@ if (typeof window !== "undefined") {
  * before a parent layout effect runs, and a delegate that throws "no bridge
  * installed" would turn that race into a transport error in the frame.
  */
-const Section: FC<{ grant: GrantState; profile?: boolean }> = ({
-	grant,
-	profile = false,
-}) => {
+const Section: FC<{
+	grant: GrantState;
+	profile?: boolean;
+	vault?: VaultFixture;
+}> = ({ grant, profile = false, vault = "old-core" }) => {
 	profileEnabled = profile;
-	installBridge(grant);
+	installBridge(grant, vault);
 	return (
 		<div className="min-h-screen bg-canvas p-8">
 			<div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
@@ -265,4 +307,19 @@ export const Claimed: Story = {
 export const ClaimedWithProfile: Story = {
 	args: { grant: "claimed" },
 	render: (args) => <Section grant={args.grant} profile />,
+};
+
+export const VaultPaid: Story = {
+	args: { grant: "claimed" },
+	render: (args) => <Section grant={args.grant} vault="paid" />,
+};
+
+export const VaultMultiple: Story = {
+	args: { grant: "claimed" },
+	render: (args) => <Section grant={args.grant} vault="multiple" />,
+};
+
+export const VaultPaused: Story = {
+	args: { grant: "claimed" },
+	render: (args) => <Section grant={args.grant} vault="paused" />,
 };

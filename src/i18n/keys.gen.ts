@@ -199,6 +199,7 @@ import enUiSettingsShortcuts from "./catalogues/en/ui.settings.shortcuts.json";
 import enUiSettingsSpeech from "./catalogues/en/ui.settings.speech.json";
 import enUiSettingsSpeechProvider from "./catalogues/en/ui.settings.speech.provider.json";
 import enUiSettingsUpdates from "./catalogues/en/ui.settings.updates.json";
+import enUiSettingsVaultOnboarding from "./catalogues/en/ui.settings.vault_onboarding.json";
 import enUiSettingsVoice from "./catalogues/en/ui.settings.voice.json";
 import enUiSharedUnifiedDiff from "./catalogues/en/ui.shared.unified_diff.json";
 import enUiShell from "./catalogues/en/ui.shell.json";
@@ -1802,6 +1803,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSettingsSpeech,
 	...enUiSettingsSpeechProvider,
 	...enUiSettingsUpdates,
+	...enUiSettingsVaultOnboarding,
 	...enUiSettingsVoice,
 	...enUiSharedUnifiedDiff,
 	...enUiShell,
@@ -14967,6 +14969,10 @@ export type MessageParams = {
 		choice: string;
 	};
 	"ui.settings.updates.update_following.update_notifications": undefined;
+	"ui.settings.vault_onboarding.choose_team": undefined;
+	"ui.settings.vault_onboarding.desktop_setup_unavailable": undefined;
+	"ui.settings.vault_onboarding.paused": undefined;
+	"ui.settings.vault_onboarding.title": undefined;
 	"ui.settings.voice.description": undefined;
 	"ui.settings.voice.label": undefined;
 	"ui.shared.unified_diff.accessible": undefined;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, afterEach, test } from "node:test";
+import { notifyManager } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -40,6 +41,9 @@ for (const key of Object.getOwnPropertyNames(bootstrapDOM.window)) {
 }
 globalThis.window = bootstrapDOM.window;
 globalThis.document = bootstrapDOM.window.document;
+// Radix dispatches DOM events which Node's built-in Event classes cannot fulfill.
+globalThis.Event = bootstrapDOM.window.Event;
+globalThis.CustomEvent = bootstrapDOM.window.CustomEvent;
 globalThis.localStorage = bootstrapDOM.window.localStorage;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
@@ -173,6 +177,279 @@ const ACCOUNT = {
 };
 
 const CLAIM_URL = "https://console.radienthq.com/dashboard/verification";
+const DISCOVERY_ACCOUNT = "acc_onboarding";
+const OTHER_ACCOUNT = "acc_other_onboarding";
+const HOME = "3419f498-9189-42fa-87e5-13dbf6bbc3d3";
+const PAID = {
+	tenant_id: "957b902e-bc3b-4e74-a992-2a33d3b3165f",
+	name: "Northwind",
+};
+const TRIAL = {
+	tenant_id: "8a240760-866c-48bc-bbd6-2e254800f14d",
+	name: "Contoso",
+};
+
+function discoveryReply(
+	request,
+	workspaces,
+	tenantId = null,
+	state = "enroll_required",
+) {
+	return {
+		status: 200,
+		body: {
+			result: {
+				version: 1,
+				account_id: request.expected_account_id,
+				workspaces,
+				tenant_id: tenantId,
+				state,
+				setup:
+					state === "enroll_required"
+						? "identity_binding_unavailable"
+						: "not_applicable",
+			},
+		},
+	};
+}
+
+async function mountDiscovery(t, initialAccountId, answer) {
+	// Flush actual TanStack observer notifications with React act, not a sleep.
+	notifyManager.setScheduler(queueMicrotask);
+	const window = bootstrapDOM.window;
+	const oldApi = window.api;
+	const calls = [];
+	const external = [];
+	window.api = {
+		openExternal: (url) => external.push(url),
+		desktop: {
+			request: async (request) => {
+				if (!request.op.startsWith("vault."))
+					return oldApi.desktop.request(request);
+				calls.push(request);
+				assert.equal(request.op, "vault.onboarding.read");
+				return answer(request);
+			},
+		},
+	};
+	const client = seededClient();
+	// This rig owns its cache teardown: the outer hook runs before t.after.
+	activeClients.delete(client);
+	const setAccount = (id) =>
+		client.setQueryData(
+			radientUserKeys.user(),
+			id
+				? {
+						...ACCOUNT,
+						account: { ...ACCOUNT.account, id, tenant_id: HOME },
+					}
+				: null,
+		);
+	setAccount(initialAccountId);
+	let visible = true;
+	let focused = true;
+	t.mock.method(document, "hasFocus", () => focused);
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		get: () => (visible ? "visible" : "hidden"),
+	});
+	window.HTMLElement.prototype.scrollIntoView ??= () => {};
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	const entry = () =>
+		container.querySelector('[data-testid="radient-vault-discovery"]');
+	const activate = (el) => act(async () => el.click());
+	const emit = (target, type) => target.dispatchEvent(new window.Event(type));
+	const press = (el, key) =>
+		el.dispatchEvent(
+			new window.KeyboardEvent("keydown", { bubbles: true, key }),
+		);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+			client.clear();
+		});
+		container.remove();
+		notifyManager.setScheduler((cb) => setTimeout(cb, 0));
+		window.api = oldApi;
+		Reflect.deleteProperty(document, "visibilityState");
+	});
+	await act(async () => {
+		root.render(
+			createElement(
+				React.StrictMode,
+				null,
+				createElement(
+					QueryClientProvider,
+					{ client },
+					createElement(RadientAccountSection),
+				),
+			),
+		);
+	});
+	return {
+		calls,
+		external,
+		entry,
+		activate,
+		container,
+		setAccount: (id) => act(async () => setAccount(id)),
+		foreground: (nextVisible, nextFocused, order) =>
+			act(async () => {
+				visible = nextVisible;
+				focused = nextFocused;
+				for (const name of order)
+					emit(name === "visibilitychange" ? document : window, name);
+			}),
+		select: async (name) => {
+			await act(async () =>
+				press(entry().querySelector('[role="combobox"]'), "Enter"),
+			);
+			const option = [...document.querySelectorAll('[role="option"]')].find(
+				(row) => row.textContent === name,
+			);
+			assert.ok(option, `missing verified Team ${name}`);
+			await act(async () => press(option, "Enter"));
+		},
+	};
+}
+
+function discoveryRequest(accountId, tenantId) {
+	return {
+		op: "vault.onboarding.read",
+		expected_account_id: accountId,
+		...(tenantId ? { tenant_id: tenantId } : {}),
+	};
+}
+
+test("Account discovers paid Vault then rechecks unscoped only on visible, focused return from Team checkout", async (t) => {
+	let trialStarted = false;
+	const rig = await mountDiscovery(t, null, (request) => {
+		if (!trialStarted) return discoveryReply(request, [PAID], PAID.tenant_id);
+		if (!request.tenant_id)
+			return discoveryReply(request, [PAID, TRIAL], null, "select_workspace");
+		return discoveryReply(request, [PAID, TRIAL], request.tenant_id);
+	});
+	assert.deepEqual(rig.calls, []);
+	assert.equal(rig.entry(), null);
+	await rig.setAccount(DISCOVERY_ACCOUNT);
+	assert.deepEqual(rig.calls, [discoveryRequest(DISCOVERY_ACCOUNT)]);
+	assert.ok(rig.entry().textContent.includes(PAID.name));
+	assert.ok(
+		rig
+			.entry()
+			.textContent.includes("Guided setup isn’t available in Desktop."),
+	);
+	assert.deepEqual(rig.external, []);
+
+	await rig.activate(
+		rig.container.querySelector(
+			'[data-testid="radient-team-plan-line"] button',
+		),
+	);
+	assert.deepEqual(rig.external, [
+		`https://console.radienthq.com/dashboard/team?tenant=${HOME}&src=lop`,
+	]);
+	await rig.foreground(false, false, ["blur", "visibilitychange"]);
+	trialStarted = true;
+	await rig.foreground(false, true, ["focus"]); // focused but still hidden
+	await rig.foreground(true, false, ["visibilitychange"]); // visible but not focused
+	assert.equal(rig.calls.length, 1);
+	await rig.foreground(true, true, ["visibilitychange", "focus", "focus"]);
+	assert.deepEqual(rig.calls, [
+		discoveryRequest(DISCOVERY_ACCOUNT),
+		discoveryRequest(DISCOVERY_ACCOUNT),
+	]);
+	assert.equal(rig.entry().querySelector("button:not([role=combobox])"), null);
+	await rig.select(TRIAL.name);
+	assert.deepEqual(
+		rig.calls.at(-1),
+		discoveryRequest(DISCOVERY_ACCOUNT, TRIAL.tenant_id),
+	);
+	const cta = rig.entry().querySelector("button:not([role=combobox])");
+	assert.equal(cta.textContent, "Open Vault in Console");
+	await rig.activate(cta);
+	assert.equal(
+		rig.external.at(-1),
+		"https://console.radienthq.com/dashboard/vaults",
+	);
+	assert.equal(
+		rig.calls.length,
+		3,
+		"neither Console click creates a local mutation",
+	);
+});
+
+test("Vault discovery suppresses stale explicit Team and account replies", async (t) => {
+	const pending = Promise.withResolvers();
+	const supersededAccount = Promise.withResolvers();
+	let delayTrial = false;
+	const rig = await mountDiscovery(t, DISCOVERY_ACCOUNT, (request) => {
+		if (request.expected_account_id === OTHER_ACCOUNT)
+			return discoveryReply(request, [], null, "unavailable");
+		if (request.tenant_id === PAID.tenant_id) return pending.promise;
+		if (!request.tenant_id)
+			return discoveryReply(request, [PAID, TRIAL], null, "select_workspace");
+		return delayTrial
+			? supersededAccount.promise
+			: discoveryReply(request, [PAID, TRIAL], TRIAL.tenant_id, "paused");
+	});
+	await rig.select(PAID.name);
+	await rig.select(TRIAL.name);
+	assert.deepEqual(rig.calls, [
+		discoveryRequest(DISCOVERY_ACCOUNT),
+		discoveryRequest(DISCOVERY_ACCOUNT, PAID.tenant_id),
+		discoveryRequest(DISCOVERY_ACCOUNT, TRIAL.tenant_id),
+	]);
+	await act(async () =>
+		pending.resolve(
+			discoveryReply(rig.calls[1], [PAID, TRIAL], PAID.tenant_id),
+		),
+	);
+	assert.ok(rig.entry().textContent.includes("Vault is paused."));
+	assert.equal(rig.entry().querySelector("button:not([role=combobox])"), null);
+	delayTrial = true;
+	await rig.foreground(true, false, ["blur"]);
+	await rig.foreground(true, true, ["focus", "visibilitychange"]);
+	assert.deepEqual(
+		rig.calls.at(-1),
+		discoveryRequest(DISCOVERY_ACCOUNT, TRIAL.tenant_id),
+	);
+	await rig.setAccount(OTHER_ACCOUNT);
+	assert.deepEqual(rig.calls.at(-1), discoveryRequest(OTHER_ACCOUNT));
+	await act(async () =>
+		supersededAccount.resolve(
+			discoveryReply(rig.calls.at(-2), [PAID, TRIAL], TRIAL.tenant_id),
+		),
+	);
+	assert.equal(rig.entry(), null);
+	await rig.setAccount(null);
+	await rig.foreground(true, false, ["blur"]);
+	await rig.foreground(true, true, ["focus"]);
+	assert.equal(rig.calls.length, 5, "signed-out focus never reads Vault");
+	assert.deepEqual(rig.external, []);
+});
+
+test("missing older Core route stays silent, then focus can discover a newly eligible sole trial", async (t) => {
+	let routeExists = false;
+	const rig = await mountDiscovery(t, DISCOVERY_ACCOUNT, (request) =>
+		routeExists
+			? discoveryReply(request, [TRIAL], TRIAL.tenant_id)
+			: { status: 404, body: { detail: "Not Found" } },
+	);
+	assert.equal(rig.entry(), null);
+	assert.deepEqual(rig.external, []);
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	await act(async () => t.mock.timers.tick(60_000));
+	assert.equal(rig.calls.length, 1);
+	routeExists = true;
+	await rig.foreground(false, false, ["visibilitychange", "blur"]);
+	await rig.foreground(true, true, ["focus", "visibilitychange"]);
+	assert.equal(rig.calls.length, 2);
+	assert.ok(rig.entry().textContent.includes(TRIAL.name));
+	assert.deepEqual(rig.external, []);
+});
 
 /** Track every QueryClient created by tests so per-hook `gcTime` timers (e.g.
  * `useDesktopCapabilities`'s 600s GC timeout) are cancelled immediately after
