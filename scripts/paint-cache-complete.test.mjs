@@ -612,3 +612,159 @@ test("writePaint strips finished ephemeral nested eval sub-calls while preservin
 		"dropping an in-flight running nested eval sub-call must still disqualify delta_resume=1",
 	);
 });
+
+test("M1 & m2: mid-run writePaint strips orphaned unbound live nested edit when outer eval dropped, preserves durable diff_binding_v1, and freezes anchor-cleaned rows in DEV", async () => {
+	reset();
+	const hexUnbound = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const hexSettledOuter = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+	const hexDurable = "cccccccccccccccccccccccccccccccc";
+
+	const runningOuterEval = {
+		kind: "tool",
+		id: "tool:eval-running",
+		ts: TS + 10,
+		toolCallId: "eval-running",
+		toolName: "eval",
+		intent: null,
+		args: { code: "tool('edit')" },
+		phase: "running",
+		argumentBytes: 0,
+		output: null,
+		isError: false,
+		durationS: null,
+		startedAt: TS + 10,
+		endedAt: null,
+		images: [],
+		added: 0,
+		removed: 0,
+		diff: null,
+		diffFull: null,
+		stopped: false,
+	};
+	const unboundNestedEdit = {
+		...runningOuterEval,
+		id: `tool:eval-running:${hexUnbound}`,
+		ts: TS + 20,
+		toolCallId: `eval-running:${hexUnbound}`,
+		toolName: "edit",
+		phase: "done",
+		output: "updated",
+		endedAt: TS + 25,
+		added: 1,
+		removed: 1,
+		diff: ["-old", "+new"],
+		diffFull: null,
+	};
+	const settledOuterEval = {
+		...runningOuterEval,
+		id: "tool:eval-settled",
+		ts: TS + 5,
+		toolCallId: "eval-settled",
+		phase: "done",
+		output: "ok",
+		endedAt: TS + 8,
+		sourceEntryId: "e-eval-settled",
+		journalSeq: 1,
+		journalGeneration: "gen-m1-pc",
+	};
+	const unboundBesideSettledOuter = {
+		...unboundNestedEdit,
+		id: `tool:eval-settled:${hexSettledOuter}`,
+		ts: TS + 6,
+		toolCallId: `eval-settled:${hexSettledOuter}`,
+	};
+	const durableNestedEdit = {
+		...unboundNestedEdit,
+		id: `tool:eval-running:${hexDurable}`,
+		ts: TS + 22,
+		toolCallId: `eval-running:${hexDurable}`,
+		diffFull: { state: "archived", rows: 2 },
+		captureOnly: true,
+		sourceEntryId: "bind-m1-pc",
+		journalSeq: 2,
+		journalGeneration: "gen-m1-pc",
+	};
+
+	paintCache.writePaint("mid-run-unbound-edit", {
+		transcript: transcriptOf(
+			[
+				user("u-0", { journalSeq: 0, journalGeneration: "gen-m1-pc" }),
+				settledOuterEval,
+				unboundBesideSettledOuter,
+				runningOuterEval,
+				unboundNestedEdit,
+				durableNestedEdit,
+			],
+			{ journalMode: true, journalGeneration: "gen-m1-pc" },
+		),
+		projection: "condensed:by-turn:show",
+		busy: true,
+		streamEpoch: "ep-m1",
+		lastSeq: 9,
+		verifiedSessionId: "mid-run-unbound-edit",
+	});
+	const cached = paintCache.readPaint("mid-run-unbound-edit");
+	assert.ok(cached);
+	assert.deepEqual(
+		cached.transcript.records.map((r) => r.id),
+		[
+			"u-0",
+			"tool:eval-settled",
+			`tool:eval-settled:${hexSettledOuter}`,
+			`tool:eval-running:${hexDurable}`,
+		],
+		"mid-run writePaint strips finished unbound nested edit whose running outer eval was dropped while keeping durable diff_binding_v1 and nested edits whose outer eval survived",
+	);
+
+	// m2: Verify anchor-stripped records are deep-frozen under DEV immutability enforcement.
+	const devBundle = await build({
+		stdin: {
+			contents: 'export * from "./src/renderer/src/shared/store/paint-cache";',
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		write: false,
+		mainFields: ["module", "main"],
+		conditions: ["import"],
+		alias: {
+			"@shared": "./src/renderer/src/shared",
+			"@features": "./src/renderer/src/features",
+		},
+		loader: { ".css": "empty" },
+		jsx: "automatic",
+		define: { "import.meta.env": JSON.stringify({ DEV: true }) },
+	});
+	const devPaintCache = await import(
+		`data:text/javascript;base64,${Buffer.from(devBundle.outputFiles[0].text).toString("base64")}`
+	);
+	devPaintCache.writePaint("dev-freeze-check", {
+		transcript: transcriptOf(
+			[
+				user("u-0", { journalSeq: 0, journalGeneration: "gen-dev-1" }),
+				user("u-1", {
+					journalSeq: 1,
+					journalGeneration: "gen-dev-1",
+					sourceEntryId: "u-1",
+					sourceAdmissionAnchor: "missing-anchor",
+				}),
+			],
+			{ journalMode: true, journalGeneration: "gen-dev-1" },
+		),
+		projection: "condensed:by-turn:show",
+		busy: false,
+		streamEpoch: "ep-dev",
+		lastSeq: 1,
+		verifiedSessionId: "dev-freeze-check",
+	});
+	const devCached = devPaintCache.readPaint("dev-freeze-check");
+	assert.ok(devCached);
+	const cleaned = devCached.transcript.records.find((r) => r.id === "u-1");
+	assert.equal(cleaned?.sourceAdmissionAnchor, undefined);
+	assert.equal(
+		Object.isFrozen(cleaned),
+		true,
+		"needsDanglingAnchorStrip must freeze cleaned records via freezeRecordDeep (m2)",
+	);
+});

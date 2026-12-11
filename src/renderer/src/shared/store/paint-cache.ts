@@ -65,8 +65,11 @@
 import {
 	isEphemeralNestedToolRecord,
 	isJournalOrdinal,
+	isUnboundNestedToolRecord,
+	outerToolCallId,
 } from "@features/chat/canonical/journal-order";
 import type { OpenFrameFacts } from "@features/chat/canonical/open-frame";
+import { freezeRecordDeep } from "@features/chat/canonical/record-immutability";
 import {
 	type TranscriptRecord,
 	type TranscriptState,
@@ -856,23 +859,34 @@ export function writePaint(
 	// them keeps idle sessions eligible for zero-snapshot `delta_resume=1` while
 	// preventing orphaned sub-call rows from polluting cached paint or re-seeding
 	// dangling arrival anchors after front-trimming/condensation.
-	const withoutEphemeralNested = durable.records.some(
-		(record) =>
-			record.kind === "tool" &&
-			record.phase === "done" &&
-			isEphemeralNestedToolRecord(record, input.transcript.journalCallOwners),
-	)
-		? durable.records.filter(
-				(record) =>
-					!(
-						record.kind === "tool" &&
-						record.phase === "done" &&
-						isEphemeralNestedToolRecord(
-							record,
-							input.transcript.journalCallOwners,
-						)
-					),
-			)
+	//
+	// When `droppedLive` is already true (e.g. leaving mid-run dropped a running
+	// outer `eval`), also strip finished unbound live nested `write`/`edit` rows
+	// (`captureOnly !== true`, no `sourceEntryId`/`journalSeq`) whose outer
+	// `tool:<outer>` is no longer in `durable.index`, while preserving durable
+	// `diff_binding_v1` rows intact.
+	const shouldStripNested = (record: TranscriptRecord): boolean => {
+		if (record.kind !== "tool" || record.phase !== "done") return false;
+		if (
+			isEphemeralNestedToolRecord(record, input.transcript.journalCallOwners)
+		) {
+			return true;
+		}
+		if (
+			droppedLive &&
+			record.captureOnly !== true &&
+			isUnboundNestedToolRecord(record, input.transcript.journalCallOwners)
+		) {
+			const outer = outerToolCallId(record.toolCallId);
+			if (outer !== null) {
+				const outerKey = `tool:${outer}`; // i18n: ignore internal record-index key; never rendered
+				if (!durable.index.has(outerKey)) return true;
+			}
+		}
+		return false;
+	};
+	const withoutEphemeralNested = durable.records.some(shouldStripNested)
+		? durable.records.filter((record) => !shouldStripNested(record))
 		: durable.records;
 	const {
 		records: trimmedRecords,
@@ -916,7 +930,7 @@ export function writePaint(
 						sourceAdmissionProofFallback: _proof,
 						...clean
 					} = record;
-					return clean;
+					return freezeRecordDeep(clean);
 				}
 				return record;
 			})

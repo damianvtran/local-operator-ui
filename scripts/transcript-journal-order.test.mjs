@@ -2866,3 +2866,93 @@ test("session 8bb410a2ba43 replay: nested eval + poisoned user anchor + gen rota
 		"generation-rotated condensed reopen must leave zero stale old-gen raw IDs for order_ids lookup",
 	);
 });
+
+test("M2: tryTailAppendFastPath matches full journalOrderedRecords when an orphan nested eval sub-call arrives before tool:<outer>", () => {
+	const hexOrphan = "44444444444444444444444444444444";
+	const base = start([
+		row("u0", 0, 100, msg("u0", "user", "Start")),
+		row("a0", 1, 101, msg("a0", "assistant", "Earlier answer")),
+	]);
+
+	// Orphan nested eval sub-call (args: null) arrives BEFORE tool:eval-late exists.
+	// Using applyEvent exercises tailAppended=true (`tryTailAppendFastPath`).
+	const afterOrphan = R.applyEvent(
+		base,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-late:${hexOrphan}`,
+			tool_name: "read",
+			args: null,
+		},
+		102_000,
+	);
+	const fullAfterOrphan = R.journalOrderedRecords(base, [
+		...base.records,
+		afterOrphan.records.find((r) => r.id === `tool:eval-late:${hexOrphan}`),
+	]);
+	assert.deepEqual(
+		ids(afterOrphan),
+		fullAfterOrphan.map((r) => r.id),
+		"fast-path and full ranker must agree immediately after orphan nested call arrives",
+	);
+
+	// Now a placed later row arrives, followed by placed outer tool:eval-late at an earlier seq=2.
+	// Because the orphan nested call caused `hasDanglingAnchor: true`, the fast path must NOT
+	// mask re-ranking when `tool:eval-late` arrives!
+	const withLater = R.applyHistoryPage(
+		afterOrphan,
+		page(
+			[row("a-later", 5, 105, msg("a-later", "assistant", "Later turn"))],
+			"scope-A",
+			{ has_more: false },
+		),
+		{ authoritative: true },
+	);
+	const outerToolRec = {
+		kind: "tool",
+		id: "tool:eval-late",
+		ts: 102_000,
+		toolCallId: "eval-late",
+		toolName: "eval",
+		intent: null,
+		args: null,
+		phase: "done",
+		argumentBytes: 0,
+		output: "ok",
+		isError: false,
+		durationS: 0.1,
+		startedAt: null,
+		endedAt: 102_100,
+		images: [],
+		added: 0,
+		removed: 0,
+		diff: null,
+		diffFull: null,
+		stopped: false,
+		sourceEntryId: "e-eval-late",
+		journalSeq: 2,
+		journalGeneration: "scope-A",
+	};
+	// Tail-appending outer tool (tailAppended=true) MUST match full ranker (tailAppended=false):
+	// both place `tool:eval-late` at seq=2 and pull the previously-orphaned nested call
+	// right beside it ahead of `a-later` (seq=5).
+	const fastResult = R.journalOrderedRecords(
+		withLater,
+		[...withLater.records, outerToolRec],
+		true,
+	);
+	const fullResult = R.journalOrderedRecords(
+		withLater,
+		[...withLater.records, outerToolRec],
+		false,
+	);
+	assert.deepEqual(
+		fastResult.map((r) => r.id),
+		fullResult.map((r) => r.id),
+		"tail-append fast path must match full journalOrderedRecords identically when outer tool arrives after orphan nested call",
+	);
+	assert.deepEqual(
+		fastResult.map((r) => r.id),
+		["u0", "a0", "tool:eval-late", `tool:eval-late:${hexOrphan}`, "a-later"],
+	);
+});

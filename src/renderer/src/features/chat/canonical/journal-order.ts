@@ -86,7 +86,7 @@ export const outerToolCallId = (toolCallId: string): string | null => {
 export const isEphemeralNestedToolRecord = (
 	record: TranscriptRecord,
 	callOwners?: ReadonlyMap<string, string>,
-): record is Extract<TranscriptRecord, { kind: "tool" }> =>
+): boolean =>
 	record.kind === "tool" &&
 	outerToolCallId(record.toolCallId) !== null &&
 	record.sourceEntryId === undefined &&
@@ -106,7 +106,7 @@ export const isEphemeralNestedToolRecord = (
 export const isUnboundNestedToolRecord = (
 	record: TranscriptRecord,
 	callOwners?: ReadonlyMap<string, string>,
-): record is Extract<TranscriptRecord, { kind: "tool" }> =>
+): boolean =>
 	record.kind === "tool" &&
 	outerToolCallId(record.toolCallId) !== null &&
 	record.sourceEntryId === undefined &&
@@ -967,18 +967,13 @@ function tryTailAppendFastPath(
 		return null;
 	if (tail.kind === "supplement") return null;
 	if (tail.kind === "tool") {
+		// Bail out for any owned or nested `eval` sub-call (including an orphan
+		// nested call arriving before `tool:<outer>`) so the full ranker computes
+		// `hasDanglingAnchor` and outer-anchor placement identically.
 		if (
 			state.journalCallOwners?.has(tail.toolCallId) ||
-			state.argsByCall.get(tail.toolCallId)?.anchorId !== undefined
-		) {
-			return null;
-		}
-		const outer = outerToolCallId(tail.toolCallId);
-		if (
-			outer !== null &&
-			(state.journalCallOwners?.has(outer) ||
-				state.argsByCall.get(outer)?.anchorId !== undefined ||
-				state.index.has(`tool:${outer}`))
+			state.argsByCall.get(tail.toolCallId)?.anchorId !== undefined ||
+			outerToolCallId(tail.toolCallId) !== null
 		) {
 			return null;
 		}
@@ -1046,13 +1041,8 @@ function tryTailAppendFastPath(
 			maxRankPlacement = admitted;
 			maxRankSlot = 2;
 		}
-		if (isUnboundNestedToolRecord(nextTail, state.journalCallOwners)) {
-			lastArrivalPrevId = meta.lastArrivalPrevId;
-			lastArrivalPrevSeq = meta.lastArrivalPrevSeq;
-		} else {
-			lastArrivalPrevId = nextTail.id;
-			lastArrivalPrevSeq = admitted;
-		}
+		lastArrivalPrevId = nextTail.id;
+		lastArrivalPrevSeq = admitted;
 	} else {
 		// Placed tail row with no arrival chain strictly beyond the prior max seq.
 		if (nextTail.sourceAdmissionAnchor !== undefined) return null;
