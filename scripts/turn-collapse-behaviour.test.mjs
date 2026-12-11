@@ -6168,7 +6168,17 @@ test("sequential wakes keep clocks on their rows through grouping, paging, and r
 		[],
 		"no clock-only rows",
 	);
-	assert.equal(foldGapPadding(bars[1]), "24px", "the idle gap stays visible");
+	assert.deepEqual(
+		[
+			foldGapPadding(bars[0]),
+			foldGapPadding(bars[1]),
+			foldGapPadding(
+				mounted.container.querySelector('[data-record-id="sw-a1"]'),
+			),
+		],
+		["12px", "8px", "12px"],
+		"only the consecutive fold pair tightens; notice and answer keep their gaps",
+	);
 	const answerTime = mounted.container.querySelector(
 		'[data-record-id="sw-a1"] time',
 	);
@@ -6249,7 +6259,7 @@ test("sequential wakes keep clocks on their rows through grouping, paging, and r
 	await flushFrames();
 	const revisited = mounted.container.querySelectorAll("[data-turn-summary]");
 	assert.equal(revisited.length, 2);
-	assert.equal(foldGapPadding(revisited[1]), "24px");
+	assert.equal(foldGapPadding(revisited[1]), "8px");
 	assert.deepEqual(standaloneClocks(mounted.container), []);
 	assert.equal(
 		mounted.container.querySelectorAll('[data-record-id="sw-a1"]').length,
@@ -6393,8 +6403,8 @@ test("close live wake lumps without accordion bounce; 3h-later live wake separat
 	assert.deepEqual(standaloneClocks(mountedFar.container), []);
 	assert.equal(
 		foldGapPadding(farBars[1]),
-		"24px",
-		"idle separation belongs to the slot",
+		"8px",
+		"consecutive-fold spacing belongs to the slot, even after a long idle gap",
 	);
 
 	// D4: Expanded WakeRow uses logical text-end on local clock and <bdi dir="auto"> on prompt.
@@ -6409,7 +6419,7 @@ test("close live wake lumps without accordion bounce; 3h-later live wake separat
 	);
 });
 
-test("close live wake thinking, head-cut idle spacing, and peer/job exclusion", async (t) => {
+test("compact consecutive folds also cover head-cut, peer, and job bars", async (t) => {
 	// R1: close live wake thinking before its first tool displays "Thinking",
 	// never Wake 1's stale intent, while keeping Wake 1's intent in the tooltip.
 	__resetTurnCollapseOpen();
@@ -6512,12 +6522,12 @@ test("close live wake thinking, head-cut idle spacing, and peer/job exclusion", 
 	);
 	assert.equal(
 		foldGapPadding(r2Bars[1]),
-		"24px",
-		"loaded tail proves the idle gap",
+		"8px",
+		"head-cut history doesn't change consecutive-fold spacing",
 	);
 	assert.deepEqual(standaloneClocks(mountedR2.container), []);
 
-	// R3: 3h-separated Peer and Job bars don't borrow wake-specific spacing.
+	// Consecutive groups get the same compact treatment regardless of their trigger.
 	const THREE_H = NOW - 3 * 3600_000;
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
@@ -6548,7 +6558,7 @@ test("close live wake thinking, head-cut idle spacing, and peer/job exclusion", 
 		mountedPeer.container.querySelectorAll("[data-turn-summary]"),
 	);
 	assert.equal(peerBars.length, 2);
-	assert.ok(peerBars.every((bar) => foldGapPadding(bar) !== "24px"));
+	assert.ok(Number.parseFloat(foldGapPadding(peerBars[1])) <= 8);
 
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
@@ -6595,5 +6605,5 @@ test("close live wake thinking, head-cut idle spacing, and peer/job exclusion", 
 		mountedJob.container.querySelectorAll("[data-turn-summary]"),
 	);
 	assert.equal(jobBars.length, 2);
-	assert.ok(jobBars.every((bar) => foldGapPadding(bar) !== "24px"));
+	assert.ok(Number.parseFloat(foldGapPadding(jobBars[1])) <= 8);
 });

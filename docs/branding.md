@@ -1982,8 +1982,9 @@ equally important**, and the interface must not present them as though they are.
   `· N failed` tally), while preserving the full chronological intent list, step
   count, and duration in the hover tooltip. Receipt-only bars keep their noun
   labels (`Message from <name>`, `Peer messages · 3`, `Wake`, `Job result`).
-  Idle gaps between wake bars use whitespace; the clock belongs to the actual
-  wake receipt in the expanded details, not a standalone transcript row.
+  Consecutive tool-group bars use at most 8px of slot padding; prose and
+  notices keep their usual block spacing. A wake clock belongs to the actual
+  receipt in the expanded details, not a standalone transcript row.
   Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed body
   (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
   assistant prose always pins visibly outside collapsed bars, and a lone opening

@@ -386,7 +386,6 @@ import {
 	ALIGN_WALK_MAX_PAGES,
 	type CollapsePlan,
 	type CollapsedSpanRef,
-	INVOCATION_LUMP_GAP_MS,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -5083,8 +5082,8 @@ type RenderGroupFn = (
 const GAP_PX = {
 	first: 0,
 	trace: 2,
+	consecutiveBar: 8,
 	item: 12,
-	wakeGap: 24,
 	turn: 32,
 } as const;
 /**
@@ -5093,54 +5092,6 @@ const GAP_PX = {
  * replaces `GAP[row.gap]` cleanly without stacking margins.
  */
 const WAKE_GROUP_ROW_SPACING = "mt-2";
-
-/**
- * Whether a collapsed bar represents a wake invocation (single wake, wake
- * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
- * peer, job, monitor, mixed, ask, and steered bars from wake-specific spacing.
- */
-function isWakeBackgroundBar(segment: SegmentPlan): boolean {
-	if (segment.labelKind?.kind === "wake") return true;
-	if (segment.facts.group?.family === "wake") return true;
-	if (
-		segment.labelKind?.kind === "group" &&
-		segment.labelKind.family === "wake"
-	) {
-		return true;
-	}
-	if (
-		segment.labelKind === null &&
-		segment.facts.group === null &&
-		segment.internal === null &&
-		(segment.afterAnswer || segment.rows[0]?.record.invocationStart === true)
-	) {
-		return true;
-	}
-	return false;
-}
-
-/** A loaded idle gap changes slot spacing, not the conversation's rows. */
-function followsWakeGap(previous: ChatEntry | undefined, current: BarEntry) {
-	if (
-		previous?.kind !== "bar" ||
-		!isWakeBackgroundBar(previous.segment) ||
-		!isWakeBackgroundBar(current.segment)
-	) {
-		return false;
-	}
-	const previousEnd =
-		previous.segment.facts.lastTs ?? previous.segment.facts.group?.lastTs ?? 0;
-	const currentStart =
-		current.segment.facts.firstTs ??
-		current.segment.facts.group?.firstTs ??
-		current.segment.facts.activeStartedAtMs ??
-		0;
-	return (
-		previousEnd > 0 &&
-		currentStart > 0 &&
-		currentStart - previousEnd > INVOCATION_LUMP_GAP_MS
-	);
-}
 
 /**
  * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
@@ -9263,7 +9214,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		key: string;
 		firstId: string;
 		ids: readonly string[];
-		gap: "first" | "trace" | "item" | "wakeGap" | "turn";
+		gap: keyof typeof GAP_PX;
 		type: string;
 		text: string;
 		firstRecord: object | null;
@@ -9343,16 +9294,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
-			// The clock belongs to the expanded wake receipt. At rest, only the
-			// slot's whitespace changes when older history supplies a predecessor.
-			const gap =
+			const baseGap =
 				entry.kind === "bar"
-					? followsWakeGap(chatEntries[index - 1], entry)
-						? "wakeGap"
-						: entry.segment.gap
+					? entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
+			// Compact adjacent disclosures without changing the rhythm around a
+			// message or widening a pair that already has trace-tier spacing.
+			const gap =
+				entry.kind === "bar" &&
+				chatEntries[index - 1]?.kind === "bar" &&
+				GAP_PX[baseGap] > GAP_PX.consecutiveBar
+					? "consecutiveBar"
+					: baseGap;
 			const omitted =
 				group !== null &&
 				group.row.record.kind === "tool" &&
@@ -9452,7 +9407,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				if (
 					prev.chatEntries[i] === entry &&
 					(entry.kind !== "bar" ||
-						prev.chatEntries[i - 1] === chatEntries[i - 1])
+						prev.chatEntries[i - 1]?.kind === chatEntries[i - 1]?.kind)
 				) {
 					continue;
 				}
