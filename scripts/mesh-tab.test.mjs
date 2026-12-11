@@ -2849,17 +2849,22 @@ test("the palette's destinations are the rail's destinations (R1-3)", () => {
 	assert.match(
 		palette,
 		/\.\.\.\(meshMembership === "member" \? \[MESH_PAGE\] : \[\]\),/,
-		"one memo carries both gates: this branch's mesh row",
+		"one memo carries the Mesh membership gate",
 	);
 	assert.match(
 		palette,
 		/\.\.\.PAGES\.filter\(\(page\) => page\.id !== "projects" \|\| projectsEnabled\),/,
 		"and main's Projects gate, inside the same list rather than beside it",
 	);
+	assert.doesNotMatch(
+		palette,
+		/PLUGINS_PAGE|path: "\/plugins"/,
+		"Plugins is a Settings panel, not a second destination",
+	);
 	assert.match(
 		palette,
 		/\[meshMembership, projectsEnabled\],/,
-		"with both gates in the memo's own dependency list",
+		"both gates can refresh the memoized destination set",
 	);
 	assert.match(
 		palette,

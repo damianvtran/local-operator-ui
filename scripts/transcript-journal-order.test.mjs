@@ -49,21 +49,21 @@ const start = (entries) =>
 
 test("reverse pages use source positions with backwards/equal timestamps, not arrival", () => {
 	let state = start([row("last", 3, 1)]);
-	const custom = row("model", 1, 99, {
+	const custom = row("recovery", 1, 99, {
 		kind: "custom",
-		custom_type: "session_model_switch",
-		details: { text: "model changed" },
+		custom_type: "session_mcp_recovery",
+		details: { text: "MCP server connected again" },
 	});
 	state = R.applyHistoryPage(state, page([custom, row("middle", 2, 99)]), {
 		pagedBefore: "last",
 	});
 	state = R.applyHistoryPage(state, page([row("first", 0, 100)]), {
-		pagedBefore: "model",
+		pagedBefore: "recovery",
 	});
-	assert.deepEqual(ids(state), ["first", "model", "middle", "last"]);
+	assert.deepEqual(ids(state), ["first", "recovery", "middle", "last"]);
 	assert.equal(state.oldestId, "first");
 	state = R.applyHistoryPage(state, page([custom, row("middle", 2, 99)]));
-	assert.deepEqual(ids(state), ["first", "model", "middle", "last"]);
+	assert.deepEqual(ids(state), ["first", "recovery", "middle", "last"]);
 });
 
 test("quiet off-page echo heals from metadata only, survives seal/RPC failure, images stay on id", () => {
@@ -602,7 +602,7 @@ test("equal-ms reverse-page sidecar + overlap + unchanged full reread retains so
 		journal_seq: 2,
 		payload: {
 			kind: "custom",
-			custom_type: "session_model_switch",
+			custom_type: "session_mcp_recovery",
 			details: { text: "sidecar" },
 		},
 	};

@@ -36,6 +36,7 @@ const {
 	applyHistoryPage,
 	applyHistorySpan,
 	loadOlderStep,
+	pageOpensTurn,
 	reanchorAfterCursorMiss,
 	reanchorCandidate,
 	applyLiveSeed,
@@ -2032,6 +2033,243 @@ test("a live seed resumes the true age instead of the seed's own arrival", () =>
 		"the stated start survived the seed",
 	);
 	assert.ok(showsAge(row), "so the resumed row reads 2m17s, not 0s");
+});
+
+test("idle turn recovery refuses retained starts and keeps a real late tool verdict", () => {
+	const frame = (seq) => ({ epoch: "bridge-a", seq });
+	const wait = startedFrame("wait-ended-offscreen", { tool_name: "wait" });
+	let state = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "agent_start", generation: 7 },
+		expectedStart - 1,
+		{ frame: frame(1) },
+	);
+	state = applyEvent(state, wait, expectedStart, { frame: frame(2) });
+	state = appendPendingUser(state, "held-send", "Keep this send", [], ARRIVAL);
+	const held = state.records.find((record) => record.id === "held-send");
+	const other = startedFrame("old-retained-start");
+	const idle = {
+		epoch: "owner-a",
+		sequence: 2,
+		generation: 7,
+		streaming: false,
+		activity_started_at: null,
+		active_duration_s: 782.797,
+		live_events: [wait, other],
+	};
+	const closedAt = expectedStart + 3_932_000;
+	state = applyLiveSeed(
+		state,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			activity_started_at: START_EPOCH,
+			active_duration_s: 500,
+			live_events: [],
+		},
+		expectedStart,
+		frame(3),
+	);
+	for (const [projection, options] of [
+		[{ ...idle, live_events: [] }, { ownerAuthority: false }],
+		[
+			{
+				...idle,
+				live_events: [],
+				active_duration_s: 500,
+				activity_started_at: START_EPOCH,
+			},
+			{},
+		],
+		[{ ...idle, live_events: [], pending_gate: { kind: "approval" } }, {}],
+	]) {
+		const held = applyLiveSeed(state, projection, closedAt, frame(8), options);
+		assert.equal(
+			ranRow(held, wait.tool_call_id).phase,
+			"running",
+			"a placeholder, clock still owned, or blocking gate cannot settle running work",
+		);
+	}
+	const closed = applyLiveSeed(state, idle, closedAt, frame(9));
+	assert.equal(
+		ranRow(closed, other.tool_call_id),
+		undefined,
+		"an idle seed cannot mint an active row",
+	);
+	const tool = ranRow(closed, wait.tool_call_id);
+	assert.equal(tool.phase, "done");
+	assert.equal(tool.startedAt, null);
+	assert.equal(tool.durationS, null);
+	assert.equal(
+		tool.endedAt,
+		null,
+		"receipt arrival is not the missing result's end time",
+	);
+	assert.equal(
+		tool.unconfirmedStart,
+		expectedStart,
+		"the row reports no outcome, but keeps the true start for a late end",
+	);
+	assert.ok(held?.provisional);
+	assert.equal(
+		closed.records.find((record) => record.id === held.id),
+		held,
+		"the local send is not settled by inference",
+	);
+
+	const end = {
+		type: "tool_execution_end",
+		tool_call_id: wait.tool_call_id,
+		tool_name: "wait",
+		duration_s: 282.797,
+		result: { content: [{ text: "Results arrived" }] },
+	};
+	const late = ranRow(
+		applyEvent(closed, end, ARRIVAL, { frame: frame(8) }),
+		wait.tool_call_id,
+	);
+	const seeded = ranRow(
+		applyLiveSeed(
+			state,
+			{ ...idle, live_events: [wait, end] },
+			closedAt,
+			frame(9),
+		),
+		wait.tool_call_id,
+	);
+	assert.equal(
+		seeded.endedAt,
+		expectedStart + 282_797,
+		"a retained real verdict settles before inference",
+	);
+	assert.equal(seeded.unconfirmedStart, undefined);
+	assert.equal(late.output, "Results arrived");
+	assert.equal(late.durationS, 282.797);
+	assert.equal(late.endedAt, expectedStart + 282_797);
+	assert.equal(
+		late.unconfirmedStart,
+		undefined,
+		"a real end replaces the inferred result",
+	);
+
+	const durable = ranRow(
+		applyHistoryPage(closed, {
+			has_more: false,
+			entries: [
+				{
+					type: "message",
+					id: "wait-verdict",
+					ts: (expectedStart + 282_797) / 1_000,
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: wait.tool_call_id,
+						tool_name: "wait",
+						content: [{ text: "Durable results" }],
+						provider_payload: { duration_s: 282.797 },
+					},
+				},
+			],
+		}),
+		wait.tool_call_id,
+	);
+	assert.equal(durable.output, "Durable results");
+	assert.equal(durable.durationS, 282.797);
+	assert.equal(
+		durable.unconfirmedStart,
+		undefined,
+		"the journal also wins over inference",
+	);
+});
+
+test("turn recovery fences old seeds and replay without blocking a new run or owner", () => {
+	const frame = (seq) => ({ epoch: "bridge-a", seq });
+	const idle = {
+		epoch: "owner-a",
+		sequence: 2,
+		generation: 7,
+		streaming: false,
+		activity_started_at: null,
+		active_duration_s: 782.797,
+		live_events: [],
+	};
+	const working = applyLiveSeed(
+		EMPTY_TRANSCRIPT,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			active_duration_s: 500,
+		},
+		ARRIVAL,
+		frame(3),
+	);
+	const closed = applyLiveSeed(working, idle, ARRIVAL, frame(5));
+	const old = startedFrame("replayed-prior-call");
+	assert.equal(
+		applyEvent(closed, old, ARRIVAL, { frame: frame(4) }),
+		closed,
+		"a reconnect may replay work whose earlier receipt the idle snapshot already superseded",
+	);
+	for (const seq of [5, 6]) {
+		assert.equal(
+			applyLiveSeed(
+				closed,
+				{ ...idle, streaming: true, live_events: [old] },
+				ARRIVAL,
+				frame(seq),
+			),
+			closed,
+			"a stale seed cannot reopen the same settled owner generation, even on a later receipt",
+		);
+	}
+	assert.equal(
+		applyEvent(closed, old, ARRIVAL, { frame: frame(6) }),
+		closed,
+		"an old non-start event cannot reopen a confirmed turn at a newer receipt",
+	);
+	let current = applyEvent(
+		closed,
+		{ type: "agent_start", generation: 8 },
+		ARRIVAL,
+		{ frame: frame(6) },
+	);
+	const start = startedFrame("new-call", { started_at_epoch: ARRIVAL / 1_000 });
+	current = applyEvent(current, start, ARRIVAL, { frame: frame(7) });
+	assert.equal(ranRow(current, start.tool_call_id).phase, "running");
+	assert.equal(
+		applyLiveSeed(current, idle, ARRIVAL, frame(8)),
+		current,
+		"a higher receipt with an older generation cannot stop the new run",
+	);
+	assert.equal(
+		applyLiveSeed(current, { ...idle, generation: 8 }, ARRIVAL, frame(4)),
+		current,
+		"an older receipt with the current generation cannot stop the new run",
+	);
+	assert.equal(
+		applyEvent(current, { type: "agent_end", generation: 7 }, ARRIVAL, {
+			frame: frame(9),
+		}),
+		current,
+	);
+	const rollover = applyLiveSeed(
+		current,
+		{ ...idle, epoch: "owner-b", generation: 0 },
+		ARRIVAL,
+		{ epoch: "bridge-b", seq: 1 },
+	);
+	assert.equal(
+		ranRow(rollover, start.tool_call_id).phase,
+		"done",
+		"an accepted new owner can reset its generation",
+	);
+	assert.equal(rollover.generation, 0);
+	assert.equal(
+		applyLiveSeed(rollover, idle, ARRIVAL, { epoch: "bridge-b", seq: 2 }),
+		rollover,
+	);
 });
 
 test("a replay folded before the snapshot does not freeze the arrival instant", () => {
@@ -4486,13 +4724,7 @@ test("the category is read off the head, and a `raw`-less row falls back to it",
 });
 
 test("a harness statement paints its fact, and puts its instruction to the model behind the disclosure", () => {
-	// Both halves measured over the store: all 231 real model-switch rows carry
-	// the agent-directed tail in the same string, so painting the text whole put
-	// a 3-4 line instruction block in a one-line ledger.
 	const rows = replay([
-		custom("switch", "session_model_switch", {
-			text: "[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).\nThis applies from now on. Capabilities, context window, and tone may differ from the previous model; act as the model you now are.",
-		}),
 		custom("recovery", "session_mcp_recovery", {
 			text: "[mcp recovery] MCP server 'gitlab' is connected again and 12 tools are available again. This supersedes the earlier session incident about this server: its tools are usable now, so call them normally and stop reporting it as unavailable.",
 		}),
@@ -4503,152 +4735,179 @@ test("a harness statement paints its fact, and puts its instruction to the model
 	for (const row of rows) {
 		assert.equal(row.level, "info", `${row.customType} is not a failure`);
 		assert.notEqual(row.headline, row.customType.replace(/_/g, " "));
-		// The bracket repeats the row's own label, so the headline starts at the
-		// sentence: "session model switch: You are now running as …".
-		assert.ok(
-			!row.headline.includes("This applies from now on"),
-			`${row.customType}: the instruction to the model is not the headline`,
-		);
-		assert.match(row.detail, /^(This applies|This supersedes|Its value)/);
+		assert.match(row.detail, /^(This supersedes|Its value)/);
 	}
 	assert.equal(
 		rows[0].headline,
-		"You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).",
-	);
-	assert.equal(
-		rows[1].headline,
 		"MCP server 'gitlab' is connected again and 12 tools are available again.",
 	);
-	assert.equal(rows[2].headline, "DEPLOY_KEY was just stored by the operator.");
-	// The tokeniser is a version, not a sentence end: `deepseek-v4.1-flash` must
-	// not split the headline in half.
-	assert.ok(rows[0].headline.includes("deepseek-v4.1-flash (was"));
+	assert.equal(rows[1].headline, "DEPLOY_KEY was just stored by the operator.");
 });
 
-test("the MCP-unavailable warning puts the operator's remedy on the row, and discloses only the model's tail", () => {
-	// The harness gives this its own record type instead of routing it through
-	// `session_incident`: the classifier's `mcp` rule matches the row's own
-	// subject, and the incident renderer's tail claims the previous TURN ended —
-	// false for a server that failed to connect or whose grant expired, neither
-	// of which ends a turn. The row has its own builder rather than membership of
-	// INLINE_CUSTOM_TYPES, because it is the one statement whose second line is
-	// addressed to the OPERATOR.
-	const FIXTURE =
-		"[session warning] MCP server 'minerva-qa' is unavailable: its tools are gone for now.\nReason: /mcp reauth minerva-qa — sign-in expired\nIts tools are not callable until the user restores it, and the agent should not retry them in a loop.";
-	const TAIL =
-		"Its tools are not callable until the user restores it, and the agent should not retry them in a loop.";
-	const SENTENCE =
-		"MCP server 'minerva-qa' is unavailable: its tools are gone for now.";
-	const [row] = replay([
-		custom("mcp-unavailable", "session_mcp_unavailable", { text: FIXTURE }),
-	]);
-	assert.equal(row.kind, "custom");
-	assert.equal(
-		row.level,
-		"info",
-		"a missing capability is not a failed turn, so it never takes the danger ink",
-	);
-	assert.equal(row.category, null, "only an incident carries a classification");
-	assert.equal(row.provider, null, "and only an incident names a provider");
-	// The leading bracket tag is a register marker, not content — the row's own
-	// label already says what kind of row this is — so the headline starts at
-	// the sentence. The remedy follows it: the fact alone says the tools are gone
-	// and nothing about what brings them back, and `/mcp reauth <server>` is the
-	// only clause anyone can act on (design round 1, D1). The harness writes that
-	// clause COMMAND-FIRST so it cannot wrap away from its own command.
-	assert.equal(
-		row.headline,
-		`${SENTENCE} Reason: /mcp reauth minerva-qa — sign-in expired`,
-	);
-	// What is behind the chevron is the MODEL's half and nothing else.
-	assert.equal(row.detail, TAIL);
-	// Nothing on the row may claim a turn ended. That false tail is the whole
-	// reason the harness stopped emitting a `session_incident` here.
-	assert.ok(!/previous turn ended/i.test(row.headline + (row.detail ?? "")));
+const MCP_WARNING_TEXT =
+	"[session warning] MCP server 'example' is unavailable.\nReason: /mcp reauth example";
+const mcpWarning = (id) =>
+	custom(id, "session_mcp_unavailable", { text: MCP_WARNING_TEXT });
 
-	// A blank reason is OMITTED by the formatter, not printed empty: the row is
-	// the sentence again, and it keeps its disclosure for the model's half.
-	const [noReason] = replay([
-		custom("mcp-unavailable-bare", "session_mcp_unavailable", {
-			text: `[session warning] ${SENTENCE}\n${TAIL}`,
-		}),
-	]);
-	assert.equal(noReason.headline, SENTENCE);
-	assert.equal(noReason.detail, TAIL);
+const MODEL_SWITCH_TEXT =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).\nThis applies from now on.";
+const modelSwitch = (id) =>
+	custom(id, "session_model_switch", { text: MODEL_SWITCH_TEXT });
 
-	// A reason the row cannot fit is HOISTED to its `/mcp …` clause — a plain
-	// tail-cut would take the command off the line, which is the one thing the
-	// hoist exists to keep. What the cut leaves out is disclosed, not dropped.
-	const longReason =
-		"Reason: /mcp reauth minerva-qa — sign-in expired; the credential store answered ECONNREFUSED 127.0.0.1:8787 and the token refresh loop gave up";
-	const [hoisted] = replay([
-		custom("mcp-unavailable-long", "session_mcp_unavailable", {
-			text: `[session warning] ${SENTENCE}\n${longReason}\n${TAIL}`,
-		}),
+function checkHiddenContext(customType, text) {
+	const context = custom("context", customType, { text });
+	const quote = user("quote", text);
+	const notice = incident("incident", { text });
+	const audit = custom("audit", "peer_message", {
+		body: "Switched the model from provider/old-model to provider/new-model.",
+		sender: { conversation_name: "Operator", model_label: "operator" },
+	});
+	const history = replay([
+		context,
+		{
+			...custom("clipped-context", customType, { text }),
+			type: "custom",
+			truncated: {
+				bytes_total: 100,
+				shown_bytes: 0,
+				omitted: true,
+				reason: "history_cap",
+			},
+		},
+		{ id: "quote", type: "message", ts: context.ts, payload: quote },
+		notice,
+		audit,
 	]);
-	assert.equal(hoisted.headline, `${SENTENCE} Reason: /mcp reauth minerva-qa`);
-	assert.ok(
-		hoisted.headline.length <= 160,
-		`hoisted headline was ${hoisted.headline.length}`,
+	const delta = {
+		type: "history_delta",
+		messages: [
+			{ id: context.id, ...context.payload },
+			quote,
+			{ id: notice.id, ...notice.payload },
+			{ id: audit.id, ...audit.payload },
+		],
+	};
+	const live = applyEvent(EMPTY_TRANSCRIPT, delta, 1000);
+	const reset = applyEvent(live, { ...delta, reset: true }, 1001);
+	for (const rows of [history, live.records, reset.records]) {
+		assert.deepEqual(
+			rows.map((row) => row.id),
+			["quote", "incident", "audit"],
+		);
+		assert.equal(rows[0].text, text);
+		assert.equal(rows[1].level, "error");
+		assert.equal(rows[2].kind, "peer");
+		assert.equal(rows[2].sender.conversationName, "Operator");
+	}
+	const generic = applyEvent(
+		live,
+		{ type: "notice", kind: "info", text },
+		1001,
 	);
-	assert.match(
-		hoisted.detail,
-		/^— sign-in expired; the credential store answered/,
-	);
-	assert.ok(
-		hoisted.detail.endsWith(TAIL),
-		"the model's half survives the hoist",
-	);
+	assert.equal(generic.records.at(-1).text, text);
+}
 
-	// THE SHAPE THE HOIST EXISTS FOR, pinned (round 2, R5). The shipping reasons
-	// are command-first, so for them a tail-cut costs the diagnostics — but a reason
-	// whose LEADING CLAUSE runs long puts the command itself past the bound, and
-	// there a tail-cut leaves the row quoting a cause and drops the only clause
-	// anyone can run. Composed, this line runs 258 characters with the command at
-	// char 237, so the two halves of that hazard are asserted as well as its repair:
-	// the cut really would take the command, and the row does not cut it.
-	const lateCommandReason =
-		"Reason: the transport refused every attempt after the grant lapsed — ECONNREFUSED 127.0.0.1:8787, then a timeout, then a closed stream, and the store answered nothing. /mcp reauth minerva-qa";
+for (const [customType, text] of [
+	["session_model_switch", MODEL_SWITCH_TEXT],
+	[
+		"team_rederivation_notice",
+		"Team 'lopdev' now uses its current local definition.",
+	],
+]) {
+	test(`typed ${customType} stays out of durable and live transcript rows`, () =>
+		checkHiddenContext(customType, text));
+}
+
+test("typed model-switch context does not open or stamp a history turn", () => {
+	const context = modelSwitch("switch");
+	const stamped = {
+		...context,
+		invocation_start: true,
+		payload: { ...context.payload, role: "user" },
+	};
+	const answer = {
+		id: "answer",
+		type: "message",
+		ts: context.ts + 1,
+		payload: assistant("answer", "An answer."),
+	};
+	const [row] = replay([stamped, answer]);
+	assert.equal(row.id, "answer");
+	assert.notEqual(row.invocationStart, true);
+	assert.equal(pageOpensTurn([stamped]), false);
 	assert.equal(
-		`${SENTENCE} ${lateCommandReason}`.slice(0, 160).includes("/mcp"),
-		false,
-		"this case must not be one the tail-cut would keep the command in",
+		pageOpensTurn([{ ...answer, payload: user(answer.id, MODEL_SWITCH_TEXT) }]),
+		true,
 	);
-	const [lateCommand] = replay([
-		custom("mcp-unavailable-late-command", "session_mcp_unavailable", {
-			text: `[session warning] ${SENTENCE}\n${lateCommandReason}\n${TAIL}`,
-		}),
-	]);
-	assert.equal(
-		lateCommand.headline,
-		`${SENTENCE} Reason: /mcp reauth minerva-qa`,
-		"the command survives the bound even when everything before it does not",
-	);
-	assert.ok(
-		lateCommand.headline.length <= 160,
-		`late-command headline was ${lateCommand.headline.length}`,
-	);
-	assert.match(
-		lateCommand.detail,
-		/^the transport refused every attempt/,
-		"the clause the cut dropped is disclosed, not dropped",
-	);
-	assert.ok(lateCommand.detail.endsWith(TAIL));
+});
 
-	// A reason that names no command has nothing to hoist, so the composed line
-	// is bounded and the WHOLE reason is disclosed — the direction that hides
-	// nothing, which is the one `firstSentenceEnd` errs in too.
-	const [unhoistable] = replay([
-		custom("mcp-unavailable-nocmd", "session_mcp_unavailable", {
-			text: `[session warning] ${SENTENCE}\nReason: the transport refused every attempt — ECONNREFUSED 127.0.0.1:8787, then a timeout, then a closed stream, and no capabilities since\n${TAIL}`,
-		}),
+test("typed MCP guidance never becomes a history record or clipped placeholder", () => {
+	const warning = mcpWarning("mcp-warning");
+	const rows = replay([
+		warning,
+		{
+			...mcpWarning("legacy-clipped"),
+			type: "custom",
+			truncated: {
+				bytes_total: 100,
+				shown_bytes: 0,
+				omitted: true,
+				reason: "history_cap",
+			},
+		},
+		{
+			id: "quote",
+			type: "message",
+			ts: warning.ts,
+			payload: user("quote", MCP_WARNING_TEXT),
+		},
+		incident("incident", { text: MCP_WARNING_TEXT }),
+		custom("other-notice", "session_mcp_recovery", { text: "Now connected" }),
 	]);
-	assert.ok(unhoistable.headline.endsWith("…"));
-	assert.match(
-		unhoistable.detail,
-		/^Reason: the transport refused every attempt/,
+	assert.deepEqual(
+		rows.map((row) => row.id),
+		["quote", "incident", "other-notice"],
 	);
-	assert.ok(unhoistable.detail.endsWith(TAIL));
+	assert.equal(rows[0].text, MCP_WARNING_TEXT);
+	assert.equal(rows[1].level, "error");
+});
+
+test("typed MCP guidance is absent from live history deltas, not generic notices or tool results", () => {
+	const warning = mcpWarning("live-mcp-warning");
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "history_delta",
+			messages: [
+				{ id: warning.id, ...warning.payload },
+				user("quote", MCP_WARNING_TEXT),
+				{
+					id: "incident",
+					...incident("incident", { text: MCP_WARNING_TEXT }).payload,
+				},
+				{
+					id: "result",
+					role: "tool",
+					tool_call_id: "mcp-1",
+					tool_name: "mcp__example__lookup",
+					content: [{ type: "text", text: MCP_WARNING_TEXT }],
+					is_error: true,
+				},
+			],
+		},
+		1000,
+	);
+	assert.deepEqual(
+		live.records.map((row) => row.id),
+		["quote", "incident", "tool:mcp-1"],
+	);
+	assert.equal(live.records[2].isError, true);
+	const generic = applyEvent(
+		live,
+		{ type: "notice", kind: "warning", text: MCP_WARNING_TEXT },
+		1001,
+	);
+	assert.equal(generic.records.at(-1).text, MCP_WARNING_TEXT);
 });
 
 test("a relayed payload keeps its body behind the disclosure but is not reduced to its type name", () => {
@@ -4870,19 +5129,19 @@ test("a statement splits at the sentence end, not at an abbreviation or a list m
 	// shipped reducer.
 	const cases = [
 		[
-			"You are now running as gpt-6 (approx. 200k ctx).",
+			"MCP server is back on v2.1 (approx. 200k ctx).",
 			"This applies from now on.",
 		],
 		[
-			"You are now running as gpt-6, e.g. the fast tier.",
+			"MCP server is back on v2.1, e.g. the fast tier.",
 			"This applies from now on.",
 		],
-		["1. You are now running as gpt-6.", "This applies."],
+		["1. MCP server is back on v2.1.", "This applies."],
 	];
 	for (const [fact, instruction] of cases) {
 		const [row] = replay([
-			custom("s", "session_model_switch", {
-				text: `[model switch] ${fact} ${instruction}`,
+			custom("s", "session_mcp_recovery", {
+				text: `[mcp recovery] ${fact} ${instruction}`,
 			}),
 		]);
 		assert.equal(row.headline, fact);
@@ -4892,16 +5151,13 @@ test("a statement splits at the sentence end, not at an abbreviation or a list m
 	// version, a URL with a dotted version in it, and a question.
 	for (const [fact, instruction] of [
 		["Running at 0.5 units.", "This applies."],
-		[
-			"You are now running as deepseek/deepseek-v4.1-flash (was x).",
-			"This applies.",
-		],
+		["MCP server tools/deploy-v4.1 is connected again.", "This applies."],
 		["POST http://1.2.3.4:8000/v2.0 now.", "This applies."],
 		["Are you ready?", "This applies."],
 	]) {
 		const [row] = replay([
-			custom("s", "session_model_switch", {
-				text: `[model switch] ${fact} ${instruction}`,
+			custom("s", "session_mcp_recovery", {
+				text: `[mcp recovery] ${fact} ${instruction}`,
 			}),
 		]);
 		assert.equal(row.headline, fact);

@@ -1,0 +1,67 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "da434f05d515-approval-punctuation-r2-ru",
+  "status": "passed",
+  "namespace": "ui.chat.approval",
+  "locale": "ru",
+  "sha256": {
+    "en": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+    "ru": "fdd7bf3781fb467f44fc50aca3204a23a6dec2918b1b4661ee3fa7cdbe37f603"
+  },
+  "findings": [],
+  "date": "2026-12-10",
+  "auditor_session": "da434f05d515",
+  "round": "localization 2",
+  "base": "7ceaf773623d711393847a844d13da36027a091e",
+  "scope": "ui.chat.approval.escape.ask_saved only. All 24 other values and surrounding bytes were matched to Wave 1, not linguistically re-audited.",
+  "changed_keys": [
+    "ui.chat.approval.escape.ask_saved"
+  ],
+  "retest": "ru-1",
+  "resolved_findings": [
+    "ru-1"
+  ],
+  "retest_evidence": "« снова запрашивается одобрение перед каждым запуском инструмента » uses idiomatic impersonal wording and the approval term. The second sentence still requires an answer.",
+  "wave_1": {
+    "instance": "6c743634ca7f-approval-punctuation-ru",
+    "audit_job": "2dace5b45e3c",
+    "target_sha256": "c449716f92d5891f254752d2ff03e0175ffde5716d99022980af209eaefdbac7",
+    "receipt_sha256": "2b1f1f4e781aa30dc54fdb0dc91af707ecc7d38b2856411ac2c7766c7df8e6d6"
+  },
+  "translator": {
+    "agent": "translator",
+    "model": "openai/gpt-6.2-sol",
+    "job": "9c79fda29fc4",
+    "session": "a210fb983178"
+  },
+  "remediation_by": "Parent session applied the Wave 1 auditor’s suggested wording; this auditor only verified it.",
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.chat.approval.json",
+    "target": "src/i18n/catalogues/ru/ui.chat.approval.json",
+    "context": "src/i18n/catalogues/en/ui.chat.approval.context.json"
+  },
+  "context_sha256": "4e65596524cb46e3a7dee58938e1cfcc5efacc9dfa65b13d974b2db29da5376b",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/ru.md",
+      "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+    }
+  },
+  "verification": {
+    "catalogue_key_count": 25,
+    "byte_unchanged_other_keys": 24,
+    "exact_wave_1_byte_reconstruction": true,
+    "icu": "Literal-only, no placeholders or plural/select",
+    "approval_namespace_em_dash_count": 0,
+    "length_budget": null,
+    "repository_validator": "pnpm check-i18n stopped at the stale Wave 1 ledger rows for fr, ru, vi. Generation, duplicate-key, literal, context, added-copy, coverage, locale-parity and bidi checks passed."
+  },
+  "note": "Retested ru-1: prompting is back before each tool call and the pending request still needs an answer. No em dash. Restoring the prior value reproduces the Wave 1 file hash."
+}

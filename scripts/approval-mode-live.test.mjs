@@ -347,7 +347,7 @@ test("opening and dismissing the picker send no writes; opening re-reads the mod
 test("D1/Q1: a session choice takes the live-gate route and flips the card's mode line", async () => {
 	reset();
 	await mount();
-	assert.match(policyLine(), /Approvals: Ask — session override/);
+	assert.match(policyLine(), /Approvals: Ask \(session override/);
 	assert.equal(
 		$("[data-approval-escape-ask]"),
 		null,
@@ -371,7 +371,7 @@ test("D1/Q1: a session choice takes the live-gate route and flips the card's mod
 		"",
 		"an older receipt does not imply failed persistence",
 	);
-	assert.match(policyLine(), /Approvals: Auto — session override/);
+	assert.match(policyLine(), /Approvals: Auto \(session override/);
 	const back = $("[data-approval-escape-ask]");
 	assert.ok(back, "Always ask appears once the live mode is auto");
 	assert.equal(back.getAttribute("title"), "This session only");
@@ -405,7 +405,7 @@ test("D1/Q1: a session choice takes the live-gate route and flips the card's mod
 			},
 		],
 	);
-	assert.match(policyLine(), /Approvals: Ask — session override/);
+	assert.match(policyLine(), /Approvals: Ask \(session override/);
 	assert.equal($("[data-approval-escape-ask]"), null);
 });
 

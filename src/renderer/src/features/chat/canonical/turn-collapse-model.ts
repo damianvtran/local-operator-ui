@@ -123,6 +123,8 @@ import {
  *   "Interrupted", the transcript's own "this turn is over" records
  *   (`working-line-model.ts`'s two marker texts). These are HOW the interrupted
  *   cases (§5 cases 6-8) stay legible on a collapsed turn.
+ * - a linked user-action notice — a running tool is waiting for the operator;
+ *   the reducer removes the instruction as soon as the wait no longer holds.
  * - a `custom` at `level === "error"` — `session_incident`, the reason a turn
  *   died. The row that says why the thing below the bar stopped must not be
  *   one more hidden row.
@@ -148,6 +150,7 @@ export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
 	// Pin both halves so a late answer remains in order with its preceding timeout.
 	if (record.kind === "ask_response" || record.kind === "ask_timeout")
 		return true;
+	if (record.kind === "notice" && record.userAction !== undefined) return true;
 	/*
 	 * Apart from asks, pin TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
 	 * completion/stopped notices and error-level session incidents). Mid-turn
@@ -590,7 +593,8 @@ function internalEpisodeBoundary(record: TranscriptRecord): boolean {
 		if (record.customType === "hub_message") return false;
 		return !isInternalEpisodeOrigin(record);
 	}
-	if (record.kind === "notice") return !isInternalEpisodeOrigin(record);
+	if (record.kind === "notice")
+		return record.userAction !== undefined || !isInternalEpisodeOrigin(record);
 	// Individual failed/stopped/never-sent tool calls roll up inside their tool
 	// group (remaining visible in red when expanded) rather than popping out and
 	// splitting one continuous tool run into alternating bars and error rows.
@@ -1149,8 +1153,7 @@ export type TurnSummaryFacts = {
 	activeElapsedBaseS?: number;
 	/**
 	 * Honest earliest epoch-ms timestamp in the loaded span when `headLoaded`,
-	 * or `null` when head-cut or absent. Used for tooltip time windows and
-	 * inter-wake temporal-gap anchors.
+	 * or `null` when head-cut or absent. Used for tooltip time windows.
 	 */
 	firstTs?: number | null;
 	/**
@@ -2972,9 +2975,8 @@ function factsOfCollapsedSegment(
 		placeholder.ts > 0
 			? placeholder.ts
 			: null;
-	// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
-	// own end timestamp; keep `lastTs` so an adjacent wake bar >5m later can
-	// still anchor its temporal-gap stamp (tooltips still guard on `partial`).
+	// Head-cutting makes the span's start unknown, not the timestamp of the
+	// tail we did load. Tooltips still guard on `partial`.
 	const endMs = recordEndMs(placeholder);
 	const lastTs = endMs > 0 ? endMs : null;
 	return {
@@ -3339,10 +3341,8 @@ function factsOf(
 		})(),
 		...(activeElapsedBaseS !== undefined ? { activeElapsedBaseS } : {}),
 		firstTs: options.headLoaded ? spanFirstTs : null,
-		// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
-		// own end timestamp (`spanLastTs`); retaining `lastTs` lets an adjacent
-		// separated wake bar render its quiet gap anchor while tooltips guard on
-		// `partial`.
+		// Keep the known tail timestamp even when the start is missing; the
+		// `partial` flag keeps tooltips from claiming a complete time window.
 		lastTs: spanLastTs,
 		group: options.group ?? null,
 	};

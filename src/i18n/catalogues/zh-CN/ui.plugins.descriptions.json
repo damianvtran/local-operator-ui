@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "处理Jira工作项和Confluence页面。",
+	"ui.plugins.descriptions.figma": "关于Figma设计文件和组件的文档。",
+	"ui.plugins.descriptions.github": "浏览仓库并审查拉取请求。",
+	"ui.plugins.descriptions.gitlab": "处理项目、议题和合并请求。",
+	"ui.plugins.descriptions.google_developer_knowledge": "面向开发者的Google官方文档。",
+	"ui.plugins.descriptions.hubspot": "HubSpot CRM配置指南。",
+	"ui.plugins.descriptions.linear": "管理工作项、项目和路线图。",
+	"ui.plugins.descriptions.minerva": "访问风险管理与合规工具。",
+	"ui.plugins.descriptions.notion": "搜索页面、数据库和团队维基。",
+	"ui.plugins.descriptions.posthog": "查询产品分析数据、漏斗和实验。",
+	"ui.plugins.descriptions.sentry": "排查错误和性能问题。",
+	"ui.plugins.descriptions.slack": "Slack配置指南。",
+	"ui.plugins.descriptions.stripe": "管理付款、客户和发票。",
+	"ui.plugins.descriptions.supabase": "关于Supabase项目和数据库的文档。",
+	"ui.plugins.descriptions.vercel": "关于Vercel项目和部署的文档。"
+}

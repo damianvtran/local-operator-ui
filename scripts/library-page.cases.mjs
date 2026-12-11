@@ -229,6 +229,10 @@ const muiStubPath = new URL(
 	`./_library-page-mui-${process.pid}.mjs`,
 	import.meta.url,
 );
+const codeMirrorStubPath = new URL(
+	`./_library-page-cm-${process.pid}.mjs`,
+	import.meta.url,
+);
 await writeFile(
 	muiStubPath,
 	`export const createTheme = (options) => options;
@@ -236,45 +240,67 @@ await writeFile(
 	export const useTheme = () => ({});
 	export const alpha = (colour) => colour;`,
 );
+/*
+ * `@uiw/react-codemirror` ships extensionless relative ESM imports inside its
+ * `esm/index.js` (`./useCodeMirror`), which Node's strict ESM loader rejects
+ * when `packages: "external"` leaves it unbundled. Stub it to a `<pre>` like
+ * `scripts/remote-viewers-round2.test.mjs` does for the same reason.
+ */
+await writeFile(
+	codeMirrorStubPath,
+	`import { createElement } from "react";
+	export default (props) => createElement("pre", { "data-cm": "" }, props.value);`,
+);
 
-const bundle = await build({
-	stdin: {
-		contents: ENTRY,
-		resolveDir: process.cwd(),
-		sourcefile: "library-page.mjs",
-	},
-	bundle: true,
-	format: "esm",
-	platform: "node",
-	packages: "external",
-	define: { "import.meta.env": "{}" },
-	jsx: "automatic",
-	alias: {
-		"@shared": `${process.cwd()}/src/renderer/src/shared`,
-		"@features": `${process.cwd()}/src/renderer/src/features`,
-		"@features/chat/components/chat-sidebar": `${process.cwd()}/scripts/library-test-stubs/chat-sidebar.ts`,
-		"@shared/components/common/chat-layout": `${process.cwd()}/scripts/library-test-stubs/chat-layout.ts`,
-		"@mui/material/styles": muiStubPath.pathname,
-		"@assets": `${process.cwd()}/src/renderer/src/assets`,
-	},
-	loader: { ".css": "empty", ".png": "dataurl", ".svg": "dataurl" },
-	write: false,
-});
 const bundlePath = new URL(
 	`./_library-page-${process.pid}.mjs`,
 	import.meta.url,
 );
-await writeFile(bundlePath, bundle.outputFiles[0].text);
-const {
-	mountLibrary,
-	filterAssets,
-	NO_LIBRARY_FILTERS,
-	locale,
-	clearLibraryMediaCache,
-	resetLibraryViewMemory,
-} = await import(bundlePath.href);
-await unlink(bundlePath);
-await unlink(muiStubPath);
+let mountLibrary;
+let filterAssets;
+let NO_LIBRARY_FILTERS;
+let locale;
+let clearLibraryMediaCache;
+let resetLibraryViewMemory;
+try {
+	const bundle = await build({
+		stdin: {
+			contents: ENTRY,
+			resolveDir: process.cwd(),
+			sourcefile: "library-page.mjs",
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		packages: "external",
+		define: { "import.meta.env": "{}" },
+		jsx: "automatic",
+		alias: {
+			"@shared": `${process.cwd()}/src/renderer/src/shared`,
+			"@features": `${process.cwd()}/src/renderer/src/features`,
+			"@features/chat/components/chat-sidebar": `${process.cwd()}/scripts/library-test-stubs/chat-sidebar.ts`,
+			"@shared/components/common/chat-layout": `${process.cwd()}/scripts/library-test-stubs/chat-layout.ts`,
+			"@mui/material/styles": muiStubPath.pathname,
+			"@uiw/react-codemirror": codeMirrorStubPath.pathname,
+			"@assets": `${process.cwd()}/src/renderer/src/assets`,
+		},
+		loader: { ".css": "empty", ".png": "dataurl", ".svg": "dataurl" },
+		write: false,
+	});
+	await writeFile(bundlePath, bundle.outputFiles[0].text);
+	({
+		mountLibrary,
+		filterAssets,
+		NO_LIBRARY_FILTERS,
+		locale,
+		clearLibraryMediaCache,
+		resetLibraryViewMemory,
+	} = await import(bundlePath.href));
+} finally {
+	await unlink(bundlePath).catch(() => {});
+	await unlink(muiStubPath).catch(() => {});
+	await unlink(codeMirrorStubPath).catch(() => {});
+}
 
 const NOW = new Date(2026, 9, 18, 12, 0, 0).getTime();
 

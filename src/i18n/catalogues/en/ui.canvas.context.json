@@ -2003,5 +2003,15 @@
 		"role": "status explanation",
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
 		"note": "Fallback detail text if the Right Canvas is opened with no tabs."
+	},
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": {
+		"role": "tooltip and button label",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Toolbar and selection bubble button that toggles inline code formatting on the selected text, with its Ctrl+E keyboard shortcut."
+	},
+	"ui.canvas.wysiwyg_markdown_editor.divider": {
+		"role": "menu item",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Slash command and formatting menu action that inserts a horizontal rule divider into the markdown document."
 	}
 }

@@ -1,0 +1,422 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"status": "first-independent-audit-clean",
+	"date": "2026-12-10",
+	"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+	"reviewed_worktree_base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "91c471ffb42b",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"independent_of_translation": true
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "d4a1d4d9aca3",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"job": "1a18c74920bb",
+		"evidence": {
+			"path": "i18n/audits/evidence/desktop-plugins-directory-refresh-7215553743a0-translation.json",
+			"sha256": "65086f77c4efdb1ca4cb984c4df40b52881bcb7f63bee5be33b6de68550a5cad"
+		}
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "df23e5786f165b3d0810c5a3f6f2ae75e2a20b58cc0deafa800a88a6d10ca2a1"
+	},
+	"shared_style": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		}
+	},
+	"semantic_scope": {
+		"added_keys": [
+			"ui.plugins.category",
+			"ui.plugins.category.automation",
+			"ui.plugins.category.cloud_hosting",
+			"ui.plugins.category.communication",
+			"ui.plugins.category.crm_commerce",
+			"ui.plugins.category.data_analytics",
+			"ui.plugins.category.design_media",
+			"ui.plugins.category.developer",
+			"ui.plugins.category.productivity",
+			"ui.plugins.category.research_legal",
+			"ui.plugins.category.security",
+			"ui.plugins.category_all",
+			"ui.plugins.clear_search",
+			"ui.plugins.docs_only",
+			"ui.plugins.empty",
+			"ui.plugins.gcloud_note",
+			"ui.plugins.gcloud_setup",
+			"ui.plugins.no_results",
+			"ui.plugins.reset_filters",
+			"ui.plugins.scope",
+			"ui.plugins.scope_all",
+			"ui.plugins.search"
+		],
+		"revised_keys": [
+			"ui.plugins.google_verification"
+		],
+		"review_notes": [
+			"Search, scope, category, empty/reset, and documentation labels match their actual control or status. Existing Installed label reads as a filter label in all seven locales.",
+			"The Google Workspace card describes public Gmail sign-in here as unavailable until Google verification. The copy does not assert submission or active review, nor ask users to verify their accounts.",
+			"Cloud setup controls keep gcloud unchanged; notes keep Google Cloud CLI and Gmail exact and deny a Gmail connection. The button stages an editable local chat draft; no Gmail authorization is implied."
+		],
+		"verified_gmail_values": [
+			{
+				"locale": "es",
+				"value": "El público general no puede iniciar sesión en Gmail hasta que se obtenga la verificación de Google."
+			},
+			{
+				"locale": "fr",
+				"value": "La connexion à Gmail n’est pas ouverte au grand public : une vérification par Google est nécessaire."
+			},
+			{
+				"locale": "hi",
+				"value": "आम उपयोगकर्ता अभी Gmail में साइन इन नहीं कर सकते। इसके लिए Google से सत्यापन ज़रूरी है।"
+			},
+			{
+				"locale": "ru",
+				"value": "Вход в Gmail пока не открыт для всех: требуется проверка со стороны Google."
+			},
+			{
+				"locale": "ur",
+				"value": "عام صارفین Google سے تصدیق ہونے تک Gmail میں سائن ان نہیں کر سکتے۔"
+			},
+			{
+				"locale": "vi",
+				"value": "Đăng nhập Gmail chưa mở cho tất cả người dùng vì cần Google xác minh."
+			},
+			{
+				"locale": "zh-CN",
+				"value": "Gmail登录暂未向公众开放，须先通过Google验证。"
+			}
+		]
+	},
+	"references": {
+		"google_cloud_cli": "https://docs.cloud.google.com/sdk/docs/install-sdk",
+		"gcloud_sign_in": "https://docs.cloud.google.com/sdk/gcloud/reference/auth/login",
+		"google_workspace_app_verification": "https://developers.google.com/workspace/guides/configure-oauth-consent",
+		"mixed_script_auto_direction": "https://html.spec.whatwg.org/multipage/dom.html#the-dir-attribute",
+		"renderer": "src/renderer/src/features/plugins/plugins-page.tsx"
+	},
+	"resolved_findings": [
+		{
+			"id": "PLUGINS-DIR-FR-01",
+			"locale": "fr",
+			"key": "ui.plugins.category.communication",
+			"prior": "Communication",
+			"final": "Communications",
+			"observation": "Correct cognate, but it was the sole identical-English parity failure (7 passed / 1 failed). The native plural preserves a broad category. No guard, allowance or baseline change."
+		},
+		{
+			"id": "PLUGINS-DIR-UR-01",
+			"locale": "ur",
+			"key": "ui.plugins.google_verification",
+			"prior": "Google سے تصدیق ہونے تک عام صارفین Gmail میں سائن ان نہیں کر سکتے۔",
+			"final": "عام صارفین Google سے تصدیق ہونے تک Gmail میں سائن ان نہیں کر سکتے۔",
+			"observation": "The card description uses dir=\"auto\". The first strong character is now ع (AL), not G (L). Google and Gmail remain intact, and the pending meaning is unchanged."
+		}
+	],
+	"mechanical_checks": {
+		"scope": "Independent checks on the frozen catalogue bytes. Source plus 7 locales; 43 keys each, 23 in scope per locale.",
+		"icu": {
+			"method": "Node @formatjs/icu-messageformat-parser and IntlMessageFormat over ui.plugins only, with exact target/source key set and argument name/type/tag signatures plus exact context-sidecar key and placeholder-name parity.",
+			"renders": {
+				"en": 43,
+				"es": 43,
+				"fr": 43,
+				"hi": 43,
+				"ru": 43,
+				"ur": 43,
+				"vi": 43,
+				"zh-CN": 43
+			},
+			"counts": {
+				"parsed_and_rendered": 344,
+				"changed_values": 184,
+				"typed_source_arg_keys": 1,
+				"plural_messages": 0,
+				"tag_messages": 0,
+				"bidi_controls": 0
+			},
+			"changed_target_values": 161,
+			"note": "The sole argument in the namespace is the unchanged install_error {name}. Changed values are literal; no ICU plural/select, markup, code spans or printf placeholders were added. Tested exact gcloud, Google Cloud CLI, Gmail and Google tokens, all strings free of manual bidi controls, and NFC throughout Vietnamese."
+		},
+		"locale_parity": [
+			{
+				"command": [
+					"node",
+					"scripts/run-desktop-tests.mjs",
+					"--test-name-pattern=^\\[(es|fr|hi|ru|ur|vi|zh-CN)\\]|English source is non-empty|audited French metadata label exemption|locale-scoped identical-value exemption",
+					"scripts/i18n/locale-parity.test.mjs"
+				],
+				"exit": 0,
+				"scope": "All guarded locale assertions after French correction; other tested namespace bytes retained across the final Urdu-only wording fix.",
+				"stdout_excerpt": [
+					"ℹ tests 45",
+					"ℹ pass 45",
+					"ℹ fail 0"
+				]
+			},
+			{
+				"command": [
+					"node",
+					"scripts/run-desktop-tests.mjs",
+					"--test-name-pattern=^\\[ur\\]",
+					"scripts/i18n/locale-parity.test.mjs"
+				],
+				"exit": 0,
+				"scope": "Urdu regression retest on its final bytes.",
+				"stdout_excerpt": [
+					"ℹ tests 6",
+					"ℹ pass 6",
+					"ℹ fail 0"
+				]
+			}
+		],
+		"policy": {
+			"command": [
+				"pnpm",
+				"check-i18n"
+			],
+			"base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+			"exit": 0,
+			"stdout_excerpt": [
+				"/Users/damian/local-operator-ui/.worktrees/plugins-directory-refresh/src/i18n/keys.gen.ts is byte-identical to a fresh generation.",
+				"check-duplicates: ok — 1827 file(s) scanned, 0 duplicate key(s)",
+				"check-strings.mjs: ok — 2017 file(s) scanned, 0 literal(s) at or below the baseline; 14 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)",
+				"ledger-check: ok — 1400 entr(ies) complete, fresh and independently audited",
+				"context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).",
+				"PASS: no newly added literal copy in 6 changed file(s) against 7215553743a0c6bc76c03cc5be2cbf515814230d.",
+				"coverage-check: ok — 7 gated language(s) over 200 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json)."
+			]
+		},
+		"assembler": {
+			"command": "node scripts/i18n/ledger-assemble.mjs --locale <locale> --file <catalogue> --auditor-instance <id> --auditor-model openai/gpt-6.2-sol --result clean --receipt <receipt> --scope <scope> --note <note> --date 2026-12-10",
+			"exit": 0,
+			"stdout_excerpt": [
+				"ledger-assemble: es/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: fr/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: hi/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: ru/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: ur/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: vi/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+				"ledger-assemble: zh-CN/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit"
+			],
+			"verified": "Only seven ui.plugins rows changed; 14 prior active auditor entries were preserved in superseded, and all 1,393 other rows were unchanged."
+		}
+	},
+	"native_fit": {
+		"status": "not performed in this audit; second independent high-visibility audit and rendered fit pending",
+		"width_unit": "graphemes, not CSS px",
+		"numeric_sidecar_caps": 0,
+		"width_proxies": {
+			"en": {
+				"ui.plugins.search": 14,
+				"ui.plugins.gcloud_setup": 21,
+				"ui.plugins.gcloud_note": 54,
+				"ui.plugins.google_verification": 64,
+				"ui.plugins.docs_only": 18,
+				"ui.plugins.reset_filters": 13,
+				"ui.plugins.manage_sign_in": 14,
+				"ui.plugins.category.data_analytics": 18
+			},
+			"es": {
+				"ui.plugins.search": 19,
+				"ui.plugins.gcloud_setup": 28,
+				"ui.plugins.gcloud_note": 52,
+				"ui.plugins.google_verification": 99,
+				"ui.plugins.docs_only": 18,
+				"ui.plugins.reset_filters": 19,
+				"ui.plugins.manage_sign_in": 26,
+				"ui.plugins.category.research_legal": 23
+			},
+			"fr": {
+				"ui.plugins.search": 21,
+				"ui.plugins.gcloud_setup": 38,
+				"ui.plugins.gcloud_note": 54,
+				"ui.plugins.google_verification": 100,
+				"ui.plugins.docs_only": 24,
+				"ui.plugins.reset_filters": 25,
+				"ui.plugins.manage_sign_in": 18,
+				"ui.plugins.category.cloud_hosting": 20
+			},
+			"hi": {
+				"ui.plugins.search": 8,
+				"ui.plugins.gcloud_setup": 21,
+				"ui.plugins.gcloud_note": 48,
+				"ui.plugins.google_verification": 66,
+				"ui.plugins.docs_only": 7,
+				"ui.plugins.reset_filters": 10,
+				"ui.plugins.manage_sign_in": 14,
+				"ui.plugins.category.design_media": 11
+			},
+			"ru": {
+				"ui.plugins.search": 14,
+				"ui.plugins.gcloud_setup": 23,
+				"ui.plugins.gcloud_note": 44,
+				"ui.plugins.google_verification": 75,
+				"ui.plugins.docs_only": 19,
+				"ui.plugins.reset_filters": 16,
+				"ui.plugins.manage_sign_in": 16,
+				"ui.plugins.category.research_legal": 20
+			},
+			"ur": {
+				"ui.plugins.search": 17,
+				"ui.plugins.gcloud_setup": 29,
+				"ui.plugins.gcloud_note": 59,
+				"ui.plugins.google_verification": 66,
+				"ui.plugins.docs_only": 13,
+				"ui.plugins.reset_filters": 17,
+				"ui.plugins.manage_sign_in": 19,
+				"ui.plugins.category.cloud_hosting": 16
+			},
+			"vi": {
+				"ui.plugins.search": 15,
+				"ui.plugins.gcloud_setup": 31,
+				"ui.plugins.gcloud_note": 47,
+				"ui.plugins.google_verification": 69,
+				"ui.plugins.docs_only": 15,
+				"ui.plugins.reset_filters": 14,
+				"ui.plugins.manage_sign_in": 17,
+				"ui.plugins.category.design_media": 24
+			},
+			"zh-CN": {
+				"ui.plugins.search": 4,
+				"ui.plugins.gcloud_setup": 12,
+				"ui.plugins.gcloud_note": 28,
+				"ui.plugins.google_verification": 28,
+				"ui.plugins.docs_only": 5,
+				"ui.plugins.reset_filters": 4,
+				"ui.plugins.manage_sign_in": 4,
+				"ui.plugins.category.cloud_hosting": 6
+			}
+		},
+		"checklist": [
+			"At the 800×600 supported app minimum and on both sides of 600px/912px Plugins container breakpoints at 16px root font, verify grid counts and pane overflow; capture narrowest rows.",
+			"Check full French and Vietnamese gcloud actions (38/31 graphemes), spanning Gmail note and status, and Spanish Gestionar inicio de sesión (26 graphemes) next to Setup instructions. Inspect wrapping, line height, click targets, and scrollWidth/clientWidth.",
+			"In Urdu check the right-to-left toolbar, select portal/indicator, input placeholder/clear affordance, and Google Workspace/Google Cloud CLI/Gmail/gcloud Latin tokens and punctuation. Check the widest selected category in the trigger span and dropdown, and the Reset filters empty state.",
+			"With Cloud setup capability enabled, the CTA opens a new editable unsent chat draft and shows the Gmail caveat. Without capability, no Cloud CTA or implication of Gmail authorization."
+		]
+	},
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"records": [
+		{
+			"locale": "es",
+			"canonical_record": "i18n/audits/evidence/es/ui.plugins/91c471ffb42b-es/record.json",
+			"instance": "91c471ffb42b-es",
+			"receipt": "i18n/receipts/91c471ffb42b-es.json",
+			"receipt_sha256": "9c3b158b8613fec569774ca306c8463c1ca29d0957976feedb5cac05389d6b7c",
+			"target_sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"canonical_record": "i18n/audits/evidence/fr/ui.plugins/91c471ffb42b-fr/record.json",
+			"instance": "91c471ffb42b-fr",
+			"receipt": "i18n/receipts/91c471ffb42b-fr.json",
+			"receipt_sha256": "38f807d03515b3404819c24b5ae209aafb938a610ee6169e014ca89a0571b99a",
+			"target_sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"canonical_record": "i18n/audits/evidence/hi/ui.plugins/91c471ffb42b-hi/record.json",
+			"instance": "91c471ffb42b-hi",
+			"receipt": "i18n/receipts/91c471ffb42b-hi.json",
+			"receipt_sha256": "069ddf3f5897dbd70c09a063417c1e05a065a65b32232217e62b242b6ee62c69",
+			"target_sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"canonical_record": "i18n/audits/evidence/ru/ui.plugins/91c471ffb42b-ru/record.json",
+			"instance": "91c471ffb42b-ru",
+			"receipt": "i18n/receipts/91c471ffb42b-ru.json",
+			"receipt_sha256": "b0e8ff57457f9b91d2c65dde54a5290cde3f62b239b8df149ef0a26e39a50d0d",
+			"target_sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"canonical_record": "i18n/audits/evidence/ur/ui.plugins/91c471ffb42b-ur/record.json",
+			"instance": "91c471ffb42b-ur",
+			"receipt": "i18n/receipts/91c471ffb42b-ur.json",
+			"receipt_sha256": "fc2783cf6f39e9b6b8301e9143834c62439dafad0c4274b294a721ad2ab0f25e",
+			"target_sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"canonical_record": "i18n/audits/evidence/vi/ui.plugins/91c471ffb42b-vi/record.json",
+			"instance": "91c471ffb42b-vi",
+			"receipt": "i18n/receipts/91c471ffb42b-vi.json",
+			"receipt_sha256": "410cdac3165550237f0227168cb47d36f98c839ac64dc22604467d2c08d0cec1",
+			"target_sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"canonical_record": "i18n/audits/evidence/zh-CN/ui.plugins/91c471ffb42b-zh-CN/record.json",
+			"instance": "91c471ffb42b-zh-CN",
+			"receipt": "i18n/receipts/91c471ffb42b-zh-CN.json",
+			"receipt_sha256": "50ffc1b53d570269060064a17db86f293967abc9557ba288e549d4603defd407",
+			"target_sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		}
+	]
+}

@@ -55,7 +55,7 @@ import {
 import { useTeamLabelFor } from "@shared/api/local-operator/profile-hooks";
 import { Spinner } from "@shared/components/common/spinner";
 import { InlineEditPane } from "@shared/components/inline-edit";
-import { Alert, Badge, Button } from "@shared/components/ui";
+import { Alert, Button } from "@shared/components/ui";
 import {
 	admitChatDraft,
 	paneDraftKey,
@@ -503,14 +503,7 @@ export const ProjectDetailScreen: FC<ProjectDetailScreenProps> = ({
 							 * flow as the row wraps.
 							 */}
 							<ProjectHeaderIdentity project={project} commit={commitFields} />
-							<div className="flex flex-wrap items-center gap-2 pt-1.5">
-								<ProjectStatusField project={project} commit={commitFields} />
-								{project.progress_stale && (
-									<Badge variant="warning">
-										{t("ui.projects.project_model.stale")}
-									</Badge>
-								)}
-							</div>
+							<ProjectStatusField project={project} commit={commitFields} />
 						</div>
 						<div className="flex shrink-0 items-center gap-2">
 							{/*

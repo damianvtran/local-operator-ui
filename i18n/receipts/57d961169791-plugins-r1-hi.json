@@ -1,0 +1,87 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.2-sol",
+	"actual_model_source": "This audit session runtime banner; no fallback reported",
+	"fallback": null,
+	"instance": "57d961169791-plugins-r1-hi",
+	"session": "57d961169791",
+	"date": "2026-12-10",
+	"locale": "hi",
+	"namespace": "ui.plugins",
+	"status": "passed",
+	"scope": "Wave 1 independent nonvisual audit of all 21 ui.plugins keys; this receipt covers one locale.",
+	"independence": "Different role and session from the translator; same model is disclosed. No translations, English, app code or Git index were edited.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "416481f3a89a",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"identitySource": "displayed translator provenance; digest claims cross-checked independently"
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"worktree": {
+		"branch": "feat/desktop-plugins-section",
+		"base": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+		"observed_head": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+		"basis": "catalogue bytes in working tree; not present at base"
+	},
+	"sha256": {
+		"en": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+		"hi": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce"
+	},
+	"catalogues": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.plugins.json",
+			"sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+			"sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+		},
+		"hi": {
+			"path": "src/i18n/catalogues/hi/ui.plugins.json",
+			"sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce"
+		}
+	},
+	"references": {
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/hi.md",
+			"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+		},
+		"language_manifest": {
+			"path": "i18n/languages.json",
+			"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+		}
+	},
+	"linguistic_review": {
+		"installed_credentials": "Install creates configuration, not sign-in or a stored key. Disabled in this shelf is distinct from signed out. The localized Integrations destination matches the actual app and the row opens its existing sign-in/key settings.",
+		"provider_setup": "Provider docs are a separate external action; there is no built-in sign-in action for provider-managed cards. Official URLs and plugin names come from the core catalogue and are not translated UI instructions.",
+		"root_capabilities": "The UI uses negotiated desktop plugins capability. Native Outlook additionally depends on native plugins, session catalogue v2, pairing, and loopback conditions; the translated draft instruction does not promise setup or send on click.",
+		"owner_send": "The button stages the exact separate English owner-intent phrase in a new local chat. The owner must review and send it; no UI instruction is substituted for the phrase."
+	},
+	"mechanical": {
+		"evidence": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-mechanical.json",
+		"sha256": "6f0e37b9edaf292a58f03d31119c492f7d359c628d62aac78f514cf64d124320"
+	},
+	"findings": [
+		{
+			"id": "HI-m1",
+			"severity": "MINOR",
+			"key": "ui.plugins.intro",
+			"current": "अपने एजेंटों के लिए टूल जोड़ें, फिर उनके इस्तेमाल के लिए खाते कनेक्ट करें।",
+			"problem": "Omits the explicit user choice over which accounts the agents may use; the current generic accounts-for-them phrasing does not express that choice.",
+			"replacement": "अपने एजेंटों के लिए टूल जोड़ें, फिर वे खाते कनेक्ट करें जिनका इस्तेमाल आप उन्हें करने देना चाहते हैं।",
+			"disposition": "open; non-gating"
+		}
+	],
+	"rendered_fit": {
+		"status": "pending",
+		"note": "Not certified in Wave 1; app frames/geometry must be bound to the final copy bytes independently."
+	},
+	"evidence_manifest": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-manifest.json"
+}

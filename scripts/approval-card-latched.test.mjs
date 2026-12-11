@@ -32,6 +32,9 @@ import { JSDOM } from "jsdom";
  * key spelling and value types are copied verbatim; only `session_name` and
  * the request ids are left as the capture produced them.
  *
+ * The credential-delete cases below use the same dock and answer adapter, but
+ * its person-only decision must not offer a mode change, even in auto mode.
+ *
  * WHAT THIS IS NOT: layout or colour proof (jsdom has no layout engine); the
  * before/after frames on the PR are that.
  *
@@ -142,6 +145,7 @@ const bundle = await build({
 			'export { QuestionDock } from "./src/renderer/src/features/chat/components/trace/question-dock";',
 			'export { approvalGateIsBridgeLatched, APPROVAL_ESCAPE_COPY } from "./src/renderer/src/features/chat/components/trace/approval-escape";',
 			'export { approvalVerdict } from "./src/renderer/src/features/chat/approval-words";',
+			'export { answerGateOption, createSendLock } from "./src/renderer/src/features/chat/ask-answer";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -185,6 +189,8 @@ const {
 	approvalGateIsBridgeLatched,
 	APPROVAL_ESCAPE_COPY,
 	approvalVerdict,
+	answerGateOption,
+	createSendLock,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -240,14 +246,14 @@ const NOTE =
 	"Allow all and auto are off in this conversation. To turn auto on, type /approvals auto in the terminal, or use /new for a fresh conversation.";
 
 let root;
-const render = async (gate, onAnswer = () => {}) => {
+const render = async (gate, onAnswer = () => {}, answer = null) => {
 	root ??= createRoot(document.getElementById("root"));
 	await act(async () => {
 		root.render(
 			h(
 				QueryClientProvider,
 				{ client: queryClient },
-				h(QuestionDock, { gate, sessionId: SESSION, onAnswer }),
+				h(QuestionDock, { gate, sessionId: SESSION, onAnswer, answer }),
 			),
 		);
 	});
@@ -404,4 +410,88 @@ test("NEGATIVE CONTROL: bridge flags that are explicitly false or absent leave t
 	// the conversation is latched.
 	await render({ ...UNLATCHED_GATE, taint_raised: true });
 	assert.ok(buttonNamed("Auto-approve this session"));
+});
+
+const CREDENTIAL_DELETE = {
+	...UNLATCHED_GATE,
+	request_id: "8d4e2ab61ed12b01",
+	title: "credential delete",
+	detail:
+		"Delete credential __EXAMPLE_SERVICE_TEST_KEY__.\nStore: encrypted local store.",
+	approval_mode: "auto",
+	approval_global_mode: "auto",
+};
+
+test("credential removal displays the literal name and store with only one-shot decisions", async () => {
+	sent.length = 0;
+	const decisions = [
+		[CREDENTIAL_DELETE, "Deny", false],
+		[
+			{
+				...CREDENTIAL_DELETE,
+				request_id: "8d4e2ab61ed12b02",
+				detail:
+					"Delete credential SESSION_EXAMPLE_KEY.\nStore: current session.",
+			},
+			"Approve",
+			true,
+		],
+	];
+	const posted = [];
+	const lock = createSendLock();
+	const epoch = "fixture-epoch";
+	for (const [gate, label, approved] of decisions) {
+		const replies = [];
+		await render(gate, (picked) => {
+			replies.push(
+				answerGateOption(
+					{ gate, sessionId: SESSION, epoch, label: picked, lock },
+					async (request) => posted.push(request),
+				),
+			);
+		});
+		assert.equal(
+			document.querySelector("section").getAttribute("aria-label"),
+			gate.title,
+		);
+		assert.ok(
+			document
+				.querySelector("[data-lo-ask-scroll]")
+				.textContent.includes(gate.detail),
+		);
+		assert.equal(buttons().length, 2, "no sticky or mode-changing actions");
+		assert.ok(buttonNamed("Deny") && buttonNamed("Approve"));
+		await press(buttonNamed(label));
+		assert.deepEqual(await Promise.all(replies), [{ status: "sent" }]);
+		assert.deepEqual(posted.at(-1), {
+			op: "sessions.answer",
+			sessionId: SESSION,
+			epoch,
+			requestId: gate.request_id,
+			approved,
+		});
+	}
+	assert.equal(posted.length, 2);
+	assert.deepEqual(
+		sent,
+		[],
+		"no policy reads or writes for credential decisions",
+	);
+});
+
+test("a refused credential decision stays held and reports the refusal", async () => {
+	const refused = "The request is no longer current.";
+	const answered = [];
+	await render(CREDENTIAL_DELETE, (label) => answered.push(label), {
+		sending: false,
+		refused,
+		retryable: true,
+	});
+	assert.equal(document.querySelector("section output").textContent, refused);
+	assert.deepEqual(
+		buttons().map((button) => button.disabled),
+		[true, true],
+	);
+	await press(buttonNamed("Approve"));
+	assert.deepEqual(answered, []);
 });

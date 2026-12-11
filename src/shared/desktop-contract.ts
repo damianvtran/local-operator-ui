@@ -653,19 +653,33 @@ const profileName = z
 const target = z
 	.object({ kind: z.enum(["agent", "team"]), name: profileName })
 	.strict();
-const importSourceName = z.enum(["claude", "codex", "omp"]);
+// The backend's adapter registry owns which sources exist. Match the fixed
+// sessions route's 16-character token bound without compiling in today's list.
+const importSourceName = z
+	.string()
+	.min(1)
+	.max(16)
+	.regex(/^[a-z][a-z0-9_-]*$/);
+const MAX_IMPORT_SESSIONS = 5000;
 /*
  * A selected-session map keyed by source. The backend caps the whole job at
  * 5,000 rows; the client states the same ceiling so a selection cannot grow a
  * body the control plane refuses after the user has waited for a preview.
  */
-const importSessionIds = z.record(
-	z.string(),
-	z.array(z.string().min(1).max(512)).max(5000),
-);
+const importSessionIds = z
+	.record(
+		importSourceName,
+		z.array(z.string().min(1).max(512)).max(MAX_IMPORT_SESSIONS),
+	)
+	.refine(
+		(ids) =>
+			Object.values(ids).reduce((total, rows) => total + rows.length, 0) <=
+			MAX_IMPORT_SESSIONS,
+	);
 const importRequestFields = {
-	sources: z.array(importSourceName).max(3).optional(),
+	sources: z.array(importSourceName).max(MAX_IMPORT_SESSIONS).optional(),
 	sessionIds: importSessionIds.optional(),
+	requireSourceScopedBatches: z.literal(true).optional(),
 	/*
 	 * Kept on the wire for the CLI/TUI and future callers, but the Settings
 	 * surface never sets it: no-default-all is enforced in the UI by requiring
@@ -676,7 +690,7 @@ const importRequestFields = {
 	includeClearedSegments: z.boolean().optional(),
 	includeMemory: z.boolean().optional(),
 	includeInstructions: z.boolean().optional(),
-	maxSessions: z.number().int().min(1).max(5000).optional(),
+	maxSessions: z.number().int().min(1).max(MAX_IMPORT_SESSIONS).optional(),
 };
 /**
  * The model a NEW conversation will be born on, picked on the draft pane.
@@ -4408,6 +4422,18 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.strict(),
 		})
 		.strict(),
+	// The engine owns the curated catalog and resolves install IDs; the app never submits
+	// a server URL, auth setting, or credential to the plugin install route.
+	z
+		.object({ op: z.literal("plugins.list"), cwd: mcpCatalogCwd.optional() })
+		.strict(),
+	z
+		.object({
+			op: z.literal("plugins.install"),
+			id: z.string().min(1).max(128),
+			cwd: mcpCatalogCwd.optional(),
+		})
+		.strict(),
 	/*
 	 * The SESSIONLESS MCP catalog (`GET|POST /v1/desktop/mcp`), gated on the
 	 * `mcp_catalog` capability. Settings > Integrations reads and writes MCP
@@ -4540,6 +4566,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						"org_agents.list",
 						"org_team.get",
 						"org_teams.list",
+						"org_team_subscription.get",
+						"org_team_subscription.set",
 						"org_skills.list",
 						"org_skill.get",
 						/*
@@ -4574,7 +4602,30 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 					payload: z.record(z.unknown()).optional(),
 					confirmed: z.boolean().optional(),
 				})
-				.strict(),
+				.strict()
+				.superRefine(({ operation, ...fields }, ctx) => {
+					// Subscription consent is for the displayed person and tenant.
+					// Neither may default, and reads may not carry write fields.
+					if (
+						operation !== "org_team_subscription.get" &&
+						operation !== "org_team_subscription.set"
+					)
+						return;
+					const shape =
+						operation === "org_team_subscription.get"
+							? z.object({ account_id: id, tenant_id: id }).strict()
+							: z
+									.object({
+										account_id: id,
+										tenant_id: id,
+										request_id: requestId,
+										payload: z.object({ enabled: z.boolean() }).strict(),
+									})
+									.strict();
+					const result = shape.safeParse(fields);
+					if (!result.success)
+						for (const issue of result.error.issues) ctx.addIssue(issue);
+				}),
 		})
 		.strict(),
 	z.object({ op: z.literal("providers.list") }).strict(),
@@ -9385,6 +9436,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"legacy.models.providers",
 	"legacy.schedule.get",
 	"legacy.schedules.list",
+	"plugins.list",
 	"mcp.catalog",
 	"mcp.list",
 	// The phone-access diagnosis reads and redacts; it changes nothing.
@@ -11096,6 +11148,11 @@ function harnessImportBody(
 		include_cleared_segments: request.includeClearedSegments ?? false,
 		include_memory: request.includeMemory ?? true,
 		include_instructions: request.includeInstructions ?? true,
+		// An older core rejects this field before writing if discovery went
+		// stale across a serving-runtime change.
+		...(request.requireSourceScopedBatches === true
+			? { require_source_scoped_batches: true }
+			: {}),
 		...(request.maxSessions === undefined
 			? {}
 			: { max_sessions: request.maxSessions }),
@@ -13248,6 +13305,18 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: `/v1/desktop/sessions/${request.sessionId}/mcp`,
 				method: "POST",
 				body: request.control,
+			};
+		case "plugins.list": {
+			const query = request.cwd
+				? `?${new URLSearchParams({ cwd: request.cwd })}`
+				: "";
+			return { path: `/v1/desktop/plugins${query}`, method: "GET" };
+		}
+		case "plugins.install":
+			return {
+				path: "/v1/desktop/plugins/install",
+				method: "POST",
+				body: { id: request.id, ...(request.cwd ? { cwd: request.cwd } : {}) },
 			};
 		case "mcp.catalog": {
 			// Absent fields are OMITTED rather than sent empty: the backend's own

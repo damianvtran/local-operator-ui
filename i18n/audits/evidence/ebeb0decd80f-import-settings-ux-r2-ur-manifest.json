@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"namespace": "ui.settings.imports",
+	"round": 2,
+	"locale": "ur",
+	"reviewed_head": "03b0af59d3cc2b8260c0e6bdfb1329190997e33f",
+	"auditor": "i18n-auditor",
+	"session": "ebeb0decd80f",
+	"actual_model": "openai/gpt-6.2-sol",
+	"date": "2026-12-10",
+	"canonical_evidence_root": "i18n/audits/evidence/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"records": [
+		{
+			"locale": "ur",
+			"canonical_record": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/record.json",
+			"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-r2-ur.json",
+			"sha256": "cbb8f604c93cf46fe278e5485c69eeb02e74e5b226a7e20f26951429bbf56255",
+			"target": {
+				"path": "src/i18n/catalogues/ur/ui.settings.imports.json",
+				"sha256": "8bea8a2f3c6b544dc15b2a489ca011a6407414acb867e4e9283873d0023e4a4e",
+				"bytes": 7696
+			},
+			"result": "clean"
+		}
+	],
+	"previous_receipt": {
+		"round": 1,
+		"canonical_record": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-ur/record.json",
+		"receipt": "i18n/receipts/ebeb0decd80f-import-settings-ux-ur.json",
+		"receipt_sha256": "b6f4edc947c79b3249c9a1acc0d8e2b2bf76038bc050945033167a1d7ec6cdfa",
+		"target_sha256": "109d8c02d9c7fa17bfbb9e165d341528ac57985594d8fee99beb30ab7c5d1dcd",
+		"status": "changes_requested"
+	},
+	"artifacts": [
+		{
+			"path": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/verify-urdu-remediation.mjs",
+			"sha256": "8145a9202fd93a3fa543ef75ed9348422306d8345033f1173f1cc352f7c7dec3"
+		},
+		{
+			"path": "i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/formatter-validation.txt",
+			"sha256": "f8de5f8d6078bf440058e07408d7e51d5b5204417f858dc0ea38425d11767d44"
+		}
+	]
+}

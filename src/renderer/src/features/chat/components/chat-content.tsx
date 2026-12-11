@@ -153,6 +153,7 @@ import {
 	CHAT_MEASURE,
 } from "../chat-measure";
 import {
+	CHAT_PANE_MIN_PX,
 	CHAT_SEAM_INSET_PX,
 	RIGHT_SLOT_MAX_PX,
 	askPanePresentation,
@@ -3288,6 +3289,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								sessionAsksView.published &&
 								openAskStepsCount > 0 && (
 									<div
+										/*
+										 * At high zoom the pane row can clip the 480px chat column.
+										 * Fit the Ask Bar (including its insets) to the visible row
+										 * from inline start so its controls stay reachable in either
+										 * direction, without changing the chat floor or dock sizing.
+										 */
+										style={
+											paneRowWidth > 0 && paneRowWidth < CHAT_PANE_MIN_PX
+												? { maxInlineSize: paneRowWidth }
+												: undefined
+										}
 										className={cn(
 											CHAT_COLUMN_CONTAINER,
 											CHAT_COLUMN_INSET,

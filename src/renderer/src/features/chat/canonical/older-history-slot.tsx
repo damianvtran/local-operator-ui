@@ -92,6 +92,12 @@ export type OlderHistoryState =
 
 export type OlderHistorySlotProps = {
 	state: OlderHistoryState;
+	/** The reader deliberately reached the proven start of a scrollable transcript. */
+	showConversationStart?: boolean;
+	/** This short view has never used the reserve and has no scrollable start. */
+	compactStartSlot?: boolean;
+	/** Lets the pager exclude the reserve from the transcript's scroll extent. */
+	slotRef?: RefObject<HTMLDivElement>;
 	/**
 	 * Which words the `loading` arm says: an ordinary earlier page (`older`, the
 	 * default) or, for a peer's conversation whose history is not proven yet, the
@@ -119,15 +125,17 @@ export type OlderHistorySlotProps = {
 };
 
 /**
- * The fixed box. `h-7` matches `Button size="sm"`; `mb-4` is the gap to the
- * first row and belongs to the slot so the slot's presence or absence is the
- * only thing that changes the transcript's top spacing.
+ * The fixed 44px border box leaves 28px for `Button size="sm"` and 16px
+ * clearance to the first row. The renderer reset uses border-box, so a 28px
+ * declared height would steal the gap from the control instead of adding it.
+ * The pager subtracts this whole box when deciding if the messages overflow.
  *
  * Left-aligned, not centred: every other in-flow notice in this column
  * (`status` errors, "Reconnecting") is left-aligned, and two notice idioms 16px
  * apart in one column is the inconsistency branding § 7 asks us not to ship.
  */
-const BOX = "@container/olderhistory mb-4 flex h-7 min-w-0 items-center gap-2";
+const BOX =
+	"@container/olderhistory box-border flex h-11 min-w-0 items-center gap-2 pb-4";
 
 /*
  * Two spellings of each sentence, chosen by the width of THIS row.
@@ -162,6 +170,9 @@ const useFocusLayoutEffect =
 
 export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 	state,
+	showConversationStart = false,
+	compactStartSlot = false,
+	slotRef,
 	loadingVariant = "older",
 	transportDown = false,
 	focusReturnRef,
@@ -231,7 +242,11 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 	}, [focusReturnRef, showPageAction, state, transportDown]);
 
 	return (
-		<div className={BOX}>
+		<div
+			ref={slotRef}
+			className={compactStartSlot ? "hidden" : BOX}
+			data-lo-older-history-slot=""
+		>
 			<output className="sr-only" aria-live="polite">
 				{announcement}
 			</output>
@@ -349,17 +364,13 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 						</Button>
 					)}
 				</>
-			) : (
-				// The start of the conversation, stated rather than left to absence.
-				// The slot stays mounted here on purpose: removing the first row
-				// would shift every row below it by the slot's own 44px at the exact
-				// moment the reader arrives at the oldest message, which is the shift
-				// the whole component exists to prevent. The terminal UI keeps its
-				// head notice for the same reason.
+			) : showConversationStart ? (
+				// Only the ink changes when the reader arrives or leaves: the fixed
+				// box is also the box for paging, so the oldest row holds its place.
 				<span className="min-w-0 truncate text-ink-dim text-meta">
 					{t("ui.chat.canonical.older_history.conversation_start")}
 				</span>
-			)}
+			) : null}
 			{/* Keep the action in one sibling slot: inserting or clearing the fault
 			    sentence must not remount the focused button on failure or retry. */}
 			{showPageAction && (
@@ -404,7 +415,7 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
  * slot would read `exhausted` and say "Start of conversation" over a transcript
  * that may be a thousand messages in - which is why it is withheld there. But
  * withholding the BOX moved the whole conversation by its height when the page
- * landed and the slot mounted (44px: `h-7` plus `mb-4`), which a pane that now
+ * landed and the slot mounted (the 44px `h-11` box), which a pane that now
  * paints before the page can no longer hide. The same box, empty, is mounted in
  * its place, so the slot's arrival changes what is IN it and never where
  * anything else is. Hidden from assistive technology: it states nothing.

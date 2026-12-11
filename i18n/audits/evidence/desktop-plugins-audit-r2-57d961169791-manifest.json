@@ -1,0 +1,239 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+	"verified_utc": "2026-12-10T06:21:23+00:00",
+	"auditor": "i18n-auditor",
+	"session": "57d961169791",
+	"actual_model": "openai/gpt-6.2-sol",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+	},
+	"audited_worktree_base": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "416481f3a89a",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"identitySource": "displayed translator provenance; digest claims cross-checked independently"
+	},
+	"prior_manifest": {
+		"path": "i18n/audits/evidence/desktop-plugins-audit-r1-57d961169791-manifest.json",
+		"sha256": "8b7446a07ee59e406575be699b4757dfaf02c7ce7b3976a721a6c007774cb073"
+	},
+	"status": "semantic-pass-render-pending",
+	"closed_ids": [
+		"FR-M1",
+		"FR-m1",
+		"ES-M1",
+		"ZH-M1",
+		"RU-M1",
+		"VI-M1"
+	],
+	"remaining_non_gating": [
+		"VI-m1",
+		"HI-m1"
+	],
+	"canonical_evidence_root": "i18n/audits/evidence/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"mechanical": {
+		"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-delta.json",
+		"sha256": "c42207345696c8516fa57f25001743f76487ae4ee5de102f24b80cda39999e1a"
+	},
+	"execution_log_summary": [
+		{
+			"command": "pnpm check-i18n",
+			"exit": 1,
+			"observed": "Fresh generator, duplicate and literal checks passed; initial shared ledger stopped at 7 not-yet-entered Plugins rows."
+		},
+		{
+			"command": "node scripts/i18n/context-parity.mjs",
+			"exit": 0,
+			"observed": "New namespace has all 21 contexts; 122 pre-existing allowances in 4 other namespaces."
+		},
+		{
+			"command": "node scripts/i18n/check-coverage.mjs --allowance-base bee986c6c4",
+			"exit": 0,
+			"observed": "7 gated languages across 200 namespaces; no coverage allowances."
+		},
+		{
+			"command": "node scripts/i18n/check-added-strings.mjs --base bee986c6c4",
+			"exit": 1,
+			"observed": "Only out-of-scope concurrent reducer template notice:tool-action:${…} flagged on this run."
+		},
+		{
+			"command": "node --test scripts/i18n/locale-parity.test.mjs",
+			"exit": 0,
+			"observed": "45 of 45 tests passed."
+		},
+		{
+			"command": "node <audit scratch>/plugins-verify-r2.mjs <desktop-worktree> <auditor-scratch>",
+			"exit": 0,
+			"observed": "Exact input SHA-256 and byte-level delta, 6 actual bundled t()/English fallback assertions and ICU/tokens, one expanded French label. No native layout."
+		}
+	],
+	"rendered_fit": {
+		"status": "pending",
+		"note": "Await build-bound narrow fr/es/vi and Urdu RTL evidence; no native fit asserted."
+	},
+	"independence_note": "Wave 2 is a follow-up by the same auditor. It does not fill the separate high-visibility audit requirement.",
+	"ledger_writer": {
+		"command": "node scripts/i18n/ledger-assemble.mjs --repo <isolated fixture> --locale <locale> --file <catalogue> --receipt <receipt> --auditor-instance <id> --auditor-model <actual model> --result <receipt-derived result> --scope <scope> --note <note> --date <date>; add translator fields when new",
+		"execution": [
+			"ledger-assemble: fr/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 1 minor, 0 nit",
+			"ledger-assemble: note: fr/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: es/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: es/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: zh-CN/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: zh-CN/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: ru/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 0 minor, 0 nit",
+			"ledger-assemble: note: ru/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: vi/ui.plugins -> status changes_requested | changes_requested, 0 blocker, 1 major, 1 minor, 0 nit",
+			"ledger-assemble: note: vi/ui.plugins: auditor 1 result is \"changes_requested\", not a passing result (clean / clean-with-findings) - a failed or unrecorded audit cannot back an \"audited\" entry",
+			"ledger-assemble: ur/ui.plugins -> status audited | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: hi/ui.plugins -> status audited | clean-with-findings, 0 blocker, 0 major, 1 minor, 0 nit",
+			"ledger-assemble: fr/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: es/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: zh-CN/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: ru/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit",
+			"ledger-assemble: vi/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean-with-findings, 0 blocker, 0 major, 1 minor, 0 nit"
+		],
+		"isolated_checker": {
+			"failures": [],
+			"checked": 7
+		},
+		"shared_ledger": "Not edited.",
+		"ready_additive_rows": {
+			"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-ledger-rows.json",
+			"sha256": "dd191eb3c831f9e8f91701976be97536379423da18d8be32478d9ae0c1cc2888",
+			"invariant": "7 current rows, 5 superseded Wave 1 failures retained. Manager must not replace independently added rows or reuse these as second-audit/fit evidence."
+		}
+	},
+	"records": [
+		{
+			"locale": "fr",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r2-fr.json",
+			"sha256": "132746d08da5c3f710c56aeb1768e457d41b0b73052eb574fc2b508d5f2865fb",
+			"target_sha256": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"prior_receipt": {
+				"path": "i18n/receipts/57d961169791-plugins-r1-fr.json",
+				"sha256": "d126fa8e2176173d384b34f6ffad83a51c2cb763f9df9f0376d4611f8109dd7d"
+			}
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r2-es.json",
+			"sha256": "e263d251f6c8230971ab71803291a1102daaf69df9d1f7d16a9630499fd72678",
+			"target_sha256": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"prior_receipt": {
+				"path": "i18n/receipts/57d961169791-plugins-r1-es.json",
+				"sha256": "e9a94066cef951cc39a75997f30e90aaba4ac524d452d8bbe60106e8cf44de9d"
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r2-zh-CN.json",
+			"sha256": "fb48dbbb7eca850386749e00e2aa4238e1c78fd536bd72e2aaadc755f431e2a5",
+			"target_sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"prior_receipt": {
+				"path": "i18n/receipts/57d961169791-plugins-r1-zh-CN.json",
+				"sha256": "2e5b9c95d08252b09febd9b0b8d9e56ee0f67f03c6a450d10e07d4d52886f21e"
+			}
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r2-ru.json",
+			"sha256": "fecdb1c5af51966d807a1516ec9f57fdbb5702b9a1642bc0c2cc225677cefc97",
+			"target_sha256": "62ffa503dd7ca814350283ef94c938260500277de3bd10bfdfb311459a0ef6d1",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"prior_receipt": {
+				"path": "i18n/receipts/57d961169791-plugins-r1-ru.json",
+				"sha256": "c65173c15e722743d10a3733e80588aed6f90190635d6f46335f318408a34932"
+			}
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r2-vi.json",
+			"sha256": "72ef35b82186ea50ed74f09ce9755bc13e35c344222fe56f1ce7b0fbb3a85987",
+			"target_sha256": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+			"result": "clean-with-findings",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 1,
+				"nit": 0
+			},
+			"prior_receipt": {
+				"path": "i18n/receipts/57d961169791-plugins-r1-vi.json",
+				"sha256": "fad664154db90b891aaa3975df309a1cabcce1434e0d751e082df278b1755e55"
+			}
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-ur.json",
+			"sha256": "18c16883c35155ba3794247897cd525687e654a154e5109c98c66462606d64b0",
+			"target_sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+			"result": "clean",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"disposition": "Wave 1 unchanged bytes and receipt retained."
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.plugins",
+			"receipt": "i18n/receipts/57d961169791-plugins-r1-hi.json",
+			"sha256": "e63c3065f0f9a0d0de8e1f0493bbead372fa40bbb0553b194a821e87d66ab8c9",
+			"target_sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+			"result": "clean-with-findings",
+			"open_findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 1,
+				"nit": 0
+			},
+			"disposition": "Wave 1 unchanged bytes and receipt retained."
+		}
+	]
+}

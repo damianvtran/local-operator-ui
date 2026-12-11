@@ -269,6 +269,11 @@
 	list-style: disc;
 }
 
+.lo-markdown ul.contains-task-list {
+	list-style: none;
+	padding-inline-start: 0;
+}
+
 .lo-markdown ol {
 	list-style: decimal;
 }

@@ -62,10 +62,9 @@ import {
 } from "@shared/api/local-operator/desktop-hooks";
 import { SpeechGateScope } from "@shared/components/common/speak-control";
 import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
-import { Button, Tooltip } from "@shared/components/ui";
+import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
-import { useStampNow } from "@shared/hooks/use-calendar-day";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import {
@@ -102,10 +101,7 @@ import {
 	writeWatchedRun,
 } from "@shared/store/turn-collapse-watched";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import {
-	formatCalendarDateTime,
-	formatTurnTimestamp,
-} from "@shared/utils/date-utils";
+import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	CircleAlert,
@@ -390,7 +386,6 @@ import {
 	ALIGN_WALK_MAX_PAGES,
 	type CollapsePlan,
 	type CollapsedSpanRef,
-	INVOCATION_LUMP_GAP_MS,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -2836,7 +2831,8 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
-	if (isImageGenTool(record.toolName)) {
+	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a
 		 * detached job this press cannot cancel, so the mount passes no
@@ -3122,6 +3118,7 @@ const ToolRow = memo(function ToolRow({
 		!insideGroup &&
 		record.toolName.trim().toLowerCase() === "ask" &&
 		!notRun &&
+		!outcomeUnconfirmed &&
 		!record.isError &&
 		!record.stopped;
 	if (isStandaloneCalmAsk) {
@@ -3196,12 +3193,9 @@ const ToolRow = memo(function ToolRow({
 							isInterruptedFault(record.notRunKind)
 							? "interrupted"
 							: "not-run"
-						: record.captureOnly
-							? /* A row built only from the host's diff binding proves the
-							     CAPTURE, not the executor's completion: it is a quiet
-							     receipt (no success or failure claim, no announcement),
-							     and its body is the full-diff pager. A live record for the
-							     same call never carries the flag (`bindingRecord`). */
+						: record.captureOnly || outcomeUnconfirmed
+							? /* A capture or a last-seen call without a result is only a
+							     receipt. Paint neither a success nor a failure claim. */
 								"receipt"
 							: running
 								? "running"
@@ -5070,12 +5064,6 @@ type ChatEntry =
 			 * keeps drawing its own media.
 			 */
 			images: TranscriptImage[];
-			/**
-			 * Epoch-ms timestamp for the quiet temporal-gap anchor rendered above
-			 * this bar when it immediately follows another wake/background bar after
-			 * `> INVOCATION_LUMP_GAP_MS` of idle time.
-			 */
-			wakeGapStampTs?: number;
 	  };
 
 type BarEntry = Extract<ChatEntry, { kind: "bar" }>;
@@ -5094,84 +5082,16 @@ type RenderGroupFn = (
 const GAP_PX = {
 	first: 0,
 	trace: 2,
+	consecutiveBar: 8,
 	item: 12,
-	wakeGap: 24,
 	turn: 32,
 } as const;
-/** Cold height contribution of `WakeGapAnchor` (one `text-meta` line + `4px` `gap-1`). */
-const WAKE_GAP_ANCHOR_HEIGHT_PX = 20;
 /**
  * 8px vertical breathing rhythm (`mt-2`) between sequential wake rows inside an
  * expanded `<TurnSummary>` body; resolved through `cn()` so `tailwind-merge`
  * replaces `GAP[row.gap]` cleanly without stacking margins.
  */
 const WAKE_GROUP_ROW_SPACING = "mt-2";
-
-/**
- * Whether a collapsed bar represents a wake invocation (single wake, wake
- * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
- * peer, job, monitor, mixed, ask, and steered bars so `"Wake at <date>"`
- * gap anchors never leak onto non-wake work.
- */
-function isWakeBackgroundBar(segment: SegmentPlan): boolean {
-	if (segment.labelKind?.kind === "wake") return true;
-	if (segment.facts.group?.family === "wake") return true;
-	if (
-		segment.labelKind?.kind === "group" &&
-		segment.labelKind.family === "wake"
-	) {
-		return true;
-	}
-	if (
-		segment.labelKind === null &&
-		segment.facts.group === null &&
-		segment.internal === null &&
-		(segment.afterAnswer || segment.rows[0]?.record.invocationStart === true)
-	) {
-		return true;
-	}
-	return false;
-}
-
-/**
- * Quiet left-aligned timestamp anchor rendered on the slot wrapper above a
- * wake bar when `> 5m` elapsed since the preceding adjacent wake bar (the
- * `24px` air above it comes from `TranscriptEntrySlot`'s `GAP_PX.wakeGap`,
- * never from outer margin on `<TurnSummary>`, per `docs/branding.md` §5).
- */
-const WakeGapAnchor = memo(function WakeGapAnchor({
-	timestamp,
-}: {
-	timestamp: number;
-}) {
-	useI18nLocale();
-	const now = useStampNow();
-	const date = new Date(timestamp);
-	if (Number.isNaN(date.getTime())) return null;
-	const fullDateTime = formatCalendarDateTime(date);
-	return (
-		<Tooltip
-			content={fullDateTime}
-			side="top"
-			align="start"
-			disableHoverableContent
-			delayDuration={1200}
-		>
-			<time
-				dateTime={date.toISOString()}
-				data-wake-gap-stamp=""
-				aria-label={t("ui.chat.canonical.wake.fired_at", {
-					date: fullDateTime,
-				})}
-				className={cn(
-					"block w-fit select-none whitespace-nowrap text-start text-ink-dim text-meta",
-				)}
-			>
-				<bdi>{formatTurnTimestamp(timestamp, now)}</bdi>
-			</time>
-		</Tooltip>
-	);
-});
 
 /**
  * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
@@ -5283,18 +5203,9 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	const { segment } = entry;
 	return (
 		<TranscriptCopyMenu getPayload={getCopyPayload}>
-			<div
-				className={
-					entry.wakeGapStampTs !== undefined
-						? cn("flex flex-col gap-1")
-						: GAP[segment.gap][isSmallView ? 1 : 0]
-				}
-			>
+			<div className={GAP[segment.gap][isSmallView ? 1 : 0]}>
 				{marksHead && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
-				) : null}
-				{entry.wakeGapStampTs !== undefined ? (
-					<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
 				) : null}
 				<TurnSummary
 					recordIds={entry.runIds}
@@ -5808,6 +5719,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entriesRef = useRef<HTMLDivElement>(null);
 	/** The measured content column, and the scope the selection toolbar acts in. */
 	const contentRef = useRef<HTMLDivElement>(null);
+	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
 	const virtualCue = useRef<{
 		enabled: boolean;
@@ -7444,6 +7356,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const showOlderHistory =
 		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	const showOlderHistoryReserve =
+		transcript.records.length > 0 && stale && !missing && !holdFiltering;
 	// A fresh page or local render window can still be only the tail. Read
 	// coverage, not the slot's transient loading/failure state or action visibility.
 	// Without a cache claim, a visible, unproven history cannot claim the start
@@ -7476,6 +7390,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				: "pending";
 	const {
 		slotState,
+		showConversationStart,
+		compactStartSlot,
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
@@ -7483,6 +7399,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		startSlotRef,
+		cachedStartReserve: showOlderHistoryReserve,
+		startMarkerEnabled:
+			showOlderHistory && pageMatchesSelection && !starting && !holdPlaceholder,
 		sessionKey: pagingSessionKey,
 		viewEpoch: transcript.viewEpoch,
 		openingPresentation,
@@ -9163,36 +9083,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		const rememberEntries = (result: ChatEntry[]): ChatEntry[] => {
-			// Stamp quiet temporal-gap anchors strictly between adjacent collapsed
-			// wake/background bars separated by > INVOCATION_LUMP_GAP_MS with zero
-			// intervening visible messages, notices, or inline Ask cards.
-			for (let i = 1; i < result.length; i += 1) {
-				const prevEntry = result[i - 1];
-				const currEntry = result[i];
-				if (prevEntry.kind !== "bar" || currEntry.kind !== "bar") continue;
-				if (
-					!isWakeBackgroundBar(prevEntry.segment) ||
-					!isWakeBackgroundBar(currEntry.segment)
-				) {
-					continue;
-				}
-				const prevLastTs =
-					prevEntry.segment.facts.lastTs ??
-					prevEntry.segment.facts.group?.lastTs ??
-					0;
-				const currFirstTs =
-					currEntry.segment.facts.firstTs ??
-					currEntry.segment.facts.group?.firstTs ??
-					currEntry.segment.facts.activeStartedAtMs ??
-					0;
-				if (
-					prevLastTs > 0 &&
-					currFirstTs > 0 &&
-					currFirstTs - prevLastTs > INVOCATION_LUMP_GAP_MS
-				) {
-					result[i] = { ...currEntry, wakeGapStampTs: currFirstTs };
-				}
-			}
 			const groupEntryById = new Map<string, number>();
 			for (let i = 0; i < result.length; i += 1) {
 				const entry = result[i];
@@ -9333,7 +9223,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		key: string;
 		firstId: string;
 		ids: readonly string[];
-		gap: "first" | "trace" | "item" | "wakeGap" | "turn";
+		gap: keyof typeof GAP_PX;
 		type: string;
 		text: string;
 		firstRecord: object | null;
@@ -9363,7 +9253,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	} | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
 	const entryFacts = useMemo<EntryFact[]>(() => {
-		const buildFact = (entry: ChatEntry): EntryFact => {
+		const buildFact = (entry: ChatEntry, index: number): EntryFact => {
 			if (entry.kind === "ask") {
 				const { card } = entry;
 				const record = "record" in card ? card.record : null;
@@ -9413,14 +9303,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
-			const gap =
+			const baseGap =
 				entry.kind === "bar"
-					? entry.wakeGapStampTs !== undefined
-						? "wakeGap"
-						: entry.segment.gap
+					? entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
+			// Compact adjacent disclosures without changing the rhythm around a
+			// message or widening a pair that already has trace-tier spacing.
+			const gap =
+				entry.kind === "bar" &&
+				chatEntries[index - 1]?.kind === "bar" &&
+				GAP_PX[baseGap] > GAP_PX.consecutiveBar
+					? "consecutiveBar"
+					: baseGap;
 			const omitted =
 				group !== null &&
 				group.row.record.kind === "tool" &&
@@ -9480,7 +9376,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
 								)
 								.join(",")
-				}${entry.kind === "bar" && entry.wakeGapStampTs !== undefined ? `:wg=${entry.wakeGapStampTs}` : ""}`,
+				}`,
 				firstId: mountKeyOf(first.record),
 				ids,
 				gap,
@@ -9516,9 +9412,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		) {
 			let patched: EntryFact[] | null = null;
 			for (let i = 0; i < chatEntries.length; i += 1) {
-				if (prev.chatEntries[i] === chatEntries[i]) continue;
+				const entry = chatEntries[i];
+				if (
+					prev.chatEntries[i] === entry &&
+					(entry.kind !== "bar" ||
+						prev.chatEntries[i - 1]?.kind === chatEntries[i - 1]?.kind)
+				) {
+					continue;
+				}
 				if (patched === null) patched = prev.facts.slice();
-				patched[i] = buildFact(chatEntries[i]);
+				patched[i] = buildFact(entry, i);
 			}
 			facts = patched ?? prev.facts;
 		} else {
@@ -9635,8 +9538,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
-			const wakeAnchorHeight =
-				first.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9656,13 +9557,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
-										) +
-										(fact.marksHead ? fact.markHeight : 0) +
-										(fact.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0)),
+										) + (fact.marksHead ? fact.markHeight : 0)),
 							0,
 						),
-				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}${wakeAnchorHeight ? ":wg" : ""}`,
-				estimateMarkHeight: askMark + wakeAnchorHeight,
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimateMarkHeight: askMark,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -10076,17 +9975,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				text={condenseSentence(entry.segment)}
 				markdown={condenseSentence(entry.segment)}
 			>
-				<div
-					className={
-						entry.wakeGapStampTs !== undefined
-							? cn("flex flex-col gap-1")
-							: GAP[entry.segment.gap][isSmallView ? 1 : 0]
-					}
-				>
+				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
 					{entryAvatar}
-					{entry.wakeGapStampTs !== undefined ? (
-						<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
-					) : null}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
@@ -10661,22 +10551,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								isSmallView={isSmallView}
 							/>
 						)}
-						{/* Older rows: durable pages, then the local window. One fixed-height
-				    slot for every state of both, so a state change above the oldest
-				    row can never shift the conversation under the reader.
-				
-				    Rendered whenever the transcript has any rows at all, rather than
-				    only while history remains. The previous guard
-				    (`hasMore || hidden > 0 || loading`) was the exact inverse of the
-				    condition that yields `exhausted`, so "Start of conversation" was
-				    copy the product could never show — and reaching the oldest
-				    message unmounted the slot, moving every row below it up by 44px
-				    at that moment. Keeping it mounted is what makes the end of
-				    history a statement instead of an absence, and costs nothing: the
-				    slot is one fixed-height row either way. The statement itself is
-				    gated on proof (`hydrationProven`): an unproven end says "not
-				    loaded" and offers the read again, never the end copy
-				    (remote-load-hydration). */}
+						{/* Durable pages, then the local window, then the proven start.
+						    Omit the empty box in a fresh short view; once the reserve has
+						    been used, keep it independent of the marker's visibility. */}
 						{/* NOT while the paint is cached: a cache entry carries no paging
 				    cursor (its rows are trimmed), which the slot reads as `exhausted`
 				    and says "Start of conversation" over a transcript that may be a
@@ -10687,10 +10564,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				    top of a conversation, and a conversation whose rows are withheld for
 				    a settings answer is not a conversation this pane has painted. The
 				    two land in the same commit, which is the whole point of the hold. */}
-						{transcript.records.length > 0 &&
-							stale &&
-							!missing &&
-							!holdFiltering && <OlderHistorySlotReserve />}
+						{showOlderHistoryReserve && <OlderHistorySlotReserve />}
 						{showOlderHistory && (
 							<OlderHistorySlot
 								/* A new conversation or clear must not inherit the old
@@ -10699,6 +10573,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								 * `${foldKey}:${transcript.viewEpoch}` (D1). */
 								key={`older-history:${pagingSessionKey}:${transcript.viewEpoch}`}
 								state={slotState}
+								showConversationStart={showConversationStart}
+								compactStartSlot={compactStartSlot}
+								slotRef={startSlotRef}
 								/* For a peer's conversation whose history is not yet proven,
 								 * the slot's pending row IS the sync (the `unproven` arm's
 								 * retry, or the warm re-arm's walk), so it says so; once a

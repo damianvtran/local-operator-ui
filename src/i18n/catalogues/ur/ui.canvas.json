@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "پیرنٹ پر واپس",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} ذیلی ایجنٹ} other {{count, number, ::group-off} ذیلی ایجنٹس}}",
 	"ui.canvas.right_strip.empty_title": "کوئی ورک اسپیس ٹیب کھلا نہیں",
-	"ui.canvas.right_strip.empty_detail": "+ مینو یا گفتگو سے کوئی فائل، ٹرمینل، براؤزر ٹیب یا ذیلی ایجنٹ کھولیں۔"
+	"ui.canvas.right_strip.empty_detail": "+ مینو یا گفتگو سے کوئی فائل، ٹرمینل، براؤزر ٹیب یا ذیلی ایجنٹ کھولیں۔",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "ان لائن کوڈ (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "تقسیمی لکیر"
 }

@@ -169,6 +169,8 @@ import enUiOnboarding from "./catalogues/en/ui.onboarding.json";
 import enUiOnboardingTour from "./catalogues/en/ui.onboarding.tour.json";
 import enUiOwnerAudit from "./catalogues/en/ui.ownerAudit.json";
 import enUiPhonePairing from "./catalogues/en/ui.phone_pairing.json";
+import enUiPluginsDescriptions from "./catalogues/en/ui.plugins.descriptions.json";
+import enUiPlugins from "./catalogues/en/ui.plugins.json";
 import enUiPresence from "./catalogues/en/ui.presence.json";
 import enUiProjects from "./catalogues/en/ui.projects.json";
 import enUiProvidersBedrock from "./catalogues/en/ui.providers.bedrock.json";
@@ -368,6 +370,8 @@ import esUiOnboarding from "./catalogues/es/ui.onboarding.json";
 import esUiOnboardingTour from "./catalogues/es/ui.onboarding.tour.json";
 import esUiOwnerAudit from "./catalogues/es/ui.ownerAudit.json";
 import esUiPhonePairing from "./catalogues/es/ui.phone_pairing.json";
+import esUiPluginsDescriptions from "./catalogues/es/ui.plugins.descriptions.json";
+import esUiPlugins from "./catalogues/es/ui.plugins.json";
 import esUiPresence from "./catalogues/es/ui.presence.json";
 import esUiProjects from "./catalogues/es/ui.projects.json";
 import esUiProvidersBedrock from "./catalogues/es/ui.providers.bedrock.json";
@@ -567,6 +571,8 @@ import frUiOnboarding from "./catalogues/fr/ui.onboarding.json";
 import frUiOnboardingTour from "./catalogues/fr/ui.onboarding.tour.json";
 import frUiOwnerAudit from "./catalogues/fr/ui.ownerAudit.json";
 import frUiPhonePairing from "./catalogues/fr/ui.phone_pairing.json";
+import frUiPluginsDescriptions from "./catalogues/fr/ui.plugins.descriptions.json";
+import frUiPlugins from "./catalogues/fr/ui.plugins.json";
 import frUiPresence from "./catalogues/fr/ui.presence.json";
 import frUiProjects from "./catalogues/fr/ui.projects.json";
 import frUiProvidersBedrock from "./catalogues/fr/ui.providers.bedrock.json";
@@ -766,6 +772,8 @@ import hiUiOnboarding from "./catalogues/hi/ui.onboarding.json";
 import hiUiOnboardingTour from "./catalogues/hi/ui.onboarding.tour.json";
 import hiUiOwnerAudit from "./catalogues/hi/ui.ownerAudit.json";
 import hiUiPhonePairing from "./catalogues/hi/ui.phone_pairing.json";
+import hiUiPluginsDescriptions from "./catalogues/hi/ui.plugins.descriptions.json";
+import hiUiPlugins from "./catalogues/hi/ui.plugins.json";
 import hiUiPresence from "./catalogues/hi/ui.presence.json";
 import hiUiProjects from "./catalogues/hi/ui.projects.json";
 import hiUiProvidersBedrock from "./catalogues/hi/ui.providers.bedrock.json";
@@ -965,6 +973,8 @@ import ruUiOnboarding from "./catalogues/ru/ui.onboarding.json";
 import ruUiOnboardingTour from "./catalogues/ru/ui.onboarding.tour.json";
 import ruUiOwnerAudit from "./catalogues/ru/ui.ownerAudit.json";
 import ruUiPhonePairing from "./catalogues/ru/ui.phone_pairing.json";
+import ruUiPluginsDescriptions from "./catalogues/ru/ui.plugins.descriptions.json";
+import ruUiPlugins from "./catalogues/ru/ui.plugins.json";
 import ruUiPresence from "./catalogues/ru/ui.presence.json";
 import ruUiProjects from "./catalogues/ru/ui.projects.json";
 import ruUiProvidersBedrock from "./catalogues/ru/ui.providers.bedrock.json";
@@ -1164,6 +1174,8 @@ import urUiOnboarding from "./catalogues/ur/ui.onboarding.json";
 import urUiOnboardingTour from "./catalogues/ur/ui.onboarding.tour.json";
 import urUiOwnerAudit from "./catalogues/ur/ui.ownerAudit.json";
 import urUiPhonePairing from "./catalogues/ur/ui.phone_pairing.json";
+import urUiPluginsDescriptions from "./catalogues/ur/ui.plugins.descriptions.json";
+import urUiPlugins from "./catalogues/ur/ui.plugins.json";
 import urUiPresence from "./catalogues/ur/ui.presence.json";
 import urUiProjects from "./catalogues/ur/ui.projects.json";
 import urUiProvidersBedrock from "./catalogues/ur/ui.providers.bedrock.json";
@@ -1363,6 +1375,8 @@ import viUiOnboarding from "./catalogues/vi/ui.onboarding.json";
 import viUiOnboardingTour from "./catalogues/vi/ui.onboarding.tour.json";
 import viUiOwnerAudit from "./catalogues/vi/ui.ownerAudit.json";
 import viUiPhonePairing from "./catalogues/vi/ui.phone_pairing.json";
+import viUiPluginsDescriptions from "./catalogues/vi/ui.plugins.descriptions.json";
+import viUiPlugins from "./catalogues/vi/ui.plugins.json";
 import viUiPresence from "./catalogues/vi/ui.presence.json";
 import viUiProjects from "./catalogues/vi/ui.projects.json";
 import viUiProvidersBedrock from "./catalogues/vi/ui.providers.bedrock.json";
@@ -1562,6 +1576,8 @@ import zhCNUiOnboarding from "./catalogues/zh-CN/ui.onboarding.json";
 import zhCNUiOnboardingTour from "./catalogues/zh-CN/ui.onboarding.tour.json";
 import zhCNUiOwnerAudit from "./catalogues/zh-CN/ui.ownerAudit.json";
 import zhCNUiPhonePairing from "./catalogues/zh-CN/ui.phone_pairing.json";
+import zhCNUiPluginsDescriptions from "./catalogues/zh-CN/ui.plugins.descriptions.json";
+import zhCNUiPlugins from "./catalogues/zh-CN/ui.plugins.json";
 import zhCNUiPresence from "./catalogues/zh-CN/ui.presence.json";
 import zhCNUiProjects from "./catalogues/zh-CN/ui.projects.json";
 import zhCNUiProvidersBedrock from "./catalogues/zh-CN/ui.providers.bedrock.json";
@@ -1764,6 +1780,8 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiOnboardingTour,
 	...enUiOwnerAudit,
 	...enUiPhonePairing,
+	...enUiPluginsDescriptions,
+	...enUiPlugins,
 	...enUiPresence,
 	...enUiProjects,
 	...enUiProvidersBedrock,
@@ -1971,6 +1989,8 @@ export const bundledCatalogues: Readonly<
 		...esUiOnboardingTour,
 		...esUiOwnerAudit,
 		...esUiPhonePairing,
+		...esUiPluginsDescriptions,
+		...esUiPlugins,
 		...esUiPresence,
 		...esUiProjects,
 		...esUiProvidersBedrock,
@@ -2172,6 +2192,8 @@ export const bundledCatalogues: Readonly<
 		...frUiOnboardingTour,
 		...frUiOwnerAudit,
 		...frUiPhonePairing,
+		...frUiPluginsDescriptions,
+		...frUiPlugins,
 		...frUiPresence,
 		...frUiProjects,
 		...frUiProvidersBedrock,
@@ -2373,6 +2395,8 @@ export const bundledCatalogues: Readonly<
 		...hiUiOnboardingTour,
 		...hiUiOwnerAudit,
 		...hiUiPhonePairing,
+		...hiUiPluginsDescriptions,
+		...hiUiPlugins,
 		...hiUiPresence,
 		...hiUiProjects,
 		...hiUiProvidersBedrock,
@@ -2574,6 +2598,8 @@ export const bundledCatalogues: Readonly<
 		...ruUiOnboardingTour,
 		...ruUiOwnerAudit,
 		...ruUiPhonePairing,
+		...ruUiPluginsDescriptions,
+		...ruUiPlugins,
 		...ruUiPresence,
 		...ruUiProjects,
 		...ruUiProvidersBedrock,
@@ -2775,6 +2801,8 @@ export const bundledCatalogues: Readonly<
 		...urUiOnboardingTour,
 		...urUiOwnerAudit,
 		...urUiPhonePairing,
+		...urUiPluginsDescriptions,
+		...urUiPlugins,
 		...urUiPresence,
 		...urUiProjects,
 		...urUiProvidersBedrock,
@@ -2976,6 +3004,8 @@ export const bundledCatalogues: Readonly<
 		...viUiOnboardingTour,
 		...viUiOwnerAudit,
 		...viUiPhonePairing,
+		...viUiPluginsDescriptions,
+		...viUiPlugins,
 		...viUiPresence,
 		...viUiProjects,
 		...viUiProvidersBedrock,
@@ -3177,6 +3207,8 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiOnboardingTour,
 		...zhCNUiOwnerAudit,
 		...zhCNUiPhonePairing,
+		...zhCNUiPluginsDescriptions,
+		...zhCNUiPlugins,
 		...zhCNUiPresence,
 		...zhCNUiProjects,
 		...zhCNUiProvidersBedrock,
@@ -5168,9 +5200,11 @@ export type MessageParams = {
 	"ui.canvas.wysiwyg_markdown_editor.cell": { i: number; j: number };
 	"ui.canvas.wysiwyg_markdown_editor.checklist": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.code_block": undefined;
+	"ui.canvas.wysiwyg_markdown_editor.divider": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.file_saved_replacing_the_change": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.header": { j: number };
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_image": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_link": undefined;
 	"ui.canvas.wysiwyg_markdown_editor.insert_table": undefined;
@@ -8706,6 +8740,8 @@ export type MessageParams = {
 		device: string;
 		network: string;
 	};
+	"ui.chat.sidebar_notes.remote_team_detached": { device: string };
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": { device: string };
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": undefined;
 	"ui.chat.sidebar_notes.remote_unreachable_reason": { reason: string };
 	"ui.chat.sidebar_notes.running_none": undefined;
@@ -10892,6 +10928,11 @@ export type MessageParams = {
 	"ui.hub.teams.pulling": undefined;
 	"ui.hub.teams.recency.created": { when: string };
 	"ui.hub.teams.recency.updated": { when: string };
+	"ui.hub.teams.subscription.description": undefined;
+	"ui.hub.teams.subscription.label": undefined;
+	"ui.hub.teams.subscription.load_failed": undefined;
+	"ui.hub.teams.subscription.loading": undefined;
+	"ui.hub.teams.subscription.save_failed": undefined;
 	"ui.hub.teams.unnamed_team": undefined;
 	"ui.hub.updates.action.details": undefined;
 	"ui.hub.updates.action.retry": undefined;
@@ -12394,6 +12435,66 @@ export type MessageParams = {
 	"ui.phone_pairing.setup.title": undefined;
 	"ui.phone_pairing.setup.turn_on": undefined;
 	"ui.phone_pairing.setup.working": { os: string };
+	"ui.plugins.descriptions.atlassian": undefined;
+	"ui.plugins.descriptions.figma": undefined;
+	"ui.plugins.descriptions.github": undefined;
+	"ui.plugins.descriptions.gitlab": undefined;
+	"ui.plugins.descriptions.google_developer_knowledge": undefined;
+	"ui.plugins.descriptions.hubspot": undefined;
+	"ui.plugins.descriptions.linear": undefined;
+	"ui.plugins.descriptions.minerva": undefined;
+	"ui.plugins.descriptions.notion": undefined;
+	"ui.plugins.descriptions.posthog": undefined;
+	"ui.plugins.descriptions.sentry": undefined;
+	"ui.plugins.descriptions.slack": undefined;
+	"ui.plugins.descriptions.stripe": undefined;
+	"ui.plugins.descriptions.supabase": undefined;
+	"ui.plugins.descriptions.vercel": undefined;
+	"ui.plugins.category": undefined;
+	"ui.plugins.category.automation": undefined;
+	"ui.plugins.category.cloud_hosting": undefined;
+	"ui.plugins.category.communication": undefined;
+	"ui.plugins.category.crm_commerce": undefined;
+	"ui.plugins.category.data_analytics": undefined;
+	"ui.plugins.category.design_media": undefined;
+	"ui.plugins.category.developer": undefined;
+	"ui.plugins.category.productivity": undefined;
+	"ui.plugins.category.research_legal": undefined;
+	"ui.plugins.category.security": undefined;
+	"ui.plugins.category_all": undefined;
+	"ui.plugins.clear_search": undefined;
+	"ui.plugins.disabled": undefined;
+	"ui.plugins.discover": undefined;
+	"ui.plugins.discover_empty": undefined;
+	"ui.plugins.docs_only": undefined;
+	"ui.plugins.empty": undefined;
+	"ui.plugins.gcloud_note": undefined;
+	"ui.plugins.gcloud_setup": undefined;
+	"ui.plugins.google_verification": undefined;
+	"ui.plugins.install": undefined;
+	"ui.plugins.install_error": { name: string };
+	"ui.plugins.installed": undefined;
+	"ui.plugins.installed_empty": undefined;
+	"ui.plugins.installed_note": undefined;
+	"ui.plugins.installing": undefined;
+	"ui.plugins.intro": undefined;
+	"ui.plugins.load_error": undefined;
+	"ui.plugins.loading": undefined;
+	"ui.plugins.manage_key": undefined;
+	"ui.plugins.manage_sign_in": undefined;
+	"ui.plugins.microsoft_note": undefined;
+	"ui.plugins.microsoft_setup": undefined;
+	"ui.plugins.microsoft_unavailable": undefined;
+	"ui.plugins.no_results": undefined;
+	"ui.plugins.provider_setup_note": undefined;
+	"ui.plugins.reset_filters": undefined;
+	"ui.plugins.scope": undefined;
+	"ui.plugins.scope_all": undefined;
+	"ui.plugins.search": undefined;
+	"ui.plugins.setup_draft_busy": undefined;
+	"ui.plugins.setup_instructions": undefined;
+	"ui.plugins.setup_with_chief": { name: string };
+	"ui.plugins.title": undefined;
 	"ui.presence.days_ago": { count: number };
 	"ui.presence.device_link_down": { reason: string; age: string };
 	"ui.presence.device_unreachable": undefined;
@@ -13087,6 +13188,7 @@ export type MessageParams = {
 	"ui.providers.phone.address_label": undefined;
 	"ui.providers.phone.announce.connected": undefined;
 	"ui.providers.phone.announce.reconnecting": undefined;
+	"ui.providers.phone.app_store": undefined;
 	"ui.providers.phone.choose_heading": undefined;
 	"ui.providers.phone.connector_not_needed": undefined;
 	"ui.providers.phone.consent": { amount: string };
@@ -13094,6 +13196,13 @@ export type MessageParams = {
 	"ui.providers.phone.diagnostics_help": undefined;
 	"ui.providers.phone.failure.check": undefined;
 	"ui.providers.phone.failure.run": undefined;
+	"ui.providers.phone.guide.android_soon": undefined;
+	"ui.providers.phone.guide.browser_steps": undefined;
+	"ui.providers.phone.guide.browser_title": undefined;
+	"ui.providers.phone.guide.continue": undefined;
+	"ui.providers.phone.guide.description": undefined;
+	"ui.providers.phone.guide.ios_steps": undefined;
+	"ui.providers.phone.guide.ios_title": undefined;
 	"ui.providers.phone.heading": undefined;
 	"ui.providers.phone.last_checked": { when: string };
 	"ui.providers.phone.next_step_app": { email: string };
@@ -14116,6 +14225,7 @@ export type MessageParams = {
 	"ui.settings.imports.copied": undefined;
 	"ui.settings.imports.copy_path": undefined;
 	"ui.settings.imports.description": undefined;
+	"ui.settings.imports.details": undefined;
 	"ui.settings.imports.empty_filter": undefined;
 	"ui.settings.imports.empty_sessions": { source: string };
 	"ui.settings.imports.empty_sources": undefined;
@@ -14144,6 +14254,7 @@ export type MessageParams = {
 	"ui.settings.imports.phase_memory": undefined;
 	"ui.settings.imports.phase_queued": undefined;
 	"ui.settings.imports.phase_selecting": undefined;
+	"ui.settings.imports.preview_changed": undefined;
 	"ui.settings.imports.preview_confirm": undefined;
 	"ui.settings.imports.preview_heading": undefined;
 	"ui.settings.imports.preview_memory": { records: number; tokens: string };
@@ -14153,6 +14264,7 @@ export type MessageParams = {
 		messages: number;
 		compactions: number;
 	};
+	"ui.settings.imports.progress_count": { completed: number; total: number };
 	"ui.settings.imports.progress_heading": undefined;
 	"ui.settings.imports.progress_job": { job: string; state: string };
 	"ui.settings.imports.progress_pending": { count: number };
@@ -14174,6 +14286,7 @@ export type MessageParams = {
 	"ui.settings.imports.retry": undefined;
 	"ui.settings.imports.review_instructions": undefined;
 	"ui.settings.imports.review_memory": undefined;
+	"ui.settings.imports.review_scope": { sessions: number; sources: string };
 	"ui.settings.imports.search_placeholder": undefined;
 	"ui.settings.imports.select_all": undefined;
 	"ui.settings.imports.selected": { count: number };

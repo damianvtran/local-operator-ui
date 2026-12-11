@@ -305,6 +305,8 @@ const bundle = await build({
 				 * the sequence table can say WHY a commit paints what it paints rather
 				 * than only what. Cheap: one object assignment per render.
 				 */
+				globalThis.__loadClearView = canonical.clearView;
+				globalThis.__loadOlder = canonical.loadOlderDetailed;
 				globalThis.__loadDiag = {
 					records: canonical.transcript.records.length,
 					hydrated: canonical.hydrated,
@@ -312,6 +314,7 @@ const bundle = await build({
 					stale: canonical.stale,
 					streaming: canonical.frontend?.streaming ?? null,
 					hasMore: canonical.transcript.hasMore,
+					oldestId: canonical.transcript.oldestId,
 				};
 				return h(CanonicalTranscript, {
 					frontend: canonical.frontend,
@@ -789,6 +792,282 @@ const mountArm = async (t, label = "mount", network = answerNetwork) => {
 };
 
 /* ------------------------------------------------------------------- the arm */
+
+const unavailableText =
+	"[session warning] MCP server 'fixture' is unavailable.";
+const unavailableEntry = (id, ts = 8) => ({
+	id,
+	ts,
+	type: "message",
+	payload: {
+		kind: "custom",
+		custom_type: "session_mcp_unavailable",
+		details: { text: unavailableText },
+	},
+});
+const switchText =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).";
+const switchEntry = (id) => ({
+	id,
+	ts: 8,
+	type: "message",
+	payload: {
+		kind: "custom",
+		custom_type: "session_model_switch",
+		details: { text: switchText },
+	},
+});
+const legacyPage = (entries, has_more = true, cursor_missing = false) => ({
+	entries,
+	has_more,
+	cursor_missing,
+});
+
+test("legacy agent-context opening uses the raw history cursor without painting guidance", async (t) => {
+	const quoted = {
+		id: "older-user",
+		ts: 4,
+		type: "message",
+		payload: {
+			id: "older-user",
+			kind: "message",
+			role: "user",
+			content: [{ type: "text", text: unavailableText }],
+		},
+	};
+	t.after(__resetPaintCache);
+	const opening = legacyPage([unavailableEntry("opening")]);
+	const hidden = legacyPage([unavailableEntry("older-warning", 6)]);
+	for (const { name, first, pages, cursors, paints = false } of [
+		{
+			name: "advances through two hidden pages to a real quote",
+			first: opening,
+			pages: [hidden, legacyPage([quoted], false)],
+			cursors: ["opening", "older-warning"],
+			paints: true,
+		},
+		{
+			name: "advances from a model-switch-only opening through MCP context",
+			first: legacyPage([switchEntry("switch-opening")]),
+			pages: [hidden, legacyPage([quoted], false)],
+			cursors: ["switch-opening", "older-warning"],
+			paints: true,
+		},
+		{
+			name: "does not walk an opening with no raw cursor",
+			first: legacyPage([]),
+			pages: [],
+			cursors: [],
+		},
+		{
+			name: "stops on a cursorless continuation",
+			first: opening,
+			pages: [legacyPage([])],
+			cursors: ["opening"],
+		},
+		{
+			name: "does not re-anchor an opening on a missing cursor",
+			first: opening,
+			pages: [legacyPage([unavailableEntry("different-tail")], true, true)],
+			cursors: ["opening"],
+		},
+		{
+			name: "does not repeat a cursor even if the owner cycles",
+			first: opening,
+			pages: [hidden, opening],
+			cursors: ["opening", "older-warning"],
+		},
+		{
+			name: "a real quote is not an opening warning",
+			first: legacyPage([quoted], false),
+			pages: [],
+			cursors: [],
+			paints: true,
+		},
+	]) {
+		await t.test(name, async (sub) => {
+			__resetPaintCache();
+			const asked = [];
+			const { records, record, send } = await mountArm(
+				sub,
+				"mount",
+				async (request) => {
+					if (request.op === "sessions.history" && request.beforeId) {
+						const page = pages[asked.length];
+						asked.push(request.beforeId);
+						return page ?? legacyPage([], false);
+					}
+					return answerNetwork(request);
+				},
+			);
+			await send(openFrame);
+			await send(
+				frame(2, "snapshot", {
+					frontend: frontendState({ streaming: false, live_events: [] }),
+					history: first,
+					cold: false,
+					cold_reason: null,
+				}),
+			);
+			await record("settled");
+			assert.deepEqual(asked, cursors);
+			const settled = records.at(-1);
+			assert.deepEqual(settled.ids, paints ? [quoted.id] : []);
+			assert.equal(settled.text.includes(unavailableText), paints);
+			for (const commit of records) {
+				assert.ok(!commit.ids.includes("switch-opening"));
+				assert.ok(!commit.text.includes("You are now running as"));
+			}
+		});
+	}
+	await t.test(
+		"clearing the empty view discards an in-flight continuation",
+		async (sub) => {
+			__resetPaintCache();
+			const asked = [];
+			let release;
+			const held = new Promise((resolve) => {
+				release = resolve;
+			});
+			const { records, record, send } = await mountArm(
+				sub,
+				"mount",
+				async (request) => {
+					if (request.op === "sessions.history" && request.beforeId) {
+						asked.push(request.beforeId);
+						return held;
+					}
+					return answerNetwork(request);
+				},
+			);
+			await send(openFrame);
+			await send(
+				frame(2, "snapshot", {
+					frontend: frontendState({ streaming: false, live_events: [] }),
+					history: opening,
+					cold: false,
+					cold_reason: null,
+				}),
+			);
+			await record("request out");
+			assert.deepEqual(asked, ["opening"]);
+			await act(async () => globalThis.__loadClearView());
+			await act(async () => release(legacyPage([quoted], false)));
+			await record("cleared");
+			assert.deepEqual(asked, ["opening"]);
+			assert.deepEqual(records.at(-1).ids, []);
+		},
+	);
+});
+
+async function checkHiddenReset(t, customType, contextText) {
+	__resetPaintCache();
+	const asked = [];
+	const quoted = {
+		id: "older-quote",
+		ts: 4,
+		type: "message",
+		payload: {
+			id: "older-quote",
+			kind: "message",
+			role: "user",
+			content: [{ type: "text", text: contextText }],
+		},
+	};
+	// Hold the bootstrap read so the real loadOlder handle can join its single
+	// flight and report the outcome, rather than run after paging is exhausted.
+	let release;
+	const held = new Promise((resolve) => {
+		release = resolve;
+	});
+	const { records, record, send } = await mountArm(t, "mount", (request) => {
+		if (request.op === "sessions.history" && request.beforeId) {
+			asked.push(request.beforeId);
+			return held;
+		}
+		return answerNetwork(request);
+	});
+	// Unmount can save the recovered transcript to the session paint cache.
+	t.after(__resetPaintCache);
+	await send(openFrame);
+	await send(
+		frame(2, "snapshot", {
+			frontend: frontendState({ streaming: false, live_events: [] }),
+			history: legacyPage([
+				{
+					...quoted,
+					id: "initial-tail",
+					ts: 7,
+					payload: {
+						...quoted.payload,
+						id: "initial-tail",
+						content: [{ type: "text", text: "Initial tail." }],
+					},
+				},
+			]),
+			cold: false,
+			cold_reason: null,
+		}),
+	);
+	const resetId = "hidden-reset";
+	const delta = {
+		type: "history_delta",
+		messages: [
+			{
+				id: resetId,
+				kind: "custom",
+				custom_type: customType,
+				details: { text: contextText },
+			},
+		],
+	};
+	await send(frame(3, "event", delta));
+	await record("ordinary merge");
+	assert.deepEqual(asked, []);
+	assert.equal(records.at(-1).diag.hasMore, true);
+	assert.equal(records.at(-1).diag.oldestId, "initial-tail");
+	assert.deepEqual(records.at(-1).ids, ["initial-tail"]);
+
+	await send(frame(4, "event", { ...delta, reset: true }));
+	await record("reset before older response");
+	const reset = records.at(-1);
+	assert.equal(reset.diag.hasMore, true);
+	assert.deepEqual(reset.ids, []);
+	assert.ok(!reset.text.includes(contextText));
+	const bootstrapCursors = [...asked];
+
+	let loadOlder;
+	await act(async () => {
+		loadOlder = globalThis.__loadOlder();
+	});
+	let outcome;
+	await act(async () => {
+		release(legacyPage([quoted], false));
+		outcome = await loadOlder;
+	});
+	await record("older user quote");
+	assert.equal(outcome.kind, "applied");
+	assert.deepEqual(bootstrapCursors, [resetId]);
+	assert.deepEqual(
+		asked,
+		bootstrapCursors,
+		"loadOlder shares the bootstrap read",
+	);
+	assert.equal(reset.diag.oldestId, resetId);
+	assert.deepEqual(records.at(-1).ids, [quoted.id]);
+	assert.ok(records.at(-1).text.includes(contextText));
+}
+
+for (const [customType, text] of [
+	["session_model_switch", switchText],
+	[
+		"team_rederivation_notice",
+		"Team 'lopdev' now uses its current local definition.",
+	],
+]) {
+	test(`a hidden-only legacy history reset keeps the cursor for loadOlder (${customType})`, (t) =>
+		checkHiddenReset(t, customType, text));
+}
 
 test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 	const { records, record, send } = await mountArm(t);

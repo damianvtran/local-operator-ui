@@ -62,6 +62,9 @@ type BridgeRequest = {
 		query?: Record<string, string | number>;
 		/** The org an `org_agents.list` read names, which rides the path server-side. */
 		tenant_id?: string;
+		account_id?: string;
+		request_id?: string;
+		payload?: { enabled?: boolean };
 	};
 };
 
@@ -236,6 +239,12 @@ type BridgeBehaviour = {
 	 * retry that cannot work.
 	 */
 	orgCapability?: boolean;
+	/** In-memory fixture only; a capability absent here leaves older stories unchanged. */
+	teamSubscription?: {
+		initial: Record<string, boolean>;
+		firstReadFails?: boolean;
+		firstWrite?: "fail" | "hold";
+	};
 	/**
 	 * The PUBLIC hub's team listing the `fetch` stub answers with.
 	 *
@@ -306,6 +315,7 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 		failMembershipsTimes = 0,
 		membershipDelayMs = 0,
 		orgCapability = true,
+		teamSubscription,
 		publicTeams = [],
 		skillsCapability = false,
 		publicSkills = [],
@@ -321,6 +331,11 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 
 	let listCalls = 0;
 	let membershipCalls = 0;
+	const subscriptions = new Map(
+		Object.entries(teamSubscription?.initial ?? {}),
+	);
+	let subscriptionReadFails = teamSubscription?.firstReadFails;
+	let subscriptionFirstWrite = teamSubscription?.firstWrite;
 	const ok = <T,>(result: T): DesktopResponse => ({
 		status: 200,
 		body: { result },
@@ -353,6 +368,7 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 					// unknown ops answer a masked 422, so the surfaces must not attempt
 					// them and must say "update the backend" instead.
 					...(orgCapability ? { radient_org: 1 } : {}),
+					...(teamSubscription ? { org_team_subscription: 1 } : {}),
 				},
 			});
 		}
@@ -508,6 +524,43 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 						msg: "Teams listed successfully",
 						result: { teams },
 					});
+				}
+				case "org_team_subscription.get":
+				case "org_team_subscription.set": {
+					if (request.control?.account_id !== "acct-1")
+						return {
+							status: 409,
+							body: { detail: { code: "radient_credential_refused" } },
+						};
+					const tenantId = request.control?.tenant_id ?? "";
+					if (!subscriptions.has(tenantId))
+						return {
+							status: 403,
+							body: { detail: "Fixture tenant not admitted" },
+						};
+					if (
+						operation === "org_team_subscription.get" &&
+						subscriptionReadFails
+					) {
+						subscriptionReadFails = false;
+						return { status: 503, body: { detail: "Fixture read failed" } };
+					}
+					if (operation === "org_team_subscription.set") {
+						const enabled = request.control?.payload?.enabled;
+						if (!request.control?.request_id || typeof enabled !== "boolean")
+							return {
+								status: 422,
+								body: { detail: "Fixture write is invalid" },
+							};
+						const first = subscriptionFirstWrite;
+						subscriptionFirstWrite = undefined;
+						if (first === "hold") return await new Promise(() => {});
+						if (first === "fail")
+							return { status: 503, body: { detail: "Fixture write failed" } };
+						subscriptions.set(tenantId, enabled);
+					}
+					// This local preference has no upstream Hub envelope.
+					return ok({ data: { enabled: subscriptions.get(tenantId) } });
 				}
 				case "account":
 					// The signed-out shape: the proxy answers 409 with this sentence
@@ -1855,6 +1908,89 @@ export const OrgTeamsEmpty: Story = {
 			expect(screen.getByTestId("agent-hub-status")).toHaveTextContent(
 				"0 teams shared with Minerva",
 			),
+		);
+	},
+};
+
+const subscriptionSwitch =
+	'[data-testid="org-team-subscription"] [role="switch"]';
+const subscriptionRetry =
+	'[data-testid="org-team-subscription"] button:not([role="switch"])';
+const subscriptionOrgs = [
+	{ ...ORGS[0], tenant_name: "Meridian Studio", role: "member" },
+	{
+		...ORGS[1],
+		tenant_name: "Northwind Lab",
+		plan: { status: "active" as const, seats: 4 },
+	},
+];
+const renderSubscription = (
+	options: Omit<
+		NonNullable<BridgeBehaviour["teamSubscription"]>,
+		"initial"
+	> | null,
+	until?: string,
+) => {
+	installBridge({
+		records: 0,
+		signedIn: true,
+		orgs: subscriptionOrgs,
+		teamSubscription: options
+			? {
+					initial: { [ORGS[0].tenant_id]: false, [ORGS[1].tenant_id]: true },
+					...options,
+				}
+			: undefined,
+	});
+	const empty = '[data-testid="org-teams-empty"]';
+	holdShutter(until ? `body:has(${empty}) ${until}` : empty);
+	return <AgentHubPage />;
+};
+const openSubscriptionFixture = async () => {
+	await chooseScope("Meridian Studio");
+	await openTeamsTab();
+	await screen.findByTestId("org-teams-empty");
+};
+
+/** Interactive: the first toggle fails; Try again persists only to Meridian. */
+export const PrivateTeamSubscription: Story = {
+	render: () => renderSubscription({ firstWrite: "fail" }, subscriptionSwitch),
+	play: async () => {
+		await openSubscriptionFixture();
+		await screen.findByRole("switch");
+	},
+};
+
+/** Same rendered route and fixture data, with a pre-subscription runtime. */
+export const PrivateTeamSubscriptionLegacy: Story = {
+	render: () => renderSubscription(null),
+	play: openSubscriptionFixture,
+};
+
+/** The confirmed Off switch stays Off while the fixture holds the write ack. */
+export const PrivateTeamSubscriptionSaving: Story = {
+	render: () =>
+		renderSubscription(
+			{ firstWrite: "hold" },
+			`${subscriptionSwitch}[aria-disabled="true"]`,
+		),
+	play: async () => {
+		await openSubscriptionFixture();
+		const toggle = await screen.findByRole("switch");
+		await userEvent.click(toggle);
+		await waitFor(() =>
+			expect(toggle).toHaveAttribute("aria-disabled", "true"),
+		);
+	},
+};
+
+/** A failed first read is not Off. The retry fetches the confirmed setting. */
+export const PrivateTeamSubscriptionReadError: Story = {
+	render: () => renderSubscription({ firstReadFails: true }, subscriptionRetry),
+	play: async () => {
+		await openSubscriptionFixture();
+		await waitFor(() =>
+			expect(document.querySelector(subscriptionRetry)).not.toBeNull(),
 		);
 	},
 };

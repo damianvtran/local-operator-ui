@@ -467,6 +467,8 @@ export type DesktopFeature =
 	 * backend", which is the remedy the org surfaces render.
 	 */
 	| "radient_org"
+	/** Tenant-scoped automatic import of newly published private Hub teams. */
+	| "org_team_subscription"
 	/**
 	 * The hub auto-update plane (`GET /v1/desktop/hub/updates` and its five
 	 * mutations). ITS OWN KEY so a backend that predates it is never asked: an
@@ -634,6 +636,12 @@ export type DesktopFeature =
 	 * the user to update for a page that still works.
 	 */
 	| "mcp_catalog"
+	/** Engine-owned plugin catalogue and global MCP configuration installs. */
+	| "plugins"
+	/** The engine can authorize curated native account setup from an owner turn. */
+	| "native_plugins"
+	/** The engine has the Google Cloud CLI setup workflow for local owner chats. */
+	| "gcloud_chat_setup"
 	/**
 	 * The provider-catalogue contract: the census's additive row fields
 	 * (`brand`, `capabilities`, `state`, `identity`, `account_count`) AND the

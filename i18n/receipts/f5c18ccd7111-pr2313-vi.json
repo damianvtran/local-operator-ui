@@ -1,0 +1,51 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"audit_kind": "independent translation audit, PR damianvtran/local-operator-ui#2313 round 1 (remote team detached note)",
+	"locale": "vi",
+	"namespace": "ui.chat.sidebar_notes",
+	"pr": 2313,
+	"date": "2026-12-10",
+	"head": "b89818ba5bac",
+	"instance": "f5c18ccd7111-pr2313-vi",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"role": "independent i18n auditor (lopdev team); not the translator",
+		"model": "anthropic/claude-opus-5-5",
+		"independence": "Session f5c18ccd7111 (i18n-auditor, lopdev team), served model anthropic/claude-opus-5-5 per this session's harness system prompt, no fallback. Translator: agent coder (commit b89818ba5bac on feat/team-attached-badge); the auditor did not write or edit these strings. Judged by reasoning against English, the context sidecar, the render sites, the core glossary and the locale style guide; no MT used.",
+		"instance": "f5c18ccd7111-pr2313-vi"
+	},
+	"translator": {
+		"agent": "coder"
+	},
+	"model": "anthropic/claude-opus-5-5",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audited_values": {
+		"ui.chat.sidebar_notes.remote_team_detached": "nhóm chưa được gắn trên {device}"
+	},
+	"verdict": "Clean. 'nhóm chưa được gắn trên {device}': 'gắn' is the catalogue's attach-team verb ('Gắn nhóm'; detach 'tách nhóm'), not the connectivity word ('kết nối'); 'chưa' (not yet) suits a state the product will re-attach. 'trên {device}' matches remote_on_device; fallback 'trên một thiết bị khác' natural. Glossary team=nhóm, device=thiết bị.",
+	"checks": {
+		"placeholders": "exactly one {device} argument, same as English; value parses (@formatjs/icu-messageformat-parser) and formats with intl-messageformat for the locale with device='cloud-node-1' and with the locale's own remote_another_device fallback",
+		"key_parity": "key set of the locale file equals en/ui.chat.sidebar_notes.json",
+		"plurals": "none in English or the target; none expected",
+		"register": "lowercase status clause, no full stop, as the context sidecar requires; the sr-only list joiner is listSeparator(), not part of the value",
+		"bidi_controls": "no U+200E/U+200F/U+202A-202E/U+2066-2069 in the value",
+		"tooling": "at b89818ba5bac: generate.mjs --check, check-duplicates.mjs, context-parity.mjs, check-coverage.mjs rc=0; run-desktop-tests.mjs ur-activation (3/3), bidi-isolation (18/18), rtl-code-tokens (6/6), locale-parity (45/45) pass; ledger-check fails only on the 21 stale ui.chat.sidebar_notes hash/receipt findings this audit addresses",
+		"meaning_basis": "render sites read: chat-remote.ts remoteTeamDetachedClause (only binding.team_attached === false on a remote row with a team), chat-sidebar.tsx (flyout block line + sr-only clause after listSeparator()), team-avatar-bubble.tsx (tooltip second block line, wraps; no truncation). Intended meaning: the team the chat is bound to is not in force on that device - the chat runs without its brief - not a network disconnection."
+	},
+	"references": {
+		"glossary": "damianvtran/local-operator i18n/glossary.md sha256 ef07b446668778822d0ff4dcd7b380543456ddf7b08e060dce5818cb8fd6fdcd",
+		"style_guide": "damianvtran/local-operator i18n/style-guides/vi.md sha256 0a99f5643a262a1c1994f08746fab2473ade5946573eedf20c95107b40b9fa97"
+	},
+	"binding": "sha256 of on-disk bytes in the feat/team-attached-badge worktree at b89818ba5bac (clean tree): target src/i18n/catalogues/vi/ui.chat.sidebar_notes.json 892af0c2f52b44a51174b00062fa834ca129a7f25b8f0df6e7415d3992e3b259; English src/i18n/catalogues/en/ui.chat.sidebar_notes.json 52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa; context d11b48e10e8208030be591f03731f293d17eb07e8b95d9e3c37e5f1df85eff8b. Key set equals English.",
+	"scope": "PR #2313 r1: the one new key ui.chat.sidebar_notes.remote_team_detached; the namespace's other keys are unchanged and keep their prior audit (superseded rows). Static linguistic/mechanical audit; no rendered-fit sign-off.",
+	"en_sha256": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa",
+	"context_sha256": "d11b48e10e8208030be591f03731f293d17eb07e8b95d9e3c37e5f1df85eff8b",
+	"target_sha256": "892af0c2f52b44a51174b00062fa834ca129a7f25b8f0df6e7415d3992e3b259",
+	"sha256": {
+		"vi": "892af0c2f52b44a51174b00062fa834ca129a7f25b8f0df6e7415d3992e3b259",
+		"en": "52eed7723b81c9c100d0b640f4e4cfda4e0bcf148b5fe7066fa0328eb4bb6bfa"
+	}
+}

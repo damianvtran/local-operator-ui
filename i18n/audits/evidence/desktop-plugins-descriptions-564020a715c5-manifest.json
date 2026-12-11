@@ -1,0 +1,231 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins.descriptions",
+	"date": "2026-12-10",
+	"reviewed_worktree_base": "2a3c929f649816835e63d32fee676d65a37b255b",
+	"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.descriptions.json",
+		"sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+		"git_blob": "4fe141d3f0c8e985f6c22c2fb9e9d0b97b86a351"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.descriptions.context.json",
+		"sha256": "37c70a03eb8b29e8571037cbbd129521ae48e066cdc83ca466b65ee0faff281a",
+		"git_blob": "edaf7d514c5b5fe7ecbaba70584f64d2802ba848"
+	},
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins.descriptions/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"records": [
+		{
+			"locale": "es",
+			"instance": "564020a715c5-es",
+			"canonical_record": "i18n/audits/evidence/es/ui.plugins.descriptions/564020a715c5-es/record.json",
+			"receipt": "i18n/receipts/564020a715c5-es.json",
+			"receipt_sha256": "927cf88bf2087a885b1ebc74a31d54bac77f791a71a01128d42365be0aa2c2c5",
+			"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "es",
+			"instance": "d55d263261f7-plugins-descriptions-second-es",
+			"canonical_record": "i18n/audits/evidence/es/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-es/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-es.json",
+			"receipt_sha256": "3b7e5bf34fe1e4f8e13bb99e78a0bed7fa9d17ddb882e3c1808db11249a8c154",
+			"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"instance": "564020a715c5-fr",
+			"canonical_record": "i18n/audits/evidence/fr/ui.plugins.descriptions/564020a715c5-fr/record.json",
+			"receipt": "i18n/receipts/564020a715c5-fr.json",
+			"receipt_sha256": "8625409d476b9b4675fccf05247de4b20905d320238ba1703bc268349a5264ad",
+			"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"instance": "d55d263261f7-plugins-descriptions-second-fr",
+			"canonical_record": "i18n/audits/evidence/fr/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-fr/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-fr.json",
+			"receipt_sha256": "bc0ae8c14caee56d0e409d3274fcd690b8201a089bcc5f6013f472334d59e001",
+			"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"instance": "564020a715c5-hi",
+			"canonical_record": "i18n/audits/evidence/hi/ui.plugins.descriptions/564020a715c5-hi/record.json",
+			"receipt": "i18n/receipts/564020a715c5-hi.json",
+			"receipt_sha256": "dc91873428717627bc46e0cce513cad6d1c2773cb38b2b80f2ce7bd0b02d5669",
+			"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"instance": "d55d263261f7-plugins-descriptions-second-hi",
+			"canonical_record": "i18n/audits/evidence/hi/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-hi/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-hi.json",
+			"receipt_sha256": "415e26250ee64255a60a44e8a10474cf82117aa6b49c962ac010aa9438081847",
+			"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"instance": "564020a715c5-ru",
+			"canonical_record": "i18n/audits/evidence/ru/ui.plugins.descriptions/564020a715c5-ru/record.json",
+			"receipt": "i18n/receipts/564020a715c5-ru.json",
+			"receipt_sha256": "51beb26c2d8fdb5e34a7a9d72374693b1df36cfae92d6847bf736668c2d337ec",
+			"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"instance": "d55d263261f7-plugins-descriptions-second-ru",
+			"canonical_record": "i18n/audits/evidence/ru/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-ru/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ru.json",
+			"receipt_sha256": "f20a38f1a736d264bd02a516138d5c33e1f2150361ed3994f347d7ab327a2e0e",
+			"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"instance": "564020a715c5-ur",
+			"canonical_record": "i18n/audits/evidence/ur/ui.plugins.descriptions/564020a715c5-ur/record.json",
+			"receipt": "i18n/receipts/564020a715c5-ur.json",
+			"receipt_sha256": "b065651e34f9cc9a0d8c567dd43c049890922c4e7cd64878179ba48a59437bc5",
+			"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"instance": "d55d263261f7-plugins-descriptions-second-ur",
+			"canonical_record": "i18n/audits/evidence/ur/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-ur/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ur.json",
+			"receipt_sha256": "30fe33f45db68801741cb057268eb53c2d587d20029d42377cf5b3ece8e93776",
+			"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"instance": "564020a715c5-vi",
+			"canonical_record": "i18n/audits/evidence/vi/ui.plugins.descriptions/564020a715c5-vi/record.json",
+			"receipt": "i18n/receipts/564020a715c5-vi.json",
+			"receipt_sha256": "acacd4629728467e2fc2e9bc9830239fe435937e459631b033e17905c566f30a",
+			"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"instance": "d55d263261f7-plugins-descriptions-second-vi",
+			"canonical_record": "i18n/audits/evidence/vi/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-vi/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-vi.json",
+			"receipt_sha256": "615d773bb6f52656af432d953c67437cab1d69ebea7ebbd1c1d97a0bb2deb31e",
+			"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "564020a715c5-zh-CN",
+			"canonical_record": "i18n/audits/evidence/zh-CN/ui.plugins.descriptions/564020a715c5-zh-CN/record.json",
+			"receipt": "i18n/receipts/564020a715c5-zh-CN.json",
+			"receipt_sha256": "66465fda2d40f49199f9263bd5420a19e5d9eba3eba7c4eb939c3baf9e3dacb0",
+			"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "d55d263261f7-plugins-descriptions-second-zh-CN",
+			"canonical_record": "i18n/audits/evidence/zh-CN/ui.plugins.descriptions/d55d263261f7-plugins-descriptions-second-zh-CN/record.json",
+			"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-zh-CN.json",
+			"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
+			"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		}
+	]
+}

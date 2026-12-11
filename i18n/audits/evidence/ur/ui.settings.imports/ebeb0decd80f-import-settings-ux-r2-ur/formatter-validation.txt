@@ -1,0 +1,10 @@
+Node v24.22.1; ICU 78.3; CLDR 48.0; product 03b0af59d3cc2b8260c0e6bdfb1329190997e33f
+source 1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092; context 3281bd5c237e0d9133fb65083602c53bee92510a55678991058af15552dc60c0; Urdu 8bea8a2f3c6b544dc15b2a489ca011a6407414acb867e4e9283873d0023e4a4e (7696 bytes)
+Exact reversal verified: three Urdu replacements only; R1 109d8c02d9c7fa17bfbb9e165d341528ac57985594d8fee99beb30ab7c5d1dcd; 78/78 key parity.
+ui.settings.imports.clear_all: logical "دکھائے گئے سیشنوں سے نشان ہٹائیں"; visual LTR codepoint order "ﮟﯿﺋﺎﭩﮨ ﻥﺎﺸﻧ ﮯﺳ ﮞﻮﻨﺸﯿﺳ ﮯﺌﮔ ﮯﺋﺎﮭﮐﺩ"
+ui.settings.imports.select_all: logical "تمام دکھائے گئے سیشن چنیں"; visual LTR codepoint order "ﮟﯿﻨﭼ ﻦﺸﯿﺳ ﮯﺌﮔ ﮯﺋﺎﮭﮐﺩ ﻡﺎﻤﺗ"
+progress 0/1: logical "اب تک: 0، کل: 1 سیشن"; visual LTR codepoint order "ﻦﺸﯿﺳ 1 :ﻞﮐ ،0 :ﮏﺗ ﺏﺍ"
+progress 1/2: logical "اب تک: 1، کل: 2 سیشن"; visual LTR codepoint order "ﻦﺸﯿﺳ 2 :ﻞﮐ ،1 :ﮏﺗ ﺏﺍ"
+progress 2/5: logical "اب تک: 2، کل: 5 سیشن"; visual LTR codepoint order "ﻦﺸﯿﺳ 5 :ﻞﮐ ،2 :ﮏﺗ ﺏﺍ"
+progress 872/1234: logical "اب تک: 872، کل: 1,234 سیشن"; visual LTR codepoint order "ﻦﺸﯿﺳ 1,234 :ﻞﮐ ،872 :ﮏﺗ ﺏﺍ"
+PASS: 3 fixed keys, 6 actual formatter/FriBidi samples, no other Urdu changes, sealed inputs unchanged.

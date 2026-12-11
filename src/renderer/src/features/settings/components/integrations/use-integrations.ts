@@ -472,6 +472,10 @@ export type UseIntegrations = {
 	enabled: boolean;
 	/** Which route is serving the document. */
 	route: "catalog" | "session" | null;
+	/** The requested cwd, not the backend's resolved absolute `document.cwd`. */
+	catalogCwd: string | null;
+	/** Hold paired shelf reads until the folder is known (or has fallen back). */
+	resolvingCwd: boolean;
 	/** The session the fallback route is reading, when it is one. */
 	sessionId: string | null;
 	/** The conversation the fallback BORROWED, so the page can say which. */
@@ -1064,6 +1068,8 @@ export function useIntegrations({
 	return {
 		enabled: route !== null,
 		route,
+		catalogCwd: cwd,
+		resolvingCwd: route === "catalog" && (resolvingCwd || refusedFolder),
 		sessionId: route === "catalog" ? overlay : readSessionId,
 		borrowed,
 		noConversation: route === "session" && !readSessionId && !rosterLoading,

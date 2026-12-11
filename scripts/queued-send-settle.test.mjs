@@ -177,6 +177,9 @@ function makeRuntime() {
 		return out;
 	};
 	runtime.rerender = rerender;
+	runtime.unmount = () => {
+		for (const cell of cells) cell.cleanup?.();
+	};
 	const slot = () => {
 		const index = cursor++;
 		if (!cells[index]) cells[index] = {};
@@ -303,7 +306,11 @@ const openFrame = (sessionId) =>
 		gap: true,
 		watch_ttl_seconds: 45,
 	});
-const snapshotFrame = (sessionId, entries, { streaming }) =>
+const snapshotFrame = (
+	sessionId,
+	entries,
+	{ streaming, hasMore = false, legacy = false },
+) =>
 	frameOf(sessionId, "snapshot", {
 		frontend: {
 			state_version: 1,
@@ -344,11 +351,16 @@ const snapshotFrame = (sessionId, entries, { streaming }) =>
 				attention: null,
 			},
 		},
-		history: { entries, has_more: false, cursor_missing: false },
+		history: { entries, has_more: hasMore, cursor_missing: false },
 		cold: false,
-		cold_reason: null,
+		...(legacy ? {} : { cold_reason: null }),
 	});
 const ending = (sessionId, type) => frameOf(sessionId, "event", { type });
+const userStart = (sessionId, { id, payload }) =>
+	frameOf(sessionId, "event", {
+		type: "message_start",
+		message: { id, ...payload },
+	});
 
 function deliver(frame) {
 	const active = subscriptions.filter((entry) => !entry.disposed).at(-1);
@@ -399,10 +411,16 @@ function reset() {
 		park: false,
 		parked: [],
 		answer: undefined,
+		tail: SHORT,
+		tailHasMore: false,
 	};
 	globalThis.__settleHistory = (request) => {
 		if (request.aroundId === undefined)
-			return { entries: SHORT, has_more: false, cursor_missing: false };
+			return {
+				entries: owner.tail,
+				has_more: owner.tailHasMore,
+				cursor_missing: false,
+			};
 		const respond = () => {
 			if (owner.answer) return owner.answer(request);
 			const entries = owner.recorded.get(request.aroundId);
@@ -432,6 +450,9 @@ async function mount(sessionIdOf = () => SESSION_A) {
 	runtime.rerender();
 	return {
 		transcript: () => handle.transcript,
+		status: () => handle.status,
+		getReceipt: () => handle.getReceipt(),
+		unmount: () => runtime.unmount(),
 		row: (id) => handle.transcript.records.find((record) => record.id === id),
 		users: () =>
 			handle.transcript.records
@@ -442,9 +463,9 @@ async function mount(sessionIdOf = () => SESSION_A) {
 }
 
 /** Open a session's stream with the pre-send exchange, owner as stated. */
-async function open(sessionId, entries, streaming) {
+async function open(sessionId, entries, streaming, hasMore = false) {
 	deliver(openFrame(sessionId));
-	deliver(snapshotFrame(sessionId, entries, { streaming }));
+	deliver(snapshotFrame(sessionId, entries, { streaming, hasMore }));
 	await pump();
 }
 
@@ -588,6 +609,336 @@ test("a session switch mid-read drops the late answer, and the new pane's ending
 	assert.equal(anchoredReads().length, 2);
 });
 
+test("returning to a BUSY owner repairs a pinned opener beyond the loaded window", async (t) => {
+	for (const pageInSnapshot of [true, false]) {
+		await t.test(
+			pageInSnapshot ? "snapshot tail" : "reconciled tail",
+			async (t) => {
+				reset();
+				const opener = row(
+					SEND_ID,
+					at(15, 46, 0),
+					"user",
+					"the opening question",
+				);
+				const later = row(
+					LATER_ID,
+					at(20, 59, 0),
+					"user",
+					"a much later question",
+				);
+				const latest = row(
+					"a-latest",
+					at(21, 0, 0),
+					"assistant",
+					"the latest answer",
+				);
+				let now = opener.ts * 1000;
+				t.mock.method(Date, "now", () => now);
+				const pane = await mount();
+				owner.tail = [];
+				await open(SESSION_A, [], false);
+				press(SESSION_A, SEND_ID, now);
+				await pump();
+				assert.deepEqual(
+					pane.users(),
+					[SEND_ID],
+					"no older row can bound the opener",
+				);
+				assert.equal(pane.row(SEND_ID).ts, now);
+				pane.unmount();
+
+				// The opener became durable while away; the bounded history has moved past it.
+				owner.recorded.set(SEND_ID, [opener]);
+				owner.tail = [later, latest];
+				owner.tailHasMore = true;
+				now = at(21, 0, 2);
+				const revisit = await mount();
+				t.after(revisit.unmount);
+				assert.equal(
+					revisit.row(SEND_ID).ts,
+					opener.ts * 1000,
+					"retained paint",
+				);
+				const requestsBeforeReopen = requests.length;
+				await open(
+					SESSION_A,
+					pageInSnapshot ? owner.tail : [],
+					true,
+					pageInSnapshot,
+				);
+
+				assert.deepEqual(
+					revisit.transcript().records.map(({ id }) => id),
+					[SEND_ID, LATER_ID, latest.id],
+					"the latest answer, not the 3:46 opener, belongs at the tail while busy",
+				);
+				assert.equal(revisit.row(SEND_ID).ts, opener.ts * 1000);
+				assert.equal(revisit.row(SEND_ID).provisional, undefined);
+				const reads = requests.slice(requestsBeforeReopen);
+				assert.equal(
+					reads.filter(({ aroundId }) => !aroundId).length,
+					pageInSnapshot ? 0 : 1,
+				);
+				assert.deepEqual(
+					reads
+						.filter(({ aroundId }) => aroundId)
+						.map(({ aroundId, limit }) => [aroundId, limit]),
+					[[SEND_ID, 12]],
+					"only the stale opener needs one bounded owner read",
+				);
+				assert.equal(revisit.transcript().oldestId, LATER_ID);
+				assert.equal(
+					revisit.transcript().hasMore,
+					true,
+					"earlier history stays pageable",
+				);
+				const queued = "still-queued";
+				press(SESSION_A, queued, now);
+				await open(SESSION_A, owner.tail, true, true);
+				assert.equal(revisit.transcript().records.at(-1).id, queued);
+				assert.equal(revisit.row(queued).local, true);
+				assert.equal(
+					anchoredReads(queued).length,
+					0,
+					"a fresh queued send costs no probe",
+				);
+			},
+		);
+	}
+});
+
+test("a busy reopen lets its tail walk carry the echo or seal before probing", async (t) => {
+	for (const scenario of ["modern", "legacy", "outside the walk", "no echo"]) {
+		await t.test(scenario, async (t) => {
+			reset();
+			let now = PRESS;
+			t.mock.method(Date, "now", () => now);
+			const pane = await mount();
+			await open(SESSION_A, PRE_SEND, true);
+			const hasEcho = scenario !== "no echo";
+			if (hasEcho) press(SESSION_A, SEND_ID, PRESS);
+			await pump();
+			pane.unmount();
+
+			const beyondWalk = scenario === "outside the walk";
+			const newer =
+				beyondWalk || !hasEcho
+					? Array.from({ length: beyondWalk ? 900 : 200 }, (_, i) =>
+							row(`newer-${i}`, at(16, 0, i), "assistant", "durable tail"),
+						)
+					: NEXT_TURN;
+			const journal = [...PRE_SEND, ...(hasEcho ? [SEND_ROW] : []), ...newer];
+			owner.recorded.set(SEND_ID, [SEND_ROW]);
+			const respond = globalThis.__settleHistory;
+			let release;
+			globalThis.__settleHistory = (request) => {
+				if (request.aroundId) return respond(request);
+				const { beforeId, limit } = request;
+				const end = beforeId
+					? journal.findIndex(({ id }) => id === beforeId)
+					: journal.length;
+				assert.ok(end > 0);
+				const start = Math.max(0, end - limit);
+				const result = {
+					entries: journal.slice(start, end),
+					has_more: start > 0,
+					cursor_missing: false,
+				};
+				if (beforeId) return result;
+				return new Promise((resolve) => {
+					release = () => resolve(result);
+				});
+			};
+			now = at(21, 0, 2);
+			const revisit = await mount();
+			t.after(revisit.unmount);
+			const start = requests.length;
+			deliver(openFrame(SESSION_A));
+			const snapshot = snapshotFrame(
+				SESSION_A,
+				beyondWalk ? newer.slice(-100) : newer,
+				{
+					streaming: true,
+					hasMore: true,
+					legacy: scenario === "legacy",
+				},
+			);
+			deliver(snapshot);
+			await pump();
+			assert.equal(typeof release, "function", "the already-owed walk started");
+			const whileParked = requests.slice(start).map(({ aroundId }) => aroundId);
+			release();
+			await pump();
+
+			assert.deepEqual(
+				whileParked,
+				[undefined],
+				"no competing probe while the tail is parked",
+			);
+			const reads = requests.slice(start);
+			assert.deepEqual(
+				reads.map(({ aroundId }) => aroundId),
+				beyondWalk
+					? [undefined, undefined, undefined, undefined, undefined, SEND_ID]
+					: !hasEcho
+						? [undefined, undefined, undefined] // Three ordinary pages cover the 202 disjoint rows.
+						: [undefined],
+				"only an echo beyond the walk needs an anchor",
+			);
+			assert.equal(revisit.transcript().records.at(-1).id, newer.at(-1).id);
+			if (hasEcho) {
+				assert.equal(revisit.row(SEND_ID).ts, DELIVERED);
+				assert.equal(revisit.row(SEND_ID).provisional, undefined);
+			}
+			if (beyondWalk) {
+				assert.equal(
+					revisit.transcript().records[0].id,
+					SEND_ID,
+					"the seal did not remove the opener",
+				);
+				assert.equal(revisit.transcript().oldestId, "newer-400");
+				assert.equal(
+					revisit.transcript().hasMore,
+					true,
+					"paging still enters the gap",
+				);
+				assert.equal(reads.at(-1).limit, 12);
+			}
+		});
+	}
+});
+
+test("verified resume paints at open and gives replay first right to the echo", async (t) => {
+	for (const mode of [
+		"split",
+		"batched",
+		"needs anchor",
+		"empty",
+		"filtered cutoff",
+	]) {
+		await t.test(mode, async (t) => {
+			reset();
+			const pane = await mount();
+			owner.tail = [];
+			await open(SESSION_A, [], false);
+			press(SESSION_A, SEND_ID, PRESS);
+			deliver(userStart(SESSION_A, SEND_ROW));
+			await pump();
+			assert.equal(pane.row(SEND_ID).provisional, true);
+			assert.equal(
+				pane.row(SEND_ID).local,
+				undefined,
+				"owner acknowledged delivery",
+			);
+			const cursor = seq;
+			pane.unmount();
+
+			owner.recorded.set(SEND_ID, [SEND_ROW]);
+			const revisit = await mount();
+			t.after(revisit.unmount);
+			const subscription = subscriptions.at(-1);
+			assert.equal(subscription.args.deltaResume, true);
+			assert.equal(subscription.args.afterSeq, cursor);
+			assert.equal(
+				revisit.row(SEND_ID).provisional,
+				true,
+				"instant cached paint",
+			);
+			const start = requests.length;
+			const carriesEcho = mode === "batched" || mode === "split";
+			const resume = openFrame(SESSION_A);
+			const replay = frameOf(SESSION_A, "event", {
+				type: "history_delta",
+				reset: carriesEcho,
+				messages: [...(carriesEcho ? [SEND_ROW] : []), REPLY, ...NEXT_TURN].map(
+					({ id, payload }) => ({ id, ...payload }),
+				),
+			});
+			const cutoff =
+				mode === "empty"
+					? cursor
+					: replay.seq + (mode === "filtered cutoff" ? 1 : 0);
+			deliver({
+				...resume,
+				seq: cutoff,
+				payload: { ...resume.payload, gap: false, delta_resumed: true },
+			});
+			if (mode !== "batched") {
+				await pump();
+				assert.equal(
+					revisit.status(),
+					"live",
+					"open promotes cached paint before replay",
+				);
+				assert.equal(revisit.getReceipt().seq, cursor);
+				assert.equal(
+					anchoredReads().length,
+					mode === "empty" ? 1 : 0,
+					"only a zero-length replay can probe from open alone",
+				);
+			}
+			if (mode !== "empty") {
+				deliver(replay);
+				await pump();
+				if (mode === "filtered cutoff") {
+					assert.equal(
+						anchoredReads().length,
+						0,
+						"the cutoff has not been received",
+					);
+					// A filtered last receipt is not sent. The ordered heartbeat
+					// is cursorless and must not advance the applied mark.
+					deliver({ type: "heartbeat", session_id: SESSION_A });
+					await pump();
+				}
+				assert.equal(revisit.getReceipt().seq, replay.seq);
+				assert.equal(revisit.transcript().records.at(-1).id, LATER_ID);
+				assert.deepEqual(revisit.users(), [SEND_ID, "u-1459", LATER_ID]);
+			}
+			if (!carriesEcho) assert.equal(revisit.row(SEND_ID).ts, DELIVERED);
+			assert.equal(revisit.row(SEND_ID).provisional, undefined);
+			assert.deepEqual(
+				requests.slice(start).map(({ aroundId, limit }) => [aroundId, limit]),
+				carriesEcho ? [] : [[SEND_ID, 12]],
+				"no ordinary history read on resume",
+			);
+		});
+	}
+});
+
+test("a replayed user start cannot move a durable opener to the tail", async (t) => {
+	reset();
+	const pane = await mount();
+	t.after(pane.unmount);
+	await open(SESSION_A, [SEND_ROW, ...NEXT_TURN], true);
+	const before = pane.transcript().records.map(({ id, ts }) => [id, ts]);
+	assert.equal(before[0][1], DELIVERED);
+	const requestCount = requests.length;
+
+	deliver(openFrame(SESSION_A));
+	deliver(userStart(SESSION_A, SEND_ROW));
+	await pump();
+	// The next bounded merge re-sorts without carrying the opener again.
+	deliver(
+		snapshotFrame(SESSION_A, [...NEXT_TURN, REPLY], {
+			streaming: true,
+			hasMore: true,
+		}),
+	);
+	await pump();
+	assert.deepEqual(
+		pane.transcript().records.map(({ id, ts }) => [id, ts]),
+		[before[0], [REPLY.id, REPLY.ts * 1000], ...before.slice(1)],
+		"a receipt is not a new journal timestamp, including when a later page re-sorts",
+	);
+	assert.equal(
+		requests.length,
+		requestCount,
+		"no history read for durable replay",
+	);
+});
+
 test("coming back to an IDLE owner asks once after the page, only when an echo is unsettled", async () => {
 	reset();
 	let sessionId = SESSION_A;
@@ -654,23 +1005,75 @@ test("a never-recorded echo is asked about a bounded number of times; a proven-u
 	assert.equal(pane.row(NEVER).local, true, "the row itself is untouched");
 });
 
-test("a 200 with no result is a failed read: nothing merges, nothing throws, the next ending asks again", async () => {
+test("an in-flight anchor cannot replace an echo already carried by a newer page", async (t) => {
 	reset();
 	const pane = await mount();
+	t.after(pane.unmount);
 	await open(SESSION_A, PRE_SEND, true);
 	press(SESSION_A, SEND_ID, PRESS);
-	await pump();
-	owner.answer = () => undefined;
+	owner.park = true;
 	deliver(ending(SESSION_A, "agent_end"));
 	await pump();
 	assert.equal(anchoredReads(SEND_ID).length, 1);
-	assert.equal(pane.row(SEND_ID).provisional, true);
-	owner.answer = undefined;
-	owner.recorded.set(SEND_ID, ANCHORED);
-	deliver(ending(SESSION_A, "agent_end"));
-	await pump();
-	assert.equal(anchoredReads(SEND_ID).length, 2);
+
+	await open(SESSION_A, [...PRE_SEND, SEND_ROW, REPLY], true);
 	assert.equal(pane.row(SEND_ID).ts, DELIVERED);
+	owner.recorded.set(SEND_ID, [row(SEND_ID, PRESS, "user", "older result")]);
+	for (const release of owner.parked.splice(0)) release();
+	await pump();
+	assert.equal(pane.row(SEND_ID).ts, DELIVERED);
+	assert.equal(pane.row(SEND_ID).text, "status report, please");
+	assert.equal(pane.transcript().records.at(-1).id, REPLY.id);
+});
+
+test("refused anchor windows never paint and the early read does not spend run-end retries", async (t) => {
+	for (const [label, answer] of [
+		["no result", undefined],
+		["cursor missing", { entries: [SEND_ROW, REPLY], cursor_missing: true }],
+		[
+			"not an owner user message",
+			{
+				entries: [row(SEND_ID, DELIVERED, "assistant", "wrong role"), REPLY],
+				cursor_missing: false,
+			},
+		],
+	]) {
+		await t.test(label, async (t) => {
+			reset();
+			t.mock.method(Date, "now", () => PRESS);
+			const pane = await mount();
+			t.after(pane.unmount);
+			owner.tail = [];
+			await open(SESSION_A, [], false);
+			press(SESSION_A, SEND_ID, PRESS);
+			owner.answer = () => answer;
+			await open(SESSION_A, NEXT_TURN, true, true);
+			await open(SESSION_A, NEXT_TURN, true, true);
+			assert.equal(anchoredReads(SEND_ID).length, 1, "one early attempt");
+			const unchanged = () => {
+				assert.equal(pane.row(SEND_ID).kind, "user");
+				assert.equal(pane.row(SEND_ID).local, true);
+				assert.equal(pane.row(SEND_ID).ts, PRESS);
+				assert.equal(
+					pane.row(REPLY.id),
+					undefined,
+					"refused page cannot paint its neighbors",
+				);
+			};
+			unchanged();
+			for (let pass = 1; pass < SETTLE_ECHO_MAX_PASSES; pass++) {
+				deliver(ending(SESSION_A, "agent_end"));
+				await pump();
+			}
+			unchanged();
+			owner.answer = undefined;
+			owner.recorded.set(SEND_ID, ANCHORED);
+			deliver(ending(SESSION_A, "agent_end"));
+			await pump();
+			assert.equal(anchoredReads(SEND_ID).length, 1 + SETTLE_ECHO_MAX_PASSES);
+			assert.equal(pane.row(SEND_ID).ts, DELIVERED);
+		});
+	}
 });
 
 test("an id a previous window already carried is not read again in the same pass", async () => {

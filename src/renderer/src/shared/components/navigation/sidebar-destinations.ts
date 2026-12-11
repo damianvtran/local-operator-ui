@@ -42,7 +42,7 @@ import {
 /*
  * Re-exported rather than redeclared: call sites and the node:test harness
  * import the model, not the DTO file, and there must be one spelling of the
- * ten ids in the client. `SIDEBAR_DESTINATION_IDS` is the READONLY tuple in
+ * ids in the client. `SIDEBAR_DESTINATION_IDS` is the READONLY tuple in
  * WIRE order, not a copy - a caller that sorted it would be sorting the wire
  * vocabulary. The display default is `DEFAULT_ORDER` below, typed against it.
  */
@@ -83,6 +83,7 @@ const DEFAULT_REGION_BY_ID: Record<SidebarDestinationId, SidebarRegion> = {
 	"team-bridge": "more",
 	"agent-hub": "more",
 	mesh: "more",
+	plugins: "more",
 };
 
 /**
@@ -108,12 +109,13 @@ const DEFAULT_ORDER = [
 	"team-bridge",
 	"agent-hub",
 	"mesh",
+	"plugins",
 ] as const satisfies readonly SidebarDestinationId[];
 
 /**
  * The default arrangement: Aida, Notifications, Library, Projects, Agents,
- * Browser visible, then Schedules, Team Bridge, Agent Hub and Mesh folded into
- * More.
+ * Browser visible, then Schedules, Team Bridge, Agent Hub, Mesh and Plugins
+ * folded into More.
  *
  * DERIVED from `DEFAULT_ORDER` and `DEFAULT_REGION_BY_ID`, so the default
  * order and the regions are one fact. Treat it as immutable:
@@ -141,7 +143,10 @@ const DEFAULT_RANK_BY_ID: ReadonlyMap<SidebarDestinationId, number> = new Map(
  * locally, so stripping it from the request is lossless on that backend.
  */
 export const CAPABILITY_GATED_IDS: ReadonlyMap<SidebarDestinationId, string> =
-	new Map([["notifications", "notifications"]]);
+	new Map([
+		["notifications", "notifications"],
+		["plugins", "plugins"],
+	]);
 
 /**
  * The layout to SEND: every capability-gated id the backend has not advertised
@@ -165,7 +170,7 @@ export function stripUnadvertisedIds(
 const KNOWN_IDS: ReadonlySet<string> = new Set(SIDEBAR_DESTINATION_IDS);
 
 /**
- * Whether `value` is one of the ten destination ids.
+ * Whether `value` is one of the known destination ids.
  *
  * A predicate rather than a throw or a cast because the input is the STORE's
  * content: an older file, a hand-edited preference or a future id this build
@@ -369,8 +374,14 @@ function insertMissingIntoRegion(
 	for (const id of DEFAULT_ORDER) {
 		if (DEFAULT_REGION_BY_ID[id] !== region) continue;
 		if (layout.visible.includes(id) || layout.more.includes(id)) continue;
-		const rank = DEFAULT_RANK_BY_ID.get(id) ?? 0;
 		const list = layout[region];
+		// First discovery belongs at the end of More, even if its previous
+		// default neighbor (Mesh) has been moved within or out of the fold.
+		if (id === "plugins") {
+			list.push(id);
+			continue;
+		}
+		const rank = DEFAULT_RANK_BY_ID.get(id) ?? 0;
 		let insertAfter = -1;
 		let predecessorRank = -1;
 		let insertBefore = -1;
@@ -398,7 +409,7 @@ function insertMissingIntoRegion(
 
 /**
  * Normalise whatever the store (or a caller's fixture) holds into a layout this
- * module guarantees: all ten ids, exactly once, in a stable order.
+ * module guarantees: all known ids, exactly once, in a stable order.
  *
  * The rules, and why each exists:
  *

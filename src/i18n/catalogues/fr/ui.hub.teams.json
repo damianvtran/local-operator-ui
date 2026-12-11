@@ -48,5 +48,10 @@
 	"ui.hub.teams.pulling": "Téléchargement…",
 	"ui.hub.teams.recency.created": "créée {when}",
 	"ui.hub.teams.recency.updated": "modifiée {when}",
+	"ui.hub.teams.subscription.description": "Si l’option est activée, les nouvelles équipes de cette organisation sont ajoutées à cet appareil. Si vous la désactivez, vous conservez les équipes existantes et leurs paramètres de mise à jour.",
+	"ui.hub.teams.subscription.label": "Ajouter automatiquement les nouvelles équipes",
+	"ui.hub.teams.subscription.load_failed": "Impossible de charger le paramètre d’importation automatique.",
+	"ui.hub.teams.subscription.loading": "Chargement du paramètre d’importation automatique…",
+	"ui.hub.teams.subscription.save_failed": "Impossible de confirmer la modification.",
 	"ui.hub.teams.unnamed_team": "cette équipe"
 }

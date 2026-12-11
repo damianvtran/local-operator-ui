@@ -96,11 +96,13 @@
  * file behind a GET.
  */
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
-
+import { Button, Tooltip } from "@shared/components/ui";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { USER_TEXT_ALIGN } from "@shared/i18n/user-text-dir";
 import { cn } from "@shared/lib/utils";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "../../canonical/canonical-transcript";
@@ -137,6 +139,34 @@ import {
 	useChildLaunchRow,
 	useChildTranscript,
 } from "./use-child-transcript";
+
+/**
+ * Optional lineage navigation controls folded into `RunChildReader`'s single
+ * consolidated header when hosted inside `RightCanvasSubagentBody`.
+ *
+ * Keeping lineage navigation inside the reader's own header avoids stacking a
+ * second chrome bar above it — which previously repeated `row.label` twice
+ * vertically separated by a redundant divider. Standalone callers omit this
+ * prop and keep the plain facts header unchanged.
+ */
+export type RunChildLineageNav = {
+	/** Ordered chain `[rootAncestor, ..., immediateParent]` for nested subagents. */
+	ancestors: readonly SubagentRow[];
+	/** Navigate to an ancestor subagent, passing its label for tab-title sync. */
+	onOpenChild: (id: string, label?: string) => void;
+	/** Zero-based index of this subagent among its siblings, or `-1` if absent. */
+	siblingIndex: number;
+	/** Total sibling count sharing the same parent; stepper shows when `> 1`. */
+	siblingCount: number;
+	/** Step to the previous sibling (`null` when already at the first sibling). */
+	onPrevSibling: (() => void) | null;
+	/** Step to the next sibling (`null` when already at the last sibling). */
+	onNextSibling: (() => void) | null;
+	/** Count of direct child subagents; jump button shows when `> 0`. */
+	childrenCount: number;
+	/** Descend straight into the first direct child (`null` when childless). */
+	onOpenFirstChild: (() => void) | null;
+};
 
 export type RunChildReaderProps = {
 	row: SubagentRow;
@@ -256,6 +286,12 @@ export type RunChildReaderProps = {
 	 * busy sentences and chord resolution. Defaults to `steer`, today's answer.
 	 */
 	busyDefault?: DeliveryMode;
+	/**
+	 * Optional lineage navigation controls folded into the consolidated reader
+	 * header (ancestor breadcrumbs, child jump, and sibling stepper). Omitted by
+	 * standalone callers that only render the facts header.
+	 */
+	lineageNav?: RunChildLineageNav;
 };
 
 /**
@@ -460,6 +496,7 @@ export const RunChildReader = ({
 	paneWidth,
 	messagingEnabled = false,
 	busyDefault = "steer",
+	lineageNav,
 }: RunChildReaderProps) => {
 	// One subscription for the reader and its children: every `t()` call in this
 	// subtree (`ReadOnlyFooter`, `QuietLine` bodies, the fold labels) is re-evaluated
@@ -772,6 +809,23 @@ export const RunChildReader = ({
 	 * so its state word agrees with the sub-agent noun (`RunRowKind`).
 	 */
 	const stateWord = childStateLabel(row, "subagent");
+	const ancestors = lineageNav?.ancestors ?? [];
+	const immediateParent =
+		ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
+	const showAncestors = ancestors.length > 0;
+	const showChildrenJump =
+		lineageNav != null &&
+		lineageNav.childrenCount > 0 &&
+		lineageNav.onOpenFirstChild !== null;
+	// Guard both lower and upper bounds so a swept cached row (`-1`) or an
+	// out-of-bounds standalone `lineageNav` never prints `0/N` or `N+1/N`.
+	const showSiblingStepper =
+		lineageNav != null &&
+		lineageNav.siblingIndex >= 0 &&
+		lineageNav.siblingIndex < lineageNav.siblingCount &&
+		lineageNav.siblingCount > 1;
+	const hasLineageControls =
+		showAncestors || showChildrenJump || showSiblingStepper;
 	return (
 		/*
 		 * `tabIndex={-1}`: programmatic focus only. A reader opened on a state with
@@ -784,33 +838,156 @@ export const RunChildReader = ({
 			className={cn("flex min-h-0 flex-1 flex-col")}
 		>
 			{/*
-			 * The facts row (`§5.2`): the roster row's grammar re-used as a page
-			 * header — state mark, label, then the numbers run. `model_label` is
-			 * read HERE and nowhere else in the product, which is the departure
-			 * §5.2 states: the roster row has no model segment, and the child's own
-			 * model is a fact about understanding a delegation.
+			 * Single consolidated reader header (`§5.2` + Right Canvas lineage):
+			 * optional subtle ancestor breadcrumb trail (strictly when nested,
+			 * without repeating the current subagent's label), primary status icon +
+			 * title + right-aligned child jump / sibling stepper row, and the muted
+			 * telemetry metadata row aligned cleanly under the title text (`ps-6`,
+			 * matching the 16px state icon + 8px gap). `model_label` is read HERE
+			 * and nowhere else in the product.
 			 */}
 			<div
+				data-run-child-reader-header=""
+				data-right-canvas-subagent-lineage={hasLineageControls ? "" : undefined}
 				className={cn(
-					"flex items-start gap-2 border-hairline border-b px-3 py-2",
+					"flex shrink-0 flex-col gap-0.5 border-hairline/40 border-b px-3 py-2",
+					showAncestors && "pt-1.5",
 				)}
 			>
-				<span className={cn("pt-0.5")}>
-					<SubagentStateIcon status={headerRow.status} />
-				</span>
-				<div className={cn("flex min-w-0 flex-1 flex-col gap-0.5")}>
-					<span
-						className={cn("min-w-0 truncate text-body-sm text-ink")}
-						title={headerRow.label}
+				{showAncestors && lineageNav && immediateParent && (
+					<nav
+						aria-label={t("ui.chat.run_details.pane_label")}
+						className="flex min-w-0 items-center text-ink-dim text-meta"
 					>
-						{headerRow.label}
-					</span>
-					<div className={cn("flex min-w-0 items-baseline gap-2")}>
-						<span className={cn("shrink-0 text-meta text-ink-muted")}>
-							{stateWord}
+						<Tooltip content={t("ui.canvas.right_strip.subagent_parent")}>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t("ui.canvas.right_strip.subagent_parent")}
+								onClick={() =>
+									lineageNav.onOpenChild(
+										immediateParent.id,
+										immediateParent.label,
+									)
+								}
+								className="-ms-1 size-6 shrink-0 text-ink-muted hover:text-ink [&_svg]:size-3.5"
+							>
+								<ChevronLeft aria-hidden="true" className="rtl:-scale-x-100" />
+							</Button>
+						</Tooltip>
+						<ol className="flex min-w-0 flex-1 items-center gap-0.5">
+							{ancestors.map((ancestor, index) => (
+								<li
+									key={ancestor.id}
+									className="flex min-w-0 items-center gap-0.5"
+								>
+									{index > 0 && (
+										<span aria-hidden="true" className="shrink-0 text-ink-dim">
+											/
+										</span>
+									)}
+									<button
+										type="button"
+										onClick={() =>
+											lineageNav.onOpenChild(ancestor.id, ancestor.label)
+										}
+										title={ancestor.label}
+										className={cn(
+											"inline-flex h-6 min-w-0 max-w-32 items-center rounded-xs px-1 text-ink-dim transition-colors hover:bg-row-hover hover:text-ink focus-visible:outline-offset-1!",
+											USER_CONTENT_CLASS,
+										)}
+									>
+										<span
+											dir="auto"
+											className={cn("truncate", USER_TEXT_ALIGN)}
+										>
+											{ancestor.label}
+										</span>
+									</button>
+								</li>
+							))}
+						</ol>
+					</nav>
+				)}
+
+				<div className="flex min-h-6 min-w-0 items-center justify-between gap-2">
+					<div className="flex min-w-0 flex-1 items-center gap-2">
+						<SubagentStateIcon status={headerRow.status} />
+						<span
+							dir="auto"
+							aria-current={hasLineageControls ? "page" : undefined}
+							className={cn(
+								"min-w-0 flex-1 truncate font-medium text-body-sm text-ink",
+								USER_TEXT_ALIGN,
+								USER_CONTENT_CLASS,
+							)}
+							title={headerRow.label}
+						>
+							{headerRow.label}
 						</span>
-						<NumberRun row={headerRow} includeModel={true} />
 					</div>
+
+					{(showChildrenJump || showSiblingStepper) && lineageNav && (
+						<div className="-me-1 flex shrink-0 items-center gap-1">
+							{showChildrenJump && lineageNav.onOpenFirstChild && (
+								<Button
+									variant="ghost"
+									size="sm"
+									onClick={lineageNav.onOpenFirstChild}
+									className="h-6 px-1.5 text-ink-muted text-meta hover:text-ink"
+								>
+									{t("ui.canvas.right_strip.subagent_children_count", {
+										count: lineageNav.childrenCount,
+									})}
+								</Button>
+							)}
+							{showSiblingStepper && (
+								<div className="flex items-center gap-0.5">
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										disabled={!lineageNav.onPrevSibling}
+										aria-label={t("ui.chat.run_details.previous_subagent")}
+										onClick={() => lineageNav.onPrevSibling?.()}
+										className="size-6 [&_svg]:size-3.5"
+									>
+										<ChevronLeft
+											aria-hidden="true"
+											className="rtl:-scale-x-100"
+										/>
+									</Button>
+									<span className="px-0.5 text-ink-dim text-meta tabular-nums">
+										{lineageNav.siblingIndex + 1}/{lineageNav.siblingCount}
+									</span>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										disabled={!lineageNav.onNextSibling}
+										aria-label={t("ui.chat.run_details.next_subagent")}
+										onClick={() => lineageNav.onNextSibling?.()}
+										className="size-6 [&_svg]:size-3.5"
+									>
+										<ChevronRight
+											aria-hidden="true"
+											className="rtl:-scale-x-100"
+										/>
+									</Button>
+								</div>
+							)}
+						</div>
+					)}
+				</div>
+
+				<div
+					data-run-child-reader-telemetry=""
+					className="flex min-w-0 items-baseline gap-2 ps-6"
+				>
+					<span className="shrink-0 text-ink-muted text-meta">{stateWord}</span>
+					<NumberRun
+						row={headerRow}
+						includeModel={true}
+						className="min-w-0 shrink"
+					/>
 				</div>
 			</div>
 

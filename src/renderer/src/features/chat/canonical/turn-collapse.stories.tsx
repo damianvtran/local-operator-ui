@@ -1847,11 +1847,9 @@ export const PeerMidCycle: Story = {
  * story rendered this shape (design's own finding, agent review round 1's frame
  * prerequisite), which is why the capture could not exist until this cell did.
  *
- * THE ROW IS THE ONE THE OPERATOR SAW: `session_mcp_unavailable` at level `info`
- * (`transcript-reducer.ts`'s `customRow`), the harness's MCP verdict - a
- * statement that paints and is NOT a boundary, which is why the vocabulary clause
- * alone cannot fix this shape and `nothingHasRunYet` is the clause that has to
- * (`scripts/turn-partition-predicate.test.mjs`, shape (b)).
+ * MCP recovery still paints but is NOT a boundary, so the vocabulary clause
+ * alone cannot fix this shape; `nothingHasRunYet` must. The fixture also carries
+ * an older backend's model-switch context, which must not paint at all.
  *
  * BUILT THROUGH THE LIVE DOOR, because that is the door a fresh conversation's
  * prefix row comes through: a harness custom has no live event of its own - the
@@ -1869,11 +1867,10 @@ export const PeerMidCycle: Story = {
  * empty preamble never condenses) and the reader's turn keeps its own bar over
  * its own work.
  */
-const MCP_WARNING =
-	"[session warning] MCP server 'minerva-qa' is unavailable: its tools are gone for now.\nReason: /mcp reauth minerva-qa — sign-in expired\nIts tools are not callable until the user restores it, and the agent should not retry them in a loop.";
-
-const FRESH_ANSWER =
-	"It is unavailable until you run the reauth command, so I will work without it.";
+const MCP_RECOVERY_NOTICE =
+	"[mcp recovery] MCP server 'example' is connected again.";
+const LEGACY_MODEL_SWITCH_CONTEXT =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).\nThis applies from now on.";
 
 const freshConversationTurn = (): TranscriptState => {
 	let state = applyEvent(
@@ -1882,9 +1879,14 @@ const freshConversationTurn = (): TranscriptState => {
 			type: "history_delta",
 			messages: [
 				{
+					id: "model-switch-context",
+					custom_type: "session_model_switch",
+					details: { text: LEGACY_MODEL_SWITCH_CONTEXT },
+				},
+				{
 					id: "w1",
-					custom_type: "session_mcp_unavailable",
-					details: { text: MCP_WARNING },
+					custom_type: "session_mcp_recovery",
+					details: { text: MCP_RECOVERY_NOTICE },
 				},
 			],
 		},
@@ -1903,7 +1905,7 @@ const freshConversationTurn = (): TranscriptState => {
 	);
 	return applyEvent(
 		state,
-		{ type: "message_end", message: assistantMessage("a1", FRESH_ANSWER) },
+		{ type: "message_end", message: assistantMessage("a1", ANSWER) },
 		TS + 10_000,
 	);
 };
@@ -1916,7 +1918,7 @@ export const FreshConversation: Story = {
 	render: () => (
 		<Frame
 			transcript={freshConversationTurn()}
-			caption="A fresh conversation — the harness's MCP warning above the reader's own first message and a short answer."
+			caption="A fresh conversation — MCP recovery stays visible, but the earlier model switch is not a transcript row."
 		/>
 	),
 };
@@ -3641,16 +3643,13 @@ const SequentialWakesGroupedFrame = () => {
 				},
 			},
 			{
-				id: "sw-s-mcp",
+				id: "sw-s-recovery",
 				ts: baseS + 1,
 				type: "message",
 				payload: {
 					kind: "custom",
-					custom_type: "session_mcp_unavailable",
-					level: "warning",
-					details: {
-						text: "MCP server unavailable for this session.",
-					},
+					custom_type: "session_mcp_recovery",
+					details: { text: MCP_RECOVERY_NOTICE },
 				},
 			},
 		];
@@ -3817,7 +3816,7 @@ const SequentialWakesGroupedFrame = () => {
 			<section className="flex max-w-[760px] flex-col gap-2">
 				<p className="text-ink-dim text-meta">
 					Collapsed: opening Wake + MCP notice + 6 periodic wakes grouped into
-					one bar + quiet gap anchor + answering wake + report:
+					one bar + compact spacing + answering wake + report:
 				</p>
 				<div
 					ref={collapsedRef}
@@ -4003,8 +4002,8 @@ const WakeLargeGapLiveFrame = () => {
 	return (
 		<div className="flex flex-col gap-4 bg-canvas p-6 text-ink">
 			<p className="text-ink-dim text-meta">
-				Wake 1 ran 3 hours ago (Wake · worked 5s), followed by a quiet 24px
-				timestamp anchor and a live shimmering Wake 2 starting fresh at 0s:
+				Wake 1 ran 3 hours ago (Wake · worked 5s), followed by a separate live
+				Wake 2 starting fresh at 0s, with compact spacing:
 			</p>
 			<div
 				ref={ref}

@@ -1020,21 +1020,45 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	margin-block-end: 4px;
 	border-radius: var(--radius-md, 6px);
 }
-/* Opaque `/browser` route omnibox hover (glass off): lifts monotonically on
- * all 41 dark themes (5% ink into elevated; min ΔE00 2.57, 0 recessions,
- * resolving `arcade`'s 1.00:1 no-op) and applies a gentle 2% ink step on all
- * 18 light themes that stays strictly brighter than `surface` (0 polarity flips). */
-html.dark:not([data-glass~="sidebar"]):not([data-glass~="pane"])
-	[data-browser-omnibox][data-surface-ground="surface"]:not(
-		[data-disabled="true"]
-	):not(:has([data-lo-input]:focus-visible)):hover {
-	background-color: color-mix(in srgb, var(--lo-ink) 5%, var(--lo-elevated));
+/* Browser chrome gets two ink steps off the host ground: a firm current tab
+ * and a quieter address field. Mixing toward palette ink lifts dark fills and
+ * deepens light ones, unlike hopping to `elevated` in both schemes. */
+[data-browser-pill-tab] {
+	--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 15%, var(--lo-surface));
 }
-html:not(.dark):not([data-glass~="sidebar"]):not([data-glass~="pane"])
-	[data-browser-omnibox][data-surface-ground="surface"]:not(
-		[data-disabled="true"]
-	):not(:has([data-lo-input]:focus-visible)):hover {
-	background-color: color-mix(in srgb, var(--lo-ink) 2%, var(--lo-elevated));
+[data-browser-omnibox] {
+	--browser-omnibox-ground: var(--lo-canvas);
+	--browser-omnibox-rest-weight: 7%;
+	--browser-omnibox-aim-weight: 9%;
+	/* A muted URL path and placeholder must stay readable on the new fill. */
+	--browser-omnibox-secondary: color-mix(
+		in srgb,
+		var(--lo-ink) 30%,
+		var(--lo-ink-dim)
+	);
+}
+[data-browser-omnibox][data-surface-ground="surface"] {
+	--browser-omnibox-ground: var(--lo-surface);
+}
+[data-browser-omnibox][data-surface-ground="elevated"] {
+	--browser-omnibox-ground: var(--lo-elevated);
+}
+[data-browser-omnibox]:not([data-disabled="true"]) {
+	--browser-omnibox-weight: var(--browser-omnibox-rest-weight);
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) var(--browser-omnibox-weight),
+		var(--browser-omnibox-ground)
+	);
+	&:is(:hover, :has([data-lo-input]:focus-visible)) {
+		--browser-omnibox-weight: var(--browser-omnibox-aim-weight);
+	}
+	& [data-lo-input]::placeholder {
+		color: var(--browser-omnibox-secondary);
+	}
+	&:has([data-lo-input]:focus-visible) {
+		outline-color: var(--browser-omnibox-focus, var(--lo-accent));
+	}
 }
 /* The route chrome holds the 40px pill tab strip plus the 40px URL bar on
  * `bg-surface`; reserving both rows while pending keeps 0px vertical shift. */
@@ -2702,6 +2726,7 @@ html [data-right-canvas-tab][role="tab"]:focus-visible {
 html [data-browser-pill-tab] button:focus-visible,
 html [data-browser-pill-tab] [role="tab"]:focus-visible {
 	outline-offset: -2px;
+	outline-color: var(--browser-tab-accent, var(--lo-accent));
 }
 /* The pill omnibox owns the unified focus outline via `:has([data-lo-input]:focus-visible)`;
  * clear the inner input's unlayered outline so the pill never renders a double ring. */
@@ -4672,67 +4697,57 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Pill omnibox, find pill, and concentric empty-state discs over Window glass:
- * scoped to `/browser`'s outer shell chrome (both `Sidebars only` and `Full app`)
- * and glass panes only (never narrow solid overlay sheets), with a subtle hover
- * step and input-scoped focus deepening. */
+/* Browser chrome in a translucent region uses the same polarity, but mixes
+ * with transparency so the material still shows through. The inset outline
+ * and secondary text need more ink over a composite than on the solid ground. */
+:is(
+		html[data-glass~="sidebar"] [data-browser-route-chrome],
+		html[data-glass~="pane"]
+			:is([data-browser-route-chrome], [data-glass-region="pane"])
+	) {
+	--browser-glass-accent: color-mix(
+		in srgb,
+		var(--lo-ink) 35%,
+		var(--lo-accent)
+	);
+	&[data-browser-route-chrome] [data-browser-pill-tab] {
+		--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 11%, transparent);
+		&[data-active="true"] {
+			--browser-tab-accent: var(--browser-glass-accent);
+			--browser-tab-ink-dim: color-mix(
+				in srgb,
+				var(--lo-ink) 20%,
+				var(--lo-ink-dim)
+			);
+		}
+	}
+	& [data-browser-omnibox] {
+		--browser-omnibox-ground: transparent;
+		--browser-omnibox-aim-weight: 8%;
+		--browser-omnibox-secondary: color-mix(
+			in srgb,
+			var(--lo-ink) 55%,
+			var(--lo-ink-dim)
+		);
+		--browser-omnibox-focus: var(--browser-glass-accent);
+	}
+}
+/* Find and the empty-state discs keep their shared glass field treatment. */
 html[data-glass~="sidebar"]
 	[data-browser-route-chrome]
-	:is(
-		[data-browser-omnibox]:not([data-disabled="true"]),
-		[data-browser-find-input]
-	),
+	[data-browser-find-input],
 html[data-glass~="pane"]
 	:is(
 		[data-browser-route-chrome],
 		[data-workspace-browser],
 		[data-glass-region="pane"]
 	)
-	:is(
-		[data-browser-omnibox]:not([data-disabled="true"]),
-		[data-browser-find-input]
-	),
+	[data-browser-find-input],
 html[data-glass~="pane"] [data-workspace-browser] [data-browser-emblem-disc],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-field) * 100%),
-		transparent
-	);
-}
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-omnibox]:not([data-disabled="true"]):hover,
-html[data-glass~="pane"]
-	:is(
-		[data-browser-route-chrome],
-		[data-workspace-browser],
-		[data-glass-region="pane"]
-	)
-	[data-browser-omnibox]:not([data-disabled="true"]):hover {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc((var(--lo-glass-a-field) + 0.03) * 100%),
-		transparent
-	);
-}
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-omnibox]:not([data-disabled="true"]):has(
-		[data-lo-input]:focus-visible
-	),
-html[data-glass~="pane"]
-	:is(
-		[data-browser-route-chrome],
-		[data-workspace-browser],
-		[data-glass-region="pane"]
-	)
-	[data-browser-omnibox]:not([data-disabled="true"]):has(
-		[data-lo-input]:focus-visible
-	) {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
 		transparent
 	);
 }
@@ -5074,15 +5089,11 @@ html[data-glass~="canvas"]
 	[data-glass-selected] {
 	background-color: var(--color-row-selected);
 }
-/* Active pill tabs in the outer 40px shell top bar (both docked Right Canvas
- * and `/browser` route) use the same translucent selected-row ink veil as the
- * left sidebar's active row so they blend seamlessly over shell glass. */
+/* The docked Right Canvas shell tabs keep their shared selected-row veil.
+ * Browser route tabs take their own stronger chrome step above. */
 html[data-glass~="sidebar"]
 	[data-workspace-header]
-	[data-right-canvas-tab][data-glass-selected],
-html[data-glass~="sidebar"]
-	[data-browser-route-chrome]
-	[data-browser-pill-tab][data-glass-selected] {
+	[data-right-canvas-tab][data-glass-selected] {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),

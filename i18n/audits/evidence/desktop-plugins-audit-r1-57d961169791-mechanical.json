@@ -1,0 +1,532 @@
+{
+  "namespace": "ui.plugins",
+  "base": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+  "head": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.plugins.json",
+    "sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.plugins.context.json",
+    "sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+  },
+  "manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "glossary": {
+    "path": "i18n/glossary.md",
+    "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+  },
+  "glossaryRevision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "416481f3a89a",
+    "model": "openai/gpt-6.2-sol",
+    "fallback": null,
+    "identitySource": "displayed translator provenance; digest claims cross-checked independently"
+  },
+  "engine": {
+    "node": "v24.22.1",
+    "icu": "78.3",
+    "cldr": "48.0",
+    "bidi": "fribidi (GNU FriBidi) 1.0.16",
+    "freshGeneratedSha256": "710e1a5eb23b99a51cec27dbce26b3cbd9ab4b9aace68a1220d6a135d8303cc8"
+  },
+  "keyCount": 21,
+  "sourceArgumentShape": {
+    "ui.plugins.install_error": {
+      "name": "plain ICU argument (typed string)"
+    }
+  },
+  "sourcePluralSelectCount": 0,
+  "sourceMarkupCount": 0,
+  "numericWidthBudgets": 0,
+  "shortKeys": [
+    "ui.plugins.title",
+    "ui.plugins.install",
+    "ui.plugins.installing",
+    "ui.plugins.manage_sign_in",
+    "ui.plugins.manage_key",
+    "ui.plugins.setup_instructions",
+    "ui.plugins.disabled",
+    "ui.plugins.microsoft_setup"
+  ],
+  "targets": {
+    "fr": {
+      "path": "src/i18n/catalogues/fr/ui.plugins.json",
+      "sha256": "0004ab2ae81ac7286dddbe5818a1a13d5f0b954189e0c6d68da4a17553562f91",
+      "style": {
+        "path": "i18n/style-guides/fr.md",
+        "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "Intégrations",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "one",
+        "many",
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "fr-FR",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "Plug-ins",
+          "graphemes": 8,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "Installer",
+          "graphemes": 9,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "Installation…",
+          "graphemes": 13,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "Gérer la connexion",
+          "graphemes": 18,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "Gérer la clé",
+          "graphemes": 12,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "Guide de configuration",
+          "graphemes": 22,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "Désactivé",
+          "graphemes": 9,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "Configurer dans le chat",
+          "graphemes": 23,
+          "englishGraphemes": 14
+        }
+      }
+    },
+    "es": {
+      "path": "src/i18n/catalogues/es/ui.plugins.json",
+      "sha256": "ee7377aeca0cb9bca87330b7c4776dd23233260a34730d726b9c9c63ae3fd648",
+      "style": {
+        "path": "i18n/style-guides/es.md",
+        "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "Integraciones",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "one",
+        "many",
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "es-MX",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "Complementos",
+          "graphemes": 12,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "Instalar",
+          "graphemes": 8,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "Instalando…",
+          "graphemes": 11,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "Gestionar inicio de sesión",
+          "graphemes": 26,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "Gestionar clave",
+          "graphemes": 15,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "Guía de configuración",
+          "graphemes": 21,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "Desactivado",
+          "graphemes": 11,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "Configurar en el chat",
+          "graphemes": 21,
+          "englishGraphemes": 14
+        }
+      }
+    },
+    "zh-CN": {
+      "path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+      "sha256": "59f1940dc166e79a52d6fa94c2157378c217927e757660893c1b4531d4902767",
+      "style": {
+        "path": "i18n/style-guides/zh-CN.md",
+        "sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "集成",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "zh-Hans-CN",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "插件",
+          "graphemes": 2,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "安装",
+          "graphemes": 2,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "正在安装……",
+          "graphemes": 6,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "管理登录",
+          "graphemes": 4,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "管理密钥",
+          "graphemes": 4,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "配置指南",
+          "graphemes": 4,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "已停用",
+          "graphemes": 3,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "在对话中配置",
+          "graphemes": 6,
+          "englishGraphemes": 14
+        }
+      }
+    },
+    "ru": {
+      "path": "src/i18n/catalogues/ru/ui.plugins.json",
+      "sha256": "b4c831afa54820632e7fdeea9a6318071332d08ddb1de2f493fee29aa48835df",
+      "style": {
+        "path": "i18n/style-guides/ru.md",
+        "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "Интеграции",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "one",
+        "few",
+        "many",
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "ru-RU",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "Плагины",
+          "graphemes": 7,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "Установить",
+          "graphemes": 10,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "Установка…",
+          "graphemes": 10,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "Управлять входом",
+          "graphemes": 16,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "Управлять ключом",
+          "graphemes": 16,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "Как настроить",
+          "graphemes": 13,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "Отключён",
+          "graphemes": 8,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "Настроить в чате",
+          "graphemes": 16,
+          "englishGraphemes": 14
+        }
+      }
+    },
+    "vi": {
+      "path": "src/i18n/catalogues/vi/ui.plugins.json",
+      "sha256": "84ef5c80c132f790e40357a41f85a9a54335fbfcfafb479ba4c978887856f89b",
+      "style": {
+        "path": "i18n/style-guides/vi.md",
+        "sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "Tích hợp",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "vi-VN",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "Phần bổ trợ",
+          "graphemes": 11,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "Cài đặt",
+          "graphemes": 7,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "Đang cài…",
+          "graphemes": 9,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "Quản lý đăng nhập",
+          "graphemes": 17,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "Quản lý khóa",
+          "graphemes": 12,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "Hướng dẫn thiết lập",
+          "graphemes": 19,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "Đã tắt",
+          "graphemes": 6,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "Thiết lập qua trò chuyện",
+          "graphemes": 24,
+          "englishGraphemes": 14
+        }
+      }
+    },
+    "ur": {
+      "path": "src/i18n/catalogues/ur/ui.plugins.json",
+      "sha256": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e",
+      "style": {
+        "path": "i18n/style-guides/ur.md",
+        "sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+      },
+      "direction": "rtl",
+      "exactIntegrationsLabel": "انٹیگریشنز",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "one",
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "ur-PK",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "پلگ اِنز",
+          "graphemes": 7,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "انسٹال کریں",
+          "graphemes": 11,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "انسٹال ہو رہا ہے…",
+          "graphemes": 17,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "سائن ان کا نظم کریں",
+          "graphemes": 19,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "کلید کا نظم کریں",
+          "graphemes": 16,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "سیٹ اپ کی ہدایات",
+          "graphemes": 16,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "غیر فعال",
+          "graphemes": 8,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "چیٹ میں سیٹ اپ کریں",
+          "graphemes": 19,
+          "englishGraphemes": 14
+        }
+      },
+      "rtlProbes": {
+        "ui.plugins.install_error": {
+          "tokens": [
+            "Linear (CRM) / v2"
+          ],
+          "runtimeArgumentIsolation": true,
+          "checkedBy": "FriBidi UTF-8 logical→visual under RTL; not native app rendering"
+        },
+        "ui.plugins.google_verification": {
+          "tokens": [
+            "Google",
+            "OAuth"
+          ],
+          "runtimeArgumentIsolation": false,
+          "checkedBy": "FriBidi UTF-8 logical→visual under RTL; not native app rendering"
+        },
+        "ui.plugins.microsoft_unavailable": {
+          "tokens": [
+            "Outlook"
+          ],
+          "runtimeArgumentIsolation": false,
+          "checkedBy": "FriBidi UTF-8 logical→visual under RTL; not native app rendering"
+        }
+      }
+    },
+    "hi": {
+      "path": "src/i18n/catalogues/hi/ui.plugins.json",
+      "sha256": "e222cce384ca6fc2193316f1bb33980d2b90b278be563b22cb8c733917680fce",
+      "style": {
+        "path": "i18n/style-guides/hi.md",
+        "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+      },
+      "direction": "ltr",
+      "exactIntegrationsLabel": "इंटीग्रेशन",
+      "keyCount": 21,
+      "actualIntlCardinalCLDR": [
+        "one",
+        "other"
+      ],
+      "formattedKeys": 21,
+      "noEnglishStubValues": true,
+      "noManualBidiControl": true,
+      "testedRegionalTag": "hi-IN",
+      "missingArgumentFallback": "passed",
+      "labels": {
+        "ui.plugins.title": {
+          "label": "प्लग-इन",
+          "graphemes": 5,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.install": {
+          "label": "इंस्टॉल करें",
+          "graphemes": 6,
+          "englishGraphemes": 7
+        },
+        "ui.plugins.installing": {
+          "label": "इंस्टॉल हो रहा है…",
+          "graphemes": 11,
+          "englishGraphemes": 11
+        },
+        "ui.plugins.manage_sign_in": {
+          "label": "साइन-इन प्रबंधित करें",
+          "graphemes": 14,
+          "englishGraphemes": 14
+        },
+        "ui.plugins.manage_key": {
+          "label": "कुंजी प्रबंधित करें",
+          "graphemes": 10,
+          "englishGraphemes": 10
+        },
+        "ui.plugins.setup_instructions": {
+          "label": "सेटअप निर्देश",
+          "graphemes": 8,
+          "englishGraphemes": 18
+        },
+        "ui.plugins.disabled": {
+          "label": "अक्षम",
+          "graphemes": 3,
+          "englishGraphemes": 8
+        },
+        "ui.plugins.microsoft_setup": {
+          "label": "चैट में सेटअप करें",
+          "graphemes": 12,
+          "englishGraphemes": 14
+        }
+      }
+    }
+  },
+  "textRuntimeStatus": "passed (synthetic capability input; no app layout)",
+  "pseudo": {
+    "tag": "en-XA (synthetic, unshipped)",
+    "formatted": 21,
+    "minimumLiteralExpansionRatio": 1.37,
+    "englishFallbackChecks": 21,
+    "visualLayout": "not exercised"
+  },
+  "negativeControls": [
+    "missing formatter argument (7 locales + pseudo)",
+    "renamed ICU argument detected",
+    "changed ICU type detected",
+    "plural without other rejected by ICU parser",
+    "manual bidi isolate detected in a synthetic catalogue value"
+  ]
+}

@@ -179,8 +179,16 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 				sequence,
 				live_cursor: null,
 			},
-			cold: true,
-			cold_reason: "no-runtime",
+			/*
+			 * Ordinary live modes (`populated`, `empty`, `long`) model a warm
+			 * runtime (`cold: false`, `cold_reason: null`) so canonical `/history`
+			 * reconciliation proves an empty journal hydrated and clears
+			 * `[data-lo-loading-mark]`. Claimless modes (`claimless`, `slow`,
+			 * `unsupported`) stay cold (`cold: true`, `cold_reason: "no-runtime"`)
+			 * to model a resumed checkpoint with no attached runtime.
+			 */
+			cold: claimless,
+			cold_reason: claimless ? "no-runtime" : null,
 			attaching: false,
 			history: {
 				entries: [],
@@ -191,11 +199,40 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 		},
 	};
 }
+/*
+ * Full projection replacement for an already-snapshotted SSE stream.
+ *
+ * `useCanonicalSessionStream` ignores any second `type: "snapshot"` on the
+ * same connection once the bootstrap snapshot has landed. Mode transitions
+ * after initial publication must therefore emit `type: "frontend.replace"`
+ * with the stream's epoch and strictly advancing outer `seq`.
+ */
+export function sessionFrontendReplace(
+	id,
+	ask,
+	sequence = 1,
+	claimless = false,
+) {
+	const snap = sessionSnapshot(id, ask, sequence, claimless);
+	return {
+		session_id: snap.session_id,
+		epoch: snap.epoch,
+		seq: snap.seq,
+		type: "frontend.replace",
+		payload: {
+			frontend: snap.payload.frontend,
+			cold: snap.payload.cold,
+			attaching: snap.payload.attaching,
+		},
+	};
+}
 export async function startAsksAppFixture({ root, port = 8080, token }) {
 	if (!token || !root)
 		throw new Error("Explicit isolated root and synthetic token required");
 	const requests = [];
 	const streams = new Set();
+	const pendingAsks = new Set();
+	const slowTimers = new Set();
 	const sockets = new Set();
 	const instance = randomUUID();
 	const now = Date.now();
@@ -254,16 +291,127 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		message: "Synthetic desktop result.",
 		result,
 	});
-	function sendSnapshot(res, id) {
+	/*
+	 * `long` serves the four-decision ask consistently across SSE, aggregate GET
+	 * (`/v1/desktop/asks`) and session GET (`/v1/desktop/sessions/:id`) so a
+	 * modern Ask Bar reading from either source never sees the short `ci-ask`
+	 * while running the long-ask scroll scenario.
+	 */
+	const servedAsk = () => (mode === "long" ? longAsk : ask);
+	const sendJson = (res, body, status = 200) => {
+		if (res.writableEnded || res.destroyed) return;
+		res.writeHead(status, { "Content-Type": "application/json" });
+		res.end(JSON.stringify(body));
+	};
+	/*
+	 * Each SSE connection gets at most one initial `snapshot` frame; subsequent
+	 * mode transitions publish a full `frontend.replace` with the stream's epoch
+	 * and strictly advancing `seq` so `useCanonicalSessionStream` accepts them.
+	 */
+	function publishStreamFrame(stream) {
+		if (stream.res.writableEnded || stream.res.destroyed) return;
 		const claimless = CLAIMLESS_MODES.has(mode);
+		const currentAsk = mode === "empty" ? null : servedAsk();
+		const frame = stream.snapshotted
+			? sessionFrontendReplace(stream.id, currentAsk, sequence, claimless)
+			: sessionSnapshot(stream.id, currentAsk, sequence, claimless);
+		stream.res.write(`data: ${JSON.stringify(frame)}\n\n`);
+		stream.snapshotted = true;
+	}
+	/*
+	 * Hold authenticated `GET /v1/desktop/asks` responses while `mode === "loading"`.
+	 *
+	 * `useFleetAsks()` mounts with `/chat` (`staleTime = 10_000`) and feeds
+	 * `resolveSessionAskFrame()` even before the SSE snapshot lands. Answering
+	 * `[ci-ask]` during `loading` mounts `<AskBar>` prematurely during
+	 * `session-loading`; answering `[]` poisons the 10 s React Query cache; and
+	 * answering `503` triggers `retryDesktopQuery` backoff.
+	 *
+	 * Lifecycle is tracked on `res` `"close"` (not `req` `"close"`): Node can
+	 * emit IncomingMessage `"close"` once empty GET body processing finishes,
+	 * before the response ends or the client drops the connection.
+	 */
+	function holdPendingAsk(res) {
+		if (res.writableEnded || res.destroyed) return;
+		pendingAsks.add(res);
+		res.once("close", () => pendingAsks.delete(res));
+	}
+	function answerAsksAggregate(res) {
+		if (res.writableEnded || res.destroyed) return;
+		if (mode === "loading") {
+			holdPendingAsk(res);
+			return;
+		}
+		if (mode === "error") {
+			sendJson(res, { detail: "Synthetic queue read failure" }, 503);
+			return;
+		}
 		/*
-		 * `long` serves the four-decision ask the scroll case measures; every other mode
-		 * keeps the single-question fixture it has always served.
+		 * 404, not 503: the RESOLVED unsupported reading. The route does not exist on
+		 * this runtime, which is the only failure that may draw the drawer's
+		 * permanent "doesn't support queued asks" sentence.
 		 */
-		const served = mode === "long" ? longAsk : ask;
-		res.write(
-			`data: ${JSON.stringify(sessionSnapshot(id, mode === "empty" ? null : served, sequence, claimless))}\n\n`,
-		);
+		if (mode === "unsupported") {
+			sendJson(res, { detail: "Synthetic: no asks aggregate route" }, 404);
+			return;
+		}
+		/*
+		 * `slow` holds this answer for ~1.5 s so an app rig can photograph the
+		 * session drawer BEFORE the aggregate lands: the frame is claimless, so the
+		 * merged reading is `null` ("Reading the asks…") for exactly that window.
+		 */
+		if (mode === "slow") {
+			const delay = setTimeout(() => {
+				slowTimers.delete(delay);
+				if (res.writableEnded || res.destroyed) return;
+				if (mode === "loading") {
+					holdPendingAsk(res);
+					return;
+				}
+				if (mode === "error") {
+					sendJson(res, { detail: "Synthetic queue read failure" }, 503);
+					return;
+				}
+				if (mode === "unsupported") {
+					sendJson(res, { detail: "Synthetic: no asks aggregate route" }, 404);
+					return;
+				}
+				sendJson(
+					res,
+					envelope({ asks: mode === "empty" ? [] : [servedAsk()] }),
+				);
+			}, 1500);
+			slowTimers.add(delay);
+			res.once("close", () => {
+				clearTimeout(delay);
+				slowTimers.delete(delay);
+			});
+			return;
+		}
+		sendJson(res, envelope({ asks: mode === "empty" ? [] : [servedAsk()] }));
+	}
+	/*
+	 * Single mode transition handler shared by `POST /__fixture/state` and
+	 * `setMode()` so both paths consistently withhold SSE snapshots during
+	 * `loading`, close streams on `error`, and flush held aggregate asks GETs
+	 * with the newly active mode.
+	 */
+	function applyMode(next) {
+		mode = next;
+		sequence++;
+		for (const stream of [...streams]) {
+			if (mode === "error") {
+				streams.delete(stream);
+				stream.res.end();
+			} else if (mode !== "loading") {
+				publishStreamFrame(stream);
+			}
+		}
+		if (mode !== "loading" && pendingAsks.size > 0) {
+			const held = [...pendingAsks];
+			pendingAsks.clear();
+			for (const res of held) answerAsksAggregate(res);
+		}
 	}
 	const server = createServer(async (req, res) => {
 		const url = new URL(req.url, "http://127.0.0.1");
@@ -273,10 +421,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			path,
 			authenticated: req.headers.authorization === `Bearer ${token}`,
 		});
-		const json = (body, status = 200) => {
-			res.writeHead(status, { "Content-Type": "application/json" });
-			res.end(JSON.stringify(body));
-		};
+		const json = (body, status = 200) => sendJson(res, body, status);
 		if (path === "/health") return json(envelope(identity));
 		if (path === "/qa-native-page") {
 			res.writeHead(200, { "Content-Type": "text/html" });
@@ -303,12 +448,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			const next = JSON.parse(Buffer.concat(chunks).toString()).mode;
 			if (!MODES.includes(next))
 				return json({ detail: "Bad fixture mode" }, 422);
-			mode = next;
-			sequence++;
-			for (const stream of streams) {
-				if (mode === "error") stream.res.end();
-				else if (mode !== "loading") sendSnapshot(stream.res, stream.id);
-			}
+			applyMode(next);
 			return json(envelope({ mode }));
 		}
 		if (req.method === "POST" && path.endsWith("/watch"))
@@ -356,23 +496,8 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				405,
 			);
 		if (path === "/v1/desktop/asks") {
-			if (mode === "error")
-				return json({ detail: "Synthetic queue read failure" }, 503);
-			/*
-			 * 404, not 503: the RESOLVED unsupported reading. The route does not exist on
-			 * this runtime, which is the only failure that may draw the drawer's
-			 * permanent "doesn't support queued asks" sentence.
-			 */
-			if (mode === "unsupported")
-				return json({ detail: "Synthetic: no asks aggregate route" }, 404);
-			/*
-			 * `slow` holds this answer for ~1.5 s so an app rig can photograph the
-			 * session drawer BEFORE the aggregate lands: the frame is claimless, so the
-			 * merged reading is `null` ("Reading the asks…") for exactly that window.
-			 */
-			if (mode === "slow")
-				await new Promise((resumed) => setTimeout(resumed, 1500));
-			return json(envelope({ asks: mode === "empty" ? [] : [ask] }));
+			answerAsksAggregate(res);
+			return;
 		}
 		if (path === "/v1/desktop/sessions")
 			return json(
@@ -397,13 +522,15 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					"Cache-Control": "no-cache",
 					Connection: "keep-alive",
 				});
+				const isReconnect =
+					url.searchParams.has("after_seq") || url.searchParams.has("epoch");
 				res.write(
-					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: false, watch_ttl_seconds: 60 } })}\n\n`,
+					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
 				);
-				if (mode !== "loading") sendSnapshot(res, match[1]);
-				const stream = { res, id: match[1] };
+				const stream = { res, id: match[1], snapshotted: false };
 				streams.add(stream);
-				req.on("close", () => streams.delete(stream));
+				res.once("close", () => streams.delete(stream));
+				if (mode !== "loading") publishStreamFrame(stream);
 				return;
 			}
 			if (match[2] === "history")
@@ -415,7 +542,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				envelope(
 					sessionSnapshot(
 						match[1],
-						mode === "empty" ? null : ask,
+						mode === "empty" ? null : servedAsk(),
 						sequence,
 						CLAIMLESS_MODES.has(mode),
 					),
@@ -464,12 +591,20 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		ask,
 		setMode(next) {
 			if (!MODES.includes(next)) throw new Error("Unknown fixture state");
-			mode = next;
-			sequence++;
-			for (const stream of streams) sendSnapshot(stream.res, stream.id);
+			applyMode(next);
 		},
 		async close() {
 			clearInterval(timer);
+			for (const delay of slowTimers) clearTimeout(delay);
+			slowTimers.clear();
+			for (const res of pendingAsks) {
+				if (!res.destroyed) res.destroy();
+			}
+			pendingAsks.clear();
+			for (const stream of streams) {
+				if (!stream.res.destroyed) stream.res.destroy();
+			}
+			streams.clear();
 			for (const s of sockets) s.destroy();
 			await new Promise((resolve) => server.close(resolve));
 		},

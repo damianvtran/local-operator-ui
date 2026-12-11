@@ -90,6 +90,7 @@ import { build, transform } from "esbuild";
 
 const ROOT = process.cwd();
 const SIDEBAR = "src/renderer/src/features/chat/components/chat-sidebar.tsx";
+const ENTITY_DRAFT_PREDICATE = /\bconst staged\s*=\s*([^;]+);/;
 const TEMPORARY_GROUP =
 	"src/renderer/src/features/chat/components/sidebar-temporary-group.tsx";
 const SETTINGS_RAIL =
@@ -130,9 +131,10 @@ const bundleInto = async (name, contents) => {
 	return import(pathToFileURL(file).href);
 };
 
-const { cn } = await bundleInto(
+const { cn, isTargetDraftEntry } = await bundleInto(
 	"utils",
-	`export { cn } from "./src/renderer/src/shared/lib/utils";`,
+	`export { cn } from "./src/renderer/src/shared/lib/utils";
+	export { isTargetDraftEntry } from "./src/renderer/src/features/chat/draft-target-entry";`,
 );
 
 /**
@@ -1093,14 +1095,38 @@ test("the ground is passed AFTER the class string that carries the hover step", 
 	}
 });
 
-test("the entity row's current-row predicate is the draft's own target", () => {
-	const source = code.get(SIDEBAR);
-	assert.ok(
-		/const staged = draft\?\.target\?\.kind === kind && draft\.target\.name === name;/.test(
-			source,
-		),
-		"the entity row no longer decides `staged` from the staged draft's kind and name, so the ground can land on an entity the reader is not in",
+test("the entity row highlights only its matching dedicated draft", () => {
+	// Run the shipped predicate and class expression: testing the helper alone
+	// would miss the sidebar ignoring it and highlighting both drafts.
+	const predicate = ENTITY_DRAFT_PREDICATE.exec(sourceOf(SIDEBAR))?.[1];
+	assert.ok(predicate, "could not locate the entity row's staged predicate");
+	// biome-ignore lint/security/noGlobalEval: executes the sidebar's own predicate over fixture state.
+	const isStaged = new Function(
+		"{ draft, kind, name, activeDraftKey, drafts, isTargetDraftEntry }",
+		`return (${predicate});`,
 	);
+	const wrapper = expressionAfter(SIDEBAR, "data-entity-row={key}");
+	const target = { kind: "agent", name: "coder" };
+	const dedicated = "draft:agent:coder";
+	const independent = "draft:00000000-0000-4000-8000-000000000003";
+	const drafts = { [dedicated]: { target }, [independent]: { target } };
+	const highlighted = (activeDraftKey, kind, name) => {
+		const staged = isStaged({
+			draft: drafts[activeDraftKey],
+			kind,
+			name,
+			activeDraftKey,
+			drafts,
+			isTargetDraftEntry,
+		});
+		return carriesGround(
+			merged(SIDEBAR, wrapper, { rowCurrent, entityMenuOpen: false, staged }),
+		);
+	};
+	assert.equal(highlighted(dedicated, "agent", "coder"), true);
+	assert.equal(highlighted(independent, "agent", "coder"), false);
+	assert.equal(highlighted(dedicated, "agent", "reviewer"), false);
+	assert.equal(highlighted(dedicated, "team", "coder"), false);
 });
 
 test("the merge is load-bearing rather than incidental", () => {

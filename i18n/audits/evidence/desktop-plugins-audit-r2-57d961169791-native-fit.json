@@ -1,0 +1,55 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"date": "2026-12-10",
+	"auditor": {"agent": "i18n-auditor", "model": "openai/gpt-6.2-sol", "session": "57d961169791"},
+	"semantic_audit": {"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-manifest.json", "sha256": "0c8b51f94ad522eb3e70b7ad9d17f617edcd7b48ebb51db00b377d6cdeb4db5e"},
+	"capture": {
+		"owner_session": "b513332f9c47",
+		"session_scratch_relative_root": "plugins-native/final",
+		"capture_source_binding": "source-sha256.txt",
+		"runtime": "Native LocalOperator/0.72.1, Electron/45.1.0, Chrome/156.0.8078.49 (capture log user-agent)",
+		"viewport_css_px": [800, 600],
+		"device_pixel_ratio": 2,
+		"png_px": [1600, 1200],
+		"inspection": "Auditor independently opened every named PNG and geometry log via the read tool. Source and build digests below were recomputed from the shared checkout and matched the capture owner's source-sha256.txt. PNGs remain the capture owner's artifacts; their bytes were not independently hashed by this audit. Geometry is quoted separately from visual observations."
+	},
+	"build_hashes": {
+		"out/renderer/assets/plugins-page-BJETn11-.js": "717034d5e5bdc7213a70f2057d82ff44cb0c2dbdc5826a6e87f628937d820f27",
+		"out/renderer/assets/messages-D6qlYbEM.js": "419eb94be02c0dfa528e4f3afe74fd1ca33ec47da709d681f60f9494ef424d57",
+		"out/main/index.js": "8fbdb5b30b6d5ad07698fe011d15ffdf7b70bcc51886dd4abc878f957ab37fc2"
+	},
+	"source_sha256": {
+		"src/i18n/catalogues/en/ui.plugins.json": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+		"src/i18n/catalogues/es/ui.plugins.json": "43406440b94c04428fe2a813a4ee301ee356d21ebe73df1a796063ca3c6f0fc7",
+		"src/i18n/catalogues/fr/ui.plugins.json": "8ccca87f006bc9537a53a07415643ab51e48f46218b438cb225402031abd5860",
+		"src/i18n/catalogues/vi/ui.plugins.json": "981daac555445d8bc7f61f18e752fb97ab3ac921e5e29ac79d0da913a5ded505",
+		"src/i18n/catalogues/ur/ui.plugins.json": "44839bf0107f927a8ccbe66d7a92bde3644397b939306e3520a88a26e2d1316e"
+	},
+	"geometry": {
+		"row_ids": ["github", "google-workspace", "microsoft-365", "slack", "linear", "gitlab", "posthog", "hubspot", "minerva"],
+		"each_row_css_width_and_scroll_width": [476, 476],
+		"action_css_widths_in_row_order": {
+			"es": [[161, 105], [], [137], [161], [161, 59], [161, 59], [161, 59], [161], [161, 59]],
+			"fr": [[166, 82], [], [200], [166], [166, 63], [166, 63], [166, 63], [166], [166, 63]],
+			"vi": [[147, 91], [], [156], [147], [147, 57], [147, 57], [147, 57], [147], [147, 57]],
+			"ur": [[127, 99], [], [133], [127], [127, 74], [127, 74], [127, 74], [127], [127, 74]]
+		},
+		"width_and_scroll_width_equal_for_every_logged_action": true,
+		"total_rows": 36,
+		"total_actions": 52,
+		"limit": "These DOM measurements cover nine shelf rows in each locale, including offscreen rows. They are not a claim that every row was visible in the top-of-scroll PNG."
+	},
+	"frames": [
+		{"locale": "es", "dir": "ltr", "path": "es/plugins-discover-es-800x600.png", "log": "es.log", "png_bytes_reported_by_log": 204749, "result": "shown controls fit; longest requested control unproven", "observed": "Corrected Google public-audience notice wraps legibly. GitHub's Guía de configuración (161/161 CSS px) and Gestionar clave (105/105) are visible. Microsoft Configurar en el chat (137/137) is visible. No installed OAuth row and no Gestionar inicio de sesión control in this state; all four OAuth rows in the log have the shorter Install action."},
+		{"locale": "fr", "dir": "ltr", "path": "fr/plugins-discover-fr-800x600.png", "log": "fr.log", "png_bytes_reported_by_log": 201579, "result": "fit verified for the revised Microsoft and setup-guide controls in this frame", "observed": "Configurer via une conversation is visible without truncation (200/200 CSS px); Guide de configuration is visible in the installed GitHub row (166/166). The new Google notice is fully visible across two lines. The Microsoft draft instruction wraps but is fully contained."},
+		{"locale": "vi", "dir": "ltr", "path": "vi/plugins-discover-vi-800x600.png", "log": "vi.log", "png_bytes_reported_by_log": 201274, "result": "fit verified for the Microsoft and setup-guide controls in this frame", "observed": "Thiết lập qua trò chuyện is visible without truncation (156/156 CSS px); Hướng dẫn thiết lập is visible (147/147). The updated Google notice and Vietnamese diacritics display legibly. The Microsoft draft instruction wraps but is fully contained."},
+		{"locale": "ur", "dir": "rtl", "path": "ur/plugins-discover-ur-800x600.png", "log": "ur.log", "png_bytes_reported_by_log": 187359, "result": "RTL and fit verified for the visible state", "observed": "Logs confirm ur/rtl. The drawer is on the right and row actions mirror to the left in the Discover cards. Urdu text and punctuation read right-to-left; GitHub, Google Workspace, Google, OAuth and Microsoft 365 remain legible Latin sequences. Microsoft CTA is visible (133/133 CSS px); setup docs are visible (127/127)."}
+	],
+	"not_demonstrated": [
+		"Spanish installed OAuth state: ui.plugins.manage_sign_in (Gestionar inicio de sesión; 26 graphemes) was not painted or measured in these four captures.",
+		"Linear, GitLab, PostHog, HubSpot, and Minerva are below the fold in the shown top-of-scroll PNGs; only their width geometry is asserted here. Slack is partially below the fold.",
+		"No native screenshot in this set for English, Simplified Chinese, Russian, or Hindi; no fit claim in those locales or below 800 CSS px. Loading, error, and Microsoft-unavailable states were not captured."
+	],
+	"result": "Partial native fit evidence: French and Vietnamese long controls and visible Urdu RTL pass at 800x600. Spanish installed OAuth fit remains open. This supplement does not change the immutable verdict receipts or count as a second independent linguistic audit."
+}
