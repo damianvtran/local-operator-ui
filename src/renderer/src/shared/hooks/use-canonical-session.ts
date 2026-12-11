@@ -82,18 +82,19 @@ import {
 	applyPeerSourcePayload,
 	clearTranscript,
 	isDurableOwnerRow,
+	isStaleTurnOwner,
 	labelGapCandidates,
 	labelTargetsBehind,
 	labelTargetsBehindIds,
 	markLiveRecordsTruncated,
 	markSourceUnavailable,
+	observeFrontendTurn,
 	pageLabels,
 	pageOpensTurn,
 	pageOrphanResultInstants,
 	pageOrphanResults,
 	pagePassedOldestStart,
 	queuedAskEngineLive,
-	reconcileIdleFrontend,
 	reconcileLimit,
 	reconcileWalkDone,
 	removeRecord,
@@ -102,6 +103,7 @@ import {
 	seedCallsMissingLabels,
 	seedSettledCalls,
 	seedWaitingComposes,
+	transcriptForPaint,
 	unsettledEchoIds,
 } from "@features/chat/canonical/transcript-reducer";
 import { isTemporaryDeleted } from "@features/chat/chat-temporary";
@@ -309,6 +311,22 @@ const COLD_ATTACHING_STRING_FIELDS = [
 
 function nonEmptyString(value: unknown): string | null {
 	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** A restamped projection of a known closed turn cannot revive its clock or controls. */
+function turnReadingsForPaint(
+	frontend: CanonicalFrontendState | null,
+	{
+		ownerEpoch,
+		closedGeneration,
+	}: NonNullable<TranscriptState["turnAuthority"]>,
+): CanonicalFrontendState | null {
+	return frontend?.streaming === true &&
+		frontend.epoch === ownerEpoch &&
+		closedGeneration !== undefined &&
+		frontend.generation <= closedGeneration
+		? { ...frontend, streaming: false, activity_started_at: null }
+		: frontend;
 }
 
 /**
@@ -5829,6 +5847,14 @@ export function useCanonicalSessionStream(
 							);
 						}
 						if (frame.type === "snapshot") {
+							if (
+								isStaleTurnOwner(
+									next.transcript,
+									frame.payload.frontend.epoch,
+									frame.payload.frontend.sequence,
+								)
+							)
+								continue;
 							next = replaceHistorySource(next);
 							const source = snapshotSources.get(frame);
 							// Per frame, against the transcript as this batch has left it, so
@@ -6192,7 +6218,11 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloadFailed: false,
 							};
 						}
-						if (!next.frontend) continue;
+						if (
+							!next.frontend ||
+							isStaleTurnOwner(next.transcript, update.epoch, update.sequence)
+						)
+							continue;
 						// An owner epoch rollover (a cold session's first owner binding,
 						// or a replaced owner) arrives as an update whose changes carry
 						// the NEW epoch and every field. Adopt it wholesale; from then on
@@ -6264,18 +6294,25 @@ export function useCanonicalSessionStream(
 								Object.keys(carriedMeta).length > 0
 									? { ...mergedFrontend, ...carriedMeta }
 									: mergedFrontend;
-							// The producer publishes the clock retirement with the idle edge.
-							// Read both from THIS accepted delta, never from stale held/merged
-							// values on an unrelated update or a bare streaming dip.
+							// Bind every warm owner, including an update-only cold→warm
+							// transition. Ordinary roster/spend ticks are not lifecycle reads.
 							const transcript =
 								!nextCold &&
 								!nextAttaching &&
 								!update.degraded &&
 								!update.paused &&
 								nextFrontend.epoch === update.epoch &&
-								changes.streaming === false &&
-								changes.activity_started_at === null
-									? reconcileIdleFrontend(next.transcript, nextFrontend, {
+								(fullState ||
+									next.cold ||
+									next.attaching ||
+									next.transcript.turnAuthority?.ownerEpoch !== update.epoch ||
+									"streaming" in changes ||
+									"activity_started_at" in changes ||
+									"generation" in changes ||
+									"active_duration_s" in changes ||
+									"last_turn_outcome" in changes ||
+									"pending_gate" in changes)
+									? observeFrontendTurn(next.transcript, nextFrontend, {
 											epoch: frame.epoch,
 											seq: frame.seq,
 										})
@@ -6409,6 +6446,11 @@ export function useCanonicalSessionStream(
 						 */
 						if (
 							next.frontend &&
+							!isStaleTurnOwner(
+								next.transcript,
+								frame.payload.frontend.epoch,
+								frame.payload.frontend.sequence,
+							) &&
 							acceptFrontendReplace(priorCursor, sessionId, frame)
 						) {
 							const replaced = frame.payload.frontend;
@@ -6460,10 +6502,11 @@ export function useCanonicalSessionStream(
 									!frame.payload.attaching &&
 									replaced.epoch &&
 									replaced.epoch === replaced.snapshot.epoch
-										? reconcileIdleFrontend(
+										? observeFrontendTurn(
 												next.transcript,
 												replaced.snapshot,
 												{ epoch: frame.epoch, seq: frame.seq },
+												true,
 											)
 										: next.transcript,
 								...(next.liveUpdatesPaused
@@ -9854,9 +9897,22 @@ export function useCanonicalSessionStream(
 		streamDeclaredNow,
 	]);
 
+	const paintedTranscript = useMemo(
+		() => transcriptForPaint(view.transcript),
+		[view.transcript],
+	);
 	return useMemo(
 		() => ({
 			...view,
+			transcript: paintedTranscript,
+			frontend: turnReadingsForPaint(
+				view.frontend,
+				view.transcript.turnAuthority ?? {},
+			),
+			heldFrontend: turnReadingsForPaint(
+				view.heldFrontend,
+				view.transcript.turnAuthority ?? {},
+			),
 			/*
 			 * Composed here rather than at the consumer, and not stored in the view
 			 * state: it is derived from the hook's own arguments, which the state
@@ -9882,6 +9938,7 @@ export function useCanonicalSessionStream(
 		}),
 		[
 			view,
+			paintedTranscript,
 			enabled,
 			sessionId,
 			isSession,

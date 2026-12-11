@@ -2049,15 +2049,38 @@ test("idle turn recovery refuses retained starts and keeps a real late tool verd
 	const other = startedFrame("old-retained-start");
 	const idle = {
 		epoch: "owner-a",
+		sequence: 2,
 		generation: 7,
 		streaming: false,
 		activity_started_at: null,
+		active_duration_s: 782.797,
 		live_events: [wait, other],
 	};
 	const closedAt = expectedStart + 3_932_000;
+	state = applyLiveSeed(
+		state,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			activity_started_at: START_EPOCH,
+			active_duration_s: 500,
+			live_events: [],
+		},
+		expectedStart,
+		frame(3),
+	);
 	for (const [projection, options] of [
 		[{ ...idle, live_events: [] }, { ownerAuthority: false }],
-		[{ ...idle, live_events: [], activity_started_at: START_EPOCH }, {}],
+		[
+			{
+				...idle,
+				live_events: [],
+				active_duration_s: 500,
+				activity_started_at: START_EPOCH,
+			},
+			{},
+		],
 		[{ ...idle, live_events: [], pending_gate: { kind: "approval" } }, {}],
 	]) {
 		const held = applyLiveSeed(state, projection, closedAt, frame(8), options);
@@ -2163,12 +2186,25 @@ test("turn recovery fences old seeds and replay without blocking a new run or ow
 	const frame = (seq) => ({ epoch: "bridge-a", seq });
 	const idle = {
 		epoch: "owner-a",
+		sequence: 2,
 		generation: 7,
 		streaming: false,
 		activity_started_at: null,
+		active_duration_s: 782.797,
 		live_events: [],
 	};
-	const closed = applyLiveSeed(EMPTY_TRANSCRIPT, idle, ARRIVAL, frame(5));
+	const working = applyLiveSeed(
+		EMPTY_TRANSCRIPT,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			active_duration_s: 500,
+		},
+		ARRIVAL,
+		frame(3),
+	);
+	const closed = applyLiveSeed(working, idle, ARRIVAL, frame(5));
 	const old = startedFrame("replayed-prior-call");
 	assert.equal(
 		applyEvent(closed, old, ARRIVAL, { frame: frame(4) }),
@@ -2187,6 +2223,11 @@ test("turn recovery fences old seeds and replay without blocking a new run or ow
 			"a stale seed cannot reopen the same settled owner generation, even on a later receipt",
 		);
 	}
+	assert.equal(
+		applyEvent(closed, old, ARRIVAL, { frame: frame(6) }),
+		closed,
+		"an old non-start event cannot reopen a confirmed turn at a newer receipt",
+	);
 	let current = applyEvent(
 		closed,
 		{ type: "agent_start", generation: 8 },
@@ -2214,7 +2255,7 @@ test("turn recovery fences old seeds and replay without blocking a new run or ow
 	);
 	const rollover = applyLiveSeed(
 		current,
-		{ ...idle, epoch: "owner-b", generation: 1 },
+		{ ...idle, epoch: "owner-b", generation: 0 },
 		ARRIVAL,
 		{ epoch: "bridge-b", seq: 1 },
 	);
@@ -2223,7 +2264,11 @@ test("turn recovery fences old seeds and replay without blocking a new run or ow
 		"done",
 		"an accepted new owner can reset its generation",
 	);
-	assert.equal(rollover.generation, 1);
+	assert.equal(rollover.generation, 0);
+	assert.equal(
+		applyLiveSeed(rollover, idle, ARRIVAL, { epoch: "bridge-b", seq: 2 }),
+		rollover,
+	);
 });
 
 test("a replay folded before the snapshot does not freeze the arrival instant", () => {
