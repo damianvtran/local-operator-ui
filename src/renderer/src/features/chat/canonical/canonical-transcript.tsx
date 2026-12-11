@@ -5719,6 +5719,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entriesRef = useRef<HTMLDivElement>(null);
 	/** The measured content column, and the scope the selection toolbar acts in. */
 	const contentRef = useRef<HTMLDivElement>(null);
+	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
 	const virtualCue = useRef<{
 		enabled: boolean;
@@ -7355,6 +7356,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const showOlderHistory =
 		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	const showOlderHistoryReserve =
+		transcript.records.length > 0 && stale && !missing && !holdFiltering;
 	// A fresh page or local render window can still be only the tail. Read
 	// coverage, not the slot's transient loading/failure state or action visibility.
 	// Without a cache claim, a visible, unproven history cannot claim the start
@@ -7387,6 +7390,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				: "pending";
 	const {
 		slotState,
+		showConversationStart,
+		compactStartSlot,
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
@@ -7394,6 +7399,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
+		startSlotRef,
+		cachedStartReserve: showOlderHistoryReserve,
+		startMarkerEnabled:
+			showOlderHistory && pageMatchesSelection && !starting && !holdPlaceholder,
 		sessionKey: pagingSessionKey,
 		viewEpoch: transcript.viewEpoch,
 		openingPresentation,
@@ -10542,22 +10551,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								isSmallView={isSmallView}
 							/>
 						)}
-						{/* Older rows: durable pages, then the local window. One fixed-height
-				    slot for every state of both, so a state change above the oldest
-				    row can never shift the conversation under the reader.
-				
-				    Rendered whenever the transcript has any rows at all, rather than
-				    only while history remains. The previous guard
-				    (`hasMore || hidden > 0 || loading`) was the exact inverse of the
-				    condition that yields `exhausted`, so "Start of conversation" was
-				    copy the product could never show — and reaching the oldest
-				    message unmounted the slot, moving every row below it up by 44px
-				    at that moment. Keeping it mounted is what makes the end of
-				    history a statement instead of an absence, and costs nothing: the
-				    slot is one fixed-height row either way. The statement itself is
-				    gated on proof (`hydrationProven`): an unproven end says "not
-				    loaded" and offers the read again, never the end copy
-				    (remote-load-hydration). */}
+						{/* Durable pages, then the local window, then the proven start.
+						    Omit the empty box in a fresh short view; once the reserve has
+						    been used, keep it independent of the marker's visibility. */}
 						{/* NOT while the paint is cached: a cache entry carries no paging
 				    cursor (its rows are trimmed), which the slot reads as `exhausted`
 				    and says "Start of conversation" over a transcript that may be a
@@ -10568,10 +10564,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				    top of a conversation, and a conversation whose rows are withheld for
 				    a settings answer is not a conversation this pane has painted. The
 				    two land in the same commit, which is the whole point of the hold. */}
-						{transcript.records.length > 0 &&
-							stale &&
-							!missing &&
-							!holdFiltering && <OlderHistorySlotReserve />}
+						{showOlderHistoryReserve && <OlderHistorySlotReserve />}
 						{showOlderHistory && (
 							<OlderHistorySlot
 								/* A new conversation or clear must not inherit the old
@@ -10580,6 +10573,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								 * `${foldKey}:${transcript.viewEpoch}` (D1). */
 								key={`older-history:${pagingSessionKey}:${transcript.viewEpoch}`}
 								state={slotState}
+								showConversationStart={showConversationStart}
+								compactStartSlot={compactStartSlot}
+								slotRef={startSlotRef}
 								/* For a peer's conversation whose history is not yet proven,
 								 * the slot's pending row IS the sync (the `unproven` arm's
 								 * retry, or the warm re-arm's walk), so it says so; once a

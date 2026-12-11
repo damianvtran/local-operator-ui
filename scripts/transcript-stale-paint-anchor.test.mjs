@@ -380,7 +380,7 @@ test("a default false cursor cannot top-anchor an unproven live tail", (t) => {
 	assert.doesNotMatch(column(container).textContent, HISTORY_START);
 	assert.equal(tokensOf(container).has("mb-auto"), false);
 	confirm({ hydrationProven: true });
-	assert.match(column(container).textContent, HISTORY_START);
+	assert.doesNotMatch(column(container).textContent, HISTORY_START);
 	assert.ok(
 		tokensOf(container).has("mb-auto"),
 		"the proven complete conversation can top-anchor",

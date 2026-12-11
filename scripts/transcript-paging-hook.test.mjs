@@ -187,10 +187,20 @@ function mountHook(options = {}) {
 	let sessionKey = options.sessionKey ?? "synthetic-session";
 	let viewEpoch = 0;
 	let openingPresentation = options.openingPresentation ?? "ready";
+	let cachedStartReserve = options.cachedStartReserve ?? false;
 	const containerRef = { current: scroller };
+	const measuredSlot = { offsetHeight: 44 };
+	const startSlotRef = options.trackStart ? { current: null } : undefined;
 	function Harness() {
+		const startMarkerEnabled =
+			Boolean(startSlotRef) && !cachedStartReserve && rowCount > 0;
+		if (startSlotRef)
+			startSlotRef.current = startMarkerEnabled ? measuredSlot : null;
 		handle = useScrollPaging({
 			containerRef,
+			startSlotRef,
+			startMarkerEnabled,
+			cachedStartReserve,
 			sessionKey,
 			viewEpoch,
 			openingPresentation,
@@ -229,15 +239,18 @@ function mountHook(options = {}) {
 	const flushInitial = () => {
 		for (let i = 0; i < 4 && pendingFrames.size; i++) flushFrame();
 	};
+	const keyDown = (key, { target = scroller, ...modifiers } = {}) => {
+		const event = new window.KeyboardEvent("keydown", {
+			key,
+			bubbles: true,
+			cancelable: true,
+			...modifiers,
+		});
+		act(() => target.dispatchEvent(event));
+		return !event.defaultPrevented;
+	};
 	const requestReveal = () => {
-		act(() =>
-			scroller.dispatchEvent(
-				new window.KeyboardEvent("keydown", {
-					key: "Home",
-					bubbles: true,
-				}),
-			),
-		);
+		keyDown("Home");
 		flushFrame();
 	};
 	const readerInput = (deltaY = -80) =>
@@ -267,10 +280,16 @@ function mountHook(options = {}) {
 		act(() => scroller.dispatchEvent(new window.Event("scroll")));
 	};
 	/** A pointer press ON the scroller: what opens the hook's drag window. */
-	const pointerDown = () =>
+	const pointer = (type, pointerId = 1) =>
 		act(() =>
-			scroller.dispatchEvent(
-				new window.Event("pointerdown", { bubbles: true }),
+			(type === "pointerdown" ? scroller : window).dispatchEvent(
+				// jsdom has no PointerEvent constructor; pass the fields the DOM
+				// listener actually receives without faking the scroll itself.
+				Object.assign(new window.Event(type, { bubbles: true }), {
+					isPrimary: pointerId === 1,
+					button: 0,
+					pointerId,
+				}),
 			),
 		);
 	/** The `scroll` event such a write emits. */
@@ -353,6 +372,14 @@ function mountHook(options = {}) {
 		get slotState() {
 			return handle?.slotState;
 		},
+		get showConversationStart() {
+			return handle.showConversationStart;
+		},
+		get compactStartSlot() {
+			return handle.compactStartSlot;
+		},
+		emitInput: (type) =>
+			act(() => scroller.dispatchEvent(new window.Event(type))),
 		requestOlder: () => act(() => handle.requestOlder()),
 		setSessionKey: (value) => {
 			sessionKey = value;
@@ -375,6 +402,9 @@ function mountHook(options = {}) {
 			if (page.openingPresentation)
 				openingPresentation = page.openingPresentation;
 			if (page.viewEpoch !== undefined) viewEpoch = page.viewEpoch;
+			if (page.sessionKey !== undefined) sessionKey = page.sessionKey;
+			if (page.cachedStartReserve !== undefined)
+				cachedStartReserve = page.cachedStartReserve;
 			render();
 		},
 		bumpRowCount: (delta = 1) => {
@@ -399,16 +429,448 @@ function mountHook(options = {}) {
 			for (let i = 0; i < count; i++) flushFrame();
 		},
 		requestReveal,
+		keyDown,
 		readerInput,
 		growAboveAnchor,
 		viewportMotion,
-		pointerDown,
+		pointerDown: () => pointer("pointerdown"),
+		pointerUp: (type, pointerId) => pointer(type ?? "pointerup", pointerId),
 		scrollEvent,
 		ownWrite,
 		/** The scroller itself, for a writer outside the hook (scroll-to-tail). */
 		scroller,
 	};
 }
+
+const START_OPTIONS = {
+	trackStart: true,
+	hasMore: false,
+	hiddenRows: 0,
+	openingPresentation: "skip",
+};
+
+test("only real wheel, key, touch or scrollbar travel to the top claims the start", async (t) => {
+	for (const [mode, move] of [
+		["wheel", (hook) => hook.readerInput()],
+		["keyboard", (hook) => hook.requestReveal()],
+		["touch", (hook) => hook.emitInput("touchmove")],
+		["scrollbar", (hook) => hook.pointerDown()],
+	]) {
+		await t.test(mode, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				move(hook);
+				hook.setScrollTop(-150);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, false, "not yet at the top");
+				hook.setScrollTop(-200);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, true);
+				hook.emitInput("scrollend");
+				assert.equal(
+					hook.showConversationStart,
+					true,
+					"still reading the start",
+				);
+				hook.setScrollTop(-190);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, false, "left the top");
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+const reach = (hook, offset) => {
+	hook.setScrollTop(offset);
+	hook.scrollEvent();
+};
+
+const exhaustedPage = {
+	rowCount: 2,
+	hiddenRows: 0,
+	hasMore: false,
+	hydrationProven: true,
+	scrollHeight: 1200,
+};
+
+test("native Shift+Space can show the start without asking for more history", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		assert.equal(hook.keyDown(" ", { shiftKey: true }), true, "not prevented");
+		hook.flushFrames();
+		assert.equal(hook.asked, 0, "native space must not rearm paging");
+		hook.setHasMore(false);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, true);
+	} finally {
+		hook.close();
+	}
+});
+
+test("interactive descendants keep Space and cannot claim a passive scroll", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		const target = hook.scroller.ownerDocument.createElement("button");
+		hook.scroller.appendChild(target);
+		assert.equal(hook.keyDown(" ", { shiftKey: true, target }), true);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a stale scrollend cannot consume the next PageUp in a burst", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -130);
+		hook.keyDown("PageUp");
+		hook.emitInput("scrollend"); // the interrupted previous animation
+		reach(hook, -170);
+		assert.equal(hook.showConversationStart, false);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, true);
+	} finally {
+		hook.close();
+	}
+});
+
+test("PageUp survives a reveal and an own correction at the old clamp", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false, "only the window top");
+		hook.keyDown("PageUp");
+		hook.presentHistory(exhaustedPage);
+		hook.ownWrite(-200);
+		hook.scrollEvent();
+		hook.triggerResize();
+		hook.emitInput("scrollend");
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"own write at the new clamp",
+		);
+		// In the real scroll animation a correction can move back into range
+		// before the reader's next native motion reaches the new clamp.
+		hook.ownWrite(100);
+		hook.scrollEvent();
+		reach(hook, -400);
+		assert.equal(hook.showConversationStart, true, "the key finished the trip");
+	} finally {
+		hook.close();
+	}
+});
+
+test("PageUp credits only extra travel after a final reveal and correction", async (t) => {
+	for (const [name, correction, nativeArrival] of [
+		["coalesced native arrival", -80, true],
+		["correction to the clamp only", -200, false],
+		["extent and clamp only", null, false],
+	]) {
+		await t.test(name, () => {
+			const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+			try {
+				hook.keyDown("PageUp");
+				reach(hook, -200);
+				hook.keyDown("PageUp");
+				hook.presentHistory(exhaustedPage);
+				if (correction !== null) hook.ownWrite(correction);
+				if (nativeArrival || correction === null) hook.setScrollTop(-400);
+				assert.equal(hook.scrollTop, -400);
+				assert.equal(hook.showConversationStart, false);
+				// The first scroll notification arrives before ResizeObserver.
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, nativeArrival);
+				hook.triggerResize();
+				assert.equal(hook.showConversationStart, nativeArrival);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("a completed partial PageUp cannot later claim passive arrival", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -150);
+		hook.emitInput("scrollend");
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a held scrollbar drag survives the final page and its layout offset", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		hook.pointerDown();
+		reach(hook, -200);
+		hook.presentHistory(exhaustedPage);
+		hook.triggerResize();
+		hook.ownWrite(-80);
+		hook.scrollEvent();
+		hook.emitInput("scrollend");
+		hook.pointerUp("pointerup", 2); // a different pointer does not end the drag
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"final page is not arrival",
+		);
+		reach(hook, -400);
+		assert.equal(hook.showConversationStart, true, "drag reached the true top");
+	} finally {
+		hook.close();
+	}
+});
+
+test("drag release reconciles only native arrival already applied by pointerup", async (t) => {
+	for (const mode of [
+		"pointerup",
+		"pointercancel",
+		"blur",
+		"navigation active",
+		"navigation released",
+		"geometry mismatch",
+		"own correction",
+		"motion after release",
+	]) {
+		await t.test(mode, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.pointerDown();
+				reach(hook, -170);
+				const releaseNavigation = mode.startsWith("navigation")
+					? hook.layout.retainNavigation()
+					: undefined;
+				if (mode === "geometry mismatch") hook.setScrollHeight(1010);
+				if (mode === "own correction") hook.ownWrite(-30);
+				else if (mode !== "motion after release")
+					hook.setScrollTop(mode === "geometry mismatch" ? -210 : -200);
+				if (mode === "navigation released") releaseNavigation();
+				assert.equal(hook.showConversationStart, false);
+				hook.pointerUp(
+					mode === "pointercancel" || mode === "blur" ? mode : "pointerup",
+				);
+				assert.equal(hook.showConversationStart, mode === "pointerup");
+				if (mode === "navigation active") releaseNavigation();
+				if (mode === "motion after release") hook.setScrollTop(-200);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, mode === "pointerup");
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("a released or cancelled scroll press cannot claim passive arrival", async (t) => {
+	for (const release of ["pointerup", "pointercancel"]) {
+		await t.test(release, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.pointerDown();
+				hook.pointerUp(release);
+				reach(hook, -200);
+				assert.equal(hook.showConversationStart, false);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("navigation cannot spend a drag sample, including an event after release", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.pointerDown();
+		const release = hook.layout.retainNavigation();
+		try {
+			reach(hook, -200);
+			assert.equal(hook.showConversationStart, false, "leased write at top");
+			hook.setScrollTop(-100);
+		} finally {
+			release();
+		}
+		hook.scrollEvent();
+		const releaseAtTop = hook.layout.retainNavigation();
+		hook.setScrollTop(-200);
+		releaseAtTop();
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"deferred navigation scroll",
+		);
+		reach(hook, -170);
+		reach(hook, -200);
+		assert.equal(
+			hook.showConversationStart,
+			true,
+			"still-held drag can finish",
+		);
+	} finally {
+		hook.close();
+	}
+});
+
+test("columns that fit without the history box cannot reveal the start", () => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 844, scrollTop: 0 });
+	try {
+		assert.equal(hook.compactStartSlot, true, "fresh short view needs no box");
+		hook.readerInput();
+		hook.setScrollTop(-44);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, false, "only the box overflows");
+		hook.setScrollHeight(850);
+		hook.triggerResize();
+		assert.equal(hook.compactStartSlot, false, "overflow needs the reserve");
+		hook.readerInput();
+		hook.setScrollTop(-50);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, true, "actual rows overflow now");
+		hook.setClientHeight(850);
+		hook.triggerResize();
+		assert.equal(hook.showConversationStart, false, "viewport now fits");
+		assert.equal(
+			hook.compactStartSlot,
+			false,
+			"do not move an established row",
+		);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a short last page keeps the reserve that painted the paging action", () => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		hasMore: true,
+		scrollHeight: 800,
+	});
+	try {
+		assert.equal(hook.slotState, "idle");
+		assert.equal(hook.compactStartSlot, false);
+		hook.setHasMore(false);
+		assert.equal(hook.slotState, "exhausted");
+		assert.equal(hook.compactStartSlot, false, "do not move the oldest row");
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("only the same-session cached handoff retains the reserve across an epoch", async (t) => {
+	const mountCached = () =>
+		mountHook({
+			...START_OPTIONS,
+			cachedStartReserve: true,
+			scrollHeight: 800,
+			scrollTop: 0,
+		});
+	const replacement = {
+		...exhaustedPage,
+		scrollHeight: 800,
+		viewEpoch: 1,
+		cachedStartReserve: false,
+	};
+	for (const [name, next, compact] of [
+		["authoritative snapshot", replacement, false],
+		["session switch", { ...replacement, sessionKey: "new-session" }, true],
+	]) {
+		await t.test(name, () => {
+			const hook = mountCached();
+			try {
+				assert.equal(
+					hook.compactStartSlot,
+					false,
+					"the cached paint had a reserve",
+				);
+				hook.presentHistory(next);
+				assert.equal(hook.compactStartSlot, compact);
+				assert.equal(hook.showConversationStart, false);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+	await t.test("clear then fresh paint", () => {
+		const hook = mountCached();
+		try {
+			hook.presentHistory({ ...replacement, rowCount: 0 });
+			hook.presentHistory(replacement);
+			assert.equal(
+				hook.compactStartSlot,
+				true,
+				"fresh view inherits no reserve",
+			);
+		} finally {
+			hook.close();
+		}
+	});
+});
+
+test("restore, a stale gesture, or a passive geometry clamp cannot claim the start", () => {
+	const hook = mountHook({ ...START_OPTIONS, scrollTop: -200 });
+	try {
+		hook.readerInput();
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"restored top did not move",
+		);
+		hook.setScrollTop(-100);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.ownWrite(-100);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, false, "acknowledged restoration");
+		hook.setScrollTop(-120);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.emitInput("scrollend");
+		hook.setScrollTop(-200);
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"an ended gesture cannot be spent",
+		);
+		hook.setScrollTop(-160);
+		hook.scrollEvent();
+		hook.pointerDown();
+		hook.setScrollHeight(1010);
+		hook.setScrollTop(-210);
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"the extent supplied the motion",
+		);
+		hook.setScrollTop(-150);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.setScrollTop(-210);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, true);
+		hook.setSessionKey("selection-changed");
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"new view at the same offset",
+		);
+	} finally {
+		hook.close();
+	}
+});
 
 /*
  * A scroll-to-tail flight on the mounted hook's scroller, on its own clock.
