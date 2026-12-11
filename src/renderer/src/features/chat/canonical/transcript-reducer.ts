@@ -8133,9 +8133,14 @@ export function applyEvent(
 			 * row the journal does not have; the journal's own entry carries the id
 			 * the next read will paint it under.
 			 */
+			const replace = event.reset === true;
+			// A bounded legacy reset is a replacement page: even a hidden entry
+			// can be its only paging cursor. Let applyHistoryPage drop those rows
+			// from paint while keeping that raw anchor. A merge has no such duty.
 			const identified = rows.filter(
 				(row) =>
-					String(row.id ?? "") !== "" && !isAgentContextType(row.custom_type),
+					String(row.id ?? "") !== "" &&
+					(replace || !isAgentContextType(row.custom_type)),
 			);
 			/*
 			 * THE DECLARED SOURCE-FACT FAMILY (docs/DESKTOP_API.md "Recovery-delta
@@ -8189,6 +8194,8 @@ export function applyEvent(
 				familyGeneration !== undefined &&
 				familyGeneration === state.journalGeneration;
 			const rowIds = identified
+				// Hidden ids in a replacement page are anchors, not owed payloads.
+				.filter((row) => !replace || !isAgentContextType(row.custom_type))
 				.map((row) => String(row.id ?? ""))
 				.filter((id) => id.length > 0 && id.length <= 128);
 			const page: DesktopHistoryPage = {
@@ -8227,10 +8234,10 @@ export function applyEvent(
 			};
 			// `reset` is the producer stating that this replay REPLACES the viewport
 			// rather than extending it (`HistoryDeltaEvent.reset`, "a replay-changing
-			// generation cannot be appended to the old viewport"), and two of the
-			// three producers send the WHOLE history that way: the legacy-owner and
-			// reset paths in `session/attached.py`. Merging those rows as a page
-			// would paint the full transcript at the reader's arrival SECOND — after
+			// generation cannot be appended to the old viewport"). Both the
+			// legacy-owner and reset paths in `session/attached.py` use it, even
+			// for a bounded window. Merging those rows as a page would paint the
+			// replacement transcript at the reader's arrival SECOND — after
 			// every row already on screen — which is the ordering defect this module
 			// exists to prevent, arriving through a different door. Honouring the
 			// flag is the honest reading of the frame and costs one clause; the third
@@ -8250,15 +8257,15 @@ export function applyEvent(
 			// but joins the tail block with them; the page that states the send
 			// still ends the hold and returns everything to owner instants.
 			let next = applyHistoryPage(state, page, {
-				replace: event.reset === true,
-				statedByOwner: event.reset === true,
+				replace,
+				statedByOwner: replace,
 				peerSource: peerLane,
 			});
 			// Live `wake` / `peer` / custom trigger rows arrive through non-reset
 			// `history_delta` right after `agent_start`: consume `pendingInvocationStart`
 			// on the first newly-inserted paintable work/trigger record (or clear it on
 			// a new user row) so the receipt stays attached to its own live invocation.
-			if (event.reset !== true && next.pendingInvocationStart === true) {
+			if (!replace && next.pendingInvocationStart === true) {
 				for (let i = 0; i < next.records.length; i += 1) {
 					const rec = next.records[i];
 					if (state.index.has(rec.id)) continue;
