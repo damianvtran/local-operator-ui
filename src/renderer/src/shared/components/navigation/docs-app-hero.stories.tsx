@@ -1,14 +1,11 @@
 /**
- * The marketing hero is a reproducible state of the desktop shell, not an image
- * assembled from individual panes. Reuse the library's world and real shell so
- * capability-gated navigation and the right-edge rail follow the current app.
- * Manager conversation + parallel reviewer/writer + shared plan are the point
- * of this scene; the separate Subagents scene shows their later progress.
+ * The marketing hero (`Scene`) and README team-run hero (`TeamRun`) are
+ * reproducible states of the shipped v0.70.2 desktop shell, never composites
+ * assembled from individual panes. Both reuse the library's world and real
+ * shell (`ChatLayout` + `ChatWorkspace` + 40px outer `ChatHeader` + compact
+ * inset `OverviewCard` + clean `MessageInput` on the default opaque ground).
  */
-import { deriveRunDetails } from "@features/chat/components/run-details/run-detail-model";
-import * as runFixtures from "@features/chat/components/run-details/run-details.fixtures";
 import type { Meta, StoryObj } from "@storybook/react";
-import { marketingGlass } from "./docs-glass-backdrop";
 import { docsLibraryKit } from "./docs-library.stories";
 
 const meta: Meta = {
@@ -20,10 +17,21 @@ export default meta;
 const {
 	AppShell,
 	CONVERSATION_ID,
+	DEFAULT_HIGHLIGHTED_FILES,
+	DEFAULT_MCP_SERVERS,
+	DEFAULT_RUN_DETAILS,
+	REVIEW_REQUESTS,
+	TEAM_RUN_CODE_ROWS,
+	TEAM_RUN_CONVERSATION_ID,
+	TEAM_RUN_DETAILS,
+	TEAM_RUN_HIGHLIGHTED_FILES,
+	TEAM_RUN_SESSION_ID,
 	assistant,
 	at,
 	installFetch,
+	installTeamRunWorldBridge,
 	installWorldBridge,
+	makeFrontendState,
 	tool,
 	useMacChrome,
 	useStagedDraft,
@@ -70,19 +78,91 @@ function HeroScene() {
 	return (
 		<AppShell
 			records={records}
-			rightPane="run"
-			runPanelWidth={420}
-			details={deriveRunDetails(runFixtures.bothInFlight())}
+			details={DEFAULT_RUN_DETAILS}
+			codeRows={REVIEW_REQUESTS.rows}
+			indexedFiles={DEFAULT_HIGHLIGHTED_FILES}
+			mcpServers={DEFAULT_MCP_SERVERS}
 		/>
 	);
 }
 
 export const Scene: StoryObj = {
-	/* The shipped glass default over a stand-in desktop (design round 4 D8). */
-	...marketingGlass,
 	render: () => {
 		installWorldBridge();
 		installFetch();
 		return <HeroScene />;
+	},
+};
+
+/* -- README hero: Product team splitting checkout recovery across 3 agents -- */
+
+const TEAM_RUN_RECORDS = [
+	user(
+		"team-user",
+		"When a card is declined at checkout, the form wipes the customer's address and shipping choice. Split the fix across the Product team: preserve the entered details, design a calm inline retry state, and add end-to-end tests.",
+		18,
+	),
+	tool({
+		id: "team-read",
+		ts: at(17),
+		toolName: "read",
+		intent: "Reading the checkout form state handler",
+		args: { path: "src/checkout/payment-form.tsx" },
+		output:
+			"onPaymentError dispatches resetCheckoutState() before rendering PaymentNotice.",
+		durationS: 0.05,
+	}),
+	tool({
+		id: "team-grep",
+		ts: at(17),
+		toolName: "grep",
+		intent: "Tracing where declined payments reset checkout state",
+		args: { pattern: "resetCheckoutState", path: "src/checkout" },
+		output:
+			"src/checkout/payment-form.tsx:142  resetCheckoutState();\nsrc/checkout/retry-state.ts:28     export function resetCheckoutState()",
+		durationS: 0.12,
+	}),
+	assistant(
+		"team-manager",
+		"Found the reset in `onPaymentError` (`src/checkout/payment-form.tsx:142`) — it calls `resetCheckoutState()` before the inline notice mounts, clearing the shipping address and delivery option along with the card input.\n\nI split the fix across three agents on **product-team**:\n\n- **Preserve entered details** (`coder`) is scoping the error handler to clear only card fields while keeping address and shipping selections intact.\n- **Design the retry state** (`designer`) is updating the inline recovery notice and restoring focus to the card input.\n- **Test checkout retry** (`reviewer`) is adding end-to-end coverage for declined cards and gateway timeouts.\n\nAll three are running in parallel — I will fold their diffs into **#418** once checks pass.",
+		15,
+	),
+];
+
+const TEAM_RUN_FRONTEND = makeFrontendState({
+	session_id: TEAM_RUN_SESSION_ID,
+	cwd: "/workspace/checkout",
+	conversation_title: "Checkout recovery",
+	active_team: "product-team",
+});
+
+function TeamRunScene() {
+	useMacChrome();
+	useStagedDraft(
+		TEAM_RUN_CONVERSATION_ID,
+		"Please cover expired cards in the retry test, too.",
+	);
+	return (
+		<AppShell
+			conversationId={TEAM_RUN_CONVERSATION_ID}
+			sessionId={TEAM_RUN_SESSION_ID}
+			title="Checkout recovery"
+			cwd="/workspace/checkout"
+			records={TEAM_RUN_RECORDS}
+			frontend={TEAM_RUN_FRONTEND}
+			details={TEAM_RUN_DETAILS}
+			codeRows={TEAM_RUN_CODE_ROWS}
+			indexedFiles={TEAM_RUN_HIGHLIGHTED_FILES}
+			canvasFileCount={2}
+			mcpServers={DEFAULT_MCP_SERVERS}
+		/>
+	);
+}
+
+export const TeamRun: StoryObj = {
+	render: () => {
+		installTeamRunWorldBridge();
+		installFetch();
+		return <TeamRunScene />;
 	},
 };

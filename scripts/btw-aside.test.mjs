@@ -3547,14 +3547,11 @@ test("the panel renders a staged quote instead of the payload's markup", () => {
 	);
 	assert.match(
 		panel,
-		/import \{ parseReplies \} from "\.\.\/utils\/reply-utils";/,
+		/import \{ parseInlineReplies, quoteSnippet \} from "\.\.\/utils\/reply-utils";/,
 	);
-	assert.match(panel, /\(\) => parseReplies\(question\)/);
-	// The quote keeps the transcript's own shape, and the typed words are the
-	// question — so the two surfaces cannot describe one payload two ways.
-	assert.match(panel, /border-hairline border-s-2 py-0\.5 ps-2/);
-	assert.match(panel, /\{remainingContent\}/);
-	// The question reaches the renderer through the reader, not as a string.
+	assert.match(panel, /\(\) => parseInlineReplies\(question\)/);
+	// Inline quote chips render directly in the question flow beside the typed words.
+	assert.match(panel, /<QuoteChip/);
 	assert.match(panel, /<AsideQuestion question=\{turn\.question\} \/>/);
 });
 

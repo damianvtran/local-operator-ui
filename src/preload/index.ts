@@ -1426,7 +1426,13 @@ const api = {
 		history: (direction: "back" | "forward"): Promise<unknown> =>
 			ipcRenderer.invoke("browser-history", direction),
 		setContentRect: (
-			rect: { x: number; y: number; width: number; height: number } | null,
+			rect: {
+				x: number;
+				y: number;
+				width: number;
+				height: number;
+				borderRadius?: number;
+			} | null,
 		): Promise<unknown> => ipcRenderer.invoke("browser-set-content-rect", rect),
 		setViewVisible: (
 			visible: boolean,

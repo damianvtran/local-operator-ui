@@ -55,6 +55,7 @@ import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
 import { remarkTableHtml } from "../utils/remark-table-html";
+import type { InlineQuoteEntry } from "../utils/reply-utils";
 import {
 	INK_DURATION_MS,
 	type InkBatch,
@@ -74,6 +75,8 @@ import { MarkdownImage } from "./markdown-image";
 // from `micromark-extension-math@3.1.0`, and the pandoc rules it implements.
 import remarkGuardedMath from "./markdown-math-guarded";
 import { MarkdownTable } from "./markdown-table";
+import { InlineQuotesContext, quoteAwareAnchor } from "./quote-citation";
+import { remarkInlineQuotes } from "./quote-citation-remark";
 import "./markdown.css";
 import { MAX_PROBE_PATHS } from "../../../../../shared/desktop-contract";
 import { useCodeRequestsMap } from "../../code-review/code-requests-context";
@@ -169,6 +172,15 @@ type MarkdownRendererProps = {
 	 * always was. See `utils/remark-skill-ink.ts` for the grammar and the ordering.
 	 */
 	skillNames?: readonly string[];
+	/**
+	 * Extracted inline `<reply-to>` blocks for a user turn (`extractInlineQuotes`),
+	 * rendered as inline `<QuoteChip>` elements at their exact prose positions.
+	 * Only active when `credentialCitations` is true and `inlineQuoteSentinel` is
+	 * non-empty.
+	 */
+	inlineQuotes?: readonly InlineQuoteEntry[];
+	/** Collision-free private-use sentinel prefix paired with `inlineQuotes`. */
+	inlineQuoteSentinel?: string;
 	/**
 	 * The identity of the message this text belongs to - the transcript's
 	 * `record.id` - so the link evidence can tell a NEW message from a remount of
@@ -506,16 +518,28 @@ const MARKDOWN_COMPONENTS_NO_PILLS: Components = {
 
 const MARKDOWN_COMPONENTS_WITH_CITATIONS: Components = {
 	...MARKDOWN_COMPONENTS,
-	// The factory is called HERE, once at module scope, so the override keeps one
-	// object identity for the renderer's whole life rather than a fresh map per
-	// frame - and the anchor it delegates to is the renderer's own, which is the
-	// only link implementation in the app.
-	a: citationAwareAnchor(MarkdownAnchor),
+	// The factories are called HERE, once at module scope, so the override keeps
+	// one object identity for the renderer's whole life rather than a fresh map
+	// per frame - and `quoteAwareAnchor` wraps `citationAwareAnchor` so the
+	// non-authorable `data-lo-quote-verified` prop stamped by `remarkInlineQuotes`
+	// reaches `quoteAwareAnchor` before `citationAwareAnchor` forwards standard
+	// link props to the renderer's own anchor.
+	a: quoteAwareAnchor(
+		citationAwareAnchor(MarkdownAnchor) as Exclude<
+			Components["a"],
+			string | undefined
+		>,
+	),
 };
 
 const MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS: Components = {
 	...MARKDOWN_COMPONENTS,
-	a: citationAwareAnchor(MarkdownAnchorNoPills),
+	a: quoteAwareAnchor(
+		citationAwareAnchor(MarkdownAnchorNoPills) as Exclude<
+			Components["a"],
+			string | undefined
+		>,
+	),
 };
 
 const GFM_ONLY = [remarkGfm, remarkTableHtml];
@@ -723,6 +747,8 @@ const useMathPipeline = (
 	linkify: boolean,
 	citations: boolean,
 	skillNames?: readonly string[],
+	inlineQuotes?: readonly InlineQuoteEntry[],
+	inlineQuoteSentinel?: string,
 ) => {
 	const hasLatex = useMemo(() => containsRenderableMath(content), [content]);
 	/*
@@ -761,15 +787,52 @@ const useMathPipeline = (
 	 * skills. Only the user-turn (citation) pipelines carry the ink.
 	 */
 	const inkKey = citations && skillNames ? skillNames.join("\0") : "";
-	const remarkPlugins = useMemo(
-		() =>
-			inkKey === ""
-				? base
-				: [[remarkSkillInk, { names: inkKey.split("\0") }], ...base],
-		[base, inkKey],
+	const hasInlineQuotes = Boolean(
+		citations && inlineQuotes && inlineQuotes.length > 0 && inlineQuoteSentinel,
 	);
+	const quoteKey = hasInlineQuotes
+		? `${inlineQuoteSentinel}\u0001${(inlineQuotes ?? []).map((q) => q.text).join("\u0002")}`
+		: "";
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `quoteKey` encodes the exact contents of `inlineQuotes` and `inlineQuoteSentinel` so a fresh array identity with identical quotes does not rebuild the plugin list.
+	const remarkPlugins = useMemo(() => {
+		if (inkKey === "" && !hasInlineQuotes) return base;
+		const plugins: unknown[] = [];
+		// `remarkSkillInk` must stay FIRST so it maps `$name` matches against
+		// original source positions before downstream plugins emit synthetic nodes.
+		if (inkKey !== "") {
+			plugins.push([remarkSkillInk, { names: inkKey.split("\0") }]);
+		}
+		if (hasInlineQuotes) {
+			// Insert `remarkInlineQuotes` before `remarkSoftBreaks` (the last entry
+			// on citation pipelines) so soft breaks around inline quote chips keep
+			// rendering cleanly.
+			const softBreakAt = base.indexOf(remarkSoftBreaks);
+			if (softBreakAt !== -1) {
+				plugins.push(
+					...base.slice(0, softBreakAt),
+					[
+						remarkInlineQuotes,
+						{ quotes: inlineQuotes, sentinelPrefix: inlineQuoteSentinel },
+					],
+					...base.slice(softBreakAt),
+				);
+			} else {
+				plugins.push(...base, [
+					remarkInlineQuotes,
+					{ quotes: inlineQuotes, sentinelPrefix: inlineQuoteSentinel },
+				]);
+			}
+		} else {
+			plugins.push(...base);
+		}
+		return plugins;
+	}, [base, inkKey, hasInlineQuotes, quoteKey]);
+	const pipelineKey =
+		inkKey === "" && quoteKey === ""
+			? baseKey
+			: `${baseKey}:${inkKey}:${quoteKey}`;
 	return {
-		pipelineKey: inkKey === "" ? baseKey : `${baseKey}:${inkKey}`,
+		pipelineKey,
 		remarkPlugins: remarkPlugins as typeof base,
 		rehypePlugins: mathEnabled ? KATEX_REHYPE : BASE_REHYPE,
 	};
@@ -1107,6 +1170,8 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		linkify = true,
 		credentialCitations = false,
 		skillNames,
+		inlineQuotes,
+		inlineQuoteSentinel,
 		documentId,
 		inserts,
 		streaming = false,
@@ -1117,6 +1182,8 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 			linkify,
 			credentialCitations,
 			skillNames,
+			inlineQuotes,
+			inlineQuoteSentinel,
 		);
 		const style = useStyleVariables(styleProps);
 		/*
@@ -1190,13 +1257,22 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				</ReactMarkdown>
 			);
 
+		const contentTree =
+			inlineQuotes && inlineQuotes.length > 0 ? (
+				<InlineQuotesContext.Provider value={inlineQuotes}>
+					{body}
+				</InlineQuotesContext.Provider>
+			) : (
+				body
+			);
+
 		return (
 			<div
 				className={cn("lo-markdown", USER_CONTENT_CLASS, className)}
 				style={style}
 			>
 				<MarkdownInsertContext.Provider value={context}>
-					{body}
+					{contentTree}
 				</MarkdownInsertContext.Provider>
 			</div>
 		);

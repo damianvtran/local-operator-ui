@@ -381,13 +381,14 @@ export const CONTROLS = [
 		ink: "inkMuted",
 	},
 
-	// Find is a chrome-band row inside the browser inset (`canvas` on `/browser`
-	// and docked Side Canvas, `elevated` in narrow overlay sheets), separated by
-	// a decorative `hairline` rule, with a borderless `surface` search pill.
+	// Find is a borderless chrome-band row (`surface` in `/browser` outer shell
+	// chrome, `canvas` in docked Side Canvas, `elevated` in narrow overlay
+	// sheets) with a borderless search pill (`elevated` on `surface`; `surface`
+	// on `canvas`/`elevated`).
 	{
 		name: "browser find row",
-		on: ["canvas", "elevated"],
-		fill: "canvas",
+		on: ["canvas", "surface", "elevated"],
+		fill: "surface",
 		border: null,
 		ink: "inkMuted",
 		edge: false,
@@ -396,6 +397,22 @@ export const CONTROLS = [
 		name: "browser omnibox pill",
 		on: ["canvas", "elevated"],
 		fill: "surface",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "browser omnibox pill (route chrome)",
+		on: ["surface"],
+		fill: "elevated",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "browser find pill (route chrome)",
+		on: ["surface"],
+		fill: "elevated",
 		border: null,
 		ink: "ink",
 		edge: false,
@@ -3519,6 +3536,24 @@ export const PERCEPTIBLE = [
 		name: "browser omnibox pill",
 		role: "surface",
 		on: ["canvas", "elevated"],
+		minDeltaE: 2.0,
+	},
+	{
+		/*
+		 * On `/browser`, the tab strip and URL/find rows share the outer `surface`
+		 * shell bar (`[data-browser-route-chrome]`); the borderless omnibox pill
+		 * and find pill step up to `elevated` on `surface`, keeping >= 2.0 ΔE00
+		 * separation across all 59 palettes and all 4 contrast presets.
+		 */
+		name: "browser omnibox pill (route chrome)",
+		role: "elevated",
+		on: ["surface"],
+		minDeltaE: 2.0,
+	},
+	{
+		name: "browser find pill (route chrome)",
+		role: "elevated",
+		on: ["surface"],
 		minDeltaE: 2.0,
 	},
 	{

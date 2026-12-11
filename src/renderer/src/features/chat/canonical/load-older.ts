@@ -43,6 +43,8 @@ export type OlderLoaderDeps = {
 	getTranscript: () => TranscriptState;
 	/** One `sessions.history` read with `before_id` set. Rejects on failure. */
 	readPage: (beforeId: string) => Promise<DesktopHistoryPage>;
+	/** A background bootstrap may only walk the authoritative opening cursor. */
+	reanchorOnCursorMiss?: boolean;
 	/** Whether the conversation this ask was made for is still the one on screen. */
 	isCurrent: () => boolean;
 	/**
@@ -108,6 +110,8 @@ export function createOlderLoader() {
 			// buy a retry, and it is not a failure of the one they are looking at.
 			if (!deps.isCurrent() || !orderCurrent()) return { kind: "stale" };
 			if (page.cursor_missing) {
+				if (deps.reanchorOnCursorMiss === false)
+					return { kind: "failed", reason: "cursor-missing" };
 				/*
 				 * ONE re-anchored retry, and the choice of anchor is the fix (spec
 				 * section 6, C2). The backend answers a `before_id` it cannot locate

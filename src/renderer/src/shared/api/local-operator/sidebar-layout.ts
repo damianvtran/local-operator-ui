@@ -54,7 +54,7 @@ async function readSidebarLayout(): Promise<SidebarLayout> {
 	 * Sanitised HERE, at the boundary, rather than in the component: the store
 	 * can be a file an older build wrote or one a newer build extended, and the
 	 * rest of the feature is written against the guarantee that a layout holds
-	 * all ten ids exactly once (`sidebar-destinations.ts`). A component that
+	 * all known ids exactly once (`sidebar-destinations.ts`). A component that
 	 * had to re-sanitise would be a second copy of the merge rules.
 	 */
 	return sanitizeSidebarLayout(result.layout);

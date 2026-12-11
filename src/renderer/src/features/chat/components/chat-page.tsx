@@ -170,7 +170,6 @@ import {
 	effectiveGate,
 } from "../ask-queue";
 import { activityFingerprint } from "../canonical/new-activity";
-import { editDraftOf } from "../canonical/skill-row";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
 import { useCrossSessionVisibility } from "../canonical/use-cross-session-hidden";
@@ -273,6 +272,7 @@ import {
 } from "./chat-header-identity-model";
 import { ChatWorkspace } from "./chat-workspace";
 import type { DirectoryWritePath } from "./directory-indicator";
+import { payloadToInlineDraft } from "./quote-composer";
 import {
 	type AidaWakeIdentity,
 	deriveRunDetails,
@@ -4577,6 +4577,13 @@ function SessionPanel({
 	const windowOpen = useCanonicalSessionsStore((state) =>
 		isSessionUnvalidated(state.validatingSessionId, sessionId),
 	);
+	// A fresh handoff can address the already-active pane without reopening
+	// the normal send gate. It still needs *this* pane's stream result.
+	const validationTicket = useCanonicalSessionsStore((state) =>
+		state.activeSessionId === sessionId && !state.activeDraftKey
+			? state.sessionValidationReceipt?.ticket
+			: undefined,
+	);
 	// A dependency of the held sends' settle effect below: leaving the
 	// conversation is an answer for them (`abandoned`), and it has to be heard in
 	// the commit that moves the view, not only when the pane unmounts.
@@ -4584,16 +4591,25 @@ function SessionPanel({
 		viewIsOnThisSession(state, sessionId),
 	);
 	useEffect(() => {
-		if (!sessionId || !windowOpen) return;
+		if (!sessionId || (!windowOpen && !validationTicket)) return;
 		const store = useCanonicalSessionsStore.getState();
-		if (canonical.status === "live") store.confirmSessionLive(sessionId);
-		else if (canonical.missing) {
-			// Before the store write: `confirmSessionMissing` moves the view off
-			// the session, which the open trace would otherwise read as `left`.
+		if (canonical.missing) {
+			// Record the 404 before closing the open trace's validation window.
 			openTrace.fail(sessionId, "missing");
 			store.confirmSessionMissing(sessionId);
+		} else if (canonical.status === "live") {
+			store.confirmSessionLive(sessionId, canonical.verifiedSessionId);
+		} else if (canonical.status === "unavailable" && validationTicket) {
+			store.endSessionValidation(validationTicket, "refused");
 		}
-	}, [sessionId, windowOpen, canonical.status, canonical.missing]);
+	}, [
+		sessionId,
+		windowOpen,
+		validationTicket,
+		canonical.status,
+		canonical.missing,
+		canonical.verifiedSessionId,
+	]);
 	/*
 	 * The held sends' side of the window (see `send`): each waiter is settled by
 	 * the first observable answer - the window closing (`ready`, or `gone` when
@@ -4844,8 +4860,13 @@ function SessionPanel({
 	 * applied. `editDraftOf` is the one derivation, and the retry gate below
 	 * compares against the same string it hands back.
 	 */
-	const editDraft = deliveryTurn ? editDraftOf(deliveryTurn.text) : null;
-	const editText = deliveryTurn ? (editDraft?.text ?? deliveryTurn.text) : null;
+	const deliveryTurnText = deliveryTurn?.text ?? null;
+	const editDraft = useMemo(
+		() =>
+			deliveryTurnText !== null ? payloadToInlineDraft(deliveryTurnText) : null,
+		[deliveryTurnText],
+	);
+	const editText = editDraft ? editDraft.currentInput : null;
 	/*
 	 * A BOOLEAN, NOT THE STRING (composer typing perf, 2026-11-08). This page's one
 	 * use of the draft is "does the box hold exactly the payload `Edit` handed
@@ -4886,10 +4907,11 @@ function SessionPanel({
 					 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
 					 * `$name` the box now holds.
 					 */
+					const restoredDraft = payloadToInlineDraft(deliveryTurn.text);
 					useConversationInputStore.getState().returnPayload(identity, {
-						text: editText ?? deliveryTurn.text,
+						text: restoredDraft.currentInput,
 						attachments: [...deliveryTurn.attachments],
-						replies: editDraft?.replies ?? [],
+						replies: restoredDraft.replies,
 					});
 					/*
 					 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user
@@ -5594,7 +5616,6 @@ function SessionPanel({
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
-								draftKey={draftKey}
 								deviceSlot={
 									<ChatDeviceSlot
 										sessionId={undefined}

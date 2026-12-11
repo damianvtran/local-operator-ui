@@ -233,10 +233,8 @@ export function draftTargetIsCurrent(
 
 /**
  * What a pick does: `null` when it would change nothing (re-picking the staged
- * row), otherwise the target to re-stage - `undefined` meaning the default
- * agent. A no-op pick must not reach `restageDraft`: a bare draft re-staged
- * mints a NEW `draft:<uuid>` row, so re-picking "Default agent" would orphan
- * the row the reader is standing on.
+ * row), otherwise the new recipient - `undefined` meaning the default agent.
+ * Skip no-op picks; only a changed recipient invalidates draft warming.
  */
 export function draftTargetPick(
 	current: ChatTarget | undefined,

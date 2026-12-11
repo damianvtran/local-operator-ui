@@ -1,0 +1,185 @@
+{
+	"ui.plugins.title": {
+		"role": "Desktop sidebar destination, command palette result, and page title",
+		"length": "short"
+	},
+	"ui.plugins.intro": {
+		"role": "Page introduction",
+		"tone": "Plain and direct",
+		"note": "Agents can use an installed plugin only after any account connection it requires."
+	},
+	"ui.plugins.discover": {
+		"role": "Section heading",
+		"note": "Lists plugins not installed, including those with provider-side setup."
+	},
+	"ui.plugins.discover_empty": {
+		"role": "Empty state",
+		"note": "No uninstalled rows are left in the catalog."
+	},
+	"ui.plugins.installed": {
+		"role": "Section heading",
+		"note": "Installed does not imply connected or even enabled."
+	},
+	"ui.plugins.installed_note": {
+		"role": "Explanation under Installed",
+		"note": "Integrations is the Settings section that manages external sign-ins and encrypted keys. Match its name in ui.settings.navigation.settings_sidebar.integrations."
+	},
+	"ui.plugins.installed_empty": { "role": "Empty state" },
+	"ui.plugins.loading": { "role": "Loading status" },
+	"ui.plugins.load_error": {
+		"role": "Catalog error",
+		"note": "Displayed with a separate Retry button."
+	},
+	"ui.plugins.install": {
+		"role": "Button to install a plugin, not sign in",
+		"length": "short"
+	},
+	"ui.plugins.installing": {
+		"role": "Pending state of the Install button",
+		"length": "short"
+	},
+	"ui.plugins.install_error": {
+		"role": "Inline install error",
+		"placeholders": {
+			"name": "Provider or plugin name, e.g. Linear. Brand names are not translated."
+		}
+	},
+	"ui.plugins.manage_sign_in": {
+		"role": "Button to open the exact installed server in Integrations",
+		"note": "It does not start another OAuth flow; the user can sign in or manage an existing sign-in there.",
+		"length": "short"
+	},
+	"ui.plugins.manage_key": {
+		"role": "Button to open the exact installed server in Integrations",
+		"note": "Key means an API credential stored encrypted, not a keyboard key.",
+		"length": "short"
+	},
+	"ui.plugins.setup_instructions": {
+		"role": "External link button to official provider documentation",
+		"length": "short"
+	},
+	"ui.plugins.disabled": {
+		"role": "Status on an installed plugin that is not enabled",
+		"note": "It does not refer to authentication.",
+		"length": "short"
+	},
+	"ui.plugins.provider_setup_note": {
+		"role": "Note on a provider-managed connector (e.g. Slack or HubSpot)",
+		"note": "No built-in sign-in is available; official requirements vary by provider."
+	},
+	"ui.plugins.google_verification": {
+		"role": "Note on public Gmail sign-in in the Google Workspace row",
+		"note": "Public Gmail sign-in needs verification from Google; do not imply that verification has been submitted or started. This is separate from Google Cloud CLI sign-in."
+	},
+	"ui.plugins.microsoft_setup": {
+		"role": "Microsoft 365 button to stage an editable draft",
+		"note": "The button opens a new local chat. Nothing is sent unless the owner later sends the draft.",
+		"length": "short"
+	},
+	"ui.plugins.microsoft_note": {
+		"role": "Instruction next to the Microsoft 365 chat button",
+		"note": "The owner must review the draft and send it themselves."
+	},
+	"ui.plugins.microsoft_unavailable": {
+		"role": "Note shown instead of a button when native setup cannot run",
+		"note": "Engine means the Local Operator backend; only the local owner can approve setup in their chat."
+	},
+	"ui.plugins.search": {
+		"role": "Directory search field label and placeholder",
+		"length": "short"
+	},
+	"ui.plugins.clear_search": {
+		"role": "Accessible name for the search clear button"
+	},
+	"ui.plugins.scope": {
+		"role": "Accessible group name for the All and Installed controls"
+	},
+	"ui.plugins.scope_all": {
+		"role": "Button that shows all plugins, not only installed",
+		"length": "short"
+	},
+	"ui.plugins.category": {
+		"role": "Accessible label for the plugin category dropdown"
+	},
+	"ui.plugins.category_all": {
+		"role": "Option that removes the category filter",
+		"length": "short"
+	},
+	"ui.plugins.category.productivity": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.communication": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.developer": {
+		"role": "Plugin category filter option for software development tools",
+		"length": "short"
+	},
+	"ui.plugins.category.cloud_hosting": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.design_media": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.crm_commerce": {
+		"role": "Plugin category filter option for customer relationship management and commerce",
+		"length": "short"
+	},
+	"ui.plugins.category.data_analytics": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.security": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.research_legal": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.category.automation": {
+		"role": "Plugin category filter option",
+		"length": "short"
+	},
+	"ui.plugins.empty": {
+		"role": "Empty state when the backend returned no catalogue entries"
+	},
+	"ui.plugins.no_results": {
+		"role": "Empty state when active search or category filters match no results"
+	},
+	"ui.plugins.reset_filters": {
+		"role": "Button that clears search, category, and installed-only filters",
+		"length": "short"
+	},
+	"ui.plugins.docs_only": {
+		"role": "Status on a plugin row with provider documentation and no Install action",
+		"note": "This does not imply that the provider requires creating an app or getting approval.",
+		"length": "short"
+	},
+	"ui.plugins.gcloud_setup": {
+		"role": "Button on Google Workspace to stage an editable Google Cloud CLI setup draft",
+		"note": "Keep the gcloud executable name unchanged. Opens a new local chat without sending anything. Not a Gmail action.",
+		"length": "short"
+	},
+	"ui.plugins.gcloud_note": {
+		"role": "Clarification next to the gcloud chat button",
+		"note": "Google Cloud CLI and Gmail are product names. This Cloud sign-in neither signs in to Gmail nor enables Gmail tools."
+	},
+	"ui.plugins.setup_draft_busy": {
+		"role": "Inline notice on the clicked Plugins tile after Set up in chat",
+		"note": "Setup cannot prefill over an existing draft in Aida’s chat, whether it contains text, a file, or a reply. Use the localized chief of staff persona title, not Aida’s name.",
+		"length": "Two short sentences"
+	},
+	"ui.plugins.setup_with_chief": {
+		"role": "Settings Plugins button for guided setup that opens the chief of staff’s chat",
+		"note": "Not for native gcloud or Outlook setup in a new chat, or for Install.",
+		"length": "short",
+		"placeholders": {
+			"name": "Editable, operator-configured display name of the chief of staff; defaults to Aida. Insert exactly as configured. This is a name, not a role title; do not translate, transliterate, or inflect it."
+		}
+	}
+}

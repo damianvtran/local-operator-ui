@@ -53,6 +53,8 @@ const bridge = readFileSync(
 test("all new capture scenes have committed stories, current default origin and timezone pin", () => {
 	assert.match(hero, /title: "Docs\/App hero"/);
 	assert.match(hero, /export const Scene/);
+	assert.match(hero, /export const TeamRun/);
+	assert.ok(capture.includes('["team-run-hero", "docs-app-hero--team-run"]'));
 	assert.match(capture, /http:\/\/localhost:6006/);
 	assert.doesNotMatch(capture, /6129|not carry/);
 	assert.match(capture, /Emulation.setTimezoneOverride/);
@@ -148,7 +150,7 @@ test("world bridge answers config and avatar callers with CRUD envelopes", async
 test("public fixtures advertise current navigation and do not expose operator identity", () => {
 	for (const name of ["notifications", "library", "team_bridge_conversations"])
 		assert.match(library, new RegExp(`${name}: 1`));
-	for (const source of [library, hero, bridge]) {
+	for (const source of [library, hero, memory, bridge]) {
 		assert.doesNotMatch(
 			source,
 			/Damian|damian|\/Users\/|[\w.+-]+@(?!example\.com\b)[\w.-]+\.[A-Za-z]{2,}/,
@@ -442,15 +444,19 @@ test("Team Bridge clears only its QA draft before children initialize", () => {
 	assert.equal(drafts.get("self/tenant/qa"), "@");
 });
 
-test("the Asks scene mounts the fleet ask drawer once, through ChatLayout", () => {
-	// ChatLayout owns the drawer behind the store flag the shell sets; a
-	// second mount in the story painted two drawers (10 "Send answer" for 5 asks).
+test("the Asks scene stages the v0.70 above-composer AskBar and Overview card, not the retired drawer", () => {
+	// ChatLayout still owns the fleet ask drawer behind its store flag, so the
+	// docs library must never duplicate it and the v0.70 Asks scene keeps the
+	// drawer closed while mounting the above-composer AskBar inside AppShell.
 	assert.match(
 		chatLayout,
 		/fleetAsksOpen = askDrawerOpen && askDrawerScope === "fleet"/,
 	);
 	assert.equal(chatLayout.match(/<FleetAskDrawer\b/g)?.length, 1);
-	assert.match(library, /isAskDrawerOpen: rightPane === "asks"/);
+	assert.match(library, /isAskDrawerOpen: false,/);
+	assert.match(library, /<AskBar\b/);
+	assert.match(library, /<OverviewCard\b/);
+	assert.match(library, /asks=\{SESSION_ASKS\}/);
 	assert.doesNotMatch(library, /<FleetAskDrawer\b/);
 	assert.doesNotMatch(library, /import \{ FleetAskDrawer \}/);
 });
@@ -601,15 +607,22 @@ test("the Asks shutter hold finds drawer text outside <main>, and stays released
 		"release",
 	);
 
-	// The stories wire it: Asks searches the document, Notifications does not,
-	// and neither carries its own copy of the decision.
+	// The stories wire it: Subagents and ReviewPane search the document for
+	// Right Canvas queries, while Notifications and Asks stay scoped to <main>,
+	// and none carries its own copy of the decision.
 	const hold = library.slice(library.indexOf("const TextHold = "));
 	assert.match(hold, /captureHoldVerdict\(\s*document,\s*text,\s*within,/);
 	assert.doesNotMatch(library, /querySelector\("main"\)\?\.textContent/);
-	const asks = hold.slice(hold.indexOf("const AsksScene"));
+	const asks = hold.slice(
+		hold.indexOf("const AsksScene"),
+		hold.indexOf("const ReviewPaneScene"),
+	);
+	assert.match(asks, /failure="session-asks-not-listed"/);
+	assert.doesNotMatch(asks, /within=/);
+	const review = hold.slice(hold.indexOf("const ReviewPaneScene"));
 	assert.match(
-		asks,
-		/failure="fleet-asks-not-listed"[\s\S]{0,120}within="document"/,
+		review,
+		/failure="review-pane-not-listed"[\s\S]{0,120}within="document"/,
 	);
 	const notifications = hold.slice(
 		hold.indexOf("const NotificationsScene"),
@@ -618,23 +631,22 @@ test("the Asks shutter hold finds drawer text outside <main>, and stays released
 	assert.doesNotMatch(notifications, /within=/);
 });
 
-test("every marketing scene opts into the shipped glass, and the rig refuses one that did not", () => {
-	// Library scenes opt in per story (the file also holds non-marketing ones).
+test("standard marketing scenes match v0.70 default-OFF Window Glass and capture memory scenes", () => {
+	// v0.70.2 ships Window Glass OFF by default, so standard marketing/docs
+	// stories render on the crisp opaque ground without forcing marketingGlass.
 	for (const name of ["Teams", "Mesh", "Notifications", "Asks", "ReviewPane"]) {
 		const start = library.indexOf(`export const ${name}: Story = {`);
 		assert.ok(start > 0, `${name} story exists`);
 		const head = library.slice(start, library.indexOf("render:", start));
-		assert.match(head, /\.\.\.marketingGlass,/, `${name} opts into glass`);
+		assert.doesNotMatch(
+			head,
+			/\.\.\.marketingGlass,/,
+			`${name} stays on default opaque ground`,
+		);
 	}
-	assert.match(
-		hero,
-		/export const Scene: StoryObj = \{[^}]*\.\.\.marketingGlass,/s,
-	);
-	const bridgeMeta = bridge.slice(bridge.indexOf("const meta: Meta = {"));
-	assert.match(bridgeMeta.slice(0, 300), /\.\.\.marketingGlass,/);
-	// The memory figure's two scenes share one meta-level opt-in.
-	const memoryMeta = memory.slice(memory.indexOf("const meta: Meta = {"));
-	assert.match(memoryMeta.slice(0, 300), /\.\.\.marketingGlass,/);
+	assert.doesNotMatch(hero, /\.\.\.marketingGlass,/);
+	assert.doesNotMatch(bridge, /\.\.\.marketingGlass,/);
+	assert.doesNotMatch(memory, /\.\.\.marketingGlass,/);
 	for (const scene of ["taught", "recalled"]) {
 		assert.ok(
 			capture.includes(`["memory-${scene}", "docs-memory--${scene}"]`),
@@ -646,43 +658,15 @@ test("every marketing scene opts into the shipped glass, and the rig refuses one
 			),
 		);
 	}
-	// The URL stays theme-only: the stories default glass on themselves.
+	// The URL stays theme-only and GLASS_SCENES is empty for the shipped default.
 	assert.match(capture, /args=theme:\$\{theme\}`/);
-	// Read the literal registry without importing the executable capture rig.
-	// Keep intent explicit, but derive story IDs so adding a Bridge or memory
-	// scene cannot silently skip the glass check behind a copied ID list.
-	const scenes = JSON.parse(
-		capture.match(/const SCENES = (\[[\s\S]*?\n\]);/)[1].replace(/,\s*]/g, "]"),
+	const glassMatch = capture.match(
+		/const GLASS_SCENES = new Set\((\[[\s\S]*?\])\);/,
 	);
-	const glassIds = JSON.parse(
-		capture
-			.match(/const GLASS_SCENES = new Set\((\[[\s\S]*?\n\])\);/)[1]
-			.replace(/,\s*]/g, "]"),
-	);
-	const intended = new Set([
-		"hero",
-		"teams",
-		"mesh",
-		"notifications",
-		"asks",
-		"review-pane",
-	]);
-	for (const name of intended) {
-		assert.ok(
-			scenes.some(([scene]) => scene === name),
-			`${name} is captured`,
-		);
-	}
-	const expected = scenes
-		.filter(
-			([name]) =>
-				intended.has(name) ||
-				name.startsWith("bridge-") ||
-				name.startsWith("memory-"),
-		)
-		.map(([, id]) => id);
-	assert.deepEqual(new Set(glassIds), new Set(expected));
-	assert.match(capture, /glass scene rendered without glass/);
+	assert.ok(glassMatch, "GLASS_SCENES set exists");
+	const glassIds = JSON.parse(glassMatch[1].replace(/,\s*]/g, "]"));
+	assert.deepEqual(glassIds, []);
+	assert.match(capture, /default opaque scene rendered with glass/);
 });
 
 for (const input of ["pointerdown", "keydown"]) {

@@ -994,22 +994,50 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	}
 }
 
-/* A native WebContentsView is rectangular and intercepts pointer input
- * outside a DOM clip. The 40px URL bar at the top of the browser frame already
- * clears the top 10px corners; insetting the viewport host's inline and bottom
- * edges by .3r places its bottom corners inside the 10px arc: sqrt(2) * .7r < r.
- * Round bounds inward again when reporting them to Electron so no native view
- * covers the gutter even when the dock disappears. */
+/* Native `WebContentsView` corners are clipped directly via Electron's
+ * `WebContentsView.setBorderRadius` (matching `--workspace-frame-radius`),
+ * replacing the old `0.3r` DOM padding moat so dark web pages never show a
+ * faint frame border. Bounds are still rounded inward to integer DIPs so the
+ * native view never covers the outer 8px gutter. */
 .workspace-frame[data-workspace-browser] {
 	padding: 0;
 	background-color: var(--lo-canvas);
 }
 [data-browser-viewport-inset="route"] {
-	padding-inline: calc(var(--workspace-frame-radius) * 0.3);
-	padding-block-end: calc(var(--workspace-frame-radius) * 0.3);
+	padding: 0;
 }
-/* The route shares the 40px titlebar row, matching Chat's `[data-workspace-header]`
- * so switching Chat <-> Browser never shifts `<WorkspaceFrame>` vertically. */
+/* Transient browser strips relocated into `/browser`'s outer `[data-browser-route-chrome]`
+ * sit directly above `<WorkspaceFrame variant="browser">`, so suppress their
+ * full-bleed `border-b` (which otherwise cuts across the 8px outer gutters and
+ * draws a hairline above the rounded frame). Semantic washes (`bg-danger-wash`)
+ * align inside the frame's 8px horizontal gutter instead of bleeding edge-to-edge. */
+[data-browser-route-chrome] [data-browser-transient-strip] {
+	border-bottom-width: 0;
+}
+[data-browser-route-chrome]
+	[data-browser-transient-strip][class~="bg-danger-wash"] {
+	margin-inline: var(--workspace-frame-gutter, 8px);
+	margin-block-end: 4px;
+	border-radius: var(--radius-md, 6px);
+}
+/* Opaque `/browser` route omnibox hover (glass off): lifts monotonically on
+ * all 41 dark themes (5% ink into elevated; min ΔE00 2.57, 0 recessions,
+ * resolving `arcade`'s 1.00:1 no-op) and applies a gentle 2% ink step on all
+ * 18 light themes that stays strictly brighter than `surface` (0 polarity flips). */
+html.dark:not([data-glass~="sidebar"]):not([data-glass~="pane"])
+	[data-browser-omnibox][data-surface-ground="surface"]:not(
+		[data-disabled="true"]
+	):not(:has([data-lo-input]:focus-visible)):hover {
+	background-color: color-mix(in srgb, var(--lo-ink) 5%, var(--lo-elevated));
+}
+html:not(.dark):not([data-glass~="sidebar"]):not([data-glass~="pane"])
+	[data-browser-omnibox][data-surface-ground="surface"]:not(
+		[data-disabled="true"]
+	):not(:has([data-lo-input]:focus-visible)):hover {
+	background-color: color-mix(in srgb, var(--lo-ink) 2%, var(--lo-elevated));
+}
+/* The route chrome holds the 40px pill tab strip plus the 40px URL bar on
+ * `bg-surface`; reserving both rows while pending keeps 0px vertical shift. */
 :root {
 	--browser-tab-track-min: calc(var(--spacing) * 10);
 	--browser-address-row-h: 40px;
@@ -1022,7 +1050,10 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	);
 }
 [data-browser-route-pending-chrome] {
-	min-height: var(--browser-route-tab-track-min);
+	min-height: calc(
+		var(--browser-route-tab-track-min) +
+		var(--browser-address-row-h)
+	);
 }
 
 [data-browser-route-chrome] [data-browser-tab-track] {
@@ -1758,6 +1789,25 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  */
 :root {
 	--lo-chat-measure: 810px;
+}
+
+/*
+ * Balanced Overview tier (`1180px..1389px` inset width): `ChatContent` sets
+ * `data-overview-balanced="true"` and narrows `--lo-chat-measure` symmetrically
+ * on the chat host so transcript & composer stay dead-center in the full inset
+ * with a `12px` gap before the floating `264px` top-right Overview card.
+ *
+ * Bounding `[data-lo-composer-band]` to `calc(var(--lo-chat-measure) + 48px)`
+ * (`px-6` = `48px` horizontal inset) keeps the composer box at exact
+ * `--lo-chat-measure` width, centered in the inset, and reports the narrowed
+ * measure on its `@container/chatcol` container so `SessionStatusStrip`'s
+ * `SHED_RUNGS` shed cleanly without clipping — while `<CanonicalTranscript>`
+ * keeps its full-width `@container/chatcol` so `<CheckpointRail>` remains
+ * visible on the inline-start edge.
+ */
+[data-overview-balanced="true"] [data-lo-composer-band] {
+	max-width: calc(var(--lo-chat-measure) + 48px);
+	margin-inline: auto;
 }
 
 /*
@@ -4382,6 +4432,25 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	}
 }
 
+/*
+ * Variant for a `.lo-chip-surface` chip mounted on a `bg-sunken` host (such as
+ * `/btw`'s `AsideQuestion` panel): in light mode `.lo-chip-surface`'s default
+ * `sunken` fill collides 1.00:1 (ΔE00 = 0.00) with its ground, so this lifts
+ * the light fill to `elevated` (worst ΔE00 6.07 off `sunken` across all 18
+ * light palettes; ink >= 9.14:1, accent >= 5.38:1 on every sheen stop) while
+ * keeping the raised dark mix (worst ΔE00 9.15 off `sunken` across all 41 dark
+ * palettes). Kept in its own `@layer components` block so `.lo-chip-surface`'s
+ * rule slice stays isolated.
+ */
+@layer components {
+	.lo-chip-surface-on-sunken {
+		background-color: light-dark(
+			var(--lo-elevated),
+			color-mix(in oklab, var(--lo-ink) 6%, var(--lo-elevated))
+		);
+	}
+}
+
 @media (forced-colors: active) {
 	.lo-chip-surface {
 		background-image: none;
@@ -4390,7 +4459,8 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	}
 
 	/* The mirror's wash under a run that has a chip: the chip draws the edge. */
-	.lo-chip-surface[data-credential-chipped] {
+	.lo-chip-surface[data-credential-chipped],
+	.lo-chip-surface[data-quote-chipped] {
 		outline: none;
 	}
 }
@@ -4452,6 +4522,23 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 
 		to {
 			translate: 0 calc(var(--lo-credential-scroll-range, 0px) * -1);
+		}
+	}
+
+	.composer-dock-field [data-quote-chips] {
+		animation-name: lo-quote-chips-scroll;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: --lo-composer-field-scroll;
+	}
+
+	@keyframes lo-quote-chips-scroll {
+		from {
+			translate: 0 0;
+		}
+
+		to {
+			translate: 0 calc(var(--lo-quote-scroll-range, 0px) * -1);
 		}
 	}
 }
@@ -4532,11 +4619,15 @@ html[data-glass~="pane"] [data-glass-region="chrome"] {
 }
 /*
  * The ROUTE's outer chrome wrapper paints continuous raw shell surface glass
- * from y0 through the 40px pill tab strip (matching `[data-workspace-header]`
- * and `.workspace-frame-shell::before` in BOTH non-live and live states).
- * Nested chrome regions inside the route bar or the browser inset frame stay
- * transparent so alpha never stacks twice.
+ * from y0 through the 40px pill tab strip and borderless 40px URL bar
+ * (matching `[data-workspace-header]` and `.workspace-frame-shell::before` in
+ * BOTH non-live and live states). Nested chrome regions inside the route bar
+ * or the browser inset frame stay transparent under both `sidebar` and `pane`
+ * glass so alpha never stacks twice and no opaque band appears.
  */
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	[data-glass-region="chrome"],
 html[data-glass~="pane"]
 	[data-browser-route-chrome]
 	[data-glass-region="chrome"],
@@ -4581,12 +4672,26 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Pill omnibox and concentric empty-state discs over Window glass: scoped to
- * glass panes only (never narrow solid overlays or disabled inputs), with a
- * subtle hover step and input-scoped focus deepening. */
+/* Pill omnibox, find pill, and concentric empty-state discs over Window glass:
+ * scoped to `/browser`'s outer shell chrome (both `Sidebars only` and `Full app`)
+ * and glass panes only (never narrow solid overlay sheets), with a subtle hover
+ * step and input-scoped focus deepening. */
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	:is(
+		[data-browser-omnibox]:not([data-disabled="true"]),
+		[data-browser-find-input]
+	),
 html[data-glass~="pane"]
-	:is([data-workspace-browser], [data-glass-region="pane"])
-	[data-browser-omnibox]:not([data-disabled="true"]),
+	:is(
+		[data-browser-route-chrome],
+		[data-workspace-browser],
+		[data-glass-region="pane"]
+	)
+	:is(
+		[data-browser-omnibox]:not([data-disabled="true"]),
+		[data-browser-find-input]
+	),
 html[data-glass~="pane"] [data-workspace-browser] [data-browser-emblem-disc],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 	background-color: color-mix(
@@ -4595,8 +4700,15 @@ html[data-glass~="pane"] [data-glass-region="pane"] [data-browser-emblem-disc] {
 		transparent
 	);
 }
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	[data-browser-omnibox]:not([data-disabled="true"]):hover,
 html[data-glass~="pane"]
-	:is([data-workspace-browser], [data-glass-region="pane"])
+	:is(
+		[data-browser-route-chrome],
+		[data-workspace-browser],
+		[data-glass-region="pane"]
+	)
 	[data-browser-omnibox]:not([data-disabled="true"]):hover {
 	background-color: color-mix(
 		in srgb,
@@ -4604,14 +4716,38 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	[data-browser-omnibox]:not([data-disabled="true"]):has(
+		[data-lo-input]:focus-visible
+	),
 html[data-glass~="pane"]
-	:is([data-workspace-browser], [data-glass-region="pane"])
+	:is(
+		[data-browser-route-chrome],
+		[data-workspace-browser],
+		[data-glass-region="pane"]
+	)
 	[data-browser-omnibox]:not([data-disabled="true"]):has(
 		[data-lo-input]:focus-visible
 	) {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
+		transparent
+	);
+}
+/* Disabled omnibox (0 open tabs) inside translucent `/browser` chrome keeps a
+ * quieter translucent wash instead of opaque `bg-sunken` so it reads clearly
+ * disabled without painting an opaque slab inside shell glass. */
+html[data-glass~="sidebar"]
+	[data-browser-route-chrome]
+	[data-browser-omnibox][data-disabled="true"],
+html[data-glass~="pane"]
+	[data-browser-route-chrome]
+	[data-browser-omnibox][data-disabled="true"] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-ink) calc(var(--lo-glass-a-field) * 50%),
 		transparent
 	);
 }

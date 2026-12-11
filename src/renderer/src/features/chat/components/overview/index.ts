@@ -41,16 +41,19 @@ export {
 } from "./overview-attention";
 export { OverviewCard, type OverviewCardProps } from "./overview-card";
 export {
-	CHECKPOINT_RAIL_GUTTER_END_PX,
+	OVERVIEW_BALANCED_ENTER_PX,
+	OVERVIEW_BALANCED_EXIT_PX,
+	OVERVIEW_BALANCED_MIN_MEASURE_PX,
+	OVERVIEW_CARD_CONTENT_GAP_PX,
+	OVERVIEW_CARD_END_INSET_PX,
 	OVERVIEW_CARD_WIDTH_PX,
 	OVERVIEW_CUSTOMIZE_GROUPS,
+	OVERVIEW_DEFAULT_MEASURE_PX,
 	OVERVIEW_GUTTER_ENTER_PX,
 	OVERVIEW_GUTTER_EXIT_PX,
+	OVERVIEW_GUTTER_RESERVE_PX,
 	OVERVIEW_OVERLAY_EXIT_PX,
 	OVERVIEW_SECTION_ROW_CAP,
-	OVERVIEW_SIBLING_ENTER_PX,
-	OVERVIEW_SIBLING_EXIT_PX,
-	OVERVIEW_SIBLING_SLOT_WIDTH_PX,
 	type OverviewCardTier,
 	type OverviewCustomizeGroup,
 	type OverviewDisplayMode,
@@ -58,7 +61,7 @@ export {
 	hasOverviewSectionOverrides,
 	isOverviewSectionEnabled,
 	isOverviewYieldedToCanvas,
+	resolveOverviewBalancedMeasure,
 	resolveOverviewCardTier,
 	resolveOverviewDisplayMode,
-	shouldCheckpointRailClearOverview,
 } from "./overview-card-layout";

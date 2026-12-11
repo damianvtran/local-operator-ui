@@ -1,0 +1,129 @@
+{
+	"ui.teamBridge.messageEdit.action": {
+		"role": "icon button tooltip (and its accessible name where no fuller name is available)",
+		"tone": "plain, action",
+		"length": "Short; a tooltip beside a pencil icon.",
+		"placeholders": {},
+		"note": "Shown only to the author of a person's own message in Team Bridge, while the edit window is open. Agents can never edit. Use the locale's usual verb for editing your own message in a chat app."
+	},
+	"ui.teamBridge.messageEdit.save": {
+		"role": "button",
+		"tone": "plain, action",
+		"length": "One short word.",
+		"placeholders": {},
+		"note": "Saves the edited message text. Same verb as other Save buttons in the app."
+	},
+	"ui.teamBridge.messageEdit.cancel": {
+		"role": "button",
+		"tone": "plain, action",
+		"length": "One short word.",
+		"placeholders": {},
+		"note": "Closes the inline editor without saving. Same word as other Cancel buttons in the app."
+	},
+	"ui.teamBridge.messageEdit.edited": {
+		"role": "label after a message's time",
+		"tone": "quiet, factual",
+		"length": "Very short; sits after the clock in small grey text.",
+		"placeholders": {},
+		"note": "Marks a message whose text was changed after it was sent. Keep the parentheses or the locale's equivalent bracket convention for chat apps."
+	},
+	"ui.teamBridge.messageEdit.edited_tooltip": {
+		"role": "tooltip on the edited label",
+		"tone": "factual",
+		"length": "One line.",
+		"placeholders": {
+			"time": "A fully formatted, localized date and time, for example \"Monday, December 8, 2026 at 10:02 AM\". Never translated."
+		},
+		"note": "Says when the last edit was saved."
+	},
+	"ui.teamBridge.messageEdit.no_notify_hint": {
+		"role": "hint under the inline editor",
+		"tone": "quiet, reassuring",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Saving an edit does not notify anyone, including people newly @-mentioned in the edited text."
+	},
+	"ui.teamBridge.messageEdit.error.window_closed": {
+		"role": "inline error under the editor",
+		"tone": "plain, factual",
+		"length": "One or two short sentences.",
+		"placeholders": {},
+		"note": "The server refused the edit because the message is older than the edit time limit. The limit is set by the server; do not name a duration."
+	},
+	"ui.teamBridge.messageEdit.error.conflict": {
+		"role": "inline error under the editor",
+		"tone": "plain, helpful",
+		"length": "One or two sentences.",
+		"placeholders": {},
+		"note": "The message was edited again elsewhere (for example in another window) before this save. The app shows the newest version as a quote directly below this sentence, labelled with ui.teamBridge.messageEdit.latest_label, and keeps what the person typed in the field. Saving again replaces that newest version with the typed text; say so plainly. 'Below' refers to that quote."
+	},
+	"ui.teamBridge.messageEdit.error.not_permitted": {
+		"role": "inline error under the editor",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "The server refused: only the person who sent a message can edit it, and agent messages can never be edited."
+	},
+	"ui.teamBridge.messageEdit.error.failed": {
+		"role": "inline error under the editor",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Any other failure to save the edit. The typed text stays in the field."
+	},
+	"ui.teamBridge.messageEdit.holds.edited_chip": {
+		"role": "small chip on a held message row",
+		"tone": "factual",
+		"length": "One short word.",
+		"placeholders": {},
+		"note": "In the Held messages list: this held message is the edited version of a message. Past participle describing the message, not an action."
+	},
+	"ui.teamBridge.messageEdit.holds.superseded": {
+		"role": "inline refusal on a held message row",
+		"tone": "plain, helpful",
+		"length": "One or two sentences.",
+		"placeholders": {},
+		"note": "Deliver or Discard was refused because the sender edited the message after it was held. The original can no longer be released; the edited version is listed as its own held message. Use the same word for \"held\" as the Held messages list."
+	},
+	"ui.teamBridge.messageEdit.latest_label": {
+		"role": "caption above a read-only quote under the inline editor",
+		"tone": "quiet, factual",
+		"length": "Two or three words.",
+		"placeholders": {},
+		"note": "After a conflict, labels the quoted text of the newest version of the message, saved elsewhere. Not a button."
+	},
+	"ui.teamBridge.messageEdit.saving": {
+		"role": "button label while a save is in progress",
+		"tone": "plain, status",
+		"length": "One short word plus an ellipsis; replaces Save on the same button.",
+		"placeholders": {},
+		"note": "Shown on the Save button of the inline message editor while the edit is being saved. Use the locale's usual in-progress form, as other Saving… labels in the app."
+	},
+	"ui.teamBridge.messageEdit.key_hint": {
+		"role": "keyboard hint under the inline editor",
+		"tone": "neutral, instructional",
+		"length": "One short sentence; shares a line with the no-notifications hint and the Cancel/Save buttons.",
+		"placeholders": {},
+		"note": "Names the three key gestures, in the same pattern as ui.teamBridge.composer.hint. Key names (Enter, Shift+Enter, Esc) stay as the composer hint writes them in this locale; only the actions are copy."
+	},
+	"ui.teamBridge.messageEdit.action_named": {
+		"role": "screen-reader name of the Edit icon button",
+		"tone": "plain, action",
+		"length": "Short phrase; not shown on screen.",
+		"placeholders": {
+			"author": "Display name of the message's sender (the reader themself), e.g. 'Ada Park'.",
+			"time": "Full localized date and time the message was sent, e.g. 'Tuesday, December 8, 2026 at 11:40 AM'."
+		},
+		"note": "Lets a screen-reader user tell which message an Edit button belongs to. Same verb as ui.teamBridge.messageEdit.action."
+	},
+	"ui.teamBridge.messageEdit.field_label": {
+		"role": "screen-reader name of the inline editor's text field",
+		"tone": "plain",
+		"length": "Short phrase; not shown on screen.",
+		"placeholders": {
+			"author": "Display name of the message's sender (the reader themself), e.g. 'Ada Park'.",
+			"time": "Full localized date and time the message was sent, e.g. 'Tuesday, December 8, 2026 at 11:40 AM'."
+		},
+		"note": "Names the field holding the text being edited, so two open editors are told apart. Describes an ongoing action (editing), not a command."
+	}
+}

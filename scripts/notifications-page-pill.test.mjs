@@ -1769,3 +1769,237 @@ test("M1: serverLowUnreadCount follows high_water across facts vs count and Refr
 		await page.unmount();
 	}
 });
+
+/*
+ * OD6 INERT :ACTIVE SUPPRESSION + D1 TOOLBAR HEIGHT LOCK (Wave 1 remediation).
+ * `Button variant="ghost"` wears `active:bg-accent-wash active:text-accent`. Native
+ * `:disabled` wins over `:active` in Tailwind, but `aria-disabled` is NOT `:disabled`
+ * — so every `aria-disabled` ghost control must suppress `:active` alongside `:hover`,
+ * or pressing an inert control flashes accent wash and ink. The toolbar also pins
+ * `min-h-10` (40px) across filter and selection modes so switching modes causes 0px
+ * vertical jump below it.
+ */
+test(
+	"OD6 / D1: inert aria-disabled ghost buttons suppress :active and toolbar locks min-h-10 across modes",
+	BOUNDED,
+	async () => {
+		const tokens = (el) => new Set((el?.className ?? "").split(" "));
+		const assertInertGhost = (el, label) => {
+			assert.ok(el, `${label} is mounted`);
+			assert.equal(
+				el.getAttribute("aria-disabled"),
+				"true",
+				`${label} is inert`,
+			);
+			const cls = tokens(el);
+			assert.ok(cls.has("text-ink-disabled"), `${label} dims text`);
+			assert.ok(
+				cls.has("hover:bg-transparent") && cls.has("hover:text-ink-disabled"),
+				`${label} suppresses :hover`,
+			);
+			assert.ok(
+				cls.has("active:bg-transparent") && cls.has("active:text-ink-disabled"),
+				`${label} suppresses :active`,
+			);
+			assert.ok(
+				!cls.has("active:bg-accent-wash") && !cls.has("active:text-accent"),
+				`${label} drops ghost :active accent tokens`,
+			);
+		};
+
+		// 1. Detail pane controls: toggle-read, dismiss, From-card dismiss-all, and orphan-ask dismiss.
+		const detailHost = window.document.createElement("div");
+		window.document.body.append(detailHost);
+		const detailRoot = createRoot(detailHost);
+		const detailClient = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+				mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		const renderDetail = (item, sessionDismissCount) =>
+			act(async () => {
+				detailRoot.render(
+					h(
+						MemoryRouter,
+						null,
+						h(
+							QueryClientProvider,
+							{ client: detailClient },
+							h(PAGE.NotificationDetail, {
+								item,
+								detail: undefined,
+								loading: false,
+								error: false,
+								nowMs: NOW,
+								narrow: false,
+								writesPaused: true,
+								sessionDismissCount,
+								onClose() {},
+								onOpenConversation() {},
+								onToggleRead() {},
+								onDismiss() {},
+								onDismissSession() {},
+								onCopyLink() {},
+								onOpenProject() {},
+								onAsksSettled() {},
+							}),
+						),
+					),
+				);
+			});
+		try {
+			await renderDetail(row(7), null);
+			assertInertGhost(
+				detailHost.querySelector("[data-notification-toggle-read]"),
+				"detail Mark read/unread",
+			);
+			assertInertGhost(
+				detailHost.querySelector("[data-notification-dismiss]"),
+				"detail Dismiss",
+			);
+			const fromDismissAll = detailHost.querySelector(
+				"[data-detail-dismiss-all]",
+			);
+			assert.ok(fromDismissAll, "From card Dismiss all is mounted");
+			assert.equal(fromDismissAll.getAttribute("aria-disabled"), "true");
+			const fromCls = tokens(fromDismissAll);
+			for (const required of [
+				"aria-disabled:text-ink-disabled",
+				"aria-disabled:hover:bg-transparent",
+				"aria-disabled:hover:text-ink-disabled",
+				"aria-disabled:active:bg-transparent",
+				"aria-disabled:active:text-ink-disabled",
+			])
+				assert.ok(
+					fromCls.has(required),
+					`From card Dismiss all carries ${required}`,
+				);
+
+			const orphanAsk = {
+				...row(8),
+				id: "ask:aaaaaaaaaaa1:ask_orphan",
+				source: "ask",
+				conversation_deleted: true,
+				ask: { status: "open", question_count: 1 },
+			};
+			await renderDetail(orphanAsk, 1);
+			assertInertGhost(
+				detailHost.querySelector("[data-orphan-ask-dismiss]"),
+				"orphan ask Dismiss",
+			);
+		} finally {
+			await act(async () => detailRoot.unmount());
+			detailHost.remove();
+		}
+
+		// 2. Page toolbar controls: selection bar (read/unread/dismiss) + filter bar (mark all read) + min-h-10.
+		const liveAsk = {
+			...row(10),
+			id: "ask:aaaaaaaaaaa1:ask_live",
+			source: "ask",
+			ask: { status: "open", question_count: 1 },
+		};
+		const page = await mount({
+			items: [row(11)],
+			waiting: [liveAsk],
+			bulk: true,
+		});
+		try {
+			assert.ok(
+				await page.settle(() => page.rows().length === 2),
+				"list rendered with one update and one live ask",
+			);
+			const filterToolbar = page.container.querySelector(
+				'[data-notifications-toolbar="filters"]',
+			);
+			assert.ok(
+				tokens(filterToolbar).has("min-h-10"),
+				"filter toolbar locks min-h-10",
+			);
+
+			// Select only the live ask -> selection bar opens with dismissableCount === 0.
+			const askCheckbox = page.container.querySelector(
+				'[data-notification-row="ask:aaaaaaaaaaa1:ask_live"] [role="checkbox"]',
+			);
+			await act(async () => {
+				askCheckbox.dispatchEvent(
+					new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+				);
+			});
+			const selectionToolbar = page.container.querySelector(
+				'[data-notifications-toolbar="selection"]',
+			);
+			assert.ok(
+				tokens(selectionToolbar).has("min-h-10"),
+				"selection toolbar locks min-h-10 (0px jump vs filter bar)",
+			);
+			assertInertGhost(
+				page.container.querySelector('[data-notifications-bulk-dismiss="0"]'),
+				"selection Dismiss 0 (ask-only)",
+			);
+
+			// Force a refresh failure while cached rows stay on screen -> writesPaused === true.
+			const originalRequest = window.api.desktop.request;
+			window.api.desktop.request = async (request) => {
+				if (request.op === "notifications.list")
+					return { status: 503, body: { detail: "offline" } };
+				return originalRequest(request);
+			};
+			await act(async () => {
+				page.container
+					.querySelector("[data-notifications-refresh]")
+					.dispatchEvent(
+						new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+					);
+			});
+			assert.ok(
+				await page.settle(
+					() =>
+						page.container.querySelector(
+							"[data-notifications-refresh-error]",
+						) !== null,
+				),
+				"refresh error banner appears and pauses writes",
+			);
+			assertInertGhost(
+				page.container.querySelector('[data-notifications-bulk-read="read"]'),
+				"selection Mark read (writesPaused)",
+			);
+			assertInertGhost(
+				page.container.querySelector('[data-notifications-bulk-read="unread"]'),
+				"selection Mark unread (writesPaused)",
+			);
+			assertInertGhost(
+				page.container.querySelector("[data-notifications-bulk-dismiss]"),
+				"selection Dismiss (writesPaused)",
+			);
+
+			// Clear selection back to filter bar and verify Mark all read under writesPaused.
+			const clearBtn = [...page.container.querySelectorAll("button")].find(
+				(btn) => btn.textContent?.includes("Esc"),
+			);
+			assert.ok(clearBtn, "Clear selection button found");
+			await act(async () => {
+				clearBtn.dispatchEvent(
+					new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+				);
+			});
+			assert.ok(
+				await page.settle(
+					() =>
+						page.container.querySelector(
+							'[data-notifications-toolbar="filters"]',
+						) !== null,
+				),
+				"returned to filter toolbar",
+			);
+			assertInertGhost(
+				page.container.querySelector("[data-notifications-mark-all]"),
+				"toolbar Mark all read (writesPaused)",
+			);
+		} finally {
+			await page.unmount();
+		}
+	},
+);

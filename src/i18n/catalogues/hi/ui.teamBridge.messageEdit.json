@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "संदेश संपादित करें",
+	"ui.teamBridge.messageEdit.save": "सहेजें",
+	"ui.teamBridge.messageEdit.cancel": "रद्द करें",
+	"ui.teamBridge.messageEdit.edited": "(संपादित)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "संपादित: {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "संपादन से कोई नई सूचना नहीं भेजी जाती।",
+	"ui.teamBridge.messageEdit.error.window_closed": "यह संदेश अब संपादित नहीं किया जा सकता। संपादन का समय बीत चुका है।",
+	"ui.teamBridge.messageEdit.error.conflict": "यह संदेश कहीं और बदला गया। नवीनतम संस्करण नीचे दिखाया गया है और आपका लिखा पाठ सुरक्षित है। इसे अपने पाठ से बदलने के लिए दोबारा सहेजें।",
+	"ui.teamBridge.messageEdit.error.not_permitted": "आप यह संदेश संपादित नहीं कर सकते।",
+	"ui.teamBridge.messageEdit.error.failed": "आपका संपादन सहेजा नहीं जा सका। फिर से कोशिश करें।",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "संपादित",
+	"ui.teamBridge.messageEdit.holds.superseded": "भेजने वाले ने रोके जाने के बाद यह संदेश संपादित किया। इसके बजाय संपादित संस्करण देखें।",
+	"ui.teamBridge.messageEdit.latest_label": "नवीनतम संस्करण",
+	"ui.teamBridge.messageEdit.saving": "सहेजा जा रहा है…",
+	"ui.teamBridge.messageEdit.key_hint": "सहेजने के लिए Enter, नई पंक्ति के लिए Shift+Enter, रद्द करने के लिए Esc।",
+	"ui.teamBridge.messageEdit.action_named": "{author} का {time} भेजा गया संदेश संपादित करें",
+	"ui.teamBridge.messageEdit.field_label": "{author} का {time} भेजा गया संदेश संपादित किया जा रहा है"
+}

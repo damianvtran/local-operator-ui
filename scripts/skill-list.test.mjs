@@ -565,7 +565,7 @@ test("the shipped composer wires the `$` seams", () => {
 	);
 	assert.match(
 		input,
-		/planSkillMentions\(message, skillNames\)/,
+		/planSkillMentions\(\s*(?:message|maskQuoteMarkers\(message, messageQuoteSpans\)),\s*skillNames,?\s*\)/,
 		"the submit plans every mention from the TYPED line",
 	);
 	assert.match(

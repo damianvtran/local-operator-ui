@@ -154,9 +154,14 @@ test("table and composer utilities stay logical", () => {
 	const overview = source(
 		"src/renderer/src/features/chat/components/overview/overview-card.tsx",
 	);
-	assert.match(overview, /\btop-2 end-2\b/);
-	assert.match(overview, /\bpe-2\b/);
-	assert.doesNotMatch(overview, /\b(?:right-2|pr-2)\b/);
+	assert.match(overview, /\btop-2 end-3\.5\b/);
+	assert.doesNotMatch(overview, /\b(?:right-2|right-3\.5|pr-2)\b/);
+	const checkpointRail = source(
+		"src/renderer/src/features/chat/canonical/checkpoint-rail.tsx",
+	);
+	assert.match(checkpointRail, /\bstart-3\b/);
+	assert.match(checkpointRail, /\bms-1 me-auto\b/);
+	assert.match(checkpointRail, /side=\{isRtl \? "left" : "right"\}/);
 });
 
 test("technical islands are explicitly LTR without a document-wide override", () => {

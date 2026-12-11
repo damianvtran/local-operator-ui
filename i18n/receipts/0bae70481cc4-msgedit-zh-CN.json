@@ -1,0 +1,44 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "0bae70481cc4",
+	"team": "lopdev (task: independent i18n auditor, delta re-audit)",
+	"instance": "0bae70481cc4-msgedit-zh-CN",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-91345d8f7e18",
+		"job": "91345d8f7e18",
+		"label": "delta translation (round-1 remediation)",
+		"model": "anthropic/claude-opus-5-5",
+		"original_namespace_translator": "coder-77090e5978c0"
+	},
+	"locale": "zh-CN",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "1e0b3f4123a0103234b67419b02b1e30d2934e7b",
+	"previous_audit": "a00c34c09b05 (commit 5fb1bcb771)",
+	"sha256": {
+		"en": "cb0a71ee74d075ac322df70d9bddcc3c4ec98dc6ad3d446c84dea1ac28db5a00",
+		"zh-CN": "0da53e745945b54c8cb42372a912de27f45ae967815d0d6b1ec186ab65a73d69"
+	},
+	"context_sha256": "908f4cbad8fd8f6cbfb6bb3f05e1596639d0a4ca2759af457188efafdcd3ac35",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_style_revision_note": "i18n/glossary.md and i18n/style-guides/ unchanged from that revision to core origin/main 618a558ba6 (git diff empty).",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52",
+	"scope": "Re-audit of the PR #2280 delta in ui.teamBridge.messageEdit: error.conflict (changed), latest_label, saving, key_hint, action_named, field_label (new); action (context note only, target re-read). Checked against en + updated context sidecar, the core glossary and the zh-CN style guide, ui.teamBridge.composer.hint (key-name pattern), other Saving… labels app-wide, and the fixes of audit a00c34c09b05. action_named/field_label rendered with Intl dateStyle full + timeStyle short, the options team-bridge-message-list.tsx passes. Unchanged keys re-hashed only. Placeholders byte-exact, zero bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"names_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [],
+	"notes": "Delta re-audit: conflict says 下方/替换它; 正在保存…… as app-wide; key hint mirrors composer hint (按Enter…); 编辑{author}于{time}发送的消息, no space before digits (a00c34c09b05). No changes."
+}

@@ -202,6 +202,7 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 		// (the URL bridge renders the background location instead), so the
 		// table has no row for it and a direct match takes the catch-all.
 		"/settings",
+		"/plugins",
 		"/agents/id/unknown",
 	]) {
 		assertRedirect(url, bindings);
@@ -516,7 +517,7 @@ test("production adapters use the exercised boundaries; embedded Browser stays u
 	const browser = read("features/browser/components/browser-surface.tsx");
 	assert.match(
 		browser,
-		/data-browser-route-chrome=[\s\S]*?<BrowserWorkspaceBody\s+isRoutePage=\{isRoutePage\}\s+dockRowRef=\{attachDockRow\}[\s\S]*?glassSurface=\{glassSurface\}[\s\S]*?header=\{insetHeader\}/,
+		/data-browser-route-chrome=[\s\S]*?\{isRoutePage && insetHeader\}[\s\S]*?<BrowserWorkspaceBody\s+isRoutePage=\{isRoutePage\}\s+dockRowRef=\{attachDockRow\}[\s\S]*?glassSurface=\{glassSurface\}[\s\S]*?header=\{isRoutePage \? undefined : insetHeader\}/,
 	);
 	assert.doesNotMatch(
 		renderToStaticMarkup(

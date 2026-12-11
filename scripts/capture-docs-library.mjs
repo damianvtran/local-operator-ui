@@ -61,6 +61,7 @@ const DEBUG_PORT_LINE = /DevTools listening on (ws:\/\/[^\s]+)/;
 /** Scene name (used in file names) -> story id. */
 const SCENES = [
 	["hero", "docs-app-hero--scene"],
+	["team-run-hero", "docs-app-hero--team-run"],
 	["conversation-tools", "docs-library--conversation-tools"],
 	["subagents", "docs-library--subagents"],
 	["teams", "docs-library--teams"],
@@ -85,27 +86,12 @@ const SCENES = [
 ];
 
 /**
- * The marketing scenes photographed under the SHIPPED window glass (on, 80,
- * full) over the stand-in desktop of `docs-glass-backdrop.tsx` (design round 4
- * D8). The stories default that on themselves, so the URL below stays
- * `theme:`-only; this set is the rig's check that they still do - a scene that
- * silently lost its opt-in would otherwise export a flat, opaque frame.
+ * Scenes explicitly opting into frosted Window Glass over the stand-in desktop
+ * of `docs-glass-backdrop.tsx`. Since v0.70.2 ships Window Glass OFF by
+ * default, standard marketing and README scenes render on the default opaque
+ * ground and this set stays empty unless a dedicated glass showcase is added.
  */
-const GLASS_SCENES = new Set([
-	"docs-app-hero--scene",
-	"docs-library--teams",
-	"docs-library--mesh",
-	"docs-library--notifications",
-	"docs-library--asks",
-	"docs-library--review-pane",
-	"docs-team-bridge--channel",
-	"docs-team-bridge--thread",
-	"docs-team-bridge--approval",
-	"docs-team-bridge--mention",
-	"docs-team-bridge--launch",
-	"docs-memory--taught",
-	"docs-memory--recalled",
-]);
+const GLASS_SCENES = new Set([]);
 
 /** CLI alias -> the registry's palette id. */
 const THEMES = { light: "localOperatorLight", dark: "localOperatorDark" };
@@ -377,6 +363,7 @@ const main = async () => {
 						const failed = document.documentElement.dataset.captureFailed || "";
 						if (failed) return "failed: " + failed;
 						if (${GLASS_SCENES.has(story)} && !(document.documentElement.dataset.glass && document.querySelector('[data-story-glass-backdrop="marketing-wallpaper"]'))) return "failed: glass scene rendered without glass";
+						if (${!GLASS_SCENES.has(story)} && document.documentElement.dataset.glass) return "failed: default opaque scene rendered with glass";
 						return !Boolean(document.documentElement.dataset.capturePending) && document.fonts.status === "loaded" ? "ok" : "held";
 					})()`,
 					);

@@ -10,17 +10,15 @@ import {
 	fetchAttachmentBlob,
 } from "@features/chat/canonical/use-attachment-url";
 import type { CanvasDocument } from "@features/chat/types/canvas";
+import { decodePreviewText } from "@features/chat/utils/decode-preview-text";
 import { MAX_EAGER_READ_BYTES } from "@features/chat/utils/viewer-routing";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { getCodeMirrorTheme } from "@shared/themes/code-mirror-theme";
-import { useAppearanceIsDark } from "@shared/themes/use-resolved-appearance";
-import { loadLanguageExtensions } from "@shared/utils/load-language-extensions";
-import CodeMirror from "@uiw/react-codemirror";
-import { type FC, memo, useEffect, useMemo, useState } from "react";
+import { type FC, memo, useEffect, useState } from "react";
 import { FileViewerState } from "./file-viewer-state";
+import { ReadOnlyCanvasText } from "./read-only-canvas-text";
 
 /**
  * A text-kind session artifact, shown READ-ONLY from the attachment store.
@@ -62,12 +60,6 @@ import { FileViewerState } from "./file-viewer-state";
  * which also retires the local-disk freshness strip that read "No longer on
  * disk" about a file that was never on this one (QA Q1-3).
  */
-/** Nothing that implies an insertion point in a view that takes none (D14). */
-const NO_INSERTION_CUES = {
-	highlightActiveLine: false,
-	highlightActiveLineGutter: false,
-} as const;
-
 const ArtifactTextPreviewComponent: FC<{
 	document: CanvasDocument;
 	/** The 504 backoff schedule for a remote read; a parameter for tests. */
@@ -121,13 +113,10 @@ const ArtifactTextPreviewComponent: FC<{
 				}
 				const bytes = new Uint8Array(await blob.arrayBuffer());
 				if (!live) return;
-				if (bytes.includes(0)) return setState({ status: "unreadable" });
-				try {
-					const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-					setState({ status: "ready", text });
-				} catch {
-					setState({ status: "unreadable" });
-				}
+				const text = decodePreviewText(bytes);
+				setState(
+					text === null ? { status: "unreadable" } : { status: "ready", text },
+				);
 			})
 			.catch((error: unknown) => {
 				if (!live) return;
@@ -147,13 +136,6 @@ const ArtifactTextPreviewComponent: FC<{
 			signal.aborted = true;
 		};
 	}, [artifact, tooLarge, remoteKey, attempt]);
-	/* The editor's own theme resolution (`code-editor.tsx`), so a read-only
-	   attachment and an editable file read as the same surface. */
-	const isDark = useAppearanceIsDark();
-	const extensions = useMemo(() => {
-		const language = loadLanguageExtensions(document.title);
-		return [getCodeMirrorTheme(isDark), ...(language ? [language] : [])];
-	}, [document.title, isDark]);
 
 	if (tooLarge || state.status === "tooLarge")
 		return (
@@ -230,17 +212,7 @@ const ArtifactTextPreviewComponent: FC<{
 					? t("ui.canvas.files.remoteReadOnly", { device: remote.deviceName })
 					: t("ui.canvas.files.attachmentReadOnly")}
 			</p>
-			<div className={cn("relative min-h-0 grow overflow-auto text-mono")}>
-				<CodeMirror
-					value={state.text}
-					height="100%"
-					theme="none"
-					editable={false}
-					readOnly
-					basicSetup={NO_INSERTION_CUES}
-					extensions={extensions}
-				/>
-			</div>
+			<ReadOnlyCanvasText text={state.text} fileName={document.title} />
 		</div>
 	);
 };

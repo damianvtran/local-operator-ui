@@ -1847,11 +1847,8 @@ export const PeerMidCycle: Story = {
  * story rendered this shape (design's own finding, agent review round 1's frame
  * prerequisite), which is why the capture could not exist until this cell did.
  *
- * THE ROW IS THE ONE THE OPERATOR SAW: `session_mcp_unavailable` at level `info`
- * (`transcript-reducer.ts`'s `customRow`), the harness's MCP verdict - a
- * statement that paints and is NOT a boundary, which is why the vocabulary clause
- * alone cannot fix this shape and `nothingHasRunYet` is the clause that has to
- * (`scripts/turn-partition-predicate.test.mjs`, shape (b)).
+ * A model switch is a statement that paints but is NOT a boundary, so the
+ * vocabulary clause alone cannot fix this shape; `nothingHasRunYet` must.
  *
  * BUILT THROUGH THE LIVE DOOR, because that is the door a fresh conversation's
  * prefix row comes through: a harness custom has no live event of its own - the
@@ -1869,11 +1866,8 @@ export const PeerMidCycle: Story = {
  * empty preamble never condenses) and the reader's turn keeps its own bar over
  * its own work.
  */
-const MCP_WARNING =
-	"[session warning] MCP server 'minerva-qa' is unavailable: its tools are gone for now.\nReason: /mcp reauth minerva-qa — sign-in expired\nIts tools are not callable until the user restores it, and the agent should not retry them in a loop.";
-
-const FRESH_ANSWER =
-	"It is unavailable until you run the reauth command, so I will work without it.";
+const MODEL_SWITCH_NOTICE =
+	"[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).";
 
 const freshConversationTurn = (): TranscriptState => {
 	let state = applyEvent(
@@ -1883,8 +1877,8 @@ const freshConversationTurn = (): TranscriptState => {
 			messages: [
 				{
 					id: "w1",
-					custom_type: "session_mcp_unavailable",
-					details: { text: MCP_WARNING },
+					custom_type: "session_model_switch",
+					details: { text: MODEL_SWITCH_NOTICE },
 				},
 			],
 		},
@@ -1903,7 +1897,7 @@ const freshConversationTurn = (): TranscriptState => {
 	);
 	return applyEvent(
 		state,
-		{ type: "message_end", message: assistantMessage("a1", FRESH_ANSWER) },
+		{ type: "message_end", message: assistantMessage("a1", ANSWER) },
 		TS + 10_000,
 	);
 };
@@ -1916,7 +1910,7 @@ export const FreshConversation: Story = {
 	render: () => (
 		<Frame
 			transcript={freshConversationTurn()}
-			caption="A fresh conversation — the harness's MCP warning above the reader's own first message and a short answer."
+			caption="A fresh conversation — the reader's first turn after a model switch."
 		/>
 	),
 };
@@ -3613,4 +3607,485 @@ const AskTimeoutAndCalmAskedShowcaseFrame = () => {
 
 export const AskTimeoutAndCalmAskedShowcase: Story = {
 	render: () => <AskTimeoutAndCalmAskedShowcaseFrame />,
+};
+
+/* ---------------------------------------------------------------------------
+ * Sequential wake grouping, large-gap live wake, and receipt-only / head-cut
+ * wake bar visual stories.
+ * ------------------------------------------------------------------------- */
+
+const HALF_HOUR_S = 30 * 60;
+
+const SequentialWakesGroupedFrame = () => {
+	const collapsedRef = useRef<HTMLDivElement>(null);
+	const expandedRef = useRef<HTMLDivElement>(null);
+	const transcript = useMemo<TranscriptState>(() => {
+		const baseS = Math.floor(TS / 1000);
+		const entries: DesktopHistoryPage["entries"] = [
+			{
+				id: "sw-s-open",
+				ts: baseS,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: {
+						text: "(alarm) Scheduled wake w1 (200, every 30m)\n\nPoll cluster health and report any anomalies.",
+					},
+				},
+			},
+			{
+				id: "sw-s-switch",
+				ts: baseS + 1,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "session_model_switch",
+					details: { text: MODEL_SWITCH_NOTICE },
+				},
+			},
+		];
+		for (let k = 1; k <= 6; k += 1) {
+			const at = baseS + k * HALF_HOUR_S;
+			entries.push(
+				{
+					id: `sw-s-w${k}`,
+					ts: at,
+					type: "message",
+					invocation_start: true,
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: {
+							text: `(alarm) Scheduled wake w1 (${200 + k}, every 30m)\n\nCheck deploy pipeline status.`,
+						},
+					},
+				},
+				{
+					id: `sw-s-a${k}`,
+					ts: at + 1,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: `sw-s-c${k}`,
+								name: "bash",
+								intent: `Checking pipeline status (#${k})`,
+								arguments: { command: "gh run list --limit 3" },
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: `sw-s-r${k}`,
+					ts: at + 23,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: `sw-s-c${k}`,
+						tool_name: "bash",
+						content: [{ text: "All workflows green." }],
+						provider_payload: { duration_s: 22 },
+					},
+				},
+				{
+					id: `sw-s-qa${k}`,
+					ts: at + 24,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: `sw-s-qc${k}`,
+								name: "no_reply",
+								arguments: {},
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: `sw-s-qr${k}`,
+					ts: at + 25,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: `sw-s-qc${k}`,
+						tool_name: "no_reply",
+						content: [{ text: "ok" }],
+						provider_payload: { duration_s: 0.1 },
+					},
+				},
+			);
+		}
+		const ansAt = baseS + 7 * HALF_HOUR_S;
+		entries.push(
+			{
+				id: "sw-s-w7",
+				ts: ansAt,
+				type: "message",
+				invocation_start: true,
+				payload: {
+					kind: "custom",
+					custom_type: "wake_prompt",
+					details: {
+						text: "(alarm) Scheduled wake w1 (207, every 30m)\n\nPublish summary report.",
+					},
+				},
+			},
+			{
+				id: "sw-s-a7",
+				ts: ansAt + 1,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [],
+					tool_calls: [
+						{
+							id: "sw-s-c7",
+							name: "bash",
+							intent: "Collecting release summary",
+							arguments: { command: "gh release list --limit 1" },
+						},
+					],
+					stop_reason: "toolUse",
+				},
+			},
+			{
+				id: "sw-s-r7",
+				ts: ansAt + 6,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "tool",
+					tool_call_id: "sw-s-c7",
+					tool_name: "bash",
+					content: [{ text: "v0.62.0 published" }],
+					provider_payload: { duration_s: 5 },
+				},
+			},
+			{
+				id: "sw-s-ans",
+				ts: ansAt + 7,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [
+						{
+							text: "All 6 scheduled checks stayed green and release `v0.62.0` is live.",
+						},
+					],
+					stop_reason: "stop",
+				},
+			},
+		);
+		return applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries,
+			has_more: false,
+			cursor_missing: false,
+		});
+	}, []);
+
+	useEffect(() => {
+		const btn = expandedRef.current?.querySelector<HTMLButtonElement>(
+			'[data-turn-summary] button[aria-expanded="false"]',
+		);
+		btn?.click();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section className="flex max-w-[760px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Collapsed: opening Wake + MCP notice + 6 periodic wakes grouped into
+					one bar + quiet gap anchor + answering wake + report:
+				</p>
+				<div
+					ref={collapsedRef}
+					className="flex h-[360px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={transcript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={collapsedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+			<section className="flex max-w-[760px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Expanded 6-wake bar: Wake verb (no Called), local clock column, and
+					8px inter-wake rhythm:
+				</p>
+				<div
+					ref={expandedRef}
+					className="flex h-[600px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={transcript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={expandedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+		</div>
+	);
+};
+
+export const SequentialWakesGrouped: Story = {
+	render: () => <SequentialWakesGroupedFrame />,
+};
+
+const WakeLargeGapLiveFrame = () => {
+	const ref = useRef<HTMLDivElement>(null);
+	const threeHoursAgo = NOW - 3 * 3600_000;
+	const liveStart = NOW - 2_000;
+	const transcript = useMemo<TranscriptState>(() => {
+		const base = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: "wlg-u1",
+					ts: (threeHoursAgo - 60_000) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "user",
+						content: [{ text: "Keep an eye on the release pipeline." }],
+					},
+				},
+				{
+					id: "wlg-a0",
+					ts: (threeHoursAgo - 55_000) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "Monitoring enabled." }],
+						stop_reason: "stop",
+					},
+				},
+				{
+					id: "wlg-w1",
+					ts: threeHoursAgo / 1000,
+					type: "message",
+					invocation_start: true,
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: {
+							text: "(alarm) Scheduled wake w1 (12, every 3h)\n\nCheck deploy health.",
+						},
+					},
+				},
+				{
+					id: "wlg-a1",
+					ts: (threeHoursAgo + 1_000) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: "wlg-c1",
+								name: "bash",
+								intent: "Checking deploy health",
+								arguments: { command: "kubectl get pods" },
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "wlg-r1",
+					ts: (threeHoursAgo + 6_000) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "wlg-c1",
+						tool_name: "bash",
+						content: [{ text: "healthy" }],
+						provider_payload: { duration_s: 5 },
+					},
+				},
+				{
+					id: "wlg-qa1",
+					ts: (threeHoursAgo + 7_000) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [{ id: "wlg-qc1", name: "no_reply", arguments: {} }],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "wlg-qr1",
+					ts: (threeHoursAgo + 7_500) / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "wlg-qc1",
+						tool_name: "no_reply",
+						content: [{ text: "ok" }],
+						provider_payload: { duration_s: 0.1 },
+					},
+				},
+				{
+					id: "wlg-w2",
+					ts: liveStart / 1000,
+					type: "message",
+					invocation_start: true,
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: {
+							text: "(alarm) Scheduled wake w1 (13, every 3h)\n\nCheck deploy health.",
+						},
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		});
+		return applyEvent(
+			base,
+			{
+				type: "tool_execution_start",
+				tool_call_id: "wlg-c2",
+				tool_name: "bash",
+				intent: "Checking latest cluster status",
+				args: { command: "kubectl get pods" },
+			},
+			liveStart + 500,
+		);
+	}, [threeHoursAgo, liveStart]);
+
+	return (
+		<div className="flex flex-col gap-4 bg-canvas p-6 text-ink">
+			<p className="text-ink-dim text-meta">
+				Wake 1 ran 3 hours ago (Wake · worked 5s), followed by a quiet 24px
+				timestamp anchor and a live shimmering Wake 2 starting fresh at 0s:
+			</p>
+			<div
+				ref={ref}
+				className="flex h-[320px] max-w-[760px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+			>
+				<CanonicalTranscript
+					transcript={transcript}
+					frontend={
+						{
+							session_id: "story-wake-gap-live",
+							activity_started_at: liveStart / 1000,
+						} as CanonicalFrontendState
+					}
+					gate={null}
+					waiting={true}
+					starting={false}
+					loadingOlder={false}
+					onLoadOlder={async () => false}
+					containerRef={ref}
+					isSmallView={false}
+					status="live"
+					failure={null}
+					awaitingHydration={false}
+					onReconnect={() => {}}
+				/>
+			</div>
+		</div>
+	);
+};
+
+export const WakeLargeGapLive: Story = {
+	render: () => <WakeLargeGapLiveFrame />,
+};
+
+export const WakeReceiptOnlyAndHeadCut: Story = {
+	render: () => (
+		<div className="flex max-w-[640px] flex-col gap-6 bg-canvas p-6 text-ink">
+			<div className="flex flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Receipt-only multi-wake bar (no tools, time range in hover tooltip):
+				</p>
+				<TurnSummary
+					recordIds={["wr-1", "wr-2", "wr-3"]}
+					anchorRecordId="wr-1"
+					durationS={null}
+					actionCount={0}
+					title={null}
+					label="Wakes"
+					labelKind="group"
+					group={{
+						count: 3,
+						spanS: 5400,
+						family: "wake",
+						firstTs: TS,
+						lastTs: TS + 5400_000,
+					}}
+					firstTs={TS}
+					lastTs={TS + 5400_000}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</div>
+			<div className="flex flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Head-cut partial multi-wake bar (earlier rows not loaded):
+				</p>
+				<TurnSummary
+					recordIds={["wh-1", "wh-2", "wh-3"]}
+					anchorRecordId="wh-1"
+					durationS={null}
+					actionCount={5}
+					partial={true}
+					title={null}
+					label="Wakes"
+					labelKind="group"
+					group={{
+						count: 7,
+						spanS: null,
+						family: "wake",
+						firstTs: null,
+						lastTs: null,
+					}}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</div>
+		</div>
+	),
 };

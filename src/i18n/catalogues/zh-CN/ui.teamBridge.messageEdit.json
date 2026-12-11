@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "编辑消息",
+	"ui.teamBridge.messageEdit.save": "保存",
+	"ui.teamBridge.messageEdit.cancel": "取消",
+	"ui.teamBridge.messageEdit.edited": "（已编辑）",
+	"ui.teamBridge.messageEdit.edited_tooltip": "编辑于{time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "编辑不会发送新的通知。",
+	"ui.teamBridge.messageEdit.error.window_closed": "这条消息已无法编辑，编辑时限已过。",
+	"ui.teamBridge.messageEdit.error.conflict": "这条消息已在别处更改。最新版本显示在下方，你输入的文字已保留。再次保存将用你的文字替换它。",
+	"ui.teamBridge.messageEdit.error.not_permitted": "你无法编辑这条消息。",
+	"ui.teamBridge.messageEdit.error.failed": "无法保存编辑内容。请重试。",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "已编辑",
+	"ui.teamBridge.messageEdit.holds.superseded": "发送者在这条消息被暂扣后对其进行了编辑。请改为查看编辑后的版本。",
+	"ui.teamBridge.messageEdit.latest_label": "最新版本",
+	"ui.teamBridge.messageEdit.saving": "正在保存……",
+	"ui.teamBridge.messageEdit.key_hint": "按Enter保存，按Shift+Enter换行，按Esc取消。",
+	"ui.teamBridge.messageEdit.action_named": "编辑{author}于{time}发送的消息",
+	"ui.teamBridge.messageEdit.field_label": "正在编辑{author}于{time}发送的消息"
+}

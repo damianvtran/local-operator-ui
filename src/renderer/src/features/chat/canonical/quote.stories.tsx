@@ -4,6 +4,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { useEffect, useRef } from "react";
 import type { Message } from "../types/message";
 import "../components/story-electron-shim";
+import { formatQuoteMarker } from "../components/quote-composer";
 import { CanonicalTranscript } from "./canonical-transcript";
 import type { TranscriptRecord, TranscriptState } from "./transcript-reducer";
 
@@ -136,7 +137,7 @@ const TALL_CONVERSATION: TranscriptRecord[] = [
  */
 function useCleanReplies() {
 	useEffect(() => {
-		useConversationInputStore.getState().clearReplies(conversationId);
+		useConversationInputStore.getState().clearComposer(conversationId);
 	}, []);
 }
 
@@ -352,4 +353,224 @@ export const TwoQuotesStaged: Story = {
  */
 export const ScrolledToOldestTurn: Story = {
 	render: () => <Frame records={TALL_CONVERSATION} height={520} />,
+};
+
+/* -------------------------------------------------------------------------- */
+/* Inline composer quote chips & interleaved transcript stories               */
+/* -------------------------------------------------------------------------- */
+
+const INLINE_MULTI_SEED_ID = "story-inline-multi";
+const INLINE_SCROLLED_SEED_ID = "story-inline-scrolled";
+const INLINE_NARROW_SEED_ID = "story-inline-narrow";
+const INLINE_CJK_RTL_SEED_ID = "story-inline-cjk-rtl";
+
+const ComposerInlineFrame = ({
+	id,
+	width = 1024,
+	isSmallView = false,
+	draft,
+	replies,
+	records = CONVERSATION,
+}: {
+	id: string;
+	width?: number;
+	isSmallView?: boolean;
+	draft: string;
+	replies: { id: string; text: string; index: number }[];
+	records?: TranscriptRecord[];
+}) => {
+	const containerRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const store = useConversationInputStore.getState();
+		store.clearComposer(id);
+		store.syncInlineReplies(id, replies);
+		store.setComposerText(id, draft);
+		return () => {
+			useConversationInputStore.getState().clearComposer(id);
+		};
+	}, [id, draft, replies]);
+
+	return (
+		<div className="flex flex-col bg-canvas" style={{ width, height: 620 }}>
+			<div className="flex min-h-0 grow flex-col px-4 pt-4">
+				<CanonicalTranscript
+					transcript={transcriptOf(records)}
+					frontend={null}
+					gate={null}
+					waiting={false}
+					starting={false}
+					loadingOlder={false}
+					onLoadOlder={async () => true}
+					containerRef={containerRef}
+					isSmallView={isSmallView}
+					status="live"
+					failure={null}
+					awaitingHydration={false}
+					conversationId={id}
+					onReconnect={() => {}}
+				/>
+			</div>
+			<div className="shrink-0 p-4 pt-0">
+				<MessageInput
+					isLoading={false}
+					isSmallView={isSmallView}
+					messages={NONEMPTY}
+					conversationId={id}
+					onSendMessage={async () => true}
+				/>
+			</div>
+		</div>
+	);
+};
+
+const MULTI_QUOTE_REPLIES = [
+	{
+		id: "q1",
+		index: 1,
+		text: "Because that row's `tenant_id` was null, and the new column is `not null`.",
+	},
+	{
+		id: "q2",
+		index: 2,
+		text: "The other four hundred rows were fine.",
+	},
+];
+
+const MULTI_QUOTE_DRAFT = [
+	"First about",
+	formatQuoteMarker(MULTI_QUOTE_REPLIES[0].index, MULTI_QUOTE_REPLIES[0].text),
+	"can we backfill those null tenant IDs? And regarding",
+	formatQuoteMarker(MULTI_QUOTE_REPLIES[1].index, MULTI_QUOTE_REPLIES[1].text),
+	"let's add a verification count after migration.",
+].join(" ");
+
+/** Multiple inline quote chips interleaved with typed prose before, between, and after. */
+export const InlineMultiQuoteComposer: Story = {
+	render: () => (
+		<ComposerInlineFrame
+			id={INLINE_MULTI_SEED_ID}
+			draft={MULTI_QUOTE_DRAFT}
+			replies={MULTI_QUOTE_REPLIES}
+		/>
+	),
+};
+
+const INTERLEAVED_SENT_CONVERSATION: TranscriptRecord[] = [
+	record(
+		"a0",
+		"assistant",
+		`${ANSWER}\n\nLet me know which part you want to change.`,
+	),
+	record(
+		"u_interleaved",
+		"user",
+		`For ${reply(
+			"Because that row's `tenant_id` was null, and the new column is `not null`.",
+		)} let's run the backfill script first, and for ${reply(
+			"The other four hundred rows were fine.",
+		)} please add a regression check in CI.`,
+	),
+];
+
+/** Sent user message bubble rendering inline QuoteChips interleaved with prose. */
+export const SentInterleavedInlineQuotes: Story = {
+	render: () => <Frame records={INTERLEAVED_SENT_CONVERSATION} />,
+};
+
+const SCROLLED_QUOTE_REPLIES = [
+	{
+		id: "sq1",
+		index: 1,
+		text: "First referenced line from the migration output",
+	},
+	{
+		id: "sq2",
+		index: 2,
+		text: "Second referenced line near the bottom of the composer",
+	},
+];
+
+const SCROLLED_QUOTE_DRAFT = [
+	`Intro line referencing ${formatQuoteMarker(SCROLLED_QUOTE_REPLIES[0].index, SCROLLED_QUOTE_REPLIES[0].text)} right at the top.`,
+	"Line two of the draft message.",
+	"Line three explaining the context in detail.",
+	"Line four adding rollout constraints.",
+	"Line five checking rollback notes.",
+	"Line six verifying staging metrics.",
+	`Final line referencing ${formatQuoteMarker(SCROLLED_QUOTE_REPLIES[1].index, SCROLLED_QUOTE_REPLIES[1].text)} after scrolling.`,
+].join("\n");
+
+/** Scrolled composer with inline quote chips across multiple lines. */
+export const ScrolledComposerInlineQuotes: Story = {
+	render: () => (
+		<ComposerInlineFrame
+			id={INLINE_SCROLLED_SEED_ID}
+			draft={SCROLLED_QUOTE_DRAFT}
+			replies={SCROLLED_QUOTE_REPLIES}
+		/>
+	),
+};
+
+/** Narrow (440px) composer with inline quote chips at the compact type step. */
+export const NarrowComposerInlineQuotes: Story = {
+	render: () => (
+		<ComposerInlineFrame
+			id={INLINE_NARROW_SEED_ID}
+			width={440}
+			isSmallView
+			draft={MULTI_QUOTE_DRAFT}
+			replies={MULTI_QUOTE_REPLIES}
+		/>
+	),
+};
+
+const CJK_RTL_REPLIES = [
+	{
+		id: "cjk1",
+		index: 1,
+		text: "データベースの移行スクリプトを確認してください",
+	},
+	{
+		id: "rtl2",
+		index: 2,
+		text: "براہ کرم اس تبدیلی کی تصدیق کریں",
+	},
+];
+
+const CJK_RTL_DRAFT = [
+	"Checking CJK:",
+	formatQuoteMarker(CJK_RTL_REPLIES[0].index, CJK_RTL_REPLIES[0].text),
+	"and Urdu RTL:",
+	formatQuoteMarker(CJK_RTL_REPLIES[1].index, CJK_RTL_REPLIES[1].text),
+	"together inline.",
+].join(" ");
+
+const CJK_RTL_SENT_CONVERSATION: TranscriptRecord[] = [
+	record(
+		"u_cjk_rtl",
+		"user",
+		`Review ${reply(CJK_RTL_REPLIES[0].text)} and ${reply(CJK_RTL_REPLIES[1].text)} before release.`,
+	),
+];
+
+/** CJK and RTL (Urdu) inline quote chips in both composer and sent transcript. */
+export const CjkAndRtlInlineQuotes: Story = {
+	render: () => (
+		<ComposerInlineFrame
+			id={INLINE_CJK_RTL_SEED_ID}
+			draft={CJK_RTL_DRAFT}
+			replies={CJK_RTL_REPLIES}
+			records={CJK_RTL_SENT_CONVERSATION}
+		/>
+	),
+};
+
+const QUOTE_ONLY_CONVERSATION: TranscriptRecord[] = [
+	record("a0", "assistant", ANSWER),
+	record("u_only", "user", reply(ANSWER)),
+];
+
+/** Quote-only sent user bubble (no surrounding typed prose). */
+export const QuoteOnlySentBubble: Story = {
+	render: () => <Frame records={QUOTE_ONLY_CONVERSATION} />,
 };

@@ -1,0 +1,177 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"status": "translated",
+	"scope": "Translation provenance only: 22 added keys and one revised English value in seven target locales. No independent audit or native fit verdict.",
+	"recorded_utc": "2026-12-10T15:14:55+00:00",
+	"worktree_base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "d4a1d4d9aca3",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "df23e5786f165b3d0810c5a3f6f2ae75e2a20b58cc0deafa800a88a6d10ca2a1"
+	},
+	"reference": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		}
+	},
+	"new_keys": [
+		"ui.plugins.search",
+		"ui.plugins.clear_search",
+		"ui.plugins.scope",
+		"ui.plugins.scope_all",
+		"ui.plugins.category",
+		"ui.plugins.category_all",
+		"ui.plugins.category.productivity",
+		"ui.plugins.category.communication",
+		"ui.plugins.category.developer",
+		"ui.plugins.category.cloud_hosting",
+		"ui.plugins.category.design_media",
+		"ui.plugins.category.crm_commerce",
+		"ui.plugins.category.data_analytics",
+		"ui.plugins.category.security",
+		"ui.plugins.category.research_legal",
+		"ui.plugins.category.automation",
+		"ui.plugins.empty",
+		"ui.plugins.no_results",
+		"ui.plugins.reset_filters",
+		"ui.plugins.docs_only",
+		"ui.plugins.gcloud_setup",
+		"ui.plugins.gcloud_note"
+	],
+	"revised_keys": [
+		"ui.plugins.google_verification"
+	],
+	"unchanged_values_per_locale": 20,
+	"targets": {
+		"es": {
+			"path": "src/i18n/catalogues/es/ui.plugins.json",
+			"sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a",
+			"style_guide": {
+				"path": "i18n/style-guides/es.md",
+				"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+			},
+			"key_count": 43
+		},
+		"fr": {
+			"path": "src/i18n/catalogues/fr/ui.plugins.json",
+			"sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963",
+			"style_guide": {
+				"path": "i18n/style-guides/fr.md",
+				"sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+			},
+			"key_count": 43
+		},
+		"hi": {
+			"path": "src/i18n/catalogues/hi/ui.plugins.json",
+			"sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850",
+			"style_guide": {
+				"path": "i18n/style-guides/hi.md",
+				"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+			},
+			"key_count": 43
+		},
+		"ru": {
+			"path": "src/i18n/catalogues/ru/ui.plugins.json",
+			"sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee",
+			"style_guide": {
+				"path": "i18n/style-guides/ru.md",
+				"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+			},
+			"key_count": 43
+		},
+		"ur": {
+			"path": "src/i18n/catalogues/ur/ui.plugins.json",
+			"sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0",
+			"style_guide": {
+				"path": "i18n/style-guides/ur.md",
+				"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+			},
+			"key_count": 43
+		},
+		"vi": {
+			"path": "src/i18n/catalogues/vi/ui.plugins.json",
+			"sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1",
+			"style_guide": {
+				"path": "i18n/style-guides/vi.md",
+				"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+			},
+			"key_count": 43
+		},
+		"zh-CN": {
+			"path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+			"sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e",
+			"style_guide": {
+				"path": "i18n/style-guides/zh-CN.md",
+				"sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+			},
+			"key_count": 43
+		}
+	},
+	"validation_scope": "The first four results predate the Gmail wording correction. The next three predate the Urdu first-strong fix. The final two validate that last one-value delta.",
+	"validation": [
+		{
+			"command": "pnpm check-i18n",
+			"exit": 1,
+			"observed": "Generator freshness, duplicate scan and literal ratchet passed. The ledger stopped the chain with 28 findings across 1400 entries, all stale ui.plugins hashes/receipts; no independent re-audit was performed by the translator."
+		},
+		{
+			"command": "node scripts/i18n/context-parity.mjs",
+			"exit": 0,
+			"observed": "Every English key is covered apart from 122 allowed gaps in 4 namespaces; ui.plugins has 43/43 sidecar entries."
+		},
+		{
+			"command": "node scripts/i18n/check-coverage.mjs --allowance-base 7215553743a0c6bc76c03cc5be2cbf515814230d",
+			"exit": 0,
+			"observed": "7 gated languages over 200 namespaces; 0 allowed keys remain across 0 pairs."
+		},
+		{
+			"command": "Focused Node probe: @formatjs/icu-messageformat-parser + IntlMessageFormat",
+			"exit": 0,
+			"observed": "344 message parses and renders (301 target); exact ICU argument and sidecar parity; no plural arms in this namespace."
+		},
+		{
+			"command": "node scripts/i18n/generate.mjs --check",
+			"exit": 0,
+			"observed": "Generated keys are byte-identical to a fresh generation."
+		},
+		{
+			"command": "node scripts/i18n/context-parity.mjs",
+			"exit": 0,
+			"observed": "Every English key is covered apart from 122 allowed gaps in 4 namespaces; ui.plugins has 43/43 sidecar entries."
+		},
+		{
+			"command": "Follow-up Node probe: @formatjs/icu-messageformat-parser + IntlMessageFormat",
+			"exit": 0,
+			"observed": "344 message renders across eight locales; exact key, ICU and context parity; zero plural arms, English-identical delta values or manual bidi controls. Only the seven verification values and the French category label changed in the target files."
+		},
+		{
+			"command": "node scripts/i18n/generate.mjs --check",
+			"exit": 0,
+			"observed": "Generated keys are byte-identical to a fresh generation."
+		},
+		{
+			"command": "Urdu-only follow-up: Unicode first-strong check, ICU parser and IntlMessageFormat",
+			"exit": 0,
+			"observed": "Only the Urdu Gmail note changed, byte-for-byte; its first strong character is U+0639 (AL), with no manual bidi controls. The exact ICU literal parsed and rendered; 43/43 Urdu keys match English and context."
+		}
+	],
+	"translator_notes": [
+		"The Gmail sign-in note states Google verification is required, without implying submission or review has begun. French Communications replaces the English-identical category label without an allowance.",
+		"The Urdu Gmail note begins with an Urdu strong character so dir=auto selects RTL, without inserted bidi controls.",
+		"No numeric width limit in the sidecar. Check the French gcloud button (38 code points) and Vietnamese gcloud button (31) at the narrowest render.",
+		"Both editable English chat draft prompts remain protocol strings outside these catalogues."
+	]
+}

@@ -273,7 +273,13 @@ declare global {
 				retry: () => Promise<unknown>;
 				history: (direction: "back" | "forward") => Promise<unknown>;
 				setContentRect: (
-					rect: { x: number; y: number; width: number; height: number } | null,
+					rect: {
+						x: number;
+						y: number;
+						width: number;
+						height: number;
+						borderRadius?: number;
+					} | null,
 				) => Promise<unknown>;
 				setViewVisible: (
 					visible: boolean,

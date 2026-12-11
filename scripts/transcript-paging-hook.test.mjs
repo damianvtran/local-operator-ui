@@ -11,7 +11,7 @@ const CACHE = join(ROOT, "node_modules", ".cache", "transcript-paging-hook");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { useScrollPaging, ANCHOR_HOLD_MS } from "./src/renderer/src/features/chat/canonical/use-scroll-paging";\nexport { MAX_ACT_ASKS, SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";\nexport { scrollToTail } from "./src/renderer/src/shared/hooks/scroll-to-tail";',
+			'export { useScrollPaging, ANCHOR_HOLD_MS } from "./src/renderer/src/features/chat/canonical/use-scroll-paging";\nexport { MAX_ACT_ASKS, MAX_BACKFILL_FETCH, SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";\nexport { scrollToTail } from "./src/renderer/src/shared/hooks/scroll-to-tail";',
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -33,6 +33,7 @@ const {
 	ANCHOR_HOLD_MS,
 	SETTLE_MS,
 	MAX_ACT_ASKS,
+	MAX_BACKFILL_FETCH,
 	scrollToTail,
 } = await import(new URL(`file://${bundlePath}`).href);
 const { createRoot } = await import("react-dom/client");
@@ -67,10 +68,14 @@ function mountHook(options = {}) {
 	const row = scroller.querySelector("[data-record-id]");
 	let scrollTop = options.scrollTop ?? -50;
 	let scrollTopReads = 0;
+	let clientHeight = options.clientHeight ?? 800;
 	let scrollHeight = options.scrollHeight ?? 1000;
 	let anchorTop = 120;
 	Object.defineProperties(scroller, {
-		clientHeight: { configurable: true, value: 800 },
+		clientHeight: {
+			configurable: true,
+			get: () => clientHeight,
+		},
 		scrollHeight: {
 			configurable: true,
 			get: () => scrollHeight,
@@ -93,9 +98,17 @@ function mountHook(options = {}) {
 	});
 	window.CSS = { escape: (value) => String(value).replaceAll('"', '\\"') };
 	window.Element.prototype.scrollIntoView = () => {};
+	const resizeCallbacks = new Set();
 	window.ResizeObserver = class {
-		observe() {}
-		disconnect() {}
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe() {
+			resizeCallbacks.add(this.callback);
+		}
+		disconnect() {
+			resizeCallbacks.delete(this.callback);
+		}
 	};
 	const globals = {
 		window,
@@ -310,6 +323,22 @@ function mountHook(options = {}) {
 		setScrollHeight: (value) => {
 			scrollHeight = value;
 		},
+		setClientHeight: (value) => {
+			clientHeight = value;
+		},
+		triggerResize: () => {
+			act(() => {
+				for (const callback of resizeCallbacks) callback([], {});
+			});
+		},
+		setHasMore: (value) => {
+			hasMore = value;
+			render();
+		},
+		setOpeningPresentation: (value) => {
+			openingPresentation = value;
+			render();
+		},
 		/**
 		 * Move the anchored row — CONTENT ARRIVING ABOVE THE READER, which is the
 		 * only thing the reveal's growth is measured from now (agent review round
@@ -478,25 +507,38 @@ test("a cached paint cannot spend the opening fill; the live page can", async ()
 	}
 });
 
-test("later rows do not reopen a full, restored, empty, or reader-owned presentation", async () => {
+test("backfill respects restored skip, empty state, off-tail scroll, and defers during active reader input", async () => {
 	const controls = [
-		["full opening", { ...skinnyPage, scrollHeight: 1000 }],
-		["restored reader", { ...skinnyPage, openingPresentation: "skip" }],
-		["empty new chat", { ...openingSkeleton, openingPresentation: "skip" }],
+		["full opening (>= 2 viewports)", { ...skinnyPage, scrollHeight: 1600 }],
+		["restored reader (skip)", { ...skinnyPage, openingPresentation: "skip" }],
+		[
+			"empty new chat (skip)",
+			{ ...openingSkeleton, openingPresentation: "skip" },
+		],
+		["off-tail reader", { ...skinnyPage, scrollTop: -200, scrollHeight: 1200 }],
 		["reader input during the open", openingSkeleton],
 	];
 	for (const [name, first] of controls) {
-		const hook = mountHook({ ...first, scrollTop: 0 });
+		const hook = mountHook({ scrollTop: 0, ...first });
 		try {
 			if (name === "reader input during the open") {
 				hook.readerInput();
 				await act(async () => hook.flushFrames());
+				hook.presentHistory(skinnyPage);
+				await act(async () => hook.flushFrames());
+			} else if (
+				name === "restored reader (skip)" ||
+				name === "empty new chat (skip)"
+			) {
+				hook.presentHistory({ ...skinnyPage, openingPresentation: "skip" });
+				await act(async () => hook.flushFrames());
+			} else if (name === "full opening (>= 2 viewports)") {
+				hook.presentHistory({ ...skinnyPage, scrollHeight: 1600 });
+				await act(async () => hook.flushFrames());
+			} else {
+				hook.presentHistory({ ...skinnyPage, scrollHeight: 1200 });
+				await act(async () => hook.flushFrames());
 			}
-			// A reconnect/cached render between presentations must not reset the act.
-			hook.presentHistory({ ...skinnyPage, openingPresentation: "pending" });
-			await act(async () => hook.flushFrames());
-			hook.presentHistory(skinnyPage);
-			await act(async () => hook.flushFrames());
 			assert.deepEqual([hook.widenCalls, hook.asked], [0, 0], name);
 		} finally {
 			hook.close();
@@ -505,7 +547,7 @@ test("later rows do not reopen a full, restored, empty, or reader-owned presenta
 });
 
 test("a new view epoch cannot inherit an old opening decision", async () => {
-	const hook = mountHook({ ...skinnyPage, scrollTop: 0, scrollHeight: 1000 });
+	const hook = mountHook({ ...skinnyPage, scrollTop: 0, scrollHeight: 1600 });
 	try {
 		assert.deepEqual([hook.widenCalls, hook.asked], [0, 0]);
 		hook.presentHistory({ ...openingSkeleton, viewEpoch: 1 });
@@ -519,12 +561,19 @@ test("a new view epoch cannot inherit an old opening decision", async () => {
 });
 
 test("an explicit history press works across a tiny tail-overlapping scroll range", async () => {
-	const hook = mountHook({ hiddenRows: 30, scrollTop: 0, scrollHeight: 802 });
+	// When backfill is skipped (e.g. restored/bounded), a tiny scroll range still
+	// puts the older edge inside tail tolerance; explicit control presses win.
+	const hook = mountHook({
+		hiddenRows: 30,
+		scrollTop: 0,
+		scrollHeight: 802,
+		openingPresentation: "skip",
+	});
 	try {
 		assert.deepEqual(
 			[hook.widenCalls, hook.asked],
 			[0, 0],
-			"scrollable opens do not auto-fill",
+			"skipped opens do not auto-fill",
 		);
 		hook.setScrollTop(-2);
 		hook.readerInput();
@@ -562,6 +611,7 @@ for (const overlapsOlderEdge of [true, false]) {
 			hiddenRows: 0,
 			scrollTop: -2,
 			scrollHeight: 802,
+			openingPresentation: "skip",
 			measuresPaint: true,
 			onLoadOlderOutcome: () => page.promise,
 		});
@@ -584,6 +634,7 @@ for (const overlapsOlderEdge of [true, false]) {
 			// moved away while the reader is still at the newest rows.
 			hook.presentHistory({
 				...skinnyPage,
+				openingPresentation: "skip",
 				scrollHeight: overlapsOlderEdge ? 802 : 1000,
 			});
 			await act(async () => page.resolve(heldPageOutcome));
@@ -1931,6 +1982,379 @@ test("tail-pinned commits with no held anchor sample force zero el.scrollTop lay
 			0,
 			"useLayoutEffect short-circuits before reading el.scrollTop when anchor.sample is null",
 		);
+	} finally {
+		hook.close();
+	}
+});
+
+test("automatic backfill chains local widens then durable fetches until 2 viewports are filled and stops cleanly", async () => {
+	let pageNum = 0;
+	const hook = mountHook({
+		...openingSkeleton,
+		onLoadOlderOutcome: async () => {
+			pageNum += 1;
+			return { kind: "applied", newRecords: 20, exhausted: false };
+		},
+	});
+	try {
+		// Present a short authoritative tail with 30 locally hidden rows and more on backend.
+		hook.presentHistory({
+			rowCount: 10,
+			hiddenRows: 30,
+			hasMore: true,
+			hydrationProven: true,
+			scrollHeight: 500,
+			openingPresentation: "ready",
+		});
+		hook.flushFrames(1);
+		assert.deepEqual(
+			[hook.widenCalls, hook.asked, hook.slotState, hook.scrollTop],
+			[1, 0, "loading", 0],
+			"local window widens first without a click",
+		);
+		// Widen reveals hidden rows, bringing height to 1100 (scrollable, still < 1600).
+		hook.setScrollHeight(1100);
+		hook.setHiddenRows(0);
+		hook.flushFrames(4);
+		assert.deepEqual(
+			[hook.widenCalls, hook.asked, hook.slotState, hook.scrollTop],
+			[1, 1, "loading", 0],
+			"still underfilled past 1 viewport: automatically fetches durable page",
+		);
+		// Page 1 lands and grows height to 1700 (>= 2 * 800).
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+		assert.deepEqual(
+			[hook.widenCalls, hook.asked, hook.slotState, hook.scrollTop, pageNum],
+			[1, 1, "idle", 0, 1],
+			"backfill stops once >= 2 viewports are populated and keeps tail anchored",
+		);
+
+		// Scrolling ~1 screen up reaches prefetch zone and triggers normal scroll-up paging.
+		hook.setScrollTop(-900);
+		hook.readerInput(-120);
+		hook.flushFrames(4);
+		assert.equal(hook.asked, 2, "scrolling up one screen triggers paging");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.flushFrames(2);
+	} finally {
+		hook.close();
+	}
+});
+
+test("automatic backfill re-engages on content shrink, viewport growth, and after quiet reader input", async () => {
+	const hook = mountHook({
+		rowCount: 20,
+		hiddenRows: 0,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: 0,
+		scrollHeight: 1800,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 20,
+			exhausted: false,
+		}),
+	});
+	try {
+		assert.equal(hook.asked, 0, "already >= 2 viewports on open");
+
+		// 1. Content shrinks (e.g. turn collapses from 1800px to 900px) -> ResizeObserver fires.
+		hook.setScrollHeight(900);
+		hook.triggerResize();
+		hook.flushFrames(2);
+		assert.equal(
+			hook.asked,
+			1,
+			"shrinking below 2 viewports re-engages backfill",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+		assert.equal(hook.asked, 1, "stops once refilled to 1700px");
+
+		// 2. Window grows taller (clientHeight 800 -> 1100; target becomes 2200px).
+		hook.setClientHeight(1100);
+		hook.triggerResize();
+		hook.flushFrames(2);
+		assert.equal(hook.asked, 2, "growing the viewport re-engages backfill");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(2300);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+		assert.equal(hook.asked, 2, "stops once refilled past 2 * 1100px");
+
+		// 3. Reader briefly touches wheel while at tail, content shrinks -> defers until SETTLE_MS quiet.
+		hook.readerInput(40);
+		hook.setScrollHeight(1200);
+		hook.triggerResize();
+		hook.flushFrames(2);
+		assert.equal(hook.asked, 2, "defers while reader input is still settling");
+		await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + 60));
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			3,
+			"re-engages once reader input has settled at the tail",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(2300);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});
+
+test("automatic backfill stops cleanly on exhaustion, failure recovery, and budget cap with zero spin", async (t) => {
+	// A. Exhaustion
+	const exhausted = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 5,
+			exhausted: true,
+		}),
+	});
+	try {
+		assert.equal(exhausted.asked, 1);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		exhausted.setHasMore(false);
+		exhausted.flushFrames(4);
+		assert.equal(exhausted.slotState, "exhausted");
+		assert.equal(exhausted.asked, 1);
+	} finally {
+		exhausted.close();
+	}
+
+	// B. Failure stops cleanly, keeps Try again operable, and resumes after failure clears.
+	let shouldFail = true;
+	const failed = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: async () =>
+			shouldFail
+				? { kind: "failed", reason: "request" }
+				: { kind: "applied", newRecords: 20, exhausted: false },
+	});
+	try {
+		assert.equal(failed.asked, 1, "initial backfill attempt ran");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		failed.setOlderFailed(true);
+		failed.flushFrames(6);
+		assert.equal(
+			failed.asked,
+			1,
+			"failed backfill does not spin or retry-storm",
+		);
+		assert.equal(failed.slotState, "failed");
+
+		// Explicit retry succeeds and clears failure -> backfill finishes filling.
+		shouldFail = false;
+		failed.setOlderFailed(false);
+		failed.requestOlder();
+		failed.flushFrames(2);
+		assert.equal(failed.asked, 2, "explicit Try again still works");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		failed.setScrollHeight(1700);
+		failed.bumpRowCount(20);
+		failed.flushFrames(4);
+		assert.equal(failed.slotState, "idle");
+	} finally {
+		failed.close();
+	}
+
+	// C. Bound stop: zero spin and zero idle timers on unchanged geometry.
+	const bounded = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 0,
+			exhausted: false,
+		}),
+	});
+	try {
+		for (let i = 0; i < MAX_BACKFILL_FETCH + 4; i += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			bounded.flushFrames(12);
+		}
+		assert.equal(bounded.asked, MAX_BACKFILL_FETCH);
+		assert.equal(bounded.slotState, "idle");
+		const timers = t.mock.method(
+			bounded.scroller.ownerDocument.defaultView,
+			"setTimeout",
+		);
+		bounded.triggerResize();
+		bounded.flushFrames(6);
+		assert.equal(
+			bounded.asked,
+			MAX_BACKFILL_FETCH,
+			"no re-arm on unchanged geometry",
+		);
+		assert.equal(
+			timers.mock.callCount(),
+			0,
+			"zero idle timers scheduled after bound stop",
+		);
+	} finally {
+		bounded.close();
+	}
+});
+
+test("M1: leaving the tail without noteInput during backfill does not lock backfillStoppedAt on return", async () => {
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 30,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 20,
+			exhausted: false,
+		}),
+	});
+	try {
+		// Initial backfill widens the local window first.
+		assert.equal(hook.widenCalls, 1);
+		assert.equal(hook.asked, 0);
+
+		// Widen brings height to 1000 (still < 1600), and programmatic scroll
+		// (e.g. openBar / focus scrollIntoView, no noteInput) moves reader off-tail.
+		hook.setScrollHeight(1000);
+		hook.setHiddenRows(0);
+		hook.setScrollTop(-140);
+		hook.flushFrames(6);
+		assert.equal(hook.asked, 0, "off-tail reader is not auto-backfilled");
+
+		// Returning to the tail without changing geometry must resume backfill.
+		hook.setScrollTop(0);
+		hook.scrollEvent();
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			1,
+			"returning to the tail resumes backfill because off-tail exit did not lock backfillStoppedAt",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});
+
+test("M2: stale abort during background reconnect clears backfillStoppedAt when openingPresentation returns to ready", async () => {
+	const firstAsk = Promise.withResolvers();
+	let calls = 0;
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: 0,
+		scrollHeight: 500,
+		onLoadOlderOutcome: () => {
+			calls += 1;
+			if (calls === 1) return firstAsk.promise;
+			return Promise.resolve({
+				kind: "applied",
+				newRecords: 20,
+				exhausted: false,
+			});
+		},
+	});
+	try {
+		assert.equal(hook.asked, 1, "initial backfill fetch started");
+
+		// Background reconnect flips openingPresentation to pending while the ask
+		// is in flight, and the in-flight ask aborts as stale.
+		hook.setOpeningPresentation("pending");
+		await act(async () => firstAsk.resolve({ kind: "stale" }));
+		hook.flushFrames(4);
+		assert.equal(hook.asked, 1, "no fetch while reconnect is pending");
+
+		// Reconnect settles: rising edge on backfillReady clears the transient stop.
+		hook.setOpeningPresentation("ready");
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			2,
+			"backfill recovers automatically when openingPresentation returns to ready",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
+	} finally {
+		hook.close();
+	}
+});
+
+test("M3: scrollToTail landing with subpixel rounding to 0 on penultimate frame still triggers backfill on setFlight(false)", async () => {
+	const hook = mountHook({
+		rowCount: 10,
+		hiddenRows: 0,
+		hasMore: true,
+		hydrationProven: true,
+		scrollTop: -200,
+		scrollHeight: 1100,
+		onLoadOlderOutcome: async () => ({
+			kind: "applied",
+			newRecords: 20,
+			exhausted: false,
+		}),
+	});
+	try {
+		assert.equal(hook.asked, 0, "off-tail start does not backfill");
+		const flight = startFlight(hook);
+		// Advance until just before the final landing frame.
+		let guard = 0;
+		while (flight.pending() && Math.abs(hook.scrollTop) > 8 && guard < 40) {
+			flight.step(16);
+			guard += 1;
+		}
+		assert.equal(
+			flight.pending(),
+			true,
+			"flight still active before final frame",
+		);
+		// Simulate browser subpixel rounding clamping scrollTop to 0 while flying
+		// is still true: the final landing write(0) produces no scroll event.
+		hook.setScrollTop(0);
+		hook.scrollEvent();
+		hook.flushFrames(2);
+		assert.equal(hook.asked, 0, "backfill waits until flight completes");
+
+		while (flight.pending()) {
+			flight.step(16);
+		}
+		hook.flushFrames(4);
+		assert.equal(
+			hook.asked,
+			1,
+			"setFlight(false) schedules backfill even when the final write emitted no scroll event",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(1700);
+		hook.bumpRowCount(20);
+		hook.flushFrames(4);
 	} finally {
 		hook.close();
 	}

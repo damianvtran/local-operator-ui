@@ -19,8 +19,8 @@ import type {
 	TeamBridgeMessage,
 } from "../../../../shared/team-bridge-contract";
 import { ChatLayout } from "../../shared/components/common/chat-layout";
+import { WorkspaceFrame } from "../../shared/components/common/workspace-frame";
 import { blurProgrammaticFocus } from "../../shared/components/navigation/docs-capture-hold";
-import { marketingGlass } from "../../shared/components/navigation/docs-glass-backdrop";
 import { useConversationInputStore } from "../../shared/store/conversation-input-store";
 import { teamBridgeComposerKey } from "../../shared/store/team-bridge-composer-rows";
 import { useUiPreferencesStore } from "../../shared/store/ui-preferences-store";
@@ -490,8 +490,8 @@ function MarketingShell({ children }: { children: React.ReactNode }) {
 		const root = document.documentElement;
 		root.dataset.chromeMode = "integrated";
 		root.dataset.chromePlatform = "mac";
-		root.dataset.chromeLeading = "traffic-lights";
-		root.dataset.chromeTrailing = "none";
+		root.dataset.chromeLeading = "true";
+		root.dataset.chromeTrailing = "false";
 		const before = useUiPreferencesStore.getState();
 		useUiPreferencesStore.getState().setSidebarCollapsed(false);
 		return () => {
@@ -520,16 +520,17 @@ function MarketingShell({ children }: { children: React.ReactNode }) {
 		>
 			<ChatLayout
 				sidebar={<nav aria-label="App navigation" />}
+				insetRouteBody
+				showDesktopNavigation
 				routeSidebar={{}}
 				content={
-					/* `canvas-backing` as `app.tsx` marks its `<main>`: under glass it
-					   paints canvas at the shipped alpha (the page's own grounds go
-					   clear); with glass off no rule matches and `bg-canvas` holds. */
+					/* Real v0.70 WorkspaceFrame inset matching `app.tsx`'s Team Bridge route. */
 					<main
-						data-glass-region="canvas-backing"
-						className="panel-top-pad flex min-w-0 grow flex-col overflow-hidden bg-canvas"
+						data-workspace-outlet=""
+						className="panel-top-pad flex min-w-0 grow flex-col overflow-hidden"
 					>
-						{children}
+						<div data-workspace-top-band="" aria-hidden="true" />
+						<WorkspaceFrame inset>{children}</WorkspaceFrame>
 					</main>
 				}
 			/>
@@ -558,8 +559,7 @@ function NoProgrammaticFocus() {
 }
 const meta: Meta = {
 	title: "Docs/Team Bridge",
-	/* Every scene shows the shipped glass over a stand-in desktop (D8). */
-	...marketingGlass,
+	/* Window Glass ships OFF by default in v0.70, so captures render on the default opaque ground. */
 	parameters: { layout: "fullscreen" },
 };
 export default meta;

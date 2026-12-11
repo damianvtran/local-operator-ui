@@ -1,0 +1,41 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "a00c34c09b05",
+	"team": "lopdev (task: independent i18n auditor)",
+	"instance": "a00c34c09b05-msgedit-es",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-77090e5978c0",
+		"job": "77090e5978c0",
+		"label": "UI message edit",
+		"model": "anthropic/claude-opus-5-5"
+	},
+	"locale": "es",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "c12dff756f70530f8e477608d675223a8c39df07",
+	"sha256": {
+		"en": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+		"es": "2e381463fddcb4b46693a5c4329c258556767cca69a1c630086c0027b0307fbd"
+	},
+	"context_sha256": "9f38e5473d09f55247819572ce891c1b23b28d90d42449ff4f8cc3aa2e676918",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6",
+	"scope": "Full audit of all 12 keys of the new namespace ui.teamBridge.messageEdit against en + context sidecar, the core glossary and the es style guide, and terminology in neighbouring ui.teamBridge.* (holds, edit, notify) and ui.community.message. Placeholders/ICU checked byte-exactly, zero manual bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"tooltip_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [],
+	"notes": "12 keys vs en+context: tú, infinitive buttons, retenido matches ui.teamBridge.holds, Editar mensaje/(editado) match ui.community.message, Editado el {time} reads with the full es date. Clean, no edits."
+}

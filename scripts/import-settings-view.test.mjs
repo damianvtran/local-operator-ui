@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
@@ -74,8 +74,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { ImportSettingsView } from "./src/renderer/src/features/settings/components/import-settings-view";
-			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, selectionSignature } from "./src/renderer/src/features/settings/components/imports-model";
-			export { desktopEndpoint } from "./src/shared/desktop-contract";
+			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, importSelectionScope } from "./src/renderer/src/features/settings/components/imports-model";
+			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
 			export { fetchImportSources, previewImport, startImport, fetchImportJob } from "./src/renderer/src/features/settings/components/imports-api";
 		`,
 		loader: "tsx",
@@ -97,8 +97,9 @@ const {
 	filterSessions,
 	MAX_IMPORT_SESSIONS,
 	selectAllWithinCap,
-	selectionSignature,
+	importSelectionScope,
 	desktopEndpoint,
+	desktopRequestSchema,
 	fetchImportSources,
 	previewImport,
 	startImport,
@@ -177,13 +178,19 @@ const render = async (overrides = {}) => {
 		activeSource: "omp",
 		sessions,
 		query: "",
-		selected: new Set(),
+		selection: new Map(),
+		scopeSources: [],
+		selectedCount: 0,
 		preview: null,
-		previewStale: false,
-		previewError: null,
-		confirmed: false,
-		busy: null,
-		error: null,
+		previewChanged: false,
+		previewIssue: null,
+		canImport: false,
+		discovering: false,
+		loadingSessions: false,
+		starting: false,
+		sourceIssue: null,
+		sessionIssue: null,
+		jobIssue: null,
 		progress: null,
 		result: null,
 		cancelling: false,
@@ -192,10 +199,11 @@ const render = async (overrides = {}) => {
 		onToggleSession: (value) => calls.push(["toggle", value]),
 		onSelectAll: () => calls.push(["select-all"]),
 		onClearSelection: () => calls.push(["clear"]),
-		onConfirmChange: (value) => calls.push(["confirm", value]),
 		onImport: () => calls.push(["import"]),
 		onCancel: () => calls.push(["cancel"]),
-		onRetry: () => calls.push(["retry"]),
+		onRetryPreview: () => calls.push(["retry-preview"]),
+		onRetryPoll: () => calls.push(["retry-poll"]),
+		onRetryImport: () => calls.push(["retry-import"]),
 		onImportAnother: () => calls.push(["another"]),
 		onRefresh: () => calls.push(["refresh"]),
 		selectionNotice: null,
@@ -246,402 +254,453 @@ after(() => {
 	}
 });
 
+const chosen = (source, ...ids) => ({
+	selection: new Map([[source, new Set(ids)]]),
+	scopeSources: [source],
+	selectedCount: ids.length,
+});
+const rowBoxes = (host) => [
+	...host.querySelectorAll('[data-import-sessions] [role="checkbox"]'),
+];
+const details = (host) => host.querySelector("details");
+
 test("an empty source list explains itself and offers no import", async () => {
-	const { host } = await render({
+	const { host, click } = await render({
 		sources: [],
 		sessions: [],
 		activeSource: null,
 	});
-	assert.match(host.textContent ?? "", /No Claude Code, Codex or omp stores/);
-	assert.equal(
-		[...host.querySelectorAll("button")].some((node) =>
-			node.textContent?.includes("Import"),
-		),
-		false,
-	);
-});
-
-test("sessions start unselected and no import control exists before preview", async () => {
-	const { host } = await render();
-	assert.match(host.textContent ?? "", /0 selected/);
+	assert.match(host.textContent, /No conversation sources found/);
 	assert.equal(buttonByText(host, "Import "), undefined);
+	await click(buttonByText(host, "Refresh"));
+	assert.deepEqual(calls.at(-1), ["refresh"]);
+});
+
+test("rows start unchecked and only show meaningful availability warnings", async () => {
+	const { host } = await render();
+	assert.equal(buttonByText(host, "Import "), undefined);
+	assert.match(host.textContent, /Select sessions to import/);
+	assert.match(host.textContent, /Conversation content is missing/);
+	assert.doesNotMatch(host.textContent, /full|\/work\/|\/home\/user/);
+	const boxes = rowBoxes(host);
+	assert.equal(boxes.length, 2);
+	assert.equal(boxes[0].getAttribute("aria-checked"), "false");
+	assert.equal(boxes[1].disabled, true);
 	assert.match(
-		host.textContent ?? "",
-		/source index has an entry but no conversation body/,
+		document.getElementById(boxes[1].getAttribute("aria-describedby"))
+			.textContent,
+		/content is missing/,
 	);
 });
 
-test("search filters rows and select-all is explicit", async () => {
-	const { host, click } = await render();
-	const input = host.querySelector("input");
-	assert.ok(input);
-	await act(async () => {
-		setInputValue(input, "Second");
-	});
-	// The input is controlled by the container; this render proves the callback,
-	// then the filtered frame is rendered directly.
-	assert.deepEqual(calls.at(-1), ["query", "Second"]);
-	const filtered = await render({ query: "Second" });
-	assert.equal(
-		filtered.host.textContent?.includes("First conversation"),
-		false,
-	);
-	assert.equal(
-		filtered.host.textContent?.includes("Second conversation"),
-		true,
-	);
-	await filtered.click(buttonByText(filtered.host, "Select all"));
+test("search has a name and filters rows; bulk controls are only for shown choices", async () => {
+	const { host } = await render();
+	const input = host.querySelector('input[type="search"]');
+	assert.equal(input.getAttribute("aria-label"), "Search conversations");
+	await act(async () => setInputValue(input, "First"));
+	assert.deepEqual(calls.at(-1), ["query", "First"]);
+	const filtered = await render({ query: "First" });
+	assert.equal(rowBoxes(filtered.host).length, 1);
+	assert.doesNotMatch(filtered.host.textContent, /Second conversation/);
+	await filtered.click(buttonByText(filtered.host, "Select all shown"));
 	assert.deepEqual(calls.at(-1), ["select-all"]);
+	const cleared = await render({ query: "First", ...chosen("omp", "omp-one") });
+	await cleared.click(buttonByText(cleared.host, "Clear shown"));
+	assert.deepEqual(calls.at(-1), ["clear"]);
 });
 
-test("a preview without confirmation cannot be imported; confirmation enables it", async () => {
+test("the read-only preview enables one import action without moving the page", async () => {
 	scrollIntoViewCalls = 0;
 	scrollTopWrites = 0;
 	const { host, click } = await render({
-		selected: new Set(["omp-one"]),
+		...chosen("omp", "omp-one"),
 		preview,
+		canImport: true,
 	});
-	/*
-	 * THE COMPONENT MUST NOT MOVE THE PAGE. `scrollIntoView` with the default
-	 * `container: "all"` walks EVERY scrolling ancestor, and an
-	 * `overflow: hidden` box is one of them - it is programmatically
-	 * scrollable even though the user cannot scroll it. Measured in the built
-	 * app: building a preview scrolled the app's own shell root 237px, which
-	 * left the whole window shifted up with an empty band at the bottom and no
-	 * way to scroll back. The preview no longer scrolls at all.
-	 */
 	assert.equal(scrollIntoViewCalls, 0);
 	assert.equal(scrollTopWrites, 0);
-	const checkboxes = host.querySelectorAll('[role="checkbox"]');
-	const checkbox = checkboxes.item(checkboxes.length - 1);
-	assert.ok(checkbox);
-	const importButton = [...host.querySelectorAll("button")].find((node) =>
-		node.textContent?.includes("Import 1 session"),
+	assert.equal(
+		host.querySelectorAll('[role="checkbox"]').length,
+		rowBoxes(host).length,
+		"no acknowledgement checkbox",
 	);
-	assert.ok(importButton);
-	assert.equal(importButton.disabled, true);
-	await click(checkbox);
-	assert.deepEqual(calls.at(-1), ["confirm", true]);
-	const confirmed = await render({
-		selected: new Set(["omp-one"]),
-		preview,
-		confirmed: true,
-	});
-	const enabled = [...confirmed.host.querySelectorAll("button")].find((node) =>
-		node.textContent?.includes("Import 1 session"),
-	);
-	assert.ok(enabled);
-	assert.equal(enabled.disabled, false);
+	const gate = host.querySelector("[data-import-actions]");
+	assert.match(gate.textContent, /1 session from omp/);
+	const importButton = buttonByText(gate, "Import 1 session");
+	assert.equal(importButton.disabled, false);
+	assert.equal(details(host).open, false);
+	await click(importButton);
+	assert.deepEqual(calls, [["import"]]);
 });
 
-test("a stale preview disables the import even when confirmed", async () => {
-	const { host } = await render({
-		selected: new Set(["omp-one", "omp-two"]),
-		preview,
-		previewStale: true,
-		confirmed: true,
-	});
-	const button = [...host.querySelectorAll("button")].find((node) =>
-		node.textContent?.includes("Import"),
-	);
-	assert.ok(button);
-	assert.equal(button.disabled, true);
-	assert.match(host.textContent ?? "", /preview/i);
-});
-
-test("the acknowledgement and the button it gates share one block", async () => {
-	/*
-	 * THEY USED TO BE IN TWO PLACES, which is why the operator could not tell
-	 * the row's selection box from the acknowledgement box: two identically
-	 * shaped 16px squares, one of which was the gate of a button in another
-	 * section. One bordered block, the acknowledgement directly above the
-	 * button it holds shut, is what makes the pair read as one action.
-	 */
-	const { host } = await render({
-		selected: new Set(["omp-one"]),
-		preview,
-	});
-	const importButton = [...host.querySelectorAll("button")].find((node) =>
-		node.textContent?.includes("Import 1 session"),
-	);
-	assert.ok(importButton);
-	const confirm = [...host.querySelectorAll('[role="checkbox"]')].find((node) =>
-		(node.getAttribute("aria-label") ?? "").includes("I understand"),
-	);
-	assert.ok(confirm, "the acknowledgement is a labelled checkbox");
-	const block = importButton.closest("div.rounded-lg");
-	assert.ok(block, "the import button sits in a bordered block");
-	assert.ok(
-		block.contains(confirm),
-		"the acknowledgement and the button it gates share one block",
-	);
-	// The acknowledgement is ABOVE the button it gates, not below it.
-	assert.ok(
-		confirm.compareDocumentPosition(importButton) &
-			dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
-		"the acknowledgement comes before the button it gates",
-	);
-});
-
-test("the selected row is marked at row level, not only by its tick", async () => {
-	const { host } = await render({
-		selected: new Set(["omp-one"]),
-		preview,
-	});
-	const rows = [...host.querySelectorAll("div.rounded-md")].filter((node) =>
-		node.querySelector('[role="checkbox"]'),
-	);
-	const selected = rows.find((node) =>
-		node.className.includes("bg-row-selected"),
-	);
-	assert.ok(
-		selected,
-		"a selected row carries the app's selected-row treatment, so it reads as selected even if the tick is missed",
-	);
-	/*
-	 * AND ONLY THE SELECTED ROW. Without this half, an implementation that paints
-	 * every row would pass the assertion above: the test would be pinning "some
-	 * row has the class", not "selection decides which row does".
-	 */
-	const unselected = rows.filter(
-		(node) => !node.className.includes("bg-row-selected"),
-	);
-	assert.equal(unselected.length, rows.length - 1);
-});
-
-test("no row carries the selected treatment when nothing is selected", async () => {
-	const { host } = await render({ selected: new Set(), preview });
-	const rows = [...host.querySelectorAll("div.rounded-md")].filter((node) =>
-		node.querySelector('[role="checkbox"]'),
-	);
-	assert.ok(rows.length > 0, "the fixture renders session rows");
-	for (const row of rows) {
-		assert.equal(
-			row.className.includes("bg-row-selected"),
-			false,
-			"an unselected row must not carry the selected-row treatment",
-		);
+test("pending and changed previews explain why import is disabled", async () => {
+	for (const [previewChanged, message] of [
+		[false, /Building the preview/],
+		[true, /Some selected sessions are no longer available/],
+	]) {
+		const { host, click } = await render({
+			...chosen("omp", "omp-one"),
+			previewChanged,
+		});
+		const gate = host.querySelector("[data-import-actions]");
+		assert.match(gate.textContent, message);
+		const importButton = buttonByText(gate, "Import 1 session");
+		assert.equal(importButton.disabled, true);
+		await click(importButton);
+		assert.deepEqual(calls, []);
 	}
 });
 
-test("progress and result rows carry per-session outcomes and review paths", async () => {
-	const progress = {
-		jobId: "imp-test",
-		state: "running",
-		phase: "importing",
-		source: "omp",
-		sessionId: "omp-two",
-		completed: 1,
-		total: 2,
-		results: [
-			{
-				source: "omp",
-				sourceId: "omp-one",
-				targetSessionId: "target-one",
-				outcome: "imported",
-				messages: 4,
-				compactions: 1,
-				redactions: 0,
-				skipped: 0,
-				warnings: [],
-			},
-		],
-		warnings: [],
-		error: "",
-		startedAt: 0,
-		updatedAt: 0,
-	};
-	const running = await render({ progress, selected: new Set(["omp-one"]) });
-	assert.match(running.host.textContent ?? "", /Job imp-test · running/);
-	assert.match(running.host.textContent ?? "", /First conversation|omp-one/);
-	const result = {
-		jobId: "imp-test",
-		state: "done",
-		sessions: progress.results,
-		messages: 4,
-		compactions: 1,
-		memoryImported: 0,
-		memorySkipped: 0,
-		memoryReviewPath: "/tmp/imports/memory/omp.md",
-		instructionReviewPath: "/tmp/imports/instructions/omp.md",
-		redactions: 0,
-		warnings: [],
-		error: "",
-	};
-	const finished = await render({
-		progress,
-		result,
-		selected: new Set(["omp-one"]),
+test("only selected rows get a fill; each choice has one full row control", async () => {
+	const { host, click } = await render({
+		...chosen("omp", "omp-one"),
+		preview,
 	});
-	assert.match(finished.host.textContent ?? "", /Import result/);
-	assert.match(finished.host.textContent ?? "", /New session target-one/);
-	const finishedText = finished.host.textContent ?? "";
-	assert.match(finishedText, /Instructions saved for review/);
-	assert.match(finishedText, /\/tmp\/imports\/instructions\/omp\.md/);
-	assert.match(finishedText, /Unattached memory saved for review/);
-	assert.match(finishedText, /\/tmp\/imports\/memory\/omp\.md/);
-	assert.match(finished.host.textContent ?? "", /Re-running is safe/);
+	const rows = [...host.querySelectorAll("[data-import-sessions] li")];
+	assert.equal(rows.length, 2);
+	for (const [index, node] of rows.entries()) {
+		assert.equal(node.classList.contains("bg-row-selected"), index === 0);
+		assert.doesNotMatch(node.className, /border|bg-surface/);
+		const box = node.querySelector("button");
+		assert.equal(
+			node.querySelectorAll("button, a, input, [tabindex]").length,
+			1,
+		);
+		assert.equal(
+			document.getElementById(box.getAttribute("aria-labelledby")).textContent,
+			sessions[index].title,
+		);
+		assert.ok(
+			box.classList.contains("inset-0"),
+			"the painted glyph lives inside a single full row checkbox",
+		);
+	}
+	await click(rowBoxes(host)[0]);
+	assert.deepEqual(calls, [["toggle", "omp-one"]]);
 });
 
-test("a cancelled job's interrupted row reads cancelled and hides its empty target", async () => {
-	const result = {
-		jobId: "imp-cancel",
-		state: "cancelled",
-		sessions: [
-			{
-				source: "omp",
-				sourceId: "omp-one",
-				targetSessionId: "empty-target",
-				outcome: "failed",
-				messages: 0,
-				compactions: 0,
-				redactions: 0,
-				skipped: 0,
-				warnings: ["import cancelled"],
-			},
-		],
-		messages: 0,
-		compactions: 0,
-		memoryImported: 0,
-		memorySkipped: 0,
-		memoryReviewPath: "",
-		instructionReviewPath: "",
-		redactions: 0,
-		warnings: [],
-		error: "",
-	};
+const finishedRow = {
+	source: "omp",
+	sourceId: "omp-one",
+	targetSessionId: "target-one",
+	outcome: "imported",
+	messages: 4,
+	compactions: 1,
+	redactions: 0,
+	skipped: 0,
+	warnings: [],
+};
+const progress = {
+	jobId: "imp-test",
+	state: "running",
+	phase: "importing",
+	source: "claude",
+	sessionId: "omp-one",
+	completed: 1,
+	total: 2,
+	results: [finishedRow],
+	warnings: [],
+	error: "",
+	startedAt: 0,
+	updatedAt: 0,
+};
+const result = {
+	jobId: "imp-test",
+	state: "done",
+	sessions: [finishedRow],
+	messages: 4,
+	compactions: 1,
+	memoryImported: 0,
+	memorySkipped: 0,
+	memoryReviewPath: "/example/imports/memory/omp.md",
+	instructionReviewPath: "/example/imports/instructions/omp.md",
+	redactions: 0,
+	warnings: [],
+	error: "",
+};
+const mixedSources = [
+	...sources,
+	{ ...sources[0], source: "claude", label: "Claude Code" },
+];
+
+test("mixed progress distinguishes a finished ID from the same ID running in another source", async () => {
+	const { host, click } = await render({ progress, sources: mixedSources });
+	assert.match(
+		host.querySelector("[data-import-actions]").textContent,
+		/1 of 2 sessions · Claude Code/,
+	);
+	assert.match(details(host).textContent, /Importing: Claude Code: omp-one/);
+	assert.equal(host.querySelector('[role="combobox"]'), null);
+	await click(buttonByText(host, "Cancel import"));
+	assert.deepEqual(calls, [["cancel"]]);
+});
+
+test("mixed results label each row by source and keep paths in optional details", async () => {
 	const { host } = await render({
-		result,
-		progress: {
-			jobId: "imp-cancel",
-			state: "cancelled",
-			phase: "cancelled",
-			source: "omp",
-			sessionId: "",
-			completed: 0,
-			total: 5,
-			results: [],
-			warnings: [],
-			error: "",
-			startedAt: 0,
-			updatedAt: 0,
+		sources: mixedSources,
+		progress,
+		result: {
+			...result,
+			sessions: [
+				finishedRow,
+				{ ...finishedRow, source: "claude", targetSessionId: "target-two" },
+			],
 		},
 	});
-	const text = host.textContent ?? "";
-	assert.ok((text.match(/cancelled/g) ?? []).length >= 2, text);
-	assert.doesNotMatch(text, /failed/);
-	assert.doesNotMatch(text, /New session empty-target/);
-	assert.doesNotMatch(host.textContent ?? "", /1 warning/);
-	assert.match(text, /1 of 5 sessions/);
+	const actions = host.querySelector("[data-import-actions]");
+	assert.match(actions.textContent, /Import result.*imported: 2/);
+	assert.doesNotMatch(actions.textContent, /\bdone\b/);
+	assert.equal(buttonByText(actions, "Retry"), undefined);
+	assert.equal(details(host).open, false);
+	const rows = [...details(host).querySelectorAll("li")].map(
+		(node) => node.textContent,
+	);
+	assert.equal(rows.length, 2);
+	assert.match(rows[0], /omp.*omp-one.*New session target-one/);
+	assert.match(rows[1], /Claude Code.*omp-one.*New session target-two/);
+	assert.match(
+		details(host).textContent,
+		/\/example\/imports\/instructions\/omp.md/,
+	);
+	assert.match(details(host).textContent, /\/example\/imports\/memory\/omp.md/);
+	assert.doesNotMatch(
+		host.querySelector("[data-import-actions]").textContent,
+		/\/example\//,
+	);
 });
 
-test("a skipped row still shows the target it was already imported into", async () => {
-	const result = {
-		jobId: "imp-noop",
-		state: "done",
-		sessions: [
-			{
-				source: "omp",
-				sourceId: "omp-one",
-				targetSessionId: "existing-target",
-				outcome: "skipped_already_imported",
-				messages: 0,
-				compactions: 0,
-				redactions: 0,
-				skipped: 0,
-				warnings: [],
-			},
-		],
-		messages: 0,
-		compactions: 0,
-		memoryImported: 0,
-		memorySkipped: 0,
-		memoryReviewPath: "",
-		instructionReviewPath: "",
-		redactions: 0,
-		warnings: [],
-		error: "",
+test("terminal status keeps each source's review artifacts copyable in collapsed Details", async (t) => {
+	const instructions = {
+		omp: result.instructionReviewPath,
+		claude: "/example/imports/instructions/claude.md",
 	};
-	const { host } = await render({ result });
-	assert.match(host.textContent ?? "", /already imported/);
-	assert.match(host.textContent ?? "", /New session existing-target/);
-});
-
-test("source cards and Refresh are disabled while a job is active", async () => {
-	const progress = {
-		jobId: "imp-active",
-		state: "running",
-		phase: "importing",
-		source: "omp",
-		sessionId: "omp-one",
+	const memory = {
+		omp: result.memoryReviewPath,
+		claude: "/example/imports/memory/claude.jsonl",
+	};
+	const legacy = {
+		instruction_review_path: instructions.omp,
+		memory_review_path: memory.claude,
+	};
+	const maps = {
+		instruction_review_paths: instructions,
+		memory_review_paths: memory,
+	};
+	const allPaths = [...Object.values(instructions), ...Object.values(memory)];
+	const allSources = ["omp", "Claude Code", "omp", "Claude Code"];
+	const jobId = "imp-artifacts";
+	const terminal = {
+		job_id: jobId,
+		state: "done",
+		phase: "done",
+		source: "",
+		session_id: "",
 		completed: 0,
-		total: 1,
+		total: 0,
 		results: [],
 		warnings: [],
 		error: "",
-		startedAt: 0,
-		updatedAt: 0,
+		started_at: 1,
+		updated_at: 2,
+		result: {
+			job_id: jobId,
+			state: "done",
+			sessions: [],
+			messages: 0,
+			compactions: 0,
+			memory_imported: 0,
+			memory_skipped: 0,
+			redactions: 0,
+			warnings: [],
+			error: "",
+		},
 	};
-	const { host, click } = await render({
-		progress,
-		selected: new Set(["omp-one"]),
+	for (const [name, fields, paths, sourceNames] of [
+		[
+			"source maps supersede their aliases",
+			{ ...legacy, ...maps },
+			allPaths,
+			allSources,
+		],
+		["maps alone warrant Details", maps, allPaths, allSources],
+		["old cores keep both aliases", legacy, Object.values(legacy), ["", ""]],
+		[
+			"invalid entries are ignored and an unusable map falls back independently",
+			{
+				...legacy,
+				instruction_review_paths: {
+					bad: null,
+					empty: " ",
+					claude: instructions.claude,
+				},
+				memory_review_paths: [memory.omp],
+			},
+			[instructions.claude, memory.claude],
+			["Claude Code", ""],
+		],
+	]) {
+		await t.test(name, async (t) => {
+			window.api = {
+				desktop: {
+					request: async (request) => {
+						assert.deepEqual(request, { op: "imports.status", jobId });
+						return {
+							status: 200,
+							body: {
+								result: {
+									...terminal,
+									result: { ...terminal.result, ...fields },
+								},
+							},
+						};
+					},
+				},
+			};
+			t.after(() => Reflect.deleteProperty(window, "api"));
+			const progress = await fetchImportJob(jobId);
+			const copied = [];
+			const { host, click, root } = await render({
+				sources: mixedSources,
+				result: progress.result,
+				onCopyPath: async (path) => {
+					copied.push(path);
+					return true;
+				},
+			});
+			t.after(() => act(() => root.unmount()));
+			const disclosure = details(host);
+			assert.ok(disclosure);
+			assert.equal(disclosure.open, false);
+			const actions = host.querySelector("[data-import-actions]");
+			assert.equal(actions.textContent.includes("/example/"), false);
+			await click(disclosure.querySelector("summary"));
+			assert.equal(disclosure.open, true);
+			assert.deepEqual(
+				[...disclosure.querySelectorAll('p[dir="ltr"]')].map(
+					(node) => node.textContent,
+				),
+				paths,
+			);
+			const controls = [...disclosure.querySelectorAll("button")];
+			assert.equal(controls.length, paths.length);
+			for (const [index, button] of controls.entries()) {
+				const description = document.getElementById(
+					button.getAttribute("aria-describedby"),
+				);
+				const label = paths[index].includes("/instructions/")
+					? "Instructions saved for review"
+					: "Unattached memory saved for review";
+				const source = sourceNames[index];
+				assert.equal(
+					description.textContent,
+					source ? `${label} · ${source}` : label,
+				);
+				assert.equal(button.textContent, "Copy path");
+				await click(button);
+				assert.equal(button.textContent, "Copied");
+			}
+			assert.deepEqual(copied, paths);
+		});
+	}
+});
+
+test("partial cancellation labels the interrupted row and hides its empty target", async () => {
+	const { host } = await render({
+		progress: { ...progress, state: "cancelled", total: 5 },
+		result: {
+			...result,
+			state: "cancelled",
+			sessions: [
+				{
+					...finishedRow,
+					outcome: "failed",
+					messages: 0,
+					targetSessionId: "empty-target",
+					warnings: ["import cancelled"],
+				},
+			],
+		},
 	});
-	const sourceCard = buttonByText(host, "omp");
-	assert.ok(sourceCard);
-	assert.equal(sourceCard.disabled, true);
-	const refresh = buttonByText(host, "Refresh");
-	assert.ok(refresh);
-	assert.equal(refresh.disabled, true);
-	await click(sourceCard);
-	assert.equal(
-		calls.some(([name]) => name === "source"),
-		false,
+	assert.match(
+		host.querySelector("[data-import-actions]").textContent,
+		/cancelled · 1 of 5 sessions/,
+	);
+	assert.match(details(host).textContent, /cancelled/);
+	assert.doesNotMatch(
+		details(host).textContent,
+		/failed|New session empty-target/,
 	);
 });
 
-test("error state exposes the reason and a retry", async () => {
-	const { host, click } = await render({ error: "backend unavailable" });
-	assert.match(host.textContent ?? "", /backend unavailable/);
-	const retry = buttonByText(host, "Retry");
-	assert.ok(retry);
-	await click(retry);
-	assert.deepEqual(calls.at(-1), ["retry"]);
+test("a skipped row still shows its existing target", async () => {
+	const { host } = await render({
+		result: {
+			...result,
+			sessions: [
+				{
+					...finishedRow,
+					outcome: "skipped_already_imported",
+					messages: 0,
+					targetSessionId: "existing-target",
+				},
+			],
+		},
+	});
+	assert.match(
+		details(host).textContent,
+		/already imported.*New session existing-target/,
+	);
+	const actions = host.querySelector("[data-import-actions]");
+	assert.match(actions.textContent, /already imported: 1/);
+	assert.doesNotMatch(actions.textContent, /\bdone\b/);
+	assert.equal(buttonByText(actions, "Retry"), undefined);
 });
 
-/*
- * A PREVIEW FAILURE BELONGS WHERE IT HAPPENED. The section banner sits above the
- * source cards and the session list, so at the preview block it is above the
- * fold: the operator saw the acknowledgement and Import disabled with nothing
- * beside them saying why. The failure is now stated in the preview block, with
- * its Retry, next to the controls it explains.
- */
-test("a preview failure is stated inside the preview block, beside its Retry", async () => {
-	const { host, click } = await render({
-		selected: new Set(["omp-one"]),
-		preview: null,
-		previewError: "Could not build the preview. backend unavailable",
+test("an empty report or failed job is not a completed copy", async () => {
+	for (const state of ["done", "failed"]) {
+		const { host, click } = await render({
+			...chosen("omp", "omp-one"),
+			result: {
+				...result,
+				state,
+				sessions: [],
+				messages: 0,
+				error: "/example/read-error",
+			},
+		});
+		const actions = host.querySelector("[data-import-actions]");
+		assert.match(actions.textContent, /imported: 0/);
+		assert.match(actions.textContent, /0 of 1 session/);
+		assert.doesNotMatch(actions.textContent, /\bdone\b|\/example\//);
+		assert.equal(actions.textContent.includes("failed"), state === "failed");
+		await click(buttonByText(actions, "Retry"));
+		assert.deepEqual(calls, [["retry-import"]]);
+	}
+});
+
+test("source and preview failures keep diagnostic text collapsed and Retry in context", async () => {
+	const sourceIssue = await render({
+		sourceIssue: {
+			message: "Could not read the source stores.",
+			detail: "/diagnostic/source",
+		},
 	});
-	const message = [...host.querySelectorAll("p, span")].find((node) =>
-		(node.textContent ?? "").includes("Could not build the preview"),
-	);
-	assert.ok(message, "the failure's reason is rendered");
-	const retry = buttonByText(host, "Retry");
-	assert.ok(retry, "the failure offers a retry");
-	const block = buttonByText(host, "Import 1 session")?.closest(
-		"div.rounded-lg",
-	);
-	assert.ok(block, "the acknowledgement block is rendered");
-	assert.ok(block.contains(message), "the failure sits beside the gate");
-	assert.ok(block.contains(retry), "the retry sits beside the gate");
-	await click(retry);
-	assert.equal(
-		calls.some(([name]) => name === "retry"),
-		true,
-		"Retry reaches the container",
-	);
-	// The spinner must not stand under a stated failure: it would read as work
-	// still in progress while the block says it failed.
-	assert.doesNotMatch(host.textContent ?? "", /Building the preview/);
+	assert.equal(details(sourceIssue.host).open, false);
+	await sourceIssue.click(buttonByText(sourceIssue.host, "Refresh"));
+	assert.deepEqual(calls.at(-1), ["refresh"]);
+	const { host, click } = await render({
+		...chosen("omp", "omp-one"),
+		previewIssue: {
+			message: "Could not build the preview.",
+			detail: "/diagnostic/preview",
+		},
+	});
+	const gate = host.querySelector("[data-import-actions]");
+	assert.match(gate.textContent, /Could not build the preview/);
+	assert.doesNotMatch(gate.textContent, /Building the preview|\/diagnostic\//);
+	assert.equal(buttonByText(gate, "Import 1 session").disabled, true);
+	await click(buttonByText(gate, "Retry"));
+	assert.deepEqual(calls.at(-1), ["retry-preview"]);
 });
 
 test("private-use title glyphs are stripped at the display boundary", () => {
@@ -652,26 +711,77 @@ test("private-use title glyphs are stripped at the display boundary", () => {
 	assert.equal(cleanSessionTitle("  normal\u0007 title  "), "normal title");
 });
 
-test("filtering and signatures are deterministic", () => {
+test("the filter matches displayed titles or fallback IDs, not hidden paths or IDs", () => {
 	assert.deepEqual(
 		filterSessions(sessions, "second").map((row) => row.sourceId),
 		["omp-two"],
 	);
+	assert.deepEqual(filterSessions(sessions, "/work"), []);
+	assert.deepEqual(filterSessions(sessions, "omp-two"), []);
+	assert.deepEqual(
+		filterSessions([{ ...sessions[1], title: "\u{F0016}" }], "omp-two").map(
+			(row) => row.sourceId,
+		),
+		["omp-two"],
+	);
+});
+
+test("canonical scope preserves both source and ID, and Select all honors the remaining cap", () => {
+	const picks = new Map([
+		["omp", new Set(["b", "a"])],
+		["claude", new Set(["a"])],
+	]);
+	const all = importSelectionScope(picks, "omp", true);
+	const reversed = new Map([
+		["claude", new Set(["a"])],
+		["omp", new Set(["a", "b"])],
+		["codex", new Set()],
+	]);
 	assert.equal(
-		selectionSignature("omp", new Set(["b", "a"])),
-		selectionSignature("omp", new Set(["a", "b"])),
+		all.signature,
+		importSelectionScope(reversed, "claude", true).signature,
 	);
+	const legacyOmp = importSelectionScope(picks, "omp", false);
+	assert.deepEqual(legacyOmp.request, {
+		sources: ["omp"],
+		sessionIds: { omp: ["a", "b"] },
+	});
 	assert.notEqual(
-		selectionSignature("omp", new Set(["a"])),
-		selectionSignature("claude", new Set(["a"])),
+		legacyOmp.signature,
+		importSelectionScope(picks, "claude", false).signature,
 	);
+	const modernOmp = importSelectionScope(
+		new Map([["omp", picks.get("omp")]]),
+		"omp",
+		true,
+	);
+	assert.deepEqual(legacyOmp.request, modernOmp.request);
+	assert.notEqual(
+		legacyOmp.signature,
+		modernOmp.signature,
+		"capability is part of approval",
+	);
+	assert.deepEqual(all.request, {
+		sources: ["claude", "omp"],
+		sessionIds: { claude: ["a"], omp: ["a", "b"] },
+	});
+	assert.equal(all.count, 3);
 	const many = Array.from({ length: MAX_IMPORT_SESSIONS + 1 }, (_, index) => ({
 		...sessions[0],
 		sourceId: `row-${index}`,
 	}));
-	const capped = selectAllWithinCap(many, "", new Set());
-	assert.equal(capped.selected.size, MAX_IMPORT_SESSIONS);
+	const capped = selectAllWithinCap(
+		many,
+		"",
+		new Set(),
+		MAX_IMPORT_SESSIONS - 1,
+	);
+	assert.equal(capped.selected.size, MAX_IMPORT_SESSIONS - 1);
 	assert.equal(capped.capped, true);
+	assert.deepEqual(
+		[...selectAllWithinCap(sessions, "", new Set()).selected],
+		["omp-one"],
+	);
 });
 
 test("the control-plane endpoints map to the desktop import routes", () => {
@@ -685,24 +795,54 @@ test("the control-plane endpoints map to the desktop import routes", () => {
 	});
 	const preview = desktopEndpoint({
 		op: "imports.preview",
-		sources: ["omp"],
-		sessionIds: { omp: ["a"] },
+		sources: ["claude", "omp"],
+		sessionIds: { claude: ["a"], omp: ["a"] },
+		requireSourceScopedBatches: true,
 	});
 	assert.equal(preview.path, "/v1/desktop/imports/preview");
 	assert.equal(preview.method, "POST");
 	assert.deepEqual(preview.body, {
-		sources: ["omp"],
-		session_ids: { omp: ["a"] },
+		sources: ["claude", "omp"],
+		session_ids: { claude: ["a"], omp: ["a"] },
 		all: false,
 		include_subagents: false,
 		include_cleared_segments: false,
 		include_memory: true,
 		include_instructions: true,
+		require_source_scoped_batches: true,
 	});
 	assert.equal(
 		desktopEndpoint({ op: "imports.status", jobId: "a/b" }).path,
 		"/v1/desktop/imports/jobs/a%2Fb",
 	);
+});
+
+test("desktop import validation permits a new discovered token and caps the whole job", () => {
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "new-adapter",
+		}).success,
+		true,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "imports.sessions",
+			source: "invalid/source",
+		}).success,
+		false,
+	);
+	const request = {
+		op: "imports.start",
+		sources: ["claude", "codex", "new-adapter", "omp"],
+		sessionIds: {
+			claude: Array(MAX_IMPORT_SESSIONS - 1).fill("a"),
+			"new-adapter": ["a"],
+		},
+	};
+	assert.equal(desktopRequestSchema.safeParse(request).success, true);
+	request.sessionIds.omp = ["a"];
+	assert.equal(desktopRequestSchema.safeParse(request).success, false);
 });
 
 test("the API client maps the control-plane envelope and keeps the request explicit", async () => {
@@ -736,7 +876,7 @@ test("the API client maps the control-plane envelope and keeps the request expli
 						status: 200,
 						body: {
 							result: {
-								total_sessions: 1,
+								total_sessions: 2,
 								total_messages: 4,
 								message_counts_estimated: true,
 								total_compactions: 0,
@@ -781,8 +921,9 @@ test("the API client maps the control-plane envelope and keeps the request expli
 			},
 		},
 	};
-	const sources = await fetchImportSources();
-	assert.deepEqual(sources[0], {
+	const discovery = await fetchImportSources();
+	assert.equal(discovery.supportsSourceScopedBatches, false);
+	assert.deepEqual(discovery.sources[0], {
 		source: "claude",
 		label: "Claude Code",
 		root: "/home/user/.claude",
@@ -791,16 +932,14 @@ test("the API client maps the control-plane envelope and keeps the request expli
 		availability: "full",
 		detail: "",
 	});
-	const preview = await previewImport({
-		sources: ["claude"],
-		sessionIds: { claude: ["a"] },
-	});
-	assert.equal(preview.totalSessions, 1);
+	const selection = {
+		sources: ["claude", "new-adapter"],
+		sessionIds: { claude: ["a"], "new-adapter": ["a"] },
+	};
+	const preview = await previewImport(selection);
+	assert.equal(preview.totalSessions, 2);
 	assert.equal(preview.messageCountsEstimated, true);
-	assert.equal(
-		await startImport({ sources: ["claude"], sessionIds: { claude: ["a"] } }),
-		"imp-1",
-	);
+	assert.equal(await startImport(selection), "imp-1");
 	const progress = await fetchImportJob("imp-1");
 	assert.equal(progress.state, "done");
 	assert.equal(progress.warnings[0].code, "preview_counts_estimated");
@@ -808,6 +947,9 @@ test("the API client maps the control-plane envelope and keeps the request expli
 		requests.map((request) => request.op),
 		["imports.sources", "imports.preview", "imports.start", "imports.status"],
 	);
-	assert.deepEqual(requests[1].sessionIds, { claude: ["a"] });
+	assert.deepEqual(requests[1].sessionIds, selection.sessionIds);
+	assert.deepEqual(requests[2].sessionIds, requests[1].sessionIds);
+	assert.equal(requests[1].requireSourceScopedBatches, true);
+	assert.equal(requests[2].requireSourceScopedBatches, true);
 	Reflect.deleteProperty(globalThis.window, "api");
 });

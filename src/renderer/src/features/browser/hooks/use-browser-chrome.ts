@@ -308,6 +308,7 @@ export interface ContentRect {
 	y: number;
 	width: number;
 	height: number;
+	borderRadius?: number;
 }
 
 /** What the preload exposes. Absent outside Electron (Storybook, the unit tests).

@@ -5,7 +5,7 @@ import {
 import { ImageLightbox } from "@shared/components/common/image-lightbox";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
 	BridgeAttachmentDescriptor,
 	BridgeFileDescriptor,
@@ -152,11 +152,8 @@ export function AuditAttachmentGroup({
 }: {
 	attachments: readonly BridgeAttachmentDescriptor[];
 	count: number;
-	/* S3b files: cards with one action, Save (decision a-fdf0 replaced the
-	 * metadata-only rule of #1634 for files). The audit grants the human owner
-	 * file bytes server-side; a card reads them through the owner-audit relay in
-	 * file mode, only when pressed and only under this row's captured `scope`.
-	 * Without a scope the cards offer nothing, and nothing is ever previewed. */
+	/* The owner-audit file grant still requires a human press. A PDF cover is
+	 * pixels only; it never contributes to this row's held-message review. */
 	files?: readonly BridgeFileDescriptor[];
 	fileCount?: number;
 	scope:
@@ -173,6 +170,21 @@ export function AuditAttachmentGroup({
 		scope
 			? [scope.accountId, scope.tenantId, scope.conversationId, scope.messageId]
 			: null,
+	);
+	const { accountId, tenantId, conversationId, messageId } = scope ?? {};
+	const readFile = useMemo(
+		() =>
+			accountId && tenantId && conversationId && messageId
+				? (file: BridgeFileDescriptor) =>
+						TeamBridgeOwnerAuditApi.fileBytes({
+							accountId,
+							tenantId,
+							conversationId,
+							messageId,
+							attachmentId: file.id,
+						})
+				: undefined,
+		[accountId, tenantId, conversationId, messageId],
 	);
 	const currentAuthority = useRef(authorityKey);
 	currentAuthority.current = authorityKey;
@@ -237,13 +249,10 @@ export function AuditAttachmentGroup({
 				files={files}
 				fileCount={fileCount}
 				inlineReview={Boolean(review)}
-				readFile={
-					scope
-						? (file) =>
-								TeamBridgeOwnerAuditApi.fileBytes({
-									...scope,
-									attachmentId: file.id,
-								})
+				readFile={readFile}
+				pdfCover={
+					readFile
+						? { activation: "on-request", scopeKey: authorityKey }
 						: undefined
 				}
 				renderPreview={

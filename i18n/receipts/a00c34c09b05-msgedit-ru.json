@@ -1,0 +1,72 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "a00c34c09b05",
+	"team": "lopdev (task: independent i18n auditor)",
+	"instance": "a00c34c09b05-msgedit-ru",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-77090e5978c0",
+		"job": "77090e5978c0",
+		"label": "UI message edit",
+		"model": "anthropic/claude-opus-5-5"
+	},
+	"locale": "ru",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "c12dff756f70530f8e477608d675223a8c39df07",
+	"sha256": {
+		"en": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+		"ru": "90aab0ebfa2508a00bcf998607ed1d528ddf1afe7e24b62a520925297fb8f583"
+	},
+	"context_sha256": "9f38e5473d09f55247819572ce891c1b23b28d90d42449ff4f8cc3aa2e676918",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5",
+	"scope": "Full audit of all 12 keys of the new namespace ui.teamBridge.messageEdit against en + context sidecar, the core glossary and the ru style guide, and terminology in neighbouring ui.teamBridge.* (holds, edit, notify) and ui.community.message. Placeholders/ICU checked byte-exactly, zero manual bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"tooltip_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [
+		{
+			"id": "RU-1",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.error.conflict",
+			"en": "…your text is kept: check it, then save again.",
+			"was": "…а ваш текст сохранён: проверьте его и сохраните снова.",
+			"now": "…а ваш текст остался в поле: проверьте его и сохраните снова.",
+			"problem": "сохранён is the participle of the Save button verb (Сохранить), so the sentence read \"your text is saved … then save again\", contradicting itself. The text is kept in the field, not saved; matches ui.teamBridge.edit.failed «Ваш черновик остался на месте».",
+			"commit": "this commit"
+		},
+		{
+			"id": "RU-2",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.no_notify_hint",
+			"en": "Edits don’t send new notifications.",
+			"was": "Изменения не отправляют новых уведомлений.",
+			"now": "При изменении новые уведомления не отправляются.",
+			"problem": "Calque with an inanimate agent (\"changes send\"); the ru guide prefers impersonal constructions.",
+			"commit": "this commit"
+		},
+		{
+			"id": "RU-3",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.holds.superseded",
+			"en": "…Review the edited version instead.",
+			"was": "Проверьте изменённую версию.",
+			"now": "Вместо него проверьте изменённую версию.",
+			"problem": "\"instead\" was dropped; it carries the point of the refusal (the original can no longer be released; act on the edited copy).",
+			"commit": "this commit"
+		}
+	],
+	"notes": "12 keys vs en+context: вы, impersonal, задержано matches ui.teamBridge.holds, Изменить сообщение/(изменено) match ui.community.message, ё kept; RU-1 сохранён ambiguity, RU-2 calque, RU-3 dropped \"instead\" fixed."
+}

@@ -305,6 +305,7 @@ const bundle = await build({
 				 * the sequence table can say WHY a commit paints what it paints rather
 				 * than only what. Cheap: one object assignment per render.
 				 */
+				globalThis.__loadClearView = canonical.clearView;
 				globalThis.__loadDiag = {
 					records: canonical.transcript.records.length,
 					hydrated: canonical.hydrated,
@@ -790,6 +791,150 @@ const mountArm = async (t, label = "mount", network = answerNetwork) => {
 
 /* ------------------------------------------------------------------- the arm */
 
+const unavailableText =
+	"[session warning] MCP server 'fixture' is unavailable.";
+const unavailableEntry = (id, ts = 8) => ({
+	id,
+	ts,
+	type: "message",
+	payload: {
+		kind: "custom",
+		custom_type: "session_mcp_unavailable",
+		details: { text: unavailableText },
+	},
+});
+const legacyPage = (entries, has_more = true, cursor_missing = false) => ({
+	entries,
+	has_more,
+	cursor_missing,
+});
+
+test("legacy MCP-only opening uses the raw history cursor without painting a warning", async (t) => {
+	const quoted = {
+		id: "older-user",
+		ts: 4,
+		type: "message",
+		payload: {
+			id: "older-user",
+			kind: "message",
+			role: "user",
+			content: [{ type: "text", text: unavailableText }],
+		},
+	};
+	t.after(__resetPaintCache);
+	const opening = legacyPage([unavailableEntry("opening")]);
+	const hidden = legacyPage([unavailableEntry("older-warning", 6)]);
+	for (const { name, first, pages, cursors, paints = false } of [
+		{
+			name: "advances through two hidden pages to a real quote",
+			first: opening,
+			pages: [hidden, legacyPage([quoted], false)],
+			cursors: ["opening", "older-warning"],
+			paints: true,
+		},
+		{
+			name: "does not walk an opening with no raw cursor",
+			first: legacyPage([]),
+			pages: [],
+			cursors: [],
+		},
+		{
+			name: "stops on a cursorless continuation",
+			first: opening,
+			pages: [legacyPage([])],
+			cursors: ["opening"],
+		},
+		{
+			name: "does not re-anchor an opening on a missing cursor",
+			first: opening,
+			pages: [legacyPage([unavailableEntry("different-tail")], true, true)],
+			cursors: ["opening"],
+		},
+		{
+			name: "does not repeat a cursor even if the owner cycles",
+			first: opening,
+			pages: [hidden, opening],
+			cursors: ["opening", "older-warning"],
+		},
+		{
+			name: "a real quote is not an opening warning",
+			first: legacyPage([quoted], false),
+			pages: [],
+			cursors: [],
+			paints: true,
+		},
+	]) {
+		await t.test(name, async (sub) => {
+			__resetPaintCache();
+			const asked = [];
+			const { records, record, send } = await mountArm(
+				sub,
+				"mount",
+				async (request) => {
+					if (request.op === "sessions.history" && request.beforeId) {
+						const page = pages[asked.length];
+						asked.push(request.beforeId);
+						return page ?? legacyPage([], false);
+					}
+					return answerNetwork(request);
+				},
+			);
+			await send(openFrame);
+			await send(
+				frame(2, "snapshot", {
+					frontend: frontendState({ streaming: false, live_events: [] }),
+					history: first,
+					cold: false,
+					cold_reason: null,
+				}),
+			);
+			await record("settled");
+			assert.deepEqual(asked, cursors);
+			const settled = records.at(-1);
+			assert.deepEqual(settled.ids, paints ? [quoted.id] : []);
+			assert.equal(settled.text.includes(unavailableText), paints);
+		});
+	}
+	await t.test(
+		"clearing the empty view discards an in-flight continuation",
+		async (sub) => {
+			__resetPaintCache();
+			const asked = [];
+			let release;
+			const held = new Promise((resolve) => {
+				release = resolve;
+			});
+			const { records, record, send } = await mountArm(
+				sub,
+				"mount",
+				async (request) => {
+					if (request.op === "sessions.history" && request.beforeId) {
+						asked.push(request.beforeId);
+						return held;
+					}
+					return answerNetwork(request);
+				},
+			);
+			await send(openFrame);
+			await send(
+				frame(2, "snapshot", {
+					frontend: frontendState({ streaming: false, live_events: [] }),
+					history: opening,
+					cold: false,
+					cold_reason: null,
+				}),
+			);
+			await record("request out");
+			assert.deepEqual(asked, ["opening"]);
+			await act(async () => globalThis.__loadClearView());
+			await act(async () => release(legacyPage([quoted], false)));
+			await record("cleared");
+			assert.deepEqual(asked, ["opening"]);
+			assert.deepEqual(records.at(-1).ids, []);
+		},
+	);
+});
+
 test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 	const { records, record, send } = await mountArm(t);
 
@@ -1051,9 +1196,19 @@ test("a sparse destination snapshot does not re-anchor a warm fragment before hi
 		"metadata without history cannot move the same rows",
 	);
 
-	await act(async () => tail.resolve({ ...page, has_more: false }));
+	// A tail read only advances the stored paging cursor if it reaches further
+	// back. Flipping has_more on the same seed rows would leave the pager open.
+	const first = entry("u0", S - 10, {
+		kind: "message",
+		role: "user",
+		content: [{ text: "Please review the invoice ledger." }],
+	});
+	await act(async () =>
+		tail.resolve({ ...page, entries: [first, ...entries], has_more: false }),
+	);
 	await record("durable tail");
 	assert.equal(records.at(-1).diag.hydrated, true);
+	assert.equal(records.at(-1).diag.hasMore, false);
 	assert.equal(
 		topAnchored(),
 		true,

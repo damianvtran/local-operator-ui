@@ -1960,7 +1960,8 @@ test("mounted generic file hold delivers exactly the shown text without requesti
 			assert.equal(host.querySelector("pre").textContent, fileHoldBody);
 			const card = host.querySelector("[data-bridge-file-card]");
 			assert.ok(card.textContent.includes("revised-checklist.md"));
-			assert.equal(card.querySelector("img"), null);
+			assert.equal(card.querySelector("img,[data-bridge-file-preview]"), null);
+			assert.equal(host.querySelector("[data-bridge-attachment-canvas]"), null);
 			assert.deepEqual(
 				[...card.querySelectorAll("button")].map((button) =>
 					button.getAttribute("aria-label"),

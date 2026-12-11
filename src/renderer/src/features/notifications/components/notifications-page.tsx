@@ -36,7 +36,6 @@ import { PageHeader } from "@shared/components/common/page-header";
 import { Spinner } from "@shared/components/common/spinner";
 import {
 	Alert,
-	Badge,
 	Button,
 	Checkbox,
 	Dialog,
@@ -64,6 +63,7 @@ import {
 } from "@shared/utils/toast-manager";
 import { useQuery } from "@tanstack/react-query";
 import {
+	Bell,
 	Check,
 	CheckCheck,
 	ChevronDown,
@@ -2025,7 +2025,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			data-notifications-page=""
 			data-glass-region="canvas"
 		>
-			<div className="flex shrink-0 flex-col gap-4 px-6 pt-6">
+			<div className="flex shrink-0 flex-col px-6 pt-3 pb-1">
 				{/*
 				 * NO HEADER ROW. The visible title went when the route stopped repeating
 				 * the tab name; what was left of the header was a row holding only the
@@ -2064,7 +2064,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 								 */
 								<Button
 									size="sm"
-									variant="secondary"
+									variant="tonal"
 									data-notifications-back-to-top=""
 									onClick={() => {
 										/*
@@ -2095,6 +2095,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 							<Button
 								variant="ghost"
 								size="icon-sm"
+								className="text-ink-dim hover:bg-row-hover hover:text-ink"
 								data-notifications-refresh=""
 								aria-label={t("ui.notifications.page.refresh")}
 								title={t("ui.notifications.page.refresh")}
@@ -2216,7 +2217,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				</div>
 			)}
 
-			<div className="mt-3 flex min-h-0 flex-1">
+			<div className={cn("mt-1.5 flex min-h-0 flex-1", !narrow && "gap-3")}>
 				{!listHidden && (
 					<div
 						className={cn(
@@ -2233,7 +2234,11 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 								<p className="text-body text-ink">
 									{t("ui.notifications.error.load.title")}
 								</p>
-								<Button variant="secondary" onClick={() => void list.refetch()}>
+								<Button
+									variant="tonal"
+									size="sm"
+									onClick={() => void list.refetch()}
+								>
 									{t("ui.notifications.error.retry")}
 								</Button>
 							</div>
@@ -2276,7 +2281,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 										)
 											void list.fetchNextPage();
 									}}
-									className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-6 [overflow-anchor:none] [scrollbar-gutter:stable]"
+									className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ps-3 pe-1.5 pb-4 [overflow-anchor:none] [scrollbar-gutter:stable]"
 									data-notifications-list=""
 									data-lo-pane-edge-cues="bottom"
 								>
@@ -2357,7 +2362,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 							 * D3): a 12 px inset made the card wider than the filter row above
 							 * it, and its text lined up with nothing there.
 							 */
-							narrow ? "mx-6 mb-6 w-auto" : "me-6 mb-6",
+							narrow ? "mx-6 mb-5 w-auto" : "me-6 mb-5",
 						)}
 					>
 						{showDetail && openItem ? (
@@ -2522,6 +2527,7 @@ const GroupBlock: FC<{
 			// biome-ignore lint/a11y/useSemanticElements: a rowgroup of the reel's grid; group rows are not a table section
 			role="rowgroup"
 			data-notification-group={group.key}
+			className="flex flex-col gap-0.5 not-first:mt-2"
 		>
 			{/*
 			 * The group's header row. `tabIndex={-1}`: reachable programmatically
@@ -2543,15 +2549,15 @@ const GroupBlock: FC<{
 			 * the theme set's 18 light palettes, all but `highContrastLight`). The floor rather than the field overlay
 			 * because a row's TITLE passes under this label at the same x, which is
 			 * the collision the Finder band was given its floor for. Sticky geometry
-			 * is untouched: same `sticky top-0`, same `z-[1]`, same 32px band, so
-			 * rows still scroll under it.
+			 * keeps `sticky top-0` and `z-[1]` in a compact 28px band so rows still
+			 * scroll cleanly under it.
 			 */}
 			<div
 				// biome-ignore lint/a11y/useSemanticElements: a grid's group header row; a native <tr> cannot sit in this flex column
 				role="row"
 				tabIndex={-1}
 				data-glass-plane="band-backdrop"
-				className="sticky top-0 z-[1] flex h-8 items-center gap-2 bg-canvas px-3 text-ink-muted text-meta"
+				className="sticky top-0 z-[1] flex h-7 items-center gap-2 rounded-sm bg-canvas px-3 font-medium text-ink-dim text-meta"
 			>
 				<span
 					// biome-ignore lint/a11y/useSemanticElements: the group's header cell inside the grid's header row
@@ -2564,7 +2570,7 @@ const GroupBlock: FC<{
 							/*
 							 * A 24px MINIMUM TARGET (design audit OD7; WCAG 2.5.8). The
 							 * disclosure measured 59x17 - the only failing target on the page.
-							 * The height sits on the button so the 32px header band keeps its
+							 * The height sits on the button so the 28px header band keeps its
 							 * rhythm.
 							 */
 							className="inline-flex min-h-6 items-center gap-1 hover:text-ink"
@@ -2572,7 +2578,7 @@ const GroupBlock: FC<{
 							onClick={() => setCollapsed((value) => !value)}
 						>
 							{groupTitle(group)}
-							<span className="text-ink-dim tabular-nums">
+							<span className="font-normal text-ink-dim tabular-nums">
 								{group.items.length}
 							</span>
 							{collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
@@ -2580,7 +2586,7 @@ const GroupBlock: FC<{
 					) : (
 						<>
 							<span className="truncate">{groupTitle(group)}</span>
-							<span className="text-ink-dim tabular-nums">
+							<span className="font-normal text-ink-dim tabular-nums">
 								{group.items.length}
 							</span>
 						</>
@@ -2588,10 +2594,11 @@ const GroupBlock: FC<{
 				</span>
 				{group.kind === "conversation" && count !== null && count > 0 && (
 					<>
-						<span aria-hidden="true" className="h-px flex-1 bg-hairline" />
+						<span className="flex-1" />
 						<Button
 							variant="ghost"
 							size="sm"
+							className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
 							onClick={() => onDismissSession(group.sessionId, group.title)}
 						>
 							{t("ui.notifications.group.dismiss_session", {
@@ -2639,9 +2646,7 @@ const LowHiddenFooter: FC<{
 		data-notifications-low-hidden=""
 		className={cn(
 			"flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink-dim text-meta",
-			centered
-				? "justify-center px-0 py-0"
-				: "mx-3 border-hairline border-t py-1.5",
+			centered ? "justify-center px-0 py-0" : "mx-3 px-3 pt-2 pb-5",
 		)}
 	>
 		<span>{t("ui.notifications.low_hidden.summary", { count })}</span>
@@ -2652,9 +2657,7 @@ const LowHiddenFooter: FC<{
 			type="button"
 			data-notifications-low-hidden-show-all=""
 			onClick={onShowAll}
-			className={cn(
-				"-mx-1 inline-flex min-h-6 items-center rounded-sm px-1 font-medium text-ink-muted underline decoration-current/40 underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
-			)}
+			className="-mx-1 inline-flex min-h-6 items-center rounded-sm px-1 font-medium text-ink-muted underline decoration-current/35 underline-offset-3 transition-colors duration-fast ease-out-quart hover:text-ink hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
 		>
 			{t("ui.notifications.low_hidden.show_all")}
 		</button>
@@ -2696,12 +2699,12 @@ const EmptyState: FC<{
 			</p>
 		)}
 		{kind === "caught_up" && onShowAll && (
-			<Button variant="secondary" onClick={onShowAll}>
+			<Button variant="tonal" size="sm" onClick={onShowAll}>
 				{t("ui.notifications.empty.caught_up.show_all")}
 			</Button>
 		)}
 		{kind === "filtered" && (
-			<Button variant="secondary" onClick={onClearFilters}>
+			<Button variant="tonal" size="sm" onClick={onClearFilters}>
 				{t("ui.notifications.filter.clear")}
 			</Button>
 		)}
@@ -2807,7 +2810,7 @@ type ToolbarProps = {
 };
 
 /**
- * The 44px band at the top of the page (the first row in the inset since the
+ * The 40px band at the top of the page (the first row in the inset since the
  * header row went). While anything is selected, the selection bar REPLACES the
  * toolbar in the same band so nothing reflows (design § 7.1); `trailing` closes
  * the band in both modes.
@@ -2853,7 +2856,7 @@ const Toolbar: FC<ToolbarProps> = ({
 	 */
 	const trailingGroup = trailing ? (
 		<div
-			className="ms-auto flex shrink-0 items-center gap-2"
+			className="ms-auto flex shrink-0 items-center gap-1.5"
 			data-notifications-toolbar-trailing=""
 		>
 			{trailing}
@@ -2862,13 +2865,14 @@ const Toolbar: FC<ToolbarProps> = ({
 
 	return (
 		<div
-			className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-hairline border-b py-2"
+			className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 py-1"
 			data-notifications-toolbar={selecting ? "selection" : "filters"}
 		>
 			{/* Always present: selection must be discoverable without hovering a row.
-			 * The indeterminate state describes a partial filtered selection. */}
-			{/* Preserve the existing24px toolbar slot; reserve coarse-input space. */}
-			<span className="inline-flex size-6 shrink-0 items-center justify-center pointer-coarse:size-11">
+			 * The indeterminate state describes a partial filtered selection.
+			 * 20px slot at 24px inset puts the checkbox centre on x=34px, matching the
+			 * 20px row lead slot below (`ps-3` + `px-3`). Coarse input still gets 44px. */}
+			<span className="inline-flex size-5 shrink-0 items-center justify-center pointer-coarse:size-11">
 				<Checkbox
 					hitArea="comfortable"
 					checked={allChecked}
@@ -2894,13 +2898,18 @@ const Toolbar: FC<ToolbarProps> = ({
 						})}
 					</span>
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="sm"
 						disabled={
 							frozen &&
 							(readIncludesAsks ? selectionCount : dismissableCount) === 0
 						}
 						aria-disabled={writesPaused || undefined}
+						className={cn(
+							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
+							writesPaused &&
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
+						)}
 						title={t("ui.notifications.bulk.read_hint")}
 						data-notifications-bulk-read="read"
 						onClick={() => !writesPaused && onBulkRead("read")}
@@ -2913,13 +2922,18 @@ const Toolbar: FC<ToolbarProps> = ({
 							: t("ui.notifications.select.mark_read")}
 					</Button>
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="sm"
 						disabled={
 							frozen &&
 							(readIncludesAsks ? selectionCount : dismissableCount) === 0
 						}
 						aria-disabled={writesPaused || undefined}
+						className={cn(
+							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
+							writesPaused &&
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
+						)}
 						data-notifications-bulk-read="unread"
 						onClick={() => !writesPaused && onBulkRead("unread")}
 					>
@@ -2931,9 +2945,14 @@ const Toolbar: FC<ToolbarProps> = ({
 							: t("ui.notifications.select.mark_unread")}
 					</Button>
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="sm"
 						aria-disabled={writesPaused || dismissableCount === 0 || undefined}
+						className={cn(
+							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink",
+							(writesPaused || dismissableCount === 0) &&
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
+						)}
 						onClick={() =>
 							!writesPaused && dismissableCount > 0 && onBulkDismiss()
 						}
@@ -2956,12 +2975,22 @@ const Toolbar: FC<ToolbarProps> = ({
 						</span>
 					)}
 					{asksStaying > 0 && (
-						<Button variant="ghost" size="sm" onClick={onReviewAsks}>
+						<Button
+							variant="ghost"
+							size="sm"
+							className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
+							onClick={onReviewAsks}
+						>
 							{t("ui.notifications.bulk.review_asks")}
 						</Button>
 					)}
 					<span className="flex-1" />
-					<Button variant="ghost" size="sm" onClick={onClearSelection}>
+					<Button
+						variant="ghost"
+						size="sm"
+						className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
+						onClick={onClearSelection}
+					>
 						{t("ui.notifications.select.clear")}
 						<kbd className="ms-1 text-ink-dim text-meta">
 							{/* i18n: ignore key cap name printed on the physical key, not prose */}
@@ -3005,30 +3034,30 @@ const Toolbar: FC<ToolbarProps> = ({
 						role="radiogroup"
 						aria-label={t("ui.notifications.filter.read_state")}
 						data-glass-well=""
-						className="flex items-center gap-0.5 rounded-sm bg-sunken p-0.5"
+						className="flex items-center gap-0.5 rounded-md bg-sunken p-0.5"
 					>
 						{(["unread", "all"] as const).map((value) => (
 							<button
 								key={value}
 								type="button"
-								// biome-ignore lint/a11y/useSemanticElements: a two-option segmented control; native radios cannot carry the count badge inside the segment
+								// biome-ignore lint/a11y/useSemanticElements: a two-option segmented control; native radios cannot carry the count numeral inside the segment
 								role="radio"
 								aria-checked={readState === value}
 								onClick={() => onReadState(value)}
 								className={cn(
-									"flex h-7 items-center gap-1.5 rounded-xs px-2.5 text-body-sm",
+									"flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-meta",
 									readState === value
-										? "bg-elevated text-ink"
-										: "text-ink-muted hover:text-ink",
+										? "bg-elevated font-medium text-ink"
+										: "text-ink-dim hover:text-ink",
 								)}
 							>
 								{value === "unread"
 									? t("ui.notifications.filter.unread")
 									: t("ui.notifications.filter.all")}
 								{value === "unread" && visibleUnread > 0 && (
-									<Badge variant="neutral" size="count">
+									<span className="font-normal text-ink-dim text-meta-sm tabular-nums">
 										{countLabel(visibleUnread, 99)}
-									</Badge>
+									</span>
 								)}
 							</button>
 						))}
@@ -3073,13 +3102,26 @@ const Toolbar: FC<ToolbarProps> = ({
 					).map(({ label, value, options, isDefault, set, optionLabel }) => (
 						<DropdownMenu key={label}>
 							<DropdownMenuTrigger asChild>
-								<Button variant="secondary" size="sm" disabled={!loaded}>
+								<Button
+									variant="ghost"
+									size="sm"
+									disabled={!loaded}
+									className={cn(
+										"disabled:[&_span]:text-ink-disabled disabled:[&_svg]:text-ink-disabled",
+										isDefault
+											? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
+											: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
+									)}
+								>
 									<FilterChipText
 										label={label}
 										value={optionLabel(value)}
 										emphasised={!isDefault}
 									/>
-									<ChevronDown />
+									<ChevronDown
+										className="size-3! text-ink-dim"
+										aria-hidden="true"
+									/>
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="start">
@@ -3096,7 +3138,17 @@ const Toolbar: FC<ToolbarProps> = ({
 					{sources.length > 0 && (
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
-								<Button variant="secondary" size="sm" disabled={!loaded}>
+								<Button
+									variant="ghost"
+									size="sm"
+									disabled={!loaded}
+									className={cn(
+										"disabled:[&_span]:text-ink-disabled disabled:[&_svg]:text-ink-disabled",
+										filters.from === null
+											? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
+											: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
+									)}
+								>
 									<FilterChipText
 										label={t("ui.notifications.filter.from")}
 										value={
@@ -3107,7 +3159,10 @@ const Toolbar: FC<ToolbarProps> = ({
 										}
 										emphasised={filters.from !== null}
 									/>
-									<ChevronDown />
+									<ChevronDown
+										className="size-3! text-ink-dim"
+										aria-hidden="true"
+									/>
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="start">
@@ -3139,32 +3194,24 @@ const Toolbar: FC<ToolbarProps> = ({
 						<Button
 							variant="ghost"
 							size="sm"
+							className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
 							onClick={() => setFilters(() => DEFAULT_FILTERS)}
 						>
 							{t("ui.notifications.filter.clear")}
 						</Button>
 					)}
-					<Button
-						variant="secondary"
-						size="sm"
-						disabled={
-							!bulkEnabled || !loaded || writesPaused || nothingToDismiss
-						}
-						onClick={onDismissAll}
-						title={t(
-							bulkEnabled
-								? "ui.notifications.bulk.dismiss_hint"
-								: "ui.notifications.bulk.update_required",
-						)}
-						data-notifications-dismiss-all=""
-					>
-						<X />
-						{t("ui.notifications.bulk.dismiss_all")}
-					</Button>
 					<span className="flex-1" />
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
-							<Button variant="secondary" size="sm">
+							<Button
+								variant="ghost"
+								size="sm"
+								className={cn(
+									grouping === "time"
+										? "font-normal text-ink-dim hover:bg-row-hover hover:text-ink"
+										: "bg-row-selected font-medium text-ink hover:bg-accent-wash hover:text-ink hover:[&_svg]:text-ink",
+								)}
+							>
 								<FilterChipText
 									label={t("ui.notifications.filter.group")}
 									value={
@@ -3174,7 +3221,10 @@ const Toolbar: FC<ToolbarProps> = ({
 									}
 									emphasised={grouping !== "time"}
 								/>
-								<ChevronDown />
+								<ChevronDown
+									className="size-3! text-ink-dim"
+									aria-hidden="true"
+								/>
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end">
@@ -3197,7 +3247,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						</DropdownMenuContent>
 					</DropdownMenu>
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="sm"
 						/*
 						 * Nothing unread is a real `disabled`: there is nothing to do, and
@@ -3215,6 +3265,11 @@ const Toolbar: FC<ToolbarProps> = ({
 								visibleUnread === 0)
 						}
 						aria-disabled={writesPaused || undefined}
+						className={cn(
+							"font-normal text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled",
+							writesPaused &&
+								"text-ink-disabled hover:bg-transparent hover:text-ink-disabled active:bg-transparent active:text-ink-disabled",
+						)}
 						title={
 							writesPaused ? t("ui.notifications.writes_paused_tip") : undefined
 						}
@@ -3238,6 +3293,24 @@ const Toolbar: FC<ToolbarProps> = ({
 						<CheckCheck />
 						{t("ui.notifications.action.mark_all_read")}
 					</Button>
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={
+							!bulkEnabled || !loaded || writesPaused || nothingToDismiss
+						}
+						className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink disabled:text-ink-disabled"
+						onClick={onDismissAll}
+						title={t(
+							bulkEnabled
+								? "ui.notifications.bulk.dismiss_hint"
+								: "ui.notifications.bulk.update_required",
+						)}
+						data-notifications-dismiss-all=""
+					>
+						<X />
+						{t("ui.notifications.bulk.dismiss_all")}
+					</Button>
 					{trailingGroup}
 				</>
 			)}
@@ -3248,9 +3321,9 @@ const Toolbar: FC<ToolbarProps> = ({
 /**
  * A filter chip's "Kind: All" text. The pair is ONE message (`filter.chip`) so a
  * locale owns its own punctuation and spacing (French puts a space before the
- * colon); the value alone goes bold when the filter is off its default (design
- * section 2), which is why the value is wrapped by splitting on the formatted
- * value rather than concatenating two keys.
+ * colon); the value alone steps up to `ink` + medium weight when the filter is
+ * off its default (design section 2), which is why the value is wrapped by
+ * splitting on the formatted value rather than concatenating two keys.
  */
 const FilterChipText: FC<{
 	label: string;
@@ -3262,16 +3335,28 @@ const FilterChipText: FC<{
 	if (at < 0) return <span>{text}</span>;
 	return (
 		<span>
-			{text.slice(0, at)}
-			<span className={cn(emphasised && "font-semibold")}>{value}</span>
-			{text.slice(at + value.length)}
+			<span className="text-ink-dim">{text.slice(0, at)}</span>
+			<span
+				className={cn(emphasised ? "font-medium text-ink" : "text-ink-muted")}
+			>
+				{value}
+			</span>
+			<span className="text-ink-dim">{text.slice(at + value.length)}</span>
 		</span>
 	);
 };
 
 const DetailEmpty: FC = () => (
-	<div className="flex h-full items-center justify-center p-6 text-center text-ink-dim text-body-sm">
-		{t("ui.notifications.detail.empty")}
+	<div className="flex h-full flex-col items-center justify-center gap-2.5 p-6 text-center">
+		<Bell
+			size={18}
+			strokeWidth={1.6}
+			aria-hidden="true"
+			className="text-ink-dim"
+		/>
+		<p className="text-body-sm text-ink-dim">
+			{t("ui.notifications.detail.empty")}
+		</p>
 	</div>
 );
 
@@ -3280,17 +3365,19 @@ const SkeletonRows: FC = () => (
 		// biome-ignore lint/a11y/useSemanticElements: `role="status"` is a live region with no element of its own; `<output>` is a form's result, and this is a page notice
 		role="status"
 		aria-label={t("ui.notifications.page.loading")}
-		className="flex flex-col"
+		className="flex flex-col gap-0.5 ps-3 pe-1.5"
 	>
 		{Array.from({ length: 7 }, (_, index) => (
 			<div
 				// biome-ignore lint/suspicious/noArrayIndexKey: fixed skeleton slots
 				key={index}
-				className="flex h-14 items-center gap-3 px-3"
+				className="flex h-14 items-center gap-2.5 rounded-md px-3"
 				data-notification-skeleton=""
 			>
-				<Skeleton className="size-1.5 rounded-full bg-elevated" />
-				<Skeleton className="size-4 bg-elevated" />
+				<div className="flex w-5 shrink-0 justify-center">
+					<Skeleton className="size-1.5 rounded-full bg-elevated" />
+				</div>
+				<Skeleton className="size-4 shrink-0 bg-elevated" />
 				<div className="flex flex-1 flex-col gap-1.5">
 					<Skeleton
 						className={cn("h-3 bg-elevated", index % 2 ? "w-2/3" : "w-1/2")}

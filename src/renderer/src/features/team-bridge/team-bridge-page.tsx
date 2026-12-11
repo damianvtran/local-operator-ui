@@ -99,6 +99,15 @@ import {
 	TeamBridgeTrialEndedPanel,
 	useTeamBridgeTrialNote,
 } from "../team-bridge-trial/team-bridge-trial-paused";
+import {
+	BridgeAttachmentCanvas,
+	bridgeAttachmentCanvasLayout,
+} from "./attachments/bridge-attachment-canvas";
+import {
+	BridgeAttachmentCanvasContext,
+	bridgePreviewScope,
+	useBridgeAttachmentCanvas,
+} from "./attachments/bridge-attachment-canvas-state";
 import { TeamBridgeMentionProvider } from "./mentions";
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
 import { TeamBridgeAddMembersView } from "./team-bridge-add-members";
@@ -172,6 +181,12 @@ import {
 } from "./team-bridge-members-model";
 import { TeamBridgeMembersPanel } from "./team-bridge-members-panel";
 import {
+	type TeamBridgeMessageEditCapability,
+	type TeamBridgeMessageEditReceipt,
+	messageEditCapability,
+} from "./team-bridge-message-edit-model";
+import {
+	type TeamBridgeMessageEditContext,
 	TeamBridgeMessageList,
 	TeamBridgeMessageSkeleton,
 } from "./team-bridge-message-list";
@@ -367,6 +382,7 @@ import {
 	useArchivedTeamBridgeConversations,
 	useCreateTeamBridgeConversation,
 	useDeleteTeamBridgeConversation,
+	useEditTeamBridgeMessage,
 	useJoinTeamBridgeConversation,
 	useLeaveTeamBridgeConversation,
 	useLoadMoreArchivedTeamBridgeConversations,
@@ -1001,6 +1017,19 @@ export type TeamBridgePageViewProps = {
 	 */
 	renameCapabilityState?: DesktopFeatureState;
 	updateCapabilityState?: DesktopFeatureState;
+	/**
+	 * Human message edit: BOTH gates. `messageEditCapabilityState` is the
+	 * daemon's `team_bridge_message_edit` route; `messageEditCapability` is the
+	 * hub's strictly-read `status.message_edit` block. Either absent hides every
+	 * Edit action (fail closed, like their siblings).
+	 */
+	messageEditCapabilityState?: DesktopFeatureState;
+	messageEditCapability?: TeamBridgeMessageEditCapability | null;
+	onEditMessage?: (
+		message: TeamBridgeMessage,
+		body: string,
+		receipt: TeamBridgeMessageEditReceipt,
+	) => Promise<unknown>;
 	onUpdate?: (
 		conversation: TeamBridgeConversation,
 		patch: { name?: string; topic?: string },
@@ -1258,6 +1287,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onRename,
 	renameCapabilityState = "unknown",
 	updateCapabilityState = "unknown",
+	messageEditCapabilityState = "unknown",
+	messageEditCapability: editCapability = null,
+	onEditMessage,
 	onUpdate,
 	metadataDrafts,
 	unarchiveFailed = false,
@@ -2037,6 +2069,22 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					accountId: selfAccountId,
 					tenantId: selected.tenant_id,
 					disabled: !canCompose || selected.status !== "open",
+				}
+			: undefined;
+	/* One edit context for the timeline AND the thread pane, under the same
+	   rule as reactions: withheld unless both gates are on and the reader can
+	   write here (an archived room or a read-only view refuses edits too). */
+	const editContext: TeamBridgeMessageEditContext | undefined =
+		messageEditCapabilityState === "enabled" &&
+		editCapability !== null &&
+		onEditMessage &&
+		selfAccountId &&
+		selected &&
+		canCompose &&
+		selected.status === "open"
+			? {
+					windowSeconds: editCapability.window_seconds,
+					save: onEditMessage,
 				}
 			: undefined;
 
@@ -2944,6 +2992,18 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const railScroll = useHeldRailScroll(
 		selfAccountId ? JSON.stringify([selfAccountId, scope]) : null,
 		target ? draftTargetKey(target) : null,
+	);
+	// Keep the hook mounted across gate transitions, but revoke its scope so
+	// a preview from before the gate cannot reappear when the same view returns.
+	const attachmentCanvas = useBridgeAttachmentCanvas(
+		!gatePending &&
+			!eligibility &&
+			!ownerAudit?.active &&
+			!quickView &&
+			!metadataOnlySelected &&
+			!selectedOrganizationUnknown
+			? bridgePreviewScope(selfAccountId, shown?.tenant_id, shown?.id)
+			: null,
 	);
 
 	/*
@@ -3951,6 +4011,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		</>
 	);
 
+	const attachmentSelection = attachmentCanvas.controls.selection;
+	const attachmentLayout = bridgeAttachmentCanvasLayout(
+		!railHosted,
+		threadIsOpen || membersPanelShown,
+	);
+	const occludedByAttachment = attachmentSelection
+		? attachmentLayout.covered
+		: undefined;
 	const pageBody = (
 		<div
 			data-glass-split=""
@@ -4016,6 +4084,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					!clearanceReserved && "panel-top-pad",
 					(threadIsOpen || membersPanelShown) &&
 						"@max-[1024px]/bridge:invisible",
+					occludedByAttachment,
 				)}
 			>
 				{notice}
@@ -4764,6 +4833,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 												labelFor(sender, shown?.tenant_id ?? "")
 											}
 											reactionContext={reactionContext}
+											editContext={editContext}
 											/* HIDDEN, not inert, while the thread surface is held: the toolbar's
 											   reply button and the "N replies" summary are both rendered from this
 											   prop, and a visible Reply that opens nothing is the dead end the
@@ -5059,7 +5129,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				threadSelection.tenantId === shown.tenant_id &&
 				!metadataOnlySelected &&
 				!selectedOrganizationUnknown && (
-					<TeamBridgeThreadDock inlineRail={!railHosted}>
+					<TeamBridgeThreadDock
+						inlineRail={!railHosted}
+						className={occludedByAttachment}
+					>
 						{renderThreadPane ? (
 							renderThreadPane(threadSelection, () => {
 								setThreadSelection(null);
@@ -5089,6 +5162,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								}
 								readOnly={readOnly}
 								reactionContext={reactionContext}
+								editContext={editContext}
 								accountId={selfAccountId}
 								attachmentCapability={imageCapability}
 								filesCapability={fileCapability}
@@ -5108,6 +5182,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					className={cn(
 						"absolute inset-y-0 end-0 z-20 min-w-0 @min-[1024px]/bridge:static @min-[1024px]/bridge:w-[min(26rem,45%)] @min-[1024px]/bridge:min-w-72 @min-[1024px]/bridge:shrink-0",
 						railHosted ? "start-0" : "start-72",
+						occludedByAttachment,
 					)}
 				>
 					<TeamBridgeMembersPanel
@@ -5172,6 +5247,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						onClose={() => setMembersPanelOpen(false)}
 					/>
 				</div>
+			)}
+			{attachmentSelection && (
+				<BridgeAttachmentCanvas
+					selection={attachmentSelection}
+					onClose={attachmentCanvas.close}
+					inlineRail={!railHosted}
+					dock={attachmentLayout.dock}
+				/>
 			)}
 			{(() => {
 				/* The conversation menu's confirm, for the conversation it was opened on
@@ -5506,7 +5589,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				threadRootId={threadIsOpen ? (threadSelection?.rootId ?? null) : null}
 				labelFor={typingLabelFor}
 			>
-				{pageBody}
+				<BridgeAttachmentCanvasContext.Provider
+					value={attachmentCanvas.controls}
+				>
+					{pageBody}
+				</BridgeAttachmentCanvasContext.Provider>
 			</TeamBridgeTypingProvider>
 		</TeamBridgeMentionProvider>
 	);
@@ -7179,6 +7266,7 @@ const TeamBridgeOwnedPage: FC<{
 	const archive = useArchiveTeamBridgeConversation();
 	const rename = useRenameTeamBridgeConversation();
 	const update = useUpdateTeamBridgeConversation();
+	const editMessage = useEditTeamBridgeMessage();
 	// TeamBridgeOwnedPage is keyed by account.token (account + authority epoch).
 	// Never persist metadata drafts to storage or carry them into another owner.
 	const metadataDrafts = useRef(new TeamBridgeEditDraftJournal());
@@ -8016,6 +8104,36 @@ const TeamBridgeOwnedPage: FC<{
 					join.mutate({
 						conversationId: selected.id,
 						tenantId: selected.tenant_id,
+					});
+				}}
+				messageEditCapabilityState={desktopFeatureState(
+					capabilities.data,
+					"team_bridge_message_edit",
+				)}
+				messageEditCapability={messageEditCapability(status.data)}
+				onEditMessage={(message, body, receipt) => {
+					/* The tenant rides with the selection, so a row from any other
+					   conversation (a stale pane) is refused rather than edited
+					   under the wrong organization. */
+					if (
+						!isCurrentOwner() ||
+						!selected ||
+						message.conversation_id !== selected.id
+					)
+						return Promise.reject(
+							new Error("Team Bridge write authority changed"),
+						);
+					return editMessage.mutateAsync({
+						conversationId: message.conversation_id,
+						tenantId: selected.tenant_id,
+						messageId: message.id,
+						threadRootId: message.thread_root_id,
+						body,
+						/* The editor's opened revision, never the row's current one:
+						   `message` here may already be a refresh the person never
+						   saw (review round 1, M1). */
+						expectedRevision: receipt.expectedRevision,
+						clientRef: receipt.clientRef,
 					});
 				}}
 				onUpdate={(conversation, patch) => {

@@ -1,0 +1,24 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"instance": "12543e0854f3-hi",
+	"date": "2026-12-09",
+	"locale": "hi",
+	"namespace": "ui.chat",
+	"status": "passed",
+	"independence": "Independent i18n-auditor (session 12543e08-54f3-4060-8ebe-123230b09574); did not translate or edit these strings (translator ran in session 21a40790-59e9-4609-ab0b-8aa0ce97a824). Translator model not stated in brief, so same-family status is not known.",
+	"references": {
+		"glossary": "damianvtran/local-operator i18n/glossary.md",
+		"style_guide": "damianvtran/local-operator i18n/style-guides/hi.md"
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"worktree": "feat-inline-quote-composer (head 135b929a9d303812be3546b7b15fe7b7749f8a1a, base 083d10ce4c)",
+	"sha256": {
+		"en": "e1e445efdef25e2cce835523a53a771b692e88177a17524a16cef27dbe673826",
+		"hi": "767159f79bd867f7a481d55aa5c9c10f4d9406923877bdee3ed42e12451c39c8"
+	},
+	"findings": [],
+	"scope": "delta audit: 2 new ui.chat.reply keys (ui.chat.reply.quoted_text, ui.chat.reply.remove_quote) at 135b929a9d30",
+	"checked": "keys ui.chat.reply.quoted_text and ui.chat.reply.remove_quote audited against en/ui.chat.json + context sidecar, glossary, hi style guide, quote-chip.tsx, and sibling ui.chat*/ui.canvas/ui.chat.pickers quote strings; key-set parity (233/233); 0 duplicates; exact {text}/{snippet} ICU placeholders; polite imperative हटाएँ + consistent उद्धृत/उद्धरण/टेक्स्ट terminology; ASCII colon; NFC; 0 stray ZWJ/ZWNJ/bidi chars"
+}

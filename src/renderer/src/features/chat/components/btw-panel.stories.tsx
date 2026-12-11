@@ -549,3 +549,27 @@ export const LongFollowUpInView: Story = {
 		</Column>
 	),
 };
+
+/**
+ * An aside question carrying an inline `<reply-to>` quote chip on the panel's
+ * `bg-sunken` surface (verifies `.lo-chip-surface-on-sunken` light/dark fill
+ * separation and inline chip baseline rhythm inside `/btw`).
+ */
+export const WithInlineQuote: Story = {
+	render: () => (
+		<Column label="aside with inline quote chip: elevated light fill on sunken host, distinct in light and dark">
+			{band({
+				story: "with-inline-quote",
+				turns: [
+					{
+						question:
+							"<reply-to>The retry budget is per provider and counts consecutive transport failures</reply-to> does that reset after one successful tool call?",
+						stream: settled(
+							"Yes — any successful response from that provider resets its consecutive-failure counter to zero.",
+						),
+					},
+				],
+			})}
+		</Column>
+	),
+};

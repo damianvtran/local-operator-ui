@@ -34,7 +34,7 @@ import type { AddressOverlayFacts } from "./address-overlay";
 import type { BrowserHost, CloseTabsIntent } from "./host";
 import { type BrowserAvailability, MAX_START_ATTEMPTS } from "./lifecycle";
 import type { ClearWhat } from "./profile";
-import type { ContentRect } from "./registry";
+import { type ContentRect, DIP_INT32_MAX } from "./registry";
 import { numberOrThrow, tabIdOrThrow } from "./request-guards";
 import { buildTabActionsMenuTemplate } from "./tab-actions-menu";
 
@@ -1117,10 +1117,30 @@ function contentRectOrNull(value: unknown): ContentRect | null {
 			throw new Error("Content rect needs finite x, y, width and height.");
 		}
 	}
+	let borderRadius: number | undefined;
+	if (rect.borderRadius !== undefined) {
+		if (
+			typeof rect.borderRadius !== "number" ||
+			!Number.isFinite(rect.borderRadius) ||
+			rect.borderRadius < 0
+		) {
+			throw new Error(
+				"Content rect borderRadius must be a finite non-negative number.",
+			);
+		}
+		const rounded = Math.round(rect.borderRadius);
+		if (rounded > DIP_INT32_MAX) {
+			throw new Error(
+				"Content rect borderRadius exceeds maximum supported integer radius.",
+			);
+		}
+		borderRadius = rounded || 0;
+	}
 	return {
 		x: rect.x as number,
 		y: rect.y as number,
 		width: rect.width as number,
 		height: rect.height as number,
+		...(borderRadius !== undefined ? { borderRadius } : {}),
 	};
 }

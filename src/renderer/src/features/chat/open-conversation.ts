@@ -4,11 +4,16 @@ import {
 	prewarmSessionStream,
 	prewarmedSessionStreamId,
 } from "@shared/api/local-operator/desktop-api";
+import { recordedStreamCapabilityFlags } from "@shared/api/local-operator/desktop-stream-capabilities";
 import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { canDeltaResumePaint, readPaint } from "@shared/store/paint-cache";
+import {
+	readCompatiblePaint,
+	readPaintCursor,
+	requestedHistoryProjection,
+} from "@shared/store/paint-cache";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import type { NavigateFunction } from "react-router-dom";
 import {
@@ -260,27 +265,25 @@ const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 	const before = useCanonicalSessionsStore.getState();
-	const cached = readPaint(sessionId);
-	const hasCursor =
-		typeof cached?.streamEpoch === "string" &&
-		cached.streamEpoch.length > 0 &&
-		typeof cached?.lastSeq === "number";
-	const deltaResume = hasCursor && canDeltaResumePaint(cached);
+	const remoteOwned = remoteOwnedId(
+		before.sessions,
+		before.placementFacts,
+		sessionId,
+	);
+	const displayMode = readCurrentTranscriptDisplayMode();
+	const hideCrossSession = readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true;
+	const capabilities = recordedStreamCapabilityFlags();
+	const projection = requestedHistoryProjection({
+		openFrame: capabilities?.openFrame,
+		condensed: capabilities?.condensedHistory === true && !remoteOwned,
+		displayMode,
+		hideCrossSession,
+	});
 	return {
-		remoteOwned: remoteOwnedId(
-			before.sessions,
-			before.placementFacts,
-			sessionId,
-		),
-		displayMode: readCurrentTranscriptDisplayMode(),
-		hideCrossSession: readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
-		...(hasCursor
-			? {
-					epoch: cached.streamEpoch,
-					afterSeq: cached.lastSeq,
-					...(deltaResume ? { deltaResume: true } : {}),
-				}
-			: {}),
+		remoteOwned,
+		displayMode,
+		hideCrossSession,
+		...readPaintCursor(readCompatiblePaint(sessionId, projection)),
 		slot,
 	};
 }

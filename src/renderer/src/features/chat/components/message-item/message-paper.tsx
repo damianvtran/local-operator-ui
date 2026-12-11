@@ -41,7 +41,11 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import React, { type FC, useMemo, useRef } from "react";
 import type { Message } from "../../types/message";
-import { parseReplies } from "../../utils/reply-utils";
+import {
+	type InlineQuoteEntry,
+	extractInlineQuotes,
+	parseReplies,
+} from "../../utils/reply-utils";
 import { ReplyPreview } from "../reply-preview";
 import { AgentReasoning } from "../trace";
 import { MessageControls } from "./message-controls";
@@ -67,6 +71,8 @@ const cloneContentChildren = (
 	children: React.ReactNode,
 	remainingContent: string,
 	styleProps: Record<string, unknown>,
+	inlineQuotes?: readonly InlineQuoteEntry[],
+	inlineQuoteSentinel?: string,
 ) =>
 	React.Children.map(children, (child: React.ReactNode) => {
 		if (React.isValidElement(child) && child.props.content) {
@@ -74,8 +80,16 @@ const cloneContentChildren = (
 				child as React.ReactElement<{
 					content: string;
 					styleProps: Record<string, unknown>;
+					inlineQuotes?: readonly InlineQuoteEntry[];
+					inlineQuoteSentinel?: string;
 				}>,
-				{ content: remainingContent, styleProps },
+				{
+					content: remainingContent,
+					styleProps,
+					...(inlineQuotes && inlineQuotes.length > 0
+						? { inlineQuotes, inlineQuoteSentinel }
+						: {}),
+				},
 			);
 		}
 		return child;
@@ -95,8 +109,15 @@ export const MessagePaper: FC<MessagePaperProps> = React.memo(
 		const messageContentRef = useRef<HTMLDivElement>(null);
 		const shouldRenderDefaultMetadata = metadataMode === "default";
 		const { replies, remainingContent } = useMemo(
-			() => parseReplies(content || ""),
-			[content],
+			() =>
+				isUser
+					? { replies: [], remainingContent: "" }
+					: parseReplies(content || ""),
+			[content, isUser],
+		);
+		const inlineUser = useMemo(
+			() => (isUser ? extractInlineQuotes(content || "") : null),
+			[content, isUser],
 		);
 
 		// Both values are § 4 steps rather than the former hardcoded rems: the
@@ -137,11 +158,12 @@ export const MessagePaper: FC<MessagePaperProps> = React.memo(
 						)}
 					>
 						<div ref={messageContentRef} className={cn("relative")}>
-							{replies.length > 0 && <ReplyPreview replies={replies} />}
 							{cloneContentChildren(
 								children,
-								remainingContent,
+								inlineUser?.markdown ?? "",
 								markdownStyleProps,
+								inlineUser?.quotes,
+								inlineUser?.sentinelPrefix,
 							)}
 						</div>
 					</div>

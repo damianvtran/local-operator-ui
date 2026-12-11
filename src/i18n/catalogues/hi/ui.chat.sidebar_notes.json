@@ -9,6 +9,8 @@
 	"ui.chat.sidebar_notes.remote_another_device": "कोई दूसरा डिवाइस",
 	"ui.chat.sidebar_notes.remote_on_device": "{device} पर",
 	"ui.chat.sidebar_notes.remote_on_device_network": "{device} पर · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "{device} पर टीम जुड़ी नहीं है",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "पिछली रिपोर्ट के अनुसार {device} पर टीम जुड़ी नहीं है",
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "पहुँच से बाहर · इसने जवाब नहीं दिया",
 	"ui.chat.sidebar_notes.remote_unreachable_reason": "पहुँच से बाहर · {reason}",
 	"ui.chat.sidebar_notes.running_none": "अभी कुछ नहीं चल रहा।",

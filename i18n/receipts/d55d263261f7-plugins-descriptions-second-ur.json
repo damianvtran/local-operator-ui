@@ -1,0 +1,215 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "fallback": "none reported",
+  "session": "d55d263261f7",
+  "instance": "d55d263261f7-plugins-descriptions-second-ur",
+  "date": "2026-12-10",
+  "locale": "ur",
+  "namespace": "ui.plugins.descriptions",
+  "status": "passed",
+  "sha256": {
+    "en": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+    "ur": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1"
+  },
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.plugins.descriptions.json",
+    "git_blob": "4fe141d3f0c8e985f6c22c2fb9e9d0b97b86a351",
+    "worktree_base": "2a3c929f649816835e63d32fee676d65a37b255b"
+  },
+  "target": {
+    "path": "src/i18n/catalogues/ur/ui.plugins.descriptions.json",
+    "git_blob": "d2b622a722a6afaf7132d60bedd9bc21eef38031"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.plugins.descriptions.context.json",
+    "sha256": "37c70a03eb8b29e8571037cbbd129521ae48e066cdc83ca466b65ee0faff281a",
+    "git_blob": "edaf7d514c5b5fe7ecbaba70584f64d2802ba848"
+  },
+  "references": {
+    "repository": "local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "styleGuide": {
+      "path": "i18n/style-guides/ur.md",
+      "sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+    }
+  },
+  "independence": {
+    "pass": "second independent full source audit",
+    "translation": {
+      "agent": "i18n-translator",
+      "session": "bc294ef78fb7",
+      "model": "openai/gpt-6.2-sol",
+      "source": "docs/i18n/plugins-descriptions-provenance.md"
+    },
+    "authoredOrEditedTranslation": false
+  },
+  "scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+  "coverage": {
+    "keyCount": 15,
+    "keys": [
+      "ui.plugins.descriptions.atlassian",
+      "ui.plugins.descriptions.figma",
+      "ui.plugins.descriptions.github",
+      "ui.plugins.descriptions.gitlab",
+      "ui.plugins.descriptions.google_developer_knowledge",
+      "ui.plugins.descriptions.hubspot",
+      "ui.plugins.descriptions.linear",
+      "ui.plugins.descriptions.minerva",
+      "ui.plugins.descriptions.notion",
+      "ui.plugins.descriptions.posthog",
+      "ui.plugins.descriptions.sentry",
+      "ui.plugins.descriptions.slack",
+      "ui.plugins.descriptions.stripe",
+      "ui.plugins.descriptions.supabase",
+      "ui.plugins.descriptions.vercel"
+    ],
+    "documentationOnlyKeys": [
+      "ui.plugins.descriptions.figma",
+      "ui.plugins.descriptions.google_developer_knowledge",
+      "ui.plugins.descriptions.hubspot",
+      "ui.plugins.descriptions.slack",
+      "ui.plugins.descriptions.supabase",
+      "ui.plugins.descriptions.vercel"
+    ],
+    "documentationOnlyAssessment": "Each of the six strings is expressly documentation or setup guidance, not an in-app install, connection, search, query, or deployment claim.",
+    "semanticChecks": [
+      "پروجیکٹس follows the guide; the GitHub and GitLab terms remain distinct Latin runs; the Urdu imperative stays polite.",
+      "All Urdu summaries start with a strong Arabic-script character before any Latin product name or term."
+    ]
+  },
+  "checks": {
+    "strictJsonAndExactParity": true,
+    "icuLiteralRoundTrips": 15,
+    "icuNonLiteralNodes": 0,
+    "manualBidiControlCount": 0,
+    "declaredWidthOrLengthCap": null,
+    "longestByGraphemeCount": {
+      "key": "ui.plugins.descriptions.atlassian",
+      "graphemes": 60
+    },
+    "nativeRenderedFit": "not audited",
+    "direction": {
+      "sourcePlacement": "src/renderer/src/features/plugins/plugins-page.tsx: summary paragraph dir=auto",
+      "tool": "fribidi (GNU FriBidi) 1.0.16",
+      "naturalRTL": 15,
+      "control": "A synthetic brand-first Jira version resolved LTR.",
+      "lines": {
+        "atlassian": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Jira",
+            "Confluence"
+          ]
+        },
+        "figma": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Figma"
+          ]
+        },
+        "github": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "pull requests"
+          ]
+        },
+        "gitlab": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "merge requests"
+          ]
+        },
+        "google_developer_knowledge": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Google"
+          ]
+        },
+        "hubspot": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "HubSpot CRM"
+          ]
+        },
+        "linear": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "minerva": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "notion": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "posthog": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "sentry": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "slack": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Slack"
+          ]
+        },
+        "stripe": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": []
+        },
+        "supabase": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Supabase"
+          ]
+        },
+        "vercel": {
+          "firstStrong": "AL",
+          "paragraphDirection": "rtl",
+          "leftVisualTerminator": "۔",
+          "intactLatinRuns": [
+            "Vercel"
+          ]
+        }
+      }
+    }
+  },
+  "findings": []
+}

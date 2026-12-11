@@ -549,7 +549,7 @@ test("the composer and the mirror both make the calls these pins describe", () =
 	const flatComposer = composer.replace(/\s+/g, " ");
 	assert.match(
 		flatComposer,
-		/runsMatchingPlan\(runs, newMessage, \{ sendsAsWritten: plan\.kind === "send",/,
+		/runsMatchingPlan\(runs, (?:newMessage|maskedMessage), \{ sendsAsWritten: plan\.kind === "send",/,
 		"the composer must consult the plan before painting",
 	);
 	/*

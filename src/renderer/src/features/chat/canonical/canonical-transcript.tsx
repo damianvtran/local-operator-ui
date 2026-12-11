@@ -62,15 +62,17 @@ import {
 } from "@shared/api/local-operator/desktop-hooks";
 import { SpeechGateScope } from "@shared/components/common/speak-control";
 import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
-import { Button } from "@shared/components/ui";
+import { Button, Tooltip } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
+import { useStampNow } from "@shared/hooks/use-calendar-day";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import {
 	type WithoutParams,
 	formatDateTime,
 	formatList,
+	formatTime,
 	t,
 } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -100,6 +102,10 @@ import {
 	writeWatchedRun,
 } from "@shared/store/turn-collapse-watched";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import {
+	formatCalendarDateTime,
+	formatTurnTimestamp,
+} from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	CircleAlert,
@@ -159,6 +165,7 @@ import type { ImagePathActions } from "../components/message-item/image-attachme
 import { MessageAvatar } from "../components/message-item/message-avatar";
 import { MessageContainer } from "../components/message-item/message-container";
 import { TurnTimestamp } from "../components/message-item/turn-timestamp";
+import { QuoteChip } from "../components/quote-chip";
 import { ReplyPreview } from "../components/reply-preview";
 import {
 	UndeliveredLineView,
@@ -241,7 +248,11 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import { parseReplies, splitReplyPrefix } from "../utils/reply-utils";
+import {
+	extractInlineQuotes,
+	parseReplies,
+	splitReplyPrefix,
+} from "../utils/reply-utils";
 import { type BusyWaitState, busyWaitLabels } from "./busy-wait";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
@@ -379,6 +390,7 @@ import {
 	ALIGN_WALK_MAX_PAGES,
 	type CollapsePlan,
 	type CollapsedSpanRef,
+	INVOCATION_LUMP_GAP_MS,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -450,6 +462,44 @@ import {
 
 const WINDOW = 60;
 const WINDOW_STEP = 60;
+/**
+ * Upper bound on automatic live-tail window retention so long open sessions
+ * keep already-visible turns mounted across live appends/span expansions while
+ * DOM virtualization keeps mounted DOM nodes constant.
+ */
+const MAX_LIVE_TAIL_WINDOW = 2000;
+
+/**
+ * Find a previously mounted anchor row in `rows` in O(1) for the common tail
+ * append (`hintIndex`) and head prepend (`hintIndex + delta`) paths, falling
+ * back to a scan only when earlier edits shifted indices.
+ */
+function findMountedAnchorIndex(
+	rows: readonly Row[],
+	anchorId: string,
+	hintIndex: number,
+	prevTotal: number,
+): number {
+	if (
+		hintIndex >= 0 &&
+		hintIndex < rows.length &&
+		rows[hintIndex].record.id === anchorId
+	) {
+		return hintIndex;
+	}
+	const shifted = hintIndex + (rows.length - prevTotal);
+	if (
+		shifted >= 0 &&
+		shifted < rows.length &&
+		rows[shifted].record.id === anchorId
+	) {
+		return shifted;
+	}
+	for (let i = 0; i < rows.length; i += 1) {
+		if (rows[i].record.id === anchorId) return i;
+	}
+	return -1;
+}
 
 /*
  * THE ROW BODY'S STYLE, HOISTED SO IT HAS ONE IDENTITY (remote-lag close-out).
@@ -575,7 +625,7 @@ const ACTIVE_BAR_CLAIMED_ACTIVITIES = new Set([
  * intents, states the honest receipt count (`at least N` when head-cut).
  */
 function condenseSentence(segment: SegmentPlan): string {
-	if (segment.facts.group !== null) {
+	if (segment.facts.group !== null && segment.facts.group.family !== "wake") {
 		const parts: string[] = [];
 		const stated = `${segment.internal?.receipts ?? segment.facts.group.count}`;
 		parts.push(
@@ -584,13 +634,50 @@ function condenseSentence(segment: SegmentPlan): string {
 				: stated,
 		);
 		const spanS = quietGroupSpanS(segment.facts.group);
-		if (spanS !== null) parts.push(formatDuration(spanS));
+		if (spanS !== null && spanS >= 1) parts.push(formatDuration(spanS));
 		const lead =
 			segment.label ?? t("ui.chat.canonical.condense.turn_condensed");
 		return t("ui.chat.canonical.condense.sentence", {
 			lead,
 			parts: formatList(parts),
 		});
+	}
+	if (segment.facts.group !== null && segment.facts.group.family === "wake") {
+		if (segment.facts.partial) {
+			const minimum = t("ui.chat.canonical.turn_summary.wakes_at_least", {
+				count: segment.internal?.receipts ?? segment.facts.group.count,
+			});
+			return t("ui.chat.canonical.condense.sentence_bare", { lead: minimum });
+		}
+		const header = buildToolGroupHeader({
+			active: false,
+			turnActive: segment.turnActive,
+			intents: segment.facts.intents,
+			latestIntent: segment.facts.latestIntent,
+			actionCount: segment.facts.actions,
+			partial: false,
+			durationS: segment.facts.durationS,
+			proseSummary: segment.facts.proseSummary,
+			label: segment.label,
+			labelKind: segment.labelKind?.kind ?? null,
+			group: {
+				count: segment.facts.group.count,
+				spanS: quietGroupSpanS(segment.facts.group),
+				family: segment.facts.group.family,
+				firstTs: segment.facts.group.firstTs,
+				lastTs: segment.facts.group.lastTs,
+			},
+			firstTs: segment.facts.firstTs ?? null,
+			lastTs: segment.facts.lastTs ?? null,
+			receiptCount: segment.internal?.receipts ?? segment.facts.group.count,
+			receiptSender: segment.facts.receiptSender,
+			mediaCount: segment.condensedMediaCount ?? 0,
+		});
+		if (header.copyText) {
+			return t("ui.chat.canonical.condense.sentence_bare", {
+				lead: header.copyText,
+			});
+		}
 	}
 	if (segment.facts.partial && segment.facts.actions > 0) {
 		const minimum = t("ui.chat.canonical.turn_summary.actions_at_least", {
@@ -614,7 +701,10 @@ function condenseSentence(segment: SegmentPlan): string {
 		durationS: segment.facts.durationS,
 		proseSummary: segment.facts.proseSummary,
 		label: segment.label,
+		labelKind: segment.labelKind?.kind ?? null,
 		group: null,
+		firstTs: segment.facts.firstTs ?? null,
+		lastTs: segment.facts.lastTs ?? null,
 		receiptCount: segment.internal?.receipts ?? null,
 		receiptSender: segment.facts.receiptSender,
 		mediaCount: segment.condensedMediaCount ?? 0,
@@ -1106,12 +1196,6 @@ export type CanonicalTranscriptProps = {
 	 * session handle to hand it, and a failure notice with no action is what
 	 * this surface is being fixed to stop showing.
 	 */
-	/**
-	 * When true, an expanded gutter `<OverviewCard>` occupies the trailing
-	 * `304px` (`end-2` + `296px` card width), so shift `<CheckpointRail>`
-	 * inline-start clear of it (`end-[308px]`).
-	 */
-	checkpointRailClearOverview?: boolean;
 	onReconnect: () => void;
 	/**
 	 * Where the missing notice's way out goes: the ROUTE move, owned by the page
@@ -1432,10 +1516,12 @@ const UserRow = memo(function UserRow({
 	 * record time.
 	 */
 	const bodyText = useMemo(() => displayTextOf(record.text), [record.text]);
-	const { replies, remainingContent } = useMemo(
-		() => parseReplies(bodyText),
-		[bodyText],
-	);
+	const {
+		markdown: inlineMarkdown,
+		quotes: inlineQuotes,
+		plainBody,
+		sentinelPrefix: inlineQuoteSentinel,
+	} = useMemo(() => extractInlineQuotes(bodyText), [bodyText]);
 	/*
 	 * The seal the reducer stamped beside the text, when this row is an
 	 * invocation. Read off the RECORD rather than off the parse above so the row
@@ -1516,11 +1602,11 @@ const UserRow = memo(function UserRow({
 	 * the dependency would strand the affordance on the first measurement of the
 	 * row's life.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `remainingContent` re-measures the clamp; see above
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `inlineMarkdown` re-measures the clamp; see above
 	useLayoutEffect(() => {
 		const el = bodyRef.current;
 		if (el) setOverflows(overflowsUserTurnClamp(el.scrollHeight));
-	}, [remainingContent]);
+	}, [inlineMarkdown]);
 	/*
 	 * Observe intrinsic content, NOT the clipped viewport: at 174/175px the
 	 * control is absent, but later image/font growth leaves the viewport at
@@ -1662,10 +1748,22 @@ const UserRow = memo(function UserRow({
 								className="flow-root"
 								data-lo-user-turn-intrinsic
 							>
-								{/* The quote a quoted turn was sent with, rendered as the same
-							    recessed block the composer stages it in - the reader sees one
-							    idiom for "this is quoted" whether it is pending or sent. */}
-								{replies.length > 0 && <ReplyPreview replies={replies} />}
+								{/* For legacy `$skill` seal rows (`seal.request` carries only the
+								    post-`</skill>` request), render any leading quotes as inline
+								    chips above the disclosure. Ordinary user turns render their
+								    quotes inline inside `MarkdownRenderer` below. */}
+								{seal && inlineQuotes.length > 0 && (
+									<div className="mb-1.5 flex flex-wrap gap-1.5">
+										{inlineQuotes.map((quote) => (
+											<QuoteChip
+												key={quote.index}
+												mode="inline"
+												snippet={quote.snippet}
+												fullText={quote.text}
+											/>
+										))}
+									</div>
+								)}
 								{/*
 								 * THE `$skill` SEAL. Without it this bubble IS the payload: the
 								 * header sentence, the `<skill>` tag, the whole SKILL.md body and
@@ -1832,8 +1930,10 @@ const UserRow = memo(function UserRow({
 								 * message's own text; only how it is drawn changes.
 								 */}
 								<MarkdownRenderer
-									content={seal ? seal.request : remainingContent}
+									content={seal ? seal.request : inlineMarkdown}
 									credentialCitations
+									inlineQuotes={seal ? undefined : inlineQuotes}
+									inlineQuoteSentinel={seal ? undefined : inlineQuoteSentinel}
 									skillNames={attachedSkills}
 								/>
 							</div>
@@ -1955,7 +2055,7 @@ const UserRow = memo(function UserRow({
 					 * offering the same press.
 					 */}
 					{conversationId &&
-						isQuotable(record, remainingContent) &&
+						isQuotable(record, plainBody) &&
 						!link.quoteAvailable && (
 							<QuoteToolkit
 								conversationId={conversationId}
@@ -2009,10 +2109,10 @@ const UserRow = memo(function UserRow({
 				 * quotable gate's, the stamp is the message's.
 				 */}
 				<span className={cn("flex h-8 items-center gap-2")}>
-					{isQuotable(record, remainingContent) && (
+					{isQuotable(record, plainBody) && (
 						<AnswerActionRow
 							kind="user"
-							bodyText={remainingContent}
+							bodyText={plainBody}
 							revealId={record.id}
 							revealAt={record.ts}
 							/*
@@ -2736,7 +2836,8 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
-	if (isImageGenTool(record.toolName)) {
+	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a
 		 * detached job this press cannot cancel, so the mount passes no
@@ -3022,6 +3123,7 @@ const ToolRow = memo(function ToolRow({
 		!insideGroup &&
 		record.toolName.trim().toLowerCase() === "ask" &&
 		!notRun &&
+		!outcomeUnconfirmed &&
 		!record.isError &&
 		!record.stopped;
 	if (isStandaloneCalmAsk) {
@@ -3096,12 +3198,9 @@ const ToolRow = memo(function ToolRow({
 							isInterruptedFault(record.notRunKind)
 							? "interrupted"
 							: "not-run"
-						: record.captureOnly
-							? /* A row built only from the host's diff binding proves the
-							     CAPTURE, not the executor's completion: it is a quiet
-							     receipt (no success or failure claim, no announcement),
-							     and its body is the full-diff pager. A live record for the
-							     same call never carries the flag (`bindingRecord`). */
+						: record.captureOnly || outcomeUnconfirmed
+							? /* A capture or a last-seen call without a result is only a
+							     receipt. Paint neither a success nor a failure claim. */
 								"receipt"
 							: running
 								? "running"
@@ -4068,6 +4167,15 @@ const WakeRow = memo(function WakeRow({
 	useI18nLocale();
 	const headline = wakeReceiptHeadline(record.text);
 	const prompt = wakePromptBody(record.text);
+	const wakeDate =
+		typeof record.ts === "number" && Number.isFinite(record.ts) && record.ts > 0
+			? new Date(record.ts)
+			: null;
+	const validWakeDate =
+		wakeDate !== null && !Number.isNaN(wakeDate.getTime()) ? wakeDate : null;
+	const fullDateTime = validWakeDate
+		? formatCalendarDateTime(validWakeDate)
+		: "";
 	if (!insideGroup) {
 		const hasDetail = Boolean(headline || prompt);
 		return (
@@ -4077,10 +4185,34 @@ const WakeRow = memo(function WakeRow({
 				>
 					{hasDetail ? (
 						<>
-							{headline ? (
-								<p className={cn("text-body-sm text-ink-muted")}>
-									<bdi dir="auto">{headline}</bdi>
-								</p>
+							{headline || validWakeDate ? (
+								<div
+									className={cn(
+										"flex flex-wrap items-center justify-between gap-2",
+									)}
+								>
+									{headline ? (
+										<p className={cn("text-body-sm text-ink-muted")}>
+											<bdi dir="ltr">{headline}</bdi>
+										</p>
+									) : (
+										<span />
+									)}
+									{validWakeDate ? (
+										<time
+											dateTime={validWakeDate.toISOString()}
+											aria-label={t("ui.chat.canonical.wake.fired_at", {
+												date: fullDateTime,
+											})}
+											title={fullDateTime}
+											className={cn(
+												"shrink-0 text-ink-dim text-meta tabular-nums",
+											)}
+										>
+											<bdi>{fullDateTime}</bdi>
+										</time>
+									) : null}
+								</div>
 							) : null}
 							{prompt ? (
 								<p
@@ -4101,9 +4233,31 @@ const WakeRow = memo(function WakeRow({
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
 				toolName="wake"
+				receiptVerb={t("ui.chat.canonical.segment.label.wake")}
 				summary={headline}
 				outcome="receipt"
 				durationS={null}
+				trailingMeta={
+					validWakeDate ? (
+						<time
+							dateTime={validWakeDate.toISOString()}
+							aria-label={t("ui.chat.canonical.wake.fired_at", {
+								date: fullDateTime,
+							})}
+							title={fullDateTime}
+							className={cn(
+								"hidden shrink-0 whitespace-nowrap text-end font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
+							)}
+						>
+							<bdi>
+								{formatTime(validWakeDate, {
+									hour: "numeric",
+									minute: "2-digit",
+								})}
+							</bdi>
+						</time>
+					) : undefined
+				}
 				details={
 					prompt ? (
 						// `px-3`: the same content rail as every other expanded body in the
@@ -4113,7 +4267,7 @@ const WakeRow = memo(function WakeRow({
 								"whitespace-pre-wrap break-words px-3 text-body-sm text-ink-dim",
 							)}
 						>
-							{prompt}
+							<bdi dir="auto">{prompt}</bdi>
 						</p>
 					) : undefined
 				}
@@ -4358,6 +4512,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	onInterruptTurn,
 	approvalEpoch = null,
 	insideGroup = false,
+	wakeRhythm = false,
 	remote = false,
 	placementKnown = false,
 	bridgeRemote = false,
@@ -4452,6 +4607,12 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * treatment applies only inside an expanded group summary.
 	 */
 	insideGroup?: boolean;
+	/**
+	 * True for a non-first `wake` row inside an expanded `<TurnSummary>` body:
+	 * steps top spacing from `mt-0.5` (2px) to `mt-2` (8px) for clean visual
+	 * grouping between sequential wakes with zero extra horizontal rules.
+	 */
+	wakeRhythm?: boolean;
 	remote?: boolean;
 	placementKnown?: boolean;
 	bridgeRemote?: boolean;
@@ -4730,6 +4891,7 @@ const TranscriptRow = memo(function TranscriptRow({
 				}
 				className={cn(
 					GAP[row.gap][isSmallView ? 1 : 0],
+					wakeRhythm && WAKE_GROUP_ROW_SPACING,
 					/*
 					 * THE FOCUSABLE WRAPPER IS THE GROUP, because focus lands HERE and
 					 * not on the inner message box. Without this class the gutter
@@ -4907,6 +5069,12 @@ type ChatEntry =
 			 * keeps drawing its own media.
 			 */
 			images: TranscriptImage[];
+			/**
+			 * Epoch-ms timestamp for the quiet temporal-gap anchor rendered above
+			 * this bar when it immediately follows another wake/background bar after
+			 * `> INVOCATION_LUMP_GAP_MS` of idle time.
+			 */
+			wakeGapStampTs?: number;
 	  };
 
 type BarEntry = Extract<ChatEntry, { kind: "bar" }>;
@@ -4919,9 +5087,90 @@ type RenderGroupFn = (
 	supplementCondensed?: boolean,
 	opensTurn?: boolean,
 	insideGroup?: boolean,
+	wakeRhythm?: boolean,
 ) => JSX.Element | null;
 
-const GAP_PX = { first: 0, trace: 2, item: 12, turn: 32 } as const;
+const GAP_PX = {
+	first: 0,
+	trace: 2,
+	item: 12,
+	wakeGap: 24,
+	turn: 32,
+} as const;
+/** Cold height contribution of `WakeGapAnchor` (one `text-meta` line + `4px` `gap-1`). */
+const WAKE_GAP_ANCHOR_HEIGHT_PX = 20;
+/**
+ * 8px vertical breathing rhythm (`mt-2`) between sequential wake rows inside an
+ * expanded `<TurnSummary>` body; resolved through `cn()` so `tailwind-merge`
+ * replaces `GAP[row.gap]` cleanly without stacking margins.
+ */
+const WAKE_GROUP_ROW_SPACING = "mt-2";
+
+/**
+ * Whether a collapsed bar represents a wake invocation (single wake, wake
+ * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
+ * peer, job, monitor, mixed, ask, and steered bars so `"Wake at <date>"`
+ * gap anchors never leak onto non-wake work.
+ */
+function isWakeBackgroundBar(segment: SegmentPlan): boolean {
+	if (segment.labelKind?.kind === "wake") return true;
+	if (segment.facts.group?.family === "wake") return true;
+	if (
+		segment.labelKind?.kind === "group" &&
+		segment.labelKind.family === "wake"
+	) {
+		return true;
+	}
+	if (
+		segment.labelKind === null &&
+		segment.facts.group === null &&
+		segment.internal === null &&
+		(segment.afterAnswer || segment.rows[0]?.record.invocationStart === true)
+	) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Quiet left-aligned timestamp anchor rendered on the slot wrapper above a
+ * wake bar when `> 5m` elapsed since the preceding adjacent wake bar (the
+ * `24px` air above it comes from `TranscriptEntrySlot`'s `GAP_PX.wakeGap`,
+ * never from outer margin on `<TurnSummary>`, per `docs/branding.md` §5).
+ */
+const WakeGapAnchor = memo(function WakeGapAnchor({
+	timestamp,
+}: {
+	timestamp: number;
+}) {
+	useI18nLocale();
+	const now = useStampNow();
+	const date = new Date(timestamp);
+	if (Number.isNaN(date.getTime())) return null;
+	const fullDateTime = formatCalendarDateTime(date);
+	return (
+		<Tooltip
+			content={fullDateTime}
+			side="top"
+			align="start"
+			disableHoverableContent
+			delayDuration={1200}
+		>
+			<time
+				dateTime={date.toISOString()}
+				data-wake-gap-stamp=""
+				aria-label={t("ui.chat.canonical.wake.fired_at", {
+					date: fullDateTime,
+				})}
+				className={cn(
+					"block w-fit select-none whitespace-nowrap text-start text-ink-dim text-meta",
+				)}
+			>
+				<bdi>{formatTurnTimestamp(timestamp, now)}</bdi>
+			</time>
+		</Tooltip>
+	);
+});
 
 /**
  * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
@@ -5033,9 +5282,18 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	const { segment } = entry;
 	return (
 		<TranscriptCopyMenu getPayload={getCopyPayload}>
-			<div className={GAP[segment.gap][isSmallView ? 1 : 0]}>
+			<div
+				className={
+					entry.wakeGapStampTs !== undefined
+						? cn("flex flex-col gap-1")
+						: GAP[segment.gap][isSmallView ? 1 : 0]
+				}
+			>
 				{marksHead && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
+				) : null}
+				{entry.wakeGapStampTs !== undefined ? (
+					<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
 				) : null}
 				<TurnSummary
 					recordIds={entry.runIds}
@@ -5059,6 +5317,9 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 								null)
 							: null
 					}
+					activeElapsedBaseS={
+						isActivityBar ? segment.facts.activeElapsedBaseS : undefined
+					}
 					activePhaseLabel={
 						isActivityBar && activityWorking
 							? workingActivityHeading(activityWorking.activity)
@@ -5076,9 +5337,15 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 							: {
 									count: segment.facts.group.count,
 									spanS: quietGroupSpanS(segment.facts.group),
+									family: segment.facts.group.family,
+									firstTs: segment.facts.group.firstTs,
+									lastTs: segment.facts.group.lastTs,
 								}
 					}
 					label={segment.label}
+					labelKind={segment.labelKind?.kind ?? null}
+					firstTs={segment.facts.firstTs ?? null}
+					lastTs={segment.facts.lastTs ?? null}
 					completed={segment.completed}
 					episode={
 						segment.internal == null
@@ -5106,6 +5373,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 									false,
 									false,
 									true,
+									index > 0 && child.row.record.kind === "wake",
 								),
 							)
 						}
@@ -5442,7 +5710,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	labelHoldLate,
 	labelMarked,
 	refusedAttachments = NO_REFUSALS,
-	checkpointRailClearOverview = false,
 	onReconnect,
 	onStartNewChat,
 }) => {
@@ -5521,8 +5788,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * forgets its entries through `forgetWatchedRun`/`forgetTurnCollapseOpen`,
 	 * which is an explicit event rather than an absent sample.
 	 */
-	const conversationKey = useRef(sessionId);
-	if (sessionId !== null) conversationKey.current = sessionId;
+	const rawIdentity =
+		pagingSessionId !== undefined ? (pagingSessionId ?? sessionId) : sessionId;
+	const conversationKey = useRef(rawIdentity);
+	if (rawIdentity !== null) {
+		conversationKey.current = rawIdentity;
+	} else if (pagingSessionId === null) {
+		// Explicit navigation to New chat (`pagingSessionId === null` with no live
+		// `sessionId`): clear sticky identity so `A -> New chat -> A` resets
+		// windowing and episode state instead of carrying session A's window.
+		// Callers omitting `pagingSessionId` (`undefined`) or keeping it non-null
+		// across a reconnect `frontend: null` gap stay sticky.
+		conversationKey.current = null;
+	}
 	const conversation = conversationKey.current;
 	const transcriptEpoch = useRef(transcript.viewEpoch);
 	transcriptEpoch.current = transcript.viewEpoch;
@@ -5632,8 +5910,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? remoteOwnedId(state.sessions, state.placementFacts, bridgeSessionId)
 			: false,
 	);
-	if (recovered.current.session !== sessionId) {
-		recovered.current = { session: sessionId, anchors: new Set() };
+	if (recovered.current.session !== conversation) {
+		recovered.current = { session: conversation, anchors: new Set() };
 	}
 	const painted = useMemo(
 		() =>
@@ -5891,8 +6169,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// conversation and then a short one leaves the short one mounting every row
 	// it has, and the paging state would be reasoning about a window that
 	// belongs to the previous transcript.
-	const [windowSession, setWindowSession] = useState(sessionId);
+	const [windowSession, setWindowSession] = useState(conversation);
+	const [windowEpoch, setWindowEpoch] = useState(transcript.viewEpoch);
 	const [windowSize, setWindowSize] = useState(WINDOW);
+	// Oldest row mounted in the last committed view for this `(conversation,
+	// viewEpoch)`. Used during render to retain already-visible turns when new
+	// rows append at the tail or expand in-window, without swallowing rows
+	// prepended before the anchor by `loadOlder`.
+	const mountedAnchorRef = useRef<{
+		conversation: string | null;
+		viewEpoch: TranscriptState["viewEpoch"];
+		startId: string | null;
+		index: number;
+		total: number;
+	}>({
+		conversation,
+		viewEpoch: transcript.viewEpoch,
+		startId: null,
+		index: 0,
+		total: 0,
+	});
 	/* The completion walk's budget, KEYED BY THE RUN it is walking (1b/B): the
 	 * run under the window's top edge owns the pages spent on it, so a
 	 * conversation that outlives its first walk can still complete the bars of
@@ -5908,11 +6204,56 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		viewEpoch: TranscriptState["viewEpoch"];
 		identity: InternalEpisodeIdentitySnapshot;
 	} | null>(null);
-	if (windowSession !== sessionId) {
-		setWindowSession(sessionId);
+	let activeWindowSize = windowSize;
+	let resetWindow = false;
+	if (
+		(windowSession !== null && windowSession !== conversation) ||
+		windowEpoch !== transcript.viewEpoch
+	) {
+		setWindowSession(conversation);
+		setWindowEpoch(transcript.viewEpoch);
 		setWindowSize(WINDOW);
+		activeWindowSize = WINDOW;
 		alignWalk.current = initialAlignWalkState();
 		announcedPlan.current = null;
+		mountedAnchorRef.current = {
+			conversation,
+			viewEpoch: transcript.viewEpoch,
+			startId: null,
+			index: 0,
+			total: 0,
+		};
+		resetWindow = true;
+	} else if (windowSession !== conversation) {
+		// Adopting the first non-null id (mount / draft admission) keeps the
+		// current window intact instead of unloading visible rows.
+		setWindowSession(conversation);
+	}
+	if (!resetWindow && !missing && !holdFiltering && rows.length > 0) {
+		const anchor = mountedAnchorRef.current;
+		if (
+			anchor.startId !== null &&
+			anchor.viewEpoch === transcript.viewEpoch &&
+			(anchor.conversation === conversation || anchor.conversation === null)
+		) {
+			const startIdx = findMountedAnchorIndex(
+				rows,
+				anchor.startId,
+				anchor.index,
+				anchor.total,
+			);
+			if (startIdx >= 0) {
+				const retainedSize = rows.length - startIdx;
+				const cappedTarget = Math.min(
+					retainedSize,
+					Math.max(activeWindowSize, MAX_LIVE_TAIL_WINDOW),
+				);
+				if (cappedTarget > activeWindowSize) {
+					setWindowSize(cappedTarget);
+					activeWindowSize = cappedTarget;
+				}
+			}
+		}
 	}
 	/*
 	 * THE FOLD-OPEN REGISTRY, keyed to the conversation and reset the same
@@ -6024,7 +6365,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		>;
 		priorQgMountKeys: Map<string, string>;
 	}>({
-		sessionId,
+		sessionId: conversation,
 		viewEpoch: transcript.viewEpoch,
 		evidence: captureInternalEpisodeIdentity([], new Set()),
 		priorQgTailKeys: new Map(),
@@ -6033,11 +6374,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// A changed clear epoch invalidates evidence; an unchanged epoch proves
 	// NOTHING about hydration, adoption, row order or segmentation continuity.
 	if (
-		internalEpisodeKeys.current.sessionId !== sessionId ||
+		internalEpisodeKeys.current.sessionId !== conversation ||
 		internalEpisodeKeys.current.viewEpoch !== transcript.viewEpoch
 	)
 		internalEpisodeKeys.current = {
-			sessionId,
+			sessionId: conversation,
 			viewEpoch: transcript.viewEpoch,
 			evidence: captureInternalEpisodeIdentity([], new Set()),
 			priorQgTailKeys: new Map(),
@@ -6483,14 +6824,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * per render they share, rather than one each.
 	 */
 	const storeTopRun = useMemo(
-		() => windowTopRun(rows, windowSize),
-		[rows, windowSize],
+		() => windowTopRun(rows, activeWindowSize),
+		[rows, activeWindowSize],
 	);
 	const alignSize = useMemo(
 		() =>
 			snapWindowToRunBoundary(
 				rows,
-				windowSize,
+				activeWindowSize,
 				WINDOW_ALIGN_MAX_EXTRA,
 				// The COMPLETED-RUN allowance (1b/A): a run whose own opening row is in the
 				// store may be snapped all the way to that row, so a settled turn states its
@@ -6504,7 +6845,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				paneIsLive,
 				storeTopRun,
 			),
-		[rows, windowSize, paneIsLive, storeTopRun],
+		[rows, activeWindowSize, paneIsLive, storeTopRun],
 	);
 	const visible = useMemo(
 		() => (total > alignSize ? rows.slice(total - alignSize) : rows),
@@ -6843,6 +7184,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		filterHeld: holdFiltering,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
+	useLayoutEffect(() => {
+		if (missing || holdPlaceholder || holdFiltering || visible.length === 0) {
+			mountedAnchorRef.current = {
+				conversation,
+				viewEpoch: transcript.viewEpoch,
+				startId: null,
+				index: 0,
+				total: 0,
+			};
+			return;
+		}
+		mountedAnchorRef.current = {
+			conversation,
+			viewEpoch: transcript.viewEpoch,
+			startId: visible[0]?.record.id ?? null,
+			index: total - visible.length,
+			total,
+		};
+	}, [
+		conversation,
+		holdFiltering,
+		holdPlaceholder,
+		missing,
+		total,
+		transcript.viewEpoch,
+		visible,
+	]);
 	// Only a committed, paintable view can lend its layout to a durable receipt.
 	// An abandoned render, a different route or a history reset cannot claim it.
 	useLayoutEffect(() => {
@@ -6869,11 +7237,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		transcript.viewEpoch,
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
-	/*
-	 * The column's anchor depends on the rows' coverage, even if their owner's
-	 * live metadata has already arrived (see `paint-top-anchor.ts`).
-	 */
-	const topAnchor = paintKeepsTopAnchor(paintComplete);
 
 	/*
 	 * The END of the click-to-visible trace: the first commit that paints a
@@ -7080,6 +7443,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const showOlderHistory =
 		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	// A fresh page or local render window can still be only the tail. Read
+	// coverage, not the slot's transient loading/failure state or action visibility.
+	// Without a cache claim, a visible, unproven history cannot claim the start
+	// either. Leave the placeholder and the cache's own coverage rule alone.
+	const partialHistory =
+		!holdPlaceholder &&
+		(transcript.hasMore ||
+			hidden > 0 ||
+			(showOlderHistory && !hydrationProven && paintComplete === null));
+	const topAnchor = !partialHistory && paintKeepsTopAnchor(paintComplete);
 	const transportDown = olderTransportDown ?? status !== "live";
 	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
 	// pager to the selected pane, and let only its own authoritative rows start
@@ -7089,8 +7462,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const pageMatchesSelection =
 		pagingSessionId === undefined ||
 		(pagingSessionId !== null && sessionId === pagingSessionId);
+	const hasOlderHistory = Boolean(transcript.hasMore) || hidden > 0;
 	const openingPresentation =
-		pagingNewSession || restoredScroll?.pinned === false
+		restoredScroll?.pinned === false || (pagingNewSession && !hasOlderHistory)
 			? "skip"
 			: pageMatchesSelection &&
 					showOlderHistory &&
@@ -8103,7 +8477,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		internalEpisodeKeys.current = {
-			sessionId,
+			sessionId: conversation,
 			viewEpoch: transcript.viewEpoch,
 			evidence: captureInternalEpisodeIdentity(
 				episodes.map((segment) => ({
@@ -8133,7 +8507,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		performance.clearMarks("lop:transcript:plan:end");
 		performance.clearMeasures("lop:transcript:plan");
 		return plan;
-	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
+	}, [collapseKey, conversation, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
 	// Auto-hydrate visible unhydrated bars whose key is already remembered open
 	// in `openRuns` (e.g. restored from `turn-collapse-open.ts` after a paint
@@ -8788,6 +9162,36 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		const rememberEntries = (result: ChatEntry[]): ChatEntry[] => {
+			// Stamp quiet temporal-gap anchors strictly between adjacent collapsed
+			// wake/background bars separated by > INVOCATION_LUMP_GAP_MS with zero
+			// intervening visible messages, notices, or inline Ask cards.
+			for (let i = 1; i < result.length; i += 1) {
+				const prevEntry = result[i - 1];
+				const currEntry = result[i];
+				if (prevEntry.kind !== "bar" || currEntry.kind !== "bar") continue;
+				if (
+					!isWakeBackgroundBar(prevEntry.segment) ||
+					!isWakeBackgroundBar(currEntry.segment)
+				) {
+					continue;
+				}
+				const prevLastTs =
+					prevEntry.segment.facts.lastTs ??
+					prevEntry.segment.facts.group?.lastTs ??
+					0;
+				const currFirstTs =
+					currEntry.segment.facts.firstTs ??
+					currEntry.segment.facts.group?.firstTs ??
+					currEntry.segment.facts.activeStartedAtMs ??
+					0;
+				if (
+					prevLastTs > 0 &&
+					currFirstTs > 0 &&
+					currFirstTs - prevLastTs > INVOCATION_LUMP_GAP_MS
+				) {
+					result[i] = { ...currEntry, wakeGapStampTs: currFirstTs };
+				}
+			}
 			const groupEntryById = new Map<string, number>();
 			for (let i = 0; i < result.length; i += 1) {
 				const entry = result[i];
@@ -8928,7 +9332,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		key: string;
 		firstId: string;
 		ids: readonly string[];
-		gap: "first" | "trace" | "item" | "turn";
+		gap: "first" | "trace" | "item" | "wakeGap" | "turn";
 		type: string;
 		text: string;
 		firstRecord: object | null;
@@ -9010,7 +9414,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: entryRows.map((row) => row.record.id);
 			const gap =
 				entry.kind === "bar"
-					? entry.segment.gap
+					? entry.wakeGapStampTs !== undefined
+						? "wakeGap"
+						: entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
@@ -9064,7 +9470,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				markHeight,
 				// Paging older records can alter clock eligibility without a
 				// new record object. Never reuse its old measured height then.
-				renderSignature:
+				renderSignature: `${
 					entryRows.length === 1
 						? `${entryRecordRevision(first.record)}:${responseStamps.has(first.record.id)}`
 						: entryRows
@@ -9072,7 +9478,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									({ record }) =>
 										`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
 								)
-								.join(","),
+								.join(",")
+				}${entry.kind === "bar" && entry.wakeGapStampTs !== undefined ? `:wg=${entry.wakeGapStampTs}` : ""}`,
 				firstId: mountKeyOf(first.record),
 				ids,
 				gap,
@@ -9227,6 +9634,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
+			const wakeAnchorHeight =
+				first.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9246,11 +9655,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
-										) + (fact.marksHead ? fact.markHeight : 0)),
+										) +
+										(fact.marksHead ? fact.markHeight : 0) +
+										(fact.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0)),
 							0,
 						),
-				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
-				estimateMarkHeight: askMark,
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}${wakeAnchorHeight ? ":wg" : ""}`,
+				estimateMarkHeight: askMark + wakeAnchorHeight,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -9574,6 +9985,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		supplementCondensed = false,
 		opensTurn = false,
 		insideGroup = false,
+		wakeRhythm = false,
 	) =>
 		group.row.record.kind === "collapsed_segment" ? null : (
 			<TranscriptRow
@@ -9616,6 +10028,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				agentName={agentName}
 				onInterruptTurn={onInterruptTurn}
 				insideGroup={insideGroup}
+				wakeRhythm={wakeRhythm}
 				remote={conversationRemote}
 				placementKnown={conversationPlacementKnown}
 				bridgeRemote={bridgeRemote}
@@ -9662,8 +10075,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				text={condenseSentence(entry.segment)}
 				markdown={condenseSentence(entry.segment)}
 			>
-				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
+				<div
+					className={
+						entry.wakeGapStampTs !== undefined
+							? cn("flex flex-col gap-1")
+							: GAP[entry.segment.gap][isSmallView ? 1 : 0]
+					}
+				>
 					{entryAvatar}
+					{entry.wakeGapStampTs !== undefined ? (
+						<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
+					) : null}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
@@ -9686,6 +10108,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									null)
 								: null
 						}
+						activeElapsedBaseS={
+							entry === activityBar
+								? entry.segment.facts.activeElapsedBaseS
+								: undefined
+						}
 						activePhaseLabel={
 							entry === activityBar && working
 								? workingActivityHeading(working.activity)
@@ -9703,9 +10130,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								: {
 										count: entry.segment.facts.group.count,
 										spanS: quietGroupSpanS(entry.segment.facts.group),
+										family: entry.segment.facts.group.family,
+										firstTs: entry.segment.facts.group.firstTs,
+										lastTs: entry.segment.facts.group.lastTs,
 									}
 						}
 						label={entry.segment.label}
+						labelKind={entry.segment.labelKind?.kind ?? null}
+						firstTs={entry.segment.facts.firstTs ?? null}
+						lastTs={entry.segment.facts.lastTs ?? null}
 						completed={entry.segment.completed}
 						episode={
 							entry.segment.internal == null
@@ -9794,6 +10227,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										false,
 										false,
 										true,
+										index > 0 && child.row.record.kind === "wake",
 									),
 								)
 							}
@@ -9992,7 +10426,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					building={checkpoints.building}
 					loadedIds={loadedCheckpointIds}
 					activeId={activeCheckpointId}
-					clearOverviewGutter={checkpointRailClearOverview}
 					/*
 					 * The callback itself, not an inline arrow (UI perf audit A6): the rail
 					 * is `memo`ised, and a fresh arrow each render would break the prop
@@ -10189,13 +10622,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * `scrollable`-conditioned `justify-end`, which would need a threshold to
 						 * tune and could oscillate around the fill point.
 						 *
-						 * AND IT IS WITHDRAWN WHILE THE ROWS ARE A STALE CACHED FRAGMENT
-						 * (`topAnchor`, from `paint-top-anchor.ts`). "Only while it fits" is the
-						 * defect on that path: a cached suffix often fits the pane, and the page
-						 * that replaces it usually does not, so the margin would resolve to zero
-						 * at the moment the page lands and every row would jump by the leftover
-						 * height. Bottom-packing the fragment from its first frame is the same
-						 * layout the page will leave behind, so the landing moves nothing.
+						 * WITHDRAW IT FOR A PARTIAL TAIL, cached or fresh (`topAnchor` above).
+						 * Otherwise a shrinking or newly opened suffix that fits is packed at
+						 * the top, leaving the unused space next to the composer. A taller page
+						 * can then return the rows to the bottom in one jump. This changes only
+						 * where spare space goes; the scroll origin and reader's offset are
+						 * still owned by the existing scroll layout.
 						 *
 						 * The empty state is untouched by it: a collapsed pane is `h-0` (see
 						 * `collapsed` above), so there is no free space for a margin to absorb

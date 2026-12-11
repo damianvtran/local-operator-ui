@@ -83,13 +83,18 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export {
-				CHECKPOINT_RAIL_GUTTER_END_PX,
+				OVERVIEW_BALANCED_ENTER_PX,
+				OVERVIEW_BALANCED_EXIT_PX,
+				OVERVIEW_BALANCED_MIN_MEASURE_PX,
+				OVERVIEW_CARD_CONTENT_GAP_PX,
+				OVERVIEW_CARD_END_INSET_PX,
+				OVERVIEW_CARD_WIDTH_PX,
 				OVERVIEW_CUSTOMIZE_GROUPS,
+				OVERVIEW_DEFAULT_MEASURE_PX,
 				OVERVIEW_GUTTER_ENTER_PX,
 				OVERVIEW_GUTTER_EXIT_PX,
+				OVERVIEW_GUTTER_RESERVE_PX,
 				OVERVIEW_OVERLAY_EXIT_PX,
-				OVERVIEW_SIBLING_ENTER_PX,
-				OVERVIEW_SIBLING_EXIT_PX,
 				OverviewCard,
 				GOAL_CLEAR_ARGS,
 				GOAL_COMMAND,
@@ -109,10 +114,10 @@ const bundle = await build({
 				observedWireGoal,
 				registerPendingGoalUndo,
 				releaseWireGoal,
+				resolveOverviewBalancedMeasure,
 				resolveOverviewCardTier,
 				resolveOverviewDisplayMode,
 				retirePendingGoalUndos,
-				shouldCheckpointRailClearOverview,
 				useGoalStallObserver,
 				useWireGoalUndoGuard,
 			} from "./src/renderer/src/features/chat/components/overview";
@@ -308,7 +313,7 @@ function makeBaseOverviewProps(overrides = {}) {
 		pendingTotal: 0,
 	};
 	return {
-		tier: "sibling",
+		tier: "balanced",
 		conversationId: "s-overview-1",
 		sessionId: "s-overview-1",
 		cwd: "/synthetic/work",
@@ -387,50 +392,84 @@ async function mountOverview(t, element, seedQuery) {
 	return { host, render, client };
 }
 
-test("3-tier responsive layout resolves gutter, sibling, and overlay with 12px hysteresis", () => {
+test("3-tier responsive layout resolves gutter, balanced, and overlay with 12px hysteresis and symmetric measure", () => {
+	// Constants pin exact floating gutter geometry
+	assert.equal(mod.OVERVIEW_CARD_WIDTH_PX, 264);
+	assert.equal(mod.OVERVIEW_CARD_END_INSET_PX, 14);
+	assert.equal(mod.OVERVIEW_CARD_CONTENT_GAP_PX, 12);
+	assert.equal(mod.OVERVIEW_GUTTER_RESERVE_PX, 290);
+	assert.equal(mod.OVERVIEW_DEFAULT_MEASURE_PX, 810);
+	assert.equal(mod.OVERVIEW_BALANCED_MIN_MEASURE_PX, 600);
+	assert.equal(mod.OVERVIEW_GUTTER_ENTER_PX, 1390);
+	assert.equal(mod.OVERVIEW_GUTTER_EXIT_PX, 1378);
+	assert.equal(mod.OVERVIEW_BALANCED_ENTER_PX, 1180);
+	assert.equal(mod.OVERVIEW_BALANCED_EXIT_PX, 1168);
+	assert.equal(mod.OVERVIEW_OVERLAY_EXIT_PX, 1192);
+
 	// Initial resolution (current === null)
 	assert.equal(mod.resolveOverviewCardTier(1600, null), "gutter");
-	assert.equal(mod.resolveOverviewCardTier(1456, null), "gutter");
-	assert.equal(mod.resolveOverviewCardTier(1455, null), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(820, null), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(819, null), "overlay");
+	assert.equal(mod.resolveOverviewCardTier(1390, null), "gutter");
+	assert.equal(mod.resolveOverviewCardTier(1389, null), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1180, null), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1179, null), "overlay");
 	assert.equal(mod.resolveOverviewCardTier(0, null), "overlay");
 
-	// Hysteresis between gutter (enter >= 1456, exit < 1444) and sibling
-	assert.equal(mod.resolveOverviewCardTier(1455, "gutter"), "gutter");
-	assert.equal(mod.resolveOverviewCardTier(1444, "gutter"), "gutter");
-	assert.equal(mod.resolveOverviewCardTier(1443, "gutter"), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(1444, "sibling"), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(1455, "sibling"), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(1456, "sibling"), "gutter");
+	// Hysteresis between gutter (enter >= 1390, exit < 1378) and balanced
+	assert.equal(mod.resolveOverviewCardTier(1389, "gutter"), "gutter");
+	assert.equal(mod.resolveOverviewCardTier(1378, "gutter"), "gutter");
+	assert.equal(mod.resolveOverviewCardTier(1377, "gutter"), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1378, "balanced"), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1389, "balanced"), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1390, "balanced"), "gutter");
 
-	// Hysteresis between sibling (exit < 808) and overlay (exit >= 832)
-	assert.equal(mod.resolveOverviewCardTier(819, "sibling"), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(808, "sibling"), "sibling");
-	assert.equal(mod.resolveOverviewCardTier(807, "sibling"), "overlay");
-	assert.equal(mod.resolveOverviewCardTier(820, "overlay"), "overlay");
-	assert.equal(mod.resolveOverviewCardTier(831, "overlay"), "overlay");
-	assert.equal(mod.resolveOverviewCardTier(832, "overlay"), "sibling");
+	// Hysteresis between balanced (exit < 1168) and overlay (exit >= 1192)
+	assert.equal(mod.resolveOverviewCardTier(1179, "balanced"), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1168, "balanced"), "balanced");
+	assert.equal(mod.resolveOverviewCardTier(1167, "balanced"), "overlay");
+	assert.equal(mod.resolveOverviewCardTier(1180, "overlay"), "overlay");
+	assert.equal(mod.resolveOverviewCardTier(1191, "overlay"), "overlay");
+	assert.equal(mod.resolveOverviewCardTier(1192, "overlay"), "balanced");
 
 	// Direct jumps across two tiers
-	assert.equal(mod.resolveOverviewCardTier(700, "gutter"), "overlay");
+	assert.equal(mod.resolveOverviewCardTier(900, "gutter"), "overlay");
 	assert.equal(mod.resolveOverviewCardTier(1500, "overlay"), "gutter");
+
+	// Symmetric balanced measure stays dead-center with 12px card clearance
+	assert.equal(mod.resolveOverviewBalancedMeasure(1180), 600);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1252), 672);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1324), 744);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1389), 809);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1390), 810);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1500), 810);
+	assert.equal(mod.resolveOverviewBalancedMeasure(1100), 600);
+	assert.equal(mod.resolveOverviewBalancedMeasure(0), 810);
+	assert.equal(mod.resolveOverviewBalancedMeasure(-50), 810);
+	assert.equal(mod.resolveOverviewBalancedMeasure(Number.NaN), 810);
 });
 
-test("ChatContent ResizeObserver observes outer chatColumnRef, never inner transcript", () => {
+test("ChatContent ResizeObserver observes outer chatColumnRef, wires balanced measure, and stylesheet scopes composer band", () => {
 	const content = read(
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 	);
 	assert.match(
 		content,
 		/const column = chatColumnRef\.current;[\s\S]*?const colWidth = column\.getBoundingClientRect\(\)\.width;[\s\S]*?resolveOverviewCardTier\(/,
-		"overview tier must measure chatColumnRef (outer column) to avoid sibling <-> overlay oscillation",
+		"overview tier must measure chatColumnRef (outer column) to avoid layout oscillation",
 	);
 	assert.match(content, /if \(column\) observer\.observe\(column\);/);
 	assert.doesNotMatch(
 		content,
 		/observer\.observe\(chatContainerRef\.current\)/,
 		"must never observe inner chatContainerRef for OverviewCard tier",
+	);
+	assert.match(content, /data-overview-balanced=/);
+	assert.match(content, /resolveOverviewBalancedMeasure\(/);
+
+	const css = read("src/renderer/src/styles/index.css");
+	assert.match(
+		css,
+		/\[data-overview-balanced="true"\]\s+\[data-lo-composer-band\]\s*\{[\s\S]*?max-width:\s*calc\(var\(--lo-chat-measure\)\s*\+\s*48px\);[\s\S]*?margin-inline:\s*auto;/,
+		"styles/index.css must constrain and center [data-lo-composer-band] in balanced tier",
 	);
 });
 
@@ -509,11 +548,11 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		mod.isOverviewYieldedToCanvas({ rightCanvasOpen: true, tier: "overlay" }),
 		true,
 	);
-	// Docked canvas on sibling/gutter keeps Overview visible.
+	// Docked canvas on balanced/gutter keeps Overview visible.
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({
 			rightCanvasOpen: true,
-			tier: "sibling",
+			tier: "balanced",
 			canvasOverlay: false,
 		}),
 		false,
@@ -526,29 +565,29 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		}),
 		false,
 	);
-	// Overlay Right Canvas (paneRowWidth in [820, 879]) yields sibling Overview (M4).
+	// Overlay Right Canvas yields balanced Overview (M4).
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({
 			rightCanvasOpen: true,
-			tier: "sibling",
+			tier: "balanced",
 			canvasOverlay: true,
 		}),
 		true,
 	);
-	// Closed Right Canvas with canvasOverlay=true does NOT yield a sibling Overview.
+	// Closed Right Canvas with canvasOverlay=true does NOT yield a balanced Overview.
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({
 			rightCanvasOpen: false,
-			tier: "sibling",
+			tier: "balanced",
 			canvasOverlay: true,
 		}),
 		false,
 	);
-	// Empty New Chat draft splash yields sibling/gutter Overview for dead-center symmetry (D9).
+	// Empty New Chat draft splash yields balanced/gutter Overview for dead-center symmetry (D9).
 	assert.equal(
 		mod.isOverviewYieldedToCanvas({
 			rightCanvasOpen: false,
-			tier: "sibling",
+			tier: "balanced",
 			emptyNewChatDraft: true,
 		}),
 		true,
@@ -582,7 +621,7 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		}),
 		"expanded",
 	);
-	// Canvas narrowed back to sibling or closed → automatically restored from persisted prefs.
+	// Canvas narrowed back to balanced or closed → automatically restored from persisted prefs.
 	assert.equal(
 		mod.resolveOverviewDisplayMode({
 			overviewCardOpen: true,
@@ -592,19 +631,6 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		}),
 		"expanded",
 	);
-
-	// Checkpoint rail gutter clearance: only `gutter` + `expanded` overlays the
-	// trailing 304px over the transcript column.
-	assert.equal(mod.CHECKPOINT_RAIL_GUTTER_END_PX, 308);
-	for (const tier of ["gutter", "sibling", "overlay"]) {
-		for (const displayMode of ["hidden", "minimized", "expanded"]) {
-			assert.equal(
-				mod.shouldCheckpointRailClearOverview({ tier, displayMode }),
-				tier === "gutter" && displayMode === "expanded",
-				`tier=${tier}, displayMode=${displayMode}`,
-			);
-		}
-	}
 	// User who explicitly closed Overview stays hidden once yield clears.
 	assert.equal(
 		mod.resolveOverviewDisplayMode({
@@ -616,7 +642,9 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		"hidden",
 	);
 
-	// Mounted <OverviewCard> proof: persisted overviewCardOpen/overviewCardMinimized stay untouched.
+	// Mounted <OverviewCard> proof: never renders in-flow [data-overview-sibling-slot],
+	// always floats at end-3.5 (clearing the far-right 8px scrollbar) at w-[264px],
+	// and keeps persisted overviewCardOpen/overviewCardMinimized untouched.
 	const store = mod.useUiPreferencesStore;
 	store.setState({
 		overviewCardOpen: true,
@@ -629,16 +657,43 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		createElement(
 			mod.OverviewCard,
 			makeBaseOverviewProps({
-				tier: "sibling",
+				tier: "balanced",
 				yieldedToCanvas: false,
 				overlayPeek: false,
 			}),
 		),
 	);
+	const balancedCard = host.querySelector('[data-overview-card="expanded"]');
 	assert.ok(
-		host.querySelector('[data-overview-card="expanded"]'),
-		"initially visible beside chat before wide canvas opens",
+		balancedCard,
+		"initially visible in balanced tier before wide canvas opens",
 	);
+	assert.equal(
+		host.querySelector("[data-overview-sibling-slot]"),
+		null,
+		"balanced tier must NEVER wrap OverviewCard in an in-flow sibling slot",
+	);
+	assert.ok(balancedCard.className.includes("absolute"));
+	assert.ok(balancedCard.className.includes("end-3.5"));
+	assert.ok(balancedCard.className.includes("w-[264px]"));
+
+	// Gutter tier also renders floating at end-3.5 w-[264px] with no sibling slot.
+	await render(
+		createElement(
+			mod.OverviewCard,
+			makeBaseOverviewProps({
+				tier: "gutter",
+				yieldedToCanvas: false,
+				overlayPeek: false,
+			}),
+		),
+	);
+	const gutterCard = host.querySelector('[data-overview-card="expanded"]');
+	assert.ok(gutterCard);
+	assert.equal(host.querySelector("[data-overview-sibling-slot]"), null);
+	assert.ok(gutterCard.className.includes("absolute"));
+	assert.ok(gutterCard.className.includes("end-3.5"));
+	assert.ok(gutterCard.className.includes("w-[264px]"));
 
 	// 1. Wide canvas opens and narrows chat column to overlay -> Overview yields cleanly (no card, no pill).
 	await render(
@@ -674,7 +729,10 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 	);
 	const peekSheet = host.querySelector('[data-overview-card="expanded"]');
 	assert.ok(peekSheet);
+	assert.equal(host.querySelector("[data-overview-sibling-slot]"), null);
 	assert.ok(peekSheet.hasAttribute("data-lo-floating"));
+	assert.ok(peekSheet.className.includes("end-3.5"));
+	assert.ok(peekSheet.className.includes("w-[min(264px,calc(100%-28px))]"));
 	const minimizeBtn = host.querySelector("[data-overview-minimize]");
 	assert.ok(minimizeBtn);
 	await act(async () => {
@@ -687,12 +745,12 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 		"dismissing an ephemeral peek must never clobber persisted overviewCardMinimized",
 	);
 
-	// 3. Narrowing the canvas so chat returns to sibling (or closing canvas) automatically restores Overview.
+	// 3. Closing canvas returns chat to balanced -> automatically restores Overview.
 	await render(
 		createElement(
 			mod.OverviewCard,
 			makeBaseOverviewProps({
-				tier: "sibling",
+				tier: "balanced",
 				yieldedToCanvas: false,
 				overlayPeek: false,
 			}),
@@ -700,7 +758,7 @@ test("wide Right Canvas, narrow overlay windows, and empty New Chat drafts ephem
 	);
 	assert.ok(
 		host.querySelector('[data-overview-card="expanded"]'),
-		"restores automatically once canvas narrows to sibling or closes",
+		"restores automatically once canvas narrows to balanced or closes",
 	);
 	assert.equal(store.getState().overviewCardMinimized, false);
 
@@ -1156,15 +1214,15 @@ test("Wave 1 remediation guards: focus fallback, glass-overlay attrs, switch rol
 	await mounted.render(
 		createElement(
 			mod.OverviewCard,
-			makeBaseOverviewProps({ tier: "sibling", yieldedToCanvas: false }),
+			makeBaseOverviewProps({ tier: "balanced", yieldedToCanvas: false }),
 		),
 	);
-	const siblingCard = mounted.host.querySelector(
+	const balancedCard = mounted.host.querySelector(
 		'[data-overview-card="expanded"]',
 	);
-	assert.equal(siblingCard?.getAttribute("data-glass-overlay"), null);
-	assert.equal(siblingCard?.getAttribute("data-glass-panel"), "subtle");
-	assert.equal(siblingCard?.getAttribute("data-glass-block"), null);
+	assert.equal(balancedCard?.getAttribute("data-glass-overlay"), null);
+	assert.equal(balancedCard?.getAttribute("data-glass-panel"), "subtle");
+	assert.equal(balancedCard?.getAttribute("data-glass-block"), null);
 
 	// 2. Customize popover uses valid role="switch" (never role="menuitemcheckbox", m2).
 	const overviewSrc = read(

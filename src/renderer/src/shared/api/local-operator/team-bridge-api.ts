@@ -572,13 +572,11 @@ export const TeamBridgeApi = {
 	},
 
 	/**
-	 * One bound GENERIC FILE's bytes for the signed-in member's Save (decision
-	 * a-fdf0; core #3521's `?mode=file`). Same route and gates as the picture
-	 * read - tenant, membership, binding, the captured-owner receipt - only the
-	 * type class differs. Main accepts exactly `application/octet-stream` up to
-	 * 25 MiB and answers 413 when the file is over that ceiling, so a caller can
-	 * tell "too large" from a refusal by status alone. The bytes are for a save
-	 * dialog and nothing else: never a blob URL, cache entry, preview or log.
+	 * One bound GENERIC FILE's opaque bytes (core #3521's `?mode=file`). Same
+	 * route and gates as the picture read: tenant, membership, binding and the
+	 * captured-owner receipt. Main accepts exactly `application/octet-stream`
+	 * up to 25 MiB (413 above that ceiling). Save uses the opaque bytes; a
+	 * member preview must explicitly validate them before local rendering.
 	 */
 	async fileBytes(input: {
 		tenantId: string;
@@ -801,6 +799,34 @@ export const TeamBridgeApi = {
 		if (served.id !== conversationId || served.tenant_id !== tenantId)
 			throw new Error("Team Bridge metadata response target mismatch");
 		return served;
+	},
+
+	/**
+	 * Edit one of the signed-in person's own messages. Answers the hub's edit
+	 * response (`{message, revision}`), passed through unparsed: the caller only
+	 * needs to know it landed and then re-reads history, which is parsed there.
+	 * Refusals arrive as `DesktopControlError` codes the editor words:
+	 * `edit_not_permitted` (403), `edit_window_closed` / `edit_conflict` (409).
+	 * An unchanged body is the hub's 200 no-op.
+	 */
+	async editMessage(input: {
+		conversationId: string;
+		messageId: string;
+		body: string;
+		expectedRevision: number;
+		clientRef: string;
+		tenantId: string;
+		expectedAccountId: string;
+	}): Promise<unknown> {
+		return desktopResult<unknown>({
+			op: "team_bridge.messages.edit",
+			conversation_id: input.conversationId,
+			message_id: input.messageId,
+			body: input.body,
+			expected_revision: input.expectedRevision,
+			client_ref: input.clientRef,
+			...(await teamBridgeWriteOwner(input.expectedAccountId, input.tenantId)),
+		});
 	},
 
 	async rename(

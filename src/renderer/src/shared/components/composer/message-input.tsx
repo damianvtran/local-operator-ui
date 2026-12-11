@@ -83,6 +83,7 @@ import {
 	COMPOSER_TEXTAREA_SELECTOR,
 	REPLY_CHIP_REMOVE_SELECTOR,
 	registerComposerFocus,
+	registerComposerQuoteInserter,
 } from "@features/chat/composer-field";
 import type { DeliveryMode as ComposerDeliveryMode } from "@features/chat/composer-send-key";
 import { sendChordBindings, sendKeyOf } from "@features/chat/composer-send-key";
@@ -372,6 +373,33 @@ import {
 	CredentialOverlay,
 	composerTextBox,
 } from "@features/chat/components/credential-overlay";
+import { QuoteChipLayer } from "@features/chat/components/quote-chip-layer";
+import {
+	QUOTE_CLIPBOARD_MIME,
+	QUOTE_DRAG_MIME,
+	type QuoteSpan,
+	type SelectionDirection,
+	type TrackedSelection,
+	buildQuotePlaceholders,
+	findQuoteSpans,
+	insertQuoteAt,
+	maskQuoteMarkers,
+	moveQuoteSpan,
+	nextQuoteIndex,
+	pruneOrphanedInlineReplies,
+	quoteArrowTarget,
+	quoteDeleteSpan,
+	quoteShiftArrowTarget,
+	reconcileQuoteEdit,
+	remapConflictingQuoteIndices,
+	rememberQuoteGraveyard,
+	removeQuoteSpan,
+	restoreQuotePlaceholders,
+	resurrectQuotesFromGraveyard,
+	snapQuoteSelection,
+	stripQuoteMarkers,
+} from "@features/chat/components/quote-composer";
+import { QuoteOverlay } from "@features/chat/components/quote-overlay";
 import {
 	SendBlockedLine,
 	useLocalSelection,
@@ -938,7 +966,7 @@ export type MessageInputProps = {
 	 *
 	 * Called whenever non-empty text or an attachment enters the composer so
 	 * draft warming automatically re-arms after a model/cwd/peer change,
-	 * `restageDraft` (which carries composer text), `retireDraftWarm` (404), or
+	 * a recipient change, `retireDraftWarm` (404), or
 	 * a transient mint failure; the consumer's latches (`useWarmSession` by
 	 * `sessionId` and `ensureDraftWarm` by `warmId` / in-flight mint) make
 	 * repeat calls an O(1) no-op while already warm or warming.
@@ -1972,6 +2000,86 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
 }
 
 /**
+ * Keep an active `/credential` capture synchronized across a programmatic quote
+ * buffer mutation (`prevBuffer -> nextBuffer`).
+ *
+ * - If the edit landed strictly after the active capture, `arm` and `typingAt`
+ *   stay valid unchanged.
+ * - If the edit landed strictly before the active capture, `arm` and `typingAt`
+ *   shift by `nextBuffer.length - prevBuffer.length`.
+ * - In both cases, we verify the shifted slices still match the original arm
+ *   token and contiguous `MASK_CELL` run in `nextBuffer`; otherwise (or if the
+ *   edit overlapped the capture), we fall back to `IDLE_CAPTURE`.
+ */
+function shiftCaptureForQuoteEdit(
+	capture: Capture,
+	prevBuffer: string,
+	nextBuffer: string,
+): Capture {
+	if (!isArmed(capture) || prevBuffer === nextBuffer) return capture;
+	let prefix = 0;
+	const minLen = Math.min(prevBuffer.length, nextBuffer.length);
+	while (prefix < minLen && prevBuffer[prefix] === nextBuffer[prefix]) {
+		prefix += 1;
+	}
+	let suffix = 0;
+	const maxSuffix = minLen - prefix;
+	while (
+		suffix < maxSuffix &&
+		prevBuffer[prevBuffer.length - 1 - suffix] ===
+			nextBuffer[nextBuffer.length - 1 - suffix]
+	) {
+		suffix += 1;
+	}
+	const editStart = prefix;
+	const editEnd = prevBuffer.length - suffix;
+	const delta = nextBuffer.length - prevBuffer.length;
+	const maskLen = capture.typingAt !== null ? charsOf(capture.value).length : 0;
+	const captureStart = capture.arm
+		? capture.arm.start
+		: (capture.typingAt ?? 0);
+	const captureEnd =
+		capture.typingAt !== null
+			? capture.typingAt + maskLen
+			: (capture.arm?.end ?? 0);
+
+	if (editStart < captureEnd && editEnd > captureStart) {
+		return IDLE_CAPTURE;
+	}
+	const shift = editEnd <= captureStart ? delta : 0;
+	const nextArm = capture.arm
+		? { start: capture.arm.start + shift, end: capture.arm.end + shift }
+		: null;
+	const nextTypingAt =
+		capture.typingAt !== null ? capture.typingAt + shift : null;
+
+	if (
+		nextArm !== null &&
+		(nextArm.start < 0 ||
+			nextArm.end > nextBuffer.length ||
+			nextBuffer.slice(nextArm.start, nextArm.end) !==
+				prevBuffer.slice(capture.arm?.start ?? 0, capture.arm?.end ?? 0))
+	) {
+		return IDLE_CAPTURE;
+	}
+	if (
+		nextTypingAt !== null &&
+		(nextTypingAt < 0 ||
+			nextTypingAt + maskLen > nextBuffer.length ||
+			nextBuffer.slice(nextTypingAt, nextTypingAt + maskLen) !==
+				MASK_CELL.repeat(maskLen))
+	) {
+		return IDLE_CAPTURE;
+	}
+	if (shift === 0) return capture;
+	return {
+		arm: nextArm,
+		typingAt: nextTypingAt,
+		value: capture.value,
+	};
+}
+
+/**
  * MessageInput component
  */
 const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
@@ -2148,6 +2256,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				store.setAsideNotice(sessionForAside, null);
 		}, [asideStreaming, asideSessionId, asideAdoptQueue]);
 		const removeReply = useConversationInputStore((state) => state.removeReply);
+		const syncInlineReplies = useConversationInputStore(
+			(state) => state.syncInlineReplies,
+		);
 		const addAttachment = useConversationInputStore(
 			(state) => state.addAttachment,
 		);
@@ -3329,7 +3440,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * see and resend beats a gesture that looked like it fired and did not.
 					 */
 					const skillNames = skillNamesRef.current;
-					const planned = planSkillMentions(message, skillNames);
+					const messageQuoteSpans = findQuoteSpans(message, replies);
+					const planned = planSkillMentions(
+						maskQuoteMarkers(message, messageQuoteSpans),
+						skillNames,
+					);
 					/*
 					 * THE SESSIONLESS BODY READ (#690's draft-pane finding, closed): the read
 					 * travels with the composer's OWN folder — the staged cwd on a first
@@ -3487,8 +3602,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						onEchoPainted,
 						// The typed text, beside the composed payload: the gate answer path
 						// resolves an option ordinal against THIS, never against the string
-						// the reply prefix produced.
-						message,
+						// the reply prefix or inline quote markers produced.
+						stripQuoteMarkers(message, replies).trim(),
 						seam,
 						/*
 						 * HOW THIS MESSAGE WAS PRODUCED, stamped at the press (arch §4.2):
@@ -3520,6 +3635,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						opts?.delivery ?? null,
 					);
 					if (accepted !== false) {
+						if (conversationId && replies.length > 0) {
+							rememberQuoteGraveyard(conversationId, replies);
+						}
 						/*
 						 * THE PROVENANCE DIES WITH THE MESSAGE IT DESCRIBED. The reset
 						 * effect below would catch the empty box anyway, but only AFTER an
@@ -3579,6 +3697,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				},
 			[
 				onSendMessage,
+				conversationId,
 				attachments,
 				replies,
 				/*
@@ -3733,6 +3852,155 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// textarea's own onChange rather than deriving position from the value.
 		const [caret, setCaret] = useState(0);
 		const [composing, setComposing] = useState(false);
+
+		/*
+		 * Inline quote state: `quoteSpans` locates every backed inline quote marker
+		 * in `newMessage`, `maskedMessage` replaces those markers with same-length
+		 * underscores for sigil parsers (`/`, `@`, `$`) without shifting offsets,
+		 * and `unindexedReplies` isolates any legacy pre-inline replies that still
+		 * render above the box via `<ReplyPreview>`.
+		 */
+		const unindexedReplies = useMemo(
+			() => replies.filter((reply) => typeof reply.index !== "number"),
+			[replies],
+		);
+		const quoteSpans = useMemo(
+			() => findQuoteSpans(newMessage, replies),
+			[newMessage, replies],
+		);
+		const maskedMessage = useMemo(
+			() => maskQuoteMarkers(newMessage, quoteSpans),
+			[newMessage, quoteSpans],
+		);
+		const quoteMirrorRef = useRef<HTMLDivElement | null>(null);
+		const repliesRef = useRef(replies);
+		repliesRef.current = replies;
+		const lastSelectionRef = useRef<TrackedSelection>({
+			touched: false,
+			start: 0,
+			end: 0,
+		});
+		const [fieldSelection, setFieldSelection] = useState<{
+			start: number;
+			end: number;
+		}>({ start: 0, end: 0 });
+		const [fieldFocused, setFieldFocused] = useState(false);
+		const pendingSelectionRef = useRef<{
+			start: number;
+			end: number;
+			direction?: SelectionDirection;
+		} | null>(null);
+		const [selectingInField, setSelectingInField] = useState(false);
+		const selectingCleanupRef = useRef<(() => void) | null>(null);
+		const draggingQuoteRef = useRef<QuoteSpan | null>(null);
+		const pendingQuoteDropRef = useRef<{
+			fromSpan: QuoteSpan;
+			prevBuffer: string;
+			prevReplies: Reply[];
+		} | null>(null);
+		const pendingCrossDropReplyRef = useRef<Reply | null>(null);
+		type QuoteUndoEntry = {
+			before: string;
+			after: string;
+			beforeReplies: Reply[];
+			afterReplies: Reply[];
+			beforeCaret: number;
+			afterCaret: number;
+		};
+		const quoteUndoStackRef = useRef<QuoteUndoEntry[]>([]);
+		const quoteRedoStackRef = useRef<QuoteUndoEntry[]>([]);
+		const pushQuoteUndo = useCallback((entry: QuoteUndoEntry) => {
+			const stack = quoteUndoStackRef.current;
+			stack.push(entry);
+			if (stack.length > 32) stack.shift();
+			quoteRedoStackRef.current = [];
+		}, []);
+		const lastConversationIdRef = useRef<string | undefined>(conversationId);
+		useLayoutEffect(() => {
+			if (lastConversationIdRef.current !== conversationId) {
+				lastConversationIdRef.current = conversationId;
+				lastSelectionRef.current = { touched: false, start: 0, end: 0 };
+				setFieldSelection({ start: 0, end: 0 });
+				quoteUndoStackRef.current = [];
+				quoteRedoStackRef.current = [];
+				draggingQuoteRef.current = null;
+				pendingQuoteDropRef.current = null;
+				pendingCrossDropReplyRef.current = null;
+			}
+		}, [conversationId]);
+		useEffect(() => {
+			if (newMessage === "") {
+				lastSelectionRef.current = { touched: false, start: 0, end: 0 };
+				setFieldSelection({ start: 0, end: 0 });
+			}
+		}, [newMessage]);
+		useEffect(
+			() => () => {
+				selectingCleanupRef.current?.();
+				selectingCleanupRef.current = null;
+			},
+			[],
+		);
+		/*
+		 * Additive-only graveyard resurrection for same-session history recall
+		 * (`ArrowUp`/`ArrowDown`) and native undo after Cut: never prunes replies
+		 * passively, keeps its own passive conversation ref (independent of the
+		 * layout effect above), and verifies `newMessage` actually belongs to
+		 * `conversationId`'s row so an outgoing conversation's buffer can never
+		 * pollute an incoming conversation's reply list on a switch commit.
+		 */
+		const lastResurrectedConversationIdRef = useRef<string | undefined>(
+			conversationId,
+		);
+		useEffect(() => {
+			if (!conversationId) {
+				lastResurrectedConversationIdRef.current = conversationId;
+				return;
+			}
+			if (lastResurrectedConversationIdRef.current !== conversationId) {
+				lastResurrectedConversationIdRef.current = conversationId;
+				return;
+			}
+			const convRow =
+				useConversationInputStore.getState().inputByConversation[
+					conversationId
+				];
+			const expectedInput =
+				convRow?.currentHistoryIndex !== null &&
+				convRow?.currentHistoryIndex !== undefined
+					? (convRow.submittedMessages?.[convRow.currentHistoryIndex] ?? "")
+					: (convRow?.currentInput ?? "");
+			if (newMessage !== expectedInput) return;
+			const currentReplies = repliesRef.current;
+			const resurrected = resurrectQuotesFromGraveyard(
+				conversationId,
+				newMessage,
+				currentReplies,
+			);
+			if (resurrected !== currentReplies) {
+				syncInlineReplies(conversationId, resurrected);
+			}
+		}, [conversationId, newMessage, syncInlineReplies]);
+
+		const reconcileQuoteReplies = useCallback(
+			(nextBuffer: string, baseReplies: readonly Reply[]): Reply[] => {
+				if (!conversationId) return [...baseReplies];
+				if (baseReplies.length > 0) {
+					rememberQuoteGraveyard(conversationId, baseReplies);
+				}
+				const withResurrected = resurrectQuotesFromGraveyard(
+					conversationId,
+					nextBuffer,
+					baseReplies,
+				);
+				const pruned = pruneOrphanedInlineReplies(nextBuffer, withResurrected);
+				if (pruned !== baseReplies) {
+					syncInlineReplies(conversationId, pruned);
+				}
+				return pruned;
+			},
+			[conversationId, syncInlineReplies],
+		);
 		/*
 		 * The live session this composer addresses, or undefined for a draft — the
 		 * key the argument list's ENTITY source may query with.
@@ -3772,7 +4040,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			[activeTeam, activeAgent],
 		);
 		const slash = useSlashCompletion({
-			inputValue: newMessage,
+			inputValue: maskedMessage,
 			selectionStart: caret,
 			sessionId: slashSessionId,
 			paneHasSession,
@@ -3838,7 +4106,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * only carry the `/skills` pointer where the pointer can be followed.
 		 */
 		const skills = useSkillCompletion({
-			text: newMessage,
+			text: maskedMessage,
 			caret,
 			cwd,
 			attached: paneHasSession,
@@ -3869,14 +4137,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * have in common.
 		 */
 		const at = useAtPicker({
-			text: newMessage,
+			text: maskedMessage,
 			caret,
 			cwd,
 			enabled: mentionsEnabled,
 			unsupported: mentionsUnsupported,
 		});
 		const atMentions = useAtResolution({
-			text: newMessage,
+			text: maskedMessage,
 			cwd,
 			enabled: mentionsEnabled,
 		});
@@ -3955,6 +4223,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (caretSeededFor.current === conversationId) return;
 			if (!newMessage) return;
 			caretSeededFor.current = conversationId;
+			if (lastSelectionRef.current.touched || pendingCaret.current !== null) {
+				return;
+			}
 			pendingCaret.current = newMessage.length;
 			setCaret(newMessage.length);
 		}, [newMessage, conversationId]);
@@ -3964,6 +4235,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		useLayoutEffect(() => {
 			bufferNow.current = newMessage;
 			const field = textareaRef.current;
+			const sel = pendingSelectionRef.current;
+			if (field && sel !== null) {
+				pendingSelectionRef.current = null;
+				pendingCaret.current = null;
+				field.setSelectionRange(sel.start, sel.end, sel.direction ?? "none");
+				return;
+			}
 			const at = pendingCaret.current;
 			if (!field || at === null) return;
 			pendingCaret.current = null;
@@ -4133,6 +4411,83 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				persistDraft(next.capture, next.buffer);
 			},
 			[persistDraft, setCapture, setNewMessage],
+		);
+
+		/**
+		 * Commit a programmatic inline quote mutation (`insert`, `clear`, `cut`,
+		 * `paste`, atomic `Backspace`/`Delete`, `Undo`/`Redo`, or `drag-move`)
+		 * while keeping `bufferNow`, `repliesRef`, and any live `/credential`
+		 * capture synchronized synchronously so neither rapid same-tick quote
+		 * calls nor an active masked secret capture can lose state.
+		 */
+		const commitQuoteBufferChange = useCallback(
+			(args: {
+				prevBuffer: string;
+				nextBuffer: string;
+				nextReplies: Reply[];
+				nextCaret: number;
+				syncReplies?: boolean;
+				markInput?: boolean;
+			}): number => {
+				const {
+					prevBuffer,
+					nextBuffer,
+					nextReplies,
+					syncReplies = true,
+					markInput = false,
+				} = args;
+				let resolvedCapture = shiftCaptureForQuoteEdit(
+					captureRef.current,
+					prevBuffer,
+					nextBuffer,
+				);
+				// While a masked credential span is actively open (`isTyping`), keep
+				// the caret at the span's end so `onSelect` -> `syncCapture` never
+				// abandons the live secret, and let `persistDraft` skip draft writes.
+				let resolvedCaret = args.nextCaret;
+				if (isTyping(resolvedCapture) && resolvedCapture.typingAt !== null) {
+					resolvedCaret =
+						resolvedCapture.typingAt + charsOf(resolvedCapture.value).length;
+				} else if (isArmed(resolvedCapture)) {
+					resolvedCapture = syncCapture(
+						resolvedCapture,
+						nextBuffer,
+						resolvedCaret,
+						"arrival",
+					);
+				}
+				bufferNow.current = nextBuffer;
+				repliesRef.current = nextReplies;
+				captureOwnedBuffer.current = nextBuffer;
+				if (resolvedCapture !== captureRef.current) {
+					captureRef.current = resolvedCapture;
+					setCapture(resolvedCapture);
+				}
+				if (conversationId && syncReplies) {
+					syncInlineReplies(conversationId, nextReplies);
+				}
+				pendingCaret.current = resolvedCaret;
+				pendingSelectionRef.current = null;
+				lastSelectionRef.current = {
+					touched: true,
+					start: resolvedCaret,
+					end: resolvedCaret,
+				};
+				setCaret(resolvedCaret);
+				setFieldSelection({ start: resolvedCaret, end: resolvedCaret });
+				setNewMessage(nextBuffer);
+				persistDraft(resolvedCapture, nextBuffer);
+				if (markInput && nextBuffer) onComposerInput?.();
+				return resolvedCaret;
+			},
+			[
+				conversationId,
+				onComposerInput,
+				persistDraft,
+				setCapture,
+				setNewMessage,
+				syncInlineReplies,
+			],
 		);
 
 		/*
@@ -4736,45 +5091,84 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, []);
 		const planForDraft = useCallback(
 			(draft: string, at: number): SlashSubmissionPlan => {
-				const gesture = gestureFor(draft);
+				const draftSpans = findQuoteSpans(draft, replies);
+				const { masked: maskedDraft, entries: quotePlaceholders } =
+					buildQuotePlaceholders(draft, draftSpans);
+				const gesture = gestureFor(maskedDraft);
 				if (gesture === "send") return { kind: "send" };
-				const plan =
-					gesture === "pick" ? planFor(draft, at, "pick") : planFor(draft, at);
-				if (gesture !== "pick" || plan.kind !== "send") return plan;
-				/*
-				 * THE CARET IS NOT THE ONLY KEY TO A TOKEN THE BOX WROTE (QA round 10).
-				 *
-				 * `slashTokenSpan` claims the token at the CARET, and `activeSlash`'s claim
-				 * branch returns the running candidate — `null` — when the caret sits exactly
-				 * AT the claiming token's slash (`column > index` is false at equality). The
-				 * caret is left there by the ordinary gesture of typing a prefix in front of
-				 * the token, and the planner then answered `send` three lines before its own
-				 * gesture, span and pick rules were consulted: prose, sent, secret in the
-				 * transcript. So when the caret-led plan finds nothing AND the box recorded
-				 * the gesture itself, the fallback points the planner at the token's own
-				 * position — a positional fact the box holds, which the caret could not
-				 * supply.
-				 *
-				 * WHAT DECIDES IS THE RECORD, which is why the typed rule is untouched: a
-				 * merely typed word has no record, this branch is unreachable for it, and its
-				 * caret rule stands exactly as it was (a typed mid-draft word stays prose, and
-				 * a whole draft runs from any caret). `holdsCancelledToken` still answers
-				 * `send` first, so M6 is untouched.
-				 */
-				const word = recordWord(draft);
-				if (word === null) return plan;
-				const index = draft.indexOf(word);
-				if (index < 0) return plan;
-				return planFor(draft, index + word.length, "pick");
+				let plan =
+					gesture === "pick"
+						? planFor(maskedDraft, at, "pick")
+						: planFor(maskedDraft, at);
+				if (gesture === "pick" && plan.kind === "send") {
+					const word = recordWord(maskedDraft);
+					if (word !== null) {
+						const index = maskedDraft.indexOf(word);
+						if (index >= 0) {
+							plan = planFor(maskedDraft, index + word.length, "pick");
+						}
+					}
+				}
+				if (quotePlaceholders.length === 0 || plan.kind === "send") return plan;
+				// Re-hydrate unique same-length quote placeholders order-independently
+				// so neither reassembled lines nor command args ever leak placeholders.
+				if (plan.kind === "whole") {
+					return {
+						...plan,
+						command: {
+							...plan.command,
+							args: restoreQuotePlaceholders(
+								plan.command.args,
+								quotePlaceholders,
+								"reply-to",
+							),
+						},
+					};
+				}
+				if (plan.kind === "splice") {
+					return {
+						...plan,
+						text: restoreQuotePlaceholders(
+							plan.text,
+							quotePlaceholders,
+							"marker",
+						),
+						command: {
+							...plan.command,
+							args: restoreQuotePlaceholders(
+								plan.command.args,
+								quotePlaceholders,
+								"reply-to",
+							),
+						},
+					};
+				}
+				if (plan.kind === "reassemble") {
+					return {
+						...plan,
+						text: restoreQuotePlaceholders(
+							plan.text,
+							quotePlaceholders,
+							"marker",
+						),
+					};
+				}
+				if (plan.kind === "list-open" || plan.kind === "unrecognised") {
+					return {
+						...plan,
+						command: {
+							...plan.command,
+							args: restoreQuotePlaceholders(
+								plan.command.args,
+								quotePlaceholders,
+								"marker",
+							),
+						},
+					};
+				}
+				return plan;
 			},
-			/*
-			 * No dependency on a locked-run helper: the held press replaced the dispatch
-			 * route that read one, and the helper itself is gone with it (remediation
-			 * round 1, R4 — this comment used to claim it was "still used elsewhere",
-			 * which stopped being true when the call site at the composer line moved to
-			 * the held sentinel).
-			 */
-			[gestureFor, planFor, recordWord],
+			[gestureFor, planFor, recordWord, replies],
 		);
 		/*
 		 * The composer's syntax highlight, and the ONE gate that decides whether the
@@ -4797,7 +5191,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const slashRuns = useMemo(() => {
 			if (composing) return [];
 			const runs = slashHighlightRuns({
-				draft: newMessage,
+				draft: maskedMessage,
 				commandNames: slash.commandNames,
 				nameListCommands: slash.nameListCommands,
 				nameChoices: slash.nameChoices,
@@ -4827,12 +5221,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 * tinted word Enter posts as prose. `planFor` knows this mount's
 			 * capability, and the harness supplies its half of it.
 			 */
-			const plan = planFor(newMessage, caret, "typed");
-			return runsMatchingPlan(runs, newMessage, {
+			const plan = planFor(maskedMessage, caret, "typed");
+			return runsMatchingPlan(runs, maskedMessage, {
 				sendsAsWritten: plan.kind === "send",
 			});
 		}, [
-			newMessage,
+			maskedMessage,
 			caret,
 			composing,
 			planFor,
@@ -4865,13 +5259,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const skillRuns = useMemo(() => {
 			if (composing) return [];
 			return skillHighlightRuns({
-				draft: newMessage,
+				draft: maskedMessage,
 				vocabulary: skills.vocabulary,
 				settled: skills.settled,
 				picking: skills.open,
 				expands: planForDraft(newMessage, caret).kind === "send",
 			});
 		}, [
+			maskedMessage,
 			newMessage,
 			caret,
 			composing,
@@ -5048,9 +5443,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					return;
 				}
 				const outcome = await runSlashCommand(plan.command);
+				// The store already replaced the command on this draft's key.
+				// Clearing or restoring the box here would overwrite that edit.
+				if (outcome === "draft-applied") return;
 				if (outcome === "consumed") {
 					const text = plan.kind === "whole" ? "" : plan.text;
 					const next = plan.kind === "whole" ? 0 : plan.caret;
+					if (plan.kind === "whole" && conversationId && replies.length > 0) {
+						rememberQuoteGraveyard(conversationId, replies);
+						const remainingReplies = pruneOrphanedInlineReplies("", replies);
+						if (remainingReplies !== replies) {
+							syncInlineReplies(conversationId, remainingReplies);
+						}
+					}
 					pendingCaret.current = next;
 					setNewMessage(text);
 					setCaret(next);
@@ -5176,6 +5581,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				// the promise is conditioned on this pane being able to address a
 				// session, which the dispatcher answers with the same value.
 				paneHasSession,
+				conversationId,
+				replies,
+				syncInlineReplies,
 			],
 		);
 
@@ -5250,6 +5658,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const [secretConfirm, setSecretConfirm] = useState<{
 			value: string;
+			draft: string;
 			key: string;
 		} | null>(null);
 		/*
@@ -5386,13 +5795,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 
 		useEffect(() => {
 			if (secretConfirm === null) return;
-			if (newMessage.trim() === secretConfirm.value) return;
+			if (newMessage.trim() === secretConfirm.draft) return;
 			setSecretConfirm(null);
 		}, [newMessage, secretConfirm]);
 
 		const guardSecretSend = useCallback(
 			(text: string): boolean => {
-				if (!secretAsk || !looksLikeSecret(text)) return false;
+				// Strip backed inline quote markers so quote-only drafts never trigger
+				// on marker characters while quoting + typing/pasting a secret STILL
+				// arms the secret confirmation with the clean secret value.
+				const typed = stripQuoteMarkers(text, replies).trim();
+				if (!secretAsk || !typed || !looksLikeSecret(typed)) return false;
 				/*
 				 * A NEW ATTEMPT STARTS WITH A CLEAN FOCUS LEDGER (agent review round 3,
 				 * MINOR-2). The retirement effect's first line returns when there is no
@@ -5401,10 +5814,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * skip the caret it owes the box, once, for a press it never belonged to.
 				 */
 				openTookKeyboard.current = false;
-				setSecretConfirm({ value: text.trim(), key: secretAsk.key });
+				setSecretConfirm({
+					value: typed,
+					draft: text.trim(),
+					key: secretAsk.key,
+				});
 				return true;
 			},
-			[secretAsk],
+			[secretAsk, replies],
 		);
 
 		const cancelSecretConfirm = useCallback(() => {
@@ -5490,8 +5907,18 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * `setNewMessage` IS the hook's `handleChange`, so this retires the
 				 * persisted draft in the same write a backspace takes.
 				 */
-				if (latestText.current.trim() === secretConfirm.value)
+				if (latestText.current.trim() === secretConfirm.draft) {
 					setNewMessage("");
+					if (conversationId) {
+						const remaining = pruneOrphanedInlineReplies(
+							"",
+							repliesRef.current,
+						);
+						if (remaining !== repliesRef.current) {
+							syncInlineReplies(conversationId, remaining);
+						}
+					}
+				}
 				textareaRef.current?.focus();
 				return;
 			}
@@ -5514,11 +5941,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			openTookKeyboard.current = takesFocus;
 			if (!takesFocus) textareaRef.current?.focus();
 		}, [
+			conversationId,
 			secretAsk,
 			secretConfirm,
 			secretFilling,
 			secretFillSentence,
 			setNewMessage,
+			syncInlineReplies,
 			textareaRef,
 		]);
 
@@ -6128,6 +6557,58 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			[setDisclosure, setNewMessage],
 		);
 
+		/**
+		 * Undo / Redo for programmatic quote mutations (insertion, atomic chip
+		 * removal, drag-move, cut/paste). Fires only when the top stack entry
+		 * matches the live buffer so intervening user typing keeps native undo.
+		 */
+		const handleQuoteUndoRedo = useCallback(
+			(event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+				if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+				const key = event.key.toLowerCase();
+				const isUndo = !event.shiftKey && key === "z";
+				const isRedo =
+					(event.shiftKey && key === "z") ||
+					(!IS_MAC && !event.shiftKey && key === "y");
+				if (!isUndo && !isRedo) return false;
+
+				if (isUndo) {
+					const stack = quoteUndoStackRef.current;
+					const top = stack[stack.length - 1];
+					if (!top || top.after !== newMessage) return false;
+					stack.pop();
+					quoteRedoStackRef.current.push(top);
+					if (conversationId) {
+						rememberQuoteGraveyard(conversationId, repliesRef.current);
+					}
+					commitQuoteBufferChange({
+						prevBuffer: newMessage,
+						nextBuffer: top.before,
+						nextReplies: top.beforeReplies,
+						nextCaret: top.beforeCaret,
+					});
+					return true;
+				}
+
+				const redoStack = quoteRedoStackRef.current;
+				const top = redoStack[redoStack.length - 1];
+				if (!top || top.before !== newMessage) return false;
+				redoStack.pop();
+				quoteUndoStackRef.current.push(top);
+				if (conversationId) {
+					rememberQuoteGraveyard(conversationId, top.afterReplies);
+				}
+				commitQuoteBufferChange({
+					prevBuffer: newMessage,
+					nextBuffer: top.after,
+					nextReplies: top.afterReplies,
+					nextCaret: top.afterCaret,
+				});
+				return true;
+			},
+			[commitQuoteBufferChange, conversationId, newMessage],
+		);
+
 		// biome-ignore lint/correctness/useExhaustiveDependencies: `textareaRef.current` is read at event time, not at render time - the caret position only has meaning for the keypress being handled, so listing the ref's current value as a dependency would rebuild this handler on every caret move while still reading the same live node.
 		const handleComposerKeyDown = useCallback(
 			(event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -6217,6 +6698,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * run before the Enter branch below.
 				 */
 				if (handleLockedRunUndo(event)) {
+					event.preventDefault();
+					return;
+				}
+				if (handleQuoteUndoRedo(event)) {
 					event.preventDefault();
 					return;
 				}
@@ -6332,6 +6817,110 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						// call site has nothing to add to it.
 					});
 					return;
+				}
+				if (
+					!event.nativeEvent.isComposing &&
+					quoteSpans.length > 0 &&
+					(event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+					!event.metaKey &&
+					!event.ctrlKey &&
+					!event.altKey
+				) {
+					const field = textareaRef.current;
+					const selStart = field?.selectionStart ?? caret;
+					const selEnd = field?.selectionEnd ?? caret;
+					if (event.shiftKey) {
+						const selDir = (field?.selectionDirection ??
+							"none") as SelectionDirection;
+						const nextSel = quoteShiftArrowTarget(
+							quoteSpans,
+							selStart,
+							selEnd,
+							selDir,
+							event.key,
+						);
+						if (nextSel !== null) {
+							event.preventDefault();
+							field?.setSelectionRange(
+								nextSel.start,
+								nextSel.end,
+								nextSel.direction,
+							);
+							const focusAt =
+								nextSel.direction === "backward" ? nextSel.start : nextSel.end;
+							setCaret(focusAt);
+							setFieldSelection({ start: nextSel.start, end: nextSel.end });
+							lastSelectionRef.current = {
+								touched: true,
+								start: nextSel.start,
+								end: nextSel.end,
+							};
+							return;
+						}
+					} else {
+						const target = quoteArrowTarget(
+							quoteSpans,
+							selStart,
+							selEnd,
+							event.key,
+						);
+						if (target !== null) {
+							event.preventDefault();
+							field?.setSelectionRange(target, target);
+							setCaret(target);
+							setFieldSelection({ start: target, end: target });
+							lastSelectionRef.current = {
+								touched: true,
+								start: target,
+								end: target,
+							};
+							return;
+						}
+					}
+				}
+				if (
+					!event.nativeEvent.isComposing &&
+					quoteSpans.length > 0 &&
+					(event.key === "Backspace" || event.key === "Delete") &&
+					!event.metaKey &&
+					!event.shiftKey
+				) {
+					const field = textareaRef.current;
+					const selStart = field?.selectionStart ?? caret;
+					const selEnd = field?.selectionEnd ?? caret;
+					const delSpan = quoteDeleteSpan(
+						quoteSpans,
+						selStart,
+						selEnd,
+						event.key,
+					);
+					if (delSpan !== null) {
+						event.preventDefault();
+						if (conversationId) {
+							rememberQuoteGraveyard(conversationId, replies);
+						}
+						const { nextBuffer, nextCaret } = removeQuoteSpan(
+							newMessage,
+							delSpan,
+						);
+						const nextReplies = pruneOrphanedInlineReplies(nextBuffer, replies);
+						pushQuoteUndo({
+							before: newMessage,
+							after: nextBuffer,
+							beforeReplies: [...replies],
+							afterReplies: nextReplies,
+							beforeCaret: selStart,
+							afterCaret: nextCaret,
+						});
+						commitQuoteBufferChange({
+							prevBuffer: newMessage,
+							nextBuffer,
+							nextReplies,
+							nextCaret,
+							syncReplies: nextReplies !== replies,
+						});
+						return;
+					}
 				}
 				/*
 				 * THE ATOMIC DELETE, after the two lists and before the submit: a Backspace at
@@ -6520,6 +7109,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				guardSecretSend,
 				handleKeyDown,
 				handleCredentialKeyDown,
+				handleQuoteUndoRedo,
+				quoteSpans,
+				replies,
+				conversationId,
+				commitQuoteBufferChange,
+				pushQuoteUndo,
 				secretConfirm,
 				cancelSecretConfirm,
 				planForDraft,
@@ -6624,6 +7219,226 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		useEffect(
 			() => registerComposerFocus(focusInput, composerNode),
 			[focusInput, composerNode],
+		);
+
+		/*
+		 * Live inline quote insertion registered for this conversation so Quote
+		 * presses from the transcript or canvas insert at the user's tracked
+		 * collapsed cursor (or append when untouched/non-collapsed or during a
+		 * masked credential capture).
+		 */
+		// biome-ignore lint/correctness/useExhaustiveDependencies: `textareaRef.current` is read at event time to get the live selection range without lagging behind async `selectionchange`.
+		const handleInsertInlineQuote = useCallback(
+			(quote: { id?: string; text: string; sourceRecordId?: string }) => {
+				if (!conversationId || isInputDisabled || !quote.text) return;
+				const currentBuffer = bufferNow.current;
+				const currentReplies = repliesRef.current;
+				const index = nextQuoteIndex(currentBuffer, currentReplies);
+				const indexedReply: Reply & { index: number } = {
+					id: quote.id ?? uuidv4(),
+					text: quote.text,
+					index,
+					...(quote.sourceRecordId !== undefined
+						? { sourceRecordId: quote.sourceRecordId }
+						: {}),
+				};
+				// Never splice a quote chip inside an active masked credential span.
+				// If a same-tick programmatic quote mutation already queued a caret
+				// (`pendingCaret.current !== null`), read `lastSelectionRef.current`
+				// instead of the not-yet-committed DOM `selectionStart`. Otherwise,
+				// read the live textarea selection directly when touched.
+				const field = textareaRef.current;
+				const targetSelection: TrackedSelection | null = isTyping(
+					captureRef.current,
+				)
+					? null
+					: pendingCaret.current !== null
+						? lastSelectionRef.current
+						: lastSelectionRef.current.touched && field
+							? {
+									touched: true,
+									start: field.selectionStart,
+									end: field.selectionEnd,
+								}
+							: lastSelectionRef.current;
+				const { nextBuffer, nextCaret } = insertQuoteAt(
+					currentBuffer,
+					targetSelection,
+					indexedReply,
+				);
+				const nextReplies = [...currentReplies, indexedReply];
+				rememberQuoteGraveyard(conversationId, [indexedReply]);
+				const resolvedCaret = commitQuoteBufferChange({
+					prevBuffer: currentBuffer,
+					nextBuffer,
+					nextReplies,
+					nextCaret,
+					markInput: true,
+				});
+				pushQuoteUndo({
+					before: currentBuffer,
+					after: nextBuffer,
+					beforeReplies: [...currentReplies],
+					afterReplies: nextReplies,
+					beforeCaret: targetSelection?.touched
+						? targetSelection.end
+						: currentBuffer.length,
+					afterCaret: resolvedCaret,
+				});
+				focusInput();
+			},
+			[
+				commitQuoteBufferChange,
+				conversationId,
+				isInputDisabled,
+				pushQuoteUndo,
+				focusInput,
+			],
+		);
+
+		useEffect(() => {
+			if (!conversationId) return;
+			return registerComposerQuoteInserter(
+				conversationId,
+				handleInsertInlineQuote,
+			);
+		}, [conversationId, handleInsertInlineQuote]);
+
+		const handleClearQuoteChip = useCallback(
+			(span: QuoteSpan) => {
+				if (!conversationId || isInputDisabled) return;
+				rememberQuoteGraveyard(conversationId, replies);
+				const { nextBuffer, nextCaret } = removeQuoteSpan(newMessage, span);
+				const nextReplies = pruneOrphanedInlineReplies(nextBuffer, replies);
+				const resolvedCaret = commitQuoteBufferChange({
+					prevBuffer: newMessage,
+					nextBuffer,
+					nextReplies,
+					nextCaret,
+					syncReplies: nextReplies !== replies,
+				});
+				pushQuoteUndo({
+					before: newMessage,
+					after: nextBuffer,
+					beforeReplies: [...replies],
+					afterReplies: nextReplies,
+					beforeCaret: caret,
+					afterCaret: resolvedCaret,
+				});
+				focusInput();
+			},
+			[
+				commitQuoteBufferChange,
+				conversationId,
+				isInputDisabled,
+				replies,
+				newMessage,
+				caret,
+				pushQuoteUndo,
+				focusInput,
+			],
+		);
+
+		const handleSelectQuoteCaret = useCallback(
+			(offset: number) => {
+				const field = textareaRef.current;
+				pendingSelectionRef.current = null;
+				pendingCaret.current = null;
+				lastSelectionRef.current = {
+					touched: true,
+					start: offset,
+					end: offset,
+				};
+				setCaret(offset);
+				setFieldSelection({ start: offset, end: offset });
+				focusInput();
+				field?.setSelectionRange(offset, offset);
+			},
+			[focusInput, textareaRef],
+		);
+
+		const handleSelectQuoteSpan = useCallback(
+			(span: QuoteSpan) => {
+				const field = textareaRef.current;
+				pendingSelectionRef.current = null;
+				pendingCaret.current = null;
+				lastSelectionRef.current = {
+					touched: true,
+					start: span.start,
+					end: span.end,
+				};
+				setCaret(span.end);
+				setFieldSelection({ start: span.start, end: span.end });
+				focusInput();
+				field?.setSelectionRange(span.start, span.end, "forward");
+			},
+			[focusInput, textareaRef],
+		);
+
+		const handleQuoteCopyOrCut = useCallback(
+			(event: ClipboardEvent<HTMLTextAreaElement>, isCut: boolean) => {
+				if (quoteSpans.length === 0) return;
+				const field = event.currentTarget;
+				const rawStart = field.selectionStart;
+				const rawEnd = field.selectionEnd;
+				if (rawStart === rawEnd) return;
+				const snapped = snapQuoteSelection(quoteSpans, rawStart, rawEnd);
+				const start = snapped ? snapped.start : rawStart;
+				const end = snapped ? snapped.end : rawEnd;
+				const spanned = quoteSpans.filter(
+					(span) => span.start < end && span.end > start,
+				);
+				if (spanned.length === 0) return;
+
+				const seenIds = new Set<string>();
+				const copiedReplies: Reply[] = [];
+				for (const span of spanned) {
+					if (seenIds.has(span.reply.id)) continue;
+					seenIds.add(span.reply.id);
+					copiedReplies.push(span.reply);
+				}
+				const selectedText = newMessage.slice(start, end);
+				event.preventDefault();
+				event.clipboardData?.setData("text/plain", selectedText);
+				event.clipboardData?.setData(
+					QUOTE_CLIPBOARD_MIME,
+					JSON.stringify(copiedReplies),
+				);
+				if (conversationId) {
+					rememberQuoteGraveyard(conversationId, copiedReplies);
+				}
+				if (!isCut || isInputDisabled) return;
+
+				const { nextBuffer, nextCaret } = removeQuoteSpan(newMessage, {
+					start,
+					end,
+				});
+				const nextReplies = pruneOrphanedInlineReplies(nextBuffer, replies);
+				const resolvedCaret = commitQuoteBufferChange({
+					prevBuffer: newMessage,
+					nextBuffer,
+					nextReplies,
+					nextCaret,
+					syncReplies: nextReplies !== replies,
+				});
+				pushQuoteUndo({
+					before: newMessage,
+					after: nextBuffer,
+					beforeReplies: [...replies],
+					afterReplies: nextReplies,
+					beforeCaret: end,
+					afterCaret: resolvedCaret,
+				});
+			},
+			[
+				commitQuoteBufferChange,
+				quoteSpans,
+				newMessage,
+				conversationId,
+				isInputDisabled,
+				replies,
+				pushQuoteUndo,
+			],
 		);
 
 		/*
@@ -8222,7 +9037,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 * that press's whole meaning.
 			 */
 			if (dictated) {
-				if (secretAsk && looksLikeSecret(newMessage)) return false;
+				const typed = stripQuoteMarkers(newMessage, replies).trim();
+				if (secretAsk && typed && looksLikeSecret(typed)) return false;
 			} else if (guardSecretSend(newMessage)) return true;
 			submitMessage();
 			return true;
@@ -8300,7 +9116,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				if (noModel || draftModelUnresolved) return "no-model";
 				if (planForDraft(text, text.length).kind !== "send") return "command";
 				if (awaitingAnswer && dictatedWouldAnswerGate(text)) return "gate";
-				if (secretAsk !== null && looksLikeSecret(text)) return "secret";
+				const typedForSecret = stripQuoteMarkers(text, replies).trim();
+				if (
+					secretAsk !== null &&
+					typedForSecret &&
+					looksLikeSecret(typedForSecret)
+				)
+					return "secret";
 				/*
 				 * THE ECHO'S PAINT IS THE CLEAR'S CLOCK ONLY WHILE THIS SEND IS STILL OUT.
 				 *
@@ -8622,6 +9444,80 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					if (captured.buffer) onComposerInput?.();
 					setDisclosure(null);
 					return;
+				}
+			}
+			const rawQuoteClipboard =
+				event.clipboardData?.getData(QUOTE_CLIPBOARD_MIME) ?? "";
+			if (rawQuoteClipboard && pasted) {
+				try {
+					const parsed = JSON.parse(rawQuoteClipboard) as unknown;
+					if (Array.isArray(parsed) && parsed.length > 0) {
+						const incomingReplies: Reply[] = [];
+						for (const item of parsed) {
+							if (
+								item &&
+								typeof item === "object" &&
+								typeof (item as { text?: unknown }).text === "string" &&
+								typeof (item as { index?: unknown }).index === "number"
+							) {
+								const entry = item as {
+									text: string;
+									index: number;
+									sourceRecordId?: unknown;
+								};
+								incomingReplies.push({
+									id: uuidv4(),
+									text: entry.text,
+									index: entry.index,
+									...(typeof entry.sourceRecordId === "string"
+										? { sourceRecordId: entry.sourceRecordId }
+										: {}),
+								});
+							}
+						}
+						if (incomingReplies.length > 0) {
+							event.preventDefault();
+							const field = event.currentTarget;
+							const selStart = field.selectionStart ?? newMessage.length;
+							const selEnd = field.selectionEnd ?? newMessage.length;
+							const remapped = remapConflictingQuoteIndices(
+								pasted,
+								incomingReplies,
+								newMessage,
+								replies,
+							);
+							const nextBuffer =
+								newMessage.slice(0, selStart) +
+								remapped.text +
+								newMessage.slice(selEnd);
+							const nextCaret = selStart + remapped.text.length;
+							const mergedReplies = pruneOrphanedInlineReplies(nextBuffer, [
+								...replies,
+								...remapped.replies,
+							]);
+							if (conversationId) {
+								rememberQuoteGraveyard(conversationId, mergedReplies);
+							}
+							const resolvedCaret = commitQuoteBufferChange({
+								prevBuffer: newMessage,
+								nextBuffer,
+								nextReplies: mergedReplies,
+								nextCaret,
+								markInput: true,
+							});
+							pushQuoteUndo({
+								before: newMessage,
+								after: nextBuffer,
+								beforeReplies: [...replies],
+								afterReplies: mergedReplies,
+								beforeCaret: selEnd,
+								afterCaret: resolvedCaret,
+							});
+							return;
+						}
+					}
+				} catch {
+					// Malformed custom clipboard payload: fall through to plain paste.
 				}
 			}
 			/*
@@ -9001,7 +9897,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 
 		const handleRemoveReply = (replyId: string) => {
 			if (!conversationId) return;
-			pendingChipFocus.current = replies.findIndex(
+			pendingChipFocus.current = unindexedReplies.findIndex(
 				(reply) => reply.id === replyId,
 			);
 			removeReply(conversationId, replyId);
@@ -10234,7 +11130,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								onScrollToNewest={scrollToBottom}
 								isSmallView={isSmallView}
 							/>
-							{(replies.length > 0 || attachments.length > 0) && (
+							{(unindexedReplies.length > 0 || attachments.length > 0) && (
 								/*
 								 * The previews carry their own bound, on a SIBLING of the popup
 								 * rather than on an ancestor of it.
@@ -10257,9 +11153,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								 * full rows of tiles before scrolling.
 								 */
 								<div className="max-h-[240px] shrink-0 overflow-y-auto">
-									{replies.length > 0 && (
+									{unindexedReplies.length > 0 && (
 										<ReplyPreview
-											replies={replies}
+											replies={unindexedReplies}
 											onRemoveReply={handleRemoveReply}
 										/>
 									)}
@@ -10305,6 +11201,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									held={escapeIsHeld(newMessage, capture)}
 									fieldRef={textareaRef}
 									mirrorRef={mirrorRef}
+									isSmallView={isSmallView}
+								/>
+								<QuoteOverlay
+									text={newMessage}
+									spans={quoteSpans}
+									fieldRef={textareaRef}
+									mirrorRef={quoteMirrorRef}
 									isSmallView={isSmallView}
 								/>
 								{/*
@@ -10516,6 +11419,117 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											const next = e.target.value;
 											const at = e.target.selectionStart ?? next.length;
 											/*
+											 * In-composer quote chip drag-move: Chromium dropped the
+											 * marker text natively at the exact visual drop caret, so
+											 * compute the insertion point relative to `prevBuffer` and
+											 * reposition cleanly via `moveQuoteSpan`.
+											 */
+											const pendingDrop = pendingQuoteDropRef.current;
+											if (pendingDrop !== null) {
+												pendingQuoteDropRef.current = null;
+												draggingQuoteRef.current = null;
+												const marker = pendingDrop.fromSpan.marker;
+												const prev = pendingDrop.prevBuffer;
+												let prefix = 0;
+												const minLen = Math.min(prev.length, next.length);
+												while (
+													prefix < minLen &&
+													prev[prefix] === next[prefix]
+												) {
+													prefix += 1;
+												}
+												const insertAt = next.startsWith(marker, prefix)
+													? prefix
+													: Math.max(0, at - marker.length);
+												const moved = moveQuoteSpan(
+													prev,
+													pendingDrop.fromSpan,
+													insertAt,
+												);
+												if (moved !== null) {
+													const resolvedCaret = commitQuoteBufferChange({
+														prevBuffer: prev,
+														nextBuffer: moved.nextBuffer,
+														nextReplies: [...pendingDrop.prevReplies],
+														nextCaret: moved.nextCaret,
+														syncReplies: false,
+													});
+													pushQuoteUndo({
+														before: prev,
+														after: moved.nextBuffer,
+														beforeReplies: [...pendingDrop.prevReplies],
+														afterReplies: [...pendingDrop.prevReplies],
+														beforeCaret: pendingDrop.fromSpan.end,
+														afterCaret: resolvedCaret,
+													});
+												} else {
+													const keepAt = pendingDrop.fromSpan.end;
+													pendingCaret.current = null;
+													pendingSelectionRef.current = null;
+													lastSelectionRef.current = {
+														touched: true,
+														start: keepAt,
+														end: keepAt,
+													};
+													setCaret(keepAt);
+													setFieldSelection({ start: keepAt, end: keepAt });
+													textareaRef.current?.setSelectionRange(
+														keepAt,
+														keepAt,
+													);
+													setNewMessage(prev);
+												}
+												return;
+											}
+											const crossDropReply = pendingCrossDropReplyRef.current;
+											if (crossDropReply !== null) {
+												pendingCrossDropReplyRef.current = null;
+												let prefix = 0;
+												const minLen = Math.min(newMessage.length, next.length);
+												while (
+													prefix < minLen &&
+													newMessage[prefix] === next[prefix]
+												) {
+													prefix += 1;
+												}
+												let suffix = 0;
+												const maxSuffix = minLen - prefix;
+												while (
+													suffix < maxSuffix &&
+													newMessage[newMessage.length - 1 - suffix] ===
+														next[next.length - 1 - suffix]
+												) {
+													suffix += 1;
+												}
+												const droppedSlice = next.slice(
+													prefix,
+													next.length - suffix,
+												);
+												const remapped = remapConflictingQuoteIndices(
+													droppedSlice,
+													[crossDropReply],
+													newMessage,
+													replies,
+												);
+												const finalDropBuffer =
+													next.slice(0, prefix) +
+													remapped.text +
+													next.slice(next.length - suffix);
+												const mergedReplies = reconcileQuoteReplies(
+													finalDropBuffer,
+													[...replies, ...remapped.replies],
+												);
+												const nextCaret = prefix + remapped.text.length;
+												commitQuoteBufferChange({
+													prevBuffer: newMessage,
+													nextBuffer: finalDropBuffer,
+													nextReplies: mergedReplies,
+													nextCaret,
+													markInput: true,
+												});
+												return;
+											}
+											/*
 											 * ANY EDIT OF THE BOX RETIRES THE LOCKED RUN'S RECORD (code review round 2,
 											 * MINOR 1). The rule is "one edit ends it", and this is the edit: the
 											 * first keystroke, backspace, paste or drop that changes the draft. Content
@@ -10532,24 +11546,47 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												at,
 												"typing",
 											);
-											if (applied.buffer !== next) {
-												// A real character reached the span through a route the
-												// keyboard gate could not see, and it is already replaced by
-												// its mask cell here.
-												pendingCaret.current = applied.caret;
-												setCaret(applied.caret);
+											const repaired = reconcileQuoteEdit(
+												newMessage,
+												replies,
+												applied.buffer,
+											);
+											const finalBuffer = repaired.repaired
+												? repaired.nextBuffer
+												: applied.buffer;
+											const finalCaret = repaired.repaired
+												? (repaired.caretHint ??
+													Math.min(at, finalBuffer.length))
+												: applied.buffer !== next
+													? applied.caret
+													: at;
+											if (repaired.repaired || applied.buffer !== next) {
+												// Either a masked capture rewrote the span or quote repair
+												// stripped a partially mutated marker remnant.
+												pendingCaret.current = finalCaret;
+												setCaret(finalCaret);
 											} else {
 												setCaret(at);
 											}
+											lastSelectionRef.current = {
+												touched: true,
+												start: finalCaret,
+												end: finalCaret,
+											};
+											setFieldSelection({
+												start: finalCaret,
+												end: finalCaret,
+											});
+											reconcileQuoteReplies(finalBuffer, replies);
 											if (applied.capture !== captureRef.current)
 												setCapture(applied.capture);
 											// Fire on every non-empty buffer edit so draft warming
-											// re-arms after selection/cwd/peer changes, `restageDraft`
-											// (which carries composer text), `retireDraftWarm` (404),
+											// re-arms after selection/cwd/peer/recipient changes,
+											// `retireDraftWarm` (404),
 											// or a transient mint failure. `useWarmSession` and
 											// `ensureDraftWarm` are latched in O(1), so repeat calls
 											// while already warm or minting are no-ops.
-											if (applied.buffer) onComposerInput?.();
+											if (finalBuffer) onComposerInput?.();
 											/*
 											 * The capture's own write, stamped so the whole-buffer teardown can
 											 * tell it from a replacement some other writer made. A DOM change
@@ -10558,12 +11595,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 * keystroke would read as an external write and end the gesture it
 											 * is in the middle of.
 											 */
-											captureOwnedBuffer.current = applied.buffer;
+											captureOwnedBuffer.current = finalBuffer;
 											// An abandoned capture (the drop and IME routes) settles the box
 											// here rather than through `applyCapture`, so the §6 write has to
 											// be asked for here too.
-											persistDraft(applied.capture, applied.buffer);
-											setNewMessage(applied.buffer);
+											persistDraft(applied.capture, finalBuffer);
+											setNewMessage(finalBuffer);
 											// Editing the text answers the alert. Leaving it up over a
 											// draft the user has since changed is the defect this whole
 											// change replaces, and moving the banner to the composer
@@ -10611,7 +11648,38 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													pendingCaret.current = null;
 												return;
 											}
-											setCaret(field.selectionStart);
+											let selStart = field.selectionStart;
+											let selEnd = field.selectionEnd;
+											if (quoteSpans.length > 0) {
+												const selDir = (field.selectionDirection ??
+													"none") as SelectionDirection;
+												const snapped = snapQuoteSelection(
+													quoteSpans,
+													selStart,
+													selEnd,
+													selDir,
+												);
+												if (snapped !== null) {
+													field.setSelectionRange(
+														snapped.start,
+														snapped.end,
+														snapped.direction,
+													);
+													selStart = snapped.start;
+													selEnd = snapped.end;
+												}
+											}
+											lastSelectionRef.current = {
+												touched: true,
+												start: selStart,
+												end: selEnd,
+											};
+											setFieldSelection((prev) =>
+												prev.start === selStart && prev.end === selEnd
+													? prev
+													: { start: selStart, end: selEnd },
+											);
+											setCaret(selStart);
 											/*
 											 * A CARET MOVE RE-SYNCS THE CAPTURE, and the origin says what a
 											 * caret move may do: it may keep a latched arm, re-anchor it, and
@@ -10628,10 +11696,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												syncCapture(
 													captureRef.current,
 													newMessage,
-													field.selectionStart,
+													selStart,
 													"caret",
 												),
 											);
+										}}
+										onFocus={() => setFieldFocused(true)}
+										onBlur={(e) => {
+											setFieldFocused(false);
+											lastSelectionRef.current = {
+												touched: true,
+												start: e.currentTarget.selectionStart,
+												end: e.currentTarget.selectionEnd,
+											};
 										}}
 										onKeyDown={handleComposerKeyDown}
 										onPointerDown={() => {
@@ -10651,6 +11728,74 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 * (UX round 4, U13).
 											 */
 											composerPointerTouched = true;
+											if (quoteSpans.length > 0) {
+												setSelectingInField(true);
+												selectingCleanupRef.current?.();
+												const release = () => {
+													setSelectingInField(false);
+													window.removeEventListener("pointerup", release);
+													window.removeEventListener("pointercancel", release);
+													selectingCleanupRef.current = null;
+												};
+												window.addEventListener("pointerup", release);
+												window.addEventListener("pointercancel", release);
+												selectingCleanupRef.current = release;
+											}
+										}}
+										onCopy={(event) => handleQuoteCopyOrCut(event, false)}
+										onCut={(event) => handleQuoteCopyOrCut(event, true)}
+										onDragOver={(event) => {
+											if (isInputDisabled) return;
+											if (
+												draggingQuoteRef.current !== null ||
+												event.dataTransfer?.types.includes(QUOTE_DRAG_MIME)
+											) {
+												event.dataTransfer.dropEffect = "move";
+											}
+										}}
+										onDrop={(event) => {
+											if (isInputDisabled) return;
+											const localDrag = draggingQuoteRef.current;
+											if (localDrag !== null) {
+												pendingQuoteDropRef.current = {
+													fromSpan: localDrag,
+													prevBuffer: newMessage,
+													prevReplies: [...replies],
+												};
+												return;
+											}
+											const rawDrag =
+												event.dataTransfer?.getData(QUOTE_DRAG_MIME) ?? "";
+											if (rawDrag) {
+												try {
+													const parsed = JSON.parse(rawDrag) as {
+														reply?: {
+															text?: unknown;
+															index?: unknown;
+															sourceRecordId?: unknown;
+														};
+													};
+													if (
+														parsed?.reply &&
+														typeof parsed.reply.text === "string" &&
+														typeof parsed.reply.index === "number"
+													) {
+														pendingCrossDropReplyRef.current = {
+															id: uuidv4(),
+															text: parsed.reply.text,
+															index: parsed.reply.index,
+															...(typeof parsed.reply.sourceRecordId ===
+															"string"
+																? {
+																		sourceRecordId: parsed.reply.sourceRecordId,
+																	}
+																: {}),
+														};
+													}
+												} catch {
+													// Ignore malformed drag payload.
+												}
+											}
 										}}
 										onPaste={handlePaste}
 										rows={1}
@@ -10825,6 +11970,28 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									 * exactly one place that gives it back (`focusInput`, the
 									 * pointer gate's reset included).
 									 */
+									onControlUnmounted={focusInput}
+								/>
+								<QuoteChipLayer
+									small={isSmallView}
+									text={newMessage}
+									spans={quoteSpans}
+									mirrorRef={quoteMirrorRef}
+									fieldRef={textareaRef}
+									fieldSelection={fieldSelection}
+									fieldFocused={fieldFocused}
+									selectingInField={selectingInField}
+									isInputDisabled={isInputDisabled}
+									onClear={isInputDisabled ? null : handleClearQuoteChip}
+									onSelectCaret={handleSelectQuoteCaret}
+									onSelectSpan={handleSelectQuoteSpan}
+									onDragStartQuote={(span) => {
+										draggingQuoteRef.current = span;
+									}}
+									onDragEndQuote={() => {
+										draggingQuoteRef.current = null;
+										pendingQuoteDropRef.current = null;
+									}}
 									onControlUnmounted={focusInput}
 								/>
 							</div>

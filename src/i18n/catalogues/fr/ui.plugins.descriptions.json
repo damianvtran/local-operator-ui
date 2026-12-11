@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "Travaillez sur les tickets Jira et les pages Confluence.",
+	"ui.plugins.descriptions.figma": "Documentation Figma : fichiers de design et composants.",
+	"ui.plugins.descriptions.github": "Parcourez les dépôts et examinez les pull requests.",
+	"ui.plugins.descriptions.gitlab": "Travaillez sur les projets, tickets et merge requests.",
+	"ui.plugins.descriptions.google_developer_knowledge": "Documentation officielle de Google pour les développeurs.",
+	"ui.plugins.descriptions.hubspot": "Guide de configuration de HubSpot CRM.",
+	"ui.plugins.descriptions.linear": "Gérez les tickets, projets et feuilles de route.",
+	"ui.plugins.descriptions.minerva": "Accédez aux outils de gestion des risques et de conformité.",
+	"ui.plugins.descriptions.notion": "Recherchez des pages, bases de données et wikis d’équipe.",
+	"ui.plugins.descriptions.posthog": "Consultez les analyses produit, entonnoirs et expérimentations.",
+	"ui.plugins.descriptions.sentry": "Analysez les erreurs et les problèmes de performance.",
+	"ui.plugins.descriptions.slack": "Guide de configuration de Slack.",
+	"ui.plugins.descriptions.stripe": "Accédez aux paiements, clients et factures.",
+	"ui.plugins.descriptions.supabase": "Documentation Supabase : projets et bases de données.",
+	"ui.plugins.descriptions.vercel": "Documentation Vercel : projets et déploiements."
+}

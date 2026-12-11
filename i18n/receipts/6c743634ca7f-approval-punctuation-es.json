@@ -1,0 +1,81 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "6c743634ca7f-approval-punctuation-es",
+  "status": "passed",
+  "namespace": "ui.chat.approval",
+  "locale": "es",
+  "sha256": {
+    "en": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+    "es": "47ab9ad749ebd6f85cf0d8490b0656db1cddd4e25269675cbab5e1afcf3c91e4"
+  },
+  "date": "2026-12-10",
+  "audit_job": "2dace5b45e3c",
+  "auditor_session": "6c743634ca7f",
+  "round": "localization 1",
+  "translator": {
+    "agent": "translator",
+    "model": "openai/gpt-6.2-sol",
+    "job": "9c79fda29fc4",
+    "session": "a210fb983178"
+  },
+  "independence": "Separate agent job and session; no translation work performed by the auditor.",
+  "base": "7ceaf773623d711393847a844d13da36027a091e",
+  "scope": "Six edited working-tree values only. Nineteen unchanged catalogue keys were byte-checked as carried, not freshly reviewed.",
+  "changed_keys": [
+    "ui.chat.approval.escape.ask_saved",
+    "ui.chat.approval.escape.global_default",
+    "ui.chat.approval.escape.pinned_run",
+    "ui.chat.approval.escape.session_override",
+    "ui.chat.approval.escape.session_override_of",
+    "ui.chat.approval.escape.session_saved"
+  ],
+  "retest": "none",
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.chat.approval.json",
+    "target": "src/i18n/catalogues/es/ui.chat.approval.json",
+    "context": "src/i18n/catalogues/en/ui.chat.approval.context.json"
+  },
+  "context_sha256": "4e65596524cb46e3a7dee58938e1cfcc5efacc9dfa65b13d974b2db29da5376b",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/es.md",
+      "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+    }
+  },
+  "verification": {
+    "catalogue_key_count": 25,
+    "plain_icu_arguments_only": true,
+    "plural_or_select": false,
+    "long_dash_count_in_delta": 0,
+    "maxCells_or_maxChars_in_delta": false,
+    "repository_validator": "pnpm check-i18n stopped on pre-existing ledger hashes for the changed bytes (21 staleness diagnostics across seven rows). Generation, duplicate-key and literal gates passed; separate context, coverage, base-aware added-copy, locale parity and bidi tests passed."
+  },
+  "note": "Six edited messages audited; 19 byte-unchanged values carried. JSON/ICU, punctuation and approval scope checks complete. 2 nonblocking wording findings.",
+  "findings": [
+    {
+      "id": "es-1",
+      "locale": "es",
+      "severity": "MINOR",
+      "key": "ui.chat.approval.escape.global_default",
+      "current": "Aprobaciones: {mode} (predeterminado global).",
+      "problem": "« predeterminado global » is telegraphic here: the two adjectives stand alone rather than naming the default value. Spell out « valor » without changing provenance.",
+      "replacement": "Aprobaciones: {mode} (valor predeterminado global)."
+    },
+    {
+      "id": "es-2",
+      "locale": "es",
+      "severity": "MINOR",
+      "key": "ui.chat.approval.escape.session_override_of",
+      "current": "Aprobaciones: {mode} (ajuste propio de la sesión, predeterminado global: {globalMode}).",
+      "problem": "Same clipped default label as global_default; explicitly label {globalMode} as the default value, apart from the effective session setting.",
+      "replacement": "Aprobaciones: {mode} (ajuste propio de la sesión, valor predeterminado global: {globalMode})."
+    }
+  ]
+}

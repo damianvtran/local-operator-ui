@@ -72,6 +72,26 @@ const holdItem = z.object({
 		.transform((value) =>
 			typeof value === "string" && value.length > 0 ? value : null,
 		),
+	/*
+	 * Human message edit, optional so an older core still parses: a revision
+	 * hold names the original (`edit_of`) and its revision number. A malformed
+	 * value reads as absent (the row just loses its "Edited" chip) rather than
+	 * failing the list; the chip is a label, never a release input.
+	 */
+	edit_of: z
+		.unknown()
+		.optional()
+		.transform((value) =>
+			typeof value === "string" && value.length > 0 ? value : null,
+		),
+	revision: z
+		.unknown()
+		.optional()
+		.transform((value) =>
+			typeof value === "number" && Number.isSafeInteger(value) && value > 0
+				? value
+				: null,
+		),
 });
 
 const holdsPage = z.object({

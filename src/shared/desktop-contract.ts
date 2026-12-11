@@ -664,19 +664,33 @@ const profileName = z
 const target = z
 	.object({ kind: z.enum(["agent", "team"]), name: profileName })
 	.strict();
-const importSourceName = z.enum(["claude", "codex", "omp"]);
+// The backend's adapter registry owns which sources exist. Match the fixed
+// sessions route's 16-character token bound without compiling in today's list.
+const importSourceName = z
+	.string()
+	.min(1)
+	.max(16)
+	.regex(/^[a-z][a-z0-9_-]*$/);
+const MAX_IMPORT_SESSIONS = 5000;
 /*
  * A selected-session map keyed by source. The backend caps the whole job at
  * 5,000 rows; the client states the same ceiling so a selection cannot grow a
  * body the control plane refuses after the user has waited for a preview.
  */
-const importSessionIds = z.record(
-	z.string(),
-	z.array(z.string().min(1).max(512)).max(5000),
-);
+const importSessionIds = z
+	.record(
+		importSourceName,
+		z.array(z.string().min(1).max(512)).max(MAX_IMPORT_SESSIONS),
+	)
+	.refine(
+		(ids) =>
+			Object.values(ids).reduce((total, rows) => total + rows.length, 0) <=
+			MAX_IMPORT_SESSIONS,
+	);
 const importRequestFields = {
-	sources: z.array(importSourceName).max(3).optional(),
+	sources: z.array(importSourceName).max(MAX_IMPORT_SESSIONS).optional(),
 	sessionIds: importSessionIds.optional(),
+	requireSourceScopedBatches: z.literal(true).optional(),
 	/*
 	 * Kept on the wire for the CLI/TUI and future callers, but the Settings
 	 * surface never sets it: no-default-all is enforced in the UI by requiring
@@ -687,7 +701,7 @@ const importRequestFields = {
 	includeClearedSegments: z.boolean().optional(),
 	includeMemory: z.boolean().optional(),
 	includeInstructions: z.boolean().optional(),
-	maxSessions: z.number().int().min(1).max(5000).optional(),
+	maxSessions: z.number().int().min(1).max(MAX_IMPORT_SESSIONS).optional(),
 };
 /**
  * The model a NEW conversation will be born on, picked on the draft pane.
@@ -4419,6 +4433,18 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.strict(),
 		})
 		.strict(),
+	// The engine owns the curated catalog and resolves install IDs; the app never submits
+	// a server URL, auth setting, or credential to the plugin install route.
+	z
+		.object({ op: z.literal("plugins.list"), cwd: mcpCatalogCwd.optional() })
+		.strict(),
+	z
+		.object({
+			op: z.literal("plugins.install"),
+			id: z.string().min(1).max(128),
+			cwd: mcpCatalogCwd.optional(),
+		})
+		.strict(),
 	/*
 	 * The SESSIONLESS MCP catalog (`GET|POST /v1/desktop/mcp`), gated on the
 	 * `mcp_catalog` capability. Settings > Integrations reads and writes MCP
@@ -4551,6 +4577,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						"org_agents.list",
 						"org_team.get",
 						"org_teams.list",
+						"org_team_subscription.get",
+						"org_team_subscription.set",
 						"org_skills.list",
 						"org_skill.get",
 						/*
@@ -4585,7 +4613,30 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 					payload: z.record(z.unknown()).optional(),
 					confirmed: z.boolean().optional(),
 				})
-				.strict(),
+				.strict()
+				.superRefine(({ operation, ...fields }, ctx) => {
+					// Subscription consent is for the displayed person and tenant.
+					// Neither may default, and reads may not carry write fields.
+					if (
+						operation !== "org_team_subscription.get" &&
+						operation !== "org_team_subscription.set"
+					)
+						return;
+					const shape =
+						operation === "org_team_subscription.get"
+							? z.object({ account_id: id, tenant_id: id }).strict()
+							: z
+									.object({
+										account_id: id,
+										tenant_id: id,
+										request_id: requestId,
+										payload: z.object({ enabled: z.boolean() }).strict(),
+									})
+									.strict();
+					const result = shape.safeParse(fields);
+					if (!result.success)
+						for (const issue of result.error.issues) ctx.addIssue(issue);
+				}),
 		})
 		.strict(),
 	z.object({ op: z.literal("providers.list") }).strict(),
@@ -4894,6 +4945,31 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			conversation_id: id,
 			name: z.string().optional(),
 			topic: z.string().optional(),
+		})
+		.strict(),
+	/*
+	 * EDIT ONE OF YOUR OWN MESSAGES (Team Bridge human message edit; hub
+	 * contract `docs/proposals/team-bridge-message-edit-hub.md` in
+	 * local-operator). Core's PATCH route relays the hub's PATCH; the hub alone
+	 * decides authorship (human sender, no endpoint actor), the window and the
+	 * revision, and refuses with 403 `edit_not_permitted` / 409
+	 * `edit_window_closed` / `edit_conflict`, passed through unchanged. The
+	 * owner receipt rides IN THE BODY, as on update and rename: the route carries
+	 * a value. `expected_revision` is required so an A->B->A edit can never land
+	 * on a revision the editor did not see; `client_ref` makes a retried save
+	 * idempotent on the hub, as on send. Offered only when the daemon advertises
+	 * `team_bridge_message_edit` AND the hub's `message_edit` block reads as on.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.messages.edit"),
+			expected_account_id: id,
+			tenant_id: id,
+			conversation_id: id,
+			message_id: id,
+			body: z.string(),
+			expected_revision: z.number().int().positive(),
+			client_ref: id,
 		})
 		.strict(),
 	z
@@ -9386,6 +9462,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"legacy.models.providers",
 	"legacy.schedule.get",
 	"legacy.schedules.list",
+	"plugins.list",
 	"mcp.catalog",
 	"mcp.list",
 	// The phone-access diagnosis reads and redacts; it changes nothing.
@@ -11097,6 +11174,11 @@ function harnessImportBody(
 		include_cleared_segments: request.includeClearedSegments ?? false,
 		include_memory: request.includeMemory ?? true,
 		include_instructions: request.includeInstructions ?? true,
+		// An older core rejects this field before writing if discovery went
+		// stale across a serving-runtime change.
+		...(request.requireSourceScopedBatches === true
+			? { require_source_scoped_batches: true }
+			: {}),
 		...(request.maxSessions === undefined
 			? {}
 			: { max_sessions: request.maxSessions }),
@@ -13250,6 +13332,18 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "POST",
 				body: request.control,
 			};
+		case "plugins.list": {
+			const query = request.cwd
+				? `?${new URLSearchParams({ cwd: request.cwd })}`
+				: "";
+			return { path: `/v1/desktop/plugins${query}`, method: "GET" };
+		}
+		case "plugins.install":
+			return {
+				path: "/v1/desktop/plugins/install",
+				method: "POST",
+				body: { id: request.id, ...(request.cwd ? { cwd: request.cwd } : {}) },
+			};
 		case "mcp.catalog": {
 			// Absent fields are OMITTED rather than sent empty: the backend's own
 			// default (home, no overlay) is the answer for "no conversation open".
@@ -13514,6 +13608,19 @@ export function desktopEndpoint(request: DesktopRequest): {
 					expected_account_id: request.expected_account_id,
 					...(request.name !== undefined ? { name: request.name } : {}),
 					...(request.topic !== undefined ? { topic: request.topic } : {}),
+				},
+			};
+		case "team_bridge.messages.edit":
+			return {
+				// No query receipt: the daemon reads the owner only from the body.
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/messages/${encodeURIComponent(request.message_id)}`,
+				method: "PATCH",
+				body: {
+					tenant_id: request.tenant_id,
+					expected_account_id: request.expected_account_id,
+					body: request.body,
+					expected_revision: request.expected_revision,
+					client_ref: request.client_ref,
 				},
 			};
 		case "team_bridge.conversations.rename":

@@ -415,6 +415,13 @@ export type DesktopFeature =
 	/** Atomic name/topic PATCH; deploy the upstream route before this capability. */
 	| "team_bridge_conversation_update"
 	/**
+	 * Human message edit: core's `PATCH .../conversations/{id}/messages/{mid}`
+	 * route over the hub's edit. ONE OF TWO GATES: the hub's own
+	 * `status.message_edit` block (`messageEditCapability`) must also read as
+	 * on. Absent: no row draws an Edit action.
+	 */
+	| "team_bridge_message_edit"
+	/**
 	 * An agent's OWN published picture through core's closed endpoint relay
 	 * (local-operator #3228). Absent: agent plates keep the glyph and send no
 	 * `team_bridge.endpoint_avatar` read. Main gates the banner composite on the
@@ -460,6 +467,8 @@ export type DesktopFeature =
 	 * backend", which is the remedy the org surfaces render.
 	 */
 	| "radient_org"
+	/** Tenant-scoped automatic import of newly published private Hub teams. */
+	| "org_team_subscription"
 	/**
 	 * The hub auto-update plane (`GET /v1/desktop/hub/updates` and its five
 	 * mutations). ITS OWN KEY so a backend that predates it is never asked: an
@@ -627,6 +636,12 @@ export type DesktopFeature =
 	 * the user to update for a page that still works.
 	 */
 	| "mcp_catalog"
+	/** Engine-owned plugin catalogue and global MCP configuration installs. */
+	| "plugins"
+	/** The engine can authorize curated native account setup from an owner turn. */
+	| "native_plugins"
+	/** The engine has the Google Cloud CLI setup workflow for local owner chats. */
+	| "gcloud_chat_setup"
 	/**
 	 * The provider-catalogue contract: the census's additive row fields
 	 * (`brand`, `capabilities`, `state`, `identity`, `account_count`) AND the

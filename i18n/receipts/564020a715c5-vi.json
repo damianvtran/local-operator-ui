@@ -1,0 +1,101 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"instance": "564020a715c5-vi",
+	"job": "564020a715c5",
+	"session": "148c623a2f88",
+	"model": "openai/gpt-6.2-sol",
+	"fallback": null,
+	"date": "2026-12-10",
+	"locale": "vi",
+	"namespace": "ui.plugins.descriptions",
+	"status": "passed",
+	"findings": [],
+	"reviewed_worktree_base": "2a3c929f649816835e63d32fee676d65a37b255b",
+	"independence": "Separate session from the translator and second auditor; no edits to catalogue or context bytes.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "bc294ef78fb7",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"job": "70c10a32963c",
+		"evidence": "docs/i18n/plugins-descriptions-provenance.md"
+	},
+	"sha256": {
+		"en": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+		"vi": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.descriptions.json",
+		"sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+		"git_blob": "4fe141d3f0c8e985f6c22c2fb9e9d0b97b86a351"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.descriptions.context.json",
+		"sha256": "37c70a03eb8b29e8571037cbbd129521ae48e066cdc83ca466b65ee0faff281a",
+		"git_blob": "edaf7d514c5b5fe7ecbaba70584f64d2802ba848"
+	},
+	"target": {
+		"path": "src/i18n/catalogues/vi/ui.plugins.descriptions.json",
+		"sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+		"git_blob": "f6511b0316d4585879e26a344de2febe3a540c88"
+	},
+	"shared_style": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+			"git_blob": "0554685f2146479514fcc5329a29332fafc5823c"
+		},
+		"locale_guide": {
+			"path": "i18n/style-guides/vi.md",
+			"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888",
+			"git_blob": "9d5778fbbda311bcf5620ef5433dc9c8e8e599d4"
+		}
+	},
+	"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+	"audited_keys": [
+		"ui.plugins.descriptions.atlassian",
+		"ui.plugins.descriptions.figma",
+		"ui.plugins.descriptions.github",
+		"ui.plugins.descriptions.gitlab",
+		"ui.plugins.descriptions.google_developer_knowledge",
+		"ui.plugins.descriptions.hubspot",
+		"ui.plugins.descriptions.linear",
+		"ui.plugins.descriptions.minerva",
+		"ui.plugins.descriptions.notion",
+		"ui.plugins.descriptions.posthog",
+		"ui.plugins.descriptions.sentry",
+		"ui.plugins.descriptions.slack",
+		"ui.plugins.descriptions.stripe",
+		"ui.plugins.descriptions.supabase",
+		"ui.plugins.descriptions.vercel"
+	],
+	"covered_target_values": 15,
+	"documentation_only_keys": [
+		"ui.plugins.descriptions.figma",
+		"ui.plugins.descriptions.google_developer_knowledge",
+		"ui.plugins.descriptions.hubspot",
+		"ui.plugins.descriptions.slack",
+		"ui.plugins.descriptions.supabase",
+		"ui.plugins.descriptions.vercel"
+	],
+	"copy_observation": "Đầu việc denotes tracked work; thiết lập denotes provider setup. The forge distinction, product analytics vocabulary and NFC orthography are retained.",
+	"mechanical": {
+		"valid_unique_json": true,
+		"key_and_context_parity": true,
+		"brand_token_parity": true,
+		"formatjs_literal_round_trips_all_locales": 120,
+		"placeholders": 0,
+		"plural_select": 0,
+		"tags_or_code_spans": 0,
+		"manual_bidi_controls": 0,
+		"terminal_cells_max": 56,
+		"terminal_cells_key": "ui.plugins.descriptions.posthog",
+		"context_hard_width_cap": null,
+		"targeted_locale_parity_tests_passed": 45
+	},
+	"native_fit": "Not tested by this auditor; terminal-cell counts are not desktop fit.",
+	"evidence_manifest": "i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+}

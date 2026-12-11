@@ -3130,7 +3130,7 @@ test("PR-4: the cycle settling dims the tail bar in place, announces once, and m
 	assert.equal(barsOf(mounted)[1].getAttribute("data-segment-active"), null);
 	assert.equal(
 		region(),
-		"Worked for 4s.",
+		"Wake · worked 4s.",
 		"exactly one polite settle sentence for the newly settled bar",
 	);
 	// Another token-less commit changes nothing.
@@ -3198,7 +3198,7 @@ test("the settle latch: a dip in a watched episode's cycle moves nothing, and th
 	);
 	assert.equal(
 		region(),
-		"Worked for 4s.",
+		"Wake · worked 4s.",
 		"exactly one sentence, and it arrives at the settle",
 	);
 });
@@ -6075,5 +6075,518 @@ test("D1: answering wake after settled quiet wake suppresses contradictory combi
 		/2 actions/.test(fullText),
 		false,
 		`contradictory combined 2 actions foot caption must be withheld (got: ${fullText})`,
+	);
+});
+
+test("sequential wakes DOM: screenshot 8-bar repro collapses into 6-wake group + gap anchor + answering wake, and expanded WakeRow omits Called with local time and mt-2 rhythm", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const HALF_HOUR = 30 * 60_000;
+	const BASE = Date.now() - 5 * 3600_000;
+	const records = [
+		wakeRecord("sw-open", {
+			ts: BASE,
+			text: "(alarm) Scheduled wake w1 (200, every 30m)\n\nMonitor deploy.",
+		}),
+		{
+			kind: "custom",
+			id: "sw-mcp",
+			ts: BASE + 1_000,
+			customType: "session_mcp_unavailable",
+			level: "warning",
+			text: "MCP server unavailable for this session.",
+		},
+	];
+	for (let k = 1; k <= 6; k += 1) {
+		const at = BASE + k * HALF_HOUR;
+		records.push(
+			wakeRecord(`sw-w${k}`, {
+				ts: at,
+				text: `(alarm) Scheduled wake w1 (${200 + k}, every 30m)\n\nCheck queue #${k}.`,
+				invocationStart: true,
+			}),
+			toolRecord(`sw-t${k}`, {
+				ts: at + 4_000,
+				durationS: 4,
+				intent: `Polling queue #${k}`,
+			}),
+			quietRecord(`sw-q${k}`, { ts: at + 5_000 }),
+		);
+	}
+	const ansAt = BASE + 7 * HALF_HOUR;
+	records.push(
+		wakeRecord("sw-w7", {
+			ts: ansAt,
+			text: "(alarm) Scheduled wake w1 (207, every 30m)\n\nFinal report.",
+			invocationStart: true,
+		}),
+		toolRecord("sw-t7", {
+			ts: ansAt + 5_000,
+			durationS: 5,
+			intent: "Summarizing queue report",
+		}),
+		answerRecord("sw-a1", {
+			ts: ansAt + 6_000,
+			stopReason: "stop",
+			text: "All 6 polling checks succeeded.",
+		}),
+	);
+
+	const mounted = await mount(t, records, {
+		frontend: { session_id: "sess-sw-repro" },
+		waiting: false,
+	});
+	await flushFrames();
+
+	const bars = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(
+		bars.length,
+		2,
+		"6 quiet wakes fold into 1 bar + 1 answering bar",
+	);
+	assert.match(
+		bars[0].querySelector("button[aria-expanded]")?.textContent?.trim() ?? "",
+		/^6 wakes · worked 24s(?:\s+completed)?$/,
+	);
+	assert.match(
+		bars[1].querySelector("button[aria-expanded]")?.textContent?.trim() ?? "",
+		/^Wake · worked 5s(?:\s+completed)?$/,
+	);
+
+	// Quiet temporal-gap anchor renders on the wrapper above bar[1], never inside [data-turn-summary].
+	const gapStamps = mounted.container.querySelectorAll("[data-wake-gap-stamp]");
+	assert.equal(
+		gapStamps.length,
+		1,
+		"one quiet gap anchor between 30m-separated bars",
+	);
+	assert.equal(
+		bars[1].contains(gapStamps[0]),
+		false,
+		"gap anchor sits on slot wrapper, never inside TurnSummary root",
+	);
+	assert.ok(
+		gapStamps[0].getAttribute("dateTime"),
+		"gap anchor carries ISO dateTime",
+	);
+	assert.match(
+		gapStamps[0].getAttribute("aria-label") ?? "",
+		/^Wake at /,
+		"gap anchor announces 'Wake at <date>'",
+	);
+
+	// Expand the 6-wake group and verify WakeRow polish: no "Called", local <time>, <bdi dir="ltr">, and mt-2 rhythm.
+	const toggle = bars[0].querySelector("button[aria-expanded]");
+	assert.ok(toggle);
+	await act(async () => {
+		toggle.click();
+	});
+	await flushFrames();
+
+	const firstWakeEl = bars[0].querySelector('[data-record-id="sw-w1"]');
+	const secondWakeEl = bars[0].querySelector('[data-record-id="sw-w2"]');
+	assert.ok(firstWakeEl && secondWakeEl, "expanded group mounts WakeRows");
+	const verbEl = firstWakeEl.querySelector("[data-trace-verb]");
+	assert.equal(
+		verbEl?.textContent?.trim(),
+		"Wake",
+		"verb reads 'Wake', not 'Called'",
+	);
+	assert.equal(
+		verbEl?.getAttribute("title"),
+		"Wake",
+		"receipt verb tooltip omits redundant '(wake)' suffix",
+	);
+	assert.equal(
+		(firstWakeEl.textContent ?? "").includes("Called"),
+		false,
+		"WakeRow never displays 'Called'",
+	);
+	assert.ok(
+		(firstWakeEl.textContent ?? "").includes("w1 (201, every 30m)"),
+		"WakeRow displays wake headline directly",
+	);
+	const bdi = firstWakeEl.querySelector('bdi[dir="ltr"]');
+	assert.ok(
+		bdi?.textContent?.includes("w1 (201, every 30m)"),
+		"wake headline isolated inside <bdi dir='ltr'>",
+	);
+	const rowTime = firstWakeEl.querySelector("time");
+	assert.ok(
+		rowTime?.getAttribute("dateTime"),
+		"expanded WakeRow renders right-aligned <time>",
+	);
+	assert.match(rowTime?.getAttribute("aria-label") ?? "", /^Wake at /);
+	assert.equal(
+		firstWakeEl.className.split(/\s+/).includes("mt-2"),
+		false,
+		"first wake row in group keeps trace-tier spacing",
+	);
+	assert.equal(
+		secondWakeEl.className.split(/\s+/).includes("mt-2"),
+		true,
+		"subsequent wake rows inside expanded group take 8px (mt-2) breathing rhythm",
+	);
+});
+
+test("close live wake lumps with zero accordion bounce and honest additive clock; 3h-later live wake separates with gap anchor and fresh clock", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const NOW = Date.now();
+
+	// Part A: Close live wake (30s gap <= 5m) lumps into ONE bar with honest additive clock (8s prior + 3s live = 11s, NOT 33s).
+	const closeW1 = NOW - 38_000;
+	const closeW2 = NOW - 3_000;
+	const priorClose = [
+		userRecord("u-cl", { ts: closeW1 - 60_000 }),
+		answerRecord("a-cl", { ts: closeW1 - 50_000, stopReason: "stop" }),
+		wakeRecord("w1-cl", { ts: closeW1, text: "Wake 1", invocationStart: true }),
+		toolRecord("t1-cl", {
+			ts: closeW1 + 8_000,
+			durationS: 8,
+			intent: "Prior check",
+		}),
+		quietRecord("q1-cl", { ts: closeW1 + 9_000 }),
+	];
+	const mountedClose = await mount(t, priorClose, {
+		frontend: { session_id: "sess-close-lump" },
+		waiting: false,
+	});
+	await flushFrames();
+	const initialBar = mountedClose.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.ok(initialBar);
+
+	await mountedClose.render(
+		[
+			...priorClose,
+			wakeRecord("w2-cl", {
+				ts: closeW2,
+				text: "Wake 2",
+				invocationStart: true,
+			}),
+			toolRecord("t2-cl", {
+				ts: closeW2,
+				phase: "running",
+				startedAt: closeW2,
+				endedAt: null,
+				durationS: null,
+				intent: "Checking live deploy",
+			}),
+		],
+		{
+			frontend: {
+				session_id: "sess-close-lump",
+				activity_started_at: closeW2 / 1000,
+			},
+			waiting: true,
+		},
+	);
+	await flushFrames();
+
+	const closeBars = Array.from(
+		mountedClose.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(closeBars.length, 1, "30s-apart live wake lumps into ONE bar");
+	assert.ok(
+		closeBars[0] === initialBar,
+		"lumped live wake reuses the same DOM node with zero accordion bounce",
+	);
+	assert.equal(
+		mountedClose.container.querySelectorAll("[data-wake-gap-stamp]").length,
+		0,
+		"lumped close wakes emit no temporal-gap anchor",
+	);
+	const closeBarText = closeBars[0].textContent ?? "";
+	assert.ok(
+		closeBarText.includes("Checking live deploy"),
+		"live bar shows Wake 2's intent",
+	);
+	// 8s base + ~3s live = 11s (>= 10s reveal threshold, strictly < 20s so 26s idle gap is never counted!)
+	assert.match(
+		closeBarText,
+		/\b1[0-5]s\b/,
+		`honest additive elapsed clock counts ~11s worked, never ~38s wall span (got: ${closeBarText})`,
+	);
+
+	// Part B: 3h-separated live wake splits into 2 bars with quiet gap anchor and fresh clock (< 10s hidden, never 3h).
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const THREE_HOURS_AGO = NOW - 3 * 3600_000;
+	const farRecords = [
+		userRecord("u-3h", { ts: THREE_HOURS_AGO - 60_000 }),
+		answerRecord("a-3h", { ts: THREE_HOURS_AGO - 50_000, stopReason: "stop" }),
+		wakeRecord("w1-3h", {
+			ts: THREE_HOURS_AGO,
+			text: "Wake 3h ago",
+			invocationStart: true,
+		}),
+		toolRecord("t1-3h", {
+			ts: THREE_HOURS_AGO + 5_000,
+			durationS: 5,
+			intent: "Earlier check",
+		}),
+		quietRecord("q1-3h", { ts: THREE_HOURS_AGO + 6_000 }),
+		wakeRecord("w2-3h", {
+			ts: NOW - 2_000,
+			text: "Wake now",
+			invocationStart: true,
+		}),
+		toolRecord("t2-3h", {
+			ts: NOW - 1_500,
+			phase: "running",
+			startedAt: NOW - 1_500,
+			endedAt: null,
+			durationS: null,
+			intent: "Fresh check now",
+		}),
+	];
+	const mountedFar = await mount(t, farRecords, {
+		frontend: {
+			session_id: "sess-3h-gap",
+			activity_started_at: (NOW - 2_000) / 1000,
+		},
+		waiting: true,
+	});
+	await flushFrames();
+
+	const farBars = Array.from(
+		mountedFar.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(farBars.length, 2, "3h-separated live wake splits into 2 bars");
+	assert.match(
+		farBars[0].querySelector("button[aria-expanded]")?.textContent?.trim() ??
+			"",
+		/^Wake · worked 5s(?:\s+completed)?$/,
+	);
+	assert.equal(farBars[1].getAttribute("data-segment-active"), "true");
+	assert.equal(
+		/\b[1-9]h\b/.test(farBars[1].textContent ?? ""),
+		false,
+		`fresh live Wake 2 clock must never claim 3h (got: ${farBars[1].textContent})`,
+	);
+	assert.equal(
+		mountedFar.container.querySelectorAll("[data-wake-gap-stamp]").length,
+		1,
+		"3h-separated wake bar renders quiet temporal-gap anchor above it",
+	);
+	// D1: 24px wake-gap separation is owned by TranscriptEntrySlot (`GAP_PX.wakeGap = 24`),
+	// never stripped by `[&>*:first-child]:mt-0`, with 4px (`gap-1`) above TurnSummary.
+	const gapStampEl = mountedFar.container.querySelector(
+		"[data-wake-gap-stamp]",
+	);
+	const gapSlotEl = gapStampEl?.closest("[data-lo-entry-key]");
+	assert.equal(
+		gapSlotEl?.style.paddingTop,
+		"24px",
+		"TranscriptEntrySlot applies exact 24px top padding for wake-gap anchor",
+	);
+	const gapWrapperEl = gapStampEl?.parentElement;
+	assert.ok(
+		gapWrapperEl?.className.includes("gap-1") &&
+			!gapWrapperEl?.className.includes("mt-6"),
+		`inner wake-gap wrapper uses gap-1 without stripped mt-6 (got: ${gapWrapperEl?.className})`,
+	);
+
+	// D4: Expanded WakeRow uses logical text-end on local clock and <bdi dir="auto"> on prompt.
+	await click(farBars[0].querySelector("button[aria-expanded]"));
+	const expandedWakeTime = mountedFar.container.querySelector(
+		'[data-record-id="w1-3h"] time',
+	);
+	assert.ok(
+		expandedWakeTime?.className.includes("text-end") &&
+			!expandedWakeTime?.className.includes("text-right"),
+		`WakeRow trailing timestamp uses logical text-end (got: ${expandedWakeTime?.className})`,
+	);
+});
+
+test("Wave 1 remediation DOM: R1 close live wake thinking, R2 head-cut gap anchor, R3 non-wake peer/job exclusion", async (t) => {
+	// R1: close live wake thinking before its first tool displays "Thinking",
+	// never Wake 1's stale intent, while keeping Wake 1's intent in the tooltip.
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const NOW = Date.now();
+	const W1 = NOW - 38_000;
+	const W2 = NOW - 3_000;
+	const thinkingRecs = [
+		userRecord("r1-u1", { ts: W1 - 60_000 }),
+		answerRecord("r1-a1", { ts: W1 - 50_000, stopReason: "stop" }),
+		wakeRecord("r1-w1", {
+			ts: W1,
+			text: "(alarm) Scheduled wake w1 (1, every 30m)\n\nCheck prior inbox.",
+			invocationStart: true,
+		}),
+		toolRecord("r1-t1", {
+			ts: W1 + 8_000,
+			durationS: 8,
+			intent: "Checking prior inbox",
+		}),
+		quietRecord("r1-q1", { ts: W1 + 9_000 }),
+		wakeRecord("r1-w2", {
+			ts: W2,
+			text: "(alarm) Scheduled wake w1 (2, every 30m)\n\nCheck fresh queue.",
+			invocationStart: true,
+		}),
+	];
+	const mountedR1 = await mount(t, thinkingRecs, {
+		frontend: {
+			session_id: "sess-r1-thinking",
+			activity_started_at: W2 / 1000,
+		},
+		waiting: true,
+	});
+	await flushFrames();
+	const r1Btn = mountedR1.container.querySelector(
+		"[data-turn-summary] button[aria-expanded]",
+	);
+	const r1Text = r1Btn?.textContent?.trim() ?? "";
+	assert.ok(
+		r1Text.startsWith("Thinking"),
+		`close live wake thinking renders Thinking (got: ${r1Text})`,
+	);
+	assert.equal(
+		r1Text.includes("Checking prior inbox"),
+		false,
+		`must never flash Wake 1's stale intent (got: ${r1Text})`,
+	);
+	assert.ok(
+		r1Btn?.getAttribute("title")?.includes("Checking prior inbox"),
+		`tooltip preserves Wake 1's intent (got: ${r1Btn?.getAttribute("title")})`,
+	);
+
+	// R2: head-cut 6-wake periodic group (`hasMore: true`, no opening user row)
+	// followed 30m later by answering wake renders `6+ wakes` + 1 gap stamp.
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const HALF_HOUR = 30 * 60_000;
+	const HC_BASE = NOW - 5 * 3600_000;
+	const hcRecs = [];
+	for (let k = 1; k <= 6; k += 1) {
+		const at = HC_BASE + k * HALF_HOUR;
+		hcRecs.push(
+			wakeRecord(`r2-w${k}`, {
+				ts: at,
+				text: `(alarm) Scheduled wake w1 (${200 + k}, every 30m)\n\nPoll ${k}.`,
+				invocationStart: true,
+			}),
+			toolRecord(`r2-t${k}`, { ts: at + 4_000, durationS: 4 }),
+			quietRecord(`r2-q${k}`, { ts: at + 5_000 }),
+		);
+	}
+	const hcAnsAt = HC_BASE + 7 * HALF_HOUR;
+	hcRecs.push(
+		wakeRecord("r2-w7", {
+			ts: hcAnsAt,
+			text: "(alarm) Scheduled wake w1 (207, every 30m)\n\nSend report.",
+			invocationStart: true,
+		}),
+		toolRecord("r2-t7", { ts: hcAnsAt + 5_000, durationS: 5 }),
+		answerRecord("r2-a1", {
+			ts: hcAnsAt + 6_000,
+			text: "Report ready.",
+			stopReason: "stop",
+		}),
+	);
+	const mountedR2 = await mount(t, hcRecs, {
+		hasMore: true,
+		frontend: { session_id: "sess-r2-headcut" },
+		waiting: false,
+	});
+	await flushFrames();
+	const r2Bars = Array.from(
+		mountedR2.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(r2Bars.length, 2);
+	assert.match(
+		r2Bars[0].querySelector("button[aria-expanded]")?.textContent?.trim() ?? "",
+		/^6\+ wakes(?:\s+completed)?$/,
+	);
+	assert.equal(
+		mountedR2.container.querySelectorAll("[data-wake-gap-stamp]").length,
+		1,
+		"head-cut wake group still triggers wake-gap stamp above separated answering wake",
+	);
+
+	// R3: 3h-separated Peer and Job bars never render `data-wake-gap-stamp` ("Wake at ...").
+	const THREE_H = NOW - 3 * 3600_000;
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const peerRecs = [
+		userRecord("r3-pu", { ts: THREE_H - 60_000 }),
+		answerRecord("r3-pa", { ts: THREE_H - 50_000, stopReason: "stop" }),
+		peerRecord("r3-p1", { ts: THREE_H, invocationStart: true }),
+		toolRecord("r3-pt1", { ts: THREE_H + 4_000, durationS: 4 }),
+		quietRecord("r3-pq1", { ts: THREE_H + 5_000 }),
+		peerRecord("r3-p2", { ts: NOW - 2_000, invocationStart: true }),
+		toolRecord("r3-pt2", {
+			ts: NOW - 1_500,
+			phase: "running",
+			startedAt: NOW - 1_500,
+			endedAt: null,
+			durationS: null,
+		}),
+	];
+	const mountedPeer = await mount(t, peerRecs, {
+		frontend: {
+			session_id: "sess-r3-peer",
+			activity_started_at: (NOW - 2_000) / 1000,
+		},
+		waiting: true,
+	});
+	await flushFrames();
+	assert.equal(
+		mountedPeer.container.querySelectorAll("[data-wake-gap-stamp]").length,
+		0,
+		"3h-separated Peer bars render zero Wake gap stamps",
+	);
+
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const jobRecs = [
+		userRecord("r3-ju", { ts: THREE_H - 60_000 }),
+		answerRecord("r3-ja", { ts: THREE_H - 50_000, stopReason: "stop" }),
+		{
+			kind: "custom",
+			id: "r3-j1",
+			ts: THREE_H,
+			customType: "job_result",
+			level: "info",
+			text: "Job 1 finished",
+			invocationStart: true,
+		},
+		toolRecord("r3-jt1", { ts: THREE_H + 4_000, durationS: 4 }),
+		quietRecord("r3-jq1", { ts: THREE_H + 5_000 }),
+		{
+			kind: "custom",
+			id: "r3-j2",
+			ts: NOW - 2_000,
+			customType: "job_result",
+			level: "info",
+			text: "Job 2 finished",
+			invocationStart: true,
+		},
+		toolRecord("r3-jt2", {
+			ts: NOW - 1_500,
+			phase: "running",
+			startedAt: NOW - 1_500,
+			endedAt: null,
+			durationS: null,
+		}),
+	];
+	const mountedJob = await mount(t, jobRecs, {
+		frontend: {
+			session_id: "sess-r3-job",
+			activity_started_at: (NOW - 2_000) / 1000,
+		},
+		waiting: true,
+	});
+	await flushFrames();
+	assert.equal(
+		mountedJob.container.querySelectorAll("[data-wake-gap-stamp]").length,
+		0,
+		"3h-separated Job bars render zero Wake gap stamps",
 	);
 });

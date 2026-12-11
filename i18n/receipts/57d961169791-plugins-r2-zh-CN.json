@@ -1,0 +1,83 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.2-sol",
+	"actual_model_source": "This audit session runtime banner; no fallback reported",
+	"session": "57d961169791",
+	"instance": "57d961169791-plugins-r2-zh-CN",
+	"date": "2026-12-10",
+	"locale": "zh-CN",
+	"namespace": "ui.plugins",
+	"status": "passed",
+	"scope": "Wave 2 fixed-key semantic and ICU audit; carries forward unchanged Wave 1 scope for this target.",
+	"independence": "Same independent auditor as Wave 1, different role/session from translation. This is delta verification, not a second independent auditor. No source, target, app or shared ledger/index edits.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "416481f3a89a",
+		"model": "openai/gpt-6.2-sol",
+		"fallback": null,
+		"identitySource": "displayed translator provenance; digest claims cross-checked independently"
+	},
+	"remediation_author": {
+		"agent": "i18n-translator",
+		"session": "ebf8b2e91889",
+		"model_note": "Remediation provenance reports the exact applied patches, not a served model; full-translation attribution remains as recorded in Wave 1."
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"audited_worktree_base": "bee986c6c4aacee91b87ce23ae00f9c1dc4213c6",
+	"sha256": {
+		"en": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0",
+		"zh-CN": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475"
+	},
+	"catalogues": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.plugins.json",
+			"sha256": "e8bd646c791a67748f2b9691aa56c6e29ab3ae70b58836f25fba1d5d8f252ad0"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+			"sha256": "512a1d89c41dd1367254fc00c7531f9fa38ad2d59209fb5266d11d9775b8254a"
+		},
+		"zh-CN": {
+			"path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+			"sha256": "3d3e32230971e5d0250c1655e3be3be7369bf99fa556417bcb83352fbd0fb475"
+		}
+	},
+	"prior_receipt": {
+		"path": "i18n/receipts/57d961169791-plugins-r1-zh-CN.json",
+		"sha256": "2e5b9c95d08252b09febd9b0b8d9e56ee0f67f03c6a450d10e07d4d52886f21e"
+	},
+	"prior_target_sha256": "59f1940dc166e79a52d6fa94c2157378c217927e757660893c1b4531d4902767",
+	"references": {
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/zh-CN.md",
+			"sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+		},
+		"language_manifest": {
+			"path": "i18n/languages.json",
+			"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+		}
+	},
+	"verified_fixes": [
+		{
+			"id": "ZH-M1",
+			"key": "ui.plugins.google_verification",
+			"reviewed": "Google尚未验证OAuth项目，登录暂未向公众开放。",
+			"graphemes": 28
+		}
+	],
+	"findings": [],
+	"mechanical": {
+		"path": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-delta.json",
+		"sha256": "c42207345696c8516fa57f25001743f76487ae4ee5de102f24b80cda39999e1a"
+	},
+	"rendered_fit": {
+		"status": "pending",
+		"note": "Native app screenshots/layout not certified in this nonvisual receipt."
+	},
+	"evidence_manifest": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-manifest.json"
+}

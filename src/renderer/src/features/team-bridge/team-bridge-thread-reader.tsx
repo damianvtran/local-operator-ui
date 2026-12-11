@@ -13,12 +13,14 @@ import { manageThreadFocus } from "./team-bridge-thread-focus";
 export function TeamBridgeThreadDock({
 	children,
 	inlineRail = false,
-}: { children: ReactNode; inlineRail?: boolean }) {
+	className,
+}: { children: ReactNode; inlineRail?: boolean; className?: string }) {
 	return (
 		<div
 			className={cn(
 				"absolute inset-y-0 end-0 z-20 min-w-0 @min-[1024px]/bridge:static @min-[1024px]/bridge:w-[min(26rem,45%)] @min-[1024px]/bridge:min-w-72 @min-[1024px]/bridge:shrink-0",
 				inlineRail ? "start-72" : "start-0",
+				className,
 			)}
 		>
 			{children}

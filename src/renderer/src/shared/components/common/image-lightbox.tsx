@@ -335,6 +335,9 @@ export type ImageLightboxProps = {
 	 * glyph, which is the failure `attachment-frame.tsx` was written to remove.
 	 */
 	fallback?: ReactNode;
+	/** Slide-specific controls in the top lane, away from the close button and
+	 * outside the picture's fitted box. The caller still owns byte authority. */
+	slideControls?: ReactNode;
 	/**
 	 * The set the picture belongs to, when the caller has one. Omitted for a
 	 * solitary picture, which is the same overlay without carousel chrome; a
@@ -415,6 +418,7 @@ export const ImageLightbox: FC<ImageLightboxProps> = ({
 	onOpenChange,
 	restoreFocusTo,
 	fallback,
+	slideControls,
 	pending = false,
 	group,
 	layerRef,
@@ -897,6 +901,11 @@ export const ImageLightbox: FC<ImageLightboxProps> = ({
 							: `${CONTROLS_RESTING_CLASS} duration-base`,
 					)}
 				>
+					{slideControls && (
+						<div className="pointer-events-auto fixed start-4 top-4 max-w-[min(24rem,calc(100vw-80px))]">
+							{slideControls}
+						</div>
+					)}
 					{showCarousel && group?.filmstrip ? (
 						<div className="pointer-events-auto fixed inset-x-0 bottom-4 mx-auto w-fit max-w-[calc(100vw-256px)]">
 							{group.filmstrip}

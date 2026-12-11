@@ -139,6 +139,8 @@ export const BrowserPasskeyNotice: FC<BrowserPasskeyNoticeProps> = ({
 			ref={rootRef}
 			aria-live="polite"
 			aria-label={t("ui.browser.browser_passkey_notice.passkey_request")}
+			data-browser-transient-strip=""
+			data-glass-region="chrome"
 			data-tour-tag="browser-passkey-notice"
 			className="flex flex-wrap items-center gap-x-3 gap-y-2 border-control border-b bg-surface px-3 py-1.5"
 		>
@@ -238,6 +240,8 @@ export const BrowserPasskeyContinuedStrip: FC<
 	return (
 		<output
 			aria-live="polite"
+			data-browser-transient-strip=""
+			data-glass-region="chrome"
 			data-tour-tag="browser-passkey-continued"
 			className="flex items-center gap-x-3 border-control border-b bg-surface px-3 py-1.5"
 		>

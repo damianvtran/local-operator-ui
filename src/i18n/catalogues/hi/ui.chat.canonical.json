@@ -555,12 +555,13 @@
 	"ui.chat.canonical.segment.label.job": "जॉब परिणाम",
 	"ui.chat.canonical.segment.label.ask": "सवाल",
 	"ui.chat.canonical.segment.group.peer": "पीयर संदेश",
-	"ui.chat.canonical.segment.group.wake": "जागृति संदेश",
+	"ui.chat.canonical.segment.group.wake": "जागृतियाँ",
 	"ui.chat.canonical.segment.group.monitor": "मॉनिटर संदेश",
 	"ui.chat.canonical.segment.group.job": "जॉब परिणाम",
 	"ui.chat.canonical.segment.group.mixed": "संदेश",
 	"ui.chat.canonical.turn_summary.actions_at_least": "{count, plural, one {कम से कम {count, number, ::group-off} कार्रवाई — इस टर्न की पहले की पंक्तियाँ लोड नहीं हुई हैं} other {कम से कम {count, number, ::group-off} कार्रवाइयाँ — इस टर्न की पहले की पंक्तियाँ लोड नहीं हुई हैं}}",
 	"ui.chat.canonical.turn_summary.messages_at_least": "{count, plural, one {कम से कम {count, number, ::group-off} संदेश — पहले की पंक्तियाँ लोड नहीं हुई हैं} other {कम से कम {count, number, ::group-off} संदेश — पहले की पंक्तियाँ लोड नहीं हुई हैं}}",
+	"ui.chat.canonical.turn_summary.wakes_at_least": "{count, plural, one {कम से कम {count, number, ::group-off} जागृति; इस टर्न की पहले की पंक्तियाँ लोड नहीं हुई हैं} other {कम से कम {count, number, ::group-off} जागृतियाँ; इस टर्न की पहले की पंक्तियाँ लोड नहीं हुई हैं}}",
 	"ui.chat.canonical.condense.turn_condensed": "टर्न संक्षिप्त किया गया",
 	"ui.chat.canonical.condense.at_least": "कम से कम {stated}",
 	"ui.chat.canonical.condense.sentence": "{lead}: {parts}।",
@@ -585,5 +586,8 @@
 	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} चरण} other {{count, number, ::group-off} चरण}}",
 	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ चरण} other {{count, number, ::group-off}+ चरण}}",
 	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} और",
-	"ui.chat.canonical.tool_group.message_from": "{name} की ओर से संदेश"
+	"ui.chat.canonical.tool_group.message_from": "{name} की ओर से संदेश",
+	"ui.chat.canonical.tool_group.worked_clause": "{duration} तक काम किया",
+	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ जागृति} other {{count, number, ::group-off}+ जागृतियाँ}}",
+	"ui.chat.canonical.wake.fired_at": "जागृति: {date}"
 }

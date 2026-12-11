@@ -1,0 +1,82 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"actual_model_source": "Served model named in this session's system prompt; no provider fallback during the audit.",
+	"session": "a00c34c09b05",
+	"team": "lopdev (task: independent i18n auditor)",
+	"instance": "a00c34c09b05-msgedit-vi",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-77090e5978c0",
+		"job": "77090e5978c0",
+		"label": "UI message edit",
+		"model": "anthropic/claude-opus-5-5"
+	},
+	"locale": "vi",
+	"namespace": "ui.teamBridge.messageEdit",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-08",
+	"branch": "feat/bridge-human-message-edit",
+	"audited_from_head": "c12dff756f70530f8e477608d675223a8c39df07",
+	"sha256": {
+		"en": "1c19057091baef718d595ea96cea9250fb0d0c14d12b807d7283ade646bf6f73",
+		"vi": "a2e65f2f453783ea6840bcf6b76edae9522bf9e5bbfb4e778e9c410b557487dc"
+	},
+	"context_sha256": "9f38e5473d09f55247819572ce891c1b23b28d90d42449ff4f8cc3aa2e676918",
+	"glossary_style_revision": "03a9ec39cebe9082e5c6757d65a21915f1abebb4",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+	"scope": "Full audit of all 12 keys of the new namespace ui.teamBridge.messageEdit against en + context sidecar, the core glossary and the vi style guide, and terminology in neighbouring ui.teamBridge.* (holds, edit, notify) and ui.community.message. Placeholders/ICU checked byte-exactly, zero manual bidi controls, NFC.",
+	"checks": {
+		"keys_match_en": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"tooltip_rendered_with_Intl_full_short": true
+	},
+	"findings": [],
+	"fixed": [
+		{
+			"id": "VI-1",
+			"severity": "MAJOR",
+			"key": "ui.teamBridge.messageEdit.edited_tooltip",
+			"en": "Edited {time}",
+			"was": "Đã sửa lúc {time}",
+			"now": "Đã chỉnh sửa {time}",
+			"problem": "The vi full date-time format already begins with \"lúc\" (Intl dateStyle full + timeStyle short renders \"lúc 10:02 Thứ Ba, 8 tháng 12, 2026\"), so the tooltip read \"Đã sửa lúc lúc 10:02 …\". Reproduced with Intl.DateTimeFormat(\"vi\", {dateStyle:\"full\", timeStyle:\"short\"}), the options team-bridge-message-list.tsx passes.",
+			"commit": "this commit"
+		},
+		{
+			"id": "VI-2",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.action, edited, edited_tooltip, no_notify_hint, error.window_closed, error.not_permitted, error.failed, holds.edited_chip, holds.superseded",
+			"en": "Edit / (edited) / Edited",
+			"was": "sửa",
+			"now": "chỉnh sửa",
+			"problem": "Team Bridge's own edit namespace says chỉnh sửa (ui.teamBridge.edit: Chỉnh sửa nhóm/kênh, chỉnh sửa cuộc trò chuyện), and the identical chat-message concept ships as Chỉnh sửa tin nhắn / (đã chỉnh sửa) in ui.community.message. Aligned all nine sửa occurrences.",
+			"commit": "this commit"
+		},
+		{
+			"id": "VI-3",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.messageEdit.holds.superseded",
+			"en": "Review the edited version instead.",
+			"was": "Hãy xem phiên bản đã sửa thay thế.",
+			"now": "Thay vào đó, hãy xem phiên bản đã chỉnh sửa.",
+			"problem": "Sentence-final \"thay thế\" reads as \"the replacement edited version\" rather than \"instead\"; Thay vào đó is the idiomatic \"instead\".",
+			"commit": "this commit"
+		},
+		{
+			"id": "VI-4",
+			"severity": "NIT",
+			"key": "ui.teamBridge.messageEdit.no_notify_hint",
+			"en": "Edits don’t send new notifications.",
+			"was": "Việc sửa không gửi thông báo mới.",
+			"now": "Chỉnh sửa sẽ không gửi thông báo mới.",
+			"problem": "Việc + verb as subject reads stiff for a quiet hint.",
+			"commit": "this commit"
+		}
+	],
+	"notes": "12 keys vs en+context: bạn, NFC, bị giữ matches ui.teamBridge.holds; VI-1 doubled lúc in tooltip (major) fixed; VI-2 chỉnh sửa aligned with ui.teamBridge.edit/ui.community.message; VI-3, VI-4 fixed."
+}

@@ -239,9 +239,9 @@ export function childSendFailure(error: unknown): ChildSendFailure {
  * The strip reads `effective_model` (identity, `reasoning_effort`, the
  * `reasoning_efforts` ladder) and `streaming`; everything else is nulled or
  * emptied to the shape the type requires unless the roster can supply it.
- * The roster supplies readings that `child_status` does not publish and the
- * model label until the status read has answered. Neither source is the
- * parent session's frontend.
+ * The roster supplies readings that `child_status` does not publish and a
+ * provisional model identifier until status resolves the child's model.
+ * Neither source is the parent session's frontend.
  */
 export function childStatusFrontend(input: {
 	sessionId: string;
@@ -262,31 +262,32 @@ export function childStatusFrontend(input: {
 		typeof wireModel?.provider === "string" ? wireModel.provider : "";
 	const modelId =
 		typeof wireModel?.model_id === "string" ? wireModel.model_id : "";
-	const label =
-		(typeof wireModel?.label === "string" && wireModel.label.trim()) ||
-		input.row.modelLabel ||
-		"";
+	const wireLabel =
+		typeof wireModel?.label === "string" ? wireModel.label.trim() : "";
+	const id = modelId || wireLabel || input.row.modelLabel || "";
+	const displayName =
+		typeof wireModel?.display_name === "string"
+			? wireModel.display_name.trim()
+			: "";
+	const name = displayName || wireLabel;
+	const selector = provider ? `${provider}/${modelId}` : modelId;
 	const effort = typeof status?.effort === "string" ? status.effort : null;
 	const rungs = Array.isArray(status?.effort_choices)
 		? status.effort_choices.filter(
 				(rung): rung is string => typeof rung === "string" && rung !== "",
 			)
 		: null;
-	/*
-	 * No model at all is `null`, not an empty spec: the strip's `modelIdentity`
-	 * answers null for an empty `model_id`, and a spec with only a label would
-	 * paint a chip that names nothing a pick could match.
-	 */
-	const model: CanonicalModel | null =
-		modelId || label
-			? {
-					provider,
-					model_id: modelId || label,
-					display_name: label || null,
-					reasoning_effort: effort,
-					reasoning_efforts: rungs,
-				}
-			: null;
+	// Older replies may have a human label, but the full selector is not a
+	// name. The roster can fill a missing ID, not name a known status model.
+	const model: CanonicalModel | null = id
+		? {
+				provider,
+				model_id: id,
+				display_name: modelId && name && name !== selector ? name : null,
+				reasoning_effort: effort,
+				reasoning_efforts: rungs,
+			}
+		: null;
 	return {
 		state_version: 0,
 		session_id: input.sessionId,

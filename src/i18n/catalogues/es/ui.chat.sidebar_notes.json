@@ -9,6 +9,8 @@
 	"ui.chat.sidebar_notes.remote_another_device": "otro dispositivo",
 	"ui.chat.sidebar_notes.remote_on_device": "en {device}",
 	"ui.chat.sidebar_notes.remote_on_device_network": "en {device} · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "equipo no vinculado en {device}",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "equipo no vinculado en {device} según el último informe",
 	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "inaccesible · no respondió",
 	"ui.chat.sidebar_notes.remote_unreachable_reason": "inaccesible · {reason}",
 	"ui.chat.sidebar_notes.running_none": "No hay nada en ejecución ahora mismo.",

@@ -1,6 +1,6 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Popover, PopoverAnchor, PopoverContent } from "@shared/components/ui";
-import { t } from "@shared/i18n";
+import { currentLocale, t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type {
@@ -27,18 +27,18 @@ import {
 } from "./checkpoint-model";
 
 /**
- * The transcript's checkpoint rail: a subtle inline-end overlay whose marks are
- * the conversation's user messages, with a direct message preview tooltip and a
- * press that jumps to the turn.
+ * The transcript's checkpoint rail: a subtle inline-start overlay whose marks
+ * are the conversation's user messages, with a direct message preview tooltip
+ * and a press that jumps to the turn.
  *
  * ## Geometry
  *
  * One mark per user message, drawn as a compact horizontal dash (12x1.5px) in a
- * fixed 8px pitch, inline-end-aligned inside a 24px frame at `inset-inline-end:
- * 12px` (or `308px` when clearing an expanded gutter `<OverviewCard>`),
- * vertically centred with `max-height: min(band - 64px, 420px)` and its own
- * scroll (24px mask fades, no chrome) when the conversation outgrows it. The
- * rail hides below a 900px chat column.
+ * fixed 8px pitch, inline-start-aligned inside a 24px frame at
+ * `inset-inline-start: 12px` (left edge in LTR, right edge in RTL), vertically
+ * centred with `max-height: min(band - 64px, 420px)` and its own scroll (24px
+ * mask fades, no chrome) when the conversation outgrows it. The rail hides
+ * below a 900px chat column.
  *
  * The pitch is FIXED rather than seq-proportional so long conversations never
  * compress early turns into overlapping marks.
@@ -70,9 +70,10 @@ import {
  *
  * ## The hover card
  *
- * One Radix popover re-anchored to the previewed mark, `side="left"`, at most
- * 300px wide, `role="tooltip"` and `pointer-events-none`: it previews the
- * user's own message text (`line-clamp-3`, masked with `USER_CONTENT_CLASS`).
+ * One Radix popover re-anchored to the previewed mark, opening inward toward
+ * the transcript (`side="right"` in LTR, `side="left"` in RTL), at most 300px
+ * wide, `role="tooltip"` and `pointer-events-none`: it previews the user's own
+ * message text (`line-clamp-3`, masked with `USER_CONTENT_CLASS`).
  */
 
 /** Hover intent (D5): ~120 ms to open, ~80 ms to close. Exported for tests. */
@@ -201,12 +202,6 @@ export type CheckpointRailProps = {
 	 * no mark is active.
 	 */
 	activeId?: string | null;
-	/**
-	 * When true, an expanded `<OverviewCard>` occupies the trailing `304px`
-	 * (`end-2` + `w-[296px]`) in `gutter` tier, so shift the rail inline-start
-	 * to `end-[308px]` for clean zero-overlap clearance.
-	 */
-	clearOverviewGutter?: boolean;
 };
 
 /**
@@ -285,7 +280,7 @@ const CheckpointMark = memo(function CheckpointMark({
 			<span
 				aria-hidden="true"
 				className={cn(
-					"ms-auto me-1 block h-[1.5px] w-3 origin-right rtl:origin-left rounded-full",
+					"ms-1 me-auto block h-[1.5px] w-3 origin-left rtl:origin-right rounded-full",
 					"transition-[transform,background-color] duration-fast ease-out-quart",
 					"motion-reduce:transition-none",
 					CHECKPOINT_MARK_CLASS[state],
@@ -312,7 +307,6 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	building = false,
 	loadedIds,
 	activeId = null,
-	clearOverviewGutter = false,
 }) => {
 	dbgRailRenders.count += 1;
 	/*
@@ -323,6 +317,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	 * locale change.
 	 */
 	useI18nLocale();
+	const isRtl = textDirectionFor(currentLocale()) === "rtl";
 	/*
 	 * User-message checkpoints only. `useCheckpoints` already filters before
 	 * handing checkpoints to `useActiveCheckpoint` and this rail; this fast-path
@@ -756,25 +751,20 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	return (
 		/*
 		 * `role="toolbar"` is the roving group's own semantics (U1): one tab
-		 * stop, arrow keys inside. The frame is centred in the column and hidden
-		 * below 900px of chat column (`@container/chatcol`, the shared measure).
-		 *
-		 * In `gutter` tier with an expanded `<OverviewCard>` (`end-2` + `296px` =
-		 * `304px`), `clearOverviewGutter` shifts the rail to `end-[308px]` so the
-		 * 24px hit box sits 4px clear of the card (visible dashes 8px clear) with
-		 * zero overlap at every width.
+		 * stop, arrow keys inside. The frame is centred vertically along the
+		 * inline-start edge (`start-3`, left in LTR / right in RTL, keeping the
+		 * trailing scrollbar and top-right `<OverviewCard>` completely clear)
+		 * and hidden below 900px of chat column (`@container/chatcol`, the
+		 * shared measure).
 		 */
 		<div
 			data-lo-checkpoint-rail=""
-			data-rail-clear-overview={clearOverviewGutter ? "" : undefined}
 			role="toolbar"
 			aria-orientation="vertical"
 			aria-label={checkpointRailLabel()}
 			className={cn(
-				"pointer-events-none absolute inset-y-0 z-10 hidden w-6 select-none",
+				"pointer-events-none absolute inset-y-0 start-3 z-10 hidden w-6 select-none",
 				"flex-col justify-center",
-				"transition-[inset-inline-end] duration-base ease-out-quart motion-reduce:transition-none",
-				clearOverviewGutter ? "end-[308px]" : "end-3",
 				"@[900px]/chatcol:flex",
 			)}
 		>
@@ -804,7 +794,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 						aria-hidden="true"
 						data-rail-building=""
 						className={cn(
-							"ms-auto me-1 block h-[1.5px] w-3 animate-pulse-visible rounded-full bg-ink-disabled",
+							"ms-1 me-auto block h-[1.5px] w-3 animate-pulse-visible rounded-full bg-ink-disabled",
 						)}
 					/>
 				)}
@@ -859,7 +849,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 					<PopoverContent
 						id={cardElementId}
 						data-checkpoint-card=""
-						side="left"
+						side={isRtl ? "left" : "right"}
 						align="center"
 						sideOffset={10}
 						collisionPadding={8}

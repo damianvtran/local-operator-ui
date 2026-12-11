@@ -156,7 +156,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelDef[] = [
 	{
 		id: "integrations",
 		get label() {
-			return t("ui.settings.navigation.settings_sidebar.integrations");
+			return t("ui.plugins.title");
 		},
 		icon: Puzzle,
 		group: "models",

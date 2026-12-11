@@ -18,6 +18,15 @@ export function manageThreadFocus(
 		if (event.key !== "Escape" || event.defaultPrevented || event.isComposing)
 			return;
 		if (doc.querySelector('[role="menu"], [role="listbox"]')) return;
+		/* An inline message editor owns its Esc (cancel the edit, keep the pane).
+		   This listener is native on the pane, so it runs BEFORE React's
+		   delegated `onKeyDown` in the editor could prevent it (review M2). */
+		const target = event.target;
+		if (
+			target instanceof (doc.defaultView?.Element ?? Element) &&
+			target.closest("[data-message-editor]")
+		)
+			return;
 		event.preventDefault();
 		event.stopPropagation();
 		close();

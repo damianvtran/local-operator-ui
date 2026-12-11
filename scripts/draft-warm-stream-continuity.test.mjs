@@ -841,7 +841,7 @@ test("U2: ensureDraftWarm deduplicates in-flight mints, allows rotated selection
 	);
 });
 
-test("U2: restageDraft carrying non-empty text re-arms on subsequent typing and composer wires non-empty input", async () => {
+test("U2: changing the recipient of a typed draft re-arms warming on subsequent input", async () => {
 	resetHarness();
 	let mintSeq = 0;
 	rpcHandler = async (request) => {
@@ -867,10 +867,14 @@ test("U2: restageDraft carrying non-empty text re-arms on subsequent typing and 
 		"restage00001",
 	);
 
-	// Restage onto an agent while carrying existing composer text.
-	const agentKey = useCanonicalSessionsStore
-		.getState()
-		.restageDraft({ kind: "agent", name: "scout" }, "hello before restage");
+	const agent = { kind: "agent", name: "scout" };
+	const agentKey = store.restageDraft(agent);
+	assert.equal(
+		agentKey,
+		bareKey,
+		"warm intent changes; composer identity does not",
+	);
+	assert.equal(rpcRequests.filter((r) => r.op === "sessions.draft").length, 1);
 	assert.equal(
 		useConversationInputStore.getState().getCurrentInput(agentKey),
 		"hello before restage",
@@ -886,6 +890,10 @@ test("U2: restageDraft carrying non-empty text re-arms on subsequent typing and 
 	assert.equal(
 		useCanonicalSessionsStore.getState().drafts[agentKey].warmId,
 		"restage00002",
+	);
+	assert.deepEqual(
+		rpcRequests.findLast((r) => r.op === "sessions.draft").target,
+		agent,
 	);
 
 	// Verify useWarmSession still latches to exactly 1 HTTP call even when
@@ -918,12 +926,62 @@ test("U2: restageDraft carrying non-empty text re-arms on subsequent typing and 
 		"utf8",
 	);
 	assert.ok(
-		composerSrc.includes("if (applied.buffer) onComposerInput?.();"),
+		composerSrc.includes("if (finalBuffer) onComposerInput?.();"),
 		"textarea onChange must fire onComposerInput on any non-empty buffer",
 	);
 	assert.ok(
-		!composerSrc.includes("if (!newMessage && applied.buffer)"),
+		!composerSrc.includes("if (!newMessage && applied.buffer)") &&
+			!composerSrc.includes("if (!newMessage && finalBuffer)"),
 		"empty-only textarea guard must be removed so re-arm works after drops/restage",
+	);
+});
+
+test("a late warm receipt for the old recipient cannot stamp the same draft", async () => {
+	resetHarness();
+	const mints = [];
+	rpcHandler = async (request) => {
+		if (request.op !== "sessions.draft")
+			return { status: 200, body: { result: {} } };
+		const mint = Promise.withResolvers();
+		mints.push({ request, resolve: mint.resolve });
+		return mint.promise;
+	};
+	const store = useCanonicalSessionsStore.getState();
+	const before = { kind: "team", name: "qa-team" };
+	const after = { kind: "team", name: "ops" };
+	const key = store.stageDraft(before);
+	store.ensureDraftWarm(key);
+	assert.equal(store.restageDraft(after), key);
+	store.ensureDraftWarm(key);
+	assert.deepEqual(
+		mints.map(({ request }) => request.target),
+		[before, after],
+	);
+	assert.notEqual(mints[0].request.requestId, mints[1].request.requestId);
+
+	mints[0].resolve({
+		status: 200,
+		body: { result: { draft_id: "stale0000001" } },
+	});
+	await settle();
+	assert.equal(
+		useCanonicalSessionsStore.getState().drafts[key].warmId,
+		undefined,
+	);
+	store.ensureDraftWarm(key);
+	assert.equal(
+		mints.length,
+		2,
+		"the prior receipt cannot clear the new mint's latch",
+	);
+	mints[1].resolve({
+		status: 200,
+		body: { result: { draft_id: "fresh0000002" } },
+	});
+	await settle();
+	assert.equal(
+		useCanonicalSessionsStore.getState().drafts[key].warmId,
+		"fresh0000002",
 	);
 });
 
