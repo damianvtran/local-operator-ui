@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { File as NativeFile } from "node:buffer";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
@@ -170,7 +171,8 @@ const bundle = await build({
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { hasPendingAttachmentIntake, useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { flushComposerDraftPersist, hasPendingAttachmentIntake, useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { setImageRefsSupported, stagedImagePreviewPromise, __resetStagedImagePreviews } from "./src/renderer/src/features/chat/utils/attachment-encode";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		resolveDir: process.cwd(),
@@ -206,7 +208,11 @@ const {
 	MessageInput,
 	QueryClient,
 	QueryClientProvider,
+	__resetStagedImagePreviews,
+	flushComposerDraftPersist,
 	hasPendingAttachmentIntake,
+	setImageRefsSupported,
+	stagedImagePreviewPromise,
 	useConversationInputStore,
 	useCanonicalSessionsStore: canonical,
 } = await import(bundlePath.href);
@@ -336,11 +342,11 @@ async function mount({
 	withWorkspace = false,
 	onWarm,
 } = {}) {
-	window.localStorage.clear();
-	useConversationInputStore.setState({ inputByConversation: {} });
 	await act(async () => {
 		root?.unmount();
 	});
+	window.localStorage.clear();
+	useConversationInputStore.setState({ inputByConversation: {} });
 	if (withWorkspace) {
 		canonical.setState({ sessions: [], drafts: {}, forgotten: {} });
 		canonical.getState().setActiveSession(destination);
@@ -525,6 +531,112 @@ for (const gesture of ["image paste", "mixed drop"]) {
 		assert.equal(canonical.getState().activeDraftKey, origin);
 	});
 }
+
+const RETARGET_TEAM = { kind: "team", name: "qa-team" };
+
+test("a delayed drop keeps even a blank retargeted draft separate from the team's saved draft", async (t) => {
+	const calls = [];
+	const origin = await mount({
+		withWorkspace: true,
+		onWarm: recordWarm(calls),
+	});
+	let saved;
+	await act(() => {
+		const store = canonical.getState();
+		saved = store.stageDraft(RETARGET_TEAM);
+		useConversationInputStore.getState().setComposerText(saved, "Team draft");
+		store.openDraft(origin);
+	});
+	setPathBridge(() => "");
+	const reads = deferredReaders(t);
+	await drop({ files: [rigFile("pending.png")] });
+	assert.equal(reads.length, 1);
+	assert.equal(hasPendingAttachmentIntake(origin), true);
+	assert.deepEqual(staged(origin), []);
+	assert.deepEqual(calls, []);
+
+	await act(() => canonical.getState().restageDraft(RETARGET_TEAM));
+	assert.equal(canonical.getState().activeDraftKey, origin);
+	assert.deepEqual(canonical.getState().drafts[origin].target, RETARGET_TEAM);
+	const result = "data:image/png;base64,AQIDBA==";
+	await act(() => reads[0].reader.onload({ target: { result } }));
+	assert.deepEqual(
+		staged(origin).map((chip) => chip.path),
+		[result],
+	);
+	assert.deepEqual(staged(saved), []);
+	assert.equal(
+		useConversationInputStore.getState().getCurrentInput(saved),
+		"Team draft",
+	);
+	assert.deepEqual(calls, [{ id: origin, paths: [result], pending: true }]);
+	assert.equal(hasPendingAttachmentIntake(origin), false);
+});
+
+test("a paste digest resolves to the retargeted draft, not the chat opened during upload, and survives reload", async () => {
+	const origin = await mount({ withWorkspace: true });
+	const receipt = Promise.withResolvers();
+	const calls = [];
+	setImageRefsSupported(true);
+	window.api.uploadAttachment = (request) => {
+		calls.push(request);
+		return receipt.promise;
+	};
+	try {
+		await pasteFile(
+			new NativeFile([new Uint8Array([1, 2, 3, 4])], "preview.png", {
+				type: "image/png",
+			}),
+		);
+		assert.deepEqual(
+			calls.map((call) => call.uploadKind),
+			["image"],
+		);
+		const [preview] = staged(origin);
+		assert.equal(preview.digest, undefined);
+		const upload = stagedImagePreviewPromise(preview.path);
+		assert.ok(upload, "the real clipboard preview is waiting for its receipt");
+
+		await act(() => canonical.getState().restageDraft(RETARGET_TEAM));
+		assert.equal(canonical.getState().activeDraftKey, origin);
+		assert.equal(staged(origin)[0]?.id, preview.id);
+		await switchAway();
+		const digest = "abcdef0123456789abcdef0123456789";
+		await act(async () => {
+			receipt.resolve({
+				success: true,
+				attachment: { digest, mime_type: "image/png", bytes: 4 },
+			});
+			assert.equal((await upload)?.digest, digest);
+		});
+		assert.deepEqual(staged(destination), []);
+		assert.equal(staged(origin)[0]?.digest, digest);
+		flushComposerDraftPersist();
+		const saved = JSON.parse(
+			window.localStorage.getItem("conversation-input-store"),
+		);
+		assert.deepEqual(
+			saved.state.inputByConversation[origin].attachments.map(
+				(chip) => chip.path,
+			),
+			[`artifact:${digest}`],
+		);
+		await act(() => {
+			useConversationInputStore.setState({ inputByConversation: {} });
+			return useConversationInputStore.persist.rehydrate();
+		});
+		await openOrigin(origin);
+		assert.deepEqual(
+			staged(origin).map((chip) => chip.path),
+			[`artifact:${digest}`],
+		);
+		assert.deepEqual(staged(destination), []);
+	} finally {
+		await act(() => __resetStagedImagePreviews());
+		setImageRefsSupported(false);
+		window.api.uploadAttachment = undefined;
+	}
+});
 
 test("overlapping file reads stay protected; failures neither warm nor leave a hold", async (t) => {
 	const calls = [];

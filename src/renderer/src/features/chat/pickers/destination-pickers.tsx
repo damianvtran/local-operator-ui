@@ -3277,11 +3277,9 @@ export const ProfilePicker: FC<PickerContext & { which: "team" | "agent" }> = ({
 		if (!selected) return;
 		if (draftMode) {
 			/*
-			 * The pick stages the identity on the pane's own draft — the same act
-			 * as the sidebar's "New chat with <team>", with the box's text
-			 * carried across the key flip by `restageDraft` (issue #780) — and
-			 * closes. Nothing is posted: there is no session to address, and the
-			 * create the first send performs carries the target.
+			 * The pick addresses the pane's own draft without moving its composer
+			 * (unlike opening another draft from the sidebar). Nothing is posted:
+			 * the first send's create carries the target.
 			 */
 			useCanonicalSessionsStore
 				.getState()
