@@ -11,6 +11,7 @@ import {
 	REVISED_TITLE,
 	assertPaneBox,
 	click,
+	closeFleetDrawerBeforeHandover,
 	openDrawerViaHeaderMenu,
 	untilRevisionRendered,
 	untilToastsGone,
@@ -317,6 +318,10 @@ const CHAT_COLUMN_INERT_ERR_RE = /chat-column must be inert/;
 const MISSING_FLEET_COVERED_ERR_RE = /fleet-covered must be in the receipt/;
 const GLASS_OVERLAY_ERR_RE = /must not wear the glass region marker/;
 const MENU_ITEM_TIMEOUT_RE = /header all-asks menu item: timed out \(false\)/;
+const UPDATES_SELECTED_TIMEOUT_RE =
+	/drawer updates tab selected: timed out \(false\)/;
+const HANDOVER_CLOSE_TIMEOUT_RE =
+	/ask drawer closed before handover: timed out \(false\)/;
 
 test("ChatHeader keeps the overflow All asks item reachable whenever fleetAsksHandler is wired", () => {
 	const header = readFileSync(
@@ -777,4 +782,301 @@ test("openDrawerViaHeaderMenu fails loudly when [data-header-all-asks] never mou
 		MENU_ITEM_TIMEOUT_RE,
 	);
 	assert.deepEqual(clicks, ["[data-conversation-actions]"]);
+});
+
+test("openDrawerViaHeaderMenu waits for aria-selected=true on Updates tab (menu and already-mounted paths)", async () => {
+	// 1. Opening via overflow menu where aria-selected flips asynchronously after the click.
+	const menuPath = fakeMenuCdp();
+	let postClickPolls = 0;
+	const delayedPress = async (cdp, selector) => {
+		if (selector === '[data-drawer-tab="updates"]') {
+			menuPath.clicks.push(selector);
+			// Leave updatesSelected false; it flips on the 3rd poll of the post-click wait.
+			return;
+		}
+		await menuPath.press(cdp, selector);
+	};
+	const asyncWait = async (check, label) => {
+		let last;
+		for (let i = 0; i < 5; i += 1) {
+			if (label === "drawer updates tab selected") {
+				postClickPolls += 1;
+				if (postClickPolls === 3) menuPath.state.updatesSelected = true;
+			}
+			last = await check();
+			if (last) return last;
+		}
+		throw new Error(`${label}: timed out (${JSON.stringify(last)})`);
+	};
+	await openDrawerViaHeaderMenu(menuPath.cdp, {
+		selectUpdates: true,
+		wait: asyncWait,
+		press: delayedPress,
+	});
+	assert.deepEqual(menuPath.clicks, [
+		"[data-conversation-actions]",
+		'[role="menuitem"][data-header-all-asks]',
+		'[data-drawer-tab="updates"]',
+	]);
+	assert.equal(postClickPolls, 3);
+	assert.equal(menuPath.state.updatesSelected, true);
+
+	// 2. Already mounted Updates tab: still waits until aria-selected becomes "true".
+	const mountedPath = fakeMenuCdp({
+		drawerOpen: true,
+		updatesMounted: true,
+		updatesSelected: false,
+	});
+	let mountedPolls = 0;
+	await openDrawerViaHeaderMenu(mountedPath.cdp, {
+		selectUpdates: true,
+		wait: async (check, label) => {
+			let last;
+			for (let i = 0; i < 5; i += 1) {
+				if (label === "drawer updates tab selected") {
+					mountedPolls += 1;
+					if (mountedPolls === 2) mountedPath.state.updatesSelected = true;
+				}
+				last = await check();
+				if (last) return last;
+			}
+			throw new Error(`${label}: timed out (${JSON.stringify(last)})`);
+		},
+		press: async (_cdp, selector) => {
+			mountedPath.clicks.push(selector);
+		},
+	});
+	assert.deepEqual(mountedPath.clicks, ['[data-drawer-tab="updates"]']);
+	assert.equal(mountedPolls, 2);
+	assert.equal(mountedPath.state.updatesSelected, true);
+
+	// 3. Fails cleanly if aria-selected never becomes "true".
+	const stuck = fakeMenuCdp({
+		drawerOpen: true,
+		updatesMounted: true,
+		updatesSelected: false,
+	});
+	await assert.rejects(
+		openDrawerViaHeaderMenu(stuck.cdp, {
+			selectUpdates: true,
+			wait: boundedWait(3),
+			press: async (_cdp, selector) => {
+				stuck.clicks.push(selector);
+			},
+		}),
+		UPDATES_SELECTED_TIMEOUT_RE,
+	);
+	assert.deepEqual(stuck.clicks, ['[data-drawer-tab="updates"]']);
+});
+
+/** Minimal fake CDP + DOM state machine for `closeFleetDrawerBeforeHandover`. */
+function fakeHandoverCdp({
+	drawerOpen = true,
+	closeOnEscape = false,
+	closeOnDomClick = false,
+	closeAfterPolls = 0,
+} = {}) {
+	const state = {
+		drawerOpen,
+		clicks: [],
+		keys: [],
+		domClicks: 0,
+		unmountPolls: 0,
+	};
+	const cdp = {
+		async evaluate(expression) {
+			const document = {
+				querySelector(selector) {
+					if (selector === "[data-ask-drawer]" && state.drawerOpen)
+						return { dataset: { askDrawer: "fleet" } };
+					if (
+						selector === '[data-tour-tag="close-asks-button"]' &&
+						state.drawerOpen
+					)
+						return {
+							click() {
+								state.domClicks += 1;
+								if (closeOnDomClick) state.drawerOpen = false;
+							},
+						};
+					return null;
+				},
+			};
+			return new Function("document", `return ${expression}`)(document);
+		},
+		async send(method, params) {
+			if (method === "Input.dispatchKeyEvent") {
+				state.keys.push({ type: params.type, key: params.key });
+				if (
+					closeOnEscape &&
+					params.type === "keyDown" &&
+					params.key === "Escape"
+				) {
+					state.drawerOpen = false;
+				}
+			}
+		},
+	};
+	const wait = async (check, label) => {
+		let last;
+		for (let i = 0; i < 4; i += 1) {
+			state.unmountPolls += 1;
+			if (closeAfterPolls > 0 && state.unmountPolls >= closeAfterPolls) {
+				state.drawerOpen = false;
+			}
+			last = await check();
+			if (last) return last;
+		}
+		throw new Error(`${label}: timed out (${JSON.stringify(last)})`);
+	};
+	return { state, cdp, wait };
+}
+
+test("closeFleetDrawerBeforeHandover is a no-op when no drawer is open", async () => {
+	const { state, cdp, wait } = fakeHandoverCdp({ drawerOpen: false });
+	const closed = await closeFleetDrawerBeforeHandover(cdp, {
+		wait,
+		press: async (_cdp, selector) => {
+			state.clicks.push(selector);
+		},
+	});
+	assert.equal(closed, false);
+	assert.deepEqual(state.clicks, []);
+	assert.deepEqual(state.keys, []);
+	assert.equal(state.domClicks, 0);
+	assert.equal(state.unmountPolls, 0);
+});
+
+test("closeFleetDrawerBeforeHandover clicks close-asks-button and waits for unmount", async () => {
+	const { state, cdp, wait } = fakeHandoverCdp({
+		drawerOpen: true,
+		closeAfterPolls: 3,
+	});
+	const closed = await closeFleetDrawerBeforeHandover(cdp, {
+		wait,
+		press: async (_cdp, selector) => {
+			state.clicks.push(selector);
+		},
+	});
+	assert.equal(closed, true);
+	assert.deepEqual(state.clicks, ['[data-tour-tag="close-asks-button"]']);
+	assert.deepEqual(state.keys, []);
+	assert.equal(state.domClicks, 0);
+	assert.equal(state.unmountPolls, 3);
+	assert.equal(state.drawerOpen, false);
+});
+
+test("closeFleetDrawerBeforeHandover falls back to Escape and direct button click when pointer press throws", async () => {
+	// Escape closes drawer -> DOM button click is skipped because button already unmounted.
+	const viaEscape = fakeHandoverCdp({
+		drawerOpen: true,
+		closeOnEscape: true,
+	});
+	const escapeClosed = await closeFleetDrawerBeforeHandover(viaEscape.cdp, {
+		wait: viaEscape.wait,
+		press: async () => {
+			throw new Error("obstructed during error teardown");
+		},
+	});
+	assert.equal(escapeClosed, true);
+	assert.deepEqual(viaEscape.state.keys, [
+		{ type: "keyDown", key: "Escape" },
+		{ type: "keyUp", key: "Escape" },
+	]);
+	assert.equal(viaEscape.state.domClicks, 0);
+	assert.equal(viaEscape.state.drawerOpen, false);
+
+	// Escape swallowed -> direct DOM click closes drawer and wait confirms unmount.
+	const viaDom = fakeHandoverCdp({
+		drawerOpen: true,
+		closeOnEscape: false,
+		closeOnDomClick: true,
+	});
+	const domClosed = await closeFleetDrawerBeforeHandover(viaDom.cdp, {
+		wait: viaDom.wait,
+		press: async () => {
+			throw new Error("obstructed during error teardown");
+		},
+	});
+	assert.equal(domClosed, true);
+	assert.equal(viaDom.state.keys.length, 2);
+	assert.equal(viaDom.state.domClicks, 1);
+	assert.equal(viaDom.state.drawerOpen, false);
+
+	// Stuck drawer -> times out loudly rather than handing back an open drawer.
+	const stuck = fakeHandoverCdp({ drawerOpen: true });
+	await assert.rejects(
+		closeFleetDrawerBeforeHandover(stuck.cdp, {
+			wait: stuck.wait,
+			press: async () => {
+				throw new Error("obstructed");
+			},
+		}),
+		HANDOVER_CLOSE_TIMEOUT_RE,
+	);
+});
+
+test("m5 stays below 936px overlay width before closing X and finally closes FleetAskDrawer before handover", () => {
+	const source = readFileSync(
+		new URL("./notifications-drawer-scene.mjs", import.meta.url),
+		"utf8",
+	);
+	const m5Start = source.indexOf("m5 - THE INERT LIFECYCLE");
+	const resize900 = source.indexOf("await zoomTo(1, 900, 900);", m5Start);
+	const beforeCloseState = source.indexOf(
+		"const beforeClose = await stateOf(cdp);",
+		resize900,
+	);
+	const beforeCloseMode = source.indexOf(
+		'activeSlot(beforeClose)?.mode,\n\t\t\t"overlay",',
+		beforeCloseState,
+	);
+	const beforeCloseInert = source.indexOf(
+		"const coveredBeforeClose = (beforeClose.covered ?? []).filter(",
+		beforeCloseMode,
+	);
+	const closeClick = source.indexOf(
+		`await click(cdp, '[data-tour-tag="close-asks-button"]');`,
+		beforeCloseInert,
+	);
+	const dockedResize = source.indexOf(
+		"await zoomTo(1, 1500, 900);",
+		closeClick,
+	);
+	assert.ok(
+		m5Start > 0 &&
+			resize900 > m5Start &&
+			beforeCloseState > resize900 &&
+			beforeCloseMode > beforeCloseState &&
+			beforeCloseInert > beforeCloseMode &&
+			closeClick > beforeCloseInert &&
+			dockedResize > closeClick,
+		"m5 must resize to 900x900 @ 1x and assert overlay mode + inert===true immediately before clicking close-asks-button",
+	);
+
+	const finallyStart = source.indexOf("} finally {", dockedResize);
+	const restoreSize = source.indexOf(
+		"await zoomTo(1, 1380, 900).catch(() => {});",
+		finallyStart,
+	);
+	const restoreLtr = source.indexOf(
+		"document.documentElement.dir === 'ltr'",
+		restoreSize,
+	);
+	const closeHandover = source.indexOf(
+		"await closeFleetDrawerBeforeHandover(cdp);",
+		restoreLtr,
+	);
+	const settleReel = source.indexOf(
+		"receipt.handover = await settleBackToReel();",
+		closeHandover,
+	);
+	assert.ok(
+		finallyStart > 0 &&
+			restoreSize > finallyStart &&
+			restoreLtr > restoreSize &&
+			closeHandover > restoreLtr &&
+			settleReel > closeHandover,
+		"finally must restore 1380x900 @ 1x + LTR direction and close FleetAskDrawer before settleBackToReel()",
+	);
 });

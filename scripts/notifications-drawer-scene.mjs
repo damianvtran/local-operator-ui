@@ -734,7 +734,65 @@ export async function openDrawerViaHeaderMenu(
 			))
 		)
 			await press(cdp, '[data-drawer-tab="updates"]');
+		await wait(
+			() =>
+				cdp.evaluate(
+					`document.querySelector('[data-drawer-tab="updates"]')?.getAttribute('aria-selected') === 'true'`,
+				),
+			"drawer updates tab selected",
+		);
 	}
+}
+
+/**
+ * Close the shell-mounted `FleetAskDrawer` (`[data-ask-drawer]`) before handing
+ * the window back to `#/notifications`.
+ *
+ * `FleetAskDrawer` lives in `ChatLayout` across routes (`chat-layout.tsx`), so
+ * navigating straight to `#/notifications` leaves a 640px docked drawer open
+ * beside the reel, squeezing `NotificationsPage` and breaking the caller's
+ * downstream negative controls. Uses the real close-X pointer gesture first,
+ * falling back to `Escape` and direct button activation if error teardown left
+ * an obstruction over the button, then waits for `[data-ask-drawer]` to unmount.
+ */
+export async function closeFleetDrawerBeforeHandover(
+	cdp,
+	{ wait = until, press = click } = {},
+) {
+	if (
+		!(await cdp.evaluate(
+			`Boolean(document.querySelector('[data-ask-drawer]'))`,
+		))
+	) {
+		return false;
+	}
+	try {
+		await press(cdp, '[data-tour-tag="close-asks-button"]');
+	} catch {
+		if (typeof cdp.send === "function") {
+			for (const type of ["keyDown", "keyUp"]) {
+				await cdp
+					.send("Input.dispatchKeyEvent", {
+						type,
+						key: "Escape",
+						code: "Escape",
+						windowsVirtualKeyCode: 27,
+						nativeVirtualKeyCode: 27,
+					})
+					.catch(() => {});
+			}
+		}
+		await cdp
+			.evaluate(
+				`(() => { const button = document.querySelector('[data-tour-tag="close-asks-button"]'); if (button) button.click(); return Boolean(button); })()`,
+			)
+			.catch(() => {});
+	}
+	await wait(
+		() => cdp.evaluate(`!document.querySelector('[data-ask-drawer]')`),
+		"ask drawer closed before handover",
+	);
+	return true;
 }
 
 /** Uses actual UI actions, real foreground guard, real HTTP receipts and store readback. */
@@ -747,10 +805,12 @@ export async function runDrawerRemediationScene({
 }) {
 	const receipt = { matrix: [], frames: [], transport: fixture.state.patches };
 	/* One owner for the window geometry, so the zoom a step says it used is the one
-	 * the receipt's own viewport measurement proves. */
-	const zoomTo = (factor) =>
+	 * the receipt's own viewport measurement proves. Sets content size BEFORE zoom
+	 * so dropping from 2x to 1x at a narrow width (e.g. 900x900 in m5) never flashes
+	 * through a wider 1x layout that would trigger sidebar-yield docking. */
+	const zoomTo = (factor, width = 1000, height = 900) =>
 		nodeCdp.evaluate(
-			`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.setContentSize(1000,900);w.webContents.setZoomFactor(${factor});return {zoom:w.webContents.getZoomFactor(),size:w.getContentSize()}})()`,
+			`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.setContentSize(${width},${height});w.webContents.setZoomFactor(${factor});return {zoom:w.webContents.getZoomFactor(),size:w.getContentSize()}})()`,
 		);
 	const capture = async (label) => {
 		const state = await stateOf(cdp);
@@ -795,7 +855,7 @@ export async function runDrawerRemediationScene({
 			return await until(
 				() =>
 					cdp.evaluate(
-						`(() => { const rows = document.querySelectorAll('[data-notification-row]').length; return location.hash === '#/notifications' && rows > 0 ? { hash: location.hash, rows } : null; })()`,
+						`(() => { const rows = document.querySelectorAll('[data-notification-row]').length; const drawerOpen = Boolean(document.querySelector('[data-ask-drawer]')); const dir = document.documentElement.dir; return location.hash === '#/notifications' && rows > 0 && !drawerOpen && dir === 'ltr' ? { hash: location.hash, rows, drawerOpen, dir } : null; })()`,
 					),
 				"the notifications reel drawn after the route restore",
 			);
@@ -803,7 +863,7 @@ export async function runDrawerRemediationScene({
 			/* Name what was on screen, so the artifact answers this without a rerun. */
 			const seen = await cdp
 				.evaluate(
-					`(() => ({ hash: location.hash, rows: document.querySelectorAll('[data-notification-row]').length, alert: Boolean(document.querySelector('[role="alert"]')) }))()`,
+					`(() => ({ hash: location.hash, rows: document.querySelectorAll('[data-notification-row]').length, drawerOpen: Boolean(document.querySelector('[data-ask-drawer]')), dir: document.documentElement.dir, alert: Boolean(document.querySelector('[role="alert"]')) }))()`,
 				)
 				.catch(() => null);
 			throw new Error(
@@ -1217,10 +1277,41 @@ export async function runDrawerRemediationScene({
 				true,
 				`${box.tag} must be inert while the sheet is up`,
 			);
-		/* Back to 1x before the press: the X must be a hit-testable control, and the row
-		 * is still overlay at 1000x900, so the claim the round is about holds. */
-		await zoomTo(1);
+		/* Back to 1x at 900x900 before pressing X: with PANEL_RAIL_WIDTH_PX = 0,
+		 * 1000x900 crosses the 936px sidebar-yield threshold (sidebar yields to 56px,
+		 * rowW = 944px >= 880px -> docked) and would clear `inert` before X is clicked.
+		 * Resizing to 900x900 BEFORE resetting zoom to 1 keeps the drawer in overlay
+		 * throughout (colW = 260, rowW = 640 -> overlay, scrimmed, inert === true). */
+		await zoomTo(1, 900, 900);
+		await until(
+			() => cdp.evaluate("Math.abs(window.innerWidth - 900) <= 10"),
+			"900px 1x overlay viewport",
+		);
 		await pause(300);
+		const beforeClose = await stateOf(cdp);
+		assert.ok(
+			beforeClose.viewport.width < 936,
+			`m5 must stay below the 936px sidebar-yield threshold before closing, got ${JSON.stringify(beforeClose.viewport)}`,
+		);
+		assert.equal(
+			activeSlot(beforeClose)?.mode,
+			"overlay",
+			"at 900x900 @ 1x the drawer must remain in overlay immediately before clicking close X",
+		);
+		const coveredBeforeClose = (beforeClose.covered ?? []).filter(
+			(box) => box.tag === "fleet-covered" || box.tag === "chat-column",
+		);
+		assert.ok(
+			coveredBeforeClose.some((box) => box.tag === "fleet-covered") &&
+				coveredBeforeClose.some((box) => box.tag === "chat-column"),
+			"the pre-close inert check needs both fleet-covered and chat-column in the receipt",
+		);
+		for (const box of coveredBeforeClose)
+			assert.equal(
+				box.inert,
+				true,
+				`${box.tag} must still be inert immediately before clicking close X`,
+			);
 		await click(cdp, '[data-tour-tag="close-asks-button"]');
 		await until(
 			() => cdp.evaluate(`!document.querySelector('[data-ask-drawer]')`),
@@ -1240,10 +1331,12 @@ export async function runDrawerRemediationScene({
 				false,
 				`${box.tag} must be live again once the sheet closes`,
 			);
-		await nodeCdp.evaluate(
-			`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.webContents.setZoomFactor(1);w.setContentSize(1500,900);return true})()`,
+		await zoomTo(1, 1500, 900);
+		await until(
+			() => cdp.evaluate("window.innerWidth >= 1200"),
+			"1500px docked viewport",
 		);
-		await pause(400);
+		await pause(300);
 		await openDrawerViaHeaderMenu(cdp, {
 			drawerLabel: "ask drawer reopened docked",
 		});
@@ -1253,6 +1346,20 @@ export async function runDrawerRemediationScene({
 			"docked",
 			"a 1500px window must dock the drawer, so the round proves the mode flip",
 		);
+		const coveredDocked = (dockedFrame.covered ?? []).filter(
+			(box) => box.tag === "fleet-covered" || box.tag === "chat-column",
+		);
+		assert.ok(
+			coveredDocked.some((box) => box.tag === "fleet-covered") &&
+				coveredDocked.some((box) => box.tag === "chat-column"),
+			"the docked inert check needs both fleet-covered and chat-column in the receipt",
+		);
+		for (const box of coveredDocked)
+			assert.equal(
+				box.inert,
+				false,
+				`${box.tag} must stay live when the drawer reopens docked`,
+			);
 		receipt.result = "PASS";
 	} catch (error) {
 		receipt.result = "FAIL";
@@ -1272,18 +1379,21 @@ export async function runDrawerRemediationScene({
 			join(out, "drawer-remediation.json"),
 			JSON.stringify(receipt, null, 2),
 		);
-		// Leave the original off-screen/blur negatives on their original reel and scale.
+		// Leave the original off-screen/blur negatives on their original reel,
+		// LTR direction, and 1380x900 scale, with the shell-mounted FleetAskDrawer closed.
 		await cdp
 			.evaluate(
 				`window.api.desktop.request({op:'settings.edit',key:'language',value:'en'})`,
 			)
 			.catch(() => {});
-		await nodeCdp
-			.evaluate(
-				`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.webContents.setZoomFactor(1);w.setContentSize(1380,900);return true})()`,
-			)
-			.catch(() => {});
+		await zoomTo(1, 1380, 900).catch(() => {});
 		try {
+			await until(
+				() => cdp.evaluate(`document.documentElement.dir === 'ltr'`),
+				"LTR direction restored before handover",
+				15_000,
+			);
+			await closeFleetDrawerBeforeHandover(cdp);
 			receipt.handover = await settleBackToReel();
 		} catch (error) {
 			handoverError = error;
