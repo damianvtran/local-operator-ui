@@ -32,7 +32,7 @@ const bundle = await build({
 			'export { runsOf, closingAnswerIds, buildRows, ledgerName } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { foldRuns } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { isQuietTurnCall } from "./src/renderer/src/features/chat/canonical/turn-segments";',
-			'export { applyEvent, applyHistoryPage, applyHistorySpan, appendPendingUser, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { applyEvent, applyHistoryPage, applyHistorySpan, applyLiveSeed, appendPendingUser, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";',
 		].join("\n"),
 		resolveDir: ROOT,
@@ -83,6 +83,7 @@ const {
 	applyHistorySpan,
 	appendPendingUser,
 	applyEvent,
+	applyLiveSeed,
 	EMPTY_TRANSCRIPT,
 	visibleRecords,
 	quietGroupClauseFacts,
@@ -872,6 +873,80 @@ test("a liveness dip cannot settle a run whose own rows say a tool is still runn
 		planOf(settled, false).runs[0].segments[1].active,
 		false,
 		"once the rows settle, active flips false",
+	);
+});
+
+test("a warm idle snapshot retires the orphaned thinking bar, not a long-running call", () => {
+	const startedAt = TS + 1_000;
+	const muchLater = startedAt + 3_932_000;
+	const frame = (seq) => ({ epoch: "thinking-fixture", seq });
+	let state = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "agent_start", generation: 7 },
+		TS,
+		{ frame: frame(1) },
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "message_start",
+			message: { role: "user", id: "request", content: "Check the reviews." },
+		},
+		TS,
+		{ frame: frame(2) },
+	);
+	const start = {
+		type: "tool_execution_start",
+		tool_call_id: "wait-for-reviews",
+		tool_name: "wait",
+		args: { intent: "Collecting pending review and repair results" },
+		started_at_epoch: startedAt / 1_000,
+	};
+	state = applyEvent(state, start, startedAt, { frame: frame(3) });
+	const active = (transcript, live) =>
+		collapsePlan(buildRows(transcript.records, []), {
+			live,
+			watchedRunId: "request",
+		})
+			.runs.flatMap((run) => run.segments)
+			.some((segment) => segment.active);
+	const frontend = {
+		streaming: true,
+		generation: 7,
+		live_events: [start],
+		activity_started_at: TS / 1_000,
+	};
+	const idleFrontend = {
+		...frontend,
+		streaming: false,
+		live_events: [],
+		activity_started_at: null,
+	};
+	const stillWorking = applyLiveSeed(state, frontend, muchLater, frame(4));
+	assert.equal(stillWorking.records.at(-1).startedAt, startedAt);
+	assert.equal(
+		active(stillWorking, true),
+		true,
+		"a genuine long wait is still active",
+	);
+	assert.equal(
+		active(stillWorking, false),
+		true,
+		"a renderer liveness dip alone proves nothing",
+	);
+
+	// Miss both the tool end and agent end. This is the owner snapshot the
+	// renderer sees when it reconnects, without a usable history tail yet.
+	const idle = applyLiveSeed(stillWorking, idleFrontend, muchLater, frame(5));
+	assert.equal(
+		active(idle, false),
+		false,
+		"the idle snapshot discharges the bar's running claim",
+	);
+	assert.equal(
+		idle.records.at(-1).toolCallId,
+		"wait-for-reviews",
+		"the tool remains in the ledger",
 	);
 });
 

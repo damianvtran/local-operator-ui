@@ -93,6 +93,7 @@ import {
 	pageOrphanResults,
 	pagePassedOldestStart,
 	queuedAskEngineLive,
+	reconcileIdleFrontend,
 	reconcileLimit,
 	reconcileWalkDone,
 	removeRecord,
@@ -5983,6 +5984,14 @@ export function useCanonicalSessionStream(
 								// position — a later replay of an older frame is then refused
 								// rather than appended (see the reducer's cursor gate).
 								{ epoch: frame.epoch, seq: frame.seq },
+								{
+									ownerAuthority:
+										!snapshot.cold &&
+										!snapshot.attaching &&
+										Boolean(snapshot.frontend.epoch) &&
+										snapshot.frontend.epoch ===
+											snapshot.frontend.snapshot.epoch,
+								},
 							);
 							if (markHud) {
 								performance.mark("lop:open:seed:end");
@@ -6255,6 +6264,22 @@ export function useCanonicalSessionStream(
 								Object.keys(carriedMeta).length > 0
 									? { ...mergedFrontend, ...carriedMeta }
 									: mergedFrontend;
+							// The producer publishes the clock retirement with the idle edge.
+							// Read both from THIS accepted delta, never from stale held/merged
+							// values on an unrelated update or a bare streaming dip.
+							const transcript =
+								!nextCold &&
+								!nextAttaching &&
+								!update.degraded &&
+								!update.paused &&
+								nextFrontend.epoch === update.epoch &&
+								changes.streaming === false &&
+								changes.activity_started_at === null
+									? reconcileIdleFrontend(next.transcript, nextFrontend, {
+											epoch: frame.epoch,
+											seq: frame.seq,
+										})
+									: next.transcript;
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
 							if (rollover) next = replaceHistorySource(next);
@@ -6265,6 +6290,7 @@ export function useCanonicalSessionStream(
 								contextCarried: false,
 								ownerEpoch: rollover ? update.epoch : next.ownerEpoch,
 								frontend: nextFrontend,
+								transcript,
 								attaching: nextAttaching,
 								paintBusy:
 									nextAttaching && nextFrontend.streaming !== true
@@ -6361,10 +6387,10 @@ export function useCanonicalSessionStream(
 						 * (and must) reject as stale, leaving a mounted viewer on the
 						 * directory the session has already left (backend review R4).
 						 *
-						 * It replaces the PAINT PROJECTION and nothing else: `history`,
-						 * `transcript`, the durable rows, hydration and the subscription id
-						 * all survive, because this spreads them rather than rebuilding the
-						 * view. `cold` comes from the frame too - it is the facade's ACTUAL
+						 * It replaces the PAINT PROJECTION: history, durable rows, hydration
+						 * and the subscription id all survive. The accepted warm owner can
+						 * still retire an in-memory running claim it says is no longer true.
+						 * `cold` comes from the frame too - it is the facade's ACTUAL
 						 * cold status at publish time, which is what a cold move changes.
 						 *
 						 * Attention still goes through the receipt-revision helper: the paint
@@ -6429,6 +6455,17 @@ export function useCanonicalSessionStream(
 								},
 								ownerEpoch: replaced.epoch,
 								cold: frame.payload.cold,
+								transcript:
+									!frame.payload.cold &&
+									!frame.payload.attaching &&
+									replaced.epoch &&
+									replaced.epoch === replaced.snapshot.epoch
+										? reconcileIdleFrontend(
+												next.transcript,
+												replaced.snapshot,
+												{ epoch: frame.epoch, seq: frame.seq },
+											)
+										: next.transcript,
 								...(next.liveUpdatesPaused
 									? {
 											liveUpdatesPaused: false,

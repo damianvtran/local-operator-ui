@@ -1677,6 +1677,78 @@ test("a receipt gap keeps the answer being written, and a mid-turn join agrees w
 	);
 });
 
+test("an accepted owner idle update settles orphaned work without treating a bare false as an end", async () => {
+	const rows = [userRow("wait-request", 100, "Check the reviews.")];
+	reset({ transcript: makeTranscript(rows) });
+	const panel = await mount();
+	deliver(openFrame(1, true));
+	deliver(snapshotFrame(2, { cursor: rows[0].id, entries: rows }));
+	const patch = (seq, sequence, changes, epoch = "owner-epoch") => ({
+		...eventFrame(seq, { sequence, epoch, changes }),
+		type: "frontend.update",
+	});
+	const start = {
+		type: "tool_execution_start",
+		tool_call_id: "wait-in-flight",
+		tool_name: "wait",
+		intent: "Collecting pending review and repair results",
+		started_at_epoch: 101,
+	};
+	const tool = () => panel.row(`tool:${start.tool_call_id}`);
+	const idle = { streaming: false, activity_started_at: null };
+	const answer = "partial-answer";
+	deliver(eventFrame(3, start));
+	deliver(
+		eventFrame(4, liveFrame("message_update", answer, { delta: "Partial" })),
+	);
+	deliver(patch(5, 3, { streaming: false }));
+	await pump();
+	assert.equal(panel.readings().streaming, false);
+	assert.equal(tool().phase, "running", "a bare false is not an end receipt");
+
+	deliver(patch(6, 2, idle));
+	deliver(patch(7, 4, idle, "superseded-owner"));
+	await pump();
+	assert.equal(
+		tool().phase,
+		"running",
+		"rejected owner epochs and sequences cannot settle a row",
+	);
+
+	deliver(patch(8, 4, idle));
+	await pump();
+	assert.equal(panel.readings().activity_started_at, null);
+	assert.equal(
+		tool().phase,
+		"done",
+		"the accepted idle proof settles the open tool without an agent_end",
+	);
+	assert.equal(tool().durationS, null);
+	assert.equal(tool().isError, false);
+	assert.equal(panel.row(answer).streaming, false);
+	assert.equal(panel.row(answer).text, "Partial");
+	assert.ok(
+		panel.row(answer).truncated,
+		"idle does not attest that the answer is complete",
+	);
+	assert.equal(panel.row(answer).settledAt, undefined);
+	deliver(
+		eventFrame(
+			9,
+			liveFrame("message_end", answer, {
+				message: {
+					id: answer,
+					role: "assistant",
+					content: [{ type: "text", text: "Partial, then complete." }],
+				},
+			}),
+		),
+	);
+	await pump();
+	assert.equal(panel.row(answer).text, "Partial, then complete.");
+	assert.equal(panel.row(answer).truncated, undefined);
+});
+
 test("a snapshot whose page already reaches the painted tail costs no history read", async () => {
 	/*
 	 * The page's newest entry is an ASSISTANT row on purpose: a durable tool row
