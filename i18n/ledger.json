@@ -9558,8 +9558,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "7d6e780253f40f5b7028f10969d28e97d3ab3095f74d0ebee56e02c3268b6c83",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "b795b86b3618da30c06ff0105ae387051eb3a347af865b3fab166dc237631b27",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -9569,20 +9569,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-11",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "038190a408cf",
+					"instance": "2b07dd171228-library-blended-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/038190a408cf.json",
-					"receipt_sha256": "0eaf7148149f5d0afa31538b8225d9c864f6e5b0fa89e2478da7491e7e66452c",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/es/ui.library/038190a408cf/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-es.json",
+					"receipt_sha256": "7585957cedf7a634c63d368c0ba954381e76eeb6f2f50ea621f106b35a4c73bd",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -9691,6 +9691,30 @@
 							"receipt": "i18n/receipts/1aaf6eb1954d.json",
 							"receipt_sha256": "0718488e091db363e12b2e80f144d2ea997024390aeeb6579a22ab519853d42a",
 							"scope": "PR #1851 @ 8a9ce1f808c: 20 new keys (kind.*, tag_category.*, preview.unsupported_generic); legacy keys consistency-only"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "7d6e780253f40f5b7028f10969d28e97d3ab3095f74d0ebee56e02c3268b6c83",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "038190a408cf",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/038190a408cf.json",
+							"receipt_sha256": "0eaf7148149f5d0afa31538b8225d9c864f6e5b0fa89e2478da7491e7e66452c",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/es/ui.library/038190a408cf/verify.log"
 						}
 					],
 					"status": "audited"
@@ -25008,8 +25032,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "5074ab4b22211858f57cd6afdac5df3c3e4605e7b76a289bc18dc3cd530f7012",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "b9b9b4b1b575bca0e738406eca7645f5dd974f14045c024585ee4cf5cba5820d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -25019,20 +25043,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-11",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "430117b1a63a",
+					"instance": "2b07dd171228-library-blended-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/430117b1a63a.json",
-					"receipt_sha256": "5b20220d5396d696835c378e258b5deecf66fd90b0450bdf907337b37adcbe78",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/fr/ui.library/430117b1a63a/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-fr.json",
+					"receipt_sha256": "80e09eb6e2c4657c120479163bee6e7ee7bcd73ba68c2bca528e1b5079a2dbf3",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -25141,6 +25165,30 @@
 							"receipt": "i18n/receipts/7c6a1a31a0fb.json",
 							"receipt_sha256": "8a661421ba5e2b9b47a98c595a0d0a5d027348a376b0c24b14c91218a6ad1d51",
 							"scope": "PR #1851 @ 8a9ce1f808c: 20 new keys (kind.*, tag_category.*, preview.unsupported_generic); legacy keys consistency-only"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "5074ab4b22211858f57cd6afdac5df3c3e4605e7b76a289bc18dc3cd530f7012",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "430117b1a63a",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/430117b1a63a.json",
+							"receipt_sha256": "5b20220d5396d696835c378e258b5deecf66fd90b0450bdf907337b37adcbe78",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/fr/ui.library/430117b1a63a/verify.log"
 						}
 					],
 					"status": "audited"
@@ -40507,8 +40555,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "7abde0bcc24bc9de6ac577bc49f94c11da3f78b6f6be9c4819fa9a42c59f2397",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "13356c20ab52f2362b9670cc978e49b06782a7aca9efb21071fa5d68f8a1727a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -40518,20 +40566,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "c3a0aa29dee6",
+					"model": "google/gemini",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "2b07dd171228-library-blended-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/c3a0aa29dee6.json",
-					"receipt_sha256": "2633e61feb5efe87d0f16d3fdd34680abb27a40cae918470727b496205370df5",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/hi/ui.library/c3a0aa29dee6/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-hi.json",
+					"receipt_sha256": "03c398c5b24f7bda724b889c7d6df64420fb563a56b2f8c5285ac42dea13c4cf",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -40664,6 +40712,30 @@
 							"receipt": "i18n/receipts/5d845498f5c6.json",
 							"receipt_sha256": "72b240c23376ba05241735ca82e132eae3827a85ecaf2ab3567a7790677de042",
 							"scope": "PR #1851 @ 8a9ce1f808c: 20 new keys (kind.*, tag_category.*, preview.unsupported_generic); legacy keys consistency-only"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "7abde0bcc24bc9de6ac577bc49f94c11da3f78b6f6be9c4819fa9a42c59f2397",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "c3a0aa29dee6",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/c3a0aa29dee6.json",
+							"receipt_sha256": "2633e61feb5efe87d0f16d3fdd34680abb27a40cae918470727b496205370df5",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/hi/ui.library/c3a0aa29dee6/verify.log"
 						}
 					],
 					"status": "audited"
@@ -55664,8 +55736,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "fdfda5bc8bd1b801880b9d023d331a638f09919c7a6325dc5ae4226c59b5acdc",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "00b448521b0646ff9bb38fc3766d7bd977020538b3f5a36f10e94b87751bcbe5",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -55675,20 +55747,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-11",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "47c96c4bfbc3",
+					"instance": "2b07dd171228-library-blended-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/47c96c4bfbc3.json",
-					"receipt_sha256": "6c54dda6f1f60634d666a3caf080b21841c303cc2f9793b227287904849ec0e4",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ru/ui.library/47c96c4bfbc3/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-ru.json",
+					"receipt_sha256": "08dbf524f3a710f2e9436b3be53d13f61174902caf5421e74ec53e6f1a68d9d4",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -55797,6 +55869,30 @@
 							"receipt_sha256": "af17beddba6d6cb8d0d3176192ef542b9a6da602f8be5e7c287d7f2368eab005",
 							"scope": "PR #1851 delta @ f04035bc3cb: revised tag_category.custom only; remaining keys consistency-only",
 							"note": "Delta over round 1: tag_category.custom shortened (Пользовательские→Произвольные) after width findings; round-1 audits kept as evidence, not bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "fdfda5bc8bd1b801880b9d023d331a638f09919c7a6325dc5ae4226c59b5acdc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "47c96c4bfbc3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/47c96c4bfbc3.json",
+							"receipt_sha256": "6c54dda6f1f60634d666a3caf080b21841c303cc2f9793b227287904849ec0e4",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ru/ui.library/47c96c4bfbc3/verify.log"
 						}
 					],
 					"status": "audited"
@@ -71004,8 +71100,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "5080a03b074992f75d8644a305b2e3d4fbf1d2fc3dec8c5defe7031fe710bb26",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "2642bf1e1f8d8b68db8589c7633d8e91bf2d1de689608f57de037a5b3c6aac18",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -71015,20 +71111,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-11",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "b74a8f46648f",
+					"instance": "2b07dd171228-library-blended-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b74a8f46648f.json",
-					"receipt_sha256": "ca120719e2db6fd8698b75eb6f8aed3378b0df0cce9931d9198877f343f42f77",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ur/ui.library/b74a8f46648f/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-ur.json",
+					"receipt_sha256": "c1b3e78bafe1baff553f2ccdea19392245f134a10f7591e1a876ee19cbd7d0d8",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -71161,6 +71257,30 @@
 							"receipt": "i18n/receipts/c8a7dd7d9268.json",
 							"receipt_sha256": "c3ae7063e847105aec71d8a046ab90ddeaeee9a91cf734ae93b1543684c200e0",
 							"scope": "PR #1851 @ 8a9ce1f808c: 20 new keys (kind.*, tag_category.*, preview.unsupported_generic); legacy keys consistency-only"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "5080a03b074992f75d8644a305b2e3d4fbf1d2fc3dec8c5defe7031fe710bb26",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "b74a8f46648f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b74a8f46648f.json",
+							"receipt_sha256": "ca120719e2db6fd8698b75eb6f8aed3378b0df0cce9931d9198877f343f42f77",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ur/ui.library/b74a8f46648f/verify.log"
 						}
 					],
 					"status": "audited"
@@ -86325,8 +86445,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "b6ee97c14d9dabac3ce455c679e44395cf8d235f520c9159661b81999b8e2517",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "7331795b18c52b21dadbd72564bcc8222db78ef118c6f9f2aaf8c0f18cbd140b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -86336,20 +86456,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-11",
-					"result": "clean-with-findings",
-					"instance": "db2300288a4e",
+					"model": "google/gemini",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "2b07dd171228-library-blended-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 2
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/db2300288a4e.json",
-					"receipt_sha256": "146adc4589697e990a621c395fdc437ca45c78eb3c043393c6421df619a20f38",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/vi/ui.library/db2300288a4e/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-vi.json",
+					"receipt_sha256": "3eb51f447b9e8adf52608ea1473fcb686560d9813e4ff913dc3b8e34f79c6989",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -86459,6 +86579,30 @@
 							"receipt": "i18n/receipts/4c1343f350ef.json",
 							"receipt_sha256": "5d884185eed7879a4065cedbce1f1b0fc0e3d4bd2a3b6a586a6c2f976b2a13f7",
 							"scope": "PR #1851 @ 8a9ce1f808c: 20 new keys (kind.*, tag_category.*, preview.unsupported_generic); legacy keys consistency-only"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "b6ee97c14d9dabac3ce455c679e44395cf8d235f520c9159661b81999b8e2517",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-11",
+							"result": "clean-with-findings",
+							"instance": "db2300288a4e",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 2
+							},
+							"receipt": "i18n/receipts/db2300288a4e.json",
+							"receipt_sha256": "146adc4589697e990a621c395fdc437ca45c78eb3c043393c6421df619a20f38",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/vi/ui.library/db2300288a4e/verify.log"
 						}
 					],
 					"status": "audited"
@@ -102377,8 +102521,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.library",
-			"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
-			"target_sha256": "d7e044a2d086aea98fc1c6efba5f487152f4846d7d2621cbb96722c6f1a21277",
+			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+			"target_sha256": "b81fea9fedcc25064500e766ffd9fc8b840aee82ddb03ac75a623563b0f987eb",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -102388,20 +102532,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-11",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "dc18aac381f5",
+					"instance": "2b07dd171228-library-blended-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dc18aac381f5.json",
-					"receipt_sha256": "348cc9d80ecece920537a7085922ee5a5aef540e23059ed21a431e42f06f85af",
-					"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
-					"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/zh-CN/ui.library/dc18aac381f5/verify.log"
+					"receipt": "i18n/receipts/2b07dd171228-library-blended-zh-CN.json",
+					"receipt_sha256": "3c9d83eb1313308014329c3fdc69eeb1be6a99073a08f3f5ca0db25032d04047",
+					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 				}
 			],
 			"status": "audited",
@@ -102512,6 +102656,30 @@
 							"receipt_sha256": "078f72cfd237fef7aec9f94005a43144a0ff00bfdb2f6645e4a2d33c4ffbcdf4",
 							"scope": "PR #1851 delta @ f04035bc3cb: revised tag_category.type only; remaining keys consistency-only",
 							"note": "Resolves the round-1 MAJOR (tag_category.type 类型 = corpus word for Kind): value revised to 种类; round-1 audits kept as evidence, not bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "39d053e0e00464bc6166a022d6718ac6dbe19bfb5ff2db9497d1ae06a78f4444",
+					"target_sha256": "d7e044a2d086aea98fc1c6efba5f487152f4846d7d2621cbb96722c6f1a21277",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-11",
+							"result": "clean",
+							"instance": "dc18aac381f5",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dc18aac381f5.json",
+							"receipt_sha256": "348cc9d80ecece920537a7085922ee5a5aef540e23059ed21a431e42f06f85af",
+							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
+							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/zh-CN/ui.library/dc18aac381f5/verify.log"
 						}
 					],
 					"status": "audited"

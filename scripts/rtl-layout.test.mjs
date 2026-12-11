@@ -104,10 +104,11 @@ test("deferred overlays and sheets use logical inline edges", () => {
 		"src/renderer/src/features/chat/components/chat-options-sidebar.tsx",
 	);
 	assert.match(options, /<SheetContent\s+side="end"/);
-	const library = source(
-		"src/renderer/src/features/library/components/library-page.tsx",
+	const infoDrawer = source(
+		"src/renderer/src/features/library/components/library-info-drawer.tsx",
 	);
-	assert.match(library, /<SheetContent\s+side="start"/);
+	assert.match(infoDrawer, /\bborder-s\b/);
+	assert.match(infoDrawer, /\btext-end\b/);
 });
 
 test("update cards, floating alerts and filter rows mirror", () => {
@@ -122,10 +123,20 @@ test("update cards, floating alerts and filter rows mirror", () => {
 	assert.match(alert, /fixed end-4 bottom-4/);
 	assert.match(alert, /relative pe-10/);
 	const filters = source(
-		"src/renderer/src/features/library/components/library-filter-rail.tsx",
+		"src/renderer/src/features/library/components/library-filters-popover.tsx",
 	);
 	assert.match(filters, /text-start text-body-sm/);
-	assert.match(filters, /indent && "ps-6"/);
+	assert.match(filters, /indent && "ps-5"/);
+	const toolbar = source(
+		"src/renderer/src/features/library/components/library-toolbar.tsx",
+	);
+	assert.match(toolbar, /\bms-auto\b/);
+	assert.match(toolbar, /\bps-8 pe-7\b/);
+	const card = source(
+		"src/renderer/src/features/library/components/library-card.tsx",
+	);
+	assert.match(card, /rtl:group-hover:\[mask-image:linear-gradient\(to_left/);
+	assert.match(card, /\btop-1\.5 end-1\.5\b/);
 });
 
 test("shell tooltips and directional icons follow the inline axis", () => {

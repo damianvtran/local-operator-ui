@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "Source",
 	"ui.library.tag_category.status": "Status",
 	"ui.library.tag_category.topic": "Topic",
-	"ui.library.tag_category.type": "Type"
+	"ui.library.tag_category.type": "Type",
+	"ui.library.card.lines": "{count, plural, one {{count} line} other {{count} lines}}",
+	"ui.library.card.pages": "{count, plural, one {{count} page} other {{count} pages}}",
+	"ui.library.card.sheets": "{count, plural, one {{count} sheet} other {{count} sheets}}",
+	"ui.library.card.slides": "{count, plural, one {{count} slide} other {{count} slides}}",
+	"ui.library.librarian.pause": "Pause",
+	"ui.library.librarian.resume": "Resume",
+	"ui.library.page.clear_search": "Clear search",
+	"ui.library.preview.conversations": "Conversations",
+	"ui.library.preview.dimensions": "Dimensions",
+	"ui.library.preview.info": "Info",
+	"ui.library.preview.info_panel": "Asset details",
+	"ui.library.preview.location": "Location"
 }

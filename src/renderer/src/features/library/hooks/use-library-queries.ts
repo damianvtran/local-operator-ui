@@ -1,14 +1,6 @@
-import { t } from "@shared/i18n";
 /**
- * The Library's data layer: reads, writes, byte fetches and the chat
- * association, all over the frozen `library.*` desktop ops.
- *
- * THE KEY HIERARCHY IS ONE PREFIX (`["desktop", "library"]`), so every write
- * invalidates the listing, the detail, the tag vocabulary and the Librarian
- * status together - the four documents a library edit can change. A narrower
- * key per surface would let the rail's tag counts disagree with the detail's
- * chips after one rename, which is the class of drift the projects data layer
- * documents at its own keys.
+ * The Library's data layer: reads, writes, cached byte fetches, prefetching,
+ * and chat associations over the frozen `library.*` desktop ops.
  *
  * `enabled` IS AN INPUT, not a derivation: the page owns the capability gate,
  * and a read fired before that answer arrives would 404 against an older
@@ -19,26 +11,29 @@ import { t } from "@shared/i18n";
  * travel to `library.list`; the renderer never re-filters the answer, because a
  * cursor page is not the catalog and a client predicate over it would make a
  * result count describe the page rather than the query.
+ *
+ * SCOPED INVALIDATION: Single-asset writes (favorite, lock, rename,
+ * description, chat link) patch `detail(id)` and matching rows across cached
+ * list pages in place, invalidating only queries whose membership or ordering
+ * actually depends on the mutated field instead of nuking `["desktop", "library"]`.
  */
 
-import { peaksFrom } from "@features/chat/canonical/use-waveform";
 import {
 	retryDesktopMutation,
 	retryDesktopQuery,
 } from "@shared/api/local-operator/backend-error";
-import {
-	desktopMedia,
-	desktopResult,
-} from "@shared/api/local-operator/desktop-api";
+import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import { t } from "@shared/i18n";
 import {
 	type InfiniteData,
 	type QueryClient,
+	keepPreviousData,
 	useInfiniteQuery,
 	useMutation,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type {
 	DesktopLibrarianStatus,
 	DesktopLibraryAsset,
@@ -47,12 +42,29 @@ import type {
 	DesktopLibraryTag,
 	DesktopLibraryUpdateFields,
 } from "../../../../../shared/desktop-control-contract";
-import type { LibraryListFilters } from "../library-model";
-import { organizedParam } from "../library-model";
+import {
+	type LibraryListFilters,
+	NO_LIBRARY_FILTERS,
+	organizedParam,
+} from "../library-model";
+import {
+	DEFAULT_THUMBNAIL_WIDTH,
+	acquireLibraryThumbnailUrl,
+	fetchLibraryWaveformPeaks,
+	peekLibraryContent,
+	peekLibraryThumbnail,
+	peekLibraryWaveform,
+	requestLibraryContent,
+	requestLibraryThumbnail,
+	requestLibraryWaveform,
+} from "./library-media-cache";
+
+export const LIBRARY_FILTER_STORAGE_KEY = "library-filters";
 
 /** Every library document hangs off this prefix. */
 export const libraryKeys = {
 	all: ["desktop", "library"] as const,
+	lists: ["desktop", "library", "list"] as const,
 	list: (filters: LibraryListFilters) =>
 		["desktop", "library", "list", filters] as const,
 	detail: (id: string) => ["desktop", "library", "detail", id] as const,
@@ -62,6 +74,28 @@ export const libraryKeys = {
 
 /** How many rows one page asks for. */
 export const LIBRARY_PAGE_SIZE = 60;
+
+export const LIBRARY_LIST_STALE_MS = 60_000;
+export const LIBRARY_DETAIL_STALE_MS = 30_000;
+export const LIBRARY_TAGS_STALE_MS = 60_000;
+export const LIBRARY_LIBRARIAN_STALE_MS = 60_000;
+
+/** Read stored Library filters so prefetching warms the exact key LibraryPage mounts. */
+export function readPersistedLibraryFilters(): LibraryListFilters {
+	try {
+		const raw = sessionStorage.getItem(LIBRARY_FILTER_STORAGE_KEY);
+		if (!raw) return NO_LIBRARY_FILTERS;
+		const parsed = JSON.parse(raw) as Partial<LibraryListFilters>;
+		return {
+			...NO_LIBRARY_FILTERS,
+			...parsed,
+			scope: parsed.scope === "all" ? "all" : "final",
+			q: typeof parsed.q === "string" ? parsed.q : "",
+		};
+	} catch {
+		return NO_LIBRARY_FILTERS;
+	}
+}
 
 /** The request half of `library.list`, derived from the page's filters once. */
 function listRequest(filters: LibraryListFilters, cursor?: string) {
@@ -90,10 +124,10 @@ function listRequest(filters: LibraryListFilters, cursor?: string) {
 /**
  * The listing, cursor-paged.
  *
- * `getNextPageParam` reads the route's opaque cursor and stops on null; the
- * route may also answer `cursor_reset` when the catalog revision moved, which
- * the page handles by replacing the pages rather than appending a stale set
- * (that flag is read off the last page in `useLibraryAssets`).
+ * Uses `keepPreviousData` so switching category tabs, search, or filters keeps
+ * the previous gallery painted until the next page lands instead of flashing
+ * empty skeletons. Disables unconditional window-focus refetch for infinite
+ * pages so returning to the app never triggers a multi-page reload storm.
  */
 export function useLibraryAssets(
 	filters: LibraryListFilters,
@@ -106,26 +140,62 @@ export function useLibraryAssets(
 		queryFn: ({ pageParam }) =>
 			desktopResult<DesktopLibraryList>(listRequest(filters, pageParam)),
 		getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+		placeholderData: keepPreviousData,
 		retry: retryDesktopQuery,
+		refetchOnWindowFocus: false,
 		/*
 		 * A `building` answer is a promise the backend keeps working, so the page
-		 * polls only while that state holds - the same division the session-files
-		 * list ships. A ready catalog does not poll: writes invalidate, and window
-		 * focus refetches globally.
+		 * polls only while that state holds.
 		 */
 		refetchInterval: (query) =>
 			query.state.data?.pages.at(-1)?.state === "building" ? 2000 : false,
-		/*
-		 * The catalog revision is in every page's answer, and a revision move is
-		 * the backend saying the aggregate changed. Refetching the whole infinite
-		 * list on a timer would be expensive; the page instead reads
-		 * `cursor_reset` from the next page append.
-		 */
-		staleTime: 10_000,
+		staleTime: LIBRARY_LIST_STALE_MS,
 	});
 }
 
-/** The detail read, under the same prefix every write invalidates. */
+let libraryPagePreloader: (() => void) | null = null;
+
+/**
+ * Register the lazy Library route chunk preloader from `app.tsx` so navigation
+ * surfaces can warm the chunk on hover/focus without importing `library-page`.
+ */
+export function registerLibraryPagePreloader(preload: () => void): void {
+	libraryPagePreloader = preload;
+}
+
+/** Warm the Library route chunk if registered. */
+export function preloadLibraryPage(): void {
+	libraryPagePreloader?.();
+}
+
+/** Warm the Library listing cache ahead of navigation (sidebar hover/focus). */
+export function prefetchLibraryListing(
+	client: QueryClient,
+	filters: LibraryListFilters = readPersistedLibraryFilters(),
+) {
+	return client.prefetchInfiniteQuery({
+		queryKey: libraryKeys.list(filters),
+		initialPageParam: undefined as string | undefined,
+		queryFn: ({ pageParam }) =>
+			desktopResult<DesktopLibraryList>(listRequest(filters, pageParam)),
+		staleTime: LIBRARY_LIST_STALE_MS,
+	});
+}
+
+/** Warm a single asset's detail record on card hover/focus. */
+export function prefetchLibraryAsset(client: QueryClient, id: string) {
+	return client.prefetchQuery({
+		queryKey: libraryKeys.detail(id),
+		queryFn: () =>
+			desktopResult<DesktopLibraryAsset>({
+				op: "library.get",
+				id,
+			}),
+		staleTime: LIBRARY_DETAIL_STALE_MS,
+	});
+}
+
+/** The detail read, updated in place by scoped mutations. */
 export function useLibraryAsset(id: string | null, enabled: boolean) {
 	return useQuery({
 		queryKey: libraryKeys.detail(id ?? ""),
@@ -136,7 +206,7 @@ export function useLibraryAsset(id: string | null, enabled: boolean) {
 				id: id as string,
 			}),
 		retry: retryDesktopQuery,
-		staleTime: 5_000,
+		staleTime: LIBRARY_DETAIL_STALE_MS,
 	});
 }
 
@@ -147,7 +217,7 @@ export function useLibraryTags(enabled: boolean) {
 		enabled,
 		queryFn: () => desktopResult<DesktopLibraryTag[]>({ op: "library.tags" }),
 		retry: retryDesktopQuery,
-		staleTime: 20_000,
+		staleTime: LIBRARY_TAGS_STALE_MS,
 	});
 }
 
@@ -163,25 +233,93 @@ export function useLibrarianStatus(enabled: boolean) {
 				"librarian" in result ? result.librarian : result,
 			),
 		retry: retryDesktopQuery,
-		staleTime: 30_000,
+		staleTime: LIBRARY_LIBRARIAN_STALE_MS,
 	});
 }
 
-/** Invalidate every library document after a write. */
-function invalidateLibrary(client: QueryClient) {
-	return client.invalidateQueries({ queryKey: libraryKeys.all });
+/** Extract `LibraryListFilters` from a list query key when present. */
+function filtersFromListKey(
+	queryKey: readonly unknown[],
+): LibraryListFilters | null {
+	if (
+		queryKey.length >= 4 &&
+		queryKey[0] === "desktop" &&
+		queryKey[1] === "library" &&
+		queryKey[2] === "list" &&
+		typeof queryKey[3] === "object" &&
+		queryKey[3] !== null
+	) {
+		return queryKey[3] as LibraryListFilters;
+	}
+	return null;
 }
 
-/**
- * A metadata write.
- *
- * OPTIMISTIC, then a READ after a refusal: the contract's rule is that a user's
- * edit lands immediately but a refusal re-reads the row, so the field snaps
- * back to what the catalog actually holds rather than to the value the UI
- * hoped for. `onError` performs that re-read explicitly (the invalidation alone
- * would also do it, but a refusal that arrives after another write must not
- * paint a mixed document).
- */
+/** Replace one asset row in place across all cached list pages. */
+function patchAssetInLists(client: QueryClient, asset: DesktopLibraryAsset) {
+	const lists = client.getQueriesData<InfiniteData<DesktopLibraryList>>({
+		queryKey: libraryKeys.lists,
+	});
+	for (const [key, data] of lists) {
+		if (!data) continue;
+		let changed = false;
+		const pages = data.pages.map((page) => {
+			let pageChanged = false;
+			const rows = page.rows.map((row) => {
+				if (row.id !== asset.id) return row;
+				pageChanged = true;
+				return asset;
+			});
+			if (!pageChanged) return page;
+			changed = true;
+			return { ...page, rows };
+		});
+		if (changed) {
+			client.setQueryData<InfiniteData<DesktopLibraryList>>(key, {
+				...data,
+				pages,
+			});
+		}
+	}
+}
+
+/** Patch a single asset's linked chat in detail + cached list pages. */
+function patchAssetChatInCache(
+	client: QueryClient,
+	id: string,
+	chat: DesktopLibraryAsset["chat"],
+) {
+	const detail = client.getQueryData<DesktopLibraryAsset>(
+		libraryKeys.detail(id),
+	);
+	if (detail) {
+		client.setQueryData(libraryKeys.detail(id), { ...detail, chat });
+	}
+	const lists = client.getQueriesData<InfiniteData<DesktopLibraryList>>({
+		queryKey: libraryKeys.lists,
+	});
+	for (const [key, data] of lists) {
+		if (!data) continue;
+		let changed = false;
+		const pages = data.pages.map((page) => {
+			let pageChanged = false;
+			const rows = page.rows.map((row) => {
+				if (row.id !== id) return row;
+				pageChanged = true;
+				return { ...row, chat };
+			});
+			if (!pageChanged) return page;
+			changed = true;
+			return { ...page, rows };
+		});
+		if (changed) {
+			client.setQueryData<InfiniteData<DesktopLibraryList>>(key, {
+				...data,
+				pages,
+			});
+		}
+	}
+}
+
 /** A row as it reads with a patch applied; every patched field is optional. */
 function patchedAsset(
 	asset: DesktopLibraryAsset,
@@ -190,6 +328,13 @@ function patchedAsset(
 	return { ...asset, ...fields };
 }
 
+/**
+ * A metadata write.
+ *
+ * OPTIMISTIC, then a scoped patch/re-read: user edits paint immediately across
+ * detail and every cached list page; on refusal we restore the snapshot and
+ * re-read only the affected detail & list queries.
+ */
 export function useUpdateLibraryAsset() {
 	const client = useQueryClient();
 	return useMutation({
@@ -199,28 +344,16 @@ export function useUpdateLibraryAsset() {
 				id: input.id,
 				fields: input.fields,
 			}),
-		/*
-		 * THE PRESS PAINTS BEFORE THE WRITE ANSWERS, AND THE ROLLBACK IS THE ROW
-		 * THE USER SAW. The operator asked for favourite to read as a toggle; a
-		 * heart that only fills after a round trip on a 60-row page reads as a
-		 * dead control, and on a filtered `favorite` list the row would drop out
-		 * while the cursor is elsewhere.
-		 *
-		 * THE SNAPSHOT IS EVERY PAGE, not the detail row: this mutation writes a
-		 * field that more than one surface reads (the grid card, the list row,
-		 * the preview, the status counts), and a rollback that restored only the
-		 * open detail would leave the list showing a favourite the server
-		 * refused. `cancelQueries` first is what keeps an in-flight list read
-		 * from landing the pre-press row over the optimistic one and then
-		 * "winning" permanently.
-		 */
 		onMutate: async (input) => {
-			await client.cancelQueries({ queryKey: libraryKeys.all });
+			await Promise.all([
+				client.cancelQueries({ queryKey: libraryKeys.detail(input.id) }),
+				client.cancelQueries({ queryKey: libraryKeys.lists }),
+			]);
 			const detail = client.getQueryData<DesktopLibraryAsset>(
 				libraryKeys.detail(input.id),
 			);
 			const lists = client.getQueriesData<InfiniteData<DesktopLibraryList>>({
-				queryKey: [...libraryKeys.all, "list"],
+				queryKey: libraryKeys.lists,
 			});
 			if (detail) {
 				client.setQueryData(
@@ -242,13 +375,51 @@ export function useUpdateLibraryAsset() {
 			}
 			return { detail, lists };
 		},
-		onSuccess: (asset) => {
+		onSuccess: (asset, input) => {
 			client.setQueryData(libraryKeys.detail(asset.id), asset);
-			return invalidateLibrary(client);
+			patchAssetInLists(client, asset);
+			const tasks: Array<Promise<unknown>> = [];
+			if (input.fields.archived !== undefined) {
+				tasks.push(client.invalidateQueries({ queryKey: libraryKeys.lists }));
+				tasks.push(
+					client.invalidateQueries({ queryKey: libraryKeys.librarian }),
+				);
+			} else {
+				const needsListCheck =
+					input.fields.favorite !== undefined ||
+					input.fields.name !== undefined ||
+					input.fields.description !== undefined;
+				if (needsListCheck) {
+					tasks.push(
+						client.invalidateQueries({
+							queryKey: libraryKeys.lists,
+							predicate: (query) => {
+								const filters = filtersFromListKey(query.queryKey);
+								if (!filters) return false;
+								if (
+									input.fields.favorite !== undefined &&
+									filters.status === "favorite"
+								)
+									return true;
+								if (
+									input.fields.name !== undefined &&
+									(filters.sort === "name" || Boolean(filters.q.trim()))
+								)
+									return true;
+								if (
+									input.fields.description !== undefined &&
+									Boolean(filters.q.trim())
+								)
+									return true;
+								return false;
+							},
+						}),
+					);
+				}
+			}
+			return tasks.length > 0 ? Promise.all(tasks) : undefined;
 		},
 		onError: (_error, input, context) => {
-			// The paint goes back to what it was before the press, then the reads
-			// re-ask so a refusal's own state wins over both guesses.
 			if (context?.detail) {
 				client.setQueryData(libraryKeys.detail(input.id), context.detail);
 			}
@@ -258,7 +429,7 @@ export function useUpdateLibraryAsset() {
 			void client.invalidateQueries({
 				queryKey: libraryKeys.detail(input.id),
 			});
-			void client.invalidateQueries({ queryKey: libraryKeys.all });
+			void client.invalidateQueries({ queryKey: libraryKeys.lists });
 		},
 		retry: retryDesktopMutation,
 	});
@@ -277,9 +448,23 @@ export function useAssignLibraryTags() {
 			}),
 		onSuccess: (asset) => {
 			client.setQueryData(libraryKeys.detail(asset.id), asset);
-			return invalidateLibrary(client);
+			patchAssetInLists(client, asset);
+			/*
+			 * Every `library.list` answer embeds the scoped tag counts that feed
+			 * `LibraryFiltersPopover`, so invalidate `lists` unconditionally on tag
+			 * assignment (even on unfiltered views where the asset row itself stays).
+			 */
+			return Promise.all([
+				client.invalidateQueries({ queryKey: libraryKeys.tags }),
+				client.invalidateQueries({ queryKey: libraryKeys.librarian }),
+				client.invalidateQueries({ queryKey: libraryKeys.lists }),
+			]);
 		},
-		onError: () => invalidateLibrary(client),
+		onError: (_error, input) =>
+			Promise.all([
+				client.invalidateQueries({ queryKey: libraryKeys.detail(input.id) }),
+				client.invalidateQueries({ queryKey: libraryKeys.tags }),
+			]),
 		retry: retryDesktopMutation,
 	});
 }
@@ -287,7 +472,8 @@ export function useAssignLibraryTags() {
 /** The tag-vocabulary writes: create, rename/re-categorise, delete, merge. */
 export function useLibraryTagMutations() {
 	const client = useQueryClient();
-	const refresh = () => invalidateLibrary(client);
+	const refreshAllLibrary = () =>
+		client.invalidateQueries({ queryKey: libraryKeys.all });
 	const create = useMutation({
 		mutationFn: (input: { name: string; category?: string }) =>
 			desktopResult<DesktopLibraryTag>({
@@ -295,7 +481,7 @@ export function useLibraryTagMutations() {
 				name: input.name,
 				...(input.category ? { category: input.category } : {}),
 			}),
-		onSuccess: refresh,
+		onSuccess: () => client.invalidateQueries({ queryKey: libraryKeys.tags }),
 		retry: retryDesktopMutation,
 	});
 	const update = useMutation({
@@ -306,13 +492,13 @@ export function useLibraryTagMutations() {
 				...(input.name !== undefined ? { name: input.name } : {}),
 				...(input.category !== undefined ? { category: input.category } : {}),
 			}),
-		onSuccess: refresh,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	const remove = useMutation({
 		mutationFn: (input: { id: string }) =>
 			desktopResult<unknown>({ op: "library.tags.delete", id: input.id }),
-		onSuccess: refresh,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	const merge = useMutation({
@@ -322,7 +508,7 @@ export function useLibraryTagMutations() {
 				id: input.id,
 				into: input.into,
 			}),
-		onSuccess: refresh,
+		onSuccess: refreshAllLibrary,
 		retry: retryDesktopMutation,
 	});
 	return { create, update, remove, merge };
@@ -338,8 +524,14 @@ export function useLinkAssetChat() {
 				id: input.id,
 				sessionId: input.sessionId,
 			}),
-		onSuccess: () => invalidateLibrary(client),
-		onError: () => invalidateLibrary(client),
+		onSuccess: (receipt, input) => {
+			patchAssetChatInCache(client, input.id, receipt.chat);
+			return client.invalidateQueries({
+				queryKey: libraryKeys.detail(input.id),
+			});
+		},
+		onError: (_error, input) =>
+			client.invalidateQueries({ queryKey: libraryKeys.detail(input.id) }),
 		retry: retryDesktopMutation,
 	});
 }
@@ -353,7 +545,12 @@ export function useUnlinkAssetChat() {
 				op: "library.chat.clear",
 				id: input.id,
 			}),
-		onSuccess: () => invalidateLibrary(client),
+		onSuccess: (_receipt, input) => {
+			patchAssetChatInCache(client, input.id, null);
+			return client.invalidateQueries({
+				queryKey: libraryKeys.detail(input.id),
+			});
+		},
 		retry: retryDesktopMutation,
 	});
 }
@@ -368,18 +565,22 @@ export function useLibrarianControl() {
 			>({ op: "library.librarian", action }).then((result) =>
 				"librarian" in result ? result.librarian : result,
 			),
-		onSuccess: () => invalidateLibrary(client),
+		onSuccess: (next, action) => {
+			client.setQueryData(libraryKeys.librarian, next);
+			if (action === "run") {
+				return client.invalidateQueries({ queryKey: libraryKeys.all });
+			}
+			return client.invalidateQueries({ queryKey: libraryKeys.librarian });
+		},
 		retry: retryDesktopMutation,
 	});
 }
 
 /**
- * Fetch one asset's content or thumbnail as bytes, for the preview.
+ * Fetch one asset's content or thumbnail bytes through the shared LRU cache.
  *
- * THE BLOB URL IS REVOKED ON EVERY EXIT, including a superseded asset: a pane
- * that switches selection ten times must not pin ten files in renderer memory.
- * `null` while the fetch is in flight, so an element is never mounted against a
- * stale URL from the previous asset.
+ * Returns cached bytes synchronously on first render when warm so switching
+ * routes or reopening an asset never flashes blank placeholders.
  */
 export function useLibraryBytes(
 	assetId: string | null,
@@ -393,24 +594,60 @@ export function useLibraryBytes(
 		mimeType: string;
 		error: string | null;
 		loading: boolean;
-	}>({ bytes: null, mimeType: "", error: null, loading: false });
+	}>(() => {
+		if (!enabled || !assetId || download) {
+			return { bytes: null, mimeType: "", error: null, loading: false };
+		}
+		const hit =
+			kind === "thumbnail"
+				? peekLibraryThumbnail(assetId)
+				: peekLibraryContent(assetId);
+		return hit
+			? {
+					bytes: hit.bytes,
+					mimeType: hit.mimeType,
+					error: null,
+					loading: false,
+				}
+			: { bytes: null, mimeType: "", error: null, loading: true };
+	});
 
 	useEffect(() => {
 		if (!enabled || !assetId) {
 			setState({ bytes: null, mimeType: "", error: null, loading: false });
 			return;
 		}
-		let cancelled = false;
-		setState({ bytes: null, mimeType: "", error: null, loading: true });
-		const request =
-			kind === "thumbnail"
-				? { op: "library.thumbnail" as const, assetId, width: 480 }
-				: { op: "library.content" as const, assetId, download };
-		void desktopMedia(request, null).then((response) => {
-			if (cancelled) return;
-			if (response.kind === "bytes") {
+		if (!download) {
+			const hit =
+				kind === "thumbnail"
+					? peekLibraryThumbnail(assetId)
+					: peekLibraryContent(assetId);
+			if (hit) {
 				setState({
-					bytes: response.data,
+					bytes: hit.bytes,
+					mimeType: hit.mimeType,
+					error: null,
+					loading: false,
+				});
+				return;
+			}
+		}
+
+		const controller = new AbortController();
+		setState({ bytes: null, mimeType: "", error: null, loading: true });
+		const pending =
+			kind === "thumbnail"
+				? requestLibraryThumbnail(assetId, { signal: controller.signal })
+				: requestLibraryContent(assetId, {
+						download,
+						signal: controller.signal,
+					});
+
+		void pending.then((response) => {
+			if (controller.signal.aborted || response.kind === "aborted") return;
+			if (response.kind === "ok") {
+				setState({
+					bytes: response.bytes,
 					mimeType: response.mimeType,
 					error: null,
 					loading: false,
@@ -420,15 +657,13 @@ export function useLibraryBytes(
 			setState({
 				bytes: null,
 				mimeType: "",
-				error:
-					response.kind === "error"
-						? response.detail
-						: t("ui.library.errors.preview_load"),
+				error: response.detail || t("ui.library.errors.preview_load"),
 				loading: false,
 			});
 		});
+
 		return () => {
-			cancelled = true;
+			controller.abort();
 		};
 	}, [assetId, kind, enabled, download]);
 
@@ -436,44 +671,81 @@ export function useLibraryBytes(
 }
 
 /**
+ * Resolve a ref-counted, LRU-cached Object URL for a card thumbnail.
+ *
+ * Route switches and scroll-backs hit the cache synchronously without creating
+ * or revoking duplicate Blobs; unmounted cards abort queued requests before
+ * IPC dispatch.
+ */
+export function useLibraryThumbnailUrl(
+	assetId: string | null,
+	enabled: boolean,
+	width = DEFAULT_THUMBNAIL_WIDTH,
+): string | null {
+	const [url, setUrl] = useState<string | null>(null);
+
+	useLayoutEffect(() => {
+		if (!enabled || !assetId) {
+			setUrl(null);
+			return;
+		}
+
+		let releaseHandle: (() => void) | null = null;
+		const cached = acquireLibraryThumbnailUrl(assetId, width);
+		if (cached) {
+			releaseHandle = cached.release;
+			setUrl(cached.url);
+			return () => {
+				releaseHandle?.();
+			};
+		}
+
+		setUrl(null);
+		const controller = new AbortController();
+		void requestLibraryThumbnail(assetId, {
+			width,
+			signal: controller.signal,
+		}).then((response) => {
+			if (controller.signal.aborted || response.kind !== "ok") return;
+			const acquired = acquireLibraryThumbnailUrl(assetId, width);
+			if (acquired) {
+				releaseHandle = acquired.release;
+				setUrl(acquired.url);
+			}
+		});
+
+		return () => {
+			controller.abort();
+			releaseHandle?.();
+		};
+	}, [assetId, enabled, width]);
+
+	return url;
+}
+
+/**
  * A Library audio asset's stored peaks, for the shared player's waveform.
  *
- * THE SIDECAR IS A PROPERTY OF THE ASSET, NOT OF THE SCREEN. The same sound can
- * be on a grid card, in the drawer and in a story at once; a digest-addressed
- * request per mount (the shape `use-waveform` documents for attachments) would
- * ask the same question three times per scroll. So the promise is cached per
- * ASSET ID for the module's lifetime, misses included: a 404 is an answer - the
- * catalog holds no sidecar for this asset - and re-asking cannot change it.
- *
- * EVERY ABSENCE IS `null`, never a fabricated shape: no id, a route the
- * backend has not shipped yet (the two lanes meet on this contract), a
- * non-JSON body, and a malformed peak list all fall through `peaksFrom` or the
- * response check. The player draws its honest flat scrubber for `null`.
+ * Backed by the bounded LRU cache in `library-media-cache.ts` (including 404
+ * misses) and reset synchronously on asset switch before any await so a
+ * preview swapping from A to B never paints A's bars under B's title.
  */
 export function useLibraryWaveform(
 	assetId: string | null,
 	enabled = true,
 ): number[] | null {
 	const [peaks, setPeaks] = useState<number[] | null>(() =>
-		assetId ? (settledWaveforms.get(assetId) ?? null) : null,
+		assetId ? peekLibraryWaveform(assetId) : null,
 	);
 	useEffect(() => {
-		/*
-		 * RESET ON THE SWITCH, from the cache, BEFORE ANY AWAIT. The drawer
-		 * re-renders one viewer with a new asset id while the mount stays, so
-		 * the previous asset's peaks would survive into the new asset's first
-		 * frames - A's bars under B's title until B's answer lands. Seeding
-		 * from `settledWaveforms` gives B either its own painted envelope (a
-		 * settled hit) or `null` (the honest flat scrubber) on that first frame.
-		 */
 		if (!assetId) {
 			setPeaks(null);
 			return;
 		}
-		setPeaks(settledWaveforms.get(assetId) ?? null);
+		setPeaks(peekLibraryWaveform(assetId));
 		if (!enabled) return;
 		let live = true;
-		requestLibraryPeaks(assetId).then((value) => {
+		void requestLibraryWaveform(assetId, fetchLibraryWaveform).then((value) => {
 			if (live) setPeaks(value);
 		});
 		return () => {
@@ -483,10 +755,6 @@ export function useLibraryWaveform(
 	return peaks;
 }
 
-/** Settled answers, so a later mount paints the waveform on its first frame. */
-const settledWaveforms = new Map<string, number[] | null>();
-const waveformRequests = new Map<string, Promise<number[] | null>>();
-
 /**
  * One sidecar read. Exported so a node test can drive the exact relay call the
  * hook makes (the `fetchWaveformPeaks` convention beside `use-waveform`).
@@ -494,32 +762,7 @@ const waveformRequests = new Map<string, Promise<number[] | null>>();
 export async function fetchLibraryWaveform(
 	assetId: string,
 ): Promise<number[] | null> {
-	try {
-		const result = await desktopMedia(
-			{ op: "library.waveform", assetId },
-			null,
-		);
-		return result.kind === "json" ? peaksFrom(result.body) : null;
-	} catch {
-		// A transport failure and a 404 mean the same thing here: no shape.
-		return null;
-	}
-}
-
-function requestLibraryPeaks(assetId: string): Promise<number[] | null> {
-	const existing = waveformRequests.get(assetId);
-	if (existing) return existing;
-	const pending = fetchLibraryWaveform(assetId)
-		.then((value) => {
-			settledWaveforms.set(assetId, value);
-			return value;
-		})
-		.catch(() => {
-			settledWaveforms.set(assetId, null);
-			return null;
-		});
-	waveformRequests.set(assetId, pending);
-	return pending;
+	return fetchLibraryWaveformPeaks(assetId);
 }
 
 /** Turn bytes into a revocable object URL the DOM can load. */

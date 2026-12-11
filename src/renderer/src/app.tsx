@@ -85,6 +85,7 @@ import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
 import { SettingsDialog } from "./features/settings/components/settings-dialog";
 
+import { registerLibraryPagePreloader } from "@features/library/hooks/use-library-queries";
 import { PhonePairingHost } from "@features/phone-pairing/pairing-popup";
 import { QwenVoiceController } from "@features/voice/qwen-voice-controller";
 import { useAgentAvatarLayer } from "@shared/agent-avatar/agent-avatar";
@@ -144,13 +145,18 @@ const ProjectsPage = lazy(() =>
 	})),
 );
 /*
- * The Library page. Lazy like every other route, and mounted only when the
- * backend advertises `features.library` (see the gate below): the nav row hides
- * on the same predicate, so a hand-typed `/library` on an older backend falls
- * to the catch-all rather than rendering a page whose first read 404s.
+ * The Library page. Preloadable like Team Bridge so hovering the sidebar nav
+ * or idling after startup warms the chunk for a 0 ms Suspense open, while
+ * remaining mounted only when the backend advertises `features.library`.
  */
+const libraryPageChunk = preloadableImport(
+	() => import("@features/library/components/library-page"),
+);
+registerLibraryPagePreloader(() => {
+	void libraryPageChunk.preload().catch(() => undefined);
+});
 const LibraryPage = lazy(() =>
-	import("@features/library/components/library-page").then((m) => ({
+	libraryPageChunk.load().then((m) => ({
 		default: m.LibraryPage,
 	})),
 );
@@ -479,6 +485,14 @@ const App: FC = () => {
 	const bridgeState = desktopFeatureState(
 		capabilities.data,
 		"team_bridge_conversations",
+	);
+	/* Warm the Library chunk at idle once the backend advertises it. */
+	useEffect(
+		() =>
+			libraryState === "enabled"
+				? preloadWhenIdle(libraryPageChunk.preload)
+				: undefined,
+		[libraryState],
 	);
 	/* Warm the Team Bridge chunk at idle, only for a backend that serves the
 	   route (the same predicate that mounts it): nobody else downloads it. */

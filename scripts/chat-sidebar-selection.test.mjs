@@ -97,10 +97,6 @@ const SETTINGS_RAIL =
 	"src/renderer/src/features/settings/components/settings-sidebar.tsx";
 const LIBRARY_CARD =
 	"src/renderer/src/features/library/components/library-card.tsx";
-const LIBRARY_FILTER_RAIL =
-	"src/renderer/src/features/library/components/library-filter-rail.tsx";
-const LIBRARY_PAGE =
-	"src/renderer/src/features/library/components/library-page.tsx";
 const read = (relative) => readFileSync(join(ROOT, relative), "utf8");
 /**
  * The sidebar nav's accessible name comes from the English catalogue now: the
@@ -1791,30 +1787,9 @@ const ROW_STATE_GROUNDS = [
 			),
 		groundFile: LIBRARY_CARD,
 	},
-	/* rail: rows are painted on the page-sidebar aside, which owns bg-surface */
-	{
-		what: "the Library filter rail",
-		rowFile: LIBRARY_FILTER_RAIL,
-		expression: () => expressionAfter(LIBRARY_FILTER_RAIL, "const RailRow"),
-		stubs: { active: true, indent: false, rowCurrent },
-		ground: () =>
-			literalClassAt(LIBRARY_PAGE, 'data-glass-region="page-sidebar"', "after"),
-		groundFile: LIBRARY_PAGE,
-	},
-	{
-		/* THE SECOND MOUNT. The same rail is rendered inside the mobile filter
-		 * Sheet, whose shared shell is `bg-elevated`; rows must not be painted on
-		 * it. The content wrapper inside that shell owns `bg-surface`, so the
-		 * mobile mount gets its own ground assertion rather than inheriting the
-		 * desktop aside's. */
-		what: "the Library filter rail inside the mobile sheet",
-		rowFile: LIBRARY_FILTER_RAIL,
-		expression: () => expressionAfter(LIBRARY_FILTER_RAIL, "const RailRow"),
-		stubs: { active: true, indent: false, rowCurrent },
-		ground: () =>
-			literalClassAt(LIBRARY_PAGE, 'data-library-filter-sheet=""', "after"),
-		groundFile: LIBRARY_PAGE,
-	},
+	/* The left Library filter rail and mobile filter sheet were retired into
+	 * `library-filters-popover.tsx`, which paints `bg-accent-wash` on
+	 * `bg-elevated` rather than `rowCurrent`. */
 	{
 		what: "the Overview card quick-open row",
 		rowFile:

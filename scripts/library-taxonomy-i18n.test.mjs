@@ -119,7 +119,7 @@ export default (props) => createElement("pre", { "data-cm": "" }, props.value);`
 const FEATURE = "./src/renderer/src/features/library";
 const ENTRY = `
 export { LibraryCard, LibraryRow } from "${FEATURE}/components/library-card";
-export { LibraryFilterRail } from "${FEATURE}/components/library-filter-rail";
+export { LibraryFiltersPanel } from "${FEATURE}/components/library-filters-popover";
 export { LibraryPreview } from "${FEATURE}/components/library-preview";
 export { LibraryViewer } from "${FEATURE}/components/library-viewers";
 export { setLocale } from "./src/i18n/locale";
@@ -317,18 +317,24 @@ test("library-filter-rail-tag-group: tag group headers are translated, unknown c
 	];
 	const view = await mount(
 		api,
-		h(api.LibraryFilterRail, {
-			filters: {},
+		h(api.LibraryFiltersPanel, {
+			filters: {
+				scope: "final",
+				q: "",
+				tagMode: "all",
+				highlighted: false,
+				sort: "recent",
+				order: "desc",
+			},
 			onChange() {},
 			counts: undefined,
 			tags,
-			total: 5,
 			scopeTotal: null,
 		}),
 	);
 	try {
 		const headers = () =>
-			[...view.container.querySelectorAll("span.px-2.pt-1.text-meta")].map(
+			[...view.container.querySelectorAll("[data-library-tag-category]")].map(
 				(el) => el.textContent,
 			);
 		for (const tag of LOCALES) {
@@ -437,6 +443,12 @@ test("library-preview-badge-and-unsupported: the preview badge and the unsupport
 		}),
 	);
 	try {
+		// Open the collapsible Info drawer where the kind label lives.
+		const infoToggle = preview.container.querySelector(
+			"[data-library-info-toggle]",
+		);
+		assert.ok(infoToggle, "preview mounts the Info drawer toggle");
+		await act(async () => infoToggle.click());
 		for (const tag of LOCALES) {
 			await switchTo(api, tag);
 			assert.ok(
@@ -491,6 +503,11 @@ test("library-preview-organized-by: each actor is a localized sentence and no ra
 				}),
 			);
 			try {
+				const infoToggle = view.container.querySelector(
+					"[data-library-info-toggle]",
+				);
+				assert.ok(infoToggle, "preview mounts the Info drawer toggle");
+				await act(async () => infoToggle.click());
 				for (const tag of LOCALES) {
 					await switchTo(api, tag);
 					// The sentence around the already-localized {at}: both halves must
