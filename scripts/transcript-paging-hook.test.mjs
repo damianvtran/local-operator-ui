@@ -566,6 +566,35 @@ test("PageUp survives a reveal and an own correction at the old clamp", () => {
 	}
 });
 
+test("PageUp credits only extra travel after a final reveal and correction", async (t) => {
+	for (const [name, correction, nativeArrival] of [
+		["coalesced native arrival", -80, true],
+		["correction to the clamp only", -200, false],
+		["extent and clamp only", null, false],
+	]) {
+		await t.test(name, () => {
+			const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+			try {
+				hook.keyDown("PageUp");
+				reach(hook, -200);
+				hook.keyDown("PageUp");
+				hook.presentHistory(exhaustedPage);
+				if (correction !== null) hook.ownWrite(correction);
+				if (nativeArrival || correction === null) hook.setScrollTop(-400);
+				assert.equal(hook.scrollTop, -400);
+				assert.equal(hook.showConversationStart, false);
+				// The first scroll notification arrives before ResizeObserver.
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, nativeArrival);
+				hook.triggerResize();
+				assert.equal(hook.showConversationStart, nativeArrival);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
 test("a completed partial PageUp cannot later claim passive arrival", () => {
 	const hook = mountHook(START_OPTIONS);
 	try {
@@ -599,6 +628,46 @@ test("a held scrollbar drag survives the final page and its layout offset", () =
 		assert.equal(hook.showConversationStart, true, "drag reached the true top");
 	} finally {
 		hook.close();
+	}
+});
+
+test("drag release reconciles only native arrival already applied by pointerup", async (t) => {
+	for (const mode of [
+		"pointerup",
+		"pointercancel",
+		"blur",
+		"navigation active",
+		"navigation released",
+		"geometry mismatch",
+		"own correction",
+		"motion after release",
+	]) {
+		await t.test(mode, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.pointerDown();
+				reach(hook, -170);
+				const releaseNavigation = mode.startsWith("navigation")
+					? hook.layout.retainNavigation()
+					: undefined;
+				if (mode === "geometry mismatch") hook.setScrollHeight(1010);
+				if (mode === "own correction") hook.ownWrite(-30);
+				else if (mode !== "motion after release")
+					hook.setScrollTop(mode === "geometry mismatch" ? -210 : -200);
+				if (mode === "navigation released") releaseNavigation();
+				assert.equal(hook.showConversationStart, false);
+				hook.pointerUp(
+					mode === "pointercancel" || mode === "blur" ? mode : "pointerup",
+				);
+				assert.equal(hook.showConversationStart, mode === "pointerup");
+				if (mode === "navigation active") releaseNavigation();
+				if (mode === "motion after release") hook.setScrollTop(-200);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, mode === "pointerup");
+			} finally {
+				hook.close();
+			}
+		});
 	}
 });
 

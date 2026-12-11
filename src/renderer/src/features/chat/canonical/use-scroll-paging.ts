@@ -547,18 +547,27 @@ export function useScrollPaging({
 	 * rule: a write the browser leaves at its old value emits no event at all, so
 	 * claiming it would leave the claim pending for the reader's next scroll.
 	 */
-	const acknowledgeOwnWrite = useCallback((before: number, after: number) => {
-		if (after === before) return;
-		ownWritePosition.current = after;
-		const pending = startVisit.current;
-		// A correction can share its scroll event with native motion. Compare
-		// against the position we wrote, not the position the reader left.
-		if (pending?.source === "gesture") startVisit.current = null;
-		else if (pending) {
-			pending.fromTail = Math.abs(after);
-			pending.moved = false;
-		}
-	}, []);
+	const acknowledgeOwnWrite = useCallback(
+		(before: number, after: number) => {
+			if (after === before) return;
+			ownWritePosition.current = after;
+			const pending = startVisit.current;
+			// A correction can share its scroll event with native motion before
+			// ResizeObserver runs. Baseline the written offset and its extent together
+			// so only travel beyond the correction can count toward a visit.
+			if (pending?.source === "gesture") startVisit.current = null;
+			else if (pending) {
+				const el = containerRef.current;
+				if (el) {
+					pending.clientHeight = el.clientHeight;
+					pending.scrollHeight = el.scrollHeight;
+				}
+				pending.fromTail = Math.abs(after);
+				pending.moved = false;
+			}
+		},
+		[containerRef],
+	);
 	/*
 	 * The reader's own motion, as the SCROLLER reported it at the last input.
 	 *
@@ -1842,12 +1851,25 @@ export function useScrollPaging({
 			markerPointerId = null;
 			if (startVisit.current?.source === "drag") endStartVisit();
 		};
-		const onPointerUp = (event: PointerEvent) => {
+		const onPointerRelease = (event: PointerEvent) => {
 			if (dragUntil === Number.POSITIVE_INFINITY)
 				dragUntil = performance.now() + DRAG_TAIL_MS;
-			// The paging policy keeps its legacy release grace period; the start
-			// claim does not. A click followed by layout motion is not a visit.
-			if (event.pointerId === markerPointerId) releaseStartDrag();
+			if (event.pointerId !== markerPointerId) return;
+			// Native motion can already be in the DOM while its scroll event is
+			// still queued. Reconcile it on pointerup, without granting the start
+			// claim the paging policy's grace period or spending the own-write slot.
+			if (
+				event.type === "pointerup" &&
+				startVisit.current?.source === "drag" &&
+				!flying.current &&
+				!navigating.current
+			) {
+				const { scrollTop } = el;
+				const ownWrite = ownWritePosition.current;
+				if (ownWrite === null || Math.abs(scrollTop - ownWrite) > 1)
+					observeStart(el, Math.abs(scrollTop), "scroll");
+			}
+			releaseStartDrag();
 		};
 		const onScroll = () => {
 			const fromTail = Math.abs(el.scrollTop);
@@ -1906,8 +1928,8 @@ export function useScrollPaging({
 		el.addEventListener("scrollend", onScrollEnd);
 		el.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("blur", releaseStartDrag);
-		window.addEventListener("pointerup", onPointerUp);
-		window.addEventListener("pointercancel", onPointerUp);
+		window.addEventListener("pointerup", onPointerRelease);
+		window.addEventListener("pointercancel", onPointerRelease);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
 			el.removeEventListener("touchmove", onTouch);
@@ -1916,8 +1938,8 @@ export function useScrollPaging({
 			el.removeEventListener("scrollend", onScrollEnd);
 			el.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("blur", releaseStartDrag);
-			window.removeEventListener("pointerup", onPointerUp);
-			window.removeEventListener("pointercancel", onPointerUp);
+			window.removeEventListener("pointerup", onPointerRelease);
+			window.removeEventListener("pointercancel", onPointerRelease);
 			// Reset the handles, do not merely cancel them. `schedule` uses
 			// `pump.current` as a "already queued this frame" latch, so a handle
 			// left non-zero after its frame was cancelled makes every later
