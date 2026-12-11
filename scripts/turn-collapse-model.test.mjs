@@ -9219,7 +9219,7 @@ test("R2: head-cut wake group and partial collapsed_segment retain tail lastTs w
 	assert.equal(
 		headCutGroup.facts.lastTs,
 		BASE + 6 * HALF_HOUR + 5_000,
-		"head-cut span retains loaded tail lastTs for adjacent wake-gap anchor",
+		"head-cut span retains the loaded tail's known lastTs",
 	);
 	assert.equal(answeringWake.facts.firstTs, ansAt);
 

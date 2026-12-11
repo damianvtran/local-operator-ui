@@ -3808,7 +3808,7 @@ const SequentialWakesGroupedFrame = () => {
 			<section className="flex max-w-[760px] flex-col gap-2">
 				<p className="text-ink-dim text-meta">
 					Collapsed: opening Wake + MCP notice + 6 periodic wakes grouped into
-					one bar + quiet gap anchor + answering wake + report:
+					one bar + compact spacing + answering wake + report:
 				</p>
 				<div
 					ref={collapsedRef}
@@ -3994,8 +3994,8 @@ const WakeLargeGapLiveFrame = () => {
 	return (
 		<div className="flex flex-col gap-4 bg-canvas p-6 text-ink">
 			<p className="text-ink-dim text-meta">
-				Wake 1 ran 3 hours ago (Wake · worked 5s), followed by a quiet 24px
-				timestamp anchor and a live shimmering Wake 2 starting fresh at 0s:
+				Wake 1 ran 3 hours ago (Wake · worked 5s), followed by a separate live
+				Wake 2 starting fresh at 0s, with compact spacing:
 			</p>
 			<div
 				ref={ref}
