@@ -30,6 +30,7 @@ import {
 	ASKS_CONTROL_FETCH_REF,
 	ASKS_CONTROL_PINNED,
 	ASKS_RAIL_CLOSE_POST_STATE,
+	ASK_BAR_ZOOM_FIT_BASELINE,
 	CASES,
 	CONTROL_BUILD_NODE_ARGS,
 	CONTROL_REUSE_PARTS,
@@ -39,6 +40,7 @@ import {
 	askScrollControlClaims,
 	assertControlPresent,
 	assertModernAskBarFooter,
+	assertModernAskScrollViewportProof,
 	attachMainWindowZoomBridge,
 	buildFocusedTargetReadExpression,
 	caseDriverArgv,
@@ -3920,6 +3922,17 @@ const DIAG_FRAME_LABEL_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DIAG_HIT_OTHER_RE = /hit_owned_by_other/;
 const DIAG_OWNER_NONCE_RE = /"([0-9a-f]{24})"/;
 const DIAG_ORACLE_BLOCKED_RE = /BLOCKED \(oracle_controls_failed\)/;
+const DIAG_CLIPPED_RE = /clipped|visibleRatio|clippedRect/i;
+const DIAG_FOOTER_PRIMARY_RE = /footerPrimary/i;
+const DIAG_FOCUS_VISIBLE_RE = /focus-visible/i;
+const DIAG_ORACLE_PROOF_RE = /oracle/i;
+const DIAG_CLEANUP_RE = /cleanup/i;
+const DIAG_PANE_ROW_RE = /pane-row|chat-column|askBar/i;
+const DIAG_OWNERSHIP_RE =
+	/matchedWindowCount|ownerMatched|urlMatches|windowId/i;
+const DIAG_SURFACES_MISSING_RE =
+	/missing surfaces\.(paneRow|chatColumn|askBar)/i;
+const DIAG_EMULATION_CLEARED_RE = /emulationCleared/i;
 
 test("viewport diagnostic helpers: argv scoping, frame label compliance, nearest zoom selection, and shared predicate", () => {
 	assert.deepEqual(
@@ -4033,17 +4046,19 @@ test("viewport diagnostic helpers: argv scoping, frame label compliance, nearest
 	);
 });
 
-test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, and MenuItem.click(event, win, webContents)", async () => {
+test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, strict-this mainModule.require, and MenuItem.click(event, win, webContents)", async () => {
 	const makeMockEnv = ({
 		actualPid = 4242,
 		visible = false,
 		ownerMatches = true,
 		hasZoomMenu = true,
+		hasRequire = true,
 	} = {}) => {
 		let rendererOwner = null;
 		let zoom = 1;
 		const menuCalls = [];
 		let mainClosed = false;
+		let requireReceiverChecks = 0;
 		const win = {
 			id: 7,
 			isDestroyed: () => false,
@@ -4105,11 +4120,22 @@ test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, an
 				}),
 			},
 		};
+		const fakeMainModule = hasRequire
+			? {
+					require(name) {
+						if (this !== fakeMainModule) {
+							throw new TypeError(
+								"mainModule.require called without mainModule receiver",
+							);
+						}
+						requireReceiverChecks += 1;
+						return name === "electron" ? fakeElectron : null;
+					},
+				}
+			: {};
 		const fakeProcess = {
 			pid: actualPid,
-			mainModule: {
-				require: (name) => (name === "electron" ? fakeElectron : null),
-			},
+			mainModule: fakeMainModule,
 		};
 		const cdp = {
 			evaluate: async (expr) => {
@@ -4141,7 +4167,12 @@ test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, an
 			cdp,
 			attachNode,
 			menuCalls,
-			state: () => ({ rendererOwner, zoom, mainClosed }),
+			state: () => ({
+				rendererOwner,
+				zoom,
+				mainClosed,
+				requireReceiverChecks,
+			}),
 		};
 	};
 
@@ -4155,6 +4186,16 @@ test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, an
 	assert.equal(badPid.blocked, "pid_mismatch");
 	assert.equal(pidMismatch.state().mainClosed, true);
 	assert.equal(pidMismatch.state().rendererOwner, null);
+
+	const noRequire = makeMockEnv({ hasRequire: false });
+	const badRequire = await attachMainWindowZoomBridge({
+		app: { pid: 4242, inspectPort: 9229 },
+		attachNode: noRequire.attachNode,
+		cdp: noRequire.cdp,
+	});
+	assert.equal(badRequire.ok, false);
+	assert.equal(badRequire.blocked, "main_require_unavailable");
+	assert.equal(noRequire.state().mainClosed, true);
 
 	const visibleWin = makeMockEnv({ visible: true });
 	const badVis = await attachMainWindowZoomBridge({
@@ -4182,6 +4223,9 @@ test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, an
 	});
 	assert.equal(bound.ok, true);
 	assert.equal(okEnv.state().rendererOwner, null);
+	const metrics = await bound.readWindowMetrics();
+	assert.equal(metrics.ok, true);
+	assert.equal(metrics.zoomFactor, 1);
 	const zoomed = await bound.invokeMenu("app-zoom-in");
 	assert.equal(zoomed.ok, true);
 	assert.equal(zoomed.beforeZoom, 1);
@@ -4195,17 +4239,26 @@ test("attachMainWindowZoomBridge enforces owned PID, hidden window ownership, an
 	const reset = await bound.invokeMenu("app-actual-size");
 	assert.equal(reset.ok, true);
 	assert.equal(reset.afterZoom, 1);
+	assert.equal(
+		okEnv.state().requireReceiverChecks,
+		4,
+		"strict-this mainModule.require receiver used in ownership, readWindowMetrics, and both invokeMenu calls",
+	);
 	bound.close();
 	assert.equal(okEnv.state().mainClosed, true);
 });
 
-test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and emulated 440 with oracle controls and bounded teardown", async () => {
-	const makeDiagHarness = ({ coverBreaksNegative = false } = {}) => {
+test("runModernAskScrollViewportDiagnostic produces executable viewport proof with enabled real-2x footer primary CTA, realistic surfaces, oracle controls, and bounded teardown", async () => {
+	const makeDiagHarness = ({
+		coverBreaksNegative = false,
+		includeSecondaryWindow = false,
+	} = {}) => {
 		const state = {
 			zoom: 1,
 			emulated: null,
 			coverMounted: false,
 			stepIndex: -1,
+			focusedFooterPrimary: false,
 			mainClosed: false,
 			emulationClearCount: 0,
 			capturedLabels: [],
@@ -4228,7 +4281,7 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 				marker: "data-lo-ask-bar-minimize",
 				zone: "header",
 				role: "button",
-				name: "Minimize",
+				name: "Minimize questions",
 			},
 			{
 				marker: "data-ask-option",
@@ -4241,6 +4294,82 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 			state.emulated ? state.emulated.width : Math.round(880 / state.zoom);
 		const cssHeight = () =>
 			state.emulated ? state.emulated.height : Math.round(900 / state.zoom);
+		const realisticSurfaces = () => {
+			const width = cssWidth();
+			const paneRight = width;
+			const paneLeft = width <= 460 ? 16 : 16;
+			const paneWidth = paneRight - paneLeft;
+			const chatWidth = Math.max(480, paneWidth);
+			const askWidth = width <= 460 ? 376 : 720;
+			const askLeft = paneLeft + 24;
+			const askRight = askLeft + askWidth;
+			return {
+				paneRow: {
+					box: {
+						left: paneLeft,
+						top: 0,
+						right: paneRight,
+						bottom: cssHeight(),
+						width: paneWidth,
+						height: cssHeight(),
+					},
+					overflowX: "clip",
+					overflowY: "clip",
+					scrollLeft: 0,
+					scrollTop: 0,
+					scrollWidth: chatWidth,
+					clientWidth: paneWidth,
+				},
+				chatColumn: {
+					box: {
+						left: paneLeft,
+						top: 0,
+						right: paneLeft + chatWidth,
+						bottom: cssHeight(),
+						width: chatWidth,
+						height: cssHeight(),
+					},
+					overflowX: "visible",
+					overflowY: "visible",
+					scrollLeft: 0,
+					scrollTop: 0,
+					scrollWidth: chatWidth,
+					clientWidth: chatWidth,
+				},
+				askBar: {
+					box: {
+						left: askLeft,
+						top: 490,
+						right: askRight,
+						bottom: 790,
+						width: askWidth,
+						height: 300,
+					},
+					overflowX: "visible",
+					overflowY: "visible",
+					scrollLeft: 0,
+					scrollTop: 0,
+					scrollWidth: askWidth,
+					clientWidth: askWidth,
+				},
+				askBody: {
+					box: {
+						left: askLeft,
+						top: 540,
+						right: askRight,
+						bottom: 740,
+						width: askWidth,
+						height: 200,
+					},
+					overflowX: "hidden",
+					overflowY: "auto",
+					scrollLeft: 0,
+					scrollTop: 0,
+					scrollWidth: askWidth,
+					clientWidth: askWidth,
+				},
+			};
+		};
 		let rendererOwner = null;
 		const win = {
 			id: 11,
@@ -4256,10 +4385,30 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 				executeJavaScript: async () => rendererOwner,
 			},
 		};
+		const secondaryWin = {
+			id: 1,
+			isDestroyed: () => false,
+			isVisible: () => false,
+			isFocused: () => false,
+			getTitle: () => "Splash",
+			getBounds: () => ({ x: 0, y: 0, width: 420, height: 320 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: 420, height: 320 }),
+			webContents: {
+				getURL: () => "about:blank",
+				getZoomFactor: () => 1,
+				executeJavaScript: async () => null,
+			},
+		};
 		const fakeElectron = {
 			BrowserWindow: {
-				getAllWindows: () => [win],
-				fromId: (id) => (id === win.id ? win : null),
+				getAllWindows: () =>
+					includeSecondaryWindow ? [secondaryWin, win] : [win],
+				fromId: (id) =>
+					id === win.id
+						? win
+						: includeSecondaryWindow && id === secondaryWin.id
+							? secondaryWin
+							: null,
 			},
 			Menu: {
 				getApplicationMenu: () => ({
@@ -4287,11 +4436,19 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 				}),
 			},
 		};
+		const fakeMainModule = {
+			require(name) {
+				if (this !== fakeMainModule) {
+					throw new TypeError(
+						"mainModule.require called without mainModule receiver",
+					);
+				}
+				return name === "electron" ? fakeElectron : null;
+			},
+		};
 		const fakeProcess = {
 			pid: 5150,
-			mainModule: {
-				require: (name) => (name === "electron" ? fakeElectron : null),
-			},
+			mainModule: fakeMainModule,
 		};
 		const cdp = {
 			send: async (method, params) => {
@@ -4308,6 +4465,19 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 					return { result: { result: { objectId: "obj-1" } } };
 				}
 				if (method === "Accessibility.getPartialAXTree") {
+					if (state.focusedFooterPrimary) {
+						return {
+							result: {
+								nodes: [
+									{
+										ignored: false,
+										role: { value: "button" },
+										name: { value: "Next" },
+									},
+								],
+							},
+						};
+					}
 					const stop = stops[state.stepIndex] ?? stops[0];
 					return {
 						result: {
@@ -4357,11 +4527,22 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 						clientWidth: cssWidth(),
 					};
 				}
+				if (expr.includes("readDiagnosticFooterPrimaryState")) {
+					return {
+						present: true,
+						disabled: false,
+						ariaDisabled: null,
+						enabled: true,
+						outsideBody: true,
+						belowBody: true,
+						text: "Next",
+					};
+				}
 				if (expr.includes("injectDiagnosticOcclusionCover")) {
 					state.coverMounted = true;
 					return {
 						mounted: true,
-						box: { left: 408, top: 488, width: 24, height: 24 },
+						box: { left: 382, top: 488, width: 24, height: 24 },
 					};
 				}
 				if (expr.includes("removeDiagnosticOcclusionCover")) {
@@ -4370,12 +4551,104 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 					return { removed: had, remaining: 0 };
 				}
 				if (expr.includes("readFocusedAskTargetDiagnostic")) {
+					const surfaces = realisticSurfaces();
+					if (state.focusedFooterPrimary) {
+						const primaryHit = {
+							summary: 'button[data-lo-ask-bar-primary]("Next")',
+							dataMarkers: { "data-lo-ask-bar-primary": "" },
+							closestSurface: {
+								tag: "button",
+								marker: "data-lo-ask-bar-primary",
+								value: "",
+							},
+						};
+						return {
+							present: true,
+							tag: "button",
+							inAskSurface: true,
+							inBar: true,
+							inBody: false,
+							isPrimary: true,
+							isOption: false,
+							zone: "footer",
+							markers: {
+								own: { "data-lo-ask-bar-primary": "" },
+								primary: "data-lo-ask-bar-primary",
+							},
+							domRole: "button",
+							domName: { resolved: "Next" },
+							focusVisible: false,
+							rawRect: {
+								left: 344,
+								top: 752,
+								right: 408,
+								bottom: 780,
+								width: 64,
+								height: 28,
+							},
+							clippedRect: {
+								left: 344,
+								top: 752,
+								right: 408,
+								bottom: 780,
+								width: 64,
+								height: 28,
+							},
+							rawArea: 1792,
+							visibleArea: 1792,
+							visibleRatio: 1,
+							intersects: true,
+							clipAncestors: [
+								{
+									tag: "div",
+									markers: { "data-tour-tag": "pane-row" },
+									overflowX: "clip",
+									overflowY: "clip",
+									clipsElementX: false,
+									clipsElementY: false,
+								},
+							],
+							samples: [
+								{
+									kind: "clipped-center",
+									x: 376,
+									y: 766,
+									ownedByTarget: true,
+									topHit: primaryHit,
+									hitStack: [primaryHit],
+								},
+								{
+									kind: "clipped-tl",
+									x: 346,
+									y: 754,
+									ownedByTarget: true,
+									topHit: primaryHit,
+									hitStack: [primaryHit],
+								},
+								{
+									kind: "clipped-br",
+									x: 406,
+									y: 778,
+									ownedByTarget: true,
+									topHit: primaryHit,
+									hitStack: [primaryHit],
+								},
+							],
+							legacyProbe: {
+								x: 376,
+								y: 766,
+								valid: true,
+								ownedByTarget: true,
+								covered: false,
+								topHit: primaryHit,
+							},
+							surfaces,
+							scrollTop: 0,
+						};
+					}
 					const stop = stops[state.stepIndex] ?? stops[0];
-					const isEmulatedMinimizeClipped =
-						Boolean(state.emulated) &&
-						stop.marker === "data-lo-ask-bar-minimize";
 					const coveredBySynthetic = state.coverMounted && !coverBreaksNegative;
-					const owned = !coveredBySynthetic && !isEmulatedMinimizeClipped;
+					const owned = !coveredBySynthetic;
 					const topHit = coveredBySynthetic
 						? {
 								summary: `div[${DIAGNOSTIC_COVER_ATTR}]`,
@@ -4388,25 +4661,15 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 									value: DIAGNOSTIC_COVER_VALUE,
 								},
 							}
-						: isEmulatedMinimizeClipped
-							? {
-									summary: 'div[data-tour-tag="pane-row"]',
-									dataMarkers: { "data-tour-tag": "pane-row" },
-									closestSurface: {
-										tag: "div",
-										marker: "data-tour-tag",
-										value: "pane-row",
-									},
-								}
-							: {
-									summary: `button[${stop.marker}]("${stop.name}")`,
-									dataMarkers: { [stop.marker]: "" },
-									closestSurface: {
-										tag: "section",
-										marker: "data-lo-ask-bar",
-										value: "expanded",
-									},
-								};
+						: {
+								summary: `button[${stop.marker}]("${stop.name}")`,
+								dataMarkers: { [stop.marker]: "" },
+								closestSurface: {
+									tag: "section",
+									marker: "data-lo-ask-bar",
+									value: "expanded",
+								},
+							};
 					return {
 						present: true,
 						tag: "button",
@@ -4421,17 +4684,17 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 						domName: { resolved: stop.name },
 						focusVisible: state.stepIndex > 0,
 						rawRect: {
-							left: 400,
+							left: 380,
 							top: 500,
-							right: 428,
+							right: 408,
 							bottom: 528,
 							width: 28,
 							height: 28,
 						},
 						clippedRect: {
-							left: 400,
+							left: 380,
 							top: 500,
-							right: 428,
+							right: 408,
 							bottom: 528,
 							width: 28,
 							height: 28,
@@ -4446,29 +4709,45 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 								markers: { "data-tour-tag": "pane-row" },
 								overflowX: "clip",
 								overflowY: "clip",
-								clipsElementX: isEmulatedMinimizeClipped,
+								clipsElementX: false,
 								clipsElementY: false,
 							},
 						],
 						samples: [
 							{
 								kind: "clipped-center",
-								x: 414,
+								x: 394,
 								y: 514,
+								ownedByTarget: owned,
+								topHit,
+								hitStack: [topHit],
+							},
+							{
+								kind: "clipped-tl",
+								x: 382,
+								y: 502,
+								ownedByTarget: owned,
+								topHit,
+								hitStack: [topHit],
+							},
+							{
+								kind: "clipped-br",
+								x: 406,
+								y: 526,
 								ownedByTarget: owned,
 								topHit,
 								hitStack: [topHit],
 							},
 						],
 						legacyProbe: {
-							x: 414,
+							x: 394,
 							y: 514,
 							valid: true,
 							ownedByTarget: owned,
 							covered: !owned,
 							topHit,
 						},
-						surfaces: {},
+						surfaces,
 						scrollTop: 0,
 					};
 				}
@@ -4500,11 +4779,20 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 		const helpers = {
 			waitMs: async () => {},
 			resetScroll: async () => {},
-			focusOn: async () => {
+			focusOn: async (selector) => {
+				if (
+					typeof selector === "string" &&
+					selector.includes("data-lo-ask-bar-primary")
+				) {
+					state.focusedFooterPrimary = true;
+					return true;
+				}
+				state.focusedFooterPrimary = false;
 				state.stepIndex = 0;
 				return true;
 			},
 			keyPress: async () => {
+				state.focusedFooterPrimary = false;
 				state.stepIndex += 1;
 			},
 		};
@@ -4517,6 +4805,7 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 		good.helpers,
 	);
 	assert.equal(receipt.status, "COMPLETE");
+	assert.equal(receipt.capturesExpected, true);
 	assert.equal(receipt.oracleControls.ok, true);
 	assert.equal(receipt.oracleControls.countedAsProductFailure, false);
 	assert.equal(
@@ -4528,7 +4817,13 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 	assert.equal(receipt.zoomMemo.measuredInnerWidth, 440);
 	assert.equal(receipt.modes.actual_size.summary.headerFailedCount, 0);
 	assert.equal(receipt.modes.app_zoom.summary.headerFailedCount, 0);
-	assert.equal(receipt.modes.emulated_440x1024.summary.headerFailedCount, 1);
+	assert.equal(receipt.modes.app_zoom.surfaces.paneRow.box.width, 424);
+	assert.equal(receipt.modes.app_zoom.surfaces.chatColumn.box.width, 480);
+	assert.equal(receipt.modes.app_zoom.surfaces.askBar.box.width, 376);
+	assert.equal(receipt.modes.app_zoom.footerPrimary.status, "recorded");
+	assert.equal(receipt.modes.app_zoom.footerPrimary.via, "direct-focus");
+	assert.equal(receipt.comparison.app_zoom.footerPrimary.status, "recorded");
+	assert.equal(receipt.modes.emulated_440x1024.summary.headerFailedCount, 0);
 	assert.equal(good.state.coverMounted, false, "cover removed in finally");
 	assert.equal(good.state.zoom, 1, "zoom restored to Actual Size in finally");
 	assert.equal(good.state.emulated, null, "emulation cleared in finally");
@@ -4538,8 +4833,24 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 		"receipt persisted to output directory",
 	);
 	assert(
-		good.state.capturedLabels.length >= 10,
-		"focused diagnostic frames persisted across all three modes",
+		good.state.capturedLabels.includes("control-diag-zoom-s0-footer-primary"),
+		"footer primary frame captured at real app 2x zoom",
+	);
+	assert(
+		good.state.capturedLabels.length >= 11,
+		"focused diagnostic frames persisted across all three modes and footer primary",
+	);
+	assert.doesNotThrow(() =>
+		assertModernAskScrollViewportProof(receipt, "control"),
+	);
+
+	/* Recorded pre-#2336 baseline provenance stays exported and immutable. */
+	assert.equal(ASK_BAR_ZOOM_FIT_BASELINE.fixPr, 2336);
+	assert.equal(ASK_BAR_ZOOM_FIT_BASELINE.fixedMainCommit, "d12cefe9ec62");
+	assert.equal(ASK_BAR_ZOOM_FIT_BASELINE.recordedVisibleRatio, 0.2857);
+	assert.deepEqual(
+		ASK_BAR_ZOOM_FIT_BASELINE.recordedNegativeRuns.map((r) => r.runId),
+		["48659866834", "48676952074"],
 	);
 
 	const brokenNeg = makeDiagHarness({ coverBreaksNegative: true });
@@ -4555,6 +4866,1089 @@ test("runModernAskScrollViewportDiagnostic compares Actual Size, app zoom, and e
 	assert.equal(brokenNeg.state.coverMounted, false);
 	assert.equal(brokenNeg.state.zoom, 1);
 	assert.equal(brokenNeg.state.mainClosed, true);
+
+	/* Explicit negative proofs for assertModernAskScrollViewportProof (no false greens). */
+	const cloneAndMutate = (mutate) => {
+		const copy = structuredClone(receipt);
+		mutate(copy);
+		return copy;
+	};
+	const findAppZoomMinimize = (r) =>
+		r.modes.app_zoom.steps.find(
+			(s) => s.reading?.markers?.primary === "data-lo-ask-bar-minimize",
+		);
+
+	/* 1) Exact recorded pre-#2336 clipped Minimize questions sliver (8x28, visibleRatio 0.2857, predicate.pass: true) MUST FAIL. */
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					const min = findAppZoomMinimize(r);
+					min.predicate = { ...min.predicate, pass: true };
+					min.reading.rawRect = {
+						left: 416,
+						top: 500,
+						right: 444,
+						bottom: 528,
+						width: 28,
+						height: 28,
+					};
+					min.reading.clippedRect = {
+						left: 416,
+						top: 500,
+						right: 424,
+						bottom: 528,
+						width: 8,
+						height: 28,
+					};
+					min.reading.rawArea = 784;
+					min.reading.visibleArea = 224;
+					min.reading.visibleRatio = 0.2857;
+					min.reading.intersects = true;
+					min.reading.clipAncestors = [
+						{
+							tag: "div",
+							markers: { "data-tour-tag": "pane-row" },
+							overflowX: "clip",
+							overflowY: "clip",
+							clipsElementX: true,
+							clipsElementY: false,
+						},
+					];
+				}),
+				"control",
+			),
+		DIAG_CLIPPED_RE,
+		"recorded pre-#2336 8x28 visibleRatio=0.2857 clipped Minimize sliver must fail even with predicate.pass=true",
+	);
+
+	/* 2) Missing / disabled / clipped / not-outsideBody / not-belowBody footerPrimary at real 2x MUST FAIL. */
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary = null;
+				}),
+				"control",
+			),
+		DIAG_FOOTER_PRIMARY_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary.status = "disabled";
+					r.modes.app_zoom.footerPrimary.enabled = false;
+					r.modes.app_zoom.footerPrimary.disabled = true;
+				}),
+				"control",
+			),
+		DIAG_FOOTER_PRIMARY_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary.ariaDisabled = "true";
+				}),
+				"control",
+			),
+		DIAG_FOOTER_PRIMARY_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary.reading.clippedRect = {
+						left: 344,
+						top: 752,
+						right: 376,
+						bottom: 780,
+						width: 32,
+						height: 28,
+					};
+					r.modes.app_zoom.footerPrimary.reading.visibleRatio = 0.5;
+					r.modes.app_zoom.footerPrimary.reading.clipAncestors[0].clipsElementX = true;
+				}),
+				"control",
+			),
+		DIAG_CLIPPED_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary.outsideBody = false;
+				}),
+				"control",
+			),
+		DIAG_FOOTER_PRIMARY_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.footerPrimary.belowBody = false;
+				}),
+				"control",
+			),
+		DIAG_FOOTER_PRIMARY_RE,
+	);
+
+	/* 3) focusVisible: false on Tab-reached Minimize questions at real 2x MUST FAIL. */
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					findAppZoomMinimize(r).reading.focusVisible = false;
+				}),
+				"control",
+			),
+		DIAG_FOCUS_VISIBLE_RE,
+	);
+
+	/* 4) Broken cover negative, uncleaned cover, and teardown failures MUST FAIL. */
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.oracleControls.coverNegative.pass = true;
+				}),
+				"control",
+			),
+		DIAG_ORACLE_PROOF_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.oracleControls.cleanup.remaining = 1;
+				}),
+				"control",
+			),
+		DIAG_ORACLE_PROOF_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.cleanup.coverRemoved = false;
+				}),
+				"control",
+			),
+		DIAG_CLEANUP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.cleanup.errors = ["restoreZoom: timeout"];
+				}),
+				"control",
+			),
+		DIAG_CLEANUP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.cleanup.zoomRestored = false;
+				}),
+				"control",
+			),
+		DIAG_CLEANUP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.cleanup.emulationCleared = false;
+				}),
+				"control",
+			),
+		DIAG_CLEANUP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.cleanup.inspectorClosed = false;
+				}),
+				"control",
+			),
+		DIAG_CLEANUP_RE,
+	);
+
+	/* 5) Broken pane-row clip, collapsed chatColumn floor, askBar overflow, or missing surfaces MUST FAIL. */
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces = null;
+				}),
+				"control",
+			),
+		DIAG_SURFACES_MISSING_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.paneRow = null;
+				}),
+				"control",
+			),
+		DIAG_SURFACES_MISSING_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.chatColumn = null;
+				}),
+				"control",
+			),
+		DIAG_SURFACES_MISSING_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.askBar = null;
+				}),
+				"control",
+			),
+		DIAG_SURFACES_MISSING_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.paneRow.overflowX = "visible";
+				}),
+				"control",
+			),
+		DIAG_PANE_ROW_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.paneRow.scrollLeft = 12;
+				}),
+				"control",
+			),
+		DIAG_PANE_ROW_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.chatColumn.box.width = 424;
+				}),
+				"control",
+			),
+		DIAG_PANE_ROW_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.modes.app_zoom.surfaces.askBar.box.right = 456;
+				}),
+				"control",
+			),
+		DIAG_PANE_ROW_RE,
+	);
+
+	/*
+	 * 6) Real macOS Electron ownership (run 48676952074): windowCount: 2 with a
+	 * single matched hidden renderer (matchedWindowCount: 1) MUST PASS, while
+	 * mismatched matchedWindowCount / ownerMatched / urlMatches / windowId MUST FAIL.
+	 */
+	assert.equal(receipt.ownership.matchedWindowCount, 1);
+	const twoWin = makeDiagHarness({ includeSecondaryWindow: true });
+	const twoWinReceipt = await runModernAskScrollViewportDiagnostic(
+		twoWin.ctx,
+		twoWin.helpers,
+	);
+	assert.equal(twoWinReceipt.ownership.windowCount, 2);
+	assert.equal(twoWinReceipt.ownership.matchedWindowCount, 1);
+	assert.doesNotThrow(() =>
+		assertModernAskScrollViewportProof(twoWinReceipt, "candidate"),
+	);
+	assert.doesNotThrow(() =>
+		assertModernAskScrollViewportProof(
+			cloneAndMutate((r) => {
+				r.ownership.windowCount = 2;
+				r.ownership.matchedWindowCount = 1;
+				r.ownership.windowId = 2;
+				r.ownership.window.id = 2;
+			}),
+			"candidate",
+		),
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.ownership.matchedWindowCount = 2;
+				}),
+				"candidate",
+			),
+		DIAG_OWNERSHIP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.ownership.matchedWindowCount = 0;
+				}),
+				"candidate",
+			),
+		DIAG_OWNERSHIP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.ownership.window.ownerMatched = false;
+				}),
+				"candidate",
+			),
+		DIAG_OWNERSHIP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.ownership.window.urlMatches = false;
+				}),
+				"candidate",
+			),
+		DIAG_OWNERSHIP_RE,
+	);
+	assert.throws(
+		() =>
+			assertModernAskScrollViewportProof(
+				cloneAndMutate((r) => {
+					r.ownership.windowId = 999;
+				}),
+				"candidate",
+			),
+		DIAG_OWNERSHIP_RE,
+	);
+});
+
+test("CASES['asks-scroll'].drive with requireViewportDiagnostic proves real 2x zoom + all 4 stress viewports and rejects clipped 2x Minimize or teardown failure", async () => {
+	const makeEndToEndStub = (
+		leg,
+		{ clipMinimizeAtAppZoom = false, failTeardownEmulation = false } = {},
+	) => {
+		const frames = [];
+		const bodyMax = 600;
+		const state = {
+			zoom: 1,
+			emulated: null,
+			seenEmulated440: false,
+			coverMounted: false,
+			diagStepIndex: -1,
+			focusedFooterPrimary: false,
+			mainClosed: false,
+			capturedLabels: [],
+			written: {},
+			scrollTop: 0,
+			tabIndex: -1,
+			arrowCount: 0,
+			height: 1024,
+		};
+		const diagStops = [
+			{
+				marker: "data-lo-ask-bar-next",
+				zone: "header",
+				role: "button",
+				name: "Next question",
+			},
+			{
+				marker: "data-lo-ask-bar-dismiss",
+				zone: "header",
+				role: "button",
+				name: "Dismiss options",
+			},
+			{
+				marker: "data-lo-ask-bar-minimize",
+				zone: "header",
+				role: "button",
+				name: "Minimize questions",
+			},
+			{
+				marker: "data-ask-option",
+				zone: "body",
+				role: "button",
+				name: "Decision 1, option 1",
+			},
+		];
+		const tabStops = [
+			{
+				what: "button|Decline",
+				zone: "header",
+				isPrimary: false,
+				isOption: false,
+			},
+			{
+				what: "button|Minimize",
+				zone: "header",
+				isPrimary: false,
+				isOption: false,
+			},
+			...Array.from({ length: 12 }, (_, idx) => ({
+				what: `button|Decision 1, option ${idx + 1}`,
+				zone: "body",
+				isPrimary: false,
+				isOption: true,
+				scroll: Math.min(bodyMax, (idx + 1) * 45),
+			})),
+			{
+				what: "button|Other",
+				zone: "body",
+				isPrimary: false,
+				isOption: false,
+				scroll: bodyMax,
+			},
+			{
+				what: "button|Next",
+				zone: "footer",
+				isPrimary: true,
+				isOption: false,
+			},
+		];
+		const cssWidth = () =>
+			state.emulated ? state.emulated.width : Math.round(880 / state.zoom);
+		const cssHeight = () =>
+			state.emulated ? state.emulated.height : Math.round(900 / state.zoom);
+		let rendererOwner = null;
+		const win = {
+			id: 21,
+			isDestroyed: () => false,
+			isVisible: () => false,
+			isFocused: () => false,
+			getTitle: () => "Local Operator",
+			getBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: 880, height: 900 }),
+			webContents: {
+				getURL: () => "file:///app/out/renderer/index.html#/chat",
+				getZoomFactor: () => state.zoom,
+				executeJavaScript: async () => rendererOwner,
+			},
+		};
+		const fakeElectron = {
+			BrowserWindow: {
+				getAllWindows: () => [win],
+				fromId: (id) => (id === win.id ? win : null),
+			},
+			Menu: {
+				getApplicationMenu: () => ({
+					getMenuItemById: (id) =>
+						id === "app-actual-size"
+							? {
+									id,
+									label: "Actual Size",
+									enabled: true,
+									click: (_e, w) => {
+										if (w === win) state.zoom = 1;
+									},
+								}
+							: id === "app-zoom-in"
+								? {
+										id,
+										label: "Zoom In",
+										enabled: true,
+										click: (_e, w) => {
+											if (w === win)
+												state.zoom = Number((state.zoom + 0.1).toFixed(4));
+										},
+									}
+								: null,
+				}),
+			},
+		};
+		const fakeMainModule = {
+			require(name) {
+				if (this !== fakeMainModule) {
+					throw new TypeError(
+						"mainModule.require called without mainModule receiver",
+					);
+				}
+				return name === "electron" ? fakeElectron : null;
+			},
+		};
+		const fakeProcess = { pid: 6160, mainModule: fakeMainModule };
+		const readBody = () => {
+			const bodyClient = Math.round(state.height * 0.28);
+			const bodyTop = Math.max(120, state.height - bodyClient - 120);
+			const bodyBottom = bodyTop + bodyClient;
+			const footerTop = bodyBottom + 8;
+			return {
+				present: true,
+				bar: {
+					mode: "expanded",
+					surfaces: true,
+					ariaLabel: "Agent questions",
+					tabIndex: "-1",
+				},
+				body: {
+					scrollTop: state.scrollTop,
+					max: bodyMax,
+					client: bodyClient,
+					tabIndex: null,
+					contain: "contain",
+					box: {
+						top: bodyTop,
+						bottom: bodyBottom,
+						left: 24,
+						right: 440,
+						height: bodyClient,
+						width: 416,
+					},
+				},
+				footer: {
+					present: true,
+					outsideBody: true,
+					belowBody: true,
+					inViewport: footerTop >= 0 && footerTop + 28 <= state.height + 1,
+					hitTestable: true,
+					hit: "button[primary]",
+					text: "Next",
+					disabled: false,
+					box: {
+						top: footerTop,
+						bottom: footerTop + 28,
+						left: 372,
+						right: 436,
+						height: 28,
+						width: 64,
+					},
+				},
+				active:
+					state.arrowCount > 0
+						? {
+								inBar: true,
+								inBody: true,
+								isOption: true,
+								covered: false,
+								inBodyPort: true,
+								what: "button|Decision 1, option 6",
+							}
+						: null,
+			};
+		};
+		return {
+			frames,
+			state,
+			ctx: {
+				kind: leg,
+				requireViewportDiagnostic: true,
+				app: { pid: 6160, inspectPort: 9229 },
+				attachNode: async () => ({
+					evaluate: async (expr) => {
+						const fn = new Function("process", `return (${expr});`);
+						return await fn(fakeProcess);
+					},
+					close: () => {
+						state.mainClosed = true;
+					},
+				}),
+				captureDiagnostic: async (label) => {
+					state.capturedLabels.push(label);
+					return { label };
+				},
+				writeDiagnostic: (filename, payload) => {
+					state.written[filename] = structuredClone(payload);
+					return `/tmp/${filename}`;
+				},
+				pause: async () => {},
+				env:
+					leg === "control"
+						? { ASKS_CONTROL_HAS_ASK_BAR: "1" }
+						: { ASKS_CANDIDATE_HAS_ASK_BAR: "1" },
+				wait: async () => {},
+				press: async () => {},
+				pressEscape: async () => {},
+				fixtureMode: async () => {},
+				session: async () => {},
+				facts: async () => ({
+					state: {},
+					dom: { ask: false, askBar: { mode: "expanded" }, panes: [] },
+				}),
+				frame: async (label) => {
+					const f = { label };
+					frames.push(f);
+					return f;
+				},
+				stamp: (key, value) => {
+					frames.at(-1)[key] = value;
+					return frames.at(-1);
+				},
+				cdp: {
+					send: async (method, params) => {
+						if (method === "Emulation.setDeviceMetricsOverride") {
+							state.emulated = { width: params.width, height: params.height };
+							state.height = params.height;
+							if (params.width === 440 && params.height === 1024) {
+								state.seenEmulated440 = true;
+							}
+							return { result: {} };
+						}
+						if (method === "Emulation.clearDeviceMetricsOverride") {
+							if (failTeardownEmulation && state.seenEmulated440) {
+								throw new Error("simulated clearDeviceMetricsOverride failure");
+							}
+							state.emulated = null;
+							return { result: {} };
+						}
+						if (method === "Runtime.evaluate") {
+							return { result: { result: { objectId: "obj-e2e" } } };
+						}
+						if (method === "Accessibility.getPartialAXTree") {
+							if (state.focusedFooterPrimary) {
+								return {
+									result: {
+										nodes: [
+											{
+												ignored: false,
+												role: { value: "button" },
+												name: { value: "Next" },
+											},
+										],
+									},
+								};
+							}
+							const stop = diagStops[state.diagStepIndex] ?? diagStops[0];
+							return {
+								result: {
+									nodes: [
+										{
+											ignored: false,
+											role: { value: stop.role },
+											name: { value: stop.name },
+										},
+									],
+								},
+							};
+						}
+						if (
+							method === "Input.dispatchMouseEvent" &&
+							params.type === "mouseWheel"
+						) {
+							if (params.deltaY > 0) {
+								state.scrollTop = Math.min(bodyMax, state.scrollTop + 30);
+							} else if (params.deltaY < 0) {
+								state.scrollTop = Math.max(0, state.scrollTop - 30);
+							}
+						} else if (
+							method === "Input.dispatchKeyEvent" &&
+							params.type === "rawKeyDown"
+						) {
+							if (params.key === "ArrowDown") {
+								state.arrowCount += 1;
+								state.scrollTop = Math.min(bodyMax, state.scrollTop + 40);
+							} else if (params.key === "Tab") {
+								state.focusedFooterPrimary = false;
+								state.diagStepIndex += 1;
+								state.tabIndex += 1;
+								const stop = tabStops[state.tabIndex];
+								if (stop?.scroll !== undefined) state.scrollTop = stop.scroll;
+							}
+						}
+						return { result: {} };
+					},
+					evaluate: async (expr) => {
+						if (expr === "window.devicePixelRatio") return 2;
+						if (expr.includes("claimDiagnosticWindowOwner")) {
+							const m = expr.match(DIAG_OWNER_NONCE_RE);
+							rendererOwner = m?.[1] ?? null;
+							return {
+								href: "file:///app/out/renderer/index.html#/chat",
+								title: "Local Operator",
+							};
+						}
+						if (
+							expr.includes("clearDiagnosticWindowOwner") ||
+							expr.includes(
+								"Reflect.deleteProperty(globalThis, '__loDiagWindowOwner'",
+							)
+						) {
+							rendererOwner = null;
+							return true;
+						}
+						if (expr.includes("readDiagnosticRendererViewport")) {
+							return {
+								innerWidth: cssWidth(),
+								innerHeight: cssHeight(),
+								outerWidth: 880,
+								outerHeight: 900,
+								devicePixelRatio: 2,
+								visualViewport: {
+									width: cssWidth(),
+									height: cssHeight(),
+									scale: 1,
+								},
+								scrollWidth: cssWidth(),
+								clientWidth: cssWidth(),
+							};
+						}
+						if (expr.includes("readDiagnosticFooterPrimaryState")) {
+							return {
+								present: true,
+								disabled: false,
+								ariaDisabled: null,
+								enabled: true,
+								outsideBody: true,
+								belowBody: true,
+								text: "Next",
+							};
+						}
+						if (expr.includes("injectDiagnosticOcclusionCover")) {
+							state.coverMounted = true;
+							return {
+								mounted: true,
+								box: { left: 382, top: 488, width: 24, height: 24 },
+							};
+						}
+						if (expr.includes("removeDiagnosticOcclusionCover")) {
+							const had = state.coverMounted ? 1 : 0;
+							state.coverMounted = false;
+							return { removed: had, remaining: 0 };
+						}
+						if (expr.includes("readFocusedAskTargetDiagnostic")) {
+							const width = cssWidth();
+							const paneWidth = width - 16;
+							const chatWidth = Math.max(480, paneWidth);
+							const askWidth = width <= 460 ? 376 : 720;
+							const surfaces = {
+								paneRow: {
+									box: {
+										left: 16,
+										top: 0,
+										right: width,
+										bottom: cssHeight(),
+										width: paneWidth,
+										height: cssHeight(),
+									},
+									overflowX: "clip",
+									overflowY: "clip",
+									scrollLeft: 0,
+									scrollTop: 0,
+									scrollWidth: chatWidth,
+									clientWidth: paneWidth,
+								},
+								chatColumn: {
+									box: {
+										left: 16,
+										top: 0,
+										right: 16 + chatWidth,
+										bottom: cssHeight(),
+										width: chatWidth,
+										height: cssHeight(),
+									},
+									overflowX: "visible",
+									overflowY: "visible",
+									scrollLeft: 0,
+									scrollTop: 0,
+									scrollWidth: chatWidth,
+									clientWidth: chatWidth,
+								},
+								askBar: {
+									box: {
+										left: 40,
+										top: 490,
+										right: 40 + askWidth,
+										bottom: 790,
+										width: askWidth,
+										height: 300,
+									},
+									overflowX: "visible",
+									overflowY: "visible",
+									scrollLeft: 0,
+									scrollTop: 0,
+									scrollWidth: askWidth,
+									clientWidth: askWidth,
+								},
+							};
+							if (state.focusedFooterPrimary) {
+								const primaryHit = {
+									summary: 'button[data-lo-ask-bar-primary]("Next")',
+									dataMarkers: { "data-lo-ask-bar-primary": "" },
+								};
+								return {
+									present: true,
+									tag: "button",
+									inAskSurface: true,
+									inBar: true,
+									inBody: false,
+									isPrimary: true,
+									isOption: false,
+									zone: "footer",
+									markers: {
+										own: { "data-lo-ask-bar-primary": "" },
+										primary: "data-lo-ask-bar-primary",
+									},
+									domRole: "button",
+									domName: { resolved: "Next" },
+									focusVisible: false,
+									rawRect: {
+										left: 344,
+										top: 752,
+										right: 408,
+										bottom: 780,
+										width: 64,
+										height: 28,
+									},
+									clippedRect: {
+										left: 344,
+										top: 752,
+										right: 408,
+										bottom: 780,
+										width: 64,
+										height: 28,
+									},
+									rawArea: 1792,
+									visibleArea: 1792,
+									visibleRatio: 1,
+									intersects: true,
+									clipAncestors: [
+										{
+											tag: "div",
+											markers: { "data-tour-tag": "pane-row" },
+											overflowX: "clip",
+											overflowY: "clip",
+											clipsElementX: false,
+											clipsElementY: false,
+										},
+									],
+									samples: [
+										{
+											kind: "clipped-center",
+											x: 376,
+											y: 766,
+											ownedByTarget: true,
+											topHit: primaryHit,
+											hitStack: [primaryHit],
+										},
+									],
+									legacyProbe: {
+										x: 376,
+										y: 766,
+										valid: true,
+										ownedByTarget: true,
+										covered: false,
+										topHit: primaryHit,
+									},
+									surfaces,
+									scrollTop: 0,
+								};
+							}
+							const stop = diagStops[state.diagStepIndex] ?? diagStops[0];
+							const isAppZoomClippedMinimize =
+								clipMinimizeAtAppZoom &&
+								!state.emulated &&
+								state.zoom >= 1.9 &&
+								stop.marker === "data-lo-ask-bar-minimize";
+							const owned = !state.coverMounted;
+							const topHit = state.coverMounted
+								? {
+										summary: `div[${DIAGNOSTIC_COVER_ATTR}]`,
+										dataMarkers: {
+											[DIAGNOSTIC_COVER_ATTR]: DIAGNOSTIC_COVER_VALUE,
+										},
+									}
+								: {
+										summary: `button[${stop.marker}]("${stop.name}")`,
+										dataMarkers: { [stop.marker]: "" },
+									};
+							return {
+								present: true,
+								tag: "button",
+								inAskSurface: true,
+								inBar: true,
+								inBody: stop.zone === "body",
+								isPrimary: false,
+								isOption: stop.zone === "body",
+								zone: stop.zone,
+								markers: { own: { [stop.marker]: "" }, primary: stop.marker },
+								domRole: stop.role,
+								domName: { resolved: stop.name },
+								focusVisible: state.diagStepIndex > 0,
+								rawRect: {
+									left: isAppZoomClippedMinimize ? 416 : 380,
+									top: 500,
+									right: isAppZoomClippedMinimize ? 444 : 408,
+									bottom: 528,
+									width: 28,
+									height: 28,
+								},
+								clippedRect: isAppZoomClippedMinimize
+									? {
+											left: 416,
+											top: 500,
+											right: 424,
+											bottom: 528,
+											width: 8,
+											height: 28,
+										}
+									: {
+											left: 380,
+											top: 500,
+											right: 408,
+											bottom: 528,
+											width: 28,
+											height: 28,
+										},
+								rawArea: 784,
+								visibleArea: isAppZoomClippedMinimize ? 224 : 784,
+								visibleRatio: isAppZoomClippedMinimize ? 0.2857 : 1,
+								intersects: true,
+								clipAncestors: [
+									{
+										tag: "div",
+										markers: { "data-tour-tag": "pane-row" },
+										overflowX: "clip",
+										overflowY: "clip",
+										clipsElementX: isAppZoomClippedMinimize,
+										clipsElementY: false,
+									},
+								],
+								samples: [
+									{
+										kind: "clipped-center",
+										x: isAppZoomClippedMinimize ? 420 : 394,
+										y: 514,
+										ownedByTarget: owned,
+										topHit,
+										hitStack: [topHit],
+									},
+								],
+								legacyProbe: {
+									x: isAppZoomClippedMinimize ? 420 : 394,
+									y: 514,
+									valid: true,
+									ownedByTarget: owned,
+									covered: !owned,
+									topHit,
+								},
+								surfaces,
+								scrollTop: 0,
+							};
+						}
+						if (expr.includes("scrollTop = 0")) {
+							state.scrollTop = 0;
+							state.arrowCount = 0;
+							state.tabIndex = -1;
+							return null;
+						}
+						if (expr.includes("scrollHeight - b.clientHeight")) {
+							state.scrollTop = bodyMax;
+							return null;
+						}
+						if (expr.includes("scrollModernAskBarOption")) {
+							state.scrollTop = Math.min(
+								bodyMax,
+								Math.max(200, Math.round(bodyMax / 2)),
+							);
+							return state.scrollTop;
+						}
+						if (expr.includes("pointOnModernAskBar")) {
+							const isOpt = expr.includes("data-ask-option");
+							return {
+								x: 200,
+								y: 500,
+								hit: isOpt ? "button[option-row]" : "p[question]",
+							};
+						}
+						if (
+							expr.includes(".focus(); return document.activeElement === el")
+						) {
+							if (expr.includes("data-lo-ask-bar-primary")) {
+								state.focusedFooterPrimary = true;
+								return true;
+							}
+							state.focusedFooterPrimary = false;
+							state.diagStepIndex = 0;
+							state.tabIndex = -1;
+							return true;
+						}
+						if (expr.includes("tabWalkModernAskBar")) {
+							const stop = tabStops[state.tabIndex];
+							if (!stop) return { left: true, what: "textarea|Message" };
+							return {
+								what: stop.what,
+								zone: stop.zone,
+								isOption: stop.isOption,
+								isPrimary: stop.isPrimary,
+								covered: false,
+								under: stop.what,
+								inBodyPort: true,
+								inViewport: true,
+								scrollTop: state.scrollTop,
+							};
+						}
+						if (expr.includes("readModernAskBarScroll")) {
+							return readBody();
+						}
+						return true;
+					},
+				},
+			},
+		};
+	};
+
+	for (const leg of ["control", "candidate"]) {
+		const healthy = makeEndToEndStub(leg);
+		await CASES["asks-scroll"].drive(healthy.ctx);
+		for (const label of CASES["asks-scroll"].frames[leg]) {
+			assert(
+				healthy.frames.some((f) => f.label === label),
+				`${leg}: missing modern asks-scroll frame ${label}`,
+			);
+		}
+		const stamped = healthy.frames.find((f) => f.label === "long-ask-440x1024");
+		assert.equal(stamped?.viewportDiagnostic?.status, "COMPLETE");
+		assert.equal(
+			stamped?.viewportDiagnostic?.modes?.app_zoom?.footerPrimary?.status,
+			"recorded",
+		);
+		assert.equal(healthy.state.mainClosed, true);
+		assert.equal(healthy.state.zoom, 1);
+	}
+
+	const clipped2x = makeEndToEndStub("candidate", {
+		clipMinimizeAtAppZoom: true,
+	});
+	await assert.rejects(
+		() => CASES["asks-scroll"].drive(clipped2x.ctx),
+		DIAG_CLIPPED_RE,
+	);
+	assert.equal(
+		clipped2x.state.written["viewport-diagnostic.json"]?.status,
+		"COMPLETE",
+		"diagnostic receipt still persisted before proof rejection",
+	);
+	assert.equal(clipped2x.state.zoom, 1, "zoom restored before proof rejection");
+	assert.equal(clipped2x.state.mainClosed, true);
+
+	const badTeardown = makeEndToEndStub("candidate", {
+		failTeardownEmulation: true,
+	});
+	await assert.rejects(
+		() => CASES["asks-scroll"].drive(badTeardown.ctx),
+		DIAG_EMULATION_CLEARED_RE,
+	);
+	assert.equal(
+		badTeardown.state.written["viewport-diagnostic.json"]?.cleanup
+			?.emulationCleared,
+		false,
+	);
+	assert.equal(badTeardown.state.mainClosed, true);
 });
 
 test("buildFocusedTargetReadExpression parses cleanly and computes clip ancestors, intersection, and hit owner", () => {
