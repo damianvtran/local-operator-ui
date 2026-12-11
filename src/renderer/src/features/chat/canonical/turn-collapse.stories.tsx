@@ -3808,7 +3808,7 @@ const SequentialWakesGroupedFrame = () => {
 			<section className="flex max-w-[760px] flex-col gap-2">
 				<p className="text-ink-dim text-meta">
 					Collapsed: opening Wake + MCP notice + 6 periodic wakes grouped into
-					one bar + quiet gap anchor + answering wake + report:
+					one bar + idle spacing + answering wake + report:
 				</p>
 				<div
 					ref={collapsedRef}

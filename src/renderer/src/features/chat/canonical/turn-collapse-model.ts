@@ -1154,7 +1154,7 @@ export type TurnSummaryFacts = {
 	/**
 	 * Honest earliest epoch-ms timestamp in the loaded span when `headLoaded`,
 	 * or `null` when head-cut or absent. Used for tooltip time windows and
-	 * inter-wake temporal-gap anchors.
+	 * spacing across idle gaps between adjacent wake bars.
 	 */
 	firstTs?: number | null;
 	/**
@@ -2978,7 +2978,7 @@ function factsOfCollapsedSegment(
 			: null;
 	// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
 	// own end timestamp; keep `lastTs` so an adjacent wake bar >5m later can
-	// still anchor its temporal-gap stamp (tooltips still guard on `partial`).
+	// still receive idle-gap spacing (tooltips still guard on `partial`).
 	const endMs = recordEndMs(placeholder);
 	const lastTs = endMs > 0 ? endMs : null;
 	return {
@@ -3345,7 +3345,7 @@ function factsOf(
 		firstTs: options.headLoaded ? spanFirstTs : null,
 		// Head-cutting hides the span's start (`firstTs`), never the loaded tail's
 		// own end timestamp (`spanLastTs`); retaining `lastTs` lets an adjacent
-		// separated wake bar render its quiet gap anchor while tooltips guard on
+		// separated wake bar preserve idle-gap spacing while tooltips guard on
 		// `partial`.
 		lastTs: spanLastTs,
 		group: options.group ?? null,

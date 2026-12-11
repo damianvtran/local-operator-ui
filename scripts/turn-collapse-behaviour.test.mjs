@@ -6078,7 +6078,15 @@ test("D1: answering wake after settled quiet wake suppresses contradictory combi
 	);
 });
 
-test("sequential wakes DOM: screenshot 8-bar repro collapses into 6-wake group + gap anchor + answering wake, and expanded WakeRow omits Called with local time and mt-2 rhythm", async (t) => {
+const standaloneClocks = (container) =>
+	Array.from(container.querySelectorAll('[role="log"] time'))
+		.filter((time) => !time.closest("[data-record-kind]"))
+		.map((time) => time.getAttribute("aria-label") ?? time.textContent);
+
+const foldGapPadding = (bar) =>
+	bar.closest("[data-lo-entry-key]")?.style.paddingTop;
+
+test("sequential wakes keep clocks on their rows through grouping, paging, and revisiting the conversation", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const HALF_HOUR = 30 * 60_000;
@@ -6155,26 +6163,18 @@ test("sequential wakes DOM: screenshot 8-bar repro collapses into 6-wake group +
 		/^Wake · worked 5s(?:\s+completed)?$/,
 	);
 
-	// Quiet temporal-gap anchor renders on the wrapper above bar[1], never inside [data-turn-summary].
-	const gapStamps = mounted.container.querySelectorAll("[data-wake-gap-stamp]");
-	assert.equal(
-		gapStamps.length,
-		1,
-		"one quiet gap anchor between 30m-separated bars",
+	assert.deepEqual(
+		standaloneClocks(mounted.container),
+		[],
+		"no clock-only rows",
+	);
+	assert.equal(foldGapPadding(bars[1]), "24px", "the idle gap stays visible");
+	const answerTime = mounted.container.querySelector(
+		'[data-record-id="sw-a1"] time',
 	);
 	assert.equal(
-		bars[1].contains(gapStamps[0]),
-		false,
-		"gap anchor sits on slot wrapper, never inside TurnSummary root",
-	);
-	assert.ok(
-		gapStamps[0].getAttribute("dateTime"),
-		"gap anchor carries ISO dateTime",
-	);
-	assert.match(
-		gapStamps[0].getAttribute("aria-label") ?? "",
-		/^Wake at /,
-		"gap anchor announces 'Wake at <date>'",
+		answerTime?.getAttribute("datetime"),
+		new Date(ansAt + 6_000).toISOString(),
 	);
 
 	// Expand the 6-wake group and verify WakeRow polish: no "Called", local <time>, <bdi dir="ltr">, and mt-2 rhythm.
@@ -6229,9 +6229,35 @@ test("sequential wakes DOM: screenshot 8-bar repro collapses into 6-wake group +
 		true,
 		"subsequent wake rows inside expanded group take 8px (mt-2) breathing rhythm",
 	);
+
+	// Reopen on the short tail before its predecessor has loaded, then load
+	// older history. Neither projection should manufacture a timestamp row.
+	await mounted.render([userRecord("sw-other")], {
+		frontend: { session_id: "sess-sw-other" },
+	});
+	await mounted.render(records.slice(-3), {
+		frontend: { session_id: "sess-sw-repro" },
+		hasMore: true,
+	});
+	await flushFrames();
+	assert.equal(
+		mounted.container.querySelectorAll("[data-turn-summary]").length,
+		1,
+	);
+	assert.deepEqual(standaloneClocks(mounted.container), []);
+	await mounted.render(records);
+	await flushFrames();
+	const revisited = mounted.container.querySelectorAll("[data-turn-summary]");
+	assert.equal(revisited.length, 2);
+	assert.equal(foldGapPadding(revisited[1]), "24px");
+	assert.deepEqual(standaloneClocks(mounted.container), []);
+	assert.equal(
+		mounted.container.querySelectorAll('[data-record-id="sw-a1"]').length,
+		1,
+	);
 });
 
-test("close live wake lumps with zero accordion bounce and honest additive clock; 3h-later live wake separates with gap anchor and fresh clock", async (t) => {
+test("close live wake lumps without accordion bounce; 3h-later live wake separates with whitespace and a fresh clock", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const NOW = Date.now();
@@ -6295,11 +6321,7 @@ test("close live wake lumps with zero accordion bounce and honest additive clock
 		closeBars[0] === initialBar,
 		"lumped live wake reuses the same DOM node with zero accordion bounce",
 	);
-	assert.equal(
-		mountedClose.container.querySelectorAll("[data-wake-gap-stamp]").length,
-		0,
-		"lumped close wakes emit no temporal-gap anchor",
-	);
+	assert.deepEqual(standaloneClocks(mountedClose.container), []);
 	const closeBarText = closeBars[0].textContent ?? "";
 	assert.ok(
 		closeBarText.includes("Checking live deploy"),
@@ -6312,7 +6334,7 @@ test("close live wake lumps with zero accordion bounce and honest additive clock
 		`honest additive elapsed clock counts ~11s worked, never ~38s wall span (got: ${closeBarText})`,
 	);
 
-	// Part B: 3h-separated live wake splits into 2 bars with quiet gap anchor and fresh clock (< 10s hidden, never 3h).
+	// Part B: 3h-separated live wake splits into 2 bars with whitespace and a fresh clock (< 10s hidden, never 3h).
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const THREE_HOURS_AGO = NOW - 3 * 3600_000;
@@ -6368,27 +6390,11 @@ test("close live wake lumps with zero accordion bounce and honest additive clock
 		false,
 		`fresh live Wake 2 clock must never claim 3h (got: ${farBars[1].textContent})`,
 	);
+	assert.deepEqual(standaloneClocks(mountedFar.container), []);
 	assert.equal(
-		mountedFar.container.querySelectorAll("[data-wake-gap-stamp]").length,
-		1,
-		"3h-separated wake bar renders quiet temporal-gap anchor above it",
-	);
-	// D1: 24px wake-gap separation is owned by TranscriptEntrySlot (`GAP_PX.wakeGap = 24`),
-	// never stripped by `[&>*:first-child]:mt-0`, with 4px (`gap-1`) above TurnSummary.
-	const gapStampEl = mountedFar.container.querySelector(
-		"[data-wake-gap-stamp]",
-	);
-	const gapSlotEl = gapStampEl?.closest("[data-lo-entry-key]");
-	assert.equal(
-		gapSlotEl?.style.paddingTop,
+		foldGapPadding(farBars[1]),
 		"24px",
-		"TranscriptEntrySlot applies exact 24px top padding for wake-gap anchor",
-	);
-	const gapWrapperEl = gapStampEl?.parentElement;
-	assert.ok(
-		gapWrapperEl?.className.includes("gap-1") &&
-			!gapWrapperEl?.className.includes("mt-6"),
-		`inner wake-gap wrapper uses gap-1 without stripped mt-6 (got: ${gapWrapperEl?.className})`,
+		"idle separation belongs to the slot",
 	);
 
 	// D4: Expanded WakeRow uses logical text-end on local clock and <bdi dir="auto"> on prompt.
@@ -6403,7 +6409,7 @@ test("close live wake lumps with zero accordion bounce and honest additive clock
 	);
 });
 
-test("Wave 1 remediation DOM: R1 close live wake thinking, R2 head-cut gap anchor, R3 non-wake peer/job exclusion", async (t) => {
+test("close live wake thinking, head-cut idle spacing, and peer/job exclusion", async (t) => {
 	// R1: close live wake thinking before its first tool displays "Thinking",
 	// never Wake 1's stale intent, while keeping Wake 1's intent in the tooltip.
 	__resetTurnCollapseOpen();
@@ -6505,12 +6511,13 @@ test("Wave 1 remediation DOM: R1 close live wake thinking, R2 head-cut gap ancho
 		/^6\+ wakes(?:\s+completed)?$/,
 	);
 	assert.equal(
-		mountedR2.container.querySelectorAll("[data-wake-gap-stamp]").length,
-		1,
-		"head-cut wake group still triggers wake-gap stamp above separated answering wake",
+		foldGapPadding(r2Bars[1]),
+		"24px",
+		"loaded tail proves the idle gap",
 	);
+	assert.deepEqual(standaloneClocks(mountedR2.container), []);
 
-	// R3: 3h-separated Peer and Job bars never render `data-wake-gap-stamp` ("Wake at ...").
+	// R3: 3h-separated Peer and Job bars don't borrow wake-specific spacing.
 	const THREE_H = NOW - 3 * 3600_000;
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
@@ -6537,11 +6544,11 @@ test("Wave 1 remediation DOM: R1 close live wake thinking, R2 head-cut gap ancho
 		waiting: true,
 	});
 	await flushFrames();
-	assert.equal(
-		mountedPeer.container.querySelectorAll("[data-wake-gap-stamp]").length,
-		0,
-		"3h-separated Peer bars render zero Wake gap stamps",
+	const peerBars = Array.from(
+		mountedPeer.container.querySelectorAll("[data-turn-summary]"),
 	);
+	assert.equal(peerBars.length, 2);
+	assert.ok(peerBars.every((bar) => foldGapPadding(bar) !== "24px"));
 
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
@@ -6584,9 +6591,9 @@ test("Wave 1 remediation DOM: R1 close live wake thinking, R2 head-cut gap ancho
 		waiting: true,
 	});
 	await flushFrames();
-	assert.equal(
-		mountedJob.container.querySelectorAll("[data-wake-gap-stamp]").length,
-		0,
-		"3h-separated Job bars render zero Wake gap stamps",
+	const jobBars = Array.from(
+		mountedJob.container.querySelectorAll("[data-turn-summary]"),
 	);
+	assert.equal(jobBars.length, 2);
+	assert.ok(jobBars.every((bar) => foldGapPadding(bar) !== "24px"));
 });

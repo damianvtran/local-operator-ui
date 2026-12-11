@@ -62,10 +62,9 @@ import {
 } from "@shared/api/local-operator/desktop-hooks";
 import { SpeechGateScope } from "@shared/components/common/speak-control";
 import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
-import { Button, Tooltip } from "@shared/components/ui";
+import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
-import { useStampNow } from "@shared/hooks/use-calendar-day";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import {
@@ -102,10 +101,7 @@ import {
 	writeWatchedRun,
 } from "@shared/store/turn-collapse-watched";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import {
-	formatCalendarDateTime,
-	formatTurnTimestamp,
-} from "@shared/utils/date-utils";
+import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	CircleAlert,
@@ -5069,12 +5065,6 @@ type ChatEntry =
 			 * keeps drawing its own media.
 			 */
 			images: TranscriptImage[];
-			/**
-			 * Epoch-ms timestamp for the quiet temporal-gap anchor rendered above
-			 * this bar when it immediately follows another wake/background bar after
-			 * `> INVOCATION_LUMP_GAP_MS` of idle time.
-			 */
-			wakeGapStampTs?: number;
 	  };
 
 type BarEntry = Extract<ChatEntry, { kind: "bar" }>;
@@ -5097,8 +5087,6 @@ const GAP_PX = {
 	wakeGap: 24,
 	turn: 32,
 } as const;
-/** Cold height contribution of `WakeGapAnchor` (one `text-meta` line + `4px` `gap-1`). */
-const WAKE_GAP_ANCHOR_HEIGHT_PX = 20;
 /**
  * 8px vertical breathing rhythm (`mt-2`) between sequential wake rows inside an
  * expanded `<TurnSummary>` body; resolved through `cn()` so `tailwind-merge`
@@ -5109,8 +5097,7 @@ const WAKE_GROUP_ROW_SPACING = "mt-2";
 /**
  * Whether a collapsed bar represents a wake invocation (single wake, wake
  * quiet-group, or unlabeled silent/hidden wake tail). Explicitly excludes
- * peer, job, monitor, mixed, ask, and steered bars so `"Wake at <date>"`
- * gap anchors never leak onto non-wake work.
+ * peer, job, monitor, mixed, ask, and steered bars from wake-specific spacing.
  */
 function isWakeBackgroundBar(segment: SegmentPlan): boolean {
 	if (segment.labelKind?.kind === "wake") return true;
@@ -5132,45 +5119,28 @@ function isWakeBackgroundBar(segment: SegmentPlan): boolean {
 	return false;
 }
 
-/**
- * Quiet left-aligned timestamp anchor rendered on the slot wrapper above a
- * wake bar when `> 5m` elapsed since the preceding adjacent wake bar (the
- * `24px` air above it comes from `TranscriptEntrySlot`'s `GAP_PX.wakeGap`,
- * never from outer margin on `<TurnSummary>`, per `docs/branding.md` §5).
- */
-const WakeGapAnchor = memo(function WakeGapAnchor({
-	timestamp,
-}: {
-	timestamp: number;
-}) {
-	useI18nLocale();
-	const now = useStampNow();
-	const date = new Date(timestamp);
-	if (Number.isNaN(date.getTime())) return null;
-	const fullDateTime = formatCalendarDateTime(date);
+/** A loaded idle gap changes slot spacing, not the conversation's rows. */
+function followsWakeGap(previous: ChatEntry | undefined, current: BarEntry) {
+	if (
+		previous?.kind !== "bar" ||
+		!isWakeBackgroundBar(previous.segment) ||
+		!isWakeBackgroundBar(current.segment)
+	) {
+		return false;
+	}
+	const previousEnd =
+		previous.segment.facts.lastTs ?? previous.segment.facts.group?.lastTs ?? 0;
+	const currentStart =
+		current.segment.facts.firstTs ??
+		current.segment.facts.group?.firstTs ??
+		current.segment.facts.activeStartedAtMs ??
+		0;
 	return (
-		<Tooltip
-			content={fullDateTime}
-			side="top"
-			align="start"
-			disableHoverableContent
-			delayDuration={1200}
-		>
-			<time
-				dateTime={date.toISOString()}
-				data-wake-gap-stamp=""
-				aria-label={t("ui.chat.canonical.wake.fired_at", {
-					date: fullDateTime,
-				})}
-				className={cn(
-					"block w-fit select-none whitespace-nowrap text-start text-ink-dim text-meta",
-				)}
-			>
-				<bdi>{formatTurnTimestamp(timestamp, now)}</bdi>
-			</time>
-		</Tooltip>
+		previousEnd > 0 &&
+		currentStart > 0 &&
+		currentStart - previousEnd > INVOCATION_LUMP_GAP_MS
 	);
-});
+}
 
 /**
  * Memoized collapsed-bar body. Computes `condenseSentence` lazily inside
@@ -5282,18 +5252,9 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	const { segment } = entry;
 	return (
 		<TranscriptCopyMenu getPayload={getCopyPayload}>
-			<div
-				className={
-					entry.wakeGapStampTs !== undefined
-						? cn("flex flex-col gap-1")
-						: GAP[segment.gap][isSmallView ? 1 : 0]
-				}
-			>
+			<div className={GAP[segment.gap][isSmallView ? 1 : 0]}>
 				{marksHead && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
-				) : null}
-				{entry.wakeGapStampTs !== undefined ? (
-					<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
 				) : null}
 				<TurnSummary
 					recordIds={entry.runIds}
@@ -9162,36 +9123,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		const rememberEntries = (result: ChatEntry[]): ChatEntry[] => {
-			// Stamp quiet temporal-gap anchors strictly between adjacent collapsed
-			// wake/background bars separated by > INVOCATION_LUMP_GAP_MS with zero
-			// intervening visible messages, notices, or inline Ask cards.
-			for (let i = 1; i < result.length; i += 1) {
-				const prevEntry = result[i - 1];
-				const currEntry = result[i];
-				if (prevEntry.kind !== "bar" || currEntry.kind !== "bar") continue;
-				if (
-					!isWakeBackgroundBar(prevEntry.segment) ||
-					!isWakeBackgroundBar(currEntry.segment)
-				) {
-					continue;
-				}
-				const prevLastTs =
-					prevEntry.segment.facts.lastTs ??
-					prevEntry.segment.facts.group?.lastTs ??
-					0;
-				const currFirstTs =
-					currEntry.segment.facts.firstTs ??
-					currEntry.segment.facts.group?.firstTs ??
-					currEntry.segment.facts.activeStartedAtMs ??
-					0;
-				if (
-					prevLastTs > 0 &&
-					currFirstTs > 0 &&
-					currFirstTs - prevLastTs > INVOCATION_LUMP_GAP_MS
-				) {
-					result[i] = { ...currEntry, wakeGapStampTs: currFirstTs };
-				}
-			}
 			const groupEntryById = new Map<string, number>();
 			for (let i = 0; i < result.length; i += 1) {
 				const entry = result[i];
@@ -9362,7 +9293,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	} | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
 	const entryFacts = useMemo<EntryFact[]>(() => {
-		const buildFact = (entry: ChatEntry): EntryFact => {
+		const buildFact = (entry: ChatEntry, index: number): EntryFact => {
 			if (entry.kind === "ask") {
 				const { card } = entry;
 				const record = "record" in card ? card.record : null;
@@ -9412,9 +9343,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
+			// The clock belongs to the expanded wake receipt. At rest, only the
+			// slot's whitespace changes when older history supplies a predecessor.
 			const gap =
 				entry.kind === "bar"
-					? entry.wakeGapStampTs !== undefined
+					? followsWakeGap(chatEntries[index - 1], entry)
 						? "wakeGap"
 						: entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
@@ -9479,7 +9412,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
 								)
 								.join(",")
-				}${entry.kind === "bar" && entry.wakeGapStampTs !== undefined ? `:wg=${entry.wakeGapStampTs}` : ""}`,
+				}`,
 				firstId: mountKeyOf(first.record),
 				ids,
 				gap,
@@ -9515,9 +9448,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		) {
 			let patched: EntryFact[] | null = null;
 			for (let i = 0; i < chatEntries.length; i += 1) {
-				if (prev.chatEntries[i] === chatEntries[i]) continue;
+				const entry = chatEntries[i];
+				if (
+					prev.chatEntries[i] === entry &&
+					(entry.kind !== "bar" ||
+						prev.chatEntries[i - 1] === chatEntries[i - 1])
+				) {
+					continue;
+				}
 				if (patched === null) patched = prev.facts.slice();
-				patched[i] = buildFact(chatEntries[i]);
+				patched[i] = buildFact(entry, i);
 			}
 			facts = patched ?? prev.facts;
 		} else {
@@ -9634,8 +9574,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// learned samples must not borrow the height of a bare card.
 			const askMark =
 				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
-			const wakeAnchorHeight =
-				first.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0;
 			return {
 				key: slot.key,
 				recordIds:
@@ -9655,13 +9593,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											fact.text,
 											GAP_PX[fact.gap],
 											containerWidth,
-										) +
-										(fact.marksHead ? fact.markHeight : 0) +
-										(fact.gap === "wakeGap" ? WAKE_GAP_ANCHOR_HEIGHT_PX : 0)),
+										) + (fact.marksHead ? fact.markHeight : 0)),
 							0,
 						),
-				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}${wakeAnchorHeight ? ":wg" : ""}`,
-				estimateMarkHeight: askMark + wakeAnchorHeight,
+				estimateKind: `${first.type}:${bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimateMarkHeight: askMark,
 				gapPx: GAP_PX[first.gap],
 				estimateType: first.type,
 				estimateText: first.text,
@@ -10075,17 +10011,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				text={condenseSentence(entry.segment)}
 				markdown={condenseSentence(entry.segment)}
 			>
-				<div
-					className={
-						entry.wakeGapStampTs !== undefined
-							? cn("flex flex-col gap-1")
-							: GAP[entry.segment.gap][isSmallView ? 1 : 0]
-					}
-				>
+				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
 					{entryAvatar}
-					{entry.wakeGapStampTs !== undefined ? (
-						<WakeGapAnchor timestamp={entry.wakeGapStampTs} />
-					) : null}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
