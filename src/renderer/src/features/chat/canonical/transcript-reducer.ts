@@ -225,6 +225,8 @@ export const isPictureRef = (ref: TranscriptImage): boolean =>
  */
 export type DeltaFrame = { epoch: string; seq: number };
 
+type TurnIdentity = { generation: number; ownerEpoch?: string };
+
 /** The § 7 tier a record renders at, decided once here rather than per view. */
 type TranscriptPayloadRecord =
 	| {
@@ -442,6 +444,8 @@ type TranscriptPayloadRecord =
 			 * new epoch is always accepted.
 			 */
 			frame?: DeltaFrame;
+			/** An idle owner closed the stream without delivering the message's end. */
+			inferredTurnEnd?: TurnIdentity;
 			/** Provider stop reason when settled: refusal/error/aborted change ink. */
 			stopReason: string | null;
 			error: boolean;
@@ -549,6 +553,14 @@ type TranscriptPayloadRecord =
 			 * when the row settles.
 			 */
 			startedAt: number | null;
+			/**
+			 * A closed turn proved no work remains, not how this call ended (or
+			 * whether a last-seen queued call ever ran). Keep the start off the
+			 * running clock so a later real result can still date its completion.
+			 */
+			unconfirmedStart?: number | null;
+			/** Scope a later raw turn verdict to these receipts, not older turns. */
+			unconfirmedTurn?: TurnIdentity & { unstarted: boolean };
 			/** A linked live notice may only belong to a start in the current turn. */
 			liveGeneration?: number;
 			/**
@@ -1158,6 +1170,20 @@ export type TranscriptState = {
 	echoCandidates?: readonly string[];
 	/** Backend generation of the turn currently in flight, if any. */
 	generation: number;
+	/** Owner generation is scoped separately from the bridge's receipt cursor. */
+	turnAuthority?: {
+		ownerEpoch?: string;
+		retiredOwners?: ReadonlySet<string>;
+		projection?: TurnProjection;
+		/** A mid-turn join may know only a legacy physical generation, not a raw start. */
+		generationFromSeed?: true;
+		/** Latest raw work boundary, not the clock of a frontend projection. */
+		seen?: DeltaFrame;
+		closed?: DeltaFrame;
+		closedGeneration?: number;
+		/** An idle resync withdrew the live claim without proving a logical end. */
+		detached?: DeltaFrame | true;
+	};
 	/** Sparse call IDs; avoid scanning the transcript when no user-action notice exists. */
 	toolActionCalls?: ReadonlySet<string>;
 	/**
@@ -6911,9 +6937,9 @@ export function isDurableOwnerRow(record: TranscriptRecord): boolean {
 		case "user":
 			return !record.local && !record.provisional;
 		case "assistant":
-			return !record.streaming;
+			return !record.streaming && record.inferredTurnEnd === undefined;
 		case "tool":
-			return record.phase === "done";
+			return record.phase === "done" && record.unconfirmedStart === undefined;
 		default:
 			return !isLiveOnlyId(record.id);
 	}
@@ -7117,6 +7143,67 @@ function liveMessageId(
 	return typeof id === "string" && id !== "" ? id : null;
 }
 
+function opensTurnWork(event: LiveEvent): boolean {
+	switch (event.type) {
+		case "agent_start":
+		case "tool_execution_start":
+		case "tool_execution_update":
+		case "tool_execution_user_action":
+			return true;
+		case "tool_call_compose":
+			// Finished dictation is still queued work unless it carries a verdict.
+			return !String(event.not_run_reason ?? "").trim();
+		case "message_start":
+		case "message_update":
+			return (
+				(event.message as { role?: unknown } | undefined)?.role === "assistant"
+			);
+		default:
+			return false;
+	}
+}
+
+function beforeTurnFrame(
+	frame: DeltaFrame | null | undefined,
+	witness: DeltaFrame | undefined,
+	allowEqual = false,
+): boolean {
+	return Boolean(
+		frame &&
+			witness &&
+			frame.epoch === witness.epoch &&
+			(frame.seq < witness.seq || (allowEqual && frame.seq === witness.seq)),
+	);
+}
+
+function turnIdentity(state: TranscriptState): TurnIdentity {
+	return {
+		generation: state.generation,
+		ownerEpoch: state.turnAuthority?.ownerEpoch,
+	};
+}
+
+function sameTurn(mark: TurnIdentity | undefined, turn: TurnIdentity): boolean {
+	return (
+		mark?.generation === turn.generation && mark.ownerEpoch === turn.ownerEpoch
+	);
+}
+
+function unconfirmedTool(
+	record: Extract<TranscriptRecord, { kind: "tool" }>,
+	turn: TurnIdentity,
+): TranscriptRecord {
+	return {
+		...record,
+		phase: "done",
+		startedAt: null,
+		durationS: null,
+		endedAt: null,
+		unconfirmedStart: record.startedAt,
+		unconfirmedTurn: { ...turn, unstarted: record.phase !== "running" },
+	};
+}
+
 /**
  * Apply one canonical AgentEvent. Idempotent: replaying an event whose
  * effect is already painted returns the same state.
@@ -7160,6 +7247,55 @@ export function applyEvent(
 ): TranscriptState {
 	let state = initialState;
 	const message = event.message as Record<string, unknown> | undefined;
+	const incoming = options.frame;
+	const startGeneration =
+		event.type === "agent_start"
+			? Number(event.generation ?? state.generation + 1)
+			: undefined;
+	if (
+		startGeneration !== undefined &&
+		(!Number.isSafeInteger(startGeneration) ||
+			(startGeneration <= state.generation &&
+				(!state.turnAuthority?.generationFromSeed ||
+					state.turnAuthority.closedGeneration !== undefined)))
+	)
+		return state;
+	if (incoming && options.seed !== true && opensTurnWork(event)) {
+		const authority = state.turnAuthority;
+		const detached = authority?.detached;
+		// A replay may repair an outcome, but cannot re-open old activity. After
+		// a real end, only a new logical start (or a newer live seed) opens work.
+		if (
+			beforeTurnFrame(incoming, authority?.closed, true) ||
+			beforeTurnFrame(
+				incoming,
+				detached === true ? undefined : detached,
+				true,
+			) ||
+			(event.type === "agent_start"
+				? beforeTurnFrame(incoming, authority?.seen)
+				: authority?.closedGeneration !== undefined &&
+					state.generation <= authority.closedGeneration)
+		)
+			return state;
+		// Track work boundaries, not every token/progress delta. A new raw beat
+		// past the cut can resume a detached view without resetting its clocks.
+		const boundary =
+			event.type !== "message_update" && event.type !== "tool_execution_update";
+		if (
+			detached ||
+			(boundary && !beforeTurnFrame(incoming, authority?.seen, true))
+		) {
+			state = {
+				...state,
+				turnAuthority: {
+					...authority,
+					detached: undefined,
+					seen: advancedFrame(authority?.seen, incoming),
+				},
+			};
+		}
+	}
 	if (event.type === "journal_order_ready") {
 		// Each source-ready fact is a causal wake, even with generic debt already
 		// owed or the same opaque domain. Coalescing by bool/domain here loses a
@@ -7196,7 +7332,6 @@ export function applyEvent(
 	const stateBeforeCalls = state;
 	if (message) state = rememberJournalCalls(state, message);
 	const journalCallsChanged = state !== stateBeforeCalls;
-	const incoming = options.frame;
 	/*
 	 * The settle-only ask mode (see the option's own doc), bound once per fold
 	 * so the compose and start seams below cannot disagree about which fold
@@ -7205,8 +7340,18 @@ export function applyEvent(
 	const queuedAskEngine = options.queuedAskEngine;
 	switch (event.type) {
 		case "agent_start": {
-			const generation = Number(event.generation ?? state.generation + 1);
-			if (generation === state.generation) return state;
+			const generation = startGeneration ?? state.generation + 1;
+			const authority = state.turnAuthority;
+			if (!options.seed && authority) {
+				state = {
+					...state,
+					turnAuthority: {
+						...authority,
+						generationFromSeed: undefined,
+						closedGeneration: undefined,
+					},
+				};
+			}
 			state = retireToolActionNotices(state);
 			/*
 			 * A NEW TURN is one of the ways a compaction claim stops. It cannot
@@ -7277,17 +7422,34 @@ export function applyEvent(
 		}
 		case "agent_end": {
 			const generation = Number(event.generation ?? state.generation);
-			// A superseded end (older generation) must not touch the live turn.
-			if (generation < state.generation) return state;
+			// A superseded end must not touch newer work, even when a reopen restarts
+			// receipt admission from an earlier cursor.
+			const authority = state.turnAuthority;
+			const endedTurn = turnIdentity(state);
+			if (
+				!Number.isSafeInteger(generation) ||
+				(!authority?.generationFromSeed &&
+					state.generation !== 0 &&
+					generation !== state.generation) ||
+				beforeTurnFrame(incoming, authority?.seen)
+			)
+				return state;
 			// Anything still marked streaming at turn end is settled: the owner
 			// sends message_end first, so this only catches an aborted stream.
 			let next = state;
 			for (const record of state.records) {
-				if (record.kind === "assistant" && record.streaming) {
+				if (
+					record.kind === "assistant" &&
+					(record.streaming || sameTurn(record.inferredTurnEnd, endedTurn))
+				) {
 					// If message_end never arrived, only the agent-end's exact row
 					// projection can seal a provisional widget. A tombstone or a
 					// missing/mismatched projection leaves the same prose-only row.
-					const { inlineUi: priorInlineUi, ...base } = record;
+					const {
+						inlineUi: priorInlineUi,
+						inferredTurnEnd: _inferred,
+						...base
+					} = record;
 					const inlineUi = readInlineUi(
 						inlineUiForRow(event.inline_ui, record.id),
 						record.text,
@@ -7316,7 +7478,11 @@ export function applyEvent(
 						stopReason: event.aborted ? "aborted" : record.stopReason,
 					});
 				}
-				if (record.kind === "tool" && record.phase !== "done") {
+				if (
+					record.kind === "tool" &&
+					(record.phase !== "done" ||
+						sameTurn(record.unconfirmedTurn, endedTurn))
+				) {
 					/*
 					 * A call still RUNNING when the turn ends never reported an outcome. On
 					 * an ABORT that is an interrupt, which is its own state; on a clean end
@@ -7334,34 +7500,29 @@ export function applyEvent(
 					 * whole account of it: no duration, because nothing measured one.
 					 */
 					const unstarted =
-						record.phase === "composing" || record.phase === "queued";
+						record.unconfirmedTurn?.unstarted ?? record.phase !== "running";
+					if (!event.aborted && !unstarted) {
+						if (record.phase !== "done")
+							next = upsert(next, unconfirmedTool(record, endedTurn));
+						continue;
+					}
+					const {
+						unconfirmedStart: _start,
+						unconfirmedTurn: _turn,
+						...base
+					} = record;
 					next = upsert(next, {
-						...record,
+						...base,
 						phase: "done",
 						// Settled, however it got here: the clock stops even though no
 						// `_end` ever arrived to report a duration.
 						startedAt: null,
-						/*
-						 * A row that never STARTED has no outcome the turn can grant it: no
-						 * tool received the call, so there is nothing that could have
-						 * succeeded. `stopped` is the ladder's "no verdict" state (`outcome`
-						 * reads it after `isError`), and leaving it false here is what put a
-						 * green tick on such a row at a CLEAN turn end — the tick is the
-						 * ladder's default, so "no outcome" has to be said rather than left
-						 * implicit. The TUI settles every live card through the same
-						 * interrupted state for exactly this reason
-						 * (`_retire_live_tool_cards` -> `mark_interrupted`).
-						 *
-						 * A row that WAS running keeps the historical mapping: an abort is an
-						 * interrupt, and a clean end is a call whose end event was lost —
-						 * which is a separate question from this one and is deliberately not
-						 * moved here.
-						 */
-						stopped: Boolean(event.aborted) || unstarted,
+						stopped: true,
 						neverSent: record.neverSent || unstarted,
 					});
 				}
 			}
+			next = recordTurnEnd(next, generation, incoming, true);
 			return clearPendingInvocationStart(retireToolActionNotices(next));
 		}
 		case "message_start": {
@@ -8199,10 +8360,15 @@ export function applyEvent(
 			// frame and present on that row, and relabelling it from a replayed
 			// announcement would walk a running call back to `queued` (the phone's
 			// `started` guard exists for the same reason).
+			const notRun = String(event.not_run_reason ?? "").trim() || null;
 			if (
 				announced &&
 				announced.phase !== "composing" &&
-				announced.phase !== "queued"
+				announced.phase !== "queued" &&
+				!(
+					notRun &&
+					(announced.unconfirmedTurn?.unstarted || announced.neverSent)
+				)
 			) {
 				// The one case where a call could hold two rows: a later frame already
 				// arrived under the real id, so the announcement beside it is a stale
@@ -8226,8 +8392,6 @@ export function applyEvent(
 			 * often the only one a viewer saw, so the size has to be handed over
 			 * rather than inherited), takes no clock, and is terminal.
 			 */
-			const reason = String(event.not_run_reason ?? "").trim();
-			const notRun = reason || null;
 			/*
 			 * The verdict's own class, which is what tells the INTERRUPTED kinds
 			 * (`skipped`, `aborted`) from the planning faults. A frame from a core that
@@ -8581,6 +8745,12 @@ export function applyEvent(
 				learned === state.argsByCall
 					? state
 					: { ...state, argsByCall: learned };
+			const {
+				unconfirmedStart,
+				unconfirmedTurn: _turn,
+				...resolvedBase
+			} = base;
+			const measuredStart = base.startedAt ?? unconfirmedStart ?? null;
 			const userStoppedAt = options.userStoppedAt ?? null;
 			/*
 			 * The event's own failure claim, ONE expression shared with the paint
@@ -8615,8 +8785,8 @@ export function applyEvent(
 			 */
 			const killedByUserStop =
 				userStoppedAt !== null &&
-				(typeof base.startedAt === "number"
-					? base.startedAt <= userStoppedAt
+				(typeof measuredStart === "number"
+					? measuredStart <= userStoppedAt
 					: claimsFailure);
 			return upsert(seeded, {
 				/*
@@ -8630,7 +8800,7 @@ export function applyEvent(
 				 * truncation. The marker's own range read is the only route to the full
 				 * text, so it survives; the cost is at most a redundant "showing X of Y".
 				 */
-				...base,
+				...resolvedBase,
 				...queuedAskIdentity(
 					event.tool_name ?? base.toolName,
 					result.details,
@@ -8728,9 +8898,8 @@ export function applyEvent(
 				 * a stamp nobody measured is exactly the `0s` claim the fold refuses.
 				 */
 				endedAt:
-					typeof event.duration_s === "number" &&
-					typeof base.startedAt === "number"
-						? base.startedAt + event.duration_s * 1000
+					typeof event.duration_s === "number" && measuredStart !== null
+						? measuredStart + event.duration_s * 1000
 						: null,
 				// The call ended, so the row stops counting and reports the measured
 				// duration instead. Clearing this is what makes the ticking stop.
@@ -9163,6 +9332,293 @@ function settlesACall(event: LiveEvent): boolean {
 	return event.type === "tool_execution_end";
 }
 
+type FrontendTurn = Pick<
+	CanonicalFrontendState,
+	| "epoch"
+	| "sequence"
+	| "generation"
+	| "streaming"
+	| "activity_started_at"
+	| "active_duration_s"
+	| "pending_gate"
+	| "live_events"
+> & { last_turn_outcome?: unknown };
+
+type TurnProjection = {
+	sequence: number;
+	generation: number;
+	duration: number | null | undefined;
+	outcome: string | undefined;
+};
+
+function frontendReportsIdle(frontend: FrontendTurn): boolean {
+	return frontend.streaming === false && frontend.pending_gate == null;
+}
+
+export function isStaleTurnOwner(
+	state: TranscriptState,
+	epoch: string,
+	sequence: number,
+): boolean {
+	const prior = state.turnAuthority;
+	return Boolean(
+		prior?.retiredOwners?.has(epoch) ||
+			(prior?.projection &&
+				prior.ownerEpoch === epoch &&
+				sequence < prior.projection.sequence),
+	);
+}
+
+function staleTurnProjection(
+	state: TranscriptState,
+	frontend: FrontendTurn,
+	frame?: DeltaFrame,
+): boolean {
+	const prior = state.turnAuthority;
+	const sameOwner = !prior?.ownerEpoch || prior.ownerEpoch === frontend.epoch;
+	return (
+		isStaleTurnOwner(state, frontend.epoch, frontend.sequence) ||
+		beforeTurnFrame(frame, prior?.seen) ||
+		beforeTurnFrame(frame, prior?.closed) ||
+		(sameOwner && frontend.generation < state.generation)
+	);
+}
+
+function recordTurnEnd(
+	state: TranscriptState,
+	generation: number,
+	frame?: DeltaFrame,
+	raw = false,
+): TranscriptState {
+	const prior = state.turnAuthority;
+	const closedGeneration = Math.max(
+		generation,
+		prior?.projection?.generation ?? 0,
+	);
+	const generationFromSeed = raw ? undefined : prior?.generationFromSeed;
+	if (
+		prior?.closedGeneration === closedGeneration &&
+		state.generation === generation &&
+		prior.generationFromSeed === generationFromSeed &&
+		!prior.detached &&
+		(!frame || beforeTurnFrame(frame, prior.closed, true))
+	)
+		return state;
+	return {
+		...state,
+		generation,
+		turnAuthority: {
+			...prior,
+			detached: undefined,
+			generationFromSeed,
+			closed: advancedFrame(prior?.closed, frame),
+			closedGeneration,
+		},
+	};
+}
+
+function successorLiveRows(frontend: FrontendTurn): Set<string> {
+	const ids = new Set<string>();
+	for (const data of frontend.live_events ?? []) {
+		const event = data as LiveEvent;
+		const id = seededRecordId(event);
+		if (id === null) continue;
+		if (
+			event.type === "tool_execution_end" ||
+			event.type === "message_end" ||
+			(event.type === "tool_call_compose" && !opensTurnWork(event))
+		) {
+			ids.delete(id);
+		} else if (
+			opensTurnWork(event) &&
+			event.type !== "tool_execution_update" &&
+			event.type !== "tool_execution_user_action"
+		) {
+			ids.add(id);
+		}
+	}
+	return ids;
+}
+
+function withoutLiveClaims(
+	state: TranscriptState,
+	turn: TurnIdentity,
+	successor?: { ids: ReadonlySet<string>; generation: number },
+): TranscriptState {
+	let changed = false;
+	const records = state.records.map((record): TranscriptRecord => {
+		if (successor?.ids.has(record.id)) {
+			// A raw start may have been folded with the departed owner's generation.
+			if (
+				record.kind === "tool" &&
+				record.phase === "running" &&
+				record.liveGeneration !== successor.generation
+			) {
+				changed = true;
+				return freezeRecordDeep({
+					...record,
+					liveGeneration: successor.generation,
+				});
+			}
+			return record;
+		}
+		if (record.kind === "tool" && record.phase !== "done") {
+			changed = true;
+			return freezeRecordDeep(unconfirmedTool(record, turn));
+		}
+		if (record.kind === "assistant" && record.streaming) {
+			// No outcome, assembled text or widget receipt was delivered for this row.
+			changed = true;
+			const { inlineUi: _provisional, ...base } = record;
+			return freezeRecordDeep({
+				...base,
+				streaming: false,
+				truncated: record.truncated ?? "interrupted",
+				inferredTurnEnd: turn,
+			});
+		}
+		return record;
+	});
+	// Only values changed; neither a row id nor its position moved.
+	return changed ? { ...state, records } : state;
+}
+
+/** A detached view paints neutral receipts; the actual fold can still resume. */
+export function transcriptForPaint(state: TranscriptState): TranscriptState {
+	if (!state.turnAuthority?.detached) return state;
+	const neutral = withoutLiveClaims(state, turnIdentity(state));
+	return neutral.compacting
+		? { ...neutral, compacting: false, compactingSince: 0 }
+		: neutral;
+}
+
+/** Read only an accepted warm owner projection, never a cold/attaching stand-in. */
+function observeFrontendTurn(
+	state: TranscriptState,
+	frontend: FrontendTurn,
+	frame?: DeltaFrame,
+	resync = false,
+): TranscriptState {
+	if (
+		!frontend.epoch ||
+		!Number.isSafeInteger(frontend.generation) ||
+		frontend.generation < 0 ||
+		staleTurnProjection(state, frontend, frame)
+	)
+		return state;
+	const prior = state.turnAuthority;
+	const ownerChanged = Boolean(
+		prior?.ownerEpoch && prior.ownerEpoch !== frontend.epoch,
+	);
+	const previous = ownerChanged ? undefined : prior?.projection;
+	const projection: TurnProjection = {
+		sequence: frontend.sequence,
+		generation: frontend.generation,
+		duration: frontend.active_duration_s,
+		outcome:
+			typeof frontend.last_turn_outcome === "string"
+				? frontend.last_turn_outcome
+				: undefined,
+	};
+	const advanced = !previous || projection.sequence > previous.sequence;
+	const idle = frontendReportsIdle(frontend);
+	// A physical pass can publish false/null while the same logical turn is
+	// between calls. Only its emitted end increases banked work or changes the
+	// prior outcome. Compare in the same owner AND generation: a new run carries
+	// the old outcome, and a new owner can load a different banked total.
+	const ended =
+		idle &&
+		advanced &&
+		previous?.generation === projection.generation &&
+		((typeof previous.duration === "number" &&
+			Number.isFinite(previous.duration) &&
+			typeof projection.duration === "number" &&
+			Number.isFinite(projection.duration) &&
+			projection.duration > previous.duration) ||
+			(previous.outcome !== undefined &&
+				previous.outcome !== projection.outcome &&
+				(projection.outcome === "completed" ||
+					projection.outcome === "aborted" ||
+					projection.outcome === "error")));
+	if (ownerChanged && prior?.ownerEpoch) {
+		// A retained attach can relay the successor's raw starts before publishing
+		// its full state. Only that accepted live seed can vouch for a row across
+		// the sweep; generation numbers from the two owners are unrelated.
+		const successor =
+			resync && frontend.streaming === true
+				? { ids: successorLiveRows(frontend), generation: frontend.generation }
+				: undefined;
+		const neutral = retireToolActionNotices(
+			withoutLiveClaims(state, turnIdentity(state), successor),
+		);
+		return clearPendingInvocationStart({
+			...neutral,
+			generation: 0,
+			compacting: false,
+			compactingSince: 0,
+			turnAuthority: {
+				ownerEpoch: frontend.epoch,
+				retiredOwners: new Set([
+					...(prior.retiredOwners ?? []),
+					prior.ownerEpoch,
+				]),
+				projection,
+				seen: frame,
+				closed: advancedFrame(prior.closed, frame),
+			},
+		});
+	}
+	let detached = prior?.detached;
+	if (
+		resync &&
+		idle &&
+		frontend.activity_started_at === null &&
+		prior?.closedGeneration === undefined
+	) {
+		// After a full resync, a parked/idle clock can no longer vouch for a
+		// running badge. Do NOT settle rows or consume the invocation marker.
+		if (
+			!detached ||
+			(frame && (detached === true || !beforeTurnFrame(frame, detached, true)))
+		)
+			detached = frame ?? true;
+	} else if (
+		(frontend.streaming === true || frontend.pending_gate != null) &&
+		advanced
+	) {
+		detached = undefined;
+	}
+	if (
+		!ended &&
+		prior?.ownerEpoch === frontend.epoch &&
+		detached === prior.detached &&
+		previous?.sequence === projection.sequence &&
+		previous?.generation === projection.generation &&
+		previous?.duration === projection.duration &&
+		previous?.outcome === projection.outcome
+	)
+		return state;
+	const next: TranscriptState = {
+		...state,
+		turnAuthority: {
+			...prior,
+			ownerEpoch: frontend.epoch,
+			detached,
+			projection,
+		},
+	};
+	if (ended) {
+		const generation = state.generation || frontend.generation;
+		const turn = { generation, ownerEpoch: frontend.epoch };
+		return clearPendingInvocationStart(
+			retireToolActionNotices(
+				recordTurnEnd(withoutLiveClaims(next, turn), generation, frame),
+			),
+		);
+	}
+	return detached && !prior?.detached ? retireToolActionNotices(next) : next;
+}
+
 /**
  * Seed the in-flight turn from a snapshot's `live_events`. Called after the
  * snapshot's history page has been applied so durable rows win.
@@ -9177,13 +9633,10 @@ function settlesACall(event: LiveEvent): boolean {
  *     hours (this harness's own sessions spend hours inside `wait`, and one such
  *     turn's 100 ends reached back past the 100-row page the snapshot carried);
  *     so the seed can name rows OLDER than the conversation's last row;
- *   - `frontend.streaming` is the wire's own statement that a turn is in
- *     flight, and a seed arriving with no turn in flight is not the in-flight
- *     turn it is defined as. The runtime serves exactly that: the desktop bridge
- *     hands over the follower's `frontend_state`, whose `live_events` is emptied
- *     only by a folded `agent_end`, while `refresh_from_session` republishes
- *     `streaming` from the live session and leaves the seed alone — so a viewer
- *     that attaches after a turn ended is handed that turn's seed.
+ *   - `live_events` is an in-flight projection, and modern owners clear it
+ *     at both `agent_end` and idle refresh. A retained payload from an older
+ *     producer can still contain stale starts/updates. An idle owner can carry
+ *     a real verdict for history, but cannot vouch for a running row.
  *
  * Placement therefore follows the frame's own clock where one exists, and a
  * frame that would CREATE a row and states no time is refused outright when no
@@ -9260,11 +9713,53 @@ export function applyLiveSeed(
 	 * cursor gate).
 	 */
 	origin: DeltaFrame | null = null,
+	{ ownerAuthority = true } = {},
 ): TranscriptState {
-	let next = state;
-	const currentActionSeed = frontend.generation >= state.generation;
-	if (frontend.streaming && frontend.generation > next.generation) {
-		next = { ...next, generation: frontend.generation };
+	const frame = origin ?? undefined;
+	if (ownerAuthority && staleTurnProjection(state, frontend, frame))
+		return state;
+	const prior = state.turnAuthority;
+	const ownerChanged =
+		ownerAuthority &&
+		Boolean(
+			prior?.ownerEpoch &&
+				frontend.epoch &&
+				prior.ownerEpoch !== frontend.epoch,
+		);
+	const idle =
+		ownerAuthority &&
+		frontendReportsIdle(frontend) &&
+		frontend.activity_started_at === null;
+	const closedTurn =
+		ownerAuthority &&
+		!ownerChanged &&
+		(beforeTurnFrame(frame, prior?.closed, true) ||
+			(prior?.closedGeneration !== undefined &&
+				frontend.generation <= prior.closedGeneration));
+	let next = ownerAuthority
+		? observeFrontendTurn(state, frontend, frame, true)
+		: state;
+	// If the owner projection was refused, its seed cannot fold under the old owner.
+	if (ownerChanged && next === state) return state;
+	const currentActionSeed =
+		ownerChanged || frontend.generation >= state.generation;
+	const inFlight =
+		frontend.streaming === true && !closedTurn && !next.turnAuthority?.detached;
+	if (
+		inFlight &&
+		ownerAuthority &&
+		(next.generation === 0 ||
+			next.turnAuthority?.closedGeneration !== undefined)
+	) {
+		next = {
+			...next,
+			generation: frontend.generation,
+			turnAuthority: {
+				...next.turnAuthority,
+				closedGeneration: undefined,
+				generationFromSeed: true,
+			},
+		};
 	}
 	// Reopen uses the owner's pending start + notice, not a cached instruction.
 	// An older snapshot cannot withdraw or reassert a newer turn's notice.
@@ -9289,8 +9784,7 @@ export function applyLiveSeed(
 	 */
 	if (next.compacting)
 		next = { ...next, compacting: false, compactingSince: 0 };
-	next = clearPendingInvocationStart(next);
-	const inFlight = frontend.streaming === true;
+	if (inFlight && !prior?.detached) next = clearPendingInvocationStart(next);
 	/*
 	 * The settle-only mode, read from the SAME frontend this seed folds — the
 	 * snapshot is where a viewer learns whether the owner runs the queued
@@ -9305,6 +9799,14 @@ export function applyLiveSeed(
 	const seedStarts = new Set<string>();
 	for (const data of frontend.live_events ?? []) {
 		const event = data as LiveEvent;
+		if (
+			(idle ||
+				closedTurn ||
+				next.turnAuthority?.detached ||
+				(!inFlight && next.turnAuthority?.closedGeneration !== undefined)) &&
+			opensTurnWork(event)
+		)
+			continue;
 		const actionCall = userActionCallId(event);
 		if (
 			actionCall !== null &&
@@ -9313,7 +9815,18 @@ export function applyLiveSeed(
 			continue;
 		let clock = now;
 		const id = seededRecordId(event);
-		if (id !== null && !next.index.has(id)) {
+		const current =
+			id === null ? undefined : next.records[next.index.get(id) ?? -1];
+		// A rollover seed can prove activity, not undo a receipt already on screen
+		// (even the raw-start exception for a never-run tool is not seed evidence).
+		if (
+			ownerChanged &&
+			opensTurnWork(event) &&
+			((current?.kind === "tool" && current.phase === "done") ||
+				(current?.kind === "assistant" && !current.streaming))
+		)
+			continue;
+		if (id !== null && !current) {
 			const stated = seededClock(event, next);
 			if (stated !== null) {
 				clock = stated;
@@ -9342,7 +9855,7 @@ export function applyLiveSeed(
 		// position its text belongs to.
 		next = applyEvent(next, event, clock, {
 			seed: true,
-			seedGeneration: frontend.generation,
+			seedGeneration: next.generation || frontend.generation,
 			queuedAskEngine: queuedEngine,
 			...(origin ? { frame: origin } : {}),
 		});
@@ -9360,6 +9873,24 @@ export function applyLiveSeed(
 	// own durable row is still what ends its hold.
 	const records = withTimeOrder(next.records, statedIds, next);
 	return { ...next, records, index: withIndex(records) };
+}
+
+/** Warm full updates and replacements seed a successor just like a snapshot. */
+export function applyFrontendTurn(
+	state: TranscriptState,
+	frontend: CanonicalFrontendState,
+	now: number,
+	frame: DeltaFrame,
+	resync: boolean,
+): TranscriptState {
+	const owner = state.turnAuthority?.ownerEpoch;
+	return resync &&
+		frontend.streaming === true &&
+		owner &&
+		frontend.epoch &&
+		owner !== frontend.epoch
+		? applyLiveSeed(state, frontend, now, frame)
+		: observeFrontendTurn(state, frontend, frame, resync);
 }
 
 /**
@@ -9997,6 +10528,7 @@ export function clearTranscript(
 	return {
 		...EMPTY_TRANSCRIPT,
 		generation: state.generation,
+		turnAuthority: state.turnAuthority,
 		// The in-flight pass is a BACKEND fact, not a painted one: clearing the view
 		// does not stop a compaction, so the claim is carried rather than dropped —
 		// which is also what the empty-transcript early return above already does.

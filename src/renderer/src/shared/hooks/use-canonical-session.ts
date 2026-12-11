@@ -74,6 +74,7 @@ import {
 	appendLocalNote,
 	appendPendingUser,
 	applyEvent,
+	applyFrontendTurn,
 	applyHistoryPage,
 	applyHistorySpan,
 	applyJournalOrderMetadata,
@@ -82,6 +83,7 @@ import {
 	applyPeerSourcePayload,
 	clearTranscript,
 	isDurableOwnerRow,
+	isStaleTurnOwner,
 	labelGapCandidates,
 	labelTargetsBehind,
 	labelTargetsBehindIds,
@@ -101,6 +103,7 @@ import {
 	seedCallsMissingLabels,
 	seedSettledCalls,
 	seedWaitingComposes,
+	transcriptForPaint,
 	unsettledEchoIds,
 } from "@features/chat/canonical/transcript-reducer";
 import { isTemporaryDeleted } from "@features/chat/chat-temporary";
@@ -308,6 +311,22 @@ const COLD_ATTACHING_STRING_FIELDS = [
 
 function nonEmptyString(value: unknown): string | null {
 	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** A restamped projection of a known closed turn cannot revive its clock or controls. */
+function turnReadingsForPaint(
+	frontend: CanonicalFrontendState | null,
+	{
+		ownerEpoch,
+		closedGeneration,
+	}: NonNullable<TranscriptState["turnAuthority"]>,
+): CanonicalFrontendState | null {
+	return frontend?.streaming === true &&
+		frontend.epoch === ownerEpoch &&
+		closedGeneration !== undefined &&
+		frontend.generation <= closedGeneration
+		? { ...frontend, streaming: false, activity_started_at: null }
+		: frontend;
 }
 
 /**
@@ -5828,6 +5847,14 @@ export function useCanonicalSessionStream(
 							);
 						}
 						if (frame.type === "snapshot") {
+							if (
+								isStaleTurnOwner(
+									next.transcript,
+									frame.payload.frontend.epoch,
+									frame.payload.frontend.sequence,
+								)
+							)
+								continue;
 							next = replaceHistorySource(next);
 							const source = snapshotSources.get(frame);
 							// Per frame, against the transcript as this batch has left it, so
@@ -5983,6 +6010,14 @@ export function useCanonicalSessionStream(
 								// position — a later replay of an older frame is then refused
 								// rather than appended (see the reducer's cursor gate).
 								{ epoch: frame.epoch, seq: frame.seq },
+								{
+									ownerAuthority:
+										!snapshot.cold &&
+										!snapshot.attaching &&
+										Boolean(snapshot.frontend.epoch) &&
+										snapshot.frontend.epoch ===
+											snapshot.frontend.snapshot.epoch,
+								},
 							);
 							if (markHud) {
 								performance.mark("lop:open:seed:end");
@@ -6183,7 +6218,11 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloadFailed: false,
 							};
 						}
-						if (!next.frontend) continue;
+						if (
+							!next.frontend ||
+							isStaleTurnOwner(next.transcript, update.epoch, update.sequence)
+						)
+							continue;
 						// An owner epoch rollover (a cold session's first owner binding,
 						// or a replaced owner) arrives as an update whose changes carry
 						// the NEW epoch and every field. Adopt it wholesale; from then on
@@ -6223,6 +6262,11 @@ export function useCanonicalSessionStream(
 							const mergedFrontend: CanonicalFrontendState = {
 								...next.frontend,
 								...changes,
+								// An omitted seed on a full state cannot attest to rows carried
+								// from the previous projection (possibly a different owner).
+								...(fullState && changes.live_events === undefined
+									? { live_events: [] }
+									: {}),
 								/*
 								 * THE LIVE ROSTER'S DELTA, folded over the roster this view already
 								 * paints. `changes.jobs` (the snapshot's full list) OUTRANKS it when
@@ -6255,6 +6299,32 @@ export function useCanonicalSessionStream(
 								Object.keys(carriedMeta).length > 0
 									? { ...mergedFrontend, ...carriedMeta }
 									: mergedFrontend;
+							// Bind every warm owner, including an update-only cold→warm
+							// transition. Ordinary roster/spend ticks are not lifecycle reads.
+							const transcript =
+								!nextCold &&
+								!nextAttaching &&
+								!update.degraded &&
+								!update.paused &&
+								nextFrontend.epoch === update.epoch &&
+								(fullState ||
+									next.cold ||
+									next.attaching ||
+									next.transcript.turnAuthority?.ownerEpoch !== update.epoch ||
+									"streaming" in changes ||
+									"activity_started_at" in changes ||
+									"generation" in changes ||
+									"active_duration_s" in changes ||
+									"last_turn_outcome" in changes ||
+									"pending_gate" in changes)
+									? applyFrontendTurn(
+											next.transcript,
+											nextFrontend,
+											now,
+											{ epoch: frame.epoch, seq: frame.seq },
+											fullState,
+										)
+									: next.transcript;
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
 							if (rollover) next = replaceHistorySource(next);
@@ -6265,6 +6335,7 @@ export function useCanonicalSessionStream(
 								contextCarried: false,
 								ownerEpoch: rollover ? update.epoch : next.ownerEpoch,
 								frontend: nextFrontend,
+								transcript,
 								attaching: nextAttaching,
 								paintBusy:
 									nextAttaching && nextFrontend.streaming !== true
@@ -6361,10 +6432,10 @@ export function useCanonicalSessionStream(
 						 * (and must) reject as stale, leaving a mounted viewer on the
 						 * directory the session has already left (backend review R4).
 						 *
-						 * It replaces the PAINT PROJECTION and nothing else: `history`,
-						 * `transcript`, the durable rows, hydration and the subscription id
-						 * all survive, because this spreads them rather than rebuilding the
-						 * view. `cold` comes from the frame too - it is the facade's ACTUAL
+						 * It replaces the PAINT PROJECTION: history, durable rows, hydration
+						 * and the subscription id all survive. The accepted warm owner can
+						 * still retire an in-memory running claim it says is no longer true.
+						 * `cold` comes from the frame too - it is the facade's ACTUAL
 						 * cold status at publish time, which is what a cold move changes.
 						 *
 						 * Attention still goes through the receipt-revision helper: the paint
@@ -6383,6 +6454,11 @@ export function useCanonicalSessionStream(
 						 */
 						if (
 							next.frontend &&
+							!isStaleTurnOwner(
+								next.transcript,
+								frame.payload.frontend.epoch,
+								frame.payload.frontend.sequence,
+							) &&
 							acceptFrontendReplace(priorCursor, sessionId, frame)
 						) {
 							const replaced = frame.payload.frontend;
@@ -6429,6 +6505,19 @@ export function useCanonicalSessionStream(
 								},
 								ownerEpoch: replaced.epoch,
 								cold: frame.payload.cold,
+								transcript:
+									!frame.payload.cold &&
+									!frame.payload.attaching &&
+									replaced.epoch &&
+									replaced.epoch === replaced.snapshot.epoch
+										? applyFrontendTurn(
+												next.transcript,
+												replaced.snapshot,
+												now,
+												{ epoch: frame.epoch, seq: frame.seq },
+												true,
+											)
+										: next.transcript,
 								...(next.liveUpdatesPaused
 									? {
 											liveUpdatesPaused: false,
@@ -9817,9 +9906,22 @@ export function useCanonicalSessionStream(
 		streamDeclaredNow,
 	]);
 
+	const paintedTranscript = useMemo(
+		() => transcriptForPaint(view.transcript),
+		[view.transcript],
+	);
 	return useMemo(
 		() => ({
 			...view,
+			transcript: paintedTranscript,
+			frontend: turnReadingsForPaint(
+				view.frontend,
+				view.transcript.turnAuthority ?? {},
+			),
+			heldFrontend: turnReadingsForPaint(
+				view.heldFrontend,
+				view.transcript.turnAuthority ?? {},
+			),
 			/*
 			 * Composed here rather than at the consumer, and not stored in the view
 			 * state: it is derived from the hook's own arguments, which the state
@@ -9845,6 +9947,7 @@ export function useCanonicalSessionStream(
 		}),
 		[
 			view,
+			paintedTranscript,
 			enabled,
 			sessionId,
 			isSession,

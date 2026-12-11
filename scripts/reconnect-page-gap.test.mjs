@@ -1677,6 +1677,369 @@ test("a receipt gap keeps the answer being written, and a mid-turn join agrees w
 	);
 });
 
+const turnPatch = (seq, sequence, changes, fields = {}) => ({
+	...eventFrame(seq, { sequence, epoch: "owner-epoch", changes, ...fields }),
+	type: "frontend.update",
+});
+const turnSnapshot = (seq, row, state = {}, envelope = {}) => {
+	const frame = snapshotFrame(seq, { cursor: row.id, entries: [row] });
+	Object.assign(frame.payload, envelope);
+	Object.assign(frame.payload.frontend.snapshot, {
+		session_id: SESSION_A,
+		activity_started_at: 101,
+		...state,
+	});
+	if (state.epoch) frame.payload.frontend.epoch = state.epoch;
+	if (state.sequence !== undefined)
+		frame.payload.frontend.sequence = state.sequence;
+	return frame;
+};
+const idleTurnProjection = { streaming: false, activity_started_at: null };
+const waitStart = (tool_call_id) => ({
+	type: "tool_execution_start",
+	tool_call_id,
+	tool_name: "wait",
+	started_at_epoch: 101,
+});
+
+test("an advancing active total, not the idle clock pair, settles orphaned work", async () => {
+	const rows = [userRow("wait-request", 100, "Check the reviews.")];
+	reset({ transcript: makeTranscript(rows) });
+	const panel = await mount();
+	deliver(openFrame(1, true));
+	deliver(
+		turnSnapshot(2, rows[0], {
+			active_duration_s: 500,
+			last_turn_outcome: "completed",
+		}),
+	);
+	const patch = (seq, sequence, changes, epoch = "owner-epoch") => ({
+		...eventFrame(seq, { sequence, epoch, changes }),
+		type: "frontend.update",
+	});
+	const start = {
+		type: "tool_execution_start",
+		tool_call_id: "wait-in-flight",
+		tool_name: "wait",
+		intent: "Collecting pending review and repair results",
+		started_at_epoch: 101,
+	};
+	const tool = () => panel.row(`tool:${start.tool_call_id}`);
+	const idle = { streaming: false, activity_started_at: null };
+	const answer = "partial-answer";
+	deliver(eventFrame(3, start));
+	deliver(
+		eventFrame(4, liveFrame("message_update", answer, { delta: "Partial" })),
+	);
+	deliver(patch(5, 3, { streaming: false }));
+	await pump();
+	assert.equal(panel.readings().streaming, false);
+	assert.equal(tool().phase, "running", "a bare false is not an end receipt");
+
+	deliver(patch(6, 2, idle));
+	deliver(patch(7, 4, idle, "superseded-owner"));
+	await pump();
+	assert.equal(
+		tool().phase,
+		"running",
+		"rejected owner epochs and sequences cannot settle a row",
+	);
+
+	deliver(patch(8, 4, idle));
+	await pump();
+	assert.equal(panel.readings().activity_started_at, null);
+	assert.equal(
+		tool().phase,
+		"running",
+		"refresh can clear the clock between physical passes",
+	);
+	assert.equal(
+		panel.handle().transcript.turnAuthority.closedGeneration,
+		undefined,
+	);
+	// The clock was already null, so only the banked time has to change at the end.
+	deliver(patch(9, 5, { streaming: false, active_duration_s: 782.797 }));
+	await pump();
+	assert.equal(
+		tool().phase,
+		"done",
+		"the same owner's end-only accumulator settles the open tool without raw agent_end",
+	);
+	assert.equal(tool().durationS, null);
+	assert.equal(tool().isError, false);
+	assert.equal(panel.row(answer).streaming, false);
+	assert.equal(panel.row(answer).text, "Partial");
+	assert.ok(
+		panel.row(answer).truncated,
+		"idle does not attest that the answer is complete",
+	);
+	assert.equal(panel.row(answer).settledAt, undefined);
+	deliver(
+		eventFrame(
+			10,
+			liveFrame("message_end", answer, {
+				message: {
+					id: answer,
+					role: "assistant",
+					content: [{ type: "text", text: "Partial, then complete." }],
+				},
+			}),
+		),
+	);
+	await pump();
+	assert.equal(panel.row(answer).text, "Partial, then complete.");
+	assert.equal(panel.row(answer).truncated, undefined);
+	deliver(patch(11, 6, { streaming: true, activity_started_at: 101 }));
+	deliver(eventFrame(12, waitStart("stale-wait-after-end")));
+	await pump();
+	assert.equal(
+		panel.readings().streaming,
+		false,
+		"the same closed generation cannot paint a second active clock",
+	);
+	assert.equal(panel.row("tool:stale-wait-after-end"), undefined);
+});
+
+for (const split of [false, true]) {
+	test(`matching raw abort and compose verdict beat idle inference (${split ? "split" : "one"} flush)`, async () => {
+		const row = userRow("abort-request", 100, "Stop this turn.");
+		reset({ transcript: makeTranscript([row]) });
+		const panel = await mount();
+		deliver(openFrame(1, true));
+		deliver(
+			turnSnapshot(2, row, { generation: 3, last_turn_outcome: "completed" }),
+		);
+		deliver(turnPatch(3, 3, { generation: 4 }));
+		deliver(eventFrame(4, { type: "agent_start", generation: 4 }));
+		// Older supported cores reported the physical generation on a refresh.
+		deliver(turnPatch(5, 4, { generation: 5 }));
+		const announce = {
+			type: "tool_call_compose",
+			tool_call_id: "announced",
+			tool_name: "shell",
+			dictation_complete: true,
+		};
+		deliver(eventFrame(6, waitStart("abort-wait")));
+		deliver(eventFrame(7, announce));
+		deliver(eventFrame(8, { ...announce, tool_call_id: "verdict" }));
+		deliver(
+			eventFrame(
+				9,
+				liveFrame("message_update", "abort-answer", { delta: "Partial" }),
+			),
+		);
+		await pump();
+		deliver(
+			turnPatch(10, 5, { ...idleTurnProjection, last_turn_outcome: "aborted" }),
+		);
+		if (split) {
+			await pump();
+			assert.equal(panel.row("tool:abort-wait").unconfirmedStart, 101_000);
+			assert.equal(panel.row("tool:announced").unconfirmedStart, null);
+			assert.ok(panel.row("abort-answer").inferredTurnEnd);
+		}
+		deliver(
+			eventFrame(11, { type: "agent_end", generation: 4, aborted: true }),
+		);
+		deliver(
+			eventFrame(12, {
+				...announce,
+				tool_call_id: "verdict",
+				not_run_reason: "Interrupted before dispatch",
+				not_run_kind: "aborted",
+				argument_bytes: 87,
+			}),
+		);
+		await pump();
+		assert.equal(panel.row("tool:abort-wait").stopped, true);
+		assert.equal(panel.row("tool:abort-wait").unconfirmedStart, undefined);
+		assert.equal(panel.row("tool:announced").neverSent, true);
+		assert.equal(panel.row("tool:announced").unconfirmedStart, undefined);
+		assert.equal(
+			panel.row("tool:verdict").notRunReason,
+			"Interrupted before dispatch",
+		);
+		assert.equal(panel.row("tool:verdict").argumentBytes, 87);
+		assert.equal(panel.row("abort-answer").stopReason, "aborted");
+		assert.equal(panel.row("abort-answer").inferredTurnEnd, undefined);
+		assert.ok(panel.row("abort-answer").settledAt > 0);
+	});
+}
+
+test("a physical dip preserves the invocation; an idle resync without a verdict can resume", async () => {
+	const row = userRow("physical-pass", 100, "Keep working between passes.");
+	reset({ transcript: makeTranscript([row]) });
+	const panel = await mount();
+	const attention = {
+		conversation_id: `session/${SESSION_A}`,
+		completion_token: "prior-token",
+		anchor_id: "older-answer",
+		kind: "complete",
+		unseen: true,
+		revision: [7, 6],
+	};
+	const replace = (seq, state) => ({
+		...eventFrame(seq, {
+			cold: false,
+			attaching: false,
+			frontend: turnSnapshot(seq, row, state).payload.frontend,
+		}),
+		type: "frontend.replace",
+	});
+	deliver(openFrame(1, true));
+	deliver(
+		turnSnapshot(2, row, {
+			generation: 3,
+			active_duration_s: 500,
+			last_turn_outcome: "completed",
+			attention,
+		}),
+	);
+	await pump();
+	deliver(turnPatch(3, 3, { generation: 4, streaming: true }));
+	deliver(eventFrame(4, { type: "agent_start", generation: 4 }));
+	await pump();
+	assert.equal(panel.handle().transcript.pendingInvocationStart, true);
+	deliver(
+		turnPatch(5, 4, {
+			...idleTurnProjection,
+			attention: { ...attention, unseen: false, revision: [7, 7] },
+		}),
+	);
+	await pump();
+	assert.equal(panel.handle().transcript.pendingInvocationStart, true);
+	assert.equal(
+		panel.handle().transcript.turnAuthority.closedGeneration,
+		undefined,
+	);
+	deliver(turnPatch(6, 5, { generation: 5, streaming: true }));
+	deliver(eventFrame(7, liveFrame("message_start", "continuation")));
+	deliver(
+		eventFrame(
+			8,
+			liveFrame("message_update", "continuation", { delta: "Still working" }),
+		),
+	);
+	deliver(eventFrame(9, waitStart("continuation-wait")));
+	await pump();
+	assert.equal(panel.row("continuation").invocationStart, true);
+	const openTool = panel.row("tool:continuation-wait");
+	assert.equal(openTool.phase, "running");
+	const idle = {
+		...idleTurnProjection,
+		generation: 5,
+		sequence: 6,
+		active_duration_s: 500,
+		last_turn_outcome: "completed",
+		attention,
+	};
+	deliver(replace(10, idle));
+	await pump();
+	assert.equal(
+		panel.row("tool:continuation-wait").phase,
+		"done",
+		"the detached paint no longer claims work is running",
+	);
+	assert.equal(
+		panel.handle().transcript.turnAuthority.closedGeneration,
+		undefined,
+	);
+	// New bridge receipt, old owner's sequence. Repacking the same retained
+	// seed cannot restore a clock, even when its stale body says streaming.
+	deliver(
+		replace(11, {
+			...idle,
+			sequence: 5,
+			streaming: true,
+			live_events: [waitStart("stale-seed")],
+		}),
+	);
+	await pump();
+	assert.equal(panel.row("tool:continuation-wait").phase, "done");
+	assert.equal(panel.row("tool:stale-seed"), undefined);
+	deliver(turnPatch(12, 7, { streaming: true }));
+	deliver(
+		eventFrame(
+			13,
+			liveFrame("message_update", "continuation", { delta: " after resync." }),
+		),
+	);
+	await pump();
+	assert.equal(
+		panel.row("tool:continuation-wait"),
+		openTool,
+		"the actual fold retained the original clock",
+	);
+	assert.equal(panel.row("continuation").text, "Still working after resync.");
+	deliver(eventFrame(14, { type: "agent_end", generation: 4, aborted: true }));
+	await pump();
+	assert.equal(panel.row("continuation").stopReason, "aborted");
+	assert.equal(panel.row("tool:continuation-wait").stopped, true);
+});
+
+test("update-only warm binding retires a high-generation owner once, not backwards", async () => {
+	const row = userRow("owner-reset", 100, "Wait across runtime replacement.");
+	reset({ transcript: makeTranscript([row]) });
+	const panel = await mount();
+	const owner = (epoch, state) =>
+		turnSnapshot(1, row, { epoch, ...state }).payload.frontend.snapshot;
+	const update = (seq, epoch, state) =>
+		turnPatch(seq, 1, owner(epoch, state), {
+			epoch,
+			cold: false,
+			attaching: false,
+		});
+	deliver(openFrame(1, true));
+	deliver(
+		turnSnapshot(
+			2,
+			row,
+			{ ...idleTurnProjection, epoch: "cold-facade", generation: 0 },
+			{ cold: true, attaching: true },
+		),
+	);
+	deliver(update(3, "owner-a", { generation: 41 }));
+	deliver(eventFrame(4, { type: "agent_start", generation: 41 }));
+	deliver(eventFrame(5, waitStart("old-owner-wait")));
+	await pump();
+	assert.equal(panel.row("tool:old-owner-wait").phase, "running");
+	deliver(update(6, "owner-b", { ...idleTurnProjection, generation: 0 }));
+	await pump();
+	assert.equal(panel.readings().epoch, "owner-b");
+	assert.equal(panel.handle().transcript.generation, 0);
+	const oldReceipt = panel.row("tool:old-owner-wait");
+	assert.equal(oldReceipt.phase, "done");
+	assert.equal(oldReceipt.stopped, false);
+	deliver(
+		turnPatch(7, 2, { streaming: true, generation: 1 }, { epoch: "owner-b" }),
+	);
+	deliver(eventFrame(8, { type: "agent_start", generation: 1 }));
+	deliver(eventFrame(9, waitStart("new-owner-wait")));
+	deliver(update(10, "owner-a", { ...idleTurnProjection, generation: 42 }));
+	const stale = turnSnapshot(11, row, {
+		...idleTurnProjection,
+		epoch: "owner-a",
+		generation: 42,
+	}).payload.frontend;
+	deliver({
+		...eventFrame(11, { cold: false, attaching: false, frontend: stale }),
+		type: "frontend.replace",
+	});
+	deliver(eventFrame(12, { type: "agent_end", generation: 41, aborted: true }));
+	await pump();
+	assert.equal(panel.readings().epoch, "owner-b");
+	assert.equal(panel.row("tool:new-owner-wait").phase, "running");
+	assert.equal(panel.row("tool:old-owner-wait"), oldReceipt);
+	deliver(eventFrame(13, { type: "agent_end", generation: 1, aborted: true }));
+	await pump();
+	assert.equal(panel.row("tool:new-owner-wait").stopped, true);
+	assert.equal(
+		panel.row("tool:old-owner-wait"),
+		oldReceipt,
+		"a new owner's abort does not reclassify old receipts",
+	);
+});
+
 test("a snapshot whose page already reaches the painted tail costs no history read", async () => {
 	/*
 	 * The page's newest entry is an ASSISTANT row on purpose: a durable tool row
@@ -5350,5 +5713,189 @@ test("a settled job whose result never paints is read at most 3 times (R23-2)", 
 		historyReads() - before,
 		3,
 		"JOB_RESULT_READ_ATTEMPTS bounds the reads one job can cost",
+	);
+});
+
+for (const source of ["update", "split update", "replacement", "snapshot"]) {
+	test(`an accepted successor seed keeps its own live Wait (${source})`, async () => {
+		const row = userRow("rollover-request", 100, "Stay with the new runtime.");
+		reset({ transcript: makeTranscript([row]) });
+		const panel = await mount();
+		const a = { epoch: "owner-a", streaming: true, generation: 41 };
+		const bWait = { ...waitStart("b-wait"), started_at_epoch: 201 };
+		const bAnswer = liveFrame("message_start", "b-answer");
+		const b = {
+			epoch: "owner-b",
+			streaming: true,
+			generation: 1,
+			activity_started_at: 201,
+			live_events: [
+				bWait,
+				bAnswer,
+				waitStart("b-seed-only"),
+				waitStart("finished"),
+				liveFrame("message_start", "finished-answer"),
+			],
+		};
+		const frontend = (seq, state) =>
+			turnSnapshot(seq, row, state).payload.frontend;
+		const full = (seq, state) => {
+			const value = frontend(seq, state);
+			return turnPatch(seq, value.sequence, value.snapshot, {
+				epoch: value.epoch,
+				cold: false,
+				attaching: false,
+			});
+		};
+		const replace = (seq, state) => ({
+			...eventFrame(seq, {
+				cold: false,
+				attaching: false,
+				frontend: frontend(seq, state),
+			}),
+			type: "frontend.replace",
+		});
+
+		deliver(openFrame(1, true));
+		deliver(turnSnapshot(2, row, a));
+		deliver(eventFrame(3, { type: "agent_start", generation: 41 }));
+		deliver(eventFrame(4, waitStart("a-wait")));
+		deliver(eventFrame(5, liveFrame("message_start", "a-answer")));
+		deliver(eventFrame(6, waitStart("finished")));
+		deliver(
+			eventFrame(7, {
+				type: "tool_execution_end",
+				tool_call_id: "finished",
+				tool_name: "wait",
+				result: "already finished",
+			}),
+		);
+		deliver(eventFrame(8, liveFrame("message_start", "finished-answer")));
+		deliver(
+			eventFrame(
+				9,
+				liveFrame("message_end", "finished-answer", {
+					message: {
+						id: "finished-answer",
+						role: "assistant",
+						content: [{ type: "text", text: "Already delivered." }],
+					},
+				}),
+			),
+		);
+		await pump();
+		assert.equal(panel.row("tool:a-wait").phase, "running");
+		const finished = panel.row("tool:finished");
+		assert.equal(finished.phase, "done");
+		const finishedAnswer = panel.row("finished-answer");
+		assert.equal(finishedAnswer.streaming, false);
+
+		let seq = 10;
+		if (source === "snapshot") deliver(openFrame(seq++, true));
+		// Core's retained attach drains these raw starts before the warm full
+		// projection vouches for them. They are still on the same bridge epoch.
+		deliver(eventFrame(seq++, { type: "agent_start", generation: 1 }));
+		if (source === "split update") await pump();
+		deliver(eventFrame(seq++, bWait));
+		deliver(eventFrame(seq++, bAnswer));
+		if (source === "split update") {
+			await pump();
+			assert.equal(panel.row("tool:b-wait").liveGeneration, 41);
+		}
+		deliver(
+			source === "snapshot"
+				? turnSnapshot(seq++, row, b)
+				: source === "replacement"
+					? replace(seq++, b)
+					: full(seq++, b),
+		);
+		await pump();
+		assert.equal(panel.readings().epoch, "owner-b");
+		assert.equal(panel.readings().activity_started_at, 201);
+		const current = panel.row("tool:b-wait");
+		assert.equal(current.phase, "running");
+		assert.equal(panel.handle().transcript.generation, 1);
+		assert.equal(
+			current.startedAt,
+			201_000,
+			"elapsed still counts from B's actual start",
+		);
+		assert.equal(current.liveGeneration, 1);
+		assert.equal(panel.row("b-answer").streaming, true);
+		assert.equal(panel.row("tool:b-seed-only").phase, "running");
+		assert.equal(
+			panel.row("tool:finished"),
+			finished,
+			"a real outcome cannot reopen",
+		);
+		assert.equal(panel.row("finished-answer"), finishedAnswer);
+		const retired = panel.row("tool:a-wait");
+		assert.equal(retired.phase, "done");
+		assert.equal(retired.startedAt, null);
+		assert.equal(panel.row("a-answer").streaming, false);
+
+		deliver(replace(seq++, b));
+		deliver(
+			full(seq++, {
+				...a,
+				live_events: [waitStart("a-wait"), waitStart("a-stale")],
+			}),
+		);
+		await pump();
+		assert.equal(panel.readings().epoch, "owner-b");
+		assert.equal(panel.row("tool:b-wait"), current);
+		assert.equal(panel.row("tool:a-wait"), retired);
+		assert.equal(panel.row("tool:a-stale"), undefined);
+		deliver(
+			eventFrame(seq, { type: "agent_end", generation: 1, aborted: true }),
+		);
+		await pump();
+		assert.equal(panel.row("tool:b-wait").stopped, true);
+		assert.equal(panel.row("tool:a-wait"), retired);
+	});
+}
+
+test("a same-owner full idle update withdraws the Wait clock reversibly, unlike a bare dip", async () => {
+	const row = userRow(
+		"full-update-request",
+		100,
+		"Keep the active clock intact.",
+	);
+	reset({ transcript: makeTranscript([row]) });
+	const panel = await mount();
+	const wait = waitStart("resync-wait");
+	const busy = { streaming: true, generation: 4, active_duration_s: 500 };
+	deliver(openFrame(1, true));
+	deliver(turnSnapshot(2, row, busy));
+	deliver(eventFrame(3, { type: "agent_start", generation: 4 }));
+	deliver(eventFrame(4, wait));
+	await pump();
+	const current = panel.row("tool:resync-wait");
+	assert.equal(current.phase, "running");
+	deliver(turnPatch(5, 3, idleTurnProjection));
+	await pump();
+	assert.equal(panel.row("tool:resync-wait"), current);
+
+	const full = turnSnapshot(6, row, {
+		...busy,
+		...idleTurnProjection,
+		sequence: 3,
+		live_events: [wait],
+	}).payload.frontend;
+	deliver(turnPatch(6, full.sequence, full.snapshot));
+	await pump();
+	assert.equal(panel.row("tool:resync-wait").phase, "done");
+	assert.equal(panel.row("tool:resync-wait").startedAt, null);
+	assert.equal(
+		panel.handle().transcript.turnAuthority.closedGeneration,
+		undefined,
+	);
+
+	deliver(turnPatch(7, 4, { streaming: true, activity_started_at: 101 }));
+	await pump();
+	assert.equal(
+		panel.row("tool:resync-wait"),
+		current,
+		"the fold kept the original clock",
 	);
 });

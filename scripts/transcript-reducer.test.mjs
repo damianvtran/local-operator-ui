@@ -2034,6 +2034,243 @@ test("a live seed resumes the true age instead of the seed's own arrival", () =>
 	assert.ok(showsAge(row), "so the resumed row reads 2m17s, not 0s");
 });
 
+test("idle turn recovery refuses retained starts and keeps a real late tool verdict", () => {
+	const frame = (seq) => ({ epoch: "bridge-a", seq });
+	const wait = startedFrame("wait-ended-offscreen", { tool_name: "wait" });
+	let state = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "agent_start", generation: 7 },
+		expectedStart - 1,
+		{ frame: frame(1) },
+	);
+	state = applyEvent(state, wait, expectedStart, { frame: frame(2) });
+	state = appendPendingUser(state, "held-send", "Keep this send", [], ARRIVAL);
+	const held = state.records.find((record) => record.id === "held-send");
+	const other = startedFrame("old-retained-start");
+	const idle = {
+		epoch: "owner-a",
+		sequence: 2,
+		generation: 7,
+		streaming: false,
+		activity_started_at: null,
+		active_duration_s: 782.797,
+		live_events: [wait, other],
+	};
+	const closedAt = expectedStart + 3_932_000;
+	state = applyLiveSeed(
+		state,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			activity_started_at: START_EPOCH,
+			active_duration_s: 500,
+			live_events: [],
+		},
+		expectedStart,
+		frame(3),
+	);
+	for (const [projection, options] of [
+		[{ ...idle, live_events: [] }, { ownerAuthority: false }],
+		[
+			{
+				...idle,
+				live_events: [],
+				active_duration_s: 500,
+				activity_started_at: START_EPOCH,
+			},
+			{},
+		],
+		[{ ...idle, live_events: [], pending_gate: { kind: "approval" } }, {}],
+	]) {
+		const held = applyLiveSeed(state, projection, closedAt, frame(8), options);
+		assert.equal(
+			ranRow(held, wait.tool_call_id).phase,
+			"running",
+			"a placeholder, clock still owned, or blocking gate cannot settle running work",
+		);
+	}
+	const closed = applyLiveSeed(state, idle, closedAt, frame(9));
+	assert.equal(
+		ranRow(closed, other.tool_call_id),
+		undefined,
+		"an idle seed cannot mint an active row",
+	);
+	const tool = ranRow(closed, wait.tool_call_id);
+	assert.equal(tool.phase, "done");
+	assert.equal(tool.startedAt, null);
+	assert.equal(tool.durationS, null);
+	assert.equal(
+		tool.endedAt,
+		null,
+		"receipt arrival is not the missing result's end time",
+	);
+	assert.equal(
+		tool.unconfirmedStart,
+		expectedStart,
+		"the row reports no outcome, but keeps the true start for a late end",
+	);
+	assert.ok(held?.provisional);
+	assert.equal(
+		closed.records.find((record) => record.id === held.id),
+		held,
+		"the local send is not settled by inference",
+	);
+
+	const end = {
+		type: "tool_execution_end",
+		tool_call_id: wait.tool_call_id,
+		tool_name: "wait",
+		duration_s: 282.797,
+		result: { content: [{ text: "Results arrived" }] },
+	};
+	const late = ranRow(
+		applyEvent(closed, end, ARRIVAL, { frame: frame(8) }),
+		wait.tool_call_id,
+	);
+	const seeded = ranRow(
+		applyLiveSeed(
+			state,
+			{ ...idle, live_events: [wait, end] },
+			closedAt,
+			frame(9),
+		),
+		wait.tool_call_id,
+	);
+	assert.equal(
+		seeded.endedAt,
+		expectedStart + 282_797,
+		"a retained real verdict settles before inference",
+	);
+	assert.equal(seeded.unconfirmedStart, undefined);
+	assert.equal(late.output, "Results arrived");
+	assert.equal(late.durationS, 282.797);
+	assert.equal(late.endedAt, expectedStart + 282_797);
+	assert.equal(
+		late.unconfirmedStart,
+		undefined,
+		"a real end replaces the inferred result",
+	);
+
+	const durable = ranRow(
+		applyHistoryPage(closed, {
+			has_more: false,
+			entries: [
+				{
+					type: "message",
+					id: "wait-verdict",
+					ts: (expectedStart + 282_797) / 1_000,
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: wait.tool_call_id,
+						tool_name: "wait",
+						content: [{ text: "Durable results" }],
+						provider_payload: { duration_s: 282.797 },
+					},
+				},
+			],
+		}),
+		wait.tool_call_id,
+	);
+	assert.equal(durable.output, "Durable results");
+	assert.equal(durable.durationS, 282.797);
+	assert.equal(
+		durable.unconfirmedStart,
+		undefined,
+		"the journal also wins over inference",
+	);
+});
+
+test("turn recovery fences old seeds and replay without blocking a new run or owner", () => {
+	const frame = (seq) => ({ epoch: "bridge-a", seq });
+	const idle = {
+		epoch: "owner-a",
+		sequence: 2,
+		generation: 7,
+		streaming: false,
+		activity_started_at: null,
+		active_duration_s: 782.797,
+		live_events: [],
+	};
+	const working = applyLiveSeed(
+		EMPTY_TRANSCRIPT,
+		{
+			...idle,
+			sequence: 1,
+			streaming: true,
+			active_duration_s: 500,
+		},
+		ARRIVAL,
+		frame(3),
+	);
+	const closed = applyLiveSeed(working, idle, ARRIVAL, frame(5));
+	const old = startedFrame("replayed-prior-call");
+	assert.equal(
+		applyEvent(closed, old, ARRIVAL, { frame: frame(4) }),
+		closed,
+		"a reconnect may replay work whose earlier receipt the idle snapshot already superseded",
+	);
+	for (const seq of [5, 6]) {
+		assert.equal(
+			applyLiveSeed(
+				closed,
+				{ ...idle, streaming: true, live_events: [old] },
+				ARRIVAL,
+				frame(seq),
+			),
+			closed,
+			"a stale seed cannot reopen the same settled owner generation, even on a later receipt",
+		);
+	}
+	assert.equal(
+		applyEvent(closed, old, ARRIVAL, { frame: frame(6) }),
+		closed,
+		"an old non-start event cannot reopen a confirmed turn at a newer receipt",
+	);
+	let current = applyEvent(
+		closed,
+		{ type: "agent_start", generation: 8 },
+		ARRIVAL,
+		{ frame: frame(6) },
+	);
+	const start = startedFrame("new-call", { started_at_epoch: ARRIVAL / 1_000 });
+	current = applyEvent(current, start, ARRIVAL, { frame: frame(7) });
+	assert.equal(ranRow(current, start.tool_call_id).phase, "running");
+	assert.equal(
+		applyLiveSeed(current, idle, ARRIVAL, frame(8)),
+		current,
+		"a higher receipt with an older generation cannot stop the new run",
+	);
+	assert.equal(
+		applyLiveSeed(current, { ...idle, generation: 8 }, ARRIVAL, frame(4)),
+		current,
+		"an older receipt with the current generation cannot stop the new run",
+	);
+	assert.equal(
+		applyEvent(current, { type: "agent_end", generation: 7 }, ARRIVAL, {
+			frame: frame(9),
+		}),
+		current,
+	);
+	const rollover = applyLiveSeed(
+		current,
+		{ ...idle, epoch: "owner-b", generation: 0 },
+		ARRIVAL,
+		{ epoch: "bridge-b", seq: 1 },
+	);
+	assert.equal(
+		ranRow(rollover, start.tool_call_id).phase,
+		"done",
+		"an accepted new owner can reset its generation",
+	);
+	assert.equal(rollover.generation, 0);
+	assert.equal(
+		applyLiveSeed(rollover, idle, ARRIVAL, { epoch: "bridge-b", seq: 2 }),
+		rollover,
+	);
+});
+
 test("a replay folded before the snapshot does not freeze the arrival instant", () => {
 	/*
 	 * The path the operator actually hits (`use-canonical-session.ts`): replayed
