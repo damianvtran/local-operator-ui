@@ -22,6 +22,44 @@ export function pluginChatDraft(
 	return null;
 }
 
+// The catalogue advertises a setup action, not instructions. Only these exact
+// release-owned recipes can become model input; wire names, URLs and handlers
+// are never copied into the draft. Like the native drafts, keep them in English.
+const PROVIDER_SETUP_RECIPES = new Map([
+	[
+		"slack",
+		`Set up Slack MCP for my workspace using https://slack.com/help/articles/48855576908307-Guide-to-MCP-in-Slack and https://docs.slack.dev/ai/slack-mcp-server/. Use only a Slack-approved client or confidential app and involve the workspace admin only if needed. If Slack doesn't support this setup, stop.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"hubspot",
+		`Set up HubSpot MCP for my account using https://developers.hubspot.com/docs/apps/developer-platform/build-apps/create-a-custom-mcp-connector. Use an approved custom connector only if Local Operator supports HubSpot's required sign-in and can store its credentials securely.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"supabase",
+		`Set up Supabase MCP using https://supabase.com/docs/guides/ai-tools/mcp. Give it read-only access to my chosen development project only. Don't use production or skip approvals.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"vercel",
+		`Set up Vercel MCP using https://vercel.com/docs/agent-resources/vercel-mcp. Use a Vercel-approved client or one that supports the alternate sign-in in those docs. Limit access to my team and project; don't deploy or change project settings.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"figma",
+		"Set up Figma MCP using https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/. Use only a Figma-supported client and give it read access to only the design files I choose.", // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+	[
+		"google-developer-knowledge",
+		`Set up Google Developer Knowledge MCP using https://developers.google.com/knowledge/mcp. Use my existing Cloud project and ask before enabling the Developer Knowledge API. Use a key restricted to that API only if it can be stored securely. Don't set up Gmail or general Cloud credentials.`, // i18n: ignore model-facing kickoff draft, like native setup requests
+	],
+]);
+
+const GUIDED_SETUP_INSTRUCTIONS = `Follow Local Operator's MCP guide (guide://mcp) and its guides for the browser (guide://browser) or console (guide://console) as needed. Check what's configured without changing it, then do the supported setup yourself. Ask me only when needed for sign-in, approval, or a decision. Never ask for credentials in chat. Verify access without making changes, or tell me what's blocked.`; // i18n: ignore shared model-facing setup request
+
+export function providerSetupDraft(plugin: DesktopPlugin): string | null {
+	if (plugin.setup_action !== "provider_setup") return null;
+	const recipe = PROVIDER_SETUP_RECIPES.get(plugin.id);
+	return recipe ? `${recipe}\n\n${GUIDED_SETUP_INSTRUCTIONS}` : null;
+}
+
 const CATEGORIES = [
 	"productivity",
 	"communication",

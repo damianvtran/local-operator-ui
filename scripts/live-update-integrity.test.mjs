@@ -251,13 +251,14 @@ function makeRuntime() {
 
 const frontendState = ({
 	cwd = "/repo",
+	epoch = OWNER_EPOCH,
 	sequence,
 	sessionId = SESSION,
 	jobs = [],
 }) => ({
 	state_version: 1,
 	session_id: sessionId,
-	epoch: OWNER_EPOCH,
+	epoch,
 	sequence,
 	cwd,
 	conversation_title: "Conversation A",
@@ -294,7 +295,13 @@ const openFrame = (seq, gap = false, id = SESSION) => ({
 	payload: { subscription_id: `sub-${seq}`, gap, watch_ttl_seconds: 45 },
 });
 
-const snapshotFrame = (seq, ownerSequence = 1, jobs = [], id = SESSION) => ({
+const snapshotFrame = (
+	seq,
+	ownerSequence = 1,
+	jobs = [],
+	id = SESSION,
+	ownerEpoch = OWNER_EPOCH,
+) => ({
 	session_id: id,
 	epoch: BRIDGE_EPOCH,
 	seq,
@@ -302,10 +309,15 @@ const snapshotFrame = (seq, ownerSequence = 1, jobs = [], id = SESSION) => ({
 	payload: {
 		frontend: {
 			state_version: 1,
-			epoch: OWNER_EPOCH,
+			epoch: ownerEpoch,
 			sequence: ownerSequence,
 			live_cursor: null,
-			snapshot: frontendState({ sequence: ownerSequence, jobs, sessionId: id }),
+			snapshot: frontendState({
+				epoch: ownerEpoch,
+				sequence: ownerSequence,
+				jobs,
+				sessionId: id,
+			}),
 		},
 		history: { entries: [], has_more: false, cursor_missing: false },
 		cold: false,
@@ -586,24 +598,44 @@ test("an ordinary delta at an equal sequence is still rejected", async () => {
 });
 
 test("an event-origin notice outlives ticks and a rollover, and clears on a snapshot", async () => {
-	const view = await mount([
-		reloadNoticeFrame(3),
-		updateFrame(4, 2),
-		rolloverFrame(5, 3, "owner-epoch-2"),
-	]);
+	const successorEpoch = "owner-epoch-2";
+	const view = await mount([reloadNoticeFrame(3), updateFrame(4, 2)]);
+	assert.equal(
+		view().liveUpdatesNotice,
+		"event",
+		"a tick cannot repair history",
+	);
+	deliver(rolloverFrame(5, 3, successorEpoch));
+	await pump();
 	assert.equal(
 		view().liveUpdatesPaused,
 		true,
 		"a rollover carries frontend state, never transcript rows",
 	);
 	assert.equal(view().liveUpdatesNotice, "event");
+	assert.equal(view().frontend.epoch, successorEpoch);
 	deliver(openFrame(6, true));
-	deliver(snapshotFrame(7));
+	// Owner sequences are scoped to their epoch: even a higher number from the
+	// retired owner cannot prove the successor's transcript whole.
+	deliver(snapshotFrame(7, 8));
 	await pump();
+	assert.equal(
+		view().liveUpdatesNotice,
+		"event",
+		"the stale snapshot cannot repair history",
+	);
+	assert.equal(view().frontend, null, "the retired owner cannot hydrate a gap");
+
+	deliver(openFrame(8, true));
+	deliver(snapshotFrame(9, 4, [], SESSION, successorEpoch));
+	await pump();
+	assert.equal(view().frontend.epoch, successorEpoch);
+	assert.equal(view().frontend.sequence, 4);
+	assert.equal(view().liveUpdatesNotice, "none");
 	assert.equal(
 		view().liveUpdatesPaused,
 		false,
-		"a snapshot proves the transcript whole",
+		"the successor's snapshot proves the transcript whole",
 	);
 });
 

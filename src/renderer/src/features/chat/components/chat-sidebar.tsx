@@ -324,12 +324,13 @@ import {
 	currentSessionRowId,
 	discardDraftLabel,
 	discardSuccessorIndex,
+	draftInputPresence,
 	liveDraftRow,
-	typedDraftKeys,
 	typedDraftTitle,
 	unsentSessionIds,
 	untargetedDraftRows,
 } from "../draft-rows";
+import { isTargetDraftEntry } from "../draft-target-entry";
 import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
@@ -1688,24 +1689,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const openDraft = useCanonicalSessionsStore((s) => s.openDraft);
 	const discardDraft = useCanonicalSessionsStore((s) => s.discardDraft);
 	const discardDrafts = useCanonicalSessionsStore((s) => s.discardDrafts);
-	/**
-	 * The other half of a draft's identity: the composer's own words.
-	 *
-	 * A draft ROW carries who the conversation is addressed to and which request ids
-	 * its send will use; the text the user typed lives in `conversation-input-store`,
-	 * keyed by the same pane identity. The `Draft:` rows read both, because a row that
-	 * listed a draft without its first line would name nothing the reader could
-	 * recognise (UX round 2, U8).
-	 */
 	/*
-	 * NOT the whole `inputByConversation` map: the composer writes a new one on
-	 * every keystroke, and selecting it re-rendered this entire sidebar per
-	 * keypress (see `typedDraftKeys`). This changes only when a draft crosses
-	 * blank <-> non-blank; each draft row's words follow the text through its
-	 * own `LiveDraftRow` subscription instead.
+	 * The input store holds each draft's text and files under the same pane key.
+	 * Subscribe only to the two presence bits, not the map that is replaced on
+	 * every keystroke. Each `LiveDraftRow` follows changes to its own title.
 	 */
-	const typedDrafts = useConversationInputStore((s) =>
-		typedDraftKeys(s.inputByConversation),
+	const draftPresence = useConversationInputStore((s) =>
+		draftInputPresence(s.inputByConversation),
 	);
 	const markAllRead = useCanonicalSessionsStore((s) => s.markAllRead);
 	const markSessionRead = useCanonicalSessionsStore((s) => s.markSessionRead);
@@ -4144,12 +4134,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => new Set(matching.map((row) => row.session_id)),
 		[matching],
 	);
-	/*
-	 * The text is read from the store at this render rather than subscribed to:
-	 * which rows exist only moves with `typedDrafts` (and `drafts`), and a row's
-	 * words between those renders are `LiveDraftRow`'s to keep current.
-	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `typedDrafts` is the subscription that re-derives the rows when a draft turns blank or non-blank; the text itself is read fresh from the store.
+	/* Read the input snapshot when presence changes, not on every keystroke. */
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `draftPresence` re-derives the rows when text or files arrive or clear; title edits are handled by `LiveDraftRow`.
 	const draftRows = useMemo(
 		() =>
 			untargetedDraftRows(
@@ -4157,7 +4143,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				useConversationInputStore.getState().inputByConversation,
 				listedSessionIds,
 			),
-		[drafts, typedDrafts, listedSessionIds],
+		[drafts, draftPresence, listedSessionIds],
 	);
 	/*
 	 * THE ROWS `Clear all` MAY ACT ON: the listed rows minus the ones whose send hop
@@ -6436,7 +6422,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}
 		};
 		if (!entityQueryAdmits(name, rows.length, query, displayName)) return null;
-		const staged = draft?.target?.kind === kind && draft.target.name === name;
+		// A separate draft addressed to this team is current in Drafts, not
+		// on the entity row that opens the team's own saved draft.
+		const staged =
+			draft?.target?.kind === kind &&
+			draft.target.name === name &&
+			activeDraftKey !== null &&
+			isTargetDraftEntry(drafts, activeDraftKey);
 		const { hubKey, hubMark, localId, linkedOrigins, unresolvedOrigins } =
 			entityHubFacts(kind, name);
 		const proposalCount = proposalsEnabled
@@ -8848,8 +8840,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{/*
 					 * THE CLEAR-ALL (operator, same message: "also a subtle clear all
 					 * UX"). It clears EXACTLY the rows this section lists - the keys
-					 * `untargetedDraftRows` produced, never a targeted/agent draft that is
-					 * not on screen here - through ONE store write (`discardDrafts`), and
+					 * `untargetedDraftRows` produced, never a draft represented by its
+					 * own team/agent row - through ONE store write (`discardDrafts`), and
 					 * it is a `data-chat-row` of its own so the arrow walk reaches it from
 					 * the rows above; clearing must not strand the caret, so focus moves
 					 * to the row that takes its place. Hidden with the section, which is

@@ -31,8 +31,8 @@ const bundle = await build({
 			'export * from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { runsOf, closingAnswerIds, buildRows, ledgerName } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { foldRuns } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
-			'export { isQuietTurnCall } from "./src/renderer/src/features/chat/canonical/turn-segments";',
-			'export { applyEvent, applyHistoryPage, applyHistorySpan, appendPendingUser, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { isQuietTurnCall, isQuietTurnClose } from "./src/renderer/src/features/chat/canonical/turn-segments";',
+			'export { applyEvent, applyHistoryPage, applyHistorySpan, applyLiveSeed, appendPendingUser, transcriptForPaint, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";',
 		].join("\n"),
 		resolveDir: ROOT,
@@ -83,6 +83,9 @@ const {
 	applyHistorySpan,
 	appendPendingUser,
 	applyEvent,
+	applyLiveSeed,
+	transcriptForPaint,
+	isQuietTurnClose,
 	EMPTY_TRANSCRIPT,
 	visibleRecords,
 	quietGroupClauseFacts,
@@ -872,6 +875,129 @@ test("a liveness dip cannot settle a run whose own rows say a tool is still runn
 		planOf(settled, false).runs[0].segments[1].active,
 		false,
 		"once the rows settle, active flips false",
+	);
+});
+
+test("a warm idle snapshot retires the orphaned thinking bar, not a long-running call", () => {
+	const startedAt = TS + 1_000;
+	const muchLater = startedAt + 3_932_000;
+	const frame = (seq) => ({ epoch: "thinking-fixture", seq });
+	let state = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "agent_start", generation: 7 },
+		TS,
+		{ frame: frame(1) },
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "message_start",
+			message: { role: "user", id: "request", content: "Check the reviews." },
+		},
+		TS,
+		{ frame: frame(2) },
+	);
+	const start = {
+		type: "tool_execution_start",
+		tool_call_id: "wait-for-reviews",
+		tool_name: "wait",
+		args: { intent: "Collecting pending review and repair results" },
+		started_at_epoch: startedAt / 1_000,
+	};
+	state = applyEvent(state, start, startedAt, { frame: frame(3) });
+	const active = (transcript, live) =>
+		collapsePlan(buildRows(transcript.records, []), {
+			live,
+			watchedRunId: "request",
+		})
+			.runs.flatMap((run) => run.segments)
+			.some((segment) => segment.active);
+	const frontend = {
+		epoch: "long-wait-owner",
+		sequence: 1,
+		streaming: true,
+		generation: 7,
+		active_duration_s: 500,
+		live_events: [start],
+		activity_started_at: TS / 1_000,
+	};
+	const idleFrontend = {
+		...frontend,
+		sequence: 2,
+		streaming: false,
+		live_events: [],
+		activity_started_at: null,
+	};
+	const stillWorking = applyLiveSeed(state, frontend, muchLater, frame(4));
+	assert.equal(stillWorking.records.at(-1).startedAt, startedAt);
+	assert.equal(
+		active(stillWorking, true),
+		true,
+		"a genuine long wait is still active",
+	);
+	assert.equal(
+		active(stillWorking, false),
+		true,
+		"a renderer liveness dip alone proves nothing",
+	);
+
+	// Miss both the tool end and agent end. This is the owner snapshot the
+	// renderer sees when it reconnects, without a usable history tail yet.
+	const idle = applyLiveSeed(stillWorking, idleFrontend, muchLater, frame(5));
+	assert.equal(
+		active(transcriptForPaint(idle), false),
+		false,
+		"even without a logical witness, the reattached view cannot vouch for the clock",
+	);
+	assert.equal(
+		idle.records.at(-1).phase,
+		"running",
+		"the no-witness fold is not logically settled",
+	);
+	const confirmed = applyLiveSeed(
+		idle,
+		{ ...idleFrontend, sequence: 3, active_duration_s: 782.797 },
+		muchLater,
+		frame(6),
+	);
+	assert.equal(active(confirmed, false), false);
+	assert.equal(confirmed.records.at(-1).phase, "done");
+	assert.equal(
+		confirmed.records.at(-1).toolCallId,
+		"wait-for-reviews",
+		"the tool remains in the ledger",
+	);
+});
+
+test("a no_reply with an unknown outcome cannot prove a quiet close", () => {
+	const row = {
+		type: "message_start",
+		message: { role: "user", id: "request", content: "Check the reviews." },
+	};
+	const start = {
+		type: "tool_execution_start",
+		tool_call_id: "quiet",
+		tool_name: "no_reply",
+	};
+	let state = applyEvent(EMPTY_TRANSCRIPT, row, TS);
+	state = applyEvent(state, start, TS + 1);
+	const closed = applyEvent(state, { type: "agent_end" }, TS + 2);
+	const receipt = closed.records.at(-1);
+	assert.equal(receipt.phase, "done");
+	assert.ok(receipt.unconfirmedStart !== undefined);
+	assert.equal(isQuietTurnClose(receipt), false);
+	assert.ok(
+		runsOf(buildRows(closed.records, [])).every((run) => !run.quietCloseId),
+	);
+	const resolved = applyEvent(
+		closed,
+		{ ...start, type: "tool_execution_end", result: { content: [] } },
+		TS + 3,
+	);
+	assert.equal(
+		isQuietTurnClose(resolved.records.at(-1)),
+		true,
+		"an actual result can establish a quiet close",
 	);
 });
 

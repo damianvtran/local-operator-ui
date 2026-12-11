@@ -2316,10 +2316,10 @@ export type DesktopChildInputAck = {
  * Read on demand rather than carried on every `JobState` row because the
  * effort rungs are per-model and the frame has a byte budget. `model` is the
  * child's own spec in the shape the parent's strip already reads
- * (`CanonicalModel`'s `provider`/`model_id`), with the runtime's `label` as
- * the display name; `effort_choices` are the rungs `/effort` accepts on this
- * child. Every field is optional on the read side because the frame is wire
- * data: a missing or malformed field is "unknown", never a crash.
+ * (`CanonicalModel`'s `provider`/`model_id`/`display_name`). The runtime's
+ * `label` remains the selector; `effort_choices` are the rungs `/effort`
+ * accepts on this child. Every field is optional on the read side because the
+ * frame is wire data: a missing or malformed field is "unknown", never a crash.
  */
 export type DesktopChildStatus = {
 	job_id?: string;
@@ -2335,6 +2335,7 @@ export type DesktopChildStatus = {
 		model_id?: string | null;
 		label?: string | null;
 		requested_label?: string | null;
+		display_name?: string | null;
 	} | null;
 	effort?: string | null;
 	effort_choices?: string[] | null;

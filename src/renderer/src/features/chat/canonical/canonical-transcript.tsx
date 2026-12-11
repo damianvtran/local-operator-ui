@@ -2836,7 +2836,8 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
-	if (isImageGenTool(record.toolName)) {
+	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a
 		 * detached job this press cannot cancel, so the mount passes no
@@ -3122,6 +3123,7 @@ const ToolRow = memo(function ToolRow({
 		!insideGroup &&
 		record.toolName.trim().toLowerCase() === "ask" &&
 		!notRun &&
+		!outcomeUnconfirmed &&
 		!record.isError &&
 		!record.stopped;
 	if (isStandaloneCalmAsk) {
@@ -3196,12 +3198,9 @@ const ToolRow = memo(function ToolRow({
 							isInterruptedFault(record.notRunKind)
 							? "interrupted"
 							: "not-run"
-						: record.captureOnly
-							? /* A row built only from the host's diff binding proves the
-							     CAPTURE, not the executor's completion: it is a quiet
-							     receipt (no success or failure claim, no announcement),
-							     and its body is the full-diff pager. A live record for the
-							     same call never carries the flag (`bindingRecord`). */
+						: record.captureOnly || outcomeUnconfirmed
+							? /* A capture or a last-seen call without a result is only a
+							     receipt. Paint neither a success nor a failure claim. */
 								"receipt"
 							: running
 								? "running"

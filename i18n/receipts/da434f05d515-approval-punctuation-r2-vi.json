@@ -1,0 +1,67 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "da434f05d515-approval-punctuation-r2-vi",
+  "status": "passed",
+  "namespace": "ui.chat.approval",
+  "locale": "vi",
+  "sha256": {
+    "en": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+    "vi": "ba7b0bc373ccb754357f835c141f8f1d710623de653dc5c8717acfdae3c3153b"
+  },
+  "findings": [],
+  "date": "2026-12-10",
+  "auditor_session": "da434f05d515",
+  "round": "localization 2",
+  "base": "7ceaf773623d711393847a844d13da36027a091e",
+  "scope": "ui.chat.approval.escape.ask_saved only. All 24 other values and surrounding bytes were matched to Wave 1, not linguistically re-audited.",
+  "changed_keys": [
+    "ui.chat.approval.escape.ask_saved"
+  ],
+  "retest": "vi-1",
+  "resolved_findings": [
+    "vi-1"
+  ],
+  "retest_evidence": "« đã bật lại chế độ hỏi trước mỗi lần chạy công cụ » restores Ask before each invocation. The second sentence explicitly says this request still needs an answer.",
+  "wave_1": {
+    "instance": "6c743634ca7f-approval-punctuation-vi",
+    "audit_job": "2dace5b45e3c",
+    "target_sha256": "86d3363f20e405f79eaa36f927dcd14705689ce61ce504284e578178772705f1",
+    "receipt_sha256": "b0dc0baf4abcf42021b23bbbccc319574f711b03b419e88c88182cdfbe1659a1"
+  },
+  "translator": {
+    "agent": "translator",
+    "model": "openai/gpt-6.2-sol",
+    "job": "9c79fda29fc4",
+    "session": "a210fb983178"
+  },
+  "remediation_by": "Parent session applied the Wave 1 auditor’s suggested wording; this auditor only verified it.",
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.chat.approval.json",
+    "target": "src/i18n/catalogues/vi/ui.chat.approval.json",
+    "context": "src/i18n/catalogues/en/ui.chat.approval.context.json"
+  },
+  "context_sha256": "4e65596524cb46e3a7dee58938e1cfcc5efacc9dfa65b13d974b2db29da5376b",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/vi.md",
+      "sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+    }
+  },
+  "verification": {
+    "catalogue_key_count": 25,
+    "byte_unchanged_other_keys": 24,
+    "exact_wave_1_byte_reconstruction": true,
+    "icu": "Literal-only, no placeholders or plural/select",
+    "approval_namespace_em_dash_count": 0,
+    "length_budget": null,
+    "repository_validator": "pnpm check-i18n stopped at the stale Wave 1 ledger rows for fr, ru, vi. Generation, duplicate-key, literal, context, added-copy, coverage, locale-parity and bidi checks passed."
+  },
+  "note": "Retested vi-1: prompting is back before each tool call and the pending request still needs an answer. No em dash. Restoring the prior value reproduces the Wave 1 file hash."
+}

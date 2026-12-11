@@ -1,0 +1,72 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "6c743634ca7f-approval-punctuation-fr",
+  "status": "changes_requested",
+  "namespace": "ui.chat.approval",
+  "locale": "fr",
+  "sha256": {
+    "en": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+    "fr": "85f14fc640736fd0e672f509dab5b9b733dcd7cb5aafa0e3f25d4e1cf31cd5b4"
+  },
+  "date": "2026-12-10",
+  "audit_job": "2dace5b45e3c",
+  "auditor_session": "6c743634ca7f",
+  "round": "localization 1",
+  "translator": {
+    "agent": "translator",
+    "model": "openai/gpt-6.2-sol",
+    "job": "9c79fda29fc4",
+    "session": "a210fb983178"
+  },
+  "independence": "Separate agent job and session; no translation work performed by the auditor.",
+  "base": "7ceaf773623d711393847a844d13da36027a091e",
+  "scope": "Six edited working-tree values only. Nineteen unchanged catalogue keys were byte-checked as carried, not freshly reviewed.",
+  "changed_keys": [
+    "ui.chat.approval.escape.ask_saved",
+    "ui.chat.approval.escape.global_default",
+    "ui.chat.approval.escape.pinned_run",
+    "ui.chat.approval.escape.session_override",
+    "ui.chat.approval.escape.session_override_of",
+    "ui.chat.approval.escape.session_saved"
+  ],
+  "retest": "none",
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.chat.approval.json",
+    "target": "src/i18n/catalogues/fr/ui.chat.approval.json",
+    "context": "src/i18n/catalogues/en/ui.chat.approval.context.json"
+  },
+  "context_sha256": "4e65596524cb46e3a7dee58938e1cfcc5efacc9dfa65b13d974b2db29da5376b",
+  "references": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+    }
+  },
+  "verification": {
+    "catalogue_key_count": 25,
+    "plain_icu_arguments_only": true,
+    "plural_or_select": false,
+    "long_dash_count_in_delta": 0,
+    "maxCells_or_maxChars_in_delta": false,
+    "repository_validator": "pnpm check-i18n stopped on pre-existing ledger hashes for the changed bytes (21 staleness diagnostics across seven rows). Generation, duplicate-key and literal gates passed; separate context, coverage, base-aware added-copy, locale parity and bidi tests passed."
+  },
+  "note": "Six edited messages audited; 19 byte-unchanged values carried. JSON/ICU, punctuation and approval scope checks complete. MAJOR: ask_saved needs idiomatic wording for asking before each tool invocation.",
+  "findings": [
+    {
+      "id": "fr-1",
+      "locale": "fr",
+      "severity": "MAJOR",
+      "key": "ui.chat.approval.escape.ask_saved",
+      "current": "Cette session demande de nouveau avant chaque outil. Cette demande attend toujours une réponse.",
+      "problem": "« demande de nouveau avant chaque outil » is an unfinished-sounding double ellipsis in French: it names neither the requested permission nor the tool call. Make the re-enabled prompt explicit; the pending request still needs its own answer.",
+      "replacement": "Cette session demande à nouveau l’autorisation avant chaque appel d’outil. Cette demande attend toujours une réponse."
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import "../../src/renderer/src/styles/index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, useRoutes } from "react-router-dom";
+import { HashRouter, useParams, useRoutes } from "react-router-dom";
 import { setLocale } from "../../src/i18n/locale";
 import { McpManagementSection } from "../../src/renderer/src/features/settings/components/mcp-management-section";
 import { SettingsCloseButton } from "../../src/renderer/src/features/settings/components/settings-close-surface";
@@ -16,7 +16,14 @@ import { useDocumentDirection } from "../../src/renderer/src/shared/i18n/use-doc
 import { useCanonicalSessionsStore } from "../../src/renderer/src/shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "../../src/renderer/src/shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "../../src/renderer/src/shared/store/ui-preferences-store";
-import { SESSION, catalogue, makeBridge, managedRow, mcpRow } from "./bridge";
+import {
+	SESSION,
+	catalogue,
+	makeBridge,
+	managedRow,
+	mcpRow,
+	useFixtureChatValidation,
+} from "./bridge";
 
 // The shipped route/stylesheet, around a wholly synthetic Desktop preload.
 // For geometry/interaction QA only; this is not the native shell or composer.
@@ -43,7 +50,9 @@ const rows =
 				);
 const { bridge } = makeBridge({
 	rows,
-	features: mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : {},
+	aida: { name: params.get("chief") ?? undefined },
+	features:
+		mode === "legacy" ? { plugins: 0, mcp_catalog: 0, mcp: 1 } : { aida: 1 },
 	servers:
 		mode === "empty"
 			? []
@@ -77,8 +86,18 @@ const { bridge } = makeBridge({
 });
 Object.assign(window, { api: bridge });
 
+const chatValidation = () => (mode === "missing-aida" ? "missing" : "live");
+
 function DraftProbe() {
-	const id = useCanonicalSessionsStore((state) => state.activeDraftKey);
+	const { sessionId } = useParams();
+	useFixtureChatValidation(sessionId, chatValidation);
+	const id = useCanonicalSessionsStore((state) =>
+		sessionId
+			? state.activeSessionId === sessionId && !state.activeDraftKey
+				? sessionId
+				: null
+			: state.activeDraftKey,
+	);
 	const text = useConversationInputStore((state) =>
 		id ? state.inputByConversation[id]?.currentInput : undefined,
 	);
@@ -101,12 +120,21 @@ function DraftProbe() {
 function SettingsFixture() {
 	const background = useSettingsUrlBridge();
 	const draft = useRoutes(
-		[{ path: "/chat", element: <DraftProbe /> }],
+		[{ path: "/chat/:sessionId?", element: <DraftProbe /> }],
 		background,
 	);
-	const { open, panel, request, showPanel, closeSettings } =
-		useSettingsDialogStore();
-	if (!open) return draft;
+	const open = useSettingsDialogStore((state) => state.open);
+	return (
+		<>
+			<div hidden={open}>{draft}</div>
+			{open && <SettingsFixturePanel />}
+		</>
+	);
+}
+
+function SettingsFixturePanel() {
+	const active = useCanonicalSessionsStore((state) => state.activeSessionId);
+	const { panel, request, showPanel, closeSettings } = useSettingsDialogStore();
 	const rail = (
 		<div className="flex w-52 shrink-0 flex-col">
 			<SettingsSidebar
@@ -119,7 +147,7 @@ function SettingsFixture() {
 	const content = (
 		<SettingsPanel id="integrations" active={panel === "integrations"}>
 			<McpManagementSection
-				sessionId={mode === "legacy" ? SESSION : undefined}
+				sessionId={mode === "legacy" ? SESSION : (active ?? undefined)}
 				highlightServer={request?.mcp}
 				requestNonce={request?.nonce}
 			/>
@@ -168,9 +196,9 @@ function Fixture() {
 	useDocumentDirection();
 	return (
 		<LocaleDirectionProvider>
-			<MemoryRouter initialEntries={[params.get("path") ?? "/plugins"]}>
+			<HashRouter>
 				<SettingsFixture />
-			</MemoryRouter>
+			</HashRouter>
 		</LocaleDirectionProvider>
 	);
 }
@@ -178,6 +206,11 @@ function Fixture() {
 const client = new QueryClient({
 	defaultOptions: { queries: { gcTime: 0 }, mutations: { gcTime: 0 } },
 });
+window.history.replaceState(
+	{ idx: 0 },
+	"",
+	`#${params.get("path") ?? "/plugins"}`,
+);
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing plugins fixture root");
 createRoot(root).render(

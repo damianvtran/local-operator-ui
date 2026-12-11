@@ -41,5 +41,7 @@
 	"ui.plugins.reset_filters": "फ़िल्टर रीसेट करें",
 	"ui.plugins.docs_only": "सिर्फ़ दस्तावेज़",
 	"ui.plugins.gcloud_setup": "चैट में gcloud का सेटअप करें",
-	"ui.plugins.gcloud_note": "Google Cloud CLI में साइन इन करने से Gmail कनेक्ट नहीं होता।"
+	"ui.plugins.gcloud_note": "Google Cloud CLI में साइन इन करने से Gmail कनेक्ट नहीं होता।",
+	"ui.plugins.setup_draft_busy": "चीफ़ ऑफ़ स्टाफ़ की चैट में पहले से एक ड्राफ़्ट है। उसे पूरा करें या मिटाएँ, फिर कोशिश करें।",
+	"ui.plugins.setup_with_chief": "{name} के साथ सेटअप करें"
 }

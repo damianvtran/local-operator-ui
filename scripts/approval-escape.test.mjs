@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 
 /*
- * The approval card's policy handles — the two links that change the MODE while
+ * The approval card's policy buttons change the MODE while
  * leaving the pending request unanswered.
  *
  * What is pinned here, and why each is a property a screenshot cannot prove:
@@ -383,7 +383,7 @@ test("a saved default with a refused live command reports the half that did not 
 	});
 });
 
-test("the handles are subordinate text buttons with full names", () => {
+test("the policy controls render as borderless neutral buttons with full names", () => {
 	const html = renderControls({});
 	assert.match(html, /Auto-approve this session/);
 	assert.match(html, /Auto-approve all sessions/);
@@ -391,11 +391,19 @@ test("the handles are subordinate text buttons with full names", () => {
 	assert.match(html, /data-approval-escape-status/);
 	assert.match(html, /min-h-\[2lh\]/);
 	assert.doesNotMatch(html, /min-h-5/);
-	// Muted ink, never the accent/primary fill.
-	assert.match(html, /text-ink-muted/);
-	assert.doesNotMatch(html, /bg-accent/);
-	// 44px minimum hit targets.
-	assert.match(html, /min-h-11/);
+	for (const label of [
+		"Auto-approve this session",
+		"Auto-approve all sessions",
+	]) {
+		const tag = buttonOpeningTag(html, label);
+		assert.match(tag, /type="button"/);
+		assert.match(tag, /\bbg-sunken\b/);
+		assert.match(tag, /hover:bg-elevated/);
+		assert.doesNotMatch(tag, /\bbg-accent\b|(?:^|\s)border(?:\s|[-"])/);
+		assert.match(tag, /\bmin-h-7\b/); // Match Ask's compact 28px minimum.
+		assert.doesNotMatch(tag, /\bmin-h-11\b/);
+	}
+	assert.match(html, /flex flex-wrap items-center gap-2 py-1/);
 });
 
 test("a policy call disables only its own handles", () => {
@@ -419,7 +427,7 @@ test("the reserved slot carries the confirmation or the refusal", () => {
 	const session = renderControls({ status: { kind: "session-saved" } });
 	assert.match(
 		session,
-		/Auto for this session — this request still needs an answer\./,
+		/Auto for this session\. This request still needs an answer\./,
 	);
 
 	const savedDefault = renderControls({ status: { kind: "default-saved" } });
@@ -456,7 +464,7 @@ test("the reserved slot carries the confirmation or the refusal", () => {
 test("the policy line names the effective mode and its provenance", () => {
 	assert.equal(
 		approvalPolicyLine({ mode: "ask", provenance: "global" }),
-		"Approvals: Ask — global default.",
+		"Approvals: Ask (global default).",
 	);
 	assert.equal(
 		approvalPolicyLine({
@@ -464,15 +472,15 @@ test("the policy line names the effective mode and its provenance", () => {
 			provenance: "session",
 			globalMode: "auto",
 		}),
-		"Approvals: Ask — session override; global Auto.",
+		"Approvals: Ask (session override, global default: Auto).",
 	);
 	assert.equal(
 		approvalPolicyLine({ mode: "ask", provenance: "session" }),
-		"Approvals: Ask — session override.",
+		"Approvals: Ask (session override).",
 	);
 	assert.equal(
 		approvalPolicyLine({ mode: "auto", provenance: "pin" }),
-		"Approvals: Auto — this run.",
+		"Approvals: Auto (this run).",
 	);
 	// An older backend sends neither field: no line, never a guess.
 	assert.equal(approvalPolicyLine({}), null);
@@ -490,7 +498,10 @@ test("the policy line names the effective mode and its provenance", () => {
 		}),
 	});
 	assert.match(line, /data-approval-policy-line/);
-	assert.match(line, /Approvals: Ask — session override; global Auto\./);
+	assert.match(
+		line,
+		/Approvals: Ask \(session override, global default: Auto\)\./,
+	);
 	// Above the handles, in document order.
 	assert.ok(
 		line.indexOf("Approvals: Ask") < line.indexOf("Auto-approve this session"),
@@ -511,7 +522,10 @@ test("the approval card keeps Approve and Deny enabled beside the handles", () =
 		}),
 	);
 	assert.match(html, /Auto-approve this session/);
-	assert.match(html, /Approvals: Ask — session override; global Auto\./);
+	assert.match(
+		html,
+		/Approvals: Ask \(session override, global default: Auto\)\./,
+	);
 	assert.doesNotMatch(
 		buttonOpeningTag(html, "Approve"),
 		/ disabled(?:=""|\s|>)/,
@@ -624,7 +638,10 @@ test("the pressed handle says it is working, then says what now holds", () => {
 	assert.match(pendingTag, /aria-disabled="true"/);
 	assert.match(pendingTag, /aria-busy="true"/);
 	assert.doesNotMatch(pendingTag, / disabled(?:=""|\s|>)/);
-	assert.match(pendingTag, /cursor-progress text-ink-muted/);
+	assert.match(
+		pendingTag,
+		/aria-disabled:cursor-progress aria-disabled:text-ink-muted/,
+	);
 
 	const done = renderControls({ status: { kind: "default-saved" } });
 	/*

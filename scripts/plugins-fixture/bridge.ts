@@ -1,5 +1,11 @@
-import type { DesktopRequest } from "../../src/shared/desktop-contract";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { useEffect } from "react";
 import type {
+	DesktopRequest,
+	DesktopStreamEvent,
+} from "../../src/shared/desktop-contract";
+import type {
+	DesktopAidaState,
 	DesktopMcpState,
 	DesktopPlugin,
 	McpCatalog,
@@ -10,6 +16,7 @@ const HOME = "/home/plugin-fixture";
 export const GLOBAL_FILE = `${HOME}/.local-operator/mcp.json`;
 export const PROJECT = `${HOME}/workspace`;
 export const SESSION = "f54e4c55-b127-4db5-9103-763847a7f9d1";
+export const AIDA_SESSION = "f54e4c55b127";
 
 export function mcpRow(
 	name: string,
@@ -204,10 +211,42 @@ export const catalogue = [
 	),
 ];
 
+type FixtureValidation = "live" | "missing" | "unavailable";
+const live = () => "live" as const;
+
+// The fixture substitutes only the composer's stream report. Settings still
+// observes and consumes the canonical store's real validation receipt.
+export function useFixtureChatValidation(
+	sessionId?: string,
+	reply: (id: string) => FixtureValidation | Promise<FixtureValidation> = live,
+) {
+	const ticket = useCanonicalSessionsStore((state) =>
+		state.activeSessionId === sessionId && !state.activeDraftKey
+			? state.sessionValidationReceipt?.ticket
+			: undefined,
+	);
+	useEffect(() => {
+		if (!sessionId || !ticket) return;
+		let disposed = false;
+		void Promise.resolve(reply(sessionId)).then((outcome) => {
+			const store = useCanonicalSessionsStore.getState();
+			if (disposed || store.sessionValidationReceipt?.ticket !== ticket) return;
+			if (outcome === "missing") store.confirmSessionMissing(sessionId);
+			else if (outcome === "live")
+				store.confirmSessionLive(sessionId, sessionId);
+			else store.endSessionValidation(ticket, "refused");
+		});
+		return () => {
+			disposed = true;
+		};
+	}, [sessionId, ticket, reply]);
+}
+
 export function makeBridge({
 	rows = catalogue,
 	features = {},
 	url = "http://127.0.0.1:1",
+	instanceId = "fixture-daemon-1",
 	paired = true,
 	refused = "",
 	listFailures = 0,
@@ -215,10 +254,12 @@ export function makeBridge({
 	projectServers,
 	legacySession,
 	settleShelf,
+	aida = {},
 }: {
 	rows?: DesktopPlugin[];
 	features?: Record<string, number>;
 	url?: string;
+	instanceId?: string | null;
 	paired?: boolean;
 	refused?: string;
 	listFailures?: number;
@@ -227,7 +268,26 @@ export function makeBridge({
 	legacySession?: DesktopMcpState;
 	/** The fixture may hold an in-flight reply to model the two GETs racing. */
 	settleShelf?: (items: DesktopPlugin[]) => Promise<DesktopPlugin[]>;
+	aida?: {
+		enabled?: boolean;
+		name?: string | null;
+		sessionId?: string | null;
+		statusRefused?: boolean;
+		settleStatus?: (status: DesktopAidaState) => Promise<DesktopAidaState>;
+		openRefused?: boolean;
+		ensure?: () => Promise<string | null>;
+	};
 } = {}) {
+	const aidaState: DesktopAidaState = {
+		enabled: aida.enabled ?? true,
+		...(aida.name !== undefined ? { name: aida.name } : {}),
+		session_id: aida.sessionId === undefined ? AIDA_SESSION : aida.sessionId,
+		paused: false,
+		greeted: false,
+		greeting_state: "owed",
+		// The sidebar opener would greet here. Guided setup must never use it.
+		first_run_pending: true,
+	};
 	let items = structuredClone(rows);
 	const global = new Map(
 		servers.map((row) => [row.name, structuredClone(row)]),
@@ -264,16 +324,36 @@ export function makeBridge({
 		else global.delete(name);
 	};
 	const requests: DesktopRequest[] = [];
+	const streamTargets: string[] = [];
 	const ok = (result: unknown) => ({ status: 200, body: { result } });
+	let backendStatus = {
+		state: "attached",
+		url,
+		instanceId,
+		pairing: { available: paired },
+	};
+	const statusListeners = new Set<(status: typeof backendStatus) => void>();
 	const bridge = {
 		backend: {
-			getStatus: async () => ({
-				state: "attached",
-				url,
-				pairing: { available: paired },
-			}),
+			getStatus: async () => backendStatus,
+			onStatusChange: (listener: (status: typeof backendStatus) => void) => {
+				statusListeners.add(listener);
+				return () => statusListeners.delete(listener);
+			},
 		},
 		desktop: {
+			// The draft probe has no transcript. Close the synthetic prewarm instead
+			// of letting the browser renderer fall through to a real SSE request.
+			stream: {
+				subscribe: (
+					{ sessionId }: { sessionId: string },
+					listener: (event: DesktopStreamEvent) => void,
+				) => {
+					streamTargets.push(sessionId);
+					queueMicrotask(() => listener({ kind: "end" }));
+					return { dispose: () => {} };
+				},
+			},
 			request: async (request: DesktopRequest) => {
 				requests.push(request);
 				switch (request.op) {
@@ -291,6 +371,36 @@ export function makeBridge({
 								...features,
 							},
 						});
+					case "aida.status":
+						return aida.statusRefused
+							? { status: 403, body: { detail: { code: "forbidden" } } }
+							: ok(
+									aida.settleStatus
+										? await aida.settleStatus({ ...aidaState })
+										: { ...aidaState },
+								);
+					case "aida.control": {
+						if (request.action !== "open")
+							throw new Error(
+								`Unexpected fixture Aida action: ${request.action}`,
+							);
+						if (aida.openRefused || !aidaState.enabled) {
+							return {
+								status: 409,
+								body: {
+									detail: {
+										code: "aida_store_busy",
+										text: "The fixture chief of staff could not open the conversation.",
+									},
+								},
+							};
+						}
+						aidaState.session_id ??= aida.ensure
+							? await aida.ensure()
+							: AIDA_SESSION;
+						const { enabled: _enabled, ...opened } = aidaState;
+						return ok(opened);
+					}
 					case "plugins.list":
 						if (listFailures > 0) {
 							listFailures -= 1;
@@ -402,5 +512,24 @@ export function makeBridge({
 			},
 		},
 	};
-	return { bridge, requests, replaceManaged };
+	return {
+		bridge,
+		requests,
+		streamTargets,
+		replaceManaged,
+		setAidaSession: (sessionId: string | null) => {
+			aidaState.session_id = sessionId;
+		},
+		switchBackend: (
+			nextUrl: string,
+			nextInstance = backendStatus.instanceId,
+		) => {
+			backendStatus = {
+				...backendStatus,
+				url: nextUrl,
+				instanceId: nextInstance,
+			};
+			for (const listener of statusListeners) listener(backendStatus);
+		},
+	};
 }

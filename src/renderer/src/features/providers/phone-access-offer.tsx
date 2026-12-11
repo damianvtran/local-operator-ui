@@ -14,11 +14,10 @@
  *
  * - In-app and non-modal, in the sidebar foot: never an OS notification, never a
  *   dialog that blocks the window.
- * - [Set up phone access] only NAVIGATES to Settings -> Radient account, where the
- *   Phone access block plans on mount and shows any monthly price inline before
- *   anything is billed. The card never sends `tunnel.setup.run` (it cannot
- *   activate anything, by construction: the only request it makes is the
- *   read-only `tunnel.setup.read`).
+ * - [Set up phone access] opens a guide to the iOS app and browser fallback.
+ *   Continuing only opens Settings -> Radient account. The Phone access block
+ *   plans there and shows any monthly price before anything is billed. The
+ *   offer itself only makes the read-only `tunnel.setup.read` request.
  * - [Not now] is remembered per machine AND account: `localStorage` is this
  *   installation's own, and the key carries the Radient account id, so a second
  *   account on the same machine is still asked once.
@@ -43,7 +42,6 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@shared/components/ui";
-import { requestPhoneAccessFocus } from "@shared/hooks/phone-access-navigation";
 import { phoneSetupKeys } from "@shared/hooks/use-phone-setup";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
 import { t } from "@shared/i18n";
@@ -51,12 +49,10 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Smartphone } from "lucide-react";
-import { type FC, useCallback, useRef, useState } from "react";
+import { type FC, type RefObject, useCallback, useRef, useState } from "react";
 import { phoneSetupResultSchema } from "../../../../shared/desktop-contract";
-import {
-	openSettings,
-	useSettingsDialogStore,
-} from "../settings/settings-dialog-store";
+import { useSettingsDialogStore } from "../settings/settings-dialog-store";
+import { PhoneAccessGuide } from "./phone-access-guide";
 
 /**
  * One key, a JSON list of the Radient account ids that answered "Not now" on
@@ -175,24 +171,13 @@ const focusAfter = (anchor: Element | null): void => {
 	next?.focus();
 };
 
-/**
- * [Set up phone access]: open Settings on the Radient account panel (where the
- * Phone access block lives) and ask the block to take focus when it mounts
- * there (UX review U3c). The dialog body mounts on open, so the one-shot focus
- * request is consumed by the block's own mount.
- */
-const useSetUp = (): (() => void) =>
-	useCallback(() => {
-		requestPhoneAccessFocus();
-		openSettings({ panel: "account" });
-	}, []);
-
 /** The card's content, shared by the docked foot and the collapsed strip. */
 const OfferCard: FC<{
 	onSetUp: () => void;
 	onNotNow: (card: HTMLElement | null) => void;
+	setupRef?: RefObject<HTMLButtonElement>;
 	className?: string;
-}> = ({ onSetUp, onNotNow, className }) => {
+}> = ({ onSetUp, onNotNow, setupRef, className }) => {
 	const card = useRef<HTMLElement>(null);
 	return (
 		<section
@@ -214,7 +199,13 @@ const OfferCard: FC<{
 				{t("ui.providers.phone.offer.body")}
 			</p>
 			<div className="flex flex-wrap items-center gap-2">
-				<Button variant="primary" size="sm" onClick={onSetUp}>
+				<Button
+					ref={setupRef}
+					variant="primary"
+					size="sm"
+					aria-haspopup="dialog"
+					onClick={onSetUp}
+				>
 					{t("ui.providers.phone.action.set_up")}
 				</Button>
 				<Button
@@ -237,18 +228,27 @@ const OfferCard: FC<{
  */
 export const PhoneAccessOffer: FC = () => {
 	useI18nLocale();
-	const setUp = useSetUp();
 	const { show, dismiss } = usePhoneAccessOffer();
+	const [guideOpen, setGuideOpen] = useState(false);
+	const setupButton = useRef<HTMLButtonElement>(null);
 	if (!show) return null;
 	return (
-		<OfferCard
-			className="mx-2 mb-2 shrink-0 rounded-md border border-hairline bg-surface p-3"
-			onSetUp={setUp}
-			onNotNow={(card) => {
-				focusAfter(card);
-				dismiss();
-			}}
-		/>
+		<>
+			<OfferCard
+				className="mx-2 mb-2 shrink-0 rounded-md border border-hairline bg-surface p-3"
+				setupRef={setupButton}
+				onSetUp={() => setGuideOpen(true)}
+				onNotNow={(card) => {
+					focusAfter(card);
+					dismiss();
+				}}
+			/>
+			<PhoneAccessGuide
+				open={guideOpen}
+				onOpenChange={setGuideOpen}
+				returnFocus={setupButton}
+			/>
+		</>
 	);
 };
 
@@ -263,49 +263,67 @@ export const PhoneAccessOffer: FC = () => {
  */
 export const PhoneAccessOfferIcon: FC = () => {
 	useI18nLocale();
-	const setUp = useSetUp();
 	const { show, dismiss } = usePhoneAccessOffer();
+	const [popoverOpen, setPopoverOpen] = useState(false);
+	const [guideOpen, setGuideOpen] = useState(false);
+	const exit = useRef<"guide" | "dismiss" | null>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	if (!show) return null;
 	const title = t("ui.providers.phone.offer.title");
 	return (
-		<Popover>
-			<PopoverTrigger asChild>
-				<button
-					ref={trigger}
-					type="button"
-					aria-label={title}
-					title={title}
-					data-phone-offer-icon=""
-					className={cn(
-						"relative flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted",
-						"transition-colors duration-fast ease-out-quart",
-						"hover:bg-row-hover hover:text-ink",
-					)}
-				>
-					<Smartphone className="size-4 shrink-0" aria-hidden="true" />
-					<span
-						aria-hidden="true"
-						className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
-					/>
-				</button>
-			</PopoverTrigger>
-			<PopoverContent
-				side="right"
-				align="end"
-				// The trigger is gone once the card is dismissed or followed, so
-				// Radix's own return-focus-to-trigger would land on nothing; the
-				// handlers below place focus themselves.
-				onCloseAutoFocus={(event) => event.preventDefault()}
-			>
-				<OfferCard
-					onSetUp={setUp}
-					onNotNow={() => {
-						focusAfter(trigger.current);
-						dismiss();
+		<>
+			<Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+				<PopoverTrigger asChild>
+					<button
+						ref={trigger}
+						type="button"
+						aria-label={title}
+						title={title}
+						data-phone-offer-icon=""
+						className={cn(
+							"relative flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted",
+							"transition-colors duration-fast ease-out-quart",
+							"hover:bg-row-hover hover:text-ink",
+						)}
+					>
+						<Smartphone className="size-4 shrink-0" aria-hidden="true" />
+						<span
+							aria-hidden="true"
+							className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+						/>
+					</button>
+				</PopoverTrigger>
+				<PopoverContent
+					side="right"
+					align="end"
+					onCloseAutoFocus={(event) => {
+						const destination = exit.current;
+						exit.current = null;
+						if (!destination) return;
+						event.preventDefault();
+						// Let the popover release focus before opening the modal.
+						if (destination === "guide") setGuideOpen(true);
 					}}
-				/>
-			</PopoverContent>
-		</Popover>
+				>
+					<OfferCard
+						onSetUp={() => {
+							exit.current = "guide";
+							setPopoverOpen(false);
+						}}
+						onNotNow={() => {
+							exit.current = "dismiss";
+							focusAfter(trigger.current);
+							setPopoverOpen(false);
+							dismiss();
+						}}
+					/>
+				</PopoverContent>
+			</Popover>
+			<PhoneAccessGuide
+				open={guideOpen}
+				onOpenChange={setGuideOpen}
+				returnFocus={trigger}
+			/>
+		</>
 	);
 };

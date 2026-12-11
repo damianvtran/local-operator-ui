@@ -49,6 +49,8 @@ import {
 	type BoardWindow,
 	PROJECTS_BOARD_ORDER_STORAGE_KEY,
 	PROJECTS_BOARD_WINDOW_STORAGE_KEY,
+	progressStaleLabel,
+	projectStatusMeta,
 	writeBoardColumnOrder,
 	writeBoardWindow,
 } from "../project-model";
@@ -2651,11 +2653,11 @@ export const Detail: Story = {
  * once: no description, no progress, no milestones, no links, no to-dos and no
  * history. The frame is what a just-created project looks like.
  */
-const EMPTY_ROW = project("p9", "fresh-notes", {
-	updated_at: FIXTURE_NOW_MS / 1000 - DAY_S,
-	progress_stale: true,
-});
+const EMPTY_ROW = project("p9", "fresh-notes", { progress_stale: false });
 const EMPTY_DETAIL = detailFor(EMPTY_ROW);
+
+const findBadge = (root: Element, label: string) =>
+	[...root.querySelectorAll("span")].find((span) => span.textContent === label);
 
 export const DetailEmpty: Story = {
 	render: () => (
@@ -2665,6 +2667,43 @@ export const DetailEmpty: Story = {
 	),
 	play: playOnce("detail-empty", async () => {
 		await waitForDetail();
+		const header = need('[data-project-field="status"]').closest("header");
+		if (!header || findBadge(header, progressStaleLabel())) {
+			throw new Error("a freshly created project must not have a stale badge");
+		}
+	}),
+};
+
+const STALE_ROW = project("p9", "fresh-notes", {
+	updated_at: FIXTURE_NOW_MS / 1000 - 2 * DAY_S,
+	progress_stale: true,
+});
+const STALE_DETAIL = detailFor(STALE_ROW);
+
+/** The same unreported project after the daemon's creation grace expires. */
+export const DetailStale: Story = {
+	render: () => (
+		<RouteTo path="/projects/p9">
+			{page({ projects: [STALE_ROW], detail: STALE_DETAIL })}
+		</RouteTo>
+	),
+	play: playOnce("detail-stale", async () => {
+		await waitForDetail();
+		const field = need('[data-project-field="status"]');
+		const header = field.closest("header");
+		const status = findBadge(field, projectStatusMeta(STALE_ROW.status).label);
+		const stale = header && findBadge(header, progressStaleLabel());
+		if (!status || !stale)
+			throw new Error("the two project badges must render");
+		const a = status.getBoundingClientRect();
+		const b = stale.getBoundingClientRect();
+		const aCenter = a.top + a.height / 2;
+		const bCenter = b.top + b.height / 2;
+		if (Math.abs(aCenter - bCenter) > 1) {
+			throw new Error(
+				`Active and Stale must share a row: vertical centers ${aCenter}px and ${bCenter}px`,
+			);
+		}
 	}),
 };
 

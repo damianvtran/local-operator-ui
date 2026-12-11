@@ -966,7 +966,7 @@ export type MessageInputProps = {
 	 *
 	 * Called whenever non-empty text or an attachment enters the composer so
 	 * draft warming automatically re-arms after a model/cwd/peer change,
-	 * `restageDraft` (which carries composer text), `retireDraftWarm` (404), or
+	 * a recipient change, `retireDraftWarm` (404), or
 	 * a transient mint failure; the consumer's latches (`useWarmSession` by
 	 * `sessionId` and `ensureDraftWarm` by `warmId` / in-flight mint) make
 	 * repeat calls an O(1) no-op while already warm or warming.
@@ -5443,6 +5443,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					return;
 				}
 				const outcome = await runSlashCommand(plan.command);
+				// The store already replaced the command on this draft's key.
+				// Clearing or restoring the box here would overwrite that edit.
+				if (outcome === "draft-applied") return;
 				if (outcome === "consumed") {
 					const text = plan.kind === "whole" ? "" : plan.text;
 					const next = plan.kind === "whole" ? 0 : plan.caret;
@@ -11578,8 +11581,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											if (applied.capture !== captureRef.current)
 												setCapture(applied.capture);
 											// Fire on every non-empty buffer edit so draft warming
-											// re-arms after selection/cwd/peer changes, `restageDraft`
-											// (which carries composer text), `retireDraftWarm` (404),
+											// re-arms after selection/cwd/peer/recipient changes,
+											// `retireDraftWarm` (404),
 											// or a transient mint failure. `useWarmSession` and
 											// `ensureDraftWarm` are latched in O(1), so repeat calls
 											// while already warm or minting are no-ops.
