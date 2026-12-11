@@ -289,6 +289,8 @@ export interface BrowserSurfaceProps {
 	chromeMode?: "standalone" | "canvas-integrated";
 	/** Guard the first positive rect; only Canvas stages an Ask presentation. */
 	handoff?: BrowserSurfaceHandoff;
+	/** Live Canvas receipt check, including before the staged render commits. */
+	hasPendingBrowserHandoff?: () => boolean;
 	/** Whether this surface participates in Window glass (`false` in solid overlay panes). */
 	glassSurface?: boolean;
 	/** Ground role for the inset body, URL bar, find row, and empty states.
@@ -331,6 +333,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	onShowAllTabs,
 	chromeMode = "standalone",
 	handoff,
+	hasPendingBrowserHandoff,
 	glassSurface = true,
 	surfaceGround,
 	externalTabLabelledBy,
@@ -591,6 +594,21 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	const activeTab =
 		tabs.find((tab) => tab.tabId === (handoff?.tabId ?? state?.activeTabId)) ??
 		null;
+	const controlsDisabled = tabs.length === 0 || handoff !== undefined;
+	// Main can still have a different tab active while the visible row waits
+	// for its exact attach. Recheck at dispatch too, not just on the button.
+	const controlsBlocked = useCallback(
+		() => handoff !== undefined || hasPendingBrowserHandoff?.() === true,
+		[handoff, hasPendingBrowserHandoff],
+	);
+	const runPageAction = (action: () => unknown) => {
+		if (!controlsBlocked()) void action();
+	};
+	const navigatePage = (url: string, tabId?: number) =>
+		runPageAction(() => chrome.navigate(url, tabId));
+	const goForward = () => runPageAction(() => chrome.history("forward"));
+	const goHome = () => runPageAction(chrome.home);
+	const reloadPage = () => runPageAction(chrome.reload);
 	// The active tab's agent presence, when an agent may drive it. Absent on the
 	// person's own tabs and from a host that predates the overlay.
 	const activePresence = activeTab?.presence
@@ -656,6 +674,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * (or the press) has already put focus where it belongs. */
 	const returnBrowserFocus = useCallback(
 		(intent?: AddressDismissIntent) => {
+			if (controlsBlocked()) return;
 			if (intent === "escape" || intent === "cancel") {
 				if (browserOwnState) {
 					chordRootRef.current?.focus({ preventScroll: true });
@@ -674,11 +693,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			}
 			chordRootRef.current?.focus({ preventScroll: true });
 		},
-		[browserOwnState],
+		[browserOwnState, controlsBlocked],
 	);
 
 	const raiseAddress = useCallback(
 		(options?: { origin?: "page" | "chrome"; seed?: string }) => {
+			if (controlsBlocked()) return;
 			returnTo.current = options?.origin ?? "chrome";
 			focusNonce.current += 1;
 			setFocusRequest({
@@ -687,7 +707,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				selectAll: options?.seed === undefined,
 			});
 		},
-		[],
+		[controlsBlocked],
 	);
 
 	const addressController = useRef<AddressController>({
@@ -708,6 +728,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		hostSessionId,
 		addressController,
 		browserOwnState,
+		controlsBlocked,
 	);
 
 	// The ROW's own band, remeasured on anything that can move it: the child list
@@ -1227,6 +1248,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		"browser-internal-page",
 	);
 	const openExtensionsPage = useCallback(() => {
+		if (controlsBlocked()) return;
 		if (activeTab?.owner === "user") {
 			void chrome.navigate(EXTENSIONS_PAGE_URL, activeTab.tabId);
 			return;
@@ -1236,13 +1258,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		// NEW user tab, which newTab makes the active one.
 		void (async () => {
 			await chrome.newTab(hostSessionId);
-			await chrome.navigate(EXTENSIONS_PAGE_URL);
+			if (!controlsBlocked()) await chrome.navigate(EXTENSIONS_PAGE_URL);
 		})();
 	}, [
 		activeTab?.owner,
 		activeTab?.tabId,
 		chrome.navigate,
 		chrome.newTab,
+		controlsBlocked,
 		hostSessionId,
 	]);
 
@@ -1343,13 +1366,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				glassSurface={glassSurface}
 				rootRef={rowRef}
 				inputRef={addressRef}
-				tabId={state?.activeTabId ?? null}
-				url={state?.url ?? ""}
-				pendingUrl={chrome.pendingUrl}
-				loading={Boolean(state?.loading)}
+				tabId={handoff?.tabId ?? state?.activeTabId ?? null}
+				url={(handoff ? activeTab?.url : state?.url) ?? ""}
+				pendingUrl={handoff ? null : chrome.pendingUrl}
+				loading={Boolean(handoff ? activeTab?.loading : state?.loading)}
 				canGoBack={Boolean(state?.canGoBack)}
 				canGoForward={Boolean(state?.canGoForward)}
-				disabled={tabs.length === 0}
+				disabled={controlsDisabled}
 				hideForward={rowWidth > 0 && rowWidth < 300}
 				hideHome={rowWidth > 0 && rowWidth < 360}
 				startPage={onStartPage}
@@ -1363,15 +1386,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				narrow={rowWidth > 0 && rowWidth < 360}
 				surfaceGround={chromeGround}
 				centerField={isRoutePage}
-				onNavigate={(url, expectedTabId) =>
-					void chrome.navigate(url, expectedTabId)
-				}
-				onBack={() => void chrome.history("back")}
-				onForward={() => void chrome.history("forward")}
-				onReload={() => void chrome.reload()}
-				onStop={() => void chrome.stop()}
-				onHome={() => void chrome.home()}
-				loadFailure={state?.navFailure ?? null}
+				onNavigate={navigatePage}
+				onBack={() => runPageAction(() => chrome.history("back"))}
+				onForward={goForward}
+				onReload={reloadPage}
+				onStop={() => runPageAction(chrome.stop)}
+				onHome={goHome}
+				loadFailure={navFailure}
 				overlayMode={overlayMode}
 				anchor={anchor}
 				focusRequest={focusRequest}
@@ -1464,22 +1485,22 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							</Tooltip>
 						)}
 						<BrowserPageMenu
-							disabled={tabs.length === 0}
+							disabled={controlsDisabled}
 							canGoForward={Boolean(state?.canGoForward)}
 							pageZoom={state?.pageControls?.zoom ?? 1}
 							waitingCount={queue.count}
 							downloadsDir={chrome.state?.transfers?.dir ?? null}
 							showForward={rowWidth > 0 && rowWidth < 300}
 							showHome={rowWidth > 0 && rowWidth < 360}
-							onForward={() => void chrome.history("forward")}
-							onHome={() => void chrome.home()}
+							onForward={goForward}
+							onHome={goHome}
 							onFind={() => void openFind("chrome")}
 							onPrint={() => {
-								if (state?.activeTabId != null)
+								if (!controlsBlocked() && state?.activeTabId != null)
 									void chrome.pageControl(state.activeTabId, "print");
 							}}
 							onResetZoom={() => {
-								if (state?.activeTabId != null)
+								if (!controlsBlocked() && state?.activeTabId != null)
 									void chrome.pageControl(state.activeTabId, "reset");
 							}}
 							onOpenDownloads={() => void chrome.revealDownloads()}
@@ -1498,7 +1519,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 										}
 									: null
 							}
-							canControlPage={!browserOwnState && activeTab !== null}
+							canControlPage={
+								!controlsDisabled && !browserOwnState && activeTab !== null
+							}
 							onManageExtensions={openExtensionsPage}
 							surfaceGround={chromeGround}
 						/>
@@ -1506,7 +1529,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				}
 				// Suggestions are one list for the field: persistent history is
 				// session-agnostic, so there is no display scope to pass.
-				addressHistory={(request) => chrome.addressHistory(request)}
+				addressHistory={
+					handoff ? undefined : (request) => chrome.addressHistory(request)
+				}
 				onStateChanged={chrome.onStateChanged}
 			/>
 			<BrowserFindRow
@@ -1913,14 +1938,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						<BrowserExtensionsPage
 							key={activeTab.tabId}
 							page={internalPage}
-							onNavigate={(url) => void chrome.navigate(url, activeTab.tabId)}
+							onNavigate={(url) => navigatePage(url, activeTab.tabId)}
 						/>
 					)}
 					{showingFailure && navFailure && (
-						<BrowserLoadFailure
-							failure={navFailure}
-							onRetry={() => void chrome.reload()}
-						/>
+						<BrowserLoadFailure failure={navFailure} onRetry={reloadPage} />
 					)}
 				</div>
 				{/* The dock is the FALLBACK, not a hidden second surface: when the native

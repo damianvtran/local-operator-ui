@@ -20,6 +20,7 @@ import {
 	type BrowserTabView,
 	useBrowserChrome,
 } from "@features/browser/hooks/use-browser-chrome";
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import { buildTabActionsMenuItems } from "@features/browser/model/tab-actions-menu-model";
 import {
 	closeFailedIntent,
@@ -379,9 +380,11 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 
 		const handleCloseTab = useCallback(
 			(tab: RightCanvasTab, restoreFocus = false) => {
-				const current = useCanvasStore
-					.getState()
-					.conversations[conversationId]?.tabs.find((row) => row.id === tab.id);
+				const rows =
+					useCanvasStore.getState().conversations[conversationId]?.tabs;
+				if (!rows) return;
+				const idx = rows.findIndex((row) => row.id === tab.id);
+				const current = rows[idx];
 				if (!current) return;
 				if (current.kind === "browser" && current.browserHandoff) {
 					// This dismisses a pending reveal, not the native tab. Do not
@@ -391,23 +394,12 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 				}
 				// A stale guarded button does not get to close a native tab by id.
 				if (tab.kind === "browser" && tab.browserHandoff) return;
-				const idx = tabs.findIndex((candidate) => candidate.id === tab.id);
-				const nextFocusTab =
-					restoreFocus && idx !== -1
-						? (tabs[idx + 1] ?? tabs[idx - 1] ?? null)
-						: null;
+				const nextFocusTab = restoreFocus
+					? (rows[idx + 1] ?? rows[idx - 1])
+					: null;
 
-				closeCanvasTab(conversationId, tab.id);
-				if (
-					tab.kind === "browser" &&
-					!tab.browserHandoff &&
-					tab.browserTabId !== null
-				) {
-					const numericId = Number(tab.browserTabId);
-					if (Number.isSafeInteger(numericId) && numericId > 0) {
-						void chrome.closeTab(numericId);
-					}
-				}
+				closeCanvasTab(conversationId, current.id);
+				closeBrowserTabIds(browserTabIdsFromCanvasTabs([current]));
 
 				if (nextFocusTab) {
 					queueMicrotask(() => {
@@ -415,29 +407,55 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 					});
 				}
 			},
-			[tabs, closeCanvasTab, conversationId, chrome],
+			[closeCanvasTab, conversationId, closeBrowserTabIds],
 		);
 
 		const handleCloseOthers = useCallback(
 			(keepTab: RightCanvasTab) => {
-				const removed = tabs.filter((candidate) => candidate.id !== keepTab.id);
+				// A native menu can outlive this render. Match the store's current
+				// rows before it prunes them, so a newly guarded row is UI-only.
+				const current = useCanvasStore.getState().conversations[conversationId];
+				if (!current?.tabs.some((row) => row.id === keepTab.id)) return;
+				const removed = current.tabs.filter((row) => row.id !== keepTab.id);
 				closeOtherCanvasTabs(conversationId, keepTab.id);
 				closeBrowserTabIds(browserTabIdsFromCanvasTabs(removed));
 			},
-			[tabs, closeOtherCanvasTabs, conversationId, closeBrowserTabIds],
+			[closeOtherCanvasTabs, conversationId, closeBrowserTabIds],
 		);
 
 		const handleCloseToRight = useCallback(
 			(anchorTab: RightCanvasTab) => {
-				const anchorIdx = tabs.findIndex(
-					(candidate) => candidate.id === anchorTab.id,
+				const current = useCanvasStore.getState().conversations[conversationId];
+				if (!current) return;
+				const anchorIdx = current.tabs.findIndex(
+					(row) => row.id === anchorTab.id,
 				);
-				if (anchorIdx === -1 || anchorIdx >= tabs.length - 1) return;
-				const removed = tabs.slice(anchorIdx + 1);
+				if (anchorIdx === -1 || anchorIdx >= current.tabs.length - 1) return;
+				const removed = current.tabs.slice(anchorIdx + 1);
 				closeCanvasTabsToRight(conversationId, anchorTab.id);
 				closeBrowserTabIds(browserTabIdsFromCanvasTabs(removed));
 			},
-			[tabs, closeCanvasTabsToRight, conversationId, closeBrowserTabIds],
+			[closeCanvasTabsToRight, conversationId, closeBrowserTabIds],
+		);
+
+		const closeScopedBrowserRows = useCallback(
+			(rows: readonly RightCanvasTab[], scopedIds: ReadonlySet<number>) => {
+				const targets = rows.filter(
+					(row) =>
+						row.kind === "browser" &&
+						row.browserTabId !== null &&
+						scopedIds.has(row.browserTabId),
+				);
+				// Failed/group closes normally reconcile through the native projection.
+				// A guarded row can only lose its transient Canvas selection.
+				const ids = browserTabIdsFromCanvasTabs(targets);
+				for (const row of targets) {
+					if (row.kind === "browser" && row.browserHandoff)
+						closeCanvasTab(conversationId, row.id);
+				}
+				closeBrowserTabIds(ids);
+			},
+			[closeCanvasTab, closeBrowserTabIds, conversationId],
 		);
 
 		const handleClosePointerDown = useCallback(() => {
@@ -531,24 +549,29 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 					items,
 				});
 				if (!selection) return;
+				const rows =
+					useCanvasStore.getState().conversations[conversationId]?.tabs;
+				const current = rows?.find((row) => row.id === tab.id);
+				if (
+					!rows ||
+					current?.kind !== "browser" ||
+					current.browserTabId !== browserTab.tabId
+				)
+					return;
 				switch (selection) {
 					case "watch":
-						handleSelectTab(tab);
+						if (!current.browserHandoff) handleSelectTab(current);
 						return;
 					case "revoke-hand-over":
-						void chrome.revokeHandOver(browserTab.tabId);
+						if (!current.browserHandoff)
+							void chrome.revokeHandOver(browserTab.tabId);
 						return;
 					case "mute":
-						void chrome.actOnTab(browserTab.tabId, "mute");
-						return;
 					case "unmute":
-						void chrome.actOnTab(browserTab.tabId, "unmute");
-						return;
 					case "duplicate":
-						void chrome.actOnTab(browserTab.tabId, "duplicate");
-						return;
 					case "reload":
-						void chrome.actOnTab(browserTab.tabId, "reload");
+						if (!current.browserHandoff)
+							void chrome.actOnTab(browserTab.tabId, selection);
 						return;
 					case "close":
 						handleCloseTab(tab);
@@ -559,19 +582,42 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 					case "close-right":
 						handleCloseToRight(tab);
 						return;
-					case "close-failed":
-						if (failedIntent) {
-							void chrome.closeTabs(failedIntent);
-						}
+					case "close-failed": {
+						if (!failedIntent || !sessionId) return;
+						const scoped = tabsInScope(
+							readBrowserProjection().state?.tabs ?? [],
+							{ sessionId },
+						);
+						const stillFailed = closeFailedIntent(scoped)?.tabIds ?? [];
+						closeScopedBrowserRows(
+							rows,
+							new Set(
+								stillFailed.filter((id) => failedIntent.tabIds.includes(id)),
+							),
+						);
 						return;
-					case "close-conversation":
-						if (browserTab.sessionId) {
-							void chrome.closeTabs({
-								mode: "conversation",
-								sessionId: browserTab.sessionId,
-							});
+					}
+					case "close-conversation": {
+						if (!browserTab.sessionId || browserTab.sessionId !== sessionId)
+							return;
+						if (
+							!rows.some((row) => row.kind === "browser" && row.browserHandoff)
+						) {
+							void chrome.closeTabs({ mode: "conversation", sessionId });
+							return;
 						}
+						// The native group intent has no exclusion list. Only name the
+						// current Canvas rows when there is a guarded target to exclude.
+						const scoped = tabsInScope(
+							readBrowserProjection().state?.tabs ?? [],
+							{ sessionId },
+						);
+						closeScopedBrowserRows(
+							rows,
+							new Set(scoped.map((row) => row.tabId)),
+						);
 						return;
+					}
 					case "copy-url":
 						if (browserTab.url) {
 							void navigator.clipboard?.writeText?.(browserTab.url);
@@ -583,10 +629,13 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 				tabs.length,
 				scopedBrowserTabs,
 				chrome,
+				conversationId,
+				sessionId,
 				handleSelectTab,
 				handleCloseTab,
 				handleCloseOthers,
 				handleCloseToRight,
+				closeScopedBrowserRows,
 			],
 		);
 

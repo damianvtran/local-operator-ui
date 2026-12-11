@@ -133,6 +133,16 @@ const RightCanvasBrowserBody: FC<{
 	);
 
 	const { id, browserHandoff, browserTabId } = activeTab;
+	const hasPendingBrowserHandoff = useCallback(() => {
+		// Store changes precede the render that disables the old toolbar and
+		// shortcut handlers. They must not act on that render's native tab.
+		const selected = resolveActiveRightCanvasTab(
+			useCanvasStore.getState().conversations[conversationId],
+		);
+		return (
+			selected?.kind === "browser" && selected.browserHandoff !== undefined
+		);
+	}, [conversationId]);
 	const handedOffTabId = useRef<number | null>(null);
 	const presentation = useMemo<BrowserSurfaceHandoff | undefined>(() => {
 		if (!browserHandoff || !sessionId || browserTabId === null) return;
@@ -261,6 +271,7 @@ const RightCanvasBrowserBody: FC<{
 			}
 			chromeMode="canvas-integrated"
 			handoff={presentation}
+			hasPendingBrowserHandoff={hasPendingBrowserHandoff}
 			glassSurface={glassSurface}
 			surfaceGround={glassSurface ? "canvas" : "elevated"}
 			onShowAllTabs={handleShowAllTabs}

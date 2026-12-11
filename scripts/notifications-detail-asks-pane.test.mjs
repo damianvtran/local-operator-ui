@@ -36,6 +36,7 @@ const pageBundle = await build({
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { setDiscoveredBackendUrl } from "./src/renderer/src/shared/config/api-config";',
+			'export { chordPlatform } from "./src/renderer/src/shared/navigation-gesture";',
 			'export { askQueueView, askRevisionEvidence, askAttentionCount, askChipClause, ASK_STATUS_COPY, askStatusWord } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { useAskClock } from "./src/renderer/src/features/chat/use-ask-clock";',
 			'export { setLocale } from "./src/i18n";',
@@ -1998,7 +1999,14 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		tabId: 8,
 		sessionId: SESSION,
 		title: "Decoy",
-		url: "about:blank",
+		url: `${target.origin}/previous`,
+	};
+	const decoyProjection = {
+		tabs: [tab, otherTab],
+		activeTabId: otherTab.tabId,
+		url: otherTab.url,
+		canGoBack: true,
+		canGoForward: true,
 	};
 	const ask = {
 		...askRow("a-browser", "Finish in the synthetic browser"),
@@ -2015,8 +2023,11 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	const previousHash = window.location.hash;
 	const reads = [];
 	const traffic = [];
+	const pageTraffic = [];
 	const asksKey = ["desktop", "asks"];
-	let browserState = { tabs: [tab, otherTab], activeTabId: 8 };
+	let browserState = decoyProjection;
+	const pageAction = (kind, ...args) =>
+		pageTraffic.push([kind, browserState.activeTabId, ...args]);
 	const currentBrowserState = async () => browserState;
 	let readBrowserState = currentBrowserState;
 	let onRect = () => {};
@@ -2029,7 +2040,9 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	const previousBounds = window.HTMLElement.prototype.getBoundingClientRect;
 	const frames = new Map();
 	const pending = [];
+	const tabMenus = [];
 	const stateObservers = new Set();
+	const chordObservers = new Set();
 	let nextFrame = 0;
 	const shell = document.createElement("div");
 	document.body.append(shell);
@@ -2101,6 +2114,23 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 	};
 	const handoff = () => shell.querySelector("[data-lo-ask-browser-handoff]");
 	const field = () => shell.querySelector("textarea[data-ask-other]");
+	const browserControl = (tag) =>
+		shell.querySelector(`[data-tour-tag="browser-${tag}"]`);
+	const primary =
+		PAGE.chordPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
+	const pressBrowserKey = (element, key, modifiers = {}) =>
+		element.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key,
+				bubbles: true,
+				cancelable: true,
+				...modifiers,
+			}),
+		);
+	const publishBrowserState = (next) => {
+		browserState = next;
+		for (const observer of stateObservers) observer();
+	};
 	const state = () => canvas.getState().conversations[SESSION];
 	const receipt = () =>
 		state()?.tabs.find((row) => row.id === "browser:7")?.browserHandoff;
@@ -2112,6 +2142,7 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 					([kind, rect]) =>
 						kind === "activate" ||
 						kind === "close" ||
+						kind === "close-tabs" ||
 						(kind === "rect" && rect !== null),
 				),
 			false,
@@ -2192,11 +2223,26 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 				},
 				onConsentChanged: noSubscription,
 				onConsentAttention: noSubscription,
-				onChord: noSubscription,
+				onChord: (callback) => {
+					chordObservers.add(callback);
+					return () => chordObservers.delete(callback);
+				},
 				setChordFocus: async () => {},
 				activateTab: async (id) => traffic.push(["activate", id]),
 				closeTab: async (id) => traffic.push(["close", id]),
-				navigate: async (url) => traffic.push(["navigate", url]),
+				closeTabs: async (intent) => traffic.push(["close-tabs", intent]),
+				tabActionsMenu: (request) => {
+					const { promise, resolve } = Promise.withResolvers();
+					tabMenus.push({ request, resolve });
+					return promise;
+				},
+				navigate: async (url, expectedTabId) =>
+					pageAction("navigate", url, expectedTabId),
+				history: async (direction) => pageAction("history", direction),
+				reload: async (hard) => pageAction("reload", hard === true),
+				stop: async () => pageAction("stop"),
+				home: async () => pageAction("home"),
+				focusPage: async () => pageAction("focus-page"),
 				setContentRect: async (rect) => {
 					traffic.push(["rect", rect]);
 					onRect(rect);
@@ -2269,6 +2315,51 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		assert.equal(ui.getState().isAskDrawerOpen, false);
 		assert.equal(handoff(), null, "Canvas has the one right slot");
 
+		await t.test(
+			"positive geometry does not enable controls while its exact ack is pending",
+			async () => {
+				assert.equal(browserState.activeTabId, otherTab.tabId);
+				const surface = browserControl("canvas-surface");
+				const address = browserControl("address");
+				assert.ok(surface && address);
+				assert.ok(
+					chordObservers.size > 0,
+					"the mounted shortcut door is listening",
+				);
+				await act(async () => {
+					for (const name of ["address", "back", "forward", "reload", "home"]) {
+						const element = browserControl(name);
+						assert.equal(element?.disabled, true, `${name} is disabled`);
+						element.click();
+					}
+					surface.focus();
+					for (const key of ["l", "r", "[", "]"])
+						pressBrowserKey(surface, key, primary);
+					pressBrowserKey(surface, "g");
+					for (const callback of chordObservers)
+						callback({ intent: "hard-reload", origin: "chrome" });
+				});
+				assert.notEqual(document.activeElement, address);
+				await act(async () =>
+					publishBrowserState({
+						...decoyProjection,
+						loading: true,
+						tabs: [{ ...tab, loading: true }, otherTab],
+					}),
+				);
+				const stop = browserControl("stop");
+				assert.equal(stop?.disabled, true);
+				await act(async () => stop.click());
+				assert.deepEqual(
+					pageTraffic,
+					[],
+					"no action reached the previously active tab",
+				);
+				assert.deepEqual(receipt()?.proof, target);
+				await act(async () => publishBrowserState(decoyProjection));
+			},
+		);
+
 		await render(false);
 		assert.ok(
 			!state().tabs.some((row) => row.id === "browser:7"),
@@ -2319,22 +2410,25 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		await act(async () => {
 			// Close after the native attach but before the matching reply is
 			// handled. Don't give the renderer a state push to tip it off.
-			browserState = { tabs: [otherTab], activeTabId: otherTab.tabId };
+			browserState = { ...decoyProjection, tabs: [otherTab] };
 			pending[3](target);
 		});
 		await see(() => !ui.getState().isRightCanvasOpen);
 		assert.ok(!state().tabs.some((row) => row.id === "browser:7"));
 		noOrdinaryPresent();
 
-		browserState = { tabs: [tab, otherTab], activeTabId: otherTab.tabId };
+		browserState = decoyProjection;
 		await reopenDrawer();
 		await see(() => handoff() && field());
 		await press();
 		await frame();
 		assert.equal(pending.length, 5);
 		await act(async () => {
-			browserState = { ...browserState, activeTabId: tab.tabId };
-			for (const observer of stateObservers) observer();
+			publishBrowserState({
+				...browserState,
+				activeTabId: tab.tabId,
+				url: tab.url,
+			});
 			pending[4](target);
 		});
 		await see(() => state().activeTabId === "browser:7" && !receipt());
@@ -2346,6 +2440,34 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		assert.equal(
 			traffic.some(([kind]) => kind === "activate"),
 			false,
+		);
+		const destination = `${target.origin}/after-attach`;
+		await t.test(
+			"the matching acknowledgement enables the exact tab's toolbar",
+			async () => {
+				const address = browserControl("address");
+				const surface = browserControl("canvas-surface");
+				assert.equal(address?.disabled, false);
+				assert.equal(browserControl("reload")?.disabled, false);
+				await act(async () => {
+					browserControl("reload").click();
+					surface.focus();
+					pressBrowserKey(surface, "l", primary);
+				});
+				assert.equal(document.activeElement, address);
+				await act(async () => {
+					Object.getOwnPropertyDescriptor(
+						window.HTMLInputElement.prototype,
+						"value",
+					).set.call(address, destination);
+					address.dispatchEvent(new window.Event("input", { bubbles: true }));
+				});
+				await act(async () => pressBrowserKey(address, "Enter"));
+				assert.deepEqual(pageTraffic, [
+					["reload", tab.tabId, false],
+					["navigate", tab.tabId, destination, tab.tabId],
+				]);
+			},
 		);
 
 		// A different conversation may reuse the short ID even when it never
@@ -2374,7 +2496,7 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 		await reopenDrawer();
 		await see(() => field()?.value === "");
 		const stageWithNeighbor = async (showTabStrip = false) => {
-			browserState = { tabs: [tab, otherTab], activeTabId: otherTab.tabId };
+			browserState = decoyProjection;
 			await reopenDrawer();
 			await act(async () => {
 				canvas.setState({ conversations: {} });
@@ -2508,13 +2630,103 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 				}
 			},
 		);
+		await t.test(
+			"a native menu opened before the receipt cannot close the guarded native tab",
+			async () => {
+				const left = { ...otherTab, tabId: 6, title: "Left" };
+				const right = { ...otherTab, tabId: 9, title: "Right", failed: true };
+				const browserTabs = [left, otherTab, { ...tab, failed: true }, right];
+				const cases = [
+					["close-others", [6, 9], [8]],
+					["close-right", [9], [6, 8]],
+					["close-failed", [9], [6, 8, 9]],
+					["close-conversation", [6, 8, 9], [6, 8, 9]],
+				];
+				for (const [action, nativeIds, canvasIds] of cases) {
+					await act(async () => {
+						publishBrowserState({ ...decoyProjection, tabs: browserTabs });
+						canvas.setState({ conversations: {} });
+						canvas
+							.getState()
+							.syncBrowserTabs(SESSION, browserTabs, otherTab.tabId);
+						canvas.getState().activateCanvasTab(SESSION, "browser:8");
+						ui.getState().setRightCanvasOpen(true);
+					});
+					await render(true, true);
+					const anchor = shell.querySelector(
+						'[data-right-canvas-tab="browser:8"]',
+					);
+					await see(
+						() => browserControl("reload")?.disabled === false && anchor,
+					);
+					const menuCount = tabMenus.length;
+					await act(async () =>
+						anchor.dispatchEvent(
+							new window.MouseEvent("contextmenu", {
+								bubbles: true,
+								cancelable: true,
+								button: 2,
+							}),
+						),
+					);
+					assert.equal(tabMenus.length, menuCount + 1);
+					const menu = tabMenus.at(-1);
+					assert.equal(menu.request.tabId, otherTab.tabId);
+					assert.ok(
+						menu.request.items.some((item) => item.id === action),
+						action,
+					);
+					const staleReload = browserControl("reload");
+					const staged = {
+						proof: target,
+						controller: new AbortController(),
+						isEligible: () => true,
+					};
+					const start = traffic.length;
+					await act(async () => {
+						const row = state().tabs.find(
+							(candidate) => candidate.id === "browser:7",
+						);
+						canvas
+							.getState()
+							.openCanvasTab(SESSION, { ...row, browserHandoff: staged });
+						// The store is already guarded, even though the previous render's
+						// enabled control and its callback are still mounted in this turn.
+						assert.equal(staleReload.disabled, false);
+						staleReload.click();
+					});
+					await see(
+						() => receipt() === staged && browserControl("reload")?.disabled,
+					);
+					await act(async () => menu.resolve(action));
+					assert.equal(staged.controller.signal.aborted, true, action);
+					assert.equal(ui.getState().isRightCanvasOpen, false, action);
+					assert.equal(state().activeTabId, null, action);
+					assert.deepEqual(
+						state().tabs.map((row) => row.browserTabId),
+						canvasIds,
+						action,
+					);
+					assert.deepEqual(
+						traffic.slice(start).filter(([kind]) => kind.startsWith("close")),
+						nativeIds.length === 1
+							? [["close", nativeIds[0]]]
+							: [["close-tabs", { mode: "ids", tabIds: nativeIds }]],
+						action,
+					);
+				}
+			},
+		);
 		assert.ok(
 			reads.every(
 				([op]) => op !== "sessions.answer" && op !== "asks.attestedAnswer",
 			),
 			"neither staging, typing nor cancellation sent an answer",
 		);
-		assert.ok(traffic.every(([kind]) => kind !== "navigate"));
+		assert.deepEqual(pageTraffic, [
+			["reload", tab.tabId, false],
+			["navigate", tab.tabId, destination, tab.tabId],
+		]);
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();
