@@ -3836,7 +3836,7 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 			checkHost("solid dock", p.canvas, false);
 			checkHost("solid overlay", p.elevated, false);
 			for (const [tier, backdrop] of Object.entries(BACKDROP_GRAY)) {
-				const { surface, elevated } = alphaFloor[tier][scheme];
+				const { surface, canvas } = alphaFloor[tier][scheme];
 				const grey = glassGray(backdrop[scheme]);
 				checkHost(
 					`${tier} route`,
@@ -3844,9 +3844,10 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 					true,
 					tier,
 				);
+				// Docked panes are transparent over canvas-content; only the narrow overlay is opaque elevated.
 				checkHost(
 					`${tier} dock`,
-					glassComposite(p.elevated, elevated, grey),
+					glassComposite(p.canvas, canvas, grey),
 					false,
 					tier,
 				);
