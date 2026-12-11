@@ -6474,7 +6474,7 @@ test("compact consecutive folds also cover head-cut, peer, and job bars", async 
 	);
 
 	// R2: head-cut 6-wake periodic group (`hasMore: true`, no opening user row)
-	// followed 30m later by answering wake renders `6+ wakes` + 1 gap stamp.
+	// followed 30m later by an answering wake keeps `6+ wakes` and a compact gap.
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const HALF_HOUR = 30 * 60_000;
