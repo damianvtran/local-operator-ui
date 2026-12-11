@@ -900,6 +900,13 @@ test("the pane paints a CACHED conversation's rows at once, and holds only when 
 	}
 });
 
+const CACHED_OLDER_RESERVE =
+	/const showOlderHistoryReserve =\s*transcript\.records\.length > 0 &&\s*stale &&\s*!missing &&\s*!holdFiltering;/;
+const CACHED_OLDER_RESERVE_PAINT =
+	/\{showOlderHistoryReserve && <OlderHistorySlotReserve \/>\}/;
+const CACHED_OLDER_RESERVE_HANDOFF =
+	/cachedStartReserve: showOlderHistoryReserve,/;
+
 test("the cached paint's rows paint at once and the page's arrival moves nothing", () => {
 	// The rule above decides that cached rows paint; these assertions pin what
 	// keeps that from moving the conversation when the page lands. Each is a
@@ -929,8 +936,18 @@ test("the cached paint's rows paint at once and the page's arrival moves nothing
 	);
 	assert.match(
 		transcript,
-		/stale &&\s+!missing &&\s+!holdFiltering && <OlderHistorySlotReserve \/>/,
-		"the older-history box is reserved while the paint is cached",
+		CACHED_OLDER_RESERVE,
+		"only nonempty cached, present, unfiltered paint reserves the older-history box",
+	);
+	assert.match(
+		transcript,
+		CACHED_OLDER_RESERVE_PAINT,
+		"the older-history reserve uses that exact predicate in the paint",
+	);
+	assert.match(
+		transcript,
+		CACHED_OLDER_RESERVE_HANDOFF,
+		"the pager receives the same handoff signal as the painted reserve",
 	);
 	// The rows site still carries its own gate: `holdPlaceholder` is now false for
 	// a pane with rows, and the filter hold is the term that remains.

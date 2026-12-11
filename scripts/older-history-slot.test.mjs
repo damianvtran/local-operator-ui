@@ -47,7 +47,7 @@ const queryClient = new QueryClient({
 
 const bundle = await build({
 	stdin: {
-		contents: `export { OlderHistorySlot } from "./src/renderer/src/features/chat/canonical/older-history-slot";
+		contents: `export { OlderHistorySlot, OlderHistorySlotReserve } from "./src/renderer/src/features/chat/canonical/older-history-slot";
 export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
 export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";`,
 		resolveDir: process.cwd(),
@@ -92,12 +92,16 @@ export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/tra
 const bundlePath = new URL("./_older-history-slot.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 let OlderHistorySlot;
+let OlderHistorySlotReserve;
 let CanonicalTranscript;
 let EMPTY_TRANSCRIPT;
 try {
-	({ OlderHistorySlot, CanonicalTranscript, EMPTY_TRANSCRIPT } = await import(
-		bundlePath.href
-	));
+	({
+		OlderHistorySlot,
+		OlderHistorySlotReserve,
+		CanonicalTranscript,
+		EMPTY_TRANSCRIPT,
+	} = await import(bundlePath.href));
 } finally {
 	await unlink(bundlePath);
 }
@@ -111,6 +115,7 @@ const textOf = (html) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
  * assertion readable. Each one is a CLAIM, so two states sharing a pattern is
  * the difference between "the count is gone" and "the count moved".
  */
+const SLOT_CLASS_ATTRIBUTE = /^<div\b[^>]* class="([^"]*)"/;
 const LOAD_EARLIER_CONTROL = /<button\b[^>]*>Load earlier messages<\/button>/;
 const WINDOWED_STATEMENT = /Earlier history above/;
 const WINDOWED_TITLE = /title="Earlier history above"/;
@@ -199,6 +204,21 @@ const transcriptRender = ({ status = "live", ...overrides } = {}) =>
 			}),
 		),
 	);
+
+test("cached and retry slots share the 44px border box with 16px internal clearance", () => {
+	// The renderer reset forces border-box. The declared height must include
+	// the gap or the 28px Retry will straddle the top of the reserve.
+	const classesOf = (html) => html.match(SLOT_CLASS_ATTRIBUTE)?.[1].split(" ");
+	const cached = classesOf(renderToStaticMarkup(h(OlderHistorySlotReserve)));
+	for (const utility of ["box-border", "h-11", "pb-4"]) {
+		assert.ok(cached?.includes(utility), `cached reserve requires ${utility}`);
+	}
+	for (const state of ["failed", "unproven"]) {
+		const html = slot({ state, onRetryHydration: () => {} });
+		assert.match(html, RETRY_CONTROL);
+		assert.deepEqual(classesOf(html), cached, `${state} uses the same box`);
+	}
+});
 
 test("the live windowed row offers the same real history button as idle", () => {
 	const html = slot({ state: "windowed" });

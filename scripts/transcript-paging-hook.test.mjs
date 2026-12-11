@@ -187,15 +187,20 @@ function mountHook(options = {}) {
 	let sessionKey = options.sessionKey ?? "synthetic-session";
 	let viewEpoch = 0;
 	let openingPresentation = options.openingPresentation ?? "ready";
+	let cachedStartReserve = options.cachedStartReserve ?? false;
 	const containerRef = { current: scroller };
-	const startSlotRef = options.trackStart
-		? { current: { offsetHeight: 44 } }
-		: undefined;
+	const measuredSlot = { offsetHeight: 44 };
+	const startSlotRef = options.trackStart ? { current: null } : undefined;
 	function Harness() {
+		const startMarkerEnabled =
+			Boolean(startSlotRef) && !cachedStartReserve && rowCount > 0;
+		if (startSlotRef)
+			startSlotRef.current = startMarkerEnabled ? measuredSlot : null;
 		handle = useScrollPaging({
 			containerRef,
 			startSlotRef,
-			startMarkerEnabled: options.trackStart,
+			startMarkerEnabled,
+			cachedStartReserve,
 			sessionKey,
 			viewEpoch,
 			openingPresentation,
@@ -234,15 +239,18 @@ function mountHook(options = {}) {
 	const flushInitial = () => {
 		for (let i = 0; i < 4 && pendingFrames.size; i++) flushFrame();
 	};
+	const keyDown = (key, { target = scroller, ...modifiers } = {}) => {
+		const event = new window.KeyboardEvent("keydown", {
+			key,
+			bubbles: true,
+			cancelable: true,
+			...modifiers,
+		});
+		act(() => target.dispatchEvent(event));
+		return !event.defaultPrevented;
+	};
 	const requestReveal = () => {
-		act(() =>
-			scroller.dispatchEvent(
-				new window.KeyboardEvent("keydown", {
-					key: "Home",
-					bubbles: true,
-				}),
-			),
-		);
+		keyDown("Home");
 		flushFrame();
 	};
 	const readerInput = (deltaY = -80) =>
@@ -272,10 +280,16 @@ function mountHook(options = {}) {
 		act(() => scroller.dispatchEvent(new window.Event("scroll")));
 	};
 	/** A pointer press ON the scroller: what opens the hook's drag window. */
-	const pointerDown = () =>
+	const pointer = (type, pointerId = 1) =>
 		act(() =>
-			scroller.dispatchEvent(
-				new window.Event("pointerdown", { bubbles: true }),
+			(type === "pointerdown" ? scroller : window).dispatchEvent(
+				// jsdom has no PointerEvent constructor; pass the fields the DOM
+				// listener actually receives without faking the scroll itself.
+				Object.assign(new window.Event(type, { bubbles: true }), {
+					isPrimary: pointerId === 1,
+					button: 0,
+					pointerId,
+				}),
 			),
 		);
 	/** The `scroll` event such a write emits. */
@@ -388,6 +402,9 @@ function mountHook(options = {}) {
 			if (page.openingPresentation)
 				openingPresentation = page.openingPresentation;
 			if (page.viewEpoch !== undefined) viewEpoch = page.viewEpoch;
+			if (page.sessionKey !== undefined) sessionKey = page.sessionKey;
+			if (page.cachedStartReserve !== undefined)
+				cachedStartReserve = page.cachedStartReserve;
 			render();
 		},
 		bumpRowCount: (delta = 1) => {
@@ -412,10 +429,12 @@ function mountHook(options = {}) {
 			for (let i = 0; i < count; i++) flushFrame();
 		},
 		requestReveal,
+		keyDown,
 		readerInput,
 		growAboveAnchor,
 		viewportMotion,
-		pointerDown,
+		pointerDown: () => pointer("pointerdown"),
+		pointerUp: (type, pointerId) => pointer(type ?? "pointerup", pointerId),
 		scrollEvent,
 		ownWrite,
 		/** The scroller itself, for a writer outside the hook (scroll-to-tail). */
@@ -463,6 +482,176 @@ test("only real wheel, key, touch or scrollbar travel to the top claims the star
 	}
 });
 
+const reach = (hook, offset) => {
+	hook.setScrollTop(offset);
+	hook.scrollEvent();
+};
+
+const exhaustedPage = {
+	rowCount: 2,
+	hiddenRows: 0,
+	hasMore: false,
+	hydrationProven: true,
+	scrollHeight: 1200,
+};
+
+test("native Shift+Space can show the start without asking for more history", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		assert.equal(hook.keyDown(" ", { shiftKey: true }), true, "not prevented");
+		hook.flushFrames();
+		assert.equal(hook.asked, 0, "native space must not rearm paging");
+		hook.setHasMore(false);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, true);
+	} finally {
+		hook.close();
+	}
+});
+
+test("interactive descendants keep Space and cannot claim a passive scroll", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		const target = hook.scroller.ownerDocument.createElement("button");
+		hook.scroller.appendChild(target);
+		assert.equal(hook.keyDown(" ", { shiftKey: true, target }), true);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a stale scrollend cannot consume the next PageUp in a burst", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -130);
+		hook.keyDown("PageUp");
+		hook.emitInput("scrollend"); // the interrupted previous animation
+		reach(hook, -170);
+		assert.equal(hook.showConversationStart, false);
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, true);
+	} finally {
+		hook.close();
+	}
+});
+
+test("PageUp survives a reveal and an own correction at the old clamp", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false, "only the window top");
+		hook.keyDown("PageUp");
+		hook.presentHistory(exhaustedPage);
+		hook.ownWrite(-200);
+		hook.scrollEvent();
+		hook.triggerResize();
+		hook.emitInput("scrollend");
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"own write at the new clamp",
+		);
+		// In the real scroll animation a correction can move back into range
+		// before the reader's next native motion reaches the new clamp.
+		hook.ownWrite(100);
+		hook.scrollEvent();
+		reach(hook, -400);
+		assert.equal(hook.showConversationStart, true, "the key finished the trip");
+	} finally {
+		hook.close();
+	}
+});
+
+test("a completed partial PageUp cannot later claim passive arrival", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.keyDown("PageUp");
+		reach(hook, -150);
+		hook.emitInput("scrollend");
+		reach(hook, -200);
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a held scrollbar drag survives the final page and its layout offset", () => {
+	const hook = mountHook({ ...START_OPTIONS, hasMore: true });
+	try {
+		hook.pointerDown();
+		reach(hook, -200);
+		hook.presentHistory(exhaustedPage);
+		hook.triggerResize();
+		hook.ownWrite(-80);
+		hook.scrollEvent();
+		hook.emitInput("scrollend");
+		hook.pointerUp("pointerup", 2); // a different pointer does not end the drag
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"final page is not arrival",
+		);
+		reach(hook, -400);
+		assert.equal(hook.showConversationStart, true, "drag reached the true top");
+	} finally {
+		hook.close();
+	}
+});
+
+test("a released or cancelled scroll press cannot claim passive arrival", async (t) => {
+	for (const release of ["pointerup", "pointercancel"]) {
+		await t.test(release, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				hook.pointerDown();
+				hook.pointerUp(release);
+				reach(hook, -200);
+				assert.equal(hook.showConversationStart, false);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("navigation cannot spend a drag sample, including an event after release", () => {
+	const hook = mountHook(START_OPTIONS);
+	try {
+		hook.pointerDown();
+		const release = hook.layout.retainNavigation();
+		try {
+			reach(hook, -200);
+			assert.equal(hook.showConversationStart, false, "leased write at top");
+			hook.setScrollTop(-100);
+		} finally {
+			release();
+		}
+		hook.scrollEvent();
+		const releaseAtTop = hook.layout.retainNavigation();
+		hook.setScrollTop(-200);
+		releaseAtTop();
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"deferred navigation scroll",
+		);
+		reach(hook, -170);
+		reach(hook, -200);
+		assert.equal(
+			hook.showConversationStart,
+			true,
+			"still-held drag can finish",
+		);
+	} finally {
+		hook.close();
+	}
+});
+
 test("columns that fit without the history box cannot reveal the start", () => {
 	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 844, scrollTop: 0 });
 	try {
@@ -507,6 +696,56 @@ test("a short last page keeps the reserve that painted the paging action", () =>
 	} finally {
 		hook.close();
 	}
+});
+
+test("only the same-session cached handoff retains the reserve across an epoch", async (t) => {
+	const mountCached = () =>
+		mountHook({
+			...START_OPTIONS,
+			cachedStartReserve: true,
+			scrollHeight: 800,
+			scrollTop: 0,
+		});
+	const replacement = {
+		...exhaustedPage,
+		scrollHeight: 800,
+		viewEpoch: 1,
+		cachedStartReserve: false,
+	};
+	for (const [name, next, compact] of [
+		["authoritative snapshot", replacement, false],
+		["session switch", { ...replacement, sessionKey: "new-session" }, true],
+	]) {
+		await t.test(name, () => {
+			const hook = mountCached();
+			try {
+				assert.equal(
+					hook.compactStartSlot,
+					false,
+					"the cached paint had a reserve",
+				);
+				hook.presentHistory(next);
+				assert.equal(hook.compactStartSlot, compact);
+				assert.equal(hook.showConversationStart, false);
+			} finally {
+				hook.close();
+			}
+		});
+	}
+	await t.test("clear then fresh paint", () => {
+		const hook = mountCached();
+		try {
+			hook.presentHistory({ ...replacement, rowCount: 0 });
+			hook.presentHistory(replacement);
+			assert.equal(
+				hook.compactStartSlot,
+				true,
+				"fresh view inherits no reserve",
+			);
+		} finally {
+			hook.close();
+		}
+	});
 });
 
 test("restore, a stale gesture, or a passive geometry clamp cannot claim the start", () => {
