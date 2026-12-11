@@ -2971,13 +2971,15 @@ function supersedesRekey(
 
 // ---------------------------------------------------------------- durable
 
-// Older runtimes still send these model-facing messages in history and catch-up.
-// Status has its own UI; operator-attributed model changes are peer receipts.
+// Older runtimes still send agent context and successful team re-derivation
+// bookkeeping in history and catch-up. Attachment failures and approvals use
+// other paths, and operator-attributed model changes are peer receipts.
 // Match the wire type, never wording that a user or another notice might quote.
 function isAgentContextType(customType: unknown): boolean {
 	return (
 		customType === "session_mcp_unavailable" ||
-		customType === "session_model_switch"
+		customType === "session_model_switch" ||
+		customType === "team_rederivation_notice"
 	);
 }
 

@@ -4754,10 +4754,10 @@ const MODEL_SWITCH_TEXT =
 const modelSwitch = (id) =>
 	custom(id, "session_model_switch", { text: MODEL_SWITCH_TEXT });
 
-test("typed model-switch context stays out of durable and live transcript rows", () => {
-	const context = modelSwitch("switch");
-	const quote = user("quote", MODEL_SWITCH_TEXT);
-	const notice = incident("incident", { text: MODEL_SWITCH_TEXT });
+function checkHiddenContext(customType, text) {
+	const context = custom("context", customType, { text });
+	const quote = user("quote", text);
+	const notice = incident("incident", { text });
 	const audit = custom("audit", "peer_message", {
 		body: "Switched the model from provider/old-model to provider/new-model.",
 		sender: { conversation_name: "Operator", model_label: "operator" },
@@ -4765,7 +4765,7 @@ test("typed model-switch context stays out of durable and live transcript rows",
 	const history = replay([
 		context,
 		{
-			...modelSwitch("clipped-switch"),
+			...custom("clipped-context", customType, { text }),
 			type: "custom",
 			truncated: {
 				bytes_total: 100,
@@ -4794,18 +4794,29 @@ test("typed model-switch context stays out of durable and live transcript rows",
 			rows.map((row) => row.id),
 			["quote", "incident", "audit"],
 		);
-		assert.equal(rows[0].text, MODEL_SWITCH_TEXT);
+		assert.equal(rows[0].text, text);
 		assert.equal(rows[1].level, "error");
 		assert.equal(rows[2].kind, "peer");
 		assert.equal(rows[2].sender.conversationName, "Operator");
 	}
 	const generic = applyEvent(
 		live,
-		{ type: "notice", kind: "info", text: MODEL_SWITCH_TEXT },
+		{ type: "notice", kind: "info", text },
 		1001,
 	);
-	assert.equal(generic.records.at(-1).text, MODEL_SWITCH_TEXT);
-});
+	assert.equal(generic.records.at(-1).text, text);
+}
+
+for (const [customType, text] of [
+	["session_model_switch", MODEL_SWITCH_TEXT],
+	[
+		"team_rederivation_notice",
+		"Team 'lopdev' now uses its current local definition.",
+	],
+]) {
+	test(`typed ${customType} stays out of durable and live transcript rows`, () =>
+		checkHiddenContext(customType, text));
+}
 
 test("typed model-switch context does not open or stamp a history turn", () => {
 	const context = modelSwitch("switch");

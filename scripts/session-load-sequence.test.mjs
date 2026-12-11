@@ -960,7 +960,7 @@ test("legacy agent-context opening uses the raw history cursor without painting 
 	);
 });
 
-test("a hidden-only legacy history reset keeps the cursor for loadOlder", async (t) => {
+async function checkHiddenReset(t, customType, contextText) {
 	__resetPaintCache();
 	const asked = [];
 	const quoted = {
@@ -971,7 +971,7 @@ test("a hidden-only legacy history reset keeps the cursor for loadOlder", async 
 			id: "older-quote",
 			kind: "message",
 			role: "user",
-			content: [{ type: "text", text: switchText }],
+			content: [{ type: "text", text: contextText }],
 		},
 	};
 	// Hold the bootstrap read so the real loadOlder handle can join its single
@@ -1009,10 +1009,17 @@ test("a hidden-only legacy history reset keeps the cursor for loadOlder", async 
 			cold_reason: null,
 		}),
 	);
-	const { payload } = switchEntry("switch-reset");
+	const resetId = "hidden-reset";
 	const delta = {
 		type: "history_delta",
-		messages: [{ id: "switch-reset", ...payload }],
+		messages: [
+			{
+				id: resetId,
+				kind: "custom",
+				custom_type: customType,
+				details: { text: contextText },
+			},
+		],
 	};
 	await send(frame(3, "event", delta));
 	await record("ordinary merge");
@@ -1026,7 +1033,7 @@ test("a hidden-only legacy history reset keeps the cursor for loadOlder", async 
 	const reset = records.at(-1);
 	assert.equal(reset.diag.hasMore, true);
 	assert.deepEqual(reset.ids, []);
-	assert.ok(!reset.text.includes(switchText));
+	assert.ok(!reset.text.includes(contextText));
 	const bootstrapCursors = [...asked];
 
 	let loadOlder;
@@ -1040,16 +1047,27 @@ test("a hidden-only legacy history reset keeps the cursor for loadOlder", async 
 	});
 	await record("older user quote");
 	assert.equal(outcome.kind, "applied");
-	assert.deepEqual(bootstrapCursors, ["switch-reset"]);
+	assert.deepEqual(bootstrapCursors, [resetId]);
 	assert.deepEqual(
 		asked,
 		bootstrapCursors,
 		"loadOlder shares the bootstrap read",
 	);
-	assert.equal(reset.diag.oldestId, "switch-reset");
+	assert.equal(reset.diag.oldestId, resetId);
 	assert.deepEqual(records.at(-1).ids, [quoted.id]);
-	assert.ok(records.at(-1).text.includes(switchText));
-});
+	assert.ok(records.at(-1).text.includes(contextText));
+}
+
+for (const [customType, text] of [
+	["session_model_switch", switchText],
+	[
+		"team_rederivation_notice",
+		"Team 'lopdev' now uses its current local definition.",
+	],
+]) {
+	test(`a hidden-only legacy history reset keeps the cursor for loadOlder (${customType})`, (t) =>
+		checkHiddenReset(t, customType, text));
+}
 
 test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 	const { records, record, send } = await mountArm(t);
