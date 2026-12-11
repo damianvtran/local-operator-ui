@@ -94,12 +94,27 @@ const MUI_STUB = new URL(
 	`./_library-taxonomy-mui-${process.pid}.mjs`,
 	import.meta.url,
 );
+const CODEMIRROR_STUB = new URL(
+	`./_library-taxonomy-cm-${process.pid}.mjs`,
+	import.meta.url,
+);
 await writeFile(
 	MUI_STUB,
 	`export const createTheme = (options) => options;
 export const ThemeProvider = ({ children }) => children;
 export const useTheme = () => ({});
 export const alpha = (colour) => colour;`,
+);
+/*
+ * `@uiw/react-codemirror` ships extensionless relative ESM imports inside its
+ * `esm/index.js` (`./useCodeMirror`), which Node's strict ESM loader rejects
+ * when `packages: "external"` leaves it unbundled. Stub it to a `<pre>` like
+ * `scripts/library-page.cases.mjs` does for the same reason.
+ */
+await writeFile(
+	CODEMIRROR_STUB,
+	`import { createElement } from "react";
+export default (props) => createElement("pre", { "data-cm": "" }, props.value);`,
 );
 const FEATURE = "./src/renderer/src/features/library";
 const ENTRY = `
@@ -133,6 +148,7 @@ async function load(rewriteCard) {
 			"@features/chat/components/chat-sidebar": `${process.cwd()}/scripts/library-test-stubs/chat-sidebar.ts`,
 			"@shared/components/common/chat-layout": `${process.cwd()}/scripts/library-test-stubs/chat-layout.ts`,
 			"@mui/material/styles": MUI_STUB.pathname,
+			"@uiw/react-codemirror": CODEMIRROR_STUB.pathname,
 			"@assets": `${process.cwd()}/src/renderer/src/assets`,
 		},
 		loader: { ".css": "empty", ".png": "dataurl", ".svg": "dataurl" },
@@ -162,7 +178,7 @@ async function load(rewriteCard) {
 }
 const cleanups = [];
 after(async () => {
-	for (const path of [...cleanups, MUI_STUB])
+	for (const path of [...cleanups, MUI_STUB, CODEMIRROR_STUB])
 		await unlink(path).catch(() => {});
 	dom.window.close();
 });
