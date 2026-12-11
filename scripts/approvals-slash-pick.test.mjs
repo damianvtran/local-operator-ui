@@ -173,7 +173,8 @@ globalThis.fetch = async (_url, init) => {
 	return {
 		ok: true,
 		status: 200,
-		json: async () => ({ status: 200, body: { result } }),
+		json: async () =>
+			result?.result?.fixtureRefusal ?? { status: 200, body: { result } },
 	};
 };
 const bundle = await build({
@@ -389,9 +390,9 @@ const ownerRename = async ({ args }) =>
 				data: {},
 			};
 
-function RenameHarness({ canonical, sent }) {
+function RenameHarness({ canonical, sent, active, switchable }) {
 	const { dispatch, picker } = useSlashDispatch({
-		sessionId: RENAME_SESSION,
+		sessionId: active,
 		canonical,
 		addMessage: () => {},
 		rebind: () => {},
@@ -399,13 +400,21 @@ function RenameHarness({ canonical, sent }) {
 	return h(
 		React.Fragment,
 		null,
-		h(ChatHeader, { agentName: TITLE, renameSessionId: RENAME_SESSION }),
-		h(ChatHeader, { agentName: "Other title", renameSessionId: OTHER_SESSION }),
-		h(ChatHeader, { agentName: "Draft" }),
+		h(ChatHeader, {
+			agentName: active === RENAME_SESSION ? TITLE : "Other title",
+			renameSessionId: active,
+		}),
+		!switchable &&
+			h(ChatHeader, {
+				agentName: "Other title",
+				renameSessionId: OTHER_SESSION,
+			}),
+		!switchable && h(ChatHeader, { agentName: "Draft" }),
 		h(MessageInput, {
+			key: active,
 			isLoading: false,
 			messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
-			conversationId: RENAME_SESSION,
+			conversationId: active,
 			paneHasSession: true,
 			onSendMessage: async (text) => {
 				sent.push(text);
@@ -418,7 +427,7 @@ function RenameHarness({ canonical, sent }) {
 	);
 }
 
-async function mountRename(respond = ownerRename) {
+async function mountRename(respond = ownerRename, { switchable = false } = {}) {
 	const requests = [];
 	const notes = [];
 	const sent = [];
@@ -428,29 +437,36 @@ async function mountRename(respond = ownerRename) {
 	};
 	await act(async () => root?.unmount());
 	const store = useConversationInputStore.getState();
-	store.setCurrentInput(RENAME_SESSION, "");
-	store.clearAttachments(RENAME_SESSION);
+	for (const id of [RENAME_SESSION, OTHER_SESSION]) {
+		store.setCurrentInput(id, "");
+		store.clearAttachments(id);
+	}
 	const canonical = {
 		status: "live",
 		frontend: { conversation_title: TITLE },
 		addNote: (text, tone) => notes.push({ text, tone }),
 	};
 	root = createRoot(window.document.getElementById("root"));
-	await act(async () => {
-		root.render(
-			h(
-				QueryClientProvider,
-				{ client },
+	const switchSession = async (active) => {
+		await act(async () => {
+			root.render(
 				h(
-					MemoryRouter,
-					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
-					h(RenameHarness, { canonical, sent }),
+					QueryClientProvider,
+					{ client },
+					h(
+						MemoryRouter,
+						{
+							future: { v7_startTransition: true, v7_relativeSplatPath: true },
+						},
+						h(RenameHarness, { canonical, sent, active, switchable }),
+					),
 				),
-			),
-		);
-	});
-	await settle();
-	return { requests, notes, sent };
+			);
+		});
+		await settle();
+	};
+	await switchSession(RENAME_SESSION);
+	return { requests, notes, sent, switchSession };
 }
 
 async function writeDraft(text, caret = text.length) {
@@ -625,6 +641,129 @@ test("header refresh keeps focus, de-duplicates same-tick presses and shows an o
 	assert.ok(
 		document.querySelector("[data-header-title]").textContent.includes(TITLE),
 	);
+});
+
+test("a confirmed rename refusal restores only the untouched originating draft after switching", async () => {
+	const command = "/rename Quarterly research notebook";
+	const chip = {
+		id: "new-chip",
+		path: "file:///notes.png",
+		mimeType: "image/png",
+	};
+	const row = (id) =>
+		useConversationInputStore.getState().inputByConversation[id];
+	for (const edit of [
+		"away",
+		"returned",
+		"prose",
+		"attachment",
+		"unconfirmed",
+	]) {
+		const pending = Promise.withResolvers();
+		const { requests, notes, sent, switchSession } = await mountRename(
+			() => pending.promise,
+			{ switchable: true },
+		);
+		// A retained nonempty suffix tests the store's authoritative write, not
+		// just seeding an empty field on mount.
+		const remaining = edit === "away" ? "" : "Keep the surrounding prose";
+		const original = remaining ? `${command}\n${remaining}` : command;
+		await writeDraft(original, command.length);
+		const oldField = field();
+		try {
+			await press("Enter");
+			assert.equal(field().value, remaining);
+			await switchSession(OTHER_SESSION);
+			assert.equal(oldField.isConnected, false);
+			await writeDraft("Second conversation's draft");
+			if (edit !== "away") await switchSession(RENAME_SESSION);
+			if (edit === "prose") await writeDraft("New prose on return");
+			if (edit === "attachment") {
+				await act(async () =>
+					useConversationInputStore
+						.getState()
+						.addAttachment(RENAME_SESSION, chip),
+				);
+			}
+		} finally {
+			const activeElement = document.activeElement;
+			await act(async () =>
+				pending.resolve({
+					fixtureRefusal: {
+						status: edit === "unconfirmed" ? 503 : 422,
+						body: { detail: "Fixture: owner refused the rename." },
+					},
+				}),
+			);
+			assert.equal(document.activeElement, activeElement);
+		}
+		assert.equal(
+			row(OTHER_SESSION).currentInput,
+			"Second conversation's draft",
+		);
+		if (edit === "away") {
+			assert.equal(field().value, "Second conversation's draft");
+			await switchSession(RENAME_SESSION);
+		}
+		const expected =
+			edit === "away" || edit === "returned"
+				? original
+				: edit === "prose"
+					? "New prose on return"
+					: remaining;
+		assert.equal(row(RENAME_SESSION).currentInput, expected, edit);
+		assert.equal(field().value, expected, edit);
+		assert.deepEqual(
+			row(RENAME_SESSION).attachments,
+			edit === "attachment" ? [chip] : [],
+		);
+		assert.ok(notes.at(-1)?.text);
+		assert.deepEqual(renameRequests(requests), [
+			["rename", "Quarterly research notebook", RENAME_SESSION],
+		]);
+		assert.deepEqual(sent, []);
+	}
+});
+
+test("header refresh reports once to a returned-to session, never to the other header or a late return", async () => {
+	for (const returnBeforeReply of [true, false]) {
+		const pending = Promise.withResolvers();
+		const { requests, switchSession } = await mountRename(
+			() => pending.promise,
+			{ switchable: true },
+		);
+		const [trigger] = refreshButtons();
+		const warning = returnBeforeReply
+			? "Fixture: current session declined generation."
+			: "Fixture: offscreen session declined generation.";
+		const notices = () =>
+			[...document.querySelectorAll("[data-sonner-toast]")].filter((toast) =>
+				toast.textContent.includes(warning),
+			);
+		try {
+			await click(trigger);
+			assert.equal(trigger.getAttribute("aria-busy"), "true");
+			await switchSession(OTHER_SESSION);
+			assert.equal(trigger.isConnected, false);
+			assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+			if (returnBeforeReply) {
+				await switchSession(RENAME_SESSION);
+				assert.equal(refreshButtons()[0].getAttribute("aria-busy"), "true");
+			}
+		} finally {
+			await act(async () => pending.resolve(receipt(warning, "warning")));
+		}
+		await settle();
+		assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(notices().length, returnBeforeReply ? 1 : 0);
+		if (!returnBeforeReply) await switchSession(RENAME_SESSION);
+		assert.equal(
+			notices().length,
+			returnBeforeReply ? 1 : 0,
+			"do not replay a settled receipt",
+		);
+	}
 });
 
 /*

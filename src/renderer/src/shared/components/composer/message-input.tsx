@@ -5306,23 +5306,37 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				};
 				// A rename owns only its token, never the surrounding draft or chips.
 				// Retire it at the gesture; there is no text write on a successful reply.
+				const beforePick = draftRow();
 				slash.close();
 				write(remaining);
 				const afterPick = draftRow();
 				const outcome = await onSlashCommand(command);
+				if (outcome !== "retained" && outcome !== "not-a-command") return;
+				// Even an edit back to the same string (or a chip change) replaces
+				// the row and makes that edit, not this old request, the owner.
+				if (draftRow() !== afterPick) return;
 				if (
-					(outcome === "retained" || outcome === "not-a-command") &&
 					field &&
 					field === textareaRef.current &&
-					conversationIdRef.current === conversationId &&
-					bufferNow.current === remaining.text &&
-					// A same-tick refusal may precede React committing the clear.
-					(field.value === remaining.text || field.value === original.text) &&
-					draftRow() === afterPick
+					conversationIdRef.current === conversationId
 				) {
-					// Give back an untouched token to retry. Even an edit back to the
-					// same string (or a chip change) replaces the store row and wins.
-					write(original);
+					if (
+						bufferNow.current === remaining.text &&
+						// A same-tick refusal may precede React committing the clear.
+						(field.value === remaining.text || field.value === original.text)
+					) {
+						write(original);
+					}
+				} else if (
+					conversationId &&
+					afterPick !== beforePick &&
+					afterPick?.currentInput === remaining.text
+				) {
+					// The original field is gone or belongs to another session. Write
+					// only the origin row; its revision also notifies a remounted box.
+					useConversationInputStore
+						.getState()
+						.setComposerText(conversationId, original.text);
 				}
 			},
 			[conversationId, onSlashCommand, setNewMessage, slash.close, textareaRef],

@@ -126,7 +126,10 @@ import {
 	draftSelectionCapability,
 	draftSelectionRoute,
 } from "../pickers/picker-registry";
-import { isNativeAction } from "../pickers/use-picker-backend";
+import {
+	isNativeAction,
+	isSessionCommandUnconfirmed,
+} from "../pickers/use-picker-backend";
 import { invalidateApprovalMode } from "../session-status/approval-mode";
 import type { Message } from "../types/message";
 import { commandBudgetRefusal } from "../utils/message-budget";
@@ -1783,6 +1786,19 @@ export function useSlashDispatch({
 				// backend; the renderer must not resubmit result.data.request.
 				return "consumed";
 			} catch (error) {
+				if (
+					spec.destination === "session.rename" &&
+					isSessionCommandUnconfirmed(error)
+				) {
+					// Match automatic rename: a lost receipt is not permission to
+					// put a potentially applied command back into the draft.
+					note(
+						t(
+							"ui.projects.use_request_update.the_request_could_not_be_confirmed",
+						),
+					);
+					return "consumed";
+				}
 				note(
 					t("ui.chat.slash.dispatch.could_not_run", {
 						name: spec.name,
