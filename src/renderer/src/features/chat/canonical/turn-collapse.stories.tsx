@@ -1847,8 +1847,9 @@ export const PeerMidCycle: Story = {
  * story rendered this shape (design's own finding, agent review round 1's frame
  * prerequisite), which is why the capture could not exist until this cell did.
  *
- * A model switch is a statement that paints but is NOT a boundary, so the
- * vocabulary clause alone cannot fix this shape; `nothingHasRunYet` must.
+ * MCP recovery still paints but is NOT a boundary, so the vocabulary clause
+ * alone cannot fix this shape; `nothingHasRunYet` must. The fixture also carries
+ * an older backend's model-switch context, which must not paint at all.
  *
  * BUILT THROUGH THE LIVE DOOR, because that is the door a fresh conversation's
  * prefix row comes through: a harness custom has no live event of its own - the
@@ -1866,8 +1867,10 @@ export const PeerMidCycle: Story = {
  * empty preamble never condenses) and the reader's turn keeps its own bar over
  * its own work.
  */
-const MODEL_SWITCH_NOTICE =
-	"[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).";
+const MCP_RECOVERY_NOTICE =
+	"[mcp recovery] MCP server 'example' is connected again.";
+const LEGACY_MODEL_SWITCH_CONTEXT =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).\nThis applies from now on.";
 
 const freshConversationTurn = (): TranscriptState => {
 	let state = applyEvent(
@@ -1876,9 +1879,14 @@ const freshConversationTurn = (): TranscriptState => {
 			type: "history_delta",
 			messages: [
 				{
-					id: "w1",
+					id: "model-switch-context",
 					custom_type: "session_model_switch",
-					details: { text: MODEL_SWITCH_NOTICE },
+					details: { text: LEGACY_MODEL_SWITCH_CONTEXT },
+				},
+				{
+					id: "w1",
+					custom_type: "session_mcp_recovery",
+					details: { text: MCP_RECOVERY_NOTICE },
 				},
 			],
 		},
@@ -1910,7 +1918,7 @@ export const FreshConversation: Story = {
 	render: () => (
 		<Frame
 			transcript={freshConversationTurn()}
-			caption="A fresh conversation — the reader's first turn after a model switch."
+			caption="A fresh conversation — MCP recovery stays visible, but the earlier model switch is not a transcript row."
 		/>
 	),
 };
@@ -3635,13 +3643,13 @@ const SequentialWakesGroupedFrame = () => {
 				},
 			},
 			{
-				id: "sw-s-switch",
+				id: "sw-s-recovery",
 				ts: baseS + 1,
 				type: "message",
 				payload: {
 					kind: "custom",
-					custom_type: "session_model_switch",
-					details: { text: MODEL_SWITCH_NOTICE },
+					custom_type: "session_mcp_recovery",
+					details: { text: MCP_RECOVERY_NOTICE },
 				},
 			},
 		];

@@ -395,9 +395,8 @@ export const RetiredOutcomeNotice: Story = {
  * - The `older row without raw` is the fallback: the message comes from the
  *   head line's remainder when the producer persisted no `raw` (every row in
  *   the store today has one, so this row is constructed; see below).
- * - The three harness STATEMENTS — a model switch, an MCP recovery and a stored
- *   credential — are informational, not errors. The statement splits at the
- *   first sentence so only the fact leads the row.
+ * - MCP recovery and stored-credential statements are informational, not errors.
+ *   The statement splits at the first sentence so only the fact leads the row.
  * - The relayed rows are the other direction: a payload is genuinely bulky, so
  *   its body stays behind the disclosure — but the row states the message
  *   rather than the envelope's manners, stepping over the opening tag AND the
@@ -517,18 +516,7 @@ const HISTORY: DesktopHistoryPage["entries"] = [
 	custom("constructed-no-raw", 1789100007.1, "session_incident", {
 		text: "[session incident (anthropic/claude-opus-5)] unknown: provider returned an unclassified error envelope\nThis is why the previous turn ended. Take it into account before repeating the same request.",
 	}),
-	// The three harness statements. Their text is the formatter's own output.
-	custom(
-		"a1f8e0b7c3d94a2e8f6b5c4d3e2f1a09",
-		1789100008.1,
-		"session_model_switch",
-		{
-			text: "[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).\nThis applies from now on. Capabilities, context window, and tone may differ from the previous model; act as the model you now are.",
-			new_label: "openrouter/deepseek/deepseek-v4.1-flash",
-			previous_label: "anthropic/claude-opus-5",
-			transient: false,
-		},
-	),
+	// The visible harness statements. Their text is the formatter's own output.
 	custom("constructed-mcp-recovery", 1789100009.1, "session_mcp_recovery", {
 		text: "[mcp recovery] MCP server 'gitlab' is connected again and 12 tools are available again. This supersedes the earlier session incident about this server: its tools are usable now, so call them normally and stop reporting it as unavailable.",
 	}),
@@ -578,7 +566,7 @@ function incidentTranscript(): TranscriptRecord[] {
  * non-Radient control.
  *
  * WHY A STORY BESIDE THE BIG SET. `session-incidents` carries the classifier's
- * whole vocabulary at a size where the action sits among seventeen rows; these
+ * whole vocabulary at a size where the action sits among mixed rows; these
  * three are the reported case at a readable height. Their texts are GENERATED
  * by the runtime's own formatter (`local_operator/incidents.py::
  * format_incident_message`, called on the same raws the client relays), so the
