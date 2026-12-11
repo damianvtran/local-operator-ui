@@ -202,6 +202,7 @@ export type BrowserSurfaceHandoff = {
 	sessionId: string;
 	tabId: number;
 	proof: BrowserHandoff;
+	signal: AbortSignal;
 	isCurrent: () => boolean;
 	settle: (attached: boolean) => boolean;
 };
@@ -776,6 +777,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	}, [viewportReady, isRoutePage, glassSurface, chromeMode]);
 
 	useLayoutEffect(() => {
+		if (handoff?.signal.aborted) return;
 		if (!viewportReady) {
 			if (!handoff) return;
 			let disposed = false;
@@ -821,18 +823,29 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		let issued = false;
 		let acknowledged = false;
 		let stop: (() => void) | undefined;
+		const retract = () => {
+			disposed = true;
+			chrome.setContentRect(null);
+		};
+		// Strip close must clear native geometry now, not wait for React to
+		// unmount after the selected row changes.
+		handoff.signal.addEventListener("abort", retract, { once: true });
 		const finish = (attached: boolean) => {
 			if (disposed) return;
 			acknowledged = handoff.settle(attached);
-			if (!acknowledged) chrome.setContentRect(null);
+			if (!acknowledged && !disposed) retract();
 		};
 		const report = (rect: ContentRect | null) => {
 			if (acknowledged || disposed) return;
+			if (!handoff.isCurrent()) {
+				finish(false);
+				return;
+			}
 			if (!rect) {
 				if (issued) finish(false);
 				return;
 			}
-			if (issued || !handoff.isCurrent()) return;
+			if (issued) return;
 			issued = true;
 			// This is an external page, not the prior tab's start/failure page.
 			// The null rect above ensures this visibility report cannot attach it.
@@ -851,6 +864,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				.then(finish, () => finish(false));
 		};
 		const frame = requestAnimationFrame(() => {
+			if (disposed) return;
 			stop = trackBrowserRouteRect(
 				() =>
 					browserOverlaySuppressing(suppressedOverlayIds().join(","))
@@ -860,11 +874,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			);
 		});
 		return () => {
+			handoff.signal.removeEventListener("abort", retract);
+			if (!acknowledged && !disposed) retract();
 			disposed = true;
 			cancelAnimationFrame(frame);
 			stop?.();
 			unregisterRect();
-			if (!acknowledged) chrome.setContentRect(null);
 		};
 	}, [chrome.setContentRect, chrome.setViewVisible, handoff, viewportReady]);
 

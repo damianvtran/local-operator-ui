@@ -26,7 +26,7 @@ export function fleetAskDraftKey(ask: PendingAsk): string {
 		key = JSON.stringify([
 			ask.session_id,
 			ask.ask_id,
-			`row:${++nextUnstampedKey}`,
+			`row:${++nextUnstampedKey}`, // i18n: ignore internal draft-cache identity for an unstamped row
 		]);
 		unstampedKeys.set(ask, key);
 	}

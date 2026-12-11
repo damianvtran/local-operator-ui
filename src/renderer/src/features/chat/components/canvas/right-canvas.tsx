@@ -34,7 +34,10 @@ import {
 	resolveActiveRightCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
-import type { ConsoleCommandIntent } from "@shared/store/ui-preferences-store";
+import {
+	type ConsoleCommandIntent,
+	useUiPreferencesStore,
+} from "@shared/store/ui-preferences-store";
 import {
 	type CSSProperties,
 	type FC,
@@ -133,20 +136,27 @@ const RightCanvasBrowserBody: FC<{
 	const handedOffTabId = useRef<number | null>(null);
 	const presentation = useMemo<BrowserSurfaceHandoff | undefined>(() => {
 		if (!browserHandoff || !sessionId || browserTabId === null) return;
+		const { proof, controller, isEligible } = browserHandoff;
 		const isCurrent = () => {
-			const selected = resolveActiveRightCanvasTab(
-				useCanvasStore.getState().conversations[conversationId],
-			);
+			const canvas = useCanvasStore.getState().conversations[conversationId];
 			return (
+				!controller.signal.aborted &&
 				askBrowserCanvasIsCurrent(sessionId) &&
-				selected?.kind === "browser" &&
-				selected.browserHandoff === browserHandoff
+				canvas?.activeTabId === id &&
+				canvas.tabs.some(
+					(tab) =>
+						tab.id === id &&
+						tab.kind === "browser" &&
+						tab.browserHandoff === browserHandoff,
+				) &&
+				isEligible()
 			);
 		};
 		return {
 			sessionId,
 			tabId: browserTabId,
-			proof: browserHandoff,
+			proof,
+			signal: controller.signal,
 			isCurrent,
 			settle: (attached) => {
 				const latest = readBrowserProjection().state;
@@ -156,7 +166,7 @@ const RightCanvasBrowserBody: FC<{
 					latest?.activeTabId === browserTabId &&
 					Boolean(
 						browserTabForHandoff(latest, sessionId, {
-							...browserHandoff,
+							...proof,
 							tabId: browserTabId,
 						}),
 					);
@@ -199,7 +209,7 @@ const RightCanvasBrowserBody: FC<{
 			if (
 				presentation &&
 				!browserTabForHandoff(chrome.state, presentation.sessionId, {
-					...browserHandoff,
+					...presentation.proof,
 					tabId: browserTabId,
 				})
 			)
@@ -215,6 +225,7 @@ const RightCanvasBrowserBody: FC<{
 			useCanvasStore.getState().conversations[conversationId],
 		);
 		if (
+			!useUiPreferencesStore.getState().isRightCanvasOpen ||
 			selected?.id !== id ||
 			selected.kind !== "browser" ||
 			selected.browserHandoff

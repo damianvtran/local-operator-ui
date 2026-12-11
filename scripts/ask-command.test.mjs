@@ -712,9 +712,17 @@ test("Ask browser handoff stages one exact Canvas target without a selection IPC
 	assert.deepEqual(calls, []);
 	const open = openAskBrowserHandoff(request, services);
 	await staged;
-	assert.deepEqual(calls, [
-		["reveal", handoffOwner, 7, current.tab.title, handoff],
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0].slice(0, 4), [
+		"reveal",
+		handoffOwner,
+		7,
+		current.tab.title,
 	]);
+	const receipt = calls[0][4];
+	assert.deepEqual(receipt.proof, handoff);
+	assert.equal(receipt.isEligible(), true);
+	assert.equal(receipt.controller.signal.aborted, false);
 	assert.equal(current.activeTabId, 1, "staging did not select a native tab");
 	settle(true);
 	assert.equal(await open, true);
@@ -733,6 +741,9 @@ test("Ask browser handoff refuses unknown/remote owners, replaced tabs, and stal
 		},
 		(current) => {
 			current.ask = handoffAsk({ created_at: 10 });
+		},
+		(current) => {
+			current.ask = { ...current.ask }; // No stamp to correlate this new row.
 		},
 		(current) => {
 			current.view = { path: "/browser", conversationId: handoffOwner };

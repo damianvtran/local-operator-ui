@@ -43,6 +43,13 @@ export type CanvasViewMode =
 
 export type CanvasOwnViewMode = Exclude<CanvasViewMode, "projects">;
 
+/** Renderer-only receipt. Only `proof` may cross the native presentation IPC. */
+export type CanvasBrowserHandoff = {
+	proof: BrowserHandoff;
+	isEligible: () => boolean;
+	controller: AbortController;
+};
+
 /**
  * Unified discriminated union for every tab hostable inside the Right Canvas
  * (`redesign-spec.md` §4.1).
@@ -61,7 +68,7 @@ export type RightCanvasTab =
 			browserTabId: number | null;
 			title?: string;
 			/** One-shot guard until main acknowledges exact native presentation. */
-			browserHandoff?: BrowserHandoff;
+			browserHandoff?: CanvasBrowserHandoff;
 	  }
 	| { id: "console"; kind: "console" }
 	| { id: "code-review"; kind: "code-review" }
@@ -189,6 +196,32 @@ export function resolveActiveRightCanvasTab(
 		if (found) return found;
 	}
 	return conversation.tabs[0] ?? null;
+}
+
+/** A bulk strip close can prune the guarded selection just like its own X. */
+function cancelPrunedBrowserHandoff(
+	state: CanvasStoreState,
+	conversationId: string,
+	prunes: (tabs: readonly RightCanvasTab[], activeIndex: number) => boolean,
+): boolean {
+	const canvas = state.conversations[conversationId];
+	if (!canvas) return false;
+	const index = canvas.tabs.findIndex((tab) => tab.id === canvas.activeTabId);
+	const tab = canvas.tabs[index];
+	if (
+		tab?.kind !== "browser" ||
+		!tab.browserHandoff ||
+		!prunes(canvas.tabs, index)
+	)
+		return false;
+	state.settleBrowserHandoff(
+		conversationId,
+		tab.id,
+		tab.browserHandoff,
+		false,
+		true,
+	);
+	return true;
 }
 
 /**
@@ -567,7 +600,7 @@ export type CanvasStoreState = {
 	settleBrowserHandoff: (
 		conversationId: string,
 		tabId: string,
-		handoff: BrowserHandoff,
+		handoff: CanvasBrowserHandoff,
 		presented: boolean,
 		closeOnCancel?: boolean,
 	) => void;
@@ -966,17 +999,17 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				closeOnCancel,
 			) => {
 				const existing = get().conversations[conversationId];
-				const active = resolveActiveRightCanvasTab(existing);
-				if (
-					!presented &&
-					closeOnCancel &&
-					active?.kind === "browser" &&
-					active.id === tabId &&
-					active.browserHandoff === handoff
-				) {
-					// Close before pruning the transient row. A neighboring ordinary
-					// tab must not appear as the result of a refused Ask press.
-					rightCanvasOpenHandler?.(false);
+				const staged = existing?.tabs.find((tab) => tab.id === tabId);
+				if (staged?.kind !== "browser" || staged.browserHandoff !== handoff)
+					return;
+				if (!presented) {
+					// Retract the mounted native geometry, then close the slot before
+					// pruning. Resolving a missing selection can pick an ordinary neighbor.
+					handoff.controller.abort();
+					if (closeOnCancel && existing?.activeTabId === tabId)
+						rightCanvasOpenHandler?.(false);
+				} else if (handoff.controller.signal.aborted) {
+					return;
 				}
 				set((state) => {
 					const conv = state.conversations[conversationId];
@@ -1047,6 +1080,19 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				});
 			},
 			closeCanvasTab: (conversationId, tabId) => {
+				const tab = get().conversations[conversationId]?.tabs.find(
+					(candidate) => candidate.id === tabId,
+				);
+				if (tab?.kind === "browser" && tab.browserHandoff) {
+					get().settleBrowserHandoff(
+						conversationId,
+						tabId,
+						tab.browserHandoff,
+						false,
+						true,
+					);
+					return;
+				}
 				let shouldCloseCanvas = false;
 				set((state) => {
 					const conv = getConversationState(
@@ -1078,6 +1124,11 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}
 			},
 			closeOtherCanvasTabs: (conversationId, keepTabId) => {
+				const cancelled = cancelPrunedBrowserHandoff(
+					get(),
+					conversationId,
+					(tabs, index) => tabs[index].id !== keepTabId,
+				);
 				let shouldCloseCanvas = false;
 				set((state) => {
 					const conv = getConversationState(
@@ -1086,7 +1137,7 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					);
 					const kept = conv.tabs.filter((tab) => tab.id === keepTabId);
 					if (kept.length === conv.tabs.length) return state;
-					const nextActiveTabId = kept[0]?.id ?? null;
+					const nextActiveTabId = cancelled ? null : (kept[0]?.id ?? null);
 					shouldCloseCanvas = kept.length === 0;
 					const mirrors = syncDocumentMirrorsAfterTabPrune(
 						conv,
@@ -1110,6 +1161,14 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}
 			},
 			closeCanvasTabsToRight: (conversationId, anchorTabId) => {
+				const cancelled = cancelPrunedBrowserHandoff(
+					get(),
+					conversationId,
+					(tabs, index) => {
+						const anchor = tabs.findIndex((tab) => tab.id === anchorTabId);
+						return anchor >= 0 && index > anchor;
+					},
+				);
 				set((state) => {
 					const conv = getConversationState(
 						state.conversations,
@@ -1122,8 +1181,10 @@ export const useCanvasStore = create<CanvasStoreState>()(
 						return state;
 					}
 					const kept = conv.tabs.slice(0, anchorIndex + 1);
-					const nextActiveTabId =
-						conv.activeTabId && kept.some((tab) => tab.id === conv.activeTabId)
+					const nextActiveTabId = cancelled
+						? null
+						: conv.activeTabId &&
+								kept.some((tab) => tab.id === conv.activeTabId)
 							? conv.activeTabId
 							: anchorTabId;
 					const mirrors = syncDocumentMirrorsAfterTabPrune(

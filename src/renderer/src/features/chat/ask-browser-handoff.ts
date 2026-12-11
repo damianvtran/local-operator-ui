@@ -5,8 +5,8 @@ import {
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
+	type CanvasBrowserHandoff,
 	createBrowserCanvasTab,
-	resolveActiveRightCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
@@ -86,7 +86,7 @@ function reveal(
 	sessionId: string,
 	tabId: number,
 	title: string,
-	handoff: BrowserHandoff,
+	handoff: CanvasBrowserHandoff,
 ): Promise<boolean> {
 	const tab = createBrowserCanvasTab(tabId, title);
 	useCanvasStore.getState().openCanvasTab(sessionId, {
@@ -95,14 +95,15 @@ function reveal(
 	});
 	return new Promise((resolve) => {
 		const check = () => {
-			const active = resolveActiveRightCanvasTab(
-				useCanvasStore.getState().conversations[sessionId],
-			);
+			const canvas = useCanvasStore.getState().conversations[sessionId];
+			const active = canvas?.tabs.find((row) => row.id === canvas.activeTabId);
 			const current = askBrowserCanvasIsCurrent(sessionId);
 			if (
 				current &&
 				active?.kind === "browser" &&
-				active.browserHandoff === handoff
+				active.browserHandoff === handoff &&
+				!handoff.controller.signal.aborted &&
+				handoff.isEligible()
 			)
 				return;
 			for (const unsubscribe of subscriptions) unsubscribe();
@@ -111,13 +112,14 @@ function reveal(
 			// receipt with the ordinary row in a single store update.
 			const presented =
 				current &&
+				!handoff.controller.signal.aborted &&
 				active?.kind === "browser" &&
 				active.id === tab.id &&
 				active.browserHandoff === undefined;
 			if (!presented) {
 				useCanvasStore
 					.getState()
-					.settleBrowserHandoff(sessionId, tab.id, handoff, false);
+					.settleBrowserHandoff(sessionId, tab.id, handoff, false, current);
 			}
 			resolve(presented);
 		};
@@ -159,8 +161,16 @@ export async function openAskBrowserHandoff(
 	const { sessionId, ask, readAsk, fleet } = request;
 	const target = askBrowserHandoffOf(ask, sessionId);
 	if (!target) return false;
+	const stamp = ask.created_at;
+	const hasStamp =
+		typeof stamp === "number" && Number.isFinite(stamp) && stamp > 0;
 	const matchesAsk = (current: PendingAsk | undefined) => {
-		if (current?.ask_id !== ask.ask_id || current.created_at !== ask.created_at)
+		// An unstamped legacy row cannot prove it is the same Ask across a read.
+		if (
+			current?.ask_id !== ask.ask_id ||
+			current.created_at !== stamp ||
+			(!hasStamp && current !== ask)
+		)
 			return false;
 		const currentTarget = askBrowserHandoffOf(current, sessionId);
 		return (
@@ -169,10 +179,16 @@ export async function openAskBrowserHandoff(
 			currentTarget.key === target.key
 		);
 	};
-	const stillValid = () =>
-		services.placement(sessionId).kind === "here" &&
-		(!fleet || fleet.isOpen()) &&
-		matchesAsk(readAsk());
+	const isEligible = () => {
+		try {
+			return (
+				services.placement(sessionId).kind === "here" && matchesAsk(readAsk())
+			);
+		} catch {
+			return false;
+		}
+	};
+	const stillValid = () => (!fleet || fleet.isOpen()) && isEligible();
 	const inOwnerChat = () => viewOwnsHandoff(services.view(), sessionId);
 	const source = services.view();
 	const inSource = () => {
@@ -204,12 +220,16 @@ export async function openAskBrowserHandoff(
 		if (!inOwnerChat() || !stillValid()) return false;
 		const tab = browserTabForHandoff(chrome, sessionId, target);
 		if (!tab) return false;
-		// Staging opens the slot, not the native tab. Geometry is the only place
-		// allowed to present it, and it must carry this proof, not just its id.
+		// Claiming the Canvas intentionally closes the Fleet drawer. Carry only
+		// the exact Ask/placement check forward, not the source drawer's lifetime.
 		return await services.reveal(sessionId, tab.tabId, tab.title, {
-			surface: target.surface,
-			origin: target.origin,
-			key: target.key,
+			proof: {
+				surface: target.surface,
+				origin: target.origin,
+				key: target.key,
+			},
+			isEligible,
+			controller: new AbortController(),
 		});
 	} catch {
 		// Missing or retired IPC and failed server reads cannot reveal a tab.

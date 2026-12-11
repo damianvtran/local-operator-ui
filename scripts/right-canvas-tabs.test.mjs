@@ -306,9 +306,13 @@ test("a pending Ask browser receipt never falls back to another tab or persists 
 	const store = useCanvasStore.getState();
 	const state = () => useCanvasStore.getState().conversations[conv];
 	const handoff = {
-		surface: "ui:7",
-		origin: "https://fixture.test",
-		key: "a".repeat(64),
+		proof: {
+			surface: "ui:7",
+			origin: "https://fixture.test",
+			key: "a".repeat(64),
+		},
+		isEligible: () => true,
+		controller: new AbortController(),
 	};
 	const target = createBrowserCanvasTab(7);
 	store.openCanvasTab(conv, createBrowserCanvasTab(8));
@@ -320,7 +324,7 @@ test("a pending Ask browser receipt never falls back to another tab or persists 
 		"a pre-existing synced row acquires the guard",
 	);
 	assert.equal(
-		JSON.stringify([...persisted.values()]).includes(handoff.key),
+		JSON.stringify([...persisted.values()]).includes(handoff.proof.key),
 		false,
 	);
 	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
@@ -341,12 +345,32 @@ test("a pending Ask browser receipt never falls back to another tab or persists 
 		"an older receipt cannot clear this one",
 	);
 	store.settleBrowserHandoff(conv, target.id, handoff, false, true);
+	assert.equal(handoff.controller.signal.aborted, true);
 	assert.equal(state().activeTabId, null);
 	assert.ok(!state().tabs.some((tab) => tab.id === target.id));
 	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
 	assert.ok(!JSON.stringify([...persisted.values()]).includes(target.id));
 
-	const retry = { ...handoff };
+	for (const close of [
+		store.closeOtherCanvasTabs,
+		store.closeCanvasTabsToRight,
+	]) {
+		store.openCanvasTab(conv, createBrowserCanvasTab(8));
+		const pending = { ...handoff, controller: new AbortController() };
+		store.openCanvasTab(conv, { ...target, browserHandoff: pending });
+		store.openCanvasTab(conv, createBrowserCanvasTab(9), { openCanvas: false });
+		store.activateCanvasTab(conv, target.id);
+		close(conv, "browser:8");
+		assert.equal(pending.controller.signal.aborted, true);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+		assert.equal(state().activeTabId, null);
+		assert.deepEqual(
+			state().tabs.map((tab) => tab.id),
+			["browser:8"],
+		);
+	}
+
+	const retry = { ...handoff, controller: new AbortController() };
 	store.openCanvasTab(conv, { ...target, browserHandoff: retry });
 	store.settleBrowserHandoff(conv, target.id, handoff, true);
 	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, retry);

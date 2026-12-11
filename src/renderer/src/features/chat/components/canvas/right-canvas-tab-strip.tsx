@@ -379,6 +379,18 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 
 		const handleCloseTab = useCallback(
 			(tab: RightCanvasTab, restoreFocus = false) => {
+				const current = useCanvasStore
+					.getState()
+					.conversations[conversationId]?.tabs.find((row) => row.id === tab.id);
+				if (!current) return;
+				if (current.kind === "browser" && current.browserHandoff) {
+					// This dismisses a pending reveal, not the native tab. Do not
+					// run the ordinary adjacency/focus behavior after cancellation.
+					closeCanvasTab(conversationId, current.id);
+					return;
+				}
+				// A stale guarded button does not get to close a native tab by id.
+				if (tab.kind === "browser" && tab.browserHandoff) return;
 				const idx = tabs.findIndex((candidate) => candidate.id === tab.id);
 				const nextFocusTab =
 					restoreFocus && idx !== -1
