@@ -803,13 +803,25 @@ const unavailableEntry = (id, ts = 8) => ({
 		details: { text: unavailableText },
 	},
 });
+const switchText =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).";
+const switchEntry = (id) => ({
+	id,
+	ts: 8,
+	type: "message",
+	payload: {
+		kind: "custom",
+		custom_type: "session_model_switch",
+		details: { text: switchText },
+	},
+});
 const legacyPage = (entries, has_more = true, cursor_missing = false) => ({
 	entries,
 	has_more,
 	cursor_missing,
 });
 
-test("legacy MCP-only opening uses the raw history cursor without painting a warning", async (t) => {
+test("legacy agent-context opening uses the raw history cursor without painting guidance", async (t) => {
 	const quoted = {
 		id: "older-user",
 		ts: 4,
@@ -830,6 +842,13 @@ test("legacy MCP-only opening uses the raw history cursor without painting a war
 			first: opening,
 			pages: [hidden, legacyPage([quoted], false)],
 			cursors: ["opening", "older-warning"],
+			paints: true,
+		},
+		{
+			name: "advances from a model-switch-only opening through MCP context",
+			first: legacyPage([switchEntry("switch-opening")]),
+			pages: [hidden, legacyPage([quoted], false)],
+			cursors: ["switch-opening", "older-warning"],
 			paints: true,
 		},
 		{
@@ -893,6 +912,10 @@ test("legacy MCP-only opening uses the raw history cursor without painting a war
 			const settled = records.at(-1);
 			assert.deepEqual(settled.ids, paints ? [quoted.id] : []);
 			assert.equal(settled.text.includes(unavailableText), paints);
+			for (const commit of records) {
+				assert.ok(!commit.ids.includes("switch-opening"));
+				assert.ok(!commit.text.includes("You are now running as"));
+			}
 		});
 	}
 	await t.test(

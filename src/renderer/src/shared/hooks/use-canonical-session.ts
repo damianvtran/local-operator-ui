@@ -8917,7 +8917,7 @@ export function useCanonicalSessionStream(
 				sessionRef.current === requested && authority.isCurrent();
 			const openingCursor = viewRef.current.transcript.oldestId;
 			const openingStillCurrent = () =>
-				viewRef.current.transcript.hiddenMcpPage === true &&
+				viewRef.current.transcript.hiddenAgentContextPage === true &&
 				viewRef.current.transcript.oldestId === openingCursor;
 			// Single-flight is per VIEW for the same reason `isCurrent` is: a page left
 			// out for a previous visit to this conversation resolves `stale`, and handing
@@ -9042,7 +9042,8 @@ export function useCanonicalSessionStream(
 		cursors: Set<string>;
 	} | null>(null);
 	useEffect(() => {
-		const { hiddenMcpPage, oldestId, hasMore, records } = view.transcript;
+		const { hiddenAgentContextPage, oldestId, hasMore, records } =
+			view.transcript;
 		if (
 			!enabled ||
 			!isSession ||
@@ -9053,7 +9054,7 @@ export function useCanonicalSessionStream(
 			view.historyReadPending ||
 			view.loadingOlder ||
 			view.olderFailed ||
-			!hiddenMcpPage ||
+			!hiddenAgentContextPage ||
 			records.length !== 0 ||
 			!hasMore ||
 			!oldestId ||
@@ -9061,7 +9062,7 @@ export function useCanonicalSessionStream(
 		)
 			return;
 		// An older Core may have filled the authoritative opening with hidden
-		// guidance. The empty pane has no scroll geometry or older-history slot;
+		// agent context. The empty pane has no scroll geometry or older-history slot;
 		// use the normal single flight until a row paints or the raw cursor stops
 		// progressing. Never buy the same cursor twice, even on a cycling reply.
 		const { key } = historyReadAuthority();

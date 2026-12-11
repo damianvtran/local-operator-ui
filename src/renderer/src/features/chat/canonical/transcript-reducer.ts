@@ -1282,8 +1282,8 @@ export type TranscriptState = {
 	clearedAt?: number;
 	/** Oldest durable entry id; the cursor for `sessions.history` paging. */
 	oldestId: string | null;
-	/** A legacy MCP-only opening can page even before it has a display row. */
-	hiddenMcpPage?: boolean;
+	/** A legacy opening with hidden agent context can page before its first display row. */
+	hiddenAgentContextPage?: boolean;
 	/**
 	 * The instant (ms; 0 = none) of the journal entry `oldestId` names, STORED
 	 * beside it rather than derived from it.
@@ -2971,16 +2971,22 @@ function supersedesRekey(
 
 // ---------------------------------------------------------------- durable
 
-// Older runtimes still include this agent guidance in history and catch-up.
-// MCP health is shown separately in Overview, never inferred from row text.
-const MCP_UNAVAILABLE_CUSTOM_TYPE = "session_mcp_unavailable";
+// Older runtimes still send these model-facing messages in history and catch-up.
+// Status has its own UI; operator-attributed model changes are peer receipts.
+// Match the wire type, never wording that a user or another notice might quote.
+function isAgentContextType(customType: unknown): boolean {
+	return (
+		customType === "session_mcp_unavailable" ||
+		customType === "session_model_switch"
+	);
+}
 
-function isMcpGuidanceEntry(
+function isAgentContextEntry(
 	entry: DesktopHistoryPage["entries"][number],
 ): boolean {
 	return (
 		(entry.type === "message" || entry.type === "custom") &&
-		entry.payload?.custom_type === MCP_UNAVAILABLE_CUSTOM_TYPE
+		isAgentContextType(entry.payload?.custom_type)
 	);
 }
 
@@ -3336,11 +3342,9 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
 /**
  * Custom rows whose TEXT is the message, not a payload to disclose.
  *
- * The three types here are the harness telling the reader that something changed
- * mid-session (a model switch, a recovered MCP server, a stored credential).
- * Each is a short statement a reader has to be able to read, and the TUI paints
- * it as a wrapping line for the same reason
- * (`tui/widgets/transcript.py::NoticeBlock`).
+ * The remaining inline types tell the reader about a recovered MCP server or
+ * a stored credential. Model-switch context never reaches this presentation
+ * branch: it is filtered with MCP-unavailable guidance at the entry boundary.
  *
  * `session_incident` takes its own arm before this set is read, and brings a
  * classification and a provider with it.
@@ -3362,7 +3366,6 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
  */
 const INLINE_CUSTOM_TYPES = new Set([
 	"session_mcp_recovery",
-	"session_model_switch",
 	"session_credential",
 ]);
 
@@ -3409,7 +3412,7 @@ const RELAY_INSTRUCTIONS = new Set([
 ]);
 
 /**
- * The bracket the harness prefixes its statement texts with (`[model switch]`).
+ * The bracket the harness prefixes its statement texts with (`[mcp recovery]`).
  *
  * THE `{1,32}` IS A SILENT BEHAVIOUR CHANGE ABOVE 32: a tag longer than that does
  * not strip, so the tag rides into the headline and the row re-quotes its own
@@ -3480,10 +3483,9 @@ function customRow(
 		return { level: "error", ...incidentRow(text, details) };
 	}
 	/*
-	 * The statement's own bracket tag repeats the row's label
-	 * ("session model switch: [model switch] …"), so the headline starts at
-	 * the sentence — and the harness's instruction to the MODEL, which follows
-	 * that sentence, is not a headline at all. A RELAYED payload keeps its
+	 * The statement's own bracket tag repeats the row's label, so the headline
+	 * starts at the sentence — and the harness's instruction to the model, which
+	 * follows that sentence, is not a headline. A relayed payload keeps its
 	 * whole body as the detail, because what makes it bulky is the payload
 	 * itself rather than an instruction appended to a fact.
 	 */
@@ -3496,14 +3498,9 @@ function customRow(
 /**
  * Split a harness statement into the fact and the instruction that follows it.
  *
- * A statement is two things in one string: what changed (`You are now running as
- * X (was Y).`) and what the MODEL is to do about it (`This applies from now on.
- * Capabilities, context window, and tone may differ from the previous model; act
- * as the model you now are.`). Measured over the store, all 231 model-switch rows
- * carry that tail, and painting it inline put a 3-4 line agent-directed block in
- * a one-line ledger, on a row with nothing to disclose. The rule is the same one
- * `incidentRow` applies to an incident's head: the fact is the row, the
- * instruction is what the disclosure is for.
+ * Like an incident, an MCP recovery statement can include instructions to the
+ * model after the fact the reader needs. Keep those in the disclosure rather
+ * than putting an agent-directed paragraph in the one-line ledger.
  */
 function splitStatement(
 	text: string,
@@ -3525,7 +3522,7 @@ function splitStatement(
  *    mid-sentence abbreviation — `e.g. the fast tier`, `(approx. 200k ctx)` — is
  *    not read as a sentence end;
  * 2. a terminator that is preceded only by digits AND opens the text is a list
- *    marker (`1. You are now running as …`), not a sentence end.
+ *    marker (`1. MCP server is connected …`), not a sentence end.
  *
  * This is deliberately not a list of abbreviations, which would be a table to
  * keep in step with English forever. When nothing qualifies there is no split at
@@ -4052,7 +4049,7 @@ function durableRecord(
 	previous?: TranscriptRecord,
 	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
-	if (isMcpGuidanceEntry(entry)) {
+	if (isAgentContextEntry(entry)) {
 		// Drop before the clipped-row fallback can turn it into a placeholder.
 		return null;
 	}
@@ -5952,6 +5949,8 @@ export function applyHistoryPage(
 	let carryInvocationStart = false;
 	const invocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
+		// Keep the raw paging cursor, but never let agent context donate a turn start.
+		if (isAgentContextEntry(entry)) continue;
 		if (clearedView && !isCompactionOutcome(entry, state.clearedAt)) continue;
 		if (entryHasInvocationStart(entry)) carryInvocationStart = true;
 		// A tool row keys by call id, not entry id, so the prior record is looked
@@ -6543,8 +6542,8 @@ export function applyHistoryPage(
 		oldestId !== state.oldestId || oldestTs !== state.oldestTs;
 	// This is provenance for the existing cursor, not a second cursor. An
 	// authoritative legacy page can spend its whole opening budget on filtered
-	// warnings; continuations may also contain other silent journal rows.
-	const hiddenMcpPage =
+	// agent context; continuations may also contain other silent journal rows.
+	const hiddenAgentContextPage =
 		!options.keepPaging &&
 		(cursorMoved || options.replace || options.authoritative)
 			? hasMore &&
@@ -6553,13 +6552,14 @@ export function applyHistoryPage(
 				!page.cursor_missing &&
 				options.statedByOwner !== false &&
 				page.entries.length > 0 &&
-				((options.pagedBefore !== undefined && state.hiddenMcpPage === true) ||
-					page.entries.some(isMcpGuidanceEntry))
-			: state.hiddenMcpPage;
+				((options.pagedBefore !== undefined &&
+					state.hiddenAgentContextPage === true) ||
+					page.entries.some(isAgentContextEntry))
+			: state.hiddenAgentContextPage;
 	if (
 		!changed &&
 		!cursorMoved &&
-		Boolean(state.hiddenMcpPage) === Boolean(hiddenMcpPage) &&
+		Boolean(state.hiddenAgentContextPage) === Boolean(hiddenAgentContextPage) &&
 		state.hasMore === hasMore &&
 		!retiresPass &&
 		released.size === 0
@@ -6622,7 +6622,7 @@ export function applyHistoryPage(
 		oldestId,
 		oldestTs,
 		hasMore,
-		hiddenMcpPage: hiddenMcpPage || undefined,
+		hiddenAgentContextPage: hiddenAgentContextPage || undefined,
 		// Retained even on `replace`: a reseed repaints the rows but does not
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
@@ -8135,8 +8135,7 @@ export function applyEvent(
 			 */
 			const identified = rows.filter(
 				(row) =>
-					String(row.id ?? "") !== "" &&
-					row.custom_type !== MCP_UNAVAILABLE_CUSTOM_TYPE,
+					String(row.id ?? "") !== "" && !isAgentContextType(row.custom_type),
 			);
 			/*
 			 * THE DECLARED SOURCE-FACT FAMILY (docs/DESKTOP_API.md "Recovery-delta
@@ -10281,8 +10280,9 @@ export function pageLabels(
  * other exits.
  */
 export function pageOpensTurn(entries: DesktopHistoryPage["entries"]): boolean {
-	for (const entry of entries) if (entry.payload?.role === "user") return true;
-	return false;
+	return entries.some(
+		(entry) => entry.payload?.role === "user" && !isAgentContextEntry(entry),
+	);
 }
 
 /**
@@ -10517,7 +10517,7 @@ export function clearTranscript(
 	if (
 		state.records.length === 0 &&
 		!state.profileHistoryPending?.length &&
-		!state.hiddenMcpPage
+		!state.hiddenAgentContextPage
 	) {
 		// Explicit clear also wins on an empty pane that has a read in flight.
 		return { ...state, viewEpoch: state.viewEpoch + 1, clearedAt: at };
