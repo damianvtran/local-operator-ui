@@ -53,12 +53,75 @@ export const journalOrderRead = (state: TranscriptState): JournalOrderRead => ({
 	revision: currentOrderRevision(state),
 	demand: state.orderDemand,
 });
-const ordinal = (value: unknown): value is number =>
+export const isJournalOrdinal = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const ordinal = isJournalOrdinal;
 
 const LIVE_ONLY_ID = /^(?:local|notice|retry|subagent|compaction):/;
 /** Renderer-minted projections with no owner position under this identity. */
 export const isLiveOnlyId = (id: string): boolean => LIVE_ONLY_ID.test(id);
+
+const EPHEMERAL_NESTED_TOOL_CALL_RE = /^(.+):([0-9a-f]{32})$/;
+/**
+ * Extract the outer call id from a live nested `eval` sub-call id
+ * (`<outer_call_id>:<32-lowercase-hex>`, emitted by `harness/loop.py`).
+ * Returns `null` for ordinary tool call ids (including `compose:N`).
+ */
+export const outerToolCallId = (toolCallId: string): string | null => {
+	const match = EPHEMERAL_NESTED_TOOL_CALL_RE.exec(toolCallId);
+	return match && match[1].length > 0 ? match[1] : null;
+};
+
+/**
+ * Whether `record` is an ephemeral live nested `eval` sub-call that has no
+ * durable row in `transcript.jsonl`.
+ *
+ * Ordinary `tool()` calls executed inside `eval` stream live
+ * `tool_execution_start`/`end` events under `<outer_call_id>:<32-hex>` and are
+ * never persisted as journal entries, so they never receive `sourceEntryId` or
+ * `journalSeq`. Durable nested `write`/`edit` diff bindings
+ * (`tool_call_diff_binding_v1`) DO persist and carry `sourceEntryId`,
+ * `journalSeq`, `captureOnly`, `diffFull`, or `diff`, so they are excluded.
+ */
+export const isEphemeralNestedToolRecord = (
+	record: TranscriptRecord,
+	callOwners?: ReadonlyMap<string, string>,
+): record is Extract<TranscriptRecord, { kind: "tool" }> =>
+	record.kind === "tool" &&
+	outerToolCallId(record.toolCallId) !== null &&
+	record.sourceEntryId === undefined &&
+	!ordinal(record.journalSeq) &&
+	record.captureOnly !== true &&
+	record.diffFull == null &&
+	record.diff == null &&
+	!callOwners?.has(record.toolCallId);
+
+/**
+ * Whether `record` is a live nested `eval` sub-call that has no durable journal
+ * coordinate yet — either an ordinary ephemeral sub-call OR a live nested
+ * `write`/`edit` before its `tool_call_diff_binding_v1` history entry binds
+ * `sourceEntryId`. Arrival chains skip these so they never block downstream
+ * durable rows from using their real `journal_seq`.
+ */
+export const isUnboundNestedToolRecord = (
+	record: TranscriptRecord,
+	callOwners?: ReadonlyMap<string, string>,
+): record is Extract<TranscriptRecord, { kind: "tool" }> =>
+	record.kind === "tool" &&
+	outerToolCallId(record.toolCallId) !== null &&
+	record.sourceEntryId === undefined &&
+	!ordinal(record.journalSeq) &&
+	!callOwners?.has(record.toolCallId);
+
+/**
+ * Whether `record` is a live-only projection with no durable journal position
+ * of its own (`isLiveOnlyId` or an ephemeral nested `eval` tool call).
+ */
+export const isLiveOnlyRecord = (
+	record: TranscriptRecord,
+	callOwners?: ReadonlyMap<string, string>,
+): boolean =>
+	isLiveOnlyId(record.id) || isEphemeralNestedToolRecord(record, callOwners);
 
 /** Compose slots repeat across steps; only a promoted call id names the call. */
 export const isReusableComposeId = (id: string): boolean =>
@@ -307,6 +370,7 @@ function stampArrival(
 	records: TranscriptRecord[],
 	placed: (record: TranscriptRecord) => boolean,
 	local = false,
+	callOwners?: ReadonlyMap<string, string>,
 ): boolean {
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
@@ -360,7 +424,12 @@ function stampArrival(
 			records[i] = stampBehind(record, previous, local);
 			changed = true;
 		}
-		previous = records[i];
+		// Unbound live nested `eval` sub-calls have no journal coordinate yet (and
+		// ordinary ones never receive one). Keep `previous` on the last non-nested
+		// row in the local lane so later arrivals never chain onto a transient row.
+		if (!(local && isUnboundNestedToolRecord(records[i], callOwners))) {
+			previous = records[i];
+		}
 	}
 	return changed;
 }
@@ -653,7 +722,13 @@ function precedesFloor(
 function gapSafeCoordinates(
 	byId: ReadonlyMap<string, TranscriptRecord>,
 	raw: (record: TranscriptRecord | undefined) => number | undefined,
-	{ local = false }: { local?: boolean } = {},
+	{
+		local = false,
+		callOwners,
+	}: {
+		local?: boolean;
+		callOwners?: ReadonlyMap<string, string>;
+	} = {},
 ): (record: TranscriptRecord | undefined) => number | undefined {
 	const ready = new Map<string, boolean>();
 	return (record) => {
@@ -669,9 +744,21 @@ function gapSafeCoordinates(
 				complete = ready.get(at.id) === true;
 				break;
 			}
+			if (seen.has(at.id)) {
+				// In the local lane, every node already in `seen` passed the
+				// coordinate / live-only check below when it was visited, so a closed
+				// cycle of placed rows has no unresolved gap and must not fail closed.
+				// The peer lane keeps its strict fail-closed raw arrival-chain contract.
+				complete = local;
+				break;
+			}
 			if (
-				seen.has(at.id) ||
-				(raw(at) === undefined && !(local && isLiveOnlyId(at.id)))
+				raw(at) === undefined &&
+				!(
+					local &&
+					(isLiveOnlyRecord(at, callOwners) ||
+						isUnboundNestedToolRecord(at, callOwners))
+				)
 			) {
 				complete = false;
 				break;
@@ -686,6 +773,41 @@ function gapSafeCoordinates(
 		for (const id of path) ready.set(id, complete);
 		return complete ? own : undefined;
 	};
+}
+
+/**
+ * Resolve the causal owner `journal_seq` for a tool record, including live
+ * nested `eval` sub-calls (`<outer_call_id>:<32-hex>`).
+ *
+ * When a tool has no direct owner in `journalCallOwners` / `argsByCall`, check
+ * its outer `eval` call's owner so live sub-calls rank beside their outer
+ * `eval`. If no placed assistant owner is present (e.g. an empty tool-call-only
+ * shell) and this record has no durable coordinate of its own, fall back to the
+ * placed outer tool record `tool:<outer>` so the nested call still stays next
+ * to its `eval` without displacing a durable `diff_binding_v1` behind `eval`.
+ */
+function toolOwnerSeq(
+	record: Extract<TranscriptRecord, { kind: "tool" }>,
+	state: TranscriptState,
+	byId: ReadonlyMap<string, TranscriptRecord>,
+	seqOf: (record: TranscriptRecord | undefined) => number | undefined,
+	own: number | undefined,
+): number | undefined {
+	const directAnchor =
+		state.journalCallOwners?.get(record.toolCallId) ??
+		state.argsByCall.get(record.toolCallId)?.anchorId;
+	if (typeof directAnchor === "string") {
+		return seqOf(byId.get(directAnchor));
+	}
+	const outer = outerToolCallId(record.toolCallId);
+	if (outer === null) return undefined;
+	const outerOwner =
+		state.journalCallOwners?.get(outer) ??
+		state.argsByCall.get(outer)?.anchorId;
+	const outerOwnerSeq =
+		typeof outerOwner === "string" ? seqOf(byId.get(outerOwner)) : undefined;
+	if (outerOwnerSeq !== undefined) return outerOwnerSeq;
+	return own === undefined ? seqOf(byId.get(`tool:${outer}`)) : undefined;
 }
 
 /**
@@ -844,12 +966,22 @@ function tryTailAppendFastPath(
 	if (state.index.has(tail.id) || tail.sourcePrecedes !== undefined)
 		return null;
 	if (tail.kind === "supplement") return null;
-	if (
-		tail.kind === "tool" &&
-		(state.journalCallOwners?.has(tail.toolCallId) ||
-			state.argsByCall.get(tail.toolCallId)?.anchorId !== undefined)
-	) {
-		return null;
+	if (tail.kind === "tool") {
+		if (
+			state.journalCallOwners?.has(tail.toolCallId) ||
+			state.argsByCall.get(tail.toolCallId)?.anchorId !== undefined
+		) {
+			return null;
+		}
+		const outer = outerToolCallId(tail.toolCallId);
+		if (
+			outer !== null &&
+			(state.journalCallOwners?.has(outer) ||
+				state.argsByCall.get(outer)?.anchorId !== undefined ||
+				state.index.has(`tool:${outer}`))
+		) {
+			return null;
+		}
 	}
 	const generation = state.journalGeneration;
 	let nextTail = resolveLocalFact(tail, generation, state.journalPositions);
@@ -914,8 +1046,13 @@ function tryTailAppendFastPath(
 			maxRankPlacement = admitted;
 			maxRankSlot = 2;
 		}
-		lastArrivalPrevId = nextTail.id;
-		lastArrivalPrevSeq = admitted;
+		if (isUnboundNestedToolRecord(nextTail, state.journalCallOwners)) {
+			lastArrivalPrevId = meta.lastArrivalPrevId;
+			lastArrivalPrevSeq = meta.lastArrivalPrevSeq;
+		} else {
+			lastArrivalPrevId = nextTail.id;
+			lastArrivalPrevSeq = admitted;
+		}
 	} else {
 		// Placed tail row with no arrival chain strictly beyond the prior max seq.
 		if (nextTail.sourceAdmissionAnchor !== undefined) return null;
@@ -980,7 +1117,8 @@ export function journalOrderedRecords(
 	// An unplaced row keeps the slot its ARRIVAL gave it; see `stampArrival`.
 	const isPlaced = (record: TranscriptRecord) =>
 		record.journalGeneration === generation && ordinal(record.journalSeq);
-	if (stampArrival(records, isPlaced, true)) changed = true;
+	if (stampArrival(records, isPlaced, true, state.journalCallOwners))
+		changed = true;
 	const chain = new Map<string, number | undefined>();
 	const byId = new Map(records.map((record) => [record.id, record]));
 	const seqOf = gapSafeCoordinates(
@@ -991,7 +1129,7 @@ export function journalOrderedRecords(
 			ordinal(record.journalSeq)
 				? record.journalSeq
 				: undefined,
-		{ local: true },
+		{ local: true, callOwners: state.journalCallOwners },
 	);
 	const rankPlaced = (record: TranscriptRecord) => seqOf(record) !== undefined;
 	const loaded = anyLoaded ? loadedOrder(records, seqOf) : undefined;
@@ -1006,15 +1144,14 @@ export function journalOrderedRecords(
 			// user send never leaps ahead of earlier unplaced live rows or prior
 			// replies while waiting for its `journal_seq`.
 			return [1, index, 0, 0, index];
-		const anchor =
-			record.kind === "supplement"
-				? record.anchor
-				: record.kind === "tool"
-					? (state.journalCallOwners?.get(record.toolCallId) ??
-						state.argsByCall.get(record.toolCallId)?.anchorId)
-					: undefined;
 		const owner =
-			typeof anchor === "string" ? seqOf(byId.get(anchor)) : undefined;
+			record.kind === "supplement"
+				? typeof record.anchor === "string"
+					? seqOf(byId.get(record.anchor))
+					: undefined
+				: record.kind === "tool"
+					? toolOwnerSeq(record, state, byId, seqOf, own)
+					: undefined;
 		// A negative class (-depth) sorts the row in front of the row it was loaded
 		// before (class 0 at the same seq) and of that row's calls/arrivals (1, 2),
 		// and an earlier page in front of a later one; `BEHIND_PAGE_MATE` sorts it
@@ -1050,11 +1187,33 @@ export function journalOrderedRecords(
 			index,
 		];
 	};
-	const ranked = records.map((record, index) => ({
-		record,
-		index,
-		rank: rank(record, index),
-	}));
+	const ranked = records.map((record, index) => {
+		const tuple = rank(record, index);
+		let settledRecord = record;
+		// Once a non-provisional row's own coordinate is proven (prefix chain
+		// complete in this generation), retire its live admission witness so a
+		// later rotation, front-trim, or transient row cannot re-poison its chain
+		// and drop a placed older message into the unplaced suffix.
+		if (
+			!(record.kind === "user" && record.provisional === true) &&
+			(record.sourceAdmissionAnchor !== undefined ||
+				record.sourceAdmissionProofFallback !== undefined) &&
+			seqOf(record) !== undefined
+		) {
+			const {
+				sourceAdmissionAnchor: _arrival,
+				sourceAdmissionProofFallback: _proof,
+				...settled
+			} = record;
+			settledRecord = settled;
+			changed = true;
+		}
+		return {
+			record: settledRecord,
+			index,
+			rank: tuple,
+		};
+	});
 	ranked.sort((a, b) => {
 		for (let i = 0; i < a.rank.length; i++) {
 			const difference = a.rank[i] - b.rank[i];
@@ -1091,8 +1250,21 @@ export function journalOrderedRecords(
 				const ownerAnchor =
 					state.journalCallOwners?.get(record.toolCallId) ??
 					state.argsByCall.get(record.toolCallId)?.anchorId;
-				if (typeof ownerAnchor === "string" && !byId.has(ownerAnchor)) {
-					hasDanglingAnchor = true;
+				if (typeof ownerAnchor === "string") {
+					if (!byId.has(ownerAnchor)) hasDanglingAnchor = true;
+				} else {
+					const outer = outerToolCallId(record.toolCallId);
+					if (outer !== null) {
+						const outerOwner =
+							state.journalCallOwners?.get(outer) ??
+							state.argsByCall.get(outer)?.anchorId;
+						if (
+							(typeof outerOwner === "string" && !byId.has(outerOwner)) ||
+							(outerOwner === undefined && !byId.has(`tool:${outer}`))
+						) {
+							hasDanglingAnchor = true;
+						}
+					}
 				}
 			}
 			if (record.kind === "user" && record.provisional === true) {
@@ -1107,7 +1279,9 @@ export function journalOrderedRecords(
 			) {
 				priorTurnInFlight = true;
 			}
-			lastArrivalPrev = record;
+			if (!isUnboundNestedToolRecord(record, state.journalCallOwners)) {
+				lastArrivalPrev = record;
+			}
 		}
 		const maxRank = ranked[ranked.length - 1].rank;
 		tailOrderMeta.set(result, {
@@ -1241,15 +1415,14 @@ function journalOrderedPeerRecords(
 			// user send never leaps ahead of earlier unplaced live rows or prior
 			// replies while waiting for its `journal_seq`.
 			return [1, index, 0, 0, index];
-		const anchor =
-			record.kind === "supplement"
-				? record.anchor
-				: record.kind === "tool"
-					? (state.journalCallOwners?.get(record.toolCallId) ??
-						state.argsByCall.get(record.toolCallId)?.anchorId)
-					: undefined;
 		const owner =
-			typeof anchor === "string" ? seqOf(byId.get(anchor)) : undefined;
+			record.kind === "supplement"
+				? typeof record.anchor === "string"
+					? seqOf(byId.get(record.anchor))
+					: undefined
+				: record.kind === "tool"
+					? toolOwnerSeq(record, state, byId, seqOf, own)
+					: undefined;
 		// The same continuation rule as the local ranker (`precedesPlacement`).
 		const precedes =
 			owner === undefined && own === undefined

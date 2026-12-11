@@ -62,6 +62,10 @@
  * bound is asserted in (`TextEncoder` bytes of the retained rows).
  */
 
+import {
+	isEphemeralNestedToolRecord,
+	isJournalOrdinal,
+} from "@features/chat/canonical/journal-order";
 import type { OpenFrameFacts } from "@features/chat/canonical/open-frame";
 import {
 	type TranscriptRecord,
@@ -847,8 +851,35 @@ export function writePaint(
 	// that no caption can make honest.
 	const durable = dropLiveRecords(input.transcript);
 	const droppedLive = durable.records.length < input.transcript.records.length;
-	const { records, bytes, trimmed } = trimRecords(durable.records);
-	if (records.length === 0) {
+	// Strip finished ephemeral nested `eval` tool calls before caching without
+	// flagging `droppedLive`: they never exist in `transcript.jsonl`, so dropping
+	// them keeps idle sessions eligible for zero-snapshot `delta_resume=1` while
+	// preventing orphaned sub-call rows from polluting cached paint or re-seeding
+	// dangling arrival anchors after front-trimming/condensation.
+	const withoutEphemeralNested = durable.records.some(
+		(record) =>
+			record.kind === "tool" &&
+			record.phase === "done" &&
+			isEphemeralNestedToolRecord(record, input.transcript.journalCallOwners),
+	)
+		? durable.records.filter(
+				(record) =>
+					!(
+						record.kind === "tool" &&
+						record.phase === "done" &&
+						isEphemeralNestedToolRecord(
+							record,
+							input.transcript.journalCallOwners,
+						)
+					),
+			)
+		: durable.records;
+	const {
+		records: trimmedRecords,
+		bytes: trimmedBytes,
+		trimmed,
+	} = trimRecords(withoutEphemeralNested);
+	if (trimmedRecords.length === 0) {
 		noteMiss(sessionId, "empty-after-trim");
 		cache.delete(sessionId);
 		// Nothing to place a reader in: a measured position for an empty
@@ -856,6 +887,47 @@ export function writePaint(
 		pendingScroll.delete(sessionId);
 		return;
 	}
+	const survivingIndex = new Map(
+		trimmedRecords.map((record, position) => [record.id, position]),
+	);
+	const generation = input.transcript.journalGeneration;
+	const needsDanglingAnchorStrip =
+		typeof generation === "string" &&
+		generation.length > 0 &&
+		trimmedRecords.some(
+			(record) =>
+				!(record.kind === "user" && record.provisional === true) &&
+				record.journalGeneration === generation &&
+				isJournalOrdinal(record.journalSeq) &&
+				record.sourceAdmissionAnchor !== undefined &&
+				!survivingIndex.has(record.sourceAdmissionAnchor),
+		);
+	const records = needsDanglingAnchorStrip
+		? trimmedRecords.map((record) => {
+				if (
+					!(record.kind === "user" && record.provisional === true) &&
+					record.journalGeneration === generation &&
+					isJournalOrdinal(record.journalSeq) &&
+					record.sourceAdmissionAnchor !== undefined &&
+					!survivingIndex.has(record.sourceAdmissionAnchor)
+				) {
+					const {
+						sourceAdmissionAnchor: _arrival,
+						sourceAdmissionProofFallback: _proof,
+						...clean
+					} = record;
+					return clean;
+				}
+				return record;
+			})
+		: trimmedRecords;
+	const bytes = needsDanglingAnchorStrip
+		? records.reduce(
+				(total, record, index) =>
+					total + (index === 0 ? 2 : 1) + measureRecord(record),
+				0,
+			)
+		: trimmedBytes;
 	// `index` is rebuilt here rather than stored: it is a Map, so it cannot be
 	// measured or serialised, and a stale index beside trimmed rows would be an
 	// index into the old array — `removeRecord` would then delete the wrong row.
@@ -894,7 +966,7 @@ export function writePaint(
 	const transcript: TranscriptState = {
 		...input.transcript,
 		records,
-		index: new Map(records.map((record, position) => [record.id, position])),
+		index: survivingIndex,
 		// Preserve `oldestId`/`oldestTs`/`hasMore` ONLY when `!trimmed`, so an
 		// untrimmed cached revisit keeps a valid paging cursor across delta resume.
 		// When either ceiling trimmed leading rows, clear the cursor so scrolling

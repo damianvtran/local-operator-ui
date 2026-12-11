@@ -43,6 +43,7 @@ import { applyJobDeltas } from "@features/chat/canonical/job-deltas";
 import {
 	type JournalOrderRead,
 	currentOrderRevision,
+	isEphemeralNestedToolRecord,
 	journalBodyOwedIds,
 	journalFactsNeeded,
 	journalLookupIds,
@@ -5210,7 +5211,8 @@ export function useCanonicalSessionStream(
 				for (const record of transcript.records) {
 					if (
 						isDurableOwnerRow(record) &&
-						!replayBornIds.current.has(record.id)
+						!replayBornIds.current.has(record.id) &&
+						!isEphemeralNestedToolRecord(record, transcript.journalCallOwners)
 					) {
 						ids.add(record.id);
 						instants.set(

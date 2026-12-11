@@ -24,6 +24,12 @@ export {
 	desktopRequestSchema,
 } from "./src/shared/desktop-contract";
 export {
+	journalLookupIds,
+} from "./src/renderer/src/features/chat/canonical/journal-order";
+export {
+	admitVerifiedDiffBinding,
+} from "./src/renderer/src/features/chat/components/trace/diff-history-model";
+export {
 	EMPTY_TRANSCRIPT,
 	applyEvent,
 	applyHistoryPage,
@@ -112,6 +118,8 @@ const {
 	desktopEndpoint,
 	desktopRequestDeadlineDetail,
 	desktopRequestSchema,
+	journalLookupIds,
+	admitVerifiedDiffBinding,
 	EMPTY_TRANSCRIPT,
 	applyEvent,
 	applyHistoryPage,
@@ -4068,4 +4076,257 @@ test("readCurrentTranscriptDisplayMode uses registered reader and falls back cle
 			Reflect.deleteProperty(globalThis, "localStorage");
 		}
 	}
+});
+
+test("ephemeral nested eval retirement and generation-rotated condensed pruning preserve running eval, diff bindings, and same-gen hydrated-wins", () => {
+	const hexLive = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const hexBind = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+	// 1. Live running eval keeps its nested sub-call across an authoritative snapshot;
+	// settling outer eval retires the ephemeral nested sub-call while keeping a
+	// durable diff_binding_v1 intact.
+	let live = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u1", 0, 100, "run eval")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "eval-run",
+			tool_name: "eval",
+			args: { code: "tool('read')" },
+		},
+		101_000,
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-run:${hexLive}`,
+			tool_name: "read",
+			args: { path: "README.md" },
+		},
+		101_100,
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-run:${hexLive}`,
+			tool_name: "read",
+			result: { content: [{ type: "text", text: "ok" }] },
+		},
+		101_200,
+	);
+	// Mid-turn authoritative snapshot while outer eval is STILL running keeps nested sub-call.
+	const midTurn = applyHistoryPage(
+		live,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u1", 0, 100, "run eval")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		midTurn.index.has(`tool:eval-run:${hexLive}`),
+		true,
+		"nested eval sub-call stays visible while outer eval is still running",
+	);
+
+	// Durable page settles outer eval and includes a durable diff_binding_v1 row.
+	const bindingPayload = {
+		custom_type: "tool_call_diff_binding_v1",
+		details: {
+			v: 1,
+			session_id: SID,
+			outer_call_id: "eval-run",
+			call_id: `eval-run:${hexBind}`,
+			tool: "write",
+			diff_full: { v: 1, state: "archived", rows: 5 },
+		},
+	};
+	admitVerifiedDiffBinding(bindingPayload, SID);
+	const settled = applyHistoryPage(
+		midTurn,
+		{
+			condensed: false,
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [
+				userEntry("u1", 0, 100, "run eval"),
+				{
+					id: "e-bind",
+					type: "custom",
+					ts: 101.5,
+					journal_seq: 1,
+					payload: bindingPayload,
+				},
+				{
+					id: "e-eval-run",
+					type: "message",
+					ts: 102,
+					journal_seq: 2,
+					payload: {
+						id: "e-eval-run",
+						role: "tool",
+						tool_call_id: "eval-run",
+						tool_name: "eval",
+						content: [{ type: "text", text: "done" }],
+					},
+				},
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		settled.index.has(`tool:eval-run:${hexLive}`),
+		false,
+		"ephemeral nested eval sub-call retires when durable page delivers settled outer eval",
+	);
+	assert.equal(
+		settled.index.has(`tool:eval-run:${hexBind}`),
+		true,
+		"durable nested write/edit diff_binding_v1 stays preserved when outer eval settles",
+	);
+
+	// 2. Generation rotation on a non-replace authoritative condensed reopen prunes
+	// stale old-gen durable raw rows, restores new-gen collapsed_segments (even
+	// when old-gen rows were previously hydrated), preserves in-flight rows, and
+	// leaves zero stale old-gen IDs in journalLookupIds.
+	const gen1Condensed = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-rot-1",
+		journal_order_state: "ready",
+		has_more: false,
+		cursor_missing: false,
+		entries: [
+			userEntry("u-old", 0, 100, "old question"),
+			assistantAnswerEntry("a-old", 3, 103, "old answer"),
+		],
+		collapsed_segments: [
+			{
+				id: "seg-span:m-mid-1",
+				run_key: "a-old",
+				segment_key: "seg:a-old",
+				span_start_id: "m-mid-1",
+				span_end_id: "m-mid-2",
+				first_id: "m-mid-1",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 101,
+				last_ts: 102,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				closes_quietly: false,
+				quiet_close_id: null,
+				after_answer: false,
+				completed: false,
+				has_narration_rows: false,
+				all_cross_session: false,
+				label_kind: null,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				partial: false,
+				complete: true,
+				cross_session_action_count: 0,
+				cross_session_worked_seconds: null,
+				action_buckets: [{ name: "read", count: 1 }],
+				group: null,
+				internal: null,
+				media: [],
+				media_count: 0,
+				stamp_ts: 103,
+				carries_turn_head: true,
+			},
+		],
+	};
+	let rotState = applyHistoryPage(EMPTY_TRANSCRIPT, gen1Condensed, {
+		authoritative: true,
+	});
+	rotState = applyHistorySpan(rotState, "m-mid-1", {
+		journal_generation: "gen-rot-1",
+		journal_order_state: "ready",
+		has_more_in_span: false,
+		entries: [
+			assistantCallsEntry(
+				"m-mid-1",
+				1,
+				101,
+				[{ id: "c-mid", name: "read", arguments: { path: "a.ts" } }],
+				"checking",
+			),
+			toolResultEntry("m-mid-2", 2, 102, "c-mid", "read", {
+				output: "contents",
+			}),
+		],
+	});
+	// Same-generation reconnect still obeys hydrated-wins.
+	const sameGen = applyHistoryPage(rotState, gen1Condensed, {
+		authoritative: true,
+	});
+	assert.equal(sameGen.index.has("seg-span:m-mid-1"), false);
+	assert.deepEqual(
+		sameGen.records.map((r) => r.id),
+		["u-old", "m-mid-1", "tool:c-mid", "a-old"],
+	);
+
+	// Add a live in-flight tool before generation rotation to verify it stays safe.
+	const withInFlight = applyEvent(
+		sameGen,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "still-running",
+			tool_name: "bash",
+			args: { command: "sleep 1" },
+		},
+		200_000,
+	);
+	// Same-projection (`replace: false`) authoritative condensed snapshot under gen-rot-2.
+	const afterRotation = applyHistoryPage(
+		withInFlight,
+		{
+			...gen1Condensed,
+			journal_generation: "gen-rot-2",
+			entries: [
+				userEntry("u-old", 0, 100, "old question"),
+				assistantAnswerEntry("a-old", 3, 103, "old answer"),
+				userEntry("u-new", 4, 150, "new question"),
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(afterRotation.hydratedSpans, undefined);
+	assert.deepEqual(
+		afterRotation.records.map((r) => r.id),
+		["u-old", "seg-span:m-mid-1", "a-old", "tool:still-running", "u-new"],
+		"generation rotation without replace restores collapsed_segments, prunes stale old-gen raw rows, and preserves in-flight tools at their arrival anchor",
+	);
+	assert.deepEqual(
+		journalLookupIds(afterRotation),
+		[],
+		"pruned old-generation raw rows must not trigger order_ids repair lookups",
+	);
 });

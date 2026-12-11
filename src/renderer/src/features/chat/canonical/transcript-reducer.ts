@@ -93,9 +93,12 @@ import {
 	type JournalOrderRead,
 	type JournalPosition,
 	type SourceCoordinate,
+	isEphemeralNestedToolRecord,
 	isLiveOnlyId,
 	isReusableComposeId,
+	isUnboundNestedToolRecord,
 	journalOrderedRecords,
+	outerToolCallId,
 	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
@@ -5931,6 +5934,9 @@ export function applyHistoryPage(
 		options.pagedBefore !== undefined && state.index.has(options.pagedBefore)
 			? options.pagedBefore
 			: state.records[0]?.id;
+	const generationRotated =
+		previousOrder.journalGeneration !== undefined &&
+		previousOrder.journalGeneration !== state.journalGeneration;
 	const profileHistory = profileHistoryReplacements(
 		page.entries,
 		state.records,
@@ -6018,17 +6024,37 @@ export function applyHistoryPage(
 				record = { ...record, sourcePrecedes: precedes };
 			// The owner replaces the sent body, not its live ordering witness. A
 			// partial tail page can know this ordinal while older rows still cannot rank.
+			// Never carry an anchor across a full replacement, nor onto a live-only
+			// projection or ephemeral nested `eval` sub-call; carry any proof fallback
+			// alongside a reusable-compose-slot anchor so `proofPredecessor` stays whole.
 			if (
+				!options.replace &&
+				!generationRotated &&
 				!options.peerSource &&
 				!state.journalPeerSource &&
 				record.kind === "user" &&
 				previous?.kind === "user" &&
-				previous.sourceAdmissionAnchor !== undefined
-			)
-				record = {
-					...record,
-					sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
-				};
+				previous.sourceAdmissionAnchor !== undefined &&
+				!isLiveOnlyId(previous.sourceAdmissionAnchor)
+			) {
+				const anchorTarget =
+					state.records[state.index.get(previous.sourceAdmissionAnchor) ?? -1];
+				if (
+					!anchorTarget ||
+					!isUnboundNestedToolRecord(anchorTarget, state.journalCallOwners)
+				) {
+					record = {
+						...record,
+						sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
+						...(previous.sourceAdmissionProofFallback !== undefined
+							? {
+									sourceAdmissionProofFallback:
+										previous.sourceAdmissionProofFallback,
+								}
+							: {}),
+					};
+				}
+			}
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -6178,9 +6204,6 @@ export function applyHistoryPage(
 							preserveOnReplace?.(record)),
 				)
 			: [];
-	const generationRotated =
-		previousOrder.journalGeneration !== undefined &&
-		previousOrder.journalGeneration !== state.journalGeneration;
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
 	const residentRawIds = new Set<string>();
@@ -6188,9 +6211,23 @@ export function applyHistoryPage(
 	if (!options.replace) {
 		for (const record of backfilled) {
 			if (record.kind === "collapsed_segment") continue;
+			if (isEphemeralNestedToolRecord(record, state.journalCallOwners))
+				continue;
+			// On generation rotation, `hydratedSpans` is reset; old-generation raw
+			// rows belong to the superseded domain and must not suppress the new
+			// generation's `collapsed_segments`.
+			if (
+				generationRotated &&
+				state.journalMode &&
+				record.journalGeneration !== state.journalGeneration
+			) {
+				continue;
+			}
 			residentRawIds.add(record.id);
 			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
 			const seq =
+				(!state.journalMode ||
+					record.journalGeneration === state.journalGeneration) &&
 				typeof record.journalSeq === "number"
 					? record.journalSeq
 					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
@@ -6358,8 +6395,16 @@ export function applyHistoryPage(
 					continue;
 				}
 			}
-			const firstSeq = current.firstSeq;
-			const lastSeq = current.lastSeq;
+			const firstSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.firstSeq
+					: undefined;
+			const lastSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.lastSeq
+					: undefined;
 			const overlappedByRaw =
 				incomingIds.has(current.spanStartId) ||
 				incomingRecordIds.has(current.firstId) ||
@@ -6423,6 +6468,136 @@ export function applyHistoryPage(
 		if (!shallowEqual(current, record)) {
 			changed = true;
 			byId.set(record.id, record);
+		}
+	}
+	const prunedOldGenIds = new Set<string>();
+	// On a generation-rotated authoritative condensed snapshot (same-projection
+	// reopen without `replace: true`), prune stale old-generation durable raw
+	// rows that are superseded by the new condensed history so they neither
+	// linger unplaced in `byId` nor trigger bulk `order_ids` repair storms.
+	if (
+		!options.replace &&
+		options.authoritative === true &&
+		!options.peerSource &&
+		!state.journalPeerSource &&
+		page.condensed === true &&
+		collapsedSegments.length > 0 &&
+		generationRotated
+	) {
+		for (const [key, current] of byId) {
+			if (incomingRecordIds.has(key)) continue;
+			if (current.kind === "collapsed_segment") {
+				if (
+					!page.has_more &&
+					!incomingSegmentIds.has(key) &&
+					current.continuationAfterId === undefined &&
+					current.journalGeneration !== undefined &&
+					current.journalGeneration !== state.journalGeneration
+				) {
+					byId.delete(key);
+					prunedOldGenIds.add(current.id);
+					if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+					changed = true;
+				}
+				continue;
+			}
+			if (isLiveOnlyId(current.id)) continue;
+			if (!isDurableOwnerRow(current)) continue;
+			if (current.journalGeneration === state.journalGeneration) continue;
+			if (pageRowIsOlderThanLiveRow(current, options.readWitness)) continue;
+			const currentNewGenSeq =
+				state.journalPositions?.get(current.sourceEntryId ?? current.id)?.seq ??
+				state.journalPositions?.get(current.id)?.seq;
+			const coveredBySegment = collapsedSegments.some(
+				(seg) =>
+					seg.span_start_id === current.id ||
+					seg.span_end_id === current.id ||
+					seg.first_id === current.id ||
+					(current.sourceEntryId !== undefined &&
+						(seg.span_start_id === current.sourceEntryId ||
+							seg.span_end_id === current.sourceEntryId ||
+							seg.first_id === current.sourceEntryId)) ||
+					(typeof seg.first_seq === "number" &&
+						typeof seg.last_seq === "number" &&
+						typeof currentNewGenSeq === "number" &&
+						currentNewGenSeq >= seg.first_seq &&
+						currentNewGenSeq <= seg.last_seq),
+			);
+			if (
+				(!page.has_more && current.journalGeneration !== undefined) ||
+				coveredBySegment
+			) {
+				byId.delete(key);
+				prunedOldGenIds.add(current.id);
+				if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+				changed = true;
+			}
+		}
+	}
+	// Retire orphaned ephemeral nested `eval` sub-calls once their outer `eval`
+	// has settled, been collapsed, or been superseded by a new generation.
+	// Durable nested write/edit diff bindings (`diff_binding_v1`) carry
+	// `sourceEntryId`/`captureOnly`/`diffFull`/`diff`, so
+	// `isEphemeralNestedToolRecord` excludes them and always keeps them intact.
+	for (const [key, current] of byId) {
+		if (!isEphemeralNestedToolRecord(current, state.journalCallOwners))
+			continue;
+		const outer = outerToolCallId(current.toolCallId);
+		if (outer === null) continue;
+		const outerKey = `tool:${outer}`;
+		const outerRec = byId.get(outerKey);
+		if (outerRec?.kind === "tool" && outerRec.phase !== "done") continue;
+		const outerOwnerId =
+			state.journalCallOwners?.get(outer) ?? argsByCall.get(outer)?.anchorId;
+		const outerOwnerRec =
+			typeof outerOwnerId === "string" ? byId.get(outerOwnerId) : undefined;
+		const outerSeq =
+			outerRec &&
+			(!state.journalMode ||
+				outerRec.journalGeneration === state.journalGeneration) &&
+			typeof outerRec.journalSeq === "number"
+				? outerRec.journalSeq
+				: (state.journalPositions?.get(outerRec?.sourceEntryId ?? outerKey)
+						?.seq ?? state.journalPositions?.get(outerKey)?.seq);
+		const outerOwnerSeq =
+			typeof outerOwnerId === "string"
+				? outerOwnerRec &&
+					(!state.journalMode ||
+						outerOwnerRec.journalGeneration === state.journalGeneration) &&
+					typeof outerOwnerRec.journalSeq === "number"
+					? outerOwnerRec.journalSeq
+					: (state.journalPositions?.get(
+							outerOwnerRec?.sourceEntryId ?? outerOwnerId,
+						)?.seq ?? state.journalPositions?.get(outerOwnerId)?.seq)
+				: undefined;
+		const outerCoveredBySegment = collapsedSegments.some(
+			(seg) =>
+				seg.first_id === outerKey ||
+				(outerRec?.sourceEntryId !== undefined &&
+					(seg.span_start_id === outerRec.sourceEntryId ||
+						seg.span_end_id === outerRec.sourceEntryId ||
+						seg.first_id === outerRec.sourceEntryId)) ||
+				(typeof outerOwnerId === "string" &&
+					(seg.span_start_id === outerOwnerId ||
+						seg.span_end_id === outerOwnerId ||
+						seg.first_id === outerOwnerId)) ||
+				(typeof seg.first_seq === "number" &&
+					typeof seg.last_seq === "number" &&
+					((typeof outerSeq === "number" &&
+						outerSeq >= seg.first_seq &&
+						outerSeq <= seg.last_seq) ||
+						(typeof outerOwnerSeq === "number" &&
+							outerOwnerSeq >= seg.first_seq &&
+							outerOwnerSeq <= seg.last_seq))),
+		);
+		if (
+			incomingRecordIds.has(outerKey) ||
+			generationRotated ||
+			(options.authoritative === true && !byId.has(outerKey)) ||
+			outerCoveredBySegment
+		) {
+			byId.delete(key);
+			changed = true;
 		}
 	}
 	/*
@@ -6514,7 +6689,12 @@ export function applyHistoryPage(
 		// Unchanged by contract, and checked FIRST as it always was: a tail read's
 		// `has_more` describes the session, not this reader's position (review
 		// round 3, R3-5).
-	} else if (options.replace || state.oldestId === null) {
+	} else if (
+		options.replace ||
+		state.oldestId === null ||
+		(prunedOldGenIds.size > 0 &&
+			(!page.has_more || prunedOldGenIds.has(state.oldestId)))
+	) {
 		if (oldestPageId) {
 			oldestId = oldestPageId;
 			oldestTs = firstTs;
@@ -10710,7 +10890,8 @@ export function appendPendingUser(
 			if (
 				isPendingEcho(row) ||
 				isLiveOnlyId(row.id) ||
-				isReusableComposeId(row.id)
+				isReusableComposeId(row.id) ||
+				isUnboundNestedToolRecord(row, state.journalCallOwners)
 			)
 				continue;
 			predecessorId = row.id;
