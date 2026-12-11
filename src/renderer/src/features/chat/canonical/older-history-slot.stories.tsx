@@ -72,6 +72,7 @@ const Ruled = ({
 		<div className="border-hairline border-y" style={{ width }}>
 			<OlderHistorySlot
 				state={state}
+				showConversationStart={state === "exhausted"}
 				transportDown={transportDown}
 				onLoadOlder={() => undefined}
 				onRetryHydration={() => undefined}

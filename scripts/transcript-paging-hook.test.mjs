@@ -188,9 +188,14 @@ function mountHook(options = {}) {
 	let viewEpoch = 0;
 	let openingPresentation = options.openingPresentation ?? "ready";
 	const containerRef = { current: scroller };
+	const startSlotRef = options.trackStart
+		? { current: { offsetHeight: 44 } }
+		: undefined;
 	function Harness() {
 		handle = useScrollPaging({
 			containerRef,
+			startSlotRef,
+			startMarkerEnabled: options.trackStart,
 			sessionKey,
 			viewEpoch,
 			openingPresentation,
@@ -353,6 +358,14 @@ function mountHook(options = {}) {
 		get slotState() {
 			return handle?.slotState;
 		},
+		get showConversationStart() {
+			return handle.showConversationStart;
+		},
+		get compactStartSlot() {
+			return handle.compactStartSlot;
+		},
+		emitInput: (type) =>
+			act(() => scroller.dispatchEvent(new window.Event(type))),
 		requestOlder: () => act(() => handle.requestOlder()),
 		setSessionKey: (value) => {
 			sessionKey = value;
@@ -409,6 +422,147 @@ function mountHook(options = {}) {
 		scroller,
 	};
 }
+
+const START_OPTIONS = {
+	trackStart: true,
+	hasMore: false,
+	hiddenRows: 0,
+	openingPresentation: "skip",
+};
+
+test("only real wheel, key, touch or scrollbar travel to the top claims the start", async (t) => {
+	for (const [mode, move] of [
+		["wheel", (hook) => hook.readerInput()],
+		["keyboard", (hook) => hook.requestReveal()],
+		["touch", (hook) => hook.emitInput("touchmove")],
+		["scrollbar", (hook) => hook.pointerDown()],
+	]) {
+		await t.test(mode, () => {
+			const hook = mountHook(START_OPTIONS);
+			try {
+				move(hook);
+				hook.setScrollTop(-150);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, false, "not yet at the top");
+				hook.setScrollTop(-200);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, true);
+				hook.emitInput("scrollend");
+				assert.equal(
+					hook.showConversationStart,
+					true,
+					"still reading the start",
+				);
+				hook.setScrollTop(-190);
+				hook.scrollEvent();
+				assert.equal(hook.showConversationStart, false, "left the top");
+			} finally {
+				hook.close();
+			}
+		});
+	}
+});
+
+test("columns that fit without the history box cannot reveal the start", () => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 844, scrollTop: 0 });
+	try {
+		assert.equal(hook.compactStartSlot, true, "fresh short view needs no box");
+		hook.readerInput();
+		hook.setScrollTop(-44);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, false, "only the box overflows");
+		hook.setScrollHeight(850);
+		hook.triggerResize();
+		assert.equal(hook.compactStartSlot, false, "overflow needs the reserve");
+		hook.readerInput();
+		hook.setScrollTop(-50);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, true, "actual rows overflow now");
+		hook.setClientHeight(850);
+		hook.triggerResize();
+		assert.equal(hook.showConversationStart, false, "viewport now fits");
+		assert.equal(
+			hook.compactStartSlot,
+			false,
+			"do not move an established row",
+		);
+	} finally {
+		hook.close();
+	}
+});
+
+test("a short last page keeps the reserve that painted the paging action", () => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		hasMore: true,
+		scrollHeight: 800,
+	});
+	try {
+		assert.equal(hook.slotState, "idle");
+		assert.equal(hook.compactStartSlot, false);
+		hook.setHasMore(false);
+		assert.equal(hook.slotState, "exhausted");
+		assert.equal(hook.compactStartSlot, false, "do not move the oldest row");
+		assert.equal(hook.showConversationStart, false);
+	} finally {
+		hook.close();
+	}
+});
+
+test("restore, a stale gesture, or a passive geometry clamp cannot claim the start", () => {
+	const hook = mountHook({ ...START_OPTIONS, scrollTop: -200 });
+	try {
+		hook.readerInput();
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"restored top did not move",
+		);
+		hook.setScrollTop(-100);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.ownWrite(-100);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, false, "acknowledged restoration");
+		hook.setScrollTop(-120);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.emitInput("scrollend");
+		hook.setScrollTop(-200);
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"an ended gesture cannot be spent",
+		);
+		hook.setScrollTop(-160);
+		hook.scrollEvent();
+		hook.pointerDown();
+		hook.setScrollHeight(1010);
+		hook.setScrollTop(-210);
+		hook.scrollEvent();
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"the extent supplied the motion",
+		);
+		hook.setScrollTop(-150);
+		hook.scrollEvent();
+		hook.readerInput();
+		hook.setScrollTop(-210);
+		hook.scrollEvent();
+		assert.equal(hook.showConversationStart, true);
+		hook.setSessionKey("selection-changed");
+		assert.equal(
+			hook.showConversationStart,
+			false,
+			"new view at the same offset",
+		);
+	} finally {
+		hook.close();
+	}
+});
 
 /*
  * A scroll-to-tail flight on the mounted hook's scroller, on its own clock.

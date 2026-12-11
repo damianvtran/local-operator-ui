@@ -12,6 +12,7 @@ import type { LoadOlderOutcome } from "./load-older";
 import type { OlderHistoryState } from "./older-history-slot";
 import {
 	type AnchorSample,
+	GESTURE_GAP_MS,
 	HARD_TOP_PX,
 	MAX_AUTO_ATTEMPTS,
 	type PagingGeometry,
@@ -132,6 +133,12 @@ const COMMIT_WAIT_FRAMES = 8;
 export type ScrollPagingOptions = {
 	/** The scroll container (`column-reverse`). */
 	containerRef: RefObject<HTMLDivElement>;
+	/** The fixed history box, excluded from the one-screen threshold. */
+	startSlotRef?: RefObject<HTMLDivElement>;
+	/** False for a stale paint, navigation mismatch, or newly admitted send. */
+	startMarkerEnabled?: boolean;
+	/** Cached rows already had a box; their first authoritative paint must retain it. */
+	cachedStartReserve?: boolean;
 	/**
 	 * Identity of the conversation on screen. Any change discards the latch, the
 	 * retained demand, the anchor and the chain budgets — clause H: a session
@@ -255,6 +262,8 @@ export type ScrollPagingHandle = {
 	layout: import("./transcript-scroll-layout").ScrollLayoutCoordinator;
 	/** What the top slot should render. */
 	slotState: OlderHistoryState;
+	showConversationStart: boolean;
+	compactStartSlot: boolean;
 	/**
 	 * The affordance's activation: an explicit ask. It re-arms the clamp latch,
 	 * forgives the failure budget, and bypasses both the prefetch zone and the
@@ -348,6 +357,9 @@ const paintDelta = (
 
 export function useScrollPaging({
 	containerRef,
+	startSlotRef,
+	startMarkerEnabled = false,
+	cachedStartReserve = false,
 	sessionKey,
 	viewEpoch,
 	openingPresentation,
@@ -505,6 +517,27 @@ export function useScrollPaging({
 	 * honest reading and leaves nothing pending.
 	 */
 	const ownWritePosition = useRef<number | null>(null);
+	const [atVisitedStart, setAtVisitedStart] = useState(false);
+	const visitedStart = useRef(false);
+	const visitEnabled = useRef(false);
+	const startVisit = useRef<{
+		fromTail: number;
+		clientHeight: number;
+		scrollHeight: number;
+		at: number;
+		pointer: boolean;
+	} | null>(null);
+	const publishStart = useCallback((visible: boolean) => {
+		if (visible === visitedStart.current) return;
+		visitedStart.current = visible;
+		setAtVisitedStart(visible);
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: arrival belongs to this exact view, not just this reused scroller
+	useLayoutEffect(() => {
+		visitEnabled.current = startMarkerEnabled;
+		startVisit.current = null;
+		publishStart(false);
+	}, [startMarkerEnabled, sessionKey, viewEpoch, publishStart]);
 	/*
 	 * The same acknowledgement, offered to a caller that writes the offset itself
 	 * (the transcript's press-anchor correction). `before` is read for the clamp
@@ -512,7 +545,9 @@ export function useScrollPaging({
 	 * claiming it would leave the claim pending for the reader's next scroll.
 	 */
 	const acknowledgeOwnWrite = useCallback((before: number, after: number) => {
-		if (after !== before) ownWritePosition.current = after;
+		if (after === before) return;
+		ownWritePosition.current = after;
+		startVisit.current = null;
 	}, []);
 	/*
 	 * The reader's own motion, as the SCROLLER reported it at the last input.
@@ -552,6 +587,44 @@ export function useScrollPaging({
 	 * could not claim (the browser's anchoring shift, -661 vs our -606).
 	 */
 	const flying = useRef(false);
+	const reserveLocked = useRef(false);
+	const [compactStartSlot, setCompactStartSlot] = useState(false);
+
+	const observeStart = useCallback(
+		(el: HTMLDivElement, fromTail: number, readerMotion = false) => {
+			const pending = startVisit.current;
+			if (!pending && !visitedStart.current) return;
+			const { clientHeight, scrollHeight } = el;
+			const slot = startSlotRef?.current;
+			const overflow = scrollHeight - clientHeight;
+			// Chromium rounds the extent to CSS pixels; scrollTop can be fractional.
+			// Don't let the 44px reserve alone make a one-screen transcript eligible.
+			const reserve = slot?.offsetHeight ?? 0;
+			const canVisit =
+				clientHeight > 0 && reserve > 0 && overflow - reserve > 1;
+			const atTop = canVisit && overflow - fromTail <= 1;
+			if (!atTop) publishStart(false);
+			if (!pending) return;
+			if (
+				!canVisit ||
+				pending.clientHeight !== clientHeight ||
+				pending.scrollHeight !== scrollHeight ||
+				(readerMotion && fromTail < pending.fromTail)
+			) {
+				startVisit.current = null;
+				return;
+			}
+			if (!readerMotion || fromTail <= pending.fromTail) return;
+			if (atTop) {
+				startVisit.current = null;
+				publishStart(true);
+			} else {
+				pending.fromTail = fromTail;
+				pending.at = performance.now();
+			}
+		},
+		[publishStart, startSlotRef],
+	);
 
 	/** The scroller's geometry, in the terms the policy is written in. */
 	const measure = useCallback((): PagingGeometry | null => {
@@ -1438,6 +1511,7 @@ export function useScrollPaging({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on view identity only
 	useLayoutEffect(() => {
 		state.current = initialPagingState();
+		reserveLocked.current = false;
 		sessionEpoch.current += 1;
 		backfillStoppedAt.current = null;
 		anchor.current = {
@@ -1551,6 +1625,8 @@ export function useScrollPaging({
 				// and a settle still pending from the reader's last scroll would
 				// re-sample mid-flight (R1-2).
 				layout.drop();
+				startVisit.current = null;
+				publishStart(false);
 				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
 				scrollSettle.current = 0;
 			},
@@ -1562,7 +1638,7 @@ export function useScrollPaging({
 				if (!active) schedule();
 			},
 		});
-	}, [containerRef, acknowledgeOwnWrite, layout, schedule]);
+	}, [containerRef, acknowledgeOwnWrite, layout, publishStart, schedule]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -1573,14 +1649,47 @@ export function useScrollPaging({
 		let dragUntil = 0;
 		let lastFromTail = Math.abs(el.scrollTop);
 
+		// Input is permission to observe the subsequent motion, not proof of
+		// arrival. In particular, a clamped wheel or Home in a restored view
+		// cannot reveal the marker. A genuine browse has to move the scroller.
+		const beginStartVisit = (pointer = false) => {
+			const slot = startSlotRef?.current;
+			if (!visitEnabled.current || !slot || flying.current) return;
+			const { clientHeight, scrollHeight, scrollTop } = el;
+			const fromTail = Math.abs(scrollTop);
+			const overflow = scrollHeight - clientHeight;
+			const reserve = slot.offsetHeight;
+			if (
+				clientHeight <= 0 ||
+				reserve === 0 ||
+				overflow - reserve <= 1 ||
+				overflow - fromTail <= 1
+			)
+				return;
+			startVisit.current = {
+				fromTail,
+				clientHeight,
+				scrollHeight,
+				at: performance.now(),
+				pointer,
+			};
+		};
+		const endStartVisit = () => {
+			startVisit.current = null;
+		};
 		const onWheel = (event: WheelEvent) => {
 			if (event.deltaY === 0) return;
+			if (!event.defaultPrevented && !event.ctrlKey) {
+				if (event.deltaY < 0) beginStartVisit();
+				else endStartVisit();
+			}
 			// `deltaY < 0` is a push toward older content in a `column-reverse`
 			// scroller exactly as it is in a normal one: the wheel's sign is about
 			// the viewport's direction of travel, not the container's axis origin.
 			input(event.deltaY < 0 ? "up" : "down", true);
 		};
 		const onTouch = () => {
+			beginStartVisit();
 			const fromTail = Math.abs(el.scrollTop);
 			// A touch drag reports no delta of its own; the offset it produced is
 			// the only statement of direction available.
@@ -1596,6 +1705,7 @@ export function useScrollPaging({
 					// The one keystroke that means "start of conversation". Deliberate,
 					// so it re-arms the latch: the terminal UI gives `ctrl+home` the
 					// same standing for the same reason.
+					beginStartVisit();
 					input("up", false, true);
 					break;
 				case "ArrowUp":
@@ -1612,11 +1722,13 @@ export function useScrollPaging({
 					 * wheel. A single discrete press stays discrete, which is what the
 					 * latch's own contract wants.
 					 */
+					beginStartVisit();
 					input("up", event.repeat);
 					break;
 				case "ArrowDown":
 				case "PageDown":
 				case "End":
+					endStartVisit();
 					input("down", false);
 					break;
 				default:
@@ -1646,6 +1758,7 @@ export function useScrollPaging({
 			 * have actually changed.
 			 */
 			dragUntil = Number.POSITIVE_INFINITY;
+			beginStartVisit(true);
 		};
 		const onPointerUp = () => {
 			if (dragUntil === Number.POSITIVE_INFINITY)
@@ -1663,8 +1776,20 @@ export function useScrollPaging({
 				 * The claim was taken from our own write, so it is spent either
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
-				if (ours) return;
+				if (ours) {
+					observeStart(el, fromTail);
+					return;
+				}
 			}
+			const pending = startVisit.current;
+			if (
+				pending &&
+				(pending.pointer
+					? performance.now() > dragUntil
+					: performance.now() - pending.at >= GESTURE_GAP_MS)
+			)
+				endStartVisit();
+			observeStart(el, fromTail, !flying.current);
 			/*
 			 * Anything else that moved the viewport - the reader's own drag, the
 			 * browser's anchoring, a re-clamp - re-reads the standing hold once the
@@ -1690,15 +1815,19 @@ export function useScrollPaging({
 		el.addEventListener("touchmove", onTouch, { passive: true });
 		el.addEventListener("keydown", onKeyDown);
 		el.addEventListener("scroll", onScroll, { passive: true });
+		el.addEventListener("scrollend", endStartVisit);
 		el.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("pointerup", onPointerUp);
+		window.addEventListener("pointercancel", onPointerUp);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
 			el.removeEventListener("touchmove", onTouch);
 			el.removeEventListener("keydown", onKeyDown);
 			el.removeEventListener("scroll", onScroll);
+			el.removeEventListener("scrollend", endStartVisit);
 			el.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("pointerup", onPointerUp);
+			window.removeEventListener("pointercancel", onPointerUp);
 			// Reset the handles, do not merely cancel them. `schedule` uses
 			// `pump.current` as a "already queued this frame" latch, so a handle
 			// left non-zero after its frame was cancelled makes every later
@@ -1714,7 +1843,14 @@ export function useScrollPaging({
 			if (scrollSettle.current) clearTimeout(scrollSettle.current);
 			scrollSettle.current = 0;
 		};
-	}, [containerRef, input, refreshReaderHold, schedule]);
+	}, [
+		containerRef,
+		input,
+		observeStart,
+		refreshReaderHold,
+		schedule,
+		startSlotRef,
+	]);
 
 	/*
 	 * The anchor hold, driven by the extent itself rather than by the events
@@ -1746,12 +1882,15 @@ export function useScrollPaging({
 		if (!el || !content) return;
 		const observer = new ResizeObserver(() => {
 			correctAnchor();
+			if (startVisit.current || visitedStart.current) {
+				observeStart(el, Math.abs(el.scrollTop));
+			}
 			schedule();
 		});
 		observer.observe(content);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [containerRef, correctAnchor, schedule, contentKey]);
+	}, [containerRef, correctAnchor, observeStart, schedule, contentKey]);
 
 	// Geometry the policy reads can change without any event at all — a durable
 	// page landing turns `hiddenRows` positive, exhausting the backend turns
@@ -1860,6 +1999,46 @@ export function useScrollPaging({
 								? "loading"
 								: "unproven";
 
+	// A freshly painted conversation that fits needs no empty 44px header. Once
+	// a view has used the reserve for paging, cached rows, or genuinely tall
+	// history, keep it until the view changes: taking it away on a resize or the
+	// last page could move the reader's oldest row. When a compact tail first
+	// grows past one screen the new reserve is above it, not under the tail.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: remeasure in the commit that changes the view or mounts different rows
+	useLayoutEffect(() => {
+		const el = containerRef.current;
+		const slot = startSlotRef?.current;
+		if (cachedStartReserve || (slot && slotState !== "exhausted")) {
+			reserveLocked.current = true;
+		}
+		if (!el || !slot || reserveLocked.current) {
+			setCompactStartSlot(false);
+			return;
+		}
+		const refresh = () => {
+			if (el.clientHeight <= 0 || reserveLocked.current) return;
+			if (el.scrollHeight - el.clientHeight - slot.offsetHeight > 1) {
+				reserveLocked.current = true;
+				observer.disconnect();
+			}
+			setCompactStartSlot(!reserveLocked.current);
+		};
+		const observer = new ResizeObserver(refresh);
+		observer.observe(el);
+		if (slot.parentElement) observer.observe(slot.parentElement);
+		refresh();
+		return () => observer.disconnect();
+	}, [
+		cachedStartReserve,
+		containerRef,
+		contentKey,
+		rowCount,
+		sessionKey,
+		slotState,
+		startSlotRef,
+		viewEpoch,
+	]);
+
 	/*
 	 * The completion walk's authorisation, in the module's own terms. See the
 	 * handle's docstring for why it reads the live geometry and the policy's own
@@ -1880,6 +2059,12 @@ export function useScrollPaging({
 	return {
 		layout,
 		slotState,
+		showConversationStart:
+			startMarkerEnabled &&
+			slotState === "exhausted" &&
+			!compactStartSlot &&
+			atVisitedStart,
+		compactStartSlot: compactStartSlot && slotState === "exhausted",
 		requestOlder,
 		mayAutoWalk,
 		followingTail,

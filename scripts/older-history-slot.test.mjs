@@ -378,7 +378,7 @@ test("the pane's transport reaches the slot, and the parent's status still does 
  * can never render as "Start of conversation". These cases hold the two
  * directions apart at the rendered words — the transcript's own composition,
  * not a re-statement of the rule: unproven gets the fact and the retry, proven
- * gets the end copy, and the retry is dropped while a retry cannot succeed.
+ * does not need the retry; the proven start itself waits for a reader's scroll.
  */
 test("an unproven end states not-loaded and offers the read again — never the end copy", () => {
 	const html = transcriptRender({
@@ -397,10 +397,10 @@ test("an unproven end states not-loaded and offers the read again — never the 
 	);
 });
 
-test("a proven end still states the start of the conversation", () => {
+test("a proven short transcript opens without a start marker or retry", () => {
 	const html = transcriptRender({ olderFailed: false, hydrationProven: true });
 	const text = textOf(html);
-	assert.match(text, START_OF_CONVERSATION);
+	assert.doesNotMatch(text, START_OF_CONVERSATION);
 	assert.equal(
 		UNPROVEN_FULL.test(text),
 		false,
@@ -532,6 +532,7 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 		loadingOlder = false,
 		olderFailed = false,
 		waiting = false,
+		starting = false,
 		pagingSessionId,
 		frontend = null,
 	} = {}) =>
@@ -546,6 +547,7 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 						pagingSessionId,
 						gate: null,
 						waiting,
+						starting,
 						loadingOlder,
 						olderFailed,
 						onLoadOlder: async () => true,
@@ -633,6 +635,48 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 			},
 		});
 		assert.equal(slotCount(), 1, "viewEpoch change keeps one slot");
+
+		const scroller = containerRef.current;
+		const box = scroller.querySelector("[data-lo-older-history-slot]");
+		Object.defineProperties(scroller, {
+			clientHeight: { value: 600 },
+			scrollHeight: { value: 900 },
+		});
+		Object.defineProperty(box, "offsetHeight", { value: 44 });
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		const reachTop = () => {
+			act(() => {
+				scroller.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -80 }));
+				scroller.scrollTop = -300;
+				scroller.dispatchEvent(new window.Event("scroll"));
+			});
+			assert.match(scroller.textContent, START_OF_CONVERSATION);
+			assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+			assert.equal(scroller.scrollTop, -300);
+		};
+		reachTop();
+		act(() => {
+			scroller.scrollTop = -280;
+			scroller.dispatchEvent(new window.Event("scroll"));
+		});
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+		assert.equal(scroller.scrollTop, -280);
+		reachTop();
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: false,
+				viewEpoch: 2,
+			},
+			starting: true,
+		});
+		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
+		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
+		assert.equal(scroller.scrollTop, -300, "marker dismissal must not scroll");
 
 		const duplicateKeyErrors = consoleErrors.filter((line) =>
 			DUPLICATE_KEY_WARNING.test(line),
