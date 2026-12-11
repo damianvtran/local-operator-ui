@@ -509,8 +509,233 @@ const stateOf = (cdp) =>
  viewport:{width:window.innerWidth,height:window.innerHeight},
  glass:document.documentElement.dataset.glass,
  covered:[...document.querySelectorAll('[data-tour-tag="chat-column"], [data-ask-covered-content]')].map(e=>({tag:e.hasAttribute('data-ask-covered-content')?'fleet-covered':'chat-column',inert:Boolean(e.closest('[inert]'))})),
- bounds:[...document.querySelectorAll('[data-drawer-read-view], [data-drawer-updates], [data-ask-drawer], [data-ask-scrim], [data-tour-tag="ask-drawer-slot"], [data-tour-tag="pane-row"], [data-panel-rail-host]')].map(e=>{const r=e.getBoundingClientRect();const name=e.dataset.drawerReadView??e.dataset.askDrawer??(e.hasAttribute('data-ask-scrim')?'scrim':e.hasAttribute('data-drawer-updates')?'updates':e.dataset.tourTag??(e.hasAttribute('data-panel-rail-host')?'rail':'unknown'));return {selector:name,x:r.x,y:r.y,width:r.width,height:r.height,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,scrollLeft:e.scrollLeft,mode:e.dataset.askMode,glass:e.hasAttribute('data-glass-region')}})
+ bounds:[...document.querySelectorAll('[data-drawer-read-view], [data-drawer-updates], [data-ask-drawer], [data-ask-scrim], [data-tour-tag="ask-fleet-slot"], [data-tour-tag="fleet-pane-row"], [data-tour-tag="ask-drawer-slot"], [data-tour-tag="pane-row"], [data-panel-rail-host]')].map(e=>{const r=e.getBoundingClientRect();const name=e.dataset.drawerReadView??e.dataset.askDrawer??(e.hasAttribute('data-ask-scrim')?'scrim':e.hasAttribute('data-drawer-updates')?'updates':e.dataset.tourTag??(e.hasAttribute('data-panel-rail-host')?'rail':'unknown'));return {selector:name,x:r.x,y:r.y,width:r.width,height:r.height,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,scrollLeft:e.scrollLeft,mode:e.dataset.askMode,glass:e.hasAttribute('data-glass-region')}})
 }))()`);
+
+/*
+ * THE PANE'S OWN BOX, IN EVERY FRAME THE MATRIX CAPTURES (design review round 2,
+ * D8). The narrow axis asserted its segments and its viewport and never the pane,
+ * so a frame whose drawer hung 24 CSS px outside a 500 px window passed the narrow
+ * step - and because the pane was never measured, the two captures of that one
+ * state could disagree with nothing in the scene to say which was right. A pane is
+ * inside the window or it is a defect, at every width and in both directions, so
+ * this is asserted on the way into the receipt rather than in one leg.
+ *
+ * FOUR CLAIMS, each with its own message because each fails for its own reason:
+ *   1. the drawer's border box lies fully inside the viewport horizontally;
+ *   2. nothing inside it spills sideways (scrollWidth == clientWidth);
+ *   3. an OVERLAY pane is flush with its pinning row's inline end - it covers
+ *      the row it is pinned to, so a gap or an overhang means the pane was placed
+ *      by something other than the row (asserted unconditionally, including after
+ *      PR #2282 retired the right PanelRail);
+ *   4. the row it is pinned to is not scrolled - the mechanism that moved it, since
+ *      an `overflow-hidden` row keeps a horizontal range from the conversation's
+ *      480 px floor inside a narrower row and a `scrollIntoView` inside it spends
+ *      it. Both `fleet-pane-row` (`chat-layout.tsx`) and `pane-row`
+ *      (`chat-content.tsx`) now clip rather than scroll, so this is the assertion
+ *      that fails if either clip is ever reverted to `hidden`.
+ */
+export function assertPaneBox(state, label) {
+	const viewport = state.viewport;
+	const drawer = state.bounds.find(
+		(box) => box.selector === "fleet" || box.selector === "session",
+	);
+	const scope = drawer?.selector;
+	const paneSelector = scope === "fleet" ? "ask-fleet-slot" : "ask-drawer-slot";
+	const rowSelector = scope === "fleet" ? "fleet-pane-row" : "pane-row";
+	const pane = state.bounds.find((box) => box.selector === paneSelector);
+	assert.ok(
+		pane && drawer,
+		`${label}: the drawer slot (${paneSelector}) and the drawer's own box must both be in the receipt`,
+	);
+	for (const box of [pane, drawer])
+		assert.ok(
+			box.x >= -0.5 && box.x + box.width <= viewport.width + 0.5,
+			`${label}: the ${box.selector} box must lie fully within the viewport horizontally - x ${box.x} w ${box.width} ends at ${box.x + box.width} in a ${viewport.width}px viewport`,
+		);
+	for (const box of [pane, drawer])
+		assert.ok(
+			box.scrollWidth <= box.clientWidth + 1,
+			`${label}: the ${box.selector} box must not spill its own content - scrollWidth ${box.scrollWidth} > clientWidth ${box.clientWidth}`,
+		);
+	const row = state.bounds.find((box) => box.selector === rowSelector);
+	assert.ok(
+		row,
+		`${label}: the ${rowSelector} pinning row must be in the receipt`,
+	);
+	assert.equal(
+		row.scrollLeft,
+		0,
+		`${label}: the row the pane is pinned to (${rowSelector}) must not be scrolled - scrollLeft ${row.scrollLeft} translates the pinned overlay out of the window`,
+	);
+	if (rowSelector !== "pane-row") {
+		const innerRow = state.bounds.find((box) => box.selector === "pane-row");
+		if (innerRow)
+			assert.equal(
+				innerRow.scrollLeft,
+				0,
+				`${label}: the inner pane-row must not be scrolled - scrollLeft ${innerRow.scrollLeft}`,
+			);
+	}
+	/*
+	 * THE COVERED CONTENT IS INERT EXACTLY WHILE THE SHEET IS UP (review round 1,
+	 * M1/m5), read through ANCESTORS: the fleet mount inerts its `display: contents`
+	 * wrapper (`[data-ask-covered-content]`), so `.inert` on the chat column itself
+	 * is false while `e.closest('[inert]')` is true for BOTH `fleet-covered` and
+	 * `chat-column` inside it. A docked pane leaves both live.
+	 */
+	const covered = state.covered ?? [];
+	const expectedCovered =
+		scope === "fleet"
+			? covered.filter(
+					(box) => box.tag === "fleet-covered" || box.tag === "chat-column",
+				)
+			: covered.filter((box) => box.tag === "chat-column");
+	const primaryCovered = scope === "fleet" ? "fleet-covered" : "chat-column";
+	assert.ok(
+		expectedCovered.some((box) => box.tag === primaryCovered),
+		`${label}: ${primaryCovered} must be in the receipt for ${scope} scope`,
+	);
+	for (const box of expectedCovered) {
+		assert.equal(
+			box.inert,
+			pane.mode === "overlay",
+			`${label}: ${box.tag} must be inert exactly while the sheet is up - got ${box.inert} in ${pane.mode}`,
+		);
+	}
+	if (pane.mode !== "overlay") return;
+	/*
+	 * THE SHEET'S OWN GEOMETRY (2026-11-03), on every overlay frame: it never draws
+	 * wider than the row it is pinned to, and the strip it leaves is the scrim -
+	 * present exactly while there is a strip to press, and covering the ROW (the
+	 * sidebar is outside it). A sheet that filled the row again would be the
+	 * `inset-0` cover the operator reported.
+	 */
+	assert.ok(
+		pane.width <= row.width + 0.5,
+		`${label}: the sheet must not draw wider than its row - pane ${pane.width}, row ${row.width}`,
+	);
+	const scrim = state.bounds.find((box) => box.selector === "scrim");
+	const strip = row.width - pane.width;
+	if (strip > 0.5) {
+		assert.ok(
+			scrim,
+			`${label}: an overlay sheet that leaves ${strip}px of conversation must draw the scrim that closes it`,
+		);
+		assert.ok(
+			Math.abs(scrim.width - row.width) <= 0.5,
+			`${label}: the scrim covers the pane ROW, not the window - scrim ${scrim.width}, row ${row.width}`,
+		);
+	} else {
+		assert.equal(
+			scrim,
+			undefined,
+			`${label}: no strip means no scrim - a 0px press target would be invisible`,
+		);
+	}
+	/*
+	 * THE GROUND IS OPAQUE. The sheet is the one drawer presentation drawn over the
+	 * transcript, and the glass marker is a translucent ground: it drops the marker
+	 * so `bg-elevated` paints.
+	 */
+	const drawerBoxes = state.bounds.filter(
+		(box) => box.selector === "session" || box.selector === "fleet",
+	);
+	for (const drawerBox of drawerBoxes)
+		assert.equal(
+			drawerBox.glass,
+			false,
+			`${label}: the overlay drawer must not wear the glass region marker (selector ${drawerBox.selector})`,
+		);
+	/*
+	 * THE SHEET IS PINNED TO ITS ROW'S INLINE END on every overlay frame —
+	 * asserted unconditionally even with the right PanelRail retired (#2282). When
+	 * a rail is present on a mount, only the 8px inset frame gutter may separate
+	 * the row from the rail.
+	 */
+	const INSET_GUTTER_PX = 8;
+	const paneEdge = state.dir === "rtl" ? pane.x : pane.x + pane.width;
+	const rowEdge = state.dir === "rtl" ? row.x : row.x + row.width;
+	assert.ok(
+		Math.abs(paneEdge - rowEdge) <= 0.5,
+		`${label}: an overlay pane must sit flush with its row's inline end - pane inline end ${paneEdge}, row inline end ${rowEdge} (dir ${state.dir})`,
+	);
+	const rail = state.bounds.find((box) => box.selector === "rail");
+	if (!rail || rail.width === 0) return;
+	const railEdge = state.dir === "rtl" ? rail.x + rail.width : rail.x;
+	const gutter = Math.abs(rowEdge - railEdge);
+	assert.ok(
+		gutter <= 0.5 || Math.abs(gutter - INSET_GUTTER_PX) <= 0.5,
+		`${label}: only the inset frame's ${INSET_GUTTER_PX}px gutter may separate the pane row from the rail - row inline end ${rowEdge}, rail inner edge ${railEdge}, gap ${gutter} (dir ${state.dir})`,
+	);
+}
+
+/**
+ * Open the right-slot Asks/Updates drawer through the real conversation header
+ * overflow menu (`[data-conversation-actions]` -> `[role="menuitem"][data-header-all-asks]`).
+ *
+ * PR #2282 retired `[data-tour-tag="ask-pane-trigger"]` and kept `FleetAskDrawer`
+ * in `ChatLayout` as the host of the conversation `Updates` tab. Guarding on an
+ * already-mounted drawer prevents toggling it closed while `currentSessionId`
+ * hydrates `[data-drawer-tab="updates"]`.
+ */
+export async function openDrawerViaHeaderMenu(
+	cdp,
+	{
+		selectUpdates = false,
+		drawerLabel = "ask drawer",
+		wait = until,
+		press = click,
+	} = {},
+) {
+	await wait(
+		() =>
+			cdp.evaluate(
+				`Boolean(document.querySelector('[data-drawer-tab="updates"], [data-ask-drawer], [data-conversation-actions]'))`,
+			),
+		"conversation header actions",
+	);
+	if (
+		!(await cdp.evaluate(
+			`Boolean(document.querySelector('[data-drawer-tab="updates"], [data-ask-drawer]'))`,
+		))
+	) {
+		if (
+			!(await cdp.evaluate(
+				`Boolean(document.querySelector('[role="menuitem"][data-header-all-asks]'))`,
+			))
+		)
+			await press(cdp, "[data-conversation-actions]");
+		await wait(
+			() =>
+				cdp.evaluate(
+					`Boolean(document.querySelector('[role="menuitem"][data-header-all-asks]'))`,
+				),
+			"header all-asks menu item",
+		);
+		await press(cdp, '[role="menuitem"][data-header-all-asks]');
+		await wait(
+			() =>
+				cdp.evaluate(`Boolean(document.querySelector('[data-ask-drawer]'))`),
+			drawerLabel,
+		);
+	}
+	if (selectUpdates) {
+		await wait(
+			() =>
+				cdp.evaluate(
+					`Boolean(document.querySelector('[data-drawer-tab="updates"]'))`,
+				),
+			"drawer updates tab",
+		);
+		if (
+			!(await cdp.evaluate(
+				`document.querySelector('[data-drawer-tab="updates"]')?.getAttribute('aria-selected') === 'true'`,
+			))
+		)
+			await press(cdp, '[data-drawer-tab="updates"]');
+	}
+}
 
 /** Uses actual UI actions, real foreground guard, real HTTP receipts and store readback. */
 export async function runDrawerRemediationScene({
@@ -527,145 +752,6 @@ export async function runDrawerRemediationScene({
 		nodeCdp.evaluate(
 			`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.setContentSize(1000,900);w.webContents.setZoomFactor(${factor});return {zoom:w.webContents.getZoomFactor(),size:w.getContentSize()}})()`,
 		);
-	/*
-	 * THE PANE'S OWN BOX, IN EVERY FRAME THE MATRIX CAPTURES (design review round 2,
-	 * D8). The narrow axis asserted its segments and its viewport and never the pane,
-	 * so a frame whose drawer hung 24 CSS px outside a 500 px window passed the narrow
-	 * step - and because the pane was never measured, the two captures of that one
-	 * state could disagree with nothing in the scene to say which was right. A pane is
-	 * inside the window or it is a defect, at every width and in both directions, so
-	 * this is asserted on the way into the receipt rather than in one leg.
-	 *
-	 * FOUR CLAIMS, each with its own message because each fails for its own reason:
-	 *   1. the drawer's border box lies fully inside the viewport horizontally;
-	 *   2. nothing inside it spills sideways (scrollWidth == clientWidth);
-	 *   3. an OVERLAY pane is flush with the rail's inner edge - it covers the row it
-	 *      is pinned to, and that row's inline end IS the rail's inner edge, so a gap
-	 *      or an overhang means the pane was placed by something other than the row;
-	 *   4. the row it is pinned to is not scrolled - the mechanism that moved it, since
-	 *      an `overflow-hidden` row keeps a horizontal range from the conversation's
-	 *      480 px floor inside a 456 px row and a `scrollIntoView` inside it spends it.
-	 *      The row now clips rather than scrolls (`chat-content.tsx`), so this is the
-	 *      assertion that would fail if that clip were ever reverted to `hidden`.
-	 */
-	const assertPaneBox = (state, label) => {
-		const viewport = state.viewport;
-		const pane = state.bounds.find((box) => box.selector === "ask-drawer-slot");
-		const drawer = state.bounds.find((box) => box.selector === "session");
-		assert.ok(
-			pane && drawer,
-			`${label}: the drawer slot and the drawer's own box must both be in the receipt`,
-		);
-		for (const box of [pane, drawer])
-			assert.ok(
-				box.x >= -0.5 && box.x + box.width <= viewport.width + 0.5,
-				`${label}: the ${box.selector} box must lie fully within the viewport horizontally - x ${box.x} w ${box.width} ends at ${box.x + box.width} in a ${viewport.width}px viewport`,
-			);
-		for (const box of [pane, drawer])
-			assert.ok(
-				box.scrollWidth <= box.clientWidth + 1,
-				`${label}: the ${box.selector} box must not spill its own content - scrollWidth ${box.scrollWidth} > clientWidth ${box.clientWidth}`,
-			);
-		const row = state.bounds.find((box) => box.selector === "pane-row");
-		assert.ok(row, `${label}: the pane row must be in the receipt`);
-		assert.equal(
-			row.scrollLeft,
-			0,
-			`${label}: the row the pane is pinned to must not be scrolled - scrollLeft ${row.scrollLeft} translates the pinned overlay out of the window`,
-		);
-		/*
-		 * THE COVERED CONTENT IS INERT EXACTLY WHILE THE SHEET IS UP (review round 1,
-		 * M1/m5), read through ANCESTORS: the fleet mount inerts a `display: contents`
-		 * wrapper, so `.inert` on the chat column itself is false even though every
-		 * stop inside it is inert. A docked pane leaves it live.
-		 */
-		const scope = state.bounds.find(
-			(box) => box.selector === "session" || box.selector === "fleet",
-		)?.selector;
-		for (const box of state.covered ?? []) {
-			/* Each scope covers its own thing: the session its chat column, the
-			 * fleet the shell's wrapper (which exists on every route but is only
-			 * inert for the fleet sheet). */
-			const coveredHere =
-				scope === "fleet"
-					? box.tag === "fleet-covered"
-					: box.tag === "chat-column";
-			if (!coveredHere) continue;
-			assert.equal(
-				box.inert,
-				pane.mode === "overlay",
-				`${label}: ${box.tag} must be inert exactly while the sheet is up - got ${box.inert} in ${pane.mode}`,
-			);
-		}
-		if (pane.mode !== "overlay") return;
-		/*
-		 * THE SHEET'S OWN GEOMETRY (2026-11-03), on every overlay frame: it never draws
-		 * wider than the row it is pinned to, and the strip it leaves is the scrim -
-		 * present exactly while there is a strip to press, and covering the ROW (the
-		 * sidebar and the rail are outside it). A sheet that filled the row again would
-		 * be the `inset-0` cover the operator reported.
-		 */
-		assert.ok(
-			pane.width <= row.width + 0.5,
-			`${label}: the sheet must not draw wider than its row - pane ${pane.width}, row ${row.width}`,
-		);
-		const scrim = state.bounds.find((box) => box.selector === "scrim");
-		const strip = row.width - pane.width;
-		if (strip > 0.5) {
-			assert.ok(
-				scrim,
-				`${label}: an overlay sheet that leaves ${strip}px of conversation must draw the scrim that closes it`,
-			);
-			assert.ok(
-				Math.abs(scrim.width - row.width) <= 0.5,
-				`${label}: the scrim covers the pane ROW, not the window - scrim ${scrim.width}, row ${row.width}`,
-			);
-		} else {
-			assert.equal(
-				scrim,
-				undefined,
-				`${label}: no strip means no scrim - a 0px press target would be invisible`,
-			);
-		}
-		/*
-		 * THE GROUND IS OPAQUE. The sheet is the one drawer presentation drawn over the
-		 * transcript, and the glass marker is a translucent ground: it drops the marker
-		 * so `bg-elevated` paints.
-		 */
-		const drawerBoxes = state.bounds.filter(
-			(box) => box.selector === "session" || box.selector === "fleet",
-		);
-		for (const drawerBox of drawerBoxes)
-			assert.equal(
-				drawerBox.glass,
-				false,
-				`${label}: the overlay drawer must not wear the glass region marker (selector ${drawerBox.selector})`,
-			);
-		const rail = state.bounds.find((box) => box.selector === "rail");
-		if (!rail || rail.width === 0) return;
-		/*
-		 * THE SHEET IS PINNED TO ITS ROW'S INLINE END, and only a frame gutter sits
-		 * between that row and the rail. Since the shared inset (PR #2043) the row
-		 * lives inside the workspace frame, which keeps an 8px logical gutter from
-		 * the shell's panel rail (docs/branding.md, "Shared inset for primary pages"); a mount outside
-		 * the frame still abuts the rail. So the claim is two readings: the pane is
-		 * flush with the row, and the row-to-rail gap is either nothing or exactly
-		 * that gutter - a sheet floating anywhere else still fails.
-		 */
-		const INSET_GUTTER_PX = 8;
-		const paneEdge = state.dir === "rtl" ? pane.x : pane.x + pane.width;
-		const rowEdge = state.dir === "rtl" ? row.x : row.x + row.width;
-		const railEdge = state.dir === "rtl" ? rail.x + rail.width : rail.x;
-		assert.ok(
-			Math.abs(paneEdge - rowEdge) <= 0.5,
-			`${label}: an overlay pane must sit flush with its row's inline end - pane inline end ${paneEdge}, row inline end ${rowEdge} (dir ${state.dir})`,
-		);
-		const gutter = Math.abs(rowEdge - railEdge);
-		assert.ok(
-			gutter <= 0.5 || Math.abs(gutter - INSET_GUTTER_PX) <= 0.5,
-			`${label}: only the inset frame's ${INSET_GUTTER_PX}px gutter may separate the pane row from the rail - row inline end ${rowEdge}, rail inner edge ${railEdge}, gap ${gutter} (dir ${state.dir})`,
-		);
-	};
 	const capture = async (label) => {
 		const state = await stateOf(cdp);
 		assertPaneBox(state, `drawer-${label}`);
@@ -685,20 +771,7 @@ export async function runDrawerRemediationScene({
 		await cdp.evaluate(
 			`(location.hash=${JSON.stringify(`#/chat/${fixture.session}`)})`,
 		);
-		await until(
-			() =>
-				cdp.evaluate(
-					`Boolean(document.querySelector('[data-tour-tag="ask-pane-trigger"]'))`,
-				),
-			"conversation rail",
-		);
-		if (
-			!(await cdp.evaluate(
-				`Boolean(document.querySelector('[data-drawer-tab="updates"]'))`,
-			))
-		)
-			await click(cdp, '[data-tour-tag="ask-pane-trigger"]');
-		await click(cdp, '[data-drawer-tab="updates"]');
+		await openDrawerViaHeaderMenu(cdp, { selectUpdates: true });
 	};
 	/*
 	 * HAND THE REEL BACK DRAWN, NOT MERELY REQUESTED (review round 6, R6-1).
@@ -1117,19 +1190,26 @@ export async function runDrawerRemediationScene({
 		 * frame, so the two states are checked by the same rule the frames carry.
 		 */
 		const sheetUp = await stateOf(cdp);
-		assert.ok(
-			sheetUp.bounds.some(
-				(box) => box.selector === "ask-drawer-slot" && box.mode === "overlay",
-			),
+		const activeSlot = (state) =>
+			state.bounds.find(
+				(box) =>
+					box.selector === "ask-fleet-slot" ||
+					box.selector === "ask-drawer-slot",
+			);
+		assert.equal(
+			activeSlot(sheetUp)?.mode,
+			"overlay",
 			"the inert round starts from the sheet's overlay frame",
 		);
-		/* This scene is the SESSION scope: its covered element is the chat column. */
+		/* Fleet scope inerts `[data-ask-covered-content]` (`fleet-covered`), which
+		 * encloses `chat-column` so both report `inert === true` via `closest('[inert]')`. */
 		const coveredUp = (sheetUp.covered ?? []).filter(
-			(box) => box.tag === "chat-column",
+			(box) => box.tag === "fleet-covered" || box.tag === "chat-column",
 		);
 		assert.ok(
-			coveredUp.length > 0,
-			"the inert round needs the covered chat column in the receipt",
+			coveredUp.some((box) => box.tag === "fleet-covered") &&
+				coveredUp.some((box) => box.tag === "chat-column"),
+			"the inert round needs both fleet-covered and chat-column in the receipt",
 		);
 		for (const box of coveredUp)
 			assert.equal(
@@ -1138,7 +1218,7 @@ export async function runDrawerRemediationScene({
 				`${box.tag} must be inert while the sheet is up`,
 			);
 		/* Back to 1x before the press: the X must be a hit-testable control, and the row
-		 * is still 696px at 1000x900 (overlay), so the claim the round is about holds. */
+		 * is still overlay at 1000x900, so the claim the round is about holds. */
 		await zoomTo(1);
 		await pause(300);
 		await click(cdp, '[data-tour-tag="close-asks-button"]');
@@ -1146,9 +1226,15 @@ export async function runDrawerRemediationScene({
 			() => cdp.evaluate(`!document.querySelector('[data-ask-drawer]')`),
 			"ask drawer closed",
 		);
-		for (const box of ((await stateOf(cdp)).covered ?? []).filter(
-			(entry) => entry.tag === "chat-column",
-		))
+		const coveredClosed = ((await stateOf(cdp)).covered ?? []).filter(
+			(entry) => entry.tag === "fleet-covered" || entry.tag === "chat-column",
+		);
+		assert.ok(
+			coveredClosed.some((box) => box.tag === "fleet-covered") &&
+				coveredClosed.some((box) => box.tag === "chat-column"),
+			"the closed inert check needs both fleet-covered and chat-column in the receipt",
+		);
+		for (const box of coveredClosed)
 			assert.equal(
 				box.inert,
 				false,
@@ -1158,17 +1244,13 @@ export async function runDrawerRemediationScene({
 			`(()=>{const e=process.mainModule.require('electron');const w=e.BrowserWindow.getAllWindows()[0];w.webContents.setZoomFactor(1);w.setContentSize(1500,900);return true})()`,
 		);
 		await pause(400);
-		await click(cdp, '[data-tour-tag="ask-pane-trigger"]');
-		await until(
-			() =>
-				cdp.evaluate(`Boolean(document.querySelector('[data-ask-drawer]'))`),
-			"ask drawer reopened docked",
-		);
+		await openDrawerViaHeaderMenu(cdp, {
+			drawerLabel: "ask drawer reopened docked",
+		});
 		const dockedFrame = await capture("inert-docked");
-		assert.ok(
-			dockedFrame.bounds.some(
-				(box) => box.selector === "ask-drawer-slot" && box.mode === "docked",
-			),
+		assert.equal(
+			activeSlot(dockedFrame)?.mode,
+			"docked",
 			"a 1500px window must dock the drawer, so the round proves the mode flip",
 		);
 		receipt.result = "PASS";

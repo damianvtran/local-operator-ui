@@ -775,7 +775,6 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 		onOpenCodeReview,
 		onToggleAsks,
 		onToggleFleetAsks,
-		asksScope = "session",
 		fleetAsksCount = 0,
 		openAsksCount = 0,
 		runDetails = null,
@@ -882,10 +881,16 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 		}, [renaming]);
 
 		const fleetAsksHandler = onToggleFleetAsks ?? onToggleAsks;
-		const showFleetAsksItem = Boolean(
-			fleetAsksHandler &&
-				(asksScope === "fleet" || !sessionId || fleetAsksCount > 0),
-		);
+		/*
+		 * Keep the `All asks` door reachable in the `...` overflow menu whenever a
+		 * handler is wired, even when `fleetAsksCount === 0` on a live conversation.
+		 * `FleetAskDrawer` now also hosts the conversation's `Updates` / Read-history
+		 * tab, and `OverviewAsksSection` hides itself when open asks and unread
+		 * updates are both zero — hiding this row would leave zero clickable UI door
+		 * to view Read history or recover cold-load/error states. Resting header
+		 * chrome is unchanged and the row reuses existing `ui.chat.header.all_asks`.
+		 */
+		const showFleetAsksItem = Boolean(fleetAsksHandler);
 		const hasStatePill = Boolean(
 			(temporaryEnabled && (temporaryDraft || temporaryInfoShown)) ||
 				(archiveEnabled && archived),
