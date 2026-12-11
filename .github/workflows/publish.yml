@@ -643,9 +643,13 @@ jobs:
         # that decides whether a release is promotable, and its consumer is the exit
         # status. `pnpm --silent` for the reason given on the notarization step — the
         # banner would otherwise stand in for the report a gate that never ran
-        # cannot produce. `LOCAL_OPERATOR_UI_VERIFY_JOBS=4` verifies the 6
-        # independent artifacts (2 apps, 2 DMGs, 2 ZIPs) concurrently across
-        # isolated child workers while preserving canonical output and all checks.
+        # cannot produce. `LOCAL_OPERATOR_UI_VERIFY_JOBS=4` verifies native
+        # artifacts concurrently across isolated child workers while
+        # `verify-macos-artifacts.mjs` serializes Rosetta-translated
+        # (`x64`-on-`arm64`) artifact workers (at most 1 active translated
+        # worker at a time) so concurrent `oahd`/`syspolicyd` contention does
+        # not trip the 300s `app-spawn` bound, preserving canonical output and
+        # all checks.
         env:
           LOCAL_OPERATOR_UI_VERIFY_JOBS: "4"
         run: bash scripts/require-report.sh "macOS artifact verification" pnpm --silent verify-macos-artifacts
