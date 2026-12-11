@@ -6585,6 +6585,7 @@ export type MessageParams = {
 	"ui.chat.header.overview_show": undefined;
 	"ui.chat.header.overview_with_detail": { detail: string };
 	"ui.chat.header.pin_tab": undefined;
+	"ui.chat.header.rename_automatically": undefined;
 	"ui.chat.header.rename_conversation": undefined;
 	"ui.chat.header.restore_conversation": undefined;
 	"ui.chat.header.saving_conversation_name": undefined;

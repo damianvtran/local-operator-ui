@@ -285,6 +285,8 @@ type BridgeOptions = {
 	 * state so the save frame's title IS the submitted value.
 	 */
 	onRename?: (name: string) => void;
+	/** Mock owner title for `--refresh`; unset simulates an owner warning. */
+	generatedTitle?: string;
 };
 
 /**
@@ -302,6 +304,7 @@ const installBridge = ({
 	teams = TEAMS,
 	teamsList = "rows",
 	onRename,
+	generatedTitle,
 }: BridgeOptions = {}) => {
 	/*
 	 * The strict-host capability record is module state that outlives a story, so
@@ -365,6 +368,20 @@ const installBridge = ({
 				 * the same moment the canonical stream would repaint the title in
 				 * the app.
 				 */
+				if (request.command === "rename" && request.args === "--refresh") {
+					if (generatedTitle) onRename?.(generatedTitle);
+					return ok({
+						command: request.command,
+						result: {
+							kind: "notice",
+							text: generatedTitle
+								? `Title refreshed: ${generatedTitle}`
+								: "The session is still starting…",
+							style: generatedTitle ? "info" : "warning",
+							data: {},
+						},
+					});
+				}
 				if (request.command === "rename" && onRename) {
 					onRename(request.args ?? "");
 				}
@@ -1242,9 +1259,16 @@ export const NoSettableAgent: Story = {
  * stateful: `useState` + a bridge callback is exactly the pair the app's stream
  * subscription is, at story scale.
  */
-const RenameInlineBand = () => {
+const RenameInlineBand = ({
+	holdCommandMs,
+	refuseRefresh = false,
+}: { holdCommandMs?: number; refuseRefresh?: boolean }) => {
 	const [name, setName] = useState("Install the pinned uv on Windows");
-	installBridge({ onRename: setName });
+	installBridge({
+		onRename: setName,
+		holdCommandMs,
+		generatedTitle: refuseRefresh ? undefined : "Windows uv setup",
+	});
 	return (
 		<Band>
 			<ChatHeader
@@ -1260,6 +1284,14 @@ const RenameInlineBand = () => {
 
 export const RenameInline: Story = {
 	render: () => <RenameInlineBand />,
+};
+
+export const RenameAutomatic: Story = {
+	render: () => <RenameInlineBand holdCommandMs={6000} />,
+};
+
+export const RenameAutomaticRefused: Story = {
+	render: () => <RenameInlineBand refuseRefresh />,
 };
 
 /**

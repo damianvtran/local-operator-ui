@@ -25,6 +25,7 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
+	Tooltip,
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -41,7 +42,11 @@ import {
 	resolveDrawnRightSlotPane,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import { showErrorToast, showWarningToast } from "@shared/utils/toast-manager";
+import {
+	showErrorToast,
+	showInfoToast,
+	showWarningToast,
+} from "@shared/utils/toast-manager";
 import {
 	Archive,
 	ArchiveRestore,
@@ -62,6 +67,7 @@ import {
 	PanelRightClose,
 	Pencil,
 	Rows3,
+	Sparkles,
 	SquareTerminal,
 	Trash2,
 	X,
@@ -113,6 +119,10 @@ import {
 	resolveOverviewDisplayMode,
 } from "./overview/overview-card-layout";
 import type { McpServerRow, RunDetails } from "./run-details/run-detail-model";
+import {
+	startTitleRefresh,
+	useTitleRefreshPending,
+} from "./title-refresh-command";
 
 const EMPTY_MCP_SERVERS: readonly McpServerRow[] = [];
 
@@ -825,6 +835,10 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 
 		const renameCommand = useSessionCommand(renameSessionId ?? "");
 		const renameSaving = renameCommand.busy;
+		const titleRefreshing = useTitleRefreshPending(renameSessionId);
+		const automaticRenameLabel = titleRefreshing
+			? t("ui.chat.slash.dispatch.refreshing_title")
+			: t("ui.chat.header.rename_automatically");
 		const [renaming, setRenaming] = useState(false);
 		const [renameDraft, setRenameDraft] = useState("");
 		const [renameWidth, setRenameWidth] = useState<number | null>(null);
@@ -871,6 +885,19 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 			}
 			if (result.tone === "warning") showWarningToast(result.text);
 			if (renamePhaseRef.current === "saving") closeRename(restoreFocus);
+		};
+
+		const refreshTitle = async (button: HTMLButtonElement) => {
+			if (!renameSessionId || renamePhaseRef.current !== "closed") return;
+			const request = startTitleRefresh(renameSessionId);
+			if (!request) return;
+			const { text, tone } = await request;
+			// If the title cluster now belongs to another conversation, don't
+			// announce the old conversation's receipt over the new one.
+			if (!text || !button.isConnected) return;
+			if (tone === "error") showErrorToast(text);
+			else if (tone === "warning") showWarningToast(text);
+			else showInfoToast(text);
 		};
 
 		useEffect(() => {
@@ -1023,6 +1050,40 @@ export const ChatHeader: FC<ChatHeaderProps> = memo(
 								</button>
 							) : renameSlotReserved ? (
 								<span aria-hidden="true" className={cn("size-5 shrink-0")} />
+							) : null}
+							{renameSessionId ? (
+								<Tooltip
+									key={renameSessionId}
+									content={automaticRenameLabel}
+									side="bottom"
+									disableHoverableContent
+								>
+									<button
+										type="button"
+										data-header-rename-automatic=""
+										aria-label={automaticRenameLabel}
+										aria-busy={titleRefreshing || undefined}
+										aria-disabled={titleRefreshing || renaming || undefined}
+										onMouseDown={(event) => {
+											if (renaming) event.preventDefault();
+										}}
+										onClick={(event) => void refreshTitle(event.currentTarget)}
+										className={cn(
+											"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-xs text-ink-dim",
+											"aria-disabled:cursor-default hover:text-ink-muted",
+											!titleRefreshing &&
+												"pointer-events-none opacity-0 group-hover/title:pointer-events-auto group-hover/title:opacity-100 group-focus-within/title:pointer-events-auto group-focus-within/title:opacity-100",
+										)}
+									>
+										{titleRefreshing ? (
+											<Spinner size="xs" />
+										) : (
+											<Sparkles className={cn("size-3.5")} aria-hidden="true" />
+										)}
+									</button>
+								</Tooltip>
+							) : renameSlotReserved ? (
+								<span aria-hidden="true" className={cn("size-6 shrink-0")} />
 							) : null}
 						</span>
 						{hasStatePill ? (

@@ -91,6 +91,13 @@
 		"note": "Screen-reader and pointer users only: the control is the same pencil glyph the row shows at rest, now acting as the cancel. It appears only while the rename field is open.",
 		"placeholders": {}
 	},
+	"ui.chat.header.rename_automatically": {
+		"role": "icon-button tooltip on hover or keyboard focus, and accessible name",
+		"tone": "short action phrase, sentence case, no trailing punctuation",
+		"length": "One short line where space permits.",
+		"note": "The sparkles button generates a new title from the conversation's content. The adjacent pencil opens the manual rename field instead.",
+		"placeholders": {}
+	},
 	"ui.chat.header.rename_conversation": {
 		"role": "accessible name and tooltip of the header control that opens the conversation-name field",
 		"tone": "verb phrase, sentence case, no trailing punctuation",

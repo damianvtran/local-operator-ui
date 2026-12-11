@@ -151,6 +151,7 @@ const KIND = /kind: "([\w-]+)"/;
 const INLINE_SOURCE = /source: "([\w-]+)"/;
 const NAME_THEN_MESSAGE = /nameThenMessage: (true|false)/;
 const RUNS = /runs: (true|false)/;
+const RUNS_BARE = /runsBare: true/;
 /*
  * `[\w-]+` for the same reason `INLINE_SOURCE` is hyphen-tolerant: a capability
  * key is a snake_case word (`provider_catalogue`, `mcp_catalog`), and `\w`
@@ -196,6 +197,7 @@ function registryEntry(id) {
 					source,
 					nameThenMessage: NAME_THEN_MESSAGE.exec(block)?.[1] === "true",
 					runs: RUNS.exec(block)?.[1] === "true",
+					runsBare: RUNS_BARE.test(block),
 					requires: REQUIRES.exec(block)?.[1],
 				}
 			: undefined,
@@ -1568,6 +1570,15 @@ test("a source whose rows can destroy something never runs on a click", () => {
 	);
 });
 
+test("a bare rename command pick runs the manual form, not the flag list", () => {
+	assert.equal(
+		registryEntry("session.rename")?.inline?.source,
+		"title-refresh",
+	);
+	assert.equal(flagTokenDraws("title-refresh", ""), false);
+	assert.equal(pickRuns("session.rename"), true);
+});
+
 test("a list-bearing command completes and never runs", () => {
 	for (const [id, source] of [
 		// The sessionless lists: same rule, same resolved entry.
@@ -1579,15 +1590,6 @@ test("a list-bearing command completes and never runs", () => {
 		["session.approvals", "approvals"],
 		// `/theme`: an inline list whose apply path is a dialog (`runs: false`).
 		["appearance", "theme"],
-		/*
-		 * `/rename`: the row is `/rename`'s flag list, and its argument pick DOES run
-		 * (`runs: true`) — see the click-runs case below. What is asserted HERE is the
-		 * other half: a pick of the COMMAND row only completes the word and opens the
-		 * list, because the list IS the gesture that has to open. Without that,
-		 * clicking `/rename` in the command list would fire a bare `rename` and clear
-		 * the box instead of offering the flag row.
-		 */
-		["session.rename", "title-refresh"],
 	]) {
 		assert.equal(registryEntry(id)?.inline?.source, source, id);
 		assert.equal(pickRuns(id), false, id);

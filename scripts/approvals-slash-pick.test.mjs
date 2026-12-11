@@ -5,14 +5,9 @@ import { build, transform } from "esbuild";
 import { JSDOM } from "jsdom";
 
 /*
- * The busy-send delivery path, driven through the SHIPPED composer.
- *
- * Source-regex "wiring" tests pin that the Enter sites call `sendKeyOf`; this
- * file mounts the real `MessageInput`, types text and presses a bound chord,
- * and asserts what the composer handed the page: the `delivery` option. The
- * store half — `admitChatDraft` putting `delivery` on the `sessions.message`
- * body — is the same real path `busy-delivery-desktop.test.mjs` drives, so
- * together they prove chord press -> page -> body without a DOM-only claim.
+ * Slash picks driven through the shipped `MessageInput` in an isolated DOM.
+ * Approval cases count composer dispatches. Rename also mounts the real
+ * dispatcher, picker outlet and header; only the owner's transport is fake.
  *
  * The world is built BEFORE the bundle is imported, because the stores
  * (`zustand/persist`) read `localStorage` at module scope. The rig is cloned
@@ -130,7 +125,30 @@ const COMMANDS = [
 		destination: "session.approvals",
 		execution: "owner",
 	},
+	{
+		name: "rename",
+		description: "Rename the conversation",
+		aliases: ["title"],
+		arguments: "optional",
+		argument_shape: "any",
+		echo: false,
+		consumes_prompt: false,
+		destination: "session.rename",
+		execution: "owner",
+	},
+	{
+		name: "resume",
+		description: "Resume a conversation",
+		aliases: [],
+		arguments: "optional",
+		echo: false,
+		consumes_prompt: false,
+		destination: "sessions.resume",
+		execution: "owner",
+	},
 ];
+let ownerCommand;
+
 const answer = (request) => {
 	if (request.op === "config.get")
 		return { values: { hosting: "local", model_name: "mock" } };
@@ -148,15 +166,29 @@ globalThis.fetch = async (_url, init) => {
 	} catch {
 		request = {};
 	}
+	const result =
+		request.op === "sessions.command"
+			? await ownerCommand(request)
+			: answer(request);
 	return {
 		ok: true,
 		status: 200,
-		json: async () => ({ status: 200, body: { result: answer(request) } }),
+		json: async () => ({ status: 200, body: { result } }),
 	};
 };
 const bundle = await build({
 	stdin: {
-		contents: `export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx"; export { QueryClient, QueryClientProvider } from "@tanstack/react-query";`,
+		contents: `
+			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
+			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
+			export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";
+			export { PickerOutlet } from "./src/renderer/src/features/chat/pickers/picker-registry";
+			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { t } from "./src/i18n/messages";
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+			export { MemoryRouter } from "react-router-dom";
+			export { Toaster } from "sonner";
+		`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -186,20 +218,31 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { MessageInput, QueryClient, QueryClientProvider } = await import(
-	bundlePath.href
-);
+const {
+	MessageInput,
+	ChatHeader,
+	useSlashDispatch,
+	PickerOutlet,
+	useConversationInputStore,
+	t,
+	QueryClient,
+	QueryClientProvider,
+	MemoryRouter,
+	Toaster,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const h = React.createElement;
 const client = new QueryClient({
-	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	defaultOptions: {
+		queries: { gcTime: 0, retry: false, refetchOnWindowFocus: false },
+	},
 });
 let root;
-after(() => {
-	root?.unmount();
+after(async () => {
+	await act(async () => root?.unmount());
 	client.clear();
 	for (const id of liveTimers) {
 		clearTimeout(id);
@@ -218,7 +261,7 @@ const settle = async () => {
 async function mount() {
 	const dispatched = [];
 	const sent = [];
-	root?.unmount();
+	await act(async () => root?.unmount());
 	root = createRoot(window.document.getElementById("root"));
 	await act(async () => {
 		root.render(
@@ -266,13 +309,14 @@ const type = async (text) => {
 		await settle();
 	}
 };
-const press = async (key) => {
+const press = async (key, options = {}) => {
 	await act(async () => {
 		field().dispatchEvent(
 			new window.KeyboardEvent("keydown", {
 				key,
 				bubbles: true,
 				cancelable: true,
+				...options,
 			}),
 		);
 	});
@@ -297,6 +341,8 @@ const click = async (node) => {
 };
 const popupOpen = () =>
 	window.document.querySelectorAll('[role="option"]').length > 0;
+const slashOption = (id) =>
+	document.querySelector(`[role="option"][id$="-${id}"]`);
 
 test("typing `/approvals auto` + Enter dispatches approvals auto once and clears the box", async () => {
 	const { dispatched, sent } = await mount();
@@ -318,6 +364,267 @@ test("clicking the `auto` row dispatches exactly what typing it + Enter does", a
 	assert.equal(sent.length, 0);
 	assert.equal(field().value, "");
 	assert.equal(popupOpen(), false);
+});
+
+const RENAME_SESSION = "deca10000001";
+const OTHER_SESSION = "deca10000002";
+const TITLE = "Initial title";
+const receipt = (text, style = "info") => ({
+	kind: "notice",
+	text,
+	style,
+	data: {},
+});
+const renameRequests = (requests) =>
+	requests.map(({ command, args, sessionId }) => [command, args, sessionId]);
+const ownerRename = async ({ args }) =>
+	args
+		? receipt(`Renamed to ${args}`)
+		: {
+				kind: "native_action",
+				destination: "session.rename",
+				session_id: RENAME_SESSION,
+				args: "",
+				fields: [],
+				data: {},
+			};
+
+function RenameHarness({ canonical, sent }) {
+	const { dispatch, picker } = useSlashDispatch({
+		sessionId: RENAME_SESSION,
+		canonical,
+		addMessage: () => {},
+		rebind: () => {},
+	});
+	return h(
+		React.Fragment,
+		null,
+		h(ChatHeader, { agentName: TITLE, renameSessionId: RENAME_SESSION }),
+		h(ChatHeader, { agentName: "Other title", renameSessionId: OTHER_SESSION }),
+		h(ChatHeader, { agentName: "Draft" }),
+		h(MessageInput, {
+			isLoading: false,
+			messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
+			conversationId: RENAME_SESSION,
+			paneHasSession: true,
+			onSendMessage: async (text) => {
+				sent.push(text);
+				return true;
+			},
+			onSlashCommand: dispatch,
+		}),
+		h(PickerOutlet, { context: picker }),
+		h(Toaster),
+	);
+}
+
+async function mountRename(respond = ownerRename) {
+	const requests = [];
+	const notes = [];
+	const sent = [];
+	ownerCommand = async (request) => {
+		requests.push(request);
+		return { command: request.command, result: await respond(request) };
+	};
+	await act(async () => root?.unmount());
+	const store = useConversationInputStore.getState();
+	store.setCurrentInput(RENAME_SESSION, "");
+	store.clearAttachments(RENAME_SESSION);
+	const canonical = {
+		status: "live",
+		frontend: { conversation_title: TITLE },
+		addNote: (text, tone) => notes.push({ text, tone }),
+	};
+	root = createRoot(window.document.getElementById("root"));
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(
+					MemoryRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					h(RenameHarness, { canonical, sent }),
+				),
+			),
+		);
+	});
+	await settle();
+	return { requests, notes, sent };
+}
+
+async function writeDraft(text, caret = text.length) {
+	await act(async () => {
+		field().focus();
+		writeValue(field(), text, caret);
+	});
+	await settle();
+}
+
+const dialog = () => document.querySelector('[role="dialog"]');
+const refreshButtons = () => [
+	...document.querySelectorAll("[data-header-rename-automatic]"),
+];
+const refreshRequest = ["rename", "--refresh", RENAME_SESSION];
+const nativeRequest = ["rename", "", RENAME_SESSION];
+
+for (const [label, accept] of [
+	["Enter", () => press("Enter")],
+	["click", () => click(slashOption("cmd-rename"))],
+]) {
+	test(`bare rename ${label} consumes one token and opens the manual form in one gesture`, async () => {
+		const { requests, sent } = await mountRename();
+		await writeDraft("/rename Keep these notes", "/rename".length);
+		assert.ok(slashOption("cmd-rename"));
+		await accept();
+		assert.deepEqual(renameRequests(requests), [nativeRequest]);
+		assert.equal(dialog()?.querySelector("label input")?.value, TITLE);
+		assert.equal(field().value, "Keep these notes");
+		assert.equal(popupOpen(), false);
+		assert.deepEqual(sent, []);
+	});
+}
+
+test("rename preserves the /title alias and literal titles", async () => {
+	const alias = await mountRename();
+	await writeDraft("/title");
+	await press("Enter");
+	assert.deepEqual(renameRequests(alias.requests), [nativeRequest]);
+	assert.ok(dialog());
+	const explicit = await mountRename();
+	await writeDraft("/rename My title");
+	await press("Enter");
+	assert.deepEqual(renameRequests(explicit.requests), [
+		["rename", "My title", RENAME_SESSION],
+	]);
+	assert.equal(dialog(), null);
+	assert.equal(field().value, "");
+	assert.deepEqual(explicit.sent, []);
+});
+
+test("rename row does not run on ambiguous Enter, IME Enter, or Tab", async () => {
+	const { requests, sent } = await mountRename();
+	await writeDraft("/re");
+	assert.ok(slashOption("cmd-rename") && slashOption("cmd-resume"));
+	await press("Enter");
+	assert.equal(field().value, "/re");
+	await writeDraft("/rename");
+	await press("Enter", { isComposing: true });
+	assert.equal(field().value, "/rename");
+	await press("Tab");
+	assert.equal(field().value, "/rename ");
+	assert.deepEqual(requests, []);
+	assert.deepEqual(sent, []);
+	assert.equal(dialog(), null);
+});
+
+test("refresh by pointer clears only the flag token before an owner reply", async () => {
+	const pending = Promise.withResolvers();
+	const { requests, notes, sent } = await mountRename(() => pending.promise);
+	const chip = {
+		id: "draft-chip",
+		path: "file:///fixture.png",
+		name: "fixture.png",
+		mimeType: "image/png",
+	};
+	await act(async () =>
+		useConversationInputStore.getState().addAttachment(RENAME_SESSION, chip),
+	);
+	await writeDraft("/title --\nPrepare the notes", "/title --".length);
+	const flag = slashOption("arg---refresh");
+	assert.ok(flag);
+	try {
+		await click(flag);
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(field().value, "Prepare the notes");
+		assert.equal(popupOpen(), false);
+		assert.equal(notes[0]?.text, t("ui.chat.slash.dispatch.refreshing_title"));
+		const [current, other] = refreshButtons();
+		assert.equal(refreshButtons().length, 2, "the draft has no rename control");
+		assert.equal(current.getAttribute("aria-busy"), "true");
+		assert.equal(other.hasAttribute("aria-busy"), false);
+		await click(current);
+		assert.equal(
+			requests.length,
+			1,
+			"the header cannot duplicate the composer request",
+		);
+		await writeDraft("New draft text");
+	} finally {
+		await act(async () =>
+			pending.resolve(receipt("Title refreshed: Generated title")),
+		);
+	}
+	assert.equal(field().value, "New draft text");
+	assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+	assert.equal(notes.at(-1)?.text, "Title refreshed: Generated title");
+	assert.deepEqual(
+		useConversationInputStore.getState().inputByConversation[RENAME_SESSION]
+			.attachments,
+		[chip],
+	);
+	assert.equal(dialog(), null);
+	assert.deepEqual(sent, []);
+});
+
+for (const editDuringRequest of [false, true]) {
+	test(`Enter on the flag reports refusal and ${editDuringRequest ? "keeps new text" : "restores the untouched command"}`, async () => {
+		const pending = Promise.withResolvers();
+		const { requests, notes } = await mountRename(() => pending.promise);
+		await writeDraft("/rename --refresh");
+		try {
+			await press("Enter");
+			assert.deepEqual(renameRequests(requests), [refreshRequest]);
+			assert.equal(field().value, "");
+			assert.equal(popupOpen(), false);
+			if (editDuringRequest) await writeDraft("Keep my new draft");
+		} finally {
+			await act(async () =>
+				pending.resolve(receipt("The session is still starting…", "warning")),
+			);
+		}
+		assert.equal(notes.at(-1)?.text, "The session is still starting…");
+		assert.equal(
+			field().value,
+			editDuringRequest ? "Keep my new draft" : "/rename --refresh",
+		);
+		assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
+	});
+}
+
+test("header refresh keeps focus, de-duplicates same-tick presses and shows an owner error", async () => {
+	const pending = Promise.withResolvers();
+	const { requests } = await mountRename(() => pending.promise);
+	const [button] = refreshButtons();
+	try {
+		await act(async () => {
+			button.focus();
+			button.click();
+			button.click();
+		});
+		assert.deepEqual(renameRequests(requests), [refreshRequest]);
+		assert.equal(document.activeElement, button);
+		assert.equal(button.getAttribute("aria-busy"), "true");
+		assert.equal(
+			button.getAttribute("aria-label"),
+			t("ui.chat.slash.dispatch.refreshing_title"),
+		);
+	} finally {
+		await act(async () =>
+			pending.resolve(receipt("Owner refused title refresh.", "error")),
+		);
+	}
+	await settle();
+	assert.equal(button.hasAttribute("aria-busy"), false);
+	assert.equal(document.activeElement, button);
+	assert.equal(
+		button.getAttribute("aria-label"),
+		t("ui.chat.header.rename_automatically"),
+	);
+	assert.ok(document.body.textContent.includes("Owner refused title refresh."));
+	assert.ok(
+		document.querySelector("[data-header-title]").textContent.includes(TITLE),
+	);
 });
 
 /*

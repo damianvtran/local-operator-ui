@@ -5382,30 +5382,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "7bfe18660187d089b8eef7fb10e6ad3bdfc7a9547ad6224a62a73180b83ba4f6",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "72cd0673b415632ecdeda15df4b2f24dca4096bdefb62546f064d8f357c1bc36",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-es",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
+					"result": "clean",
+					"instance": "97abb755c3d5-rename-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-es.json",
-					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-es.json",
+					"receipt_sha256": "a70a8726aa27da0cd38cbeac8f3004c730d029a4a70111c73810845bcb1356f0",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -5592,6 +5593,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-es.json",
 							"receipt_sha256": "31e3a4743cee88993aa96108d721c853bda7f994ef2e8b02d8a8c0ccdc4c1e57",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "7bfe18660187d089b8eef7fb10e6ad3bdfc7a9547ad6224a62a73180b83ba4f6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r1-es.json",
+							"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -20581,30 +20605,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "ed0a6f8190183f592d59f489ab0bb0db18435411441301eecad959c6bd3863a6",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "c2c0c81299a1e1bfdcaf4303a950ded0bc7771b7206b4dfcc063c103df10ecfd",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-fr",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
+					"result": "clean",
+					"instance": "97abb755c3d5-rename-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-fr.json",
-					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-fr.json",
+					"receipt_sha256": "740535cf267dfe0799b961d660b71e4de4c9e66a528aebc9e2fd72b243bcd8f3",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -20791,6 +20816,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-fr.json",
 							"receipt_sha256": "7f010fa069801224ff5c2646022335a135abd4e2959c577c3890c0a5ae380124",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "ed0a6f8190183f592d59f489ab0bb0db18435411441301eecad959c6bd3863a6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r1-fr.json",
+							"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -36107,30 +36155,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "a5f1a3f9d430248cbe0b080e83d82942110967f8fccf5716f3ae5a2ac7a038d6",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "ca859658799b32650cd33f7f1869f36901f9621474713fa43e163b28125d4946",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
 					"result": "clean",
-					"instance": "mchrome-r1-hi",
+					"instance": "97abb755c3d5-rename-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-hi.json",
-					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-hi.json",
+					"receipt_sha256": "bc5b95061a9fad79d67ff23a3f687636dfa2c21472f8965750c5961f7645c813",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -36340,6 +36389,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-hi.json",
 							"receipt_sha256": "2700439f346c7eb31d93f77aef912d3f270d8aef018c96df73e24b743402fae3",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "a5f1a3f9d430248cbe0b080e83d82942110967f8fccf5716f3ae5a2ac7a038d6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-hi.json",
+							"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -51254,30 +51326,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "0ac1816317c6fac2f163b5ef3980b601539d9e71a4b013a0e7a3bc83662921bc",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "8431cc43c5fb1c9bc2d7574f7ca8886e553268ec7190795811bb6459f68410d8",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-ru",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
+					"result": "clean",
+					"instance": "97abb755c3d5-rename-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-ru.json",
-					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-ru.json",
+					"receipt_sha256": "b48caf015ef8006908c088ac66458f915fd110755f498d75cb86a6759adcfa4c",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -51464,6 +51537,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ru.json",
 							"receipt_sha256": "a9a1a62935250b2638830ce4df8b591eb49d751857eff2d9f13bd976134e1802",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "0ac1816317c6fac2f163b5ef3980b601539d9e71a4b013a0e7a3bc83662921bc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r1-ru.json",
+							"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -66492,30 +66588,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "a3442f50adeccb4ce6072d37f644ee0471d4c192fcb2fa0b3d8afc6a9aecbbd0",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "1fbb74fa6d7671c929fe8915d2592712d9cb644a8913ec001040891d6a72083d",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
 					"result": "clean",
-					"instance": "mchrome-r2-ur",
+					"instance": "97abb755c3d5-rename-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-ur.json",
-					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-ur.json",
+					"receipt_sha256": "80748fa067f8b7ac5c99f608f41af9a5a5eed012700ea13061340ce3a5142ae9",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -66701,6 +66798,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-ur.json",
 							"receipt_sha256": "2509de5875cc27413827a3bbe4cc128840d1b8447dc253f3dc335fc819b5112f",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "a3442f50adeccb4ce6072d37f644ee0471d4c192fcb2fa0b3d8afc6a9aecbbd0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r2-ur.json",
+							"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -81585,30 +81705,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "a3e10c9994da665e8774c71be2006140b134aeacfa7d7ff4bc7f86c3f85fbe67",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "0caaeab94a6326c3837fc6129baedf8b3692d9672d199f05393c9f9c5318cbe1",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r2-vi",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
+					"result": "clean",
+					"instance": "97abb755c3d5-rename-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-vi.json",
-					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-vi.json",
+					"receipt_sha256": "f6f9d183bc279c030b799fa2ede236201d428de6b62bfcc4c4abe85077bd5469",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -81812,6 +81933,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-vi.json",
 							"receipt_sha256": "7fced2dcd57c36c1eb2bc32b0cb73e3806b105ae63eed61bf275b3a4b7e36a70",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "a3e10c9994da665e8774c71be2006140b134aeacfa7d7ff4bc7f86c3f85fbe67",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/mchrome-r2-vi.json",
+							"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -97423,30 +97567,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.header",
-			"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
-			"target_sha256": "185fc3208704a7992e59d602369ada23eb47a161b0eeb9697d5286a6620df9fd",
+			"source_sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5",
+			"target_sha256": "38863a3493dcefaba697b8e8648d42dcb1d81b7640ec13e71d7dea91937c4784",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "UI tab context-menu keys (7) by lopdev coder job b2322bc8e729 in f8b2bfcf081. Older keys keep their earlier translator (ledger history). Auditor reviewer e03508d4186e ran the same model: disclosed."
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-11",
+				"note": "Added only ui.chat.header.rename_automatically (job 83030230d789); older keys retain their historical provenance in the superseded receipts and audit record."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-11",
 					"result": "clean",
-					"instance": "mchrome-r1-zh-CN",
+					"instance": "97abb755c3d5-rename-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
-					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/97abb755c3d5-rename-zh-cn.json",
+					"receipt_sha256": "b01edb06655651f26cac7989e184f47b2a29c2604fd4b420565aaf15daf2948a",
+					"scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+					"note": "One new sparkle-button tooltip and accessible name, distinct from the manual pencil. Source/runtime strings checked; no rendered-fit or visual-RTL claim."
 				}
 			],
 			"status": "audited",
@@ -97650,6 +97795,29 @@
 							"receipt": "i18n/receipts/e03508d4186e-tab-menu-f8b2bfcf081-zh-CN.json",
 							"receipt_sha256": "04f8f3df21a15ae38c7a2ec6419c04911e1f2c83815b3e4c6f8a84cc62108170",
 							"scope": "7 ui.chat.header tab-menu keys added in f8b2bfcf081"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "9867c1f3b1f01248ba7b01878ea3da09c156bcb8f96856a28c05a59ddff84ae3",
+					"target_sha256": "185fc3208704a7992e59d602369ada23eb47a161b0eeb9697d5286a6620df9fd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+							"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
