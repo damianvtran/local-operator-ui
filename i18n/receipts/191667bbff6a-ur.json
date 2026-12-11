@@ -1,0 +1,69 @@
+{
+  "auditor": "i18n-auditor",
+  "instance": "191667bbff6a-ur",
+  "session": "191667bbff6a",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "role": "coder",
+    "session": "1aa2a73efcbe",
+    "model": "openai/gpt-6.2-sol",
+    "provenance": "Task brief; distinct coder subagent confirmed by session id."
+  },
+  "date": "2026-12-10",
+  "locale": "ur",
+  "namespace": "ui.providers",
+  "status": "passed",
+  "scope": "Wave 1, working-tree delta only: 12 ui.providers.phone message values (8 new, 4 edited) and English context, against base_head. action.set_up is context-only. One consolidated seven-locale audit; unchanged wording not audited.",
+  "base_head": "1c8f9ae78af562a57eaa6ca2be848478b35f5a07",
+  "audited_keys": [
+    "ui.providers.phone.next_step_app",
+    "ui.providers.phone.next_step_app_no_email",
+    "ui.providers.phone.address_alternative",
+    "ui.providers.phone.offer.body",
+    "ui.providers.phone.app_store",
+    "ui.providers.phone.guide.description",
+    "ui.providers.phone.guide.ios_title",
+    "ui.providers.phone.guide.ios_steps",
+    "ui.providers.phone.guide.android_soon",
+    "ui.providers.phone.guide.browser_title",
+    "ui.providers.phone.guide.browser_steps",
+    "ui.providers.phone.guide.continue"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.providers.json",
+    "context": "src/i18n/catalogues/en/ui.providers.context.json",
+    "ur": "src/i18n/catalogues/ur/ui.providers.json"
+  },
+  "sha256": {
+    "en": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+    "context": "e04ea8bb9d1e4a79c3280f8a28cca83e222e15c9ab1015f8a8e2733494c0fb83",
+    "ur": "364dd715411d9fe9225250d46ce7c9c8ef747a50988f1ef01194a6527ff8ed72"
+  },
+  "guides": {
+    "repo": "local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": "i18n/glossary.md",
+    "style": "i18n/style-guides/ur.md"
+  },
+  "audit_notes": [
+    "Respectful imperatives; ترتیبات and Radient ٹنل follow desktop context. Logical storage order and Urdu ۔/، punctuation; no manually inserted Bidi_Control characters.",
+    "The bundled formatter FSI/PDI-isolated a synthetic Latin email exactly once. FriBidi forced-RTL reordering for all 12 values kept the Latin names/email contiguous and Urdu sentence-end punctuation in order. This was a text probe, not native RTL layout QA.",
+    "App Store is an external listing; the app path is iPhone/iPad, Android is coming soon without a date, and the phone-browser option uses the same Radient tunnel/account. The conditional monthly quote stays before activation, not before mere navigation. No destructive or error string changed.",
+    "Exact {email} once in next_step_app only; no other arguments, plural/select branches, markup or skeletons. FormatJS parsed the delta; bundled desktop translate()/translateRaw() returned expected values and rejected a missing email.",
+    "Affordance widths (English→target cells): App Store link 21→19; iOS heading 15→15; browser disclosure 27→38; setup CTA 17→15.",
+    "Lengths are Rich terminal-cell proxies, not Electron pixel widths. No pseudolocale, rendered fit, device, App Store listing availability or live tunnel checks claimed."
+  ],
+  "findings": [
+    {
+      "severity": "NIT",
+      "locale": "ur",
+      "key": "ui.providers.phone.guide.browser_title",
+      "line": 52,
+      "current": "اس کے بجائے فون کا براؤزر استعمال کریں",
+      "replacement": "یا فون کا براؤزر استعمال کریں",
+      "reason": "The disclosure label is 38 vs 27 cells (+41%); initial یا conveys the alternative more compactly in the same polite register."
+    }
+  ]
+}

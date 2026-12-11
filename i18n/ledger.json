@@ -11017,30 +11017,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "12c3dcc4d4df9e617d7d9f1ef14f59901e01ba93ae04d32bc2d2b67aea3340e0",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "310593a63bcebc7939f22ed29573cedb6f0c5968e42858e2aa6fa885b881a52e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean",
-					"instance": "11c6e018ae76-ultra-es",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "191667bbff6a-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
-					"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-es.json",
+					"receipt_sha256": "62756b04c8a3074957f2657f0476b5d46b73d82471bc62c028a80ed204ab8c94",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -11222,6 +11222,29 @@
 							"receipt_sha256": "bc92d0ecba8d74d908aa09e2ada68e6161d9e711b709af852e89bbd372ed8efd",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "12c3dcc4d4df9e617d7d9f1ef14f59901e01ba93ae04d32bc2d2b67aea3340e0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
+							"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -26396,31 +26419,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "01e8ad889063e74045124ec8681d059ad65d1b1a31d849ff3171a844b4e5c13d",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "2eb5063c7d6f4331ef2228dcd1b3d200c1bb7ede5ff1cc019f0def8daa75213a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"status": "audited",
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean",
-					"instance": "11c6e018ae76-ultra-fr",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "191667bbff6a-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 2,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
-					"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-fr.json",
+					"receipt_sha256": "52a63cfeac7ac3ba33ed6bdec615032b4d7c231fa405914086881ea158a0262b",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"superseded": [
@@ -26601,6 +26624,29 @@
 							"receipt_sha256": "5cb72ec63e8bebf12d615d939c8fc18d538ac3864f933b3f4d6a6b69ac6b1d28",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "01e8ad889063e74045124ec8681d059ad65d1b1a31d849ff3171a844b4e5c13d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
+							"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -41867,30 +41913,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "919af6aced8de277b6e8fc1daebfad64359c5d951815774699fd3f08376f1c49",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "146da7e2978e0fc19731de7b9f399d0806c442adcdc87c106f7c074d5e7a52f5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-hi",
+					"instance": "191667bbff6a-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
-					"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-hi.json",
+					"receipt_sha256": "fa7be024bf5af94fd3872f16e8d32c10657b8362e8d86841591defc617553336",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -42073,6 +42119,29 @@
 							"receipt_sha256": "5a170ac09c88ecedae7023595c2329ca779af0c6182e2b37d0b5c867507635e9",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "919af6aced8de277b6e8fc1daebfad64359c5d951815774699fd3f08376f1c49",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
+							"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -56884,30 +56953,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "56ea9543c672b2fcd3cd7870f26a55c60412674b9e2d40df9db1cb6c916d4505",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "f836b4d53fe1bef0f6bbb7df726c026e0cfeed152e4af9db572efa72be095664",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "11c6e018ae76-ultra-ru",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "191667bbff6a-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
-					"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-ru.json",
+					"receipt_sha256": "b8a73d7637b91ef037c0b4650496c9e2dd45cdbf2304932937bae1cdb540cc8c",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -57089,6 +57158,29 @@
 							"receipt_sha256": "3572cc8d5c885207cf06847b1cfc6d3544104aca046197275b18dc6f6d8bb922",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "56ea9543c672b2fcd3cd7870f26a55c60412674b9e2d40df9db1cb6c916d4505",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "11c6e018ae76-ultra-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
+							"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -72099,30 +72191,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "ae048726c2d6f0c89d610b6721c40921214ccdb86eecda4b1137897a10104245",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "364dd715411d9fe9225250d46ce7c9c8ef747a50988f1ef01194a6527ff8ed72",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean",
-					"instance": "11c6e018ae76-ultra-ur",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "191667bbff6a-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
-					"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-ur.json",
+					"receipt_sha256": "349860f0c3c743da0e7ce75187dc960ecbba93b7e74ddabee316fae3e58ea08d",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -72305,6 +72397,29 @@
 							"receipt_sha256": "27874eff8795d620cff6803830290d62abc6732d4bf974ee5af7d714777ce4fe",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "ae048726c2d6f0c89d610b6721c40921214ccdb86eecda4b1137897a10104245",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
+							"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -87476,30 +87591,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "952041f7e34f67bc76152e81686c8998038cf827d8b93290d1c57fb8d7cee181",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "603677d5eb2020d39712664a7d2d5631cb680c1a67f659156b63068176bf034e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean",
-					"instance": "11c6e018ae76-ultra-vi",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
+					"result": "clean-with-findings",
+					"instance": "191667bbff6a-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
-					"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-vi.json",
+					"receipt_sha256": "6f35f6063b0ffbf2264332e18867cdbf01483c6e739007cdcee728b8c9691702",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -87740,6 +87855,29 @@
 							"receipt_sha256": "0ba4f883d13b68c99fc25b41a3c8510f6802569dd3c154a2c010d645be036c94",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "952041f7e34f67bc76152e81686c8998038cf827d8b93290d1c57fb8d7cee181",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
+							"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -103458,30 +103596,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.providers",
-			"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
-			"target_sha256": "1986968bb158bac8712e81faf194a62366b6f4dc4a2df2025c601ca7e6462e86",
+			"source_sha256": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+			"target_sha256": "41651cf5278dc5fdf25bb3925727aca118fc3902696ca4877300287acaf8a9e7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-12-10",
+				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-zh-CN",
+					"instance": "191667bbff6a-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
-					"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/191667bbff6a-zh-CN.json",
+					"receipt_sha256": "3b4f68db850532d1526b41c1a12c6ded1d8e14a9502ee447222df04b2f17ba4b",
+					"scope": "App-first phone access: 8 new and 4 revised strings"
 				}
 			],
 			"status": "audited",
@@ -103688,6 +103826,29 @@
 							"receipt_sha256": "19a41bfbf45357a06ffa3df94231c49bd9c7c843d7f3efaa4a21e352e0b226fd",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3e13282bab82189d14e3f08f3588c0e5a4e3c52cecb6c214707f262ce0f783eb",
+					"target_sha256": "1986968bb158bac8712e81faf194a62366b6f4dc4a2df2025c601ca7e6462e86",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
+							"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"

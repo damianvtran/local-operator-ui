@@ -1,0 +1,58 @@
+{
+  "auditor": "i18n-auditor",
+  "instance": "191667bbff6a-hi",
+  "session": "191667bbff6a",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "role": "coder",
+    "session": "1aa2a73efcbe",
+    "model": "openai/gpt-6.2-sol",
+    "provenance": "Task brief; distinct coder subagent confirmed by session id."
+  },
+  "date": "2026-12-10",
+  "locale": "hi",
+  "namespace": "ui.providers",
+  "status": "passed",
+  "scope": "Wave 1, working-tree delta only: 12 ui.providers.phone message values (8 new, 4 edited) and English context, against base_head. action.set_up is context-only. One consolidated seven-locale audit; unchanged wording not audited.",
+  "base_head": "1c8f9ae78af562a57eaa6ca2be848478b35f5a07",
+  "audited_keys": [
+    "ui.providers.phone.next_step_app",
+    "ui.providers.phone.next_step_app_no_email",
+    "ui.providers.phone.address_alternative",
+    "ui.providers.phone.offer.body",
+    "ui.providers.phone.app_store",
+    "ui.providers.phone.guide.description",
+    "ui.providers.phone.guide.ios_title",
+    "ui.providers.phone.guide.ios_steps",
+    "ui.providers.phone.guide.android_soon",
+    "ui.providers.phone.guide.browser_title",
+    "ui.providers.phone.guide.browser_steps",
+    "ui.providers.phone.guide.continue"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.providers.json",
+    "context": "src/i18n/catalogues/en/ui.providers.context.json",
+    "hi": "src/i18n/catalogues/hi/ui.providers.json"
+  },
+  "sha256": {
+    "en": "82302159e0ffc6dc33d46d1ac34339b9efe45336e20dfb2e4f488736c4bc4f5a",
+    "context": "e04ea8bb9d1e4a79c3280f8a28cca83e222e15c9ab1015f8a8e2733494c0fb83",
+    "hi": "146da7e2978e0fc19731de7b9f399d0806c442adcdc87c106f7c074d5e7a52f5"
+  },
+  "guides": {
+    "repo": "local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": "i18n/glossary.md",
+    "style": "i18n/style-guides/hi.md"
+  },
+  "audit_notes": [
+    "Polite करें/जाएँ, nukta in फ़ोन, and danda for prose. सेटिंग्स matches the desktop label; टनल and साइन इन align with the adjacent phone copy. Control labels do not expand materially.",
+    "App Store is an external listing; the app path is iPhone/iPad, Android is coming soon without a date, and the phone-browser option uses the same Radient tunnel/account. The conditional monthly quote stays before activation, not before mere navigation. No destructive or error string changed.",
+    "Exact {email} once in next_step_app only; no other arguments, plural/select branches, markup or skeletons. FormatJS parsed the delta; bundled desktop translate()/translateRaw() returned expected values and rejected a missing email.",
+    "Affordance widths (English→target cells): App Store link 21→15; iOS heading 15→14; browser disclosure 27→27; setup CTA 17→10.",
+    "Lengths are Rich terminal-cell proxies, not Electron pixel widths. No pseudolocale, rendered fit, device, App Store listing availability or live tunnel checks claimed."
+  ],
+  "findings": []
+}

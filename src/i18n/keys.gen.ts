@@ -13174,6 +13174,7 @@ export type MessageParams = {
 	"ui.providers.phone.address_label": undefined;
 	"ui.providers.phone.announce.connected": undefined;
 	"ui.providers.phone.announce.reconnecting": undefined;
+	"ui.providers.phone.app_store": undefined;
 	"ui.providers.phone.choose_heading": undefined;
 	"ui.providers.phone.connector_not_needed": undefined;
 	"ui.providers.phone.consent": { amount: string };
@@ -13181,6 +13182,13 @@ export type MessageParams = {
 	"ui.providers.phone.diagnostics_help": undefined;
 	"ui.providers.phone.failure.check": undefined;
 	"ui.providers.phone.failure.run": undefined;
+	"ui.providers.phone.guide.android_soon": undefined;
+	"ui.providers.phone.guide.browser_steps": undefined;
+	"ui.providers.phone.guide.browser_title": undefined;
+	"ui.providers.phone.guide.continue": undefined;
+	"ui.providers.phone.guide.description": undefined;
+	"ui.providers.phone.guide.ios_steps": undefined;
+	"ui.providers.phone.guide.ios_title": undefined;
 	"ui.providers.phone.heading": undefined;
 	"ui.providers.phone.last_checked": { when: string };
 	"ui.providers.phone.next_step_app": { email: string };
