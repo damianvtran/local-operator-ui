@@ -807,11 +807,28 @@ jobs:
           QA_REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" || true
-          if git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null; then
-            CONTROL="$(git rev-parse HEAD^1 2>/dev/null)" || true
-          else
+          CONTROL=""
+          # HEAD^1 is only guaranteed to be the target base branch on
+          # pull_request events, where actions/checkout builds GitHub's
+          # synthetic merge ref (^1 = base, ^2 = PR head). On workflow_dispatch
+          # and schedule events, actions/checkout checks out the real branch
+          # tip: a PR branch that merged origin/main puts the old pre-merge
+          # feature commit at HEAD^1 and main at HEAD^2, and a 2-parent merge
+          # commit on main puts the prior main commit at HEAD^1 instead of the
+          # tested commit.
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null; then
+            CONTROL="$(git rev-parse --verify --quiet "HEAD^1^{commit}" 2>/dev/null)" || true
+          fi
+          if [ -z "$CONTROL" ]; then
             git fetch --no-tags --no-write-fetch-head origin +refs/heads/main:refs/asks-control/main || true
-            CONTROL="$(git merge-base refs/asks-control/main HEAD 2>/dev/null || git rev-parse refs/asks-control/main 2>/dev/null)" || true
+            CONTROL="$(git merge-base refs/asks-control/main HEAD 2>/dev/null)" || true
+            if [ -z "$CONTROL" ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+              git fetch --no-tags --unshallow origin || true
+              CONTROL="$(git merge-base refs/asks-control/main HEAD 2>/dev/null)" || true
+            fi
+            if [ -z "$CONTROL" ]; then
+              CONTROL="$(git rev-parse --verify --quiet "refs/asks-control/main^{commit}" 2>/dev/null)" || true
+            fi
           fi
           if [ -z "$CONTROL" ]; then
             echo '::error::the asks regression control could not be derived: this checkout has neither a PR merge parent nor a reachable main base. Refusing rather than booting an arbitrary control.'
