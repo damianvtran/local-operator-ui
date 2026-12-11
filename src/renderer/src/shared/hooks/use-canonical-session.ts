@@ -7196,13 +7196,6 @@ export function useCanonicalSessionStream(
 						if (markParse) performance.mark("lop:open:parse:start");
 						const frame = JSON.parse(raw) as DesktopSessionFrame;
 						const parseEnd = event.receipt ? performance.now() : 0;
-						if (frame.type === "snapshot") {
-							snapshotSources.set(frame, {
-								orderRead: sourceRead,
-								connection,
-								projection,
-							});
-						}
 						if (markParse) {
 							performance.mark("lop:open:parse:end");
 							performance.measure(
@@ -7213,6 +7206,21 @@ export function useCanonicalSessionStream(
 							performance.clearMarks("lop:open:parse:start");
 							performance.clearMarks("lop:open:parse:end");
 							performance.clearMeasures("lop:open:parse");
+						}
+						if (frame.type === "snapshot") {
+							// Both IDs are required even on the legacy stream. A snapshot
+							// that cannot identify this conversation must not move its cursor,
+							// paint its transcript, or prove liveness to the setup handoff.
+							if (
+								frame.session_id !== sessionId ||
+								frame.payload?.frontend?.snapshot?.session_id !== sessionId
+							)
+								return;
+							snapshotSources.set(frame, {
+								orderRead: sourceRead,
+								connection,
+								projection,
+							});
 						}
 						// Early composer unlock on the exact microtask an admission
 						// signal, matching durable user row, or matching `message_start`

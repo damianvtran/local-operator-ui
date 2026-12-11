@@ -423,15 +423,8 @@ async function pump() {
 
 const ids = (transcript) => transcript.records.map((record) => record.id);
 
-/**
- * Mount the shipped hook on a session, deliver `frames` in order, and hand back
- * the handle the hook returned.
- *
- * A fresh mount per case, because the acceptance rule is about ONE
- * subscription's cursor: reusing a handle would carry a cursor across cases and
- * make every "duplicate" assertion pass for the wrong reason.
- */
-async function run(cwdAtSnapshot, frames) {
+/** A fresh mount per case so a prior subscription's cursor cannot affect it. */
+function mountSession() {
 	subscriptions.length = 0;
 	requests.length = 0;
 	rafQueue = [];
@@ -454,17 +447,62 @@ async function run(cwdAtSnapshot, frames) {
 	};
 	runtime.rerender();
 	assert.equal(subscriptions.length, 1, "the panel subscribes on mount");
+	return () => handle;
+}
 
-	let seq = 1;
-	deliver(openFrame(seq++));
-	deliver(snapshotFrame(seq++, cwdAtSnapshot));
+async function run(cwdAtSnapshot, frames) {
+	const getHandle = mountSession();
+	deliver(openFrame(1));
+	deliver(snapshotFrame(2, cwdAtSnapshot));
 	await pump();
 	for (const frame of frames) deliver(frame);
 	await pump();
-	return handle;
+	return getHandle();
 }
 
 /* ------------------------------------------------------------------ the cases */
+
+test("a bootstrap snapshot needs both session IDs before it can prove liveness", async () => {
+	__resetPaintCache();
+	const getHandle = mountSession();
+	deliver(openFrame(1));
+	await pump();
+
+	for (const [frameId, payloadId] of [
+		[OTHER_SESSION, SESSION],
+		[SESSION, OTHER_SESSION],
+		[undefined, SESSION],
+		[SESSION, undefined],
+	]) {
+		const frame = snapshotFrame(10, "/unexpected");
+		frame.session_id = frameId;
+		frame.payload.frontend.snapshot.session_id = payloadId;
+		frame.payload.history.entries = [
+			{ ...DURABLE_ROWS[1], id: "unexpected-reply" },
+		];
+		deliver(frame);
+		await pump();
+
+		const handle = getHandle();
+		const identity = `receipt=${frameId}, snapshot=${payloadId}`;
+		assert.notEqual(handle.status, "live", identity);
+		assert.equal(handle.getReceipt(), null, identity);
+		assert.equal(handle.frontend, null, identity);
+		assert.deepEqual(ids(handle.transcript), [], identity);
+	}
+
+	// A valid snapshot at the original cursor still bootstraps the same stream.
+	deliver(snapshotFrame(2, "/expected"));
+	await pump();
+	const handle = getHandle();
+	assert.equal(handle.status, "live");
+	assert.deepEqual(handle.getReceipt(), { epoch: BRIDGE_EPOCH, seq: 2 });
+	assert.equal(handle.frontend?.session_id, SESSION);
+	assert.deepEqual(
+		ids(handle.transcript),
+		DURABLE_ROWS.map((row) => row.id),
+	);
+});
 
 test("a same-epoch replacement IS applied, and it keeps the transcript", async () => {
 	const handle = await run("/old", [replaceFrame(3)]);
