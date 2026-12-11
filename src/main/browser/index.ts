@@ -1540,12 +1540,11 @@ async function initializeBrowserHost(
 			(view, presented) => {
 				// Closing a window can start host teardown after its native object is
 				// gone. Skip only parenting: every remaining tab must still be released.
-				if (options.window.isDestroyed()) return;
-				setBrowserViewPresented(
-					options.window.contentView,
-					view as unknown as WebContentsView,
-					presented,
-				);
+				if (options.window.isDestroyed()) return false;
+				const parent = options.window.contentView;
+				const nativeView = view as unknown as WebContentsView;
+				setBrowserViewPresented(parent, nativeView, presented);
+				return presented && parent.children.includes(nativeView);
 			},
 			// Before the views are hidden/detached: the composite must subscribe to a
 			// still-attached page (composite-bridge.ts, "SUBSCRIBE BEFORE DETACH").

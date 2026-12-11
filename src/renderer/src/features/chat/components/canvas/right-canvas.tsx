@@ -14,7 +14,10 @@
  */
 
 import { paneApprovalHeaderLabel } from "@features/browser/components/browser-approvals-tray";
-import { BrowserSurface } from "@features/browser/components/browser-surface";
+import {
+	BrowserSurface,
+	type BrowserSurfaceHandoff,
+} from "@features/browser/components/browser-surface";
 import { useBrowserChrome } from "@features/browser/hooks/use-browser-chrome";
 import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import type { SurfaceScope } from "@features/browser/model/tab-index-model";
@@ -38,6 +41,7 @@ import {
 	memo,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -45,7 +49,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
 import {
-	askBrowserHandoffSelecting,
+	askBrowserCanvasIsCurrent,
 	browserTabForHandoff,
 } from "../../ask-browser-handoff";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
@@ -125,70 +129,109 @@ const RightCanvasBrowserBody: FC<{
 		[sessionId],
 	);
 
-	const { browserHandoff, browserTabId } = activeTab;
+	const { id, browserHandoff, browserTabId } = activeTab;
 	const handedOffTabId = useRef<number | null>(null);
-	const handoffReady = Boolean(
-		browserHandoff &&
-			sessionId &&
-			browserTabId !== null &&
-			chrome.state?.activeTabId === browserTabId &&
-			browserTabForHandoff(chrome.state, sessionId, {
-				...browserHandoff,
-				tabId: browserTabId,
-			}),
+	const presentation = useMemo<BrowserSurfaceHandoff | undefined>(() => {
+		if (!browserHandoff || !sessionId || browserTabId === null) return;
+		const isCurrent = () => {
+			const selected = resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations[conversationId],
+			);
+			return (
+				askBrowserCanvasIsCurrent(sessionId) &&
+				selected?.kind === "browser" &&
+				selected.browserHandoff === browserHandoff
+			);
+		};
+		return {
+			sessionId,
+			tabId: browserTabId,
+			proof: browserHandoff,
+			isCurrent,
+			settle: (attached) => {
+				const latest = readBrowserProjection().state;
+				const presented =
+					attached &&
+					isCurrent() &&
+					latest?.activeTabId === browserTabId &&
+					Boolean(
+						browserTabForHandoff(latest, sessionId, {
+							...browserHandoff,
+							tabId: browserTabId,
+						}),
+					);
+				if (presented) handedOffTabId.current = browserTabId;
+				useCanvasStore
+					.getState()
+					.settleBrowserHandoff(
+						conversationId,
+						id,
+						browserHandoff,
+						presented,
+						askBrowserCanvasIsCurrent(sessionId),
+					);
+				return presented;
+			},
+		};
+	}, [browserHandoff, browserTabId, conversationId, id, sessionId]);
+
+	const mountedPresentation = useRef<BrowserSurfaceHandoff | undefined>(
+		undefined,
 	);
+	useLayoutEffect(() => {
+		mountedPresentation.current = presentation;
+		return () => {
+			mountedPresentation.current = undefined;
+			// React may replay setup on the same mounted body. A real unmount must
+			// cancel before a remount can send a sample on the next frame.
+			queueMicrotask(() => {
+				if (mountedPresentation.current !== presentation)
+					presentation?.settle(false);
+			});
+		};
+	}, [presentation]);
+
 	useEffect(() => {
 		if (!chrome.state || browserTabId === null) return;
 		if (browserHandoff) {
-			// The Ask press already selected natively with an identity check. This
-			// mount must never fall through to activating a possibly recycled id.
-			const latest = readBrowserProjection().state;
+			// Don't leave a removed or redirected target queued behind a zero-area
+			// or suppressed viewport. This can only cancel, never authorize attach.
 			if (
-				handoffReady &&
-				sessionId &&
-				latest?.activeTabId === browserTabId &&
-				browserTabForHandoff(latest, sessionId, {
+				presentation &&
+				!browserTabForHandoff(chrome.state, presentation.sessionId, {
 					...browserHandoff,
 					tabId: browserTabId,
 				})
-			) {
-				handedOffTabId.current = browserTabId;
-				useCanvasStore
-					.getState()
-					.finishBrowserHandoff(conversationId, activeTab.id, browserHandoff);
-			}
+			)
+				presentation.settle(false);
 			return;
 		}
-		// Clearing the one-shot receipt must not trigger another activation for
-		// the same selection. An explicit strip press uses its normal action.
+		// Acknowledgment already selected it. Explicit strip presses still use
+		// the ordinary action. A stale effect cannot act on a guarded version
+		// of the same id (including BEFORE the new body's layout effect runs).
 		if (handedOffTabId.current === browserTabId) return;
 		handedOffTabId.current = null;
-		if (askBrowserHandoffSelecting(conversationId)) return;
-		// An effect from before the reveal must not reselect the previous tab
-		// if it runs after the selection hold has been released.
-		const conversation =
-			useCanvasStore.getState().conversations[conversationId];
-		if (resolveActiveRightCanvasTab(conversation)?.id !== activeTab.id) return;
+		const selected = resolveActiveRightCanvasTab(
+			useCanvasStore.getState().conversations[conversationId],
+		);
+		if (
+			selected?.id !== id ||
+			selected.kind !== "browser" ||
+			selected.browserHandoff
+		)
+			return;
 		if (!Number.isSafeInteger(browserTabId) || browserTabId <= 0) return;
 		if (chrome.state.activeTabId === browserTabId) return;
 		const exists = chrome.state.tabs.some((tab) => tab.tabId === browserTabId);
 		if (!exists) return;
 		void chrome.activateTab(browserTabId, true);
-	}, [
-		chrome,
-		activeTab.id,
-		browserHandoff,
-		browserTabId,
-		conversationId,
-		handoffReady,
-		sessionId,
-	]);
+	}, [chrome, id, browserHandoff, browserTabId, conversationId, presentation]);
 
 	const handleShowAllTabs = useCallback(() => {
 		navigate("/browser");
 	}, [navigate]);
 
-	if (browserHandoff && !handoffReady) {
+	if (browserHandoff && !presentation) {
 		return (
 			<output className="block p-3 text-body-sm text-ink-muted">
 				{t("ui.browser.errors.browser_unavailable")}
@@ -206,6 +249,7 @@ const RightCanvasBrowserBody: FC<{
 				sessionId !== null ? paneApprovalHeaderLabel : undefined
 			}
 			chromeMode="canvas-integrated"
+			handoff={presentation}
 			glassSurface={glassSurface}
 			surfaceGround={glassSurface ? "canvas" : "elevated"}
 			onShowAllTabs={handleShowAllTabs}

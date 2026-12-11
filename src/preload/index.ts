@@ -41,6 +41,7 @@ import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../shared/browser-address-history";
+import type { BrowserHandoff } from "../shared/browser-handoff";
 import type { MediaPermissionDecision } from "../shared/browser-media-permission";
 import type {
 	HumanTabAction,
@@ -1413,8 +1414,18 @@ const api = {
 			ipcRenderer.invoke("browser-close-tabs", intent),
 		activateTab: (tabId: number, trusted?: boolean): Promise<unknown> =>
 			ipcRenderer.invoke("browser-activate-tab", tabId, trusted),
-		activateHandoff: (sessionId: string, handoff: unknown): Promise<boolean> =>
-			ipcRenderer.invoke("browser-activate-handoff", sessionId, handoff),
+		presentHandoff: (
+			sessionId: string,
+			handoff: BrowserHandoff,
+			rect: {
+				x: number;
+				y: number;
+				width: number;
+				height: number;
+				borderRadius?: number;
+			},
+		): Promise<BrowserHandoff | null> =>
+			ipcRenderer.invoke("browser-present-handoff", sessionId, handoff, rect),
 		addressHistory: (
 			request: AddressHistoryRequest,
 		): Promise<AddressHistoryResponse> =>

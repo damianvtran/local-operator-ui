@@ -236,7 +236,9 @@ export type AskPanelProps = {
 	 * `Other` fields - are the only writers; the main composer is not one.
 	 */
 	drafts: Record<string, AskDraft>;
-	onDraftChange: (askId: string, next: AskDraft) => void;
+	/** Fleet supplies an instance key; single-conversation callers keep their IDs. */
+	draftKeyOf?: (ask: PendingAsk) => string;
+	onDraftChange: (key: string, next: AskDraft) => void;
 	/**
 	 * WHICH CONVERSATION THIS ROW BELONGS TO, when the surface is showing more than
 	 * one (the fleet scope).
@@ -1846,6 +1848,7 @@ export const AskPanel = ({
 	outcomes,
 	nowMs,
 	drafts,
+	draftKeyOf,
 	onDraftChange,
 	conversationOf,
 	onCommand,
@@ -2249,9 +2252,13 @@ export const AskPanel = ({
 			if (height > 0) cardHeights.current.set(row.ask.ask_id, height);
 		}
 		const dropped = newlyHeld.filter((id) =>
-			Object.values(prevDrafts.current[id] ?? drafts[id] ?? {}).some((values) =>
-				values.some((value) => value.trim() !== ""),
-			),
+			view.rows.some(({ ask }) => {
+				if (ask.ask_id !== id) return false;
+				const key = draftKeyOf?.(ask) ?? id;
+				return Object.values(prevDrafts.current[key] ?? drafts[key] ?? {}).some(
+					(values) => values.some((value) => value.trim() !== ""),
+				);
+			}),
 		).length;
 		prevDrafts.current = drafts;
 		/* Counted, so two answers lost in one lapse are not called one (UX U9). */
@@ -2346,30 +2353,37 @@ export const AskPanel = ({
 	const askRow = (
 		presentation: (typeof view.rows)[number],
 		questionInDisclosure = false,
-	) => (
-		<AskRow
-			key={presentation.ask.ask_id}
-			presentation={presentation}
-			questionInDisclosure={questionInDisclosure}
-			nowMs={nowMs}
-			answering={answering}
-			outcome={outcomes?.[presentation.ask.ask_id]}
-			draft={drafts[presentation.ask.ask_id] ?? EMPTY_DRAFT}
-			onDraftChange={onDraftChange}
-			onAnswer={onAnswer}
-			onDecline={onDecline}
-			onRevise={onRevise}
-			onDismiss={onDismiss === undefined ? undefined : dismissAsk}
-			onConfirm={onConfirm}
-			conversationOf={conversationOf}
-			onCommand={onCommand}
-			browserHandoff={browserHandoff}
-			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
-			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
-			approvalPlacement={approvalPlacement}
-			onRunRequest={onCommand === undefined ? undefined : requestRun}
-		/>
-	);
+	) => {
+		const key = draftKeyOf?.(presentation.ask) ?? presentation.ask.ask_id;
+		return (
+			<AskRow
+				key={key}
+				presentation={presentation}
+				questionInDisclosure={questionInDisclosure}
+				nowMs={nowMs}
+				answering={answering}
+				outcome={outcomes?.[presentation.ask.ask_id]}
+				draft={drafts[key] ?? EMPTY_DRAFT}
+				onDraftChange={
+					draftKeyOf === undefined
+						? onDraftChange
+						: (_id, next) => onDraftChange(key, next)
+				}
+				onAnswer={onAnswer}
+				onDecline={onDecline}
+				onRevise={onRevise}
+				onDismiss={onDismiss === undefined ? undefined : dismissAsk}
+				onConfirm={onConfirm}
+				conversationOf={conversationOf}
+				onCommand={onCommand}
+				browserHandoff={browserHandoff}
+				placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
+				approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
+				approvalPlacement={approvalPlacement}
+				onRunRequest={onCommand === undefined ? undefined : requestRun}
+			/>
+		);
+	};
 
 	/*
 	 * ONE COLLAPSED ROW, used by the settled half AND by a held lapsed card (UX round 1

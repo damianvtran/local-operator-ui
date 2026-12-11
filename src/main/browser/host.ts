@@ -6,6 +6,7 @@ import type {
 } from "../../shared/browser-address-history";
 import { isExtensionId } from "../../shared/browser-extensions";
 import {
+	type BrowserHandoff,
 	browserHandoffOrigin,
 	parseBrowserHandoff,
 } from "../../shared/browser-handoff";
@@ -2570,17 +2571,31 @@ export class BrowserHost implements BrowserActionContext {
 		};
 	}
 
-	activateBrowserHandoff(sessionId: unknown, value: unknown): boolean {
+	presentBrowserHandoff(
+		sessionId: unknown,
+		value: unknown,
+		rect: ContentRect | null,
+	): BrowserHandoff | null {
 		const target = parseBrowserHandoff(value);
-		if (!target || typeof sessionId !== "string" || !sessionId) return false;
+		if (
+			!target ||
+			typeof sessionId !== "string" ||
+			!sessionId ||
+			!rect ||
+			rect.width < 1 ||
+			rect.height < 1
+		)
+			return null;
 		const record = this.registry.get(target.tabId);
-		if (record?.sessionId !== sessionId) return false;
+		if (record?.sessionId !== sessionId) return null;
 		const current = this.browserHandoffIdentity(target.tabId);
 		if (current?.key !== target.key || current.origin !== target.origin)
-			return false;
-		// No await between comparing the live registry record and activating it.
-		this.selectTab(target.tabId);
-		return true;
+			return null;
+		// Commit the selection and its actual native geometry together. A renderer
+		// snapshot cannot tell which record is still safe to attach at this point.
+		return this.registry.presentHandoff(record, rect)
+			? { surface: target.surface, origin: current.origin, key: current.key }
+			: null;
 	}
 
 	private selectTab(tabId: number): void {

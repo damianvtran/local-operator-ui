@@ -74,7 +74,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
-			'export { askBrowserHandoffOf, askBrowserHandoffSelecting, openAskBrowserHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";',
+			'export { askBrowserHandoffOf, openAskBrowserHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { ASK_COMMAND_MAX_CHARS, askCommandOf, askAgentPlacement, askApprovalIsRemote, askCommandRunnable, askCommandNotice, askCommandDialogDevice, isLoopbackBackendUrl } from "./src/renderer/src/features/chat/ask-command";',
 			'export { deliverConsoleCommand, waitForConsoleReady, CONSOLE_COMMAND_READY_CAP_MS, CONSOLE_COMMAND_QUIET_MS } from "./src/renderer/src/features/console/model/console-command";',
@@ -113,7 +113,6 @@ await unlink(bundlePath);
 const {
 	AskPanel,
 	askBrowserHandoffOf,
-	askBrowserHandoffSelecting,
 	openAskBrowserHandoff,
 	askQueueView,
 	ASK_COMMAND_MAX_CHARS,
@@ -636,14 +635,10 @@ function handoffPress() {
 			activeTabId: current.activeTabId,
 			tabs: current.tab ? [current.tab] : [],
 		}),
-		activate: async (...args) => {
-			assert.equal(askBrowserHandoffSelecting(handoffOwner), true);
-			assert.equal(askBrowserHandoffSelecting("other"), false);
-			calls.push(["activate", ...args]);
-			current.activeTabId = 7;
+		reveal: async (...args) => {
+			calls.push(["reveal", ...args]);
 			return true;
 		},
-		reveal: (...args) => calls.push(["reveal", ...args]),
 	};
 	return { request, services, calls, current };
 }
@@ -704,40 +699,25 @@ test("Ask browser handoff requires an explicit, canonical embedded identity on a
 		);
 });
 
-test("Ask browser handoff selects exactly one existing Canvas tab, only after a press", async () => {
+test("Ask browser handoff stages one exact Canvas target without a selection IPC and awaits its result", async () => {
 	const { request, services, current, calls } = handoffPress();
+	const { promise: result, resolve: settle } = Promise.withResolvers();
+	const { promise: staged, resolve: markStaged } = Promise.withResolvers();
+	services.reveal = (...args) => {
+		calls.push(["reveal", ...args]);
+		markStaged();
+		return result;
+	};
 	assert.equal(askBrowserHandoffOf(request.ask, handoffOwner).tabId, 7);
 	assert.deepEqual(calls, []);
-	assert.equal(askBrowserHandoffSelecting(handoffOwner), false);
-	assert.equal(await openAskBrowserHandoff(request, services), true);
-	assert.equal(askBrowserHandoffSelecting(handoffOwner), false);
+	const open = openAskBrowserHandoff(request, services);
+	await staged;
 	assert.deepEqual(calls, [
-		["activate", handoffOwner, handoff],
 		["reveal", handoffOwner, 7, current.tab.title, handoff],
 	]);
-});
-
-test("Ask browser handoff holds off the open Canvas's old tab through the native state push and readback", async () => {
-	const { request, services, current } = handoffPress();
-	const read = services.refresh;
-	const activate = services.activate;
-	const exposeNativeSelection = () => {
-		// Model the passive activation an already-mounted Canvas would dispatch
-		// while it still has the previous tab selected in its own store.
-		if (!askBrowserHandoffSelecting(handoffOwner)) current.activeTabId = 1;
-	};
-	services.activate = async (...args) => {
-		const ok = await activate(...args);
-		exposeNativeSelection();
-		return ok;
-	};
-	services.refresh = async () => {
-		if (current.activeTabId === 7) exposeNativeSelection();
-		return read();
-	};
-	assert.equal(await openAskBrowserHandoff(request, services), true);
-	assert.equal(current.activeTabId, 7);
-	assert.equal(askBrowserHandoffSelecting(handoffOwner), false);
+	assert.equal(current.activeTabId, 1, "staging did not select a native tab");
+	settle(true);
+	assert.equal(await open, true);
 });
 
 test("Ask browser handoff refuses unknown/remote owners, replaced tabs, and stale context before native activation", async () => {
@@ -829,38 +809,25 @@ test("fleet Ask browser handoff rechecks the target Ask and viewed conversation 
 		);
 		assert.deepEqual(
 			calls.map(([call]) => call),
-			result === "ok" ? ["activate", "reveal"] : [],
+			result === "ok" ? ["reveal"] : [],
 			result,
 		);
 	}
 });
 
-test("Ask browser handoff does not open Canvas after a host refusal or a change while IPC is in flight", async () => {
-	for (const result of [
-		"old",
-		"refused",
-		"left",
-		"settled",
-		"replaced",
-		"redirected",
+test("Ask browser handoff surfaces failure if the staged attempt is refused or cannot complete", async () => {
+	for (const reveal of [
+		async () => false,
+		async () => {
+			throw new Error("old host");
+		},
 	]) {
-		const { request, services, current, calls } = handoffPress();
-		services.activate = async () => {
-			if (result === "old") throw new Error("old host");
-			if (result === "refused") return false;
-			if (result === "left") current.view = { path: "/browser" };
-			if (result === "settled")
-				current.ask = handoffAsk({ status: "declined" });
-			if (result === "replaced")
-				current.tab.browserHandoff.key = "b".repeat(64);
-			if (result === "redirected")
-				current.tab.browserHandoff.origin = "https://other.example.test";
-			current.activeTabId = 7;
-			return true;
-		};
-		assert.equal(await openAskBrowserHandoff(request, services), false, result);
-		assert.equal(askBrowserHandoffSelecting(handoffOwner), false);
-		assert.deepEqual(calls, []);
+		const { request, services, current } = handoffPress();
+		assert.equal(
+			await openAskBrowserHandoff(request, { ...services, reveal }),
+			false,
+		);
+		assert.equal(current.activeTabId, 1);
 	}
 });
 

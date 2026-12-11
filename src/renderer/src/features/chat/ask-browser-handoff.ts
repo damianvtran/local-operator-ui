@@ -1,16 +1,15 @@
 import type { BrowserChromeState } from "@features/browser/hooks/use-browser-chrome";
-import {
-	browserBridge,
-	refreshBrowserProjection,
-} from "@features/browser/model/browser-projection-store";
+import { refreshBrowserProjection } from "@features/browser/model/browser-projection-store";
 import {
 	panelIdentityOfView,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
 	createBrowserCanvasTab,
+	resolveActiveRightCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import {
 	type BrowserHandoff,
@@ -23,13 +22,6 @@ export type AskBrowserHandoffAction = {
 	sessionIdOf: (ask: PendingAsk) => string | null | undefined;
 	open: (ask: PendingAsk) => Promise<boolean>;
 };
-
-// A Canvas already on another browser tab would otherwise respond to the
-// host's active-tab push and reselect its old tab before the Ask can reveal
-// the verified one. This is only a hold on passive selection, not a queued open.
-let selectingHandoffFor: string | null = null;
-export const askBrowserHandoffSelecting = (conversationId: string): boolean =>
-	selectingHandoffFor === conversationId;
 
 export function askBrowserHandoffOf(
 	ask: PendingAsk | undefined,
@@ -78,22 +70,74 @@ function readView() {
 	};
 }
 
+function viewOwnsHandoff(view: ReturnType<typeof readView>, sessionId: string) {
+	const route = view.path.split("?", 1)[0];
+	return (
+		view.conversationId === sessionId &&
+		(route === "/chat" || route === `/chat/${sessionId}`)
+	);
+}
+
+export const askBrowserCanvasIsCurrent = (sessionId: string) =>
+	useUiPreferencesStore.getState().isRightCanvasOpen &&
+	viewOwnsHandoff(readView(), sessionId);
+
+function reveal(
+	sessionId: string,
+	tabId: number,
+	title: string,
+	handoff: BrowserHandoff,
+): Promise<boolean> {
+	const tab = createBrowserCanvasTab(tabId, title);
+	useCanvasStore.getState().openCanvasTab(sessionId, {
+		...tab,
+		browserHandoff: handoff,
+	});
+	return new Promise((resolve) => {
+		const check = () => {
+			const active = resolveActiveRightCanvasTab(
+				useCanvasStore.getState().conversations[sessionId],
+			);
+			const current = askBrowserCanvasIsCurrent(sessionId);
+			if (
+				current &&
+				active?.kind === "browser" &&
+				active.browserHandoff === handoff
+			)
+				return;
+			for (const unsubscribe of subscriptions) unsubscribe();
+			window.removeEventListener("hashchange", check);
+			// Only the Canvas's matching native acknowledgement can replace this
+			// receipt with the ordinary row in a single store update.
+			const presented =
+				current &&
+				active?.kind === "browser" &&
+				active.id === tab.id &&
+				active.browserHandoff === undefined;
+			if (!presented) {
+				useCanvasStore
+					.getState()
+					.settleBrowserHandoff(sessionId, tab.id, handoff, false);
+			}
+			resolve(presented);
+		};
+		// Close or leave before the body even mounts: don't queue the press for
+		// a later visit to this conversation.
+		const subscriptions = [
+			useUiPreferencesStore.subscribe(check),
+			useCanonicalSessionsStore.subscribe(check),
+			useCanvasStore.subscribe(check),
+		];
+		window.addEventListener("hashchange", check);
+		check();
+	});
+}
+
 const deps = {
 	view: readView,
 	placement: readAskAgentPlacement,
 	refresh: refreshBrowserProjection,
-	activate: async (sessionId: string, handoff: BrowserHandoff) =>
-		(await browserBridge()?.activateHandoff?.(sessionId, handoff)) === true,
-	reveal: (
-		sessionId: string,
-		tabId: number,
-		title: string,
-		handoff: BrowserHandoff,
-	) =>
-		useCanvasStore.getState().openCanvasTab(sessionId, {
-			...createBrowserCanvasTab(tabId, title),
-			browserHandoff: handoff,
-		}),
+	reveal,
 };
 
 /** The two Ask mounts provide their own authoritative rows, but share the exact
@@ -129,14 +173,7 @@ export async function openAskBrowserHandoff(
 		services.placement(sessionId).kind === "here" &&
 		(!fleet || fleet.isOpen()) &&
 		matchesAsk(readAsk());
-	const inOwnerChat = () => {
-		const view = services.view();
-		const route = view.path.split("?", 1)[0];
-		return (
-			view.conversationId === sessionId &&
-			(route === "/chat" || route === `/chat/${sessionId}`)
-		);
-	};
+	const inOwnerChat = () => viewOwnsHandoff(services.view(), sessionId);
 	const source = services.view();
 	const inSource = () => {
 		const current = services.view();
@@ -164,33 +201,16 @@ export async function openAskBrowserHandoff(
 				return false;
 			if (!matchesAsk(await fleet.refreshAsk())) return false;
 		}
-		if (!inOwnerChat() || !stillValid() || selectingHandoffFor !== null)
-			return false;
-		selectingHandoffFor = sessionId;
-		// Only the native registry can compare and select in one synchronous step.
-		// Never fall back to activateTab(id) if this bridge/host is too old.
-		const handoff: BrowserHandoff = {
+		if (!inOwnerChat() || !stillValid()) return false;
+		const tab = browserTabForHandoff(chrome, sessionId, target);
+		if (!tab) return false;
+		// Staging opens the slot, not the native tab. Geometry is the only place
+		// allowed to present it, and it must carry this proof, not just its id.
+		return await services.reveal(sessionId, tab.tabId, tab.title, {
 			surface: target.surface,
 			origin: target.origin,
 			key: target.key,
-		};
-		try {
-			if (!(await services.activate(sessionId, handoff))) return false;
-			if (!inOwnerChat() || !stillValid()) return false;
-			const afterActivation = await services.refresh();
-			const tab = browserTabForHandoff(afterActivation, sessionId, target);
-			if (
-				afterActivation?.activeTabId !== target.tabId ||
-				!tab ||
-				!inOwnerChat() ||
-				!stillValid()
-			)
-				return false;
-			services.reveal(sessionId, tab.tabId, tab.title, handoff);
-			return true;
-		} finally {
-			selectingHandoffFor = null;
-		}
+		});
 	} catch {
 		// Missing or retired IPC and failed server reads cannot reveal a tab.
 		return false;

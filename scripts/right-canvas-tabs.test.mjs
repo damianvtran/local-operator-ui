@@ -334,13 +334,23 @@ test("a pending Ask browser receipt never falls back to another tab or persists 
 		[8],
 		"a guarded entry cannot close an id-only replacement",
 	);
-	store.finishBrowserHandoff(conv, target.id, { ...handoff });
+	store.settleBrowserHandoff(conv, target.id, { ...handoff }, true);
 	assert.equal(
 		resolveActiveRightCanvasTab(state()).browserHandoff,
 		handoff,
 		"an older receipt cannot clear this one",
 	);
-	store.finishBrowserHandoff(conv, target.id, handoff);
+	store.settleBrowserHandoff(conv, target.id, handoff, false, true);
+	assert.equal(state().activeTabId, null);
+	assert.ok(!state().tabs.some((tab) => tab.id === target.id));
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	assert.ok(!JSON.stringify([...persisted.values()]).includes(target.id));
+
+	const retry = { ...handoff };
+	store.openCanvasTab(conv, { ...target, browserHandoff: retry });
+	store.settleBrowserHandoff(conv, target.id, handoff, true);
+	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, retry);
+	store.settleBrowserHandoff(conv, target.id, retry, true);
 	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, undefined);
 	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
 	assert.equal(

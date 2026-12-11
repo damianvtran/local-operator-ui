@@ -231,7 +231,7 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-close-tab",
 	"browser-close-tabs",
 	"browser-activate-tab",
-	"browser-activate-handoff",
+	"browser-present-handoff",
 	"browser-address-history",
 	"browser-address-overlay-project",
 	"browser-navigate",
@@ -451,10 +451,16 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		},
 	);
 
-	// A distinct channel makes version skew fail closed: an older host cannot
-	// mistake this for an ordinary activation by numeric id.
-	ipcMain.handle("browser-activate-handoff", (event, sessionId, handoff) =>
-		authorize(event).activateBrowserHandoff(sessionId, handoff),
+	// Old preload/main pairs cannot mistake a guarded first rect for ordinary
+	// geometry (or for the former selection-only handoff).
+	ipcMain.handle(
+		"browser-present-handoff",
+		(event, sessionId: unknown, handoff: unknown, rect: unknown) =>
+			authorize(event).presentBrowserHandoff(
+				sessionId,
+				handoff,
+				contentRectOrNull(rect),
+			),
 	);
 
 	ipcMain.handle(

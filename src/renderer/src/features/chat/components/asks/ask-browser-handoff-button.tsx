@@ -65,7 +65,7 @@ function LiveHandoffButton({
 		!target ||
 		!local ||
 		readError !== null ||
-		!browserBridge()?.activateHandoff ||
+		!browserBridge()?.presentHandoff ||
 		!browserTabForHandoff(state, sessionId, target)
 	)
 		return null;

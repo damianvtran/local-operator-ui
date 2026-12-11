@@ -1,6 +1,7 @@
 import { useConsentAttention } from "@shared/browser-consent-attention";
 import {
 	registerBrowserViewRect,
+	suppressedOverlayIds,
 	suppressionNeedsInertCue,
 	useBrowserViewSuppressed,
 	useSuppressBrowserView,
@@ -32,6 +33,7 @@ import {
 	useState,
 } from "react";
 import { passwordManagerOf } from "../../../../../shared/browser-extensions";
+import type { BrowserHandoff } from "../../../../../shared/browser-handoff";
 import {
 	EXTENSIONS_PAGE_URL,
 	parseInternalUrl,
@@ -47,6 +49,8 @@ import {
 } from "../hooks/use-browser-chords";
 import {
 	type BrowserTabView,
+	type ContentRect,
+	deliverHandoffContentRect,
 	useBrowserChrome,
 } from "../hooks/use-browser-chrome";
 import { useBrowserExtensions } from "../hooks/use-browser-extensions";
@@ -55,7 +59,10 @@ import {
 	requestsInScope,
 	useApprovalQueue,
 } from "../model/approval-queue-model";
-import { browserBridge } from "../model/browser-projection-store";
+import {
+	browserBridge,
+	refreshBrowserProjection,
+} from "../model/browser-projection-store";
 import { presenceFold } from "../model/presence-control";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { browserOwnStateFor } from "../model/start-page";
@@ -191,6 +198,14 @@ const PasskeyNoticeWithExtensions: FC<PasskeyNoticeHostProps> = (props) => {
  * a UI lock, so there is nothing to render for it here.
  */
 
+export type BrowserSurfaceHandoff = {
+	sessionId: string;
+	tabId: number;
+	proof: BrowserHandoff;
+	isCurrent: () => boolean;
+	settle: (attached: boolean) => boolean;
+};
+
 export interface BrowserSurfaceProps {
 	/** Which tabs this host shows. See the header comment. A host may pass a fresh
 	 * object on every render: the surface keys its filters on the scope's VALUE (see
@@ -271,6 +286,8 @@ export interface BrowserSurfaceProps {
 	 * nested tab strip.
 	 */
 	chromeMode?: "standalone" | "canvas-integrated";
+	/** Guard the first positive rect; only Canvas stages an Ask presentation. */
+	handoff?: BrowserSurfaceHandoff;
 	/** Whether this surface participates in Window glass (`false` in solid overlay panes). */
 	glassSurface?: boolean;
 	/** Ground role for the inset body, URL bar, find row, and empty states.
@@ -312,6 +329,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	approvalHeaderLabel = DEFAULT_APPROVAL_HEADER,
 	onShowAllTabs,
 	chromeMode = "standalone",
+	handoff,
 	glassSurface = true,
 	surfaceGround,
 	externalTabLabelledBy,
@@ -570,7 +588,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		[allTabs, stableScope],
 	);
 	const activeTab =
-		tabs.find((tab) => tab.tabId === state?.activeTabId) ?? null;
+		tabs.find((tab) => tab.tabId === (handoff?.tabId ?? state?.activeTabId)) ??
+		null;
 	// The active tab's agent presence, when an agent may drive it. Absent on the
 	// person's own tabs and from a host that predates the overlay.
 	const activePresence = activeTab?.presence
@@ -606,8 +625,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * particular `about:blank` while a submitted navigation is loading is NOT
 	 * own-state — the menu is enabled there, so the chords must be too.
 	 */
-	const navFailure = state?.navFailure ?? null;
-	const onStartPage = browserOwnStateFor(activeTab, chrome.pendingUrl);
+	const navFailure = handoff ? null : (state?.navFailure ?? null);
+	const onStartPage =
+		!handoff && browserOwnStateFor(activeTab, chrome.pendingUrl);
 	/* THE BROWSER'S OWN PAGES (lop://extensions). Main projects the tab's
 	   virtual URL (src/main/browser/internal-pages.ts); the page is DOM painted
 	   here in the tab's content rect with the view hidden by the same lever as the
@@ -756,7 +776,16 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	}, [viewportReady, isRoutePage, glassSurface, chromeMode]);
 
 	useLayoutEffect(() => {
-		if (!viewportReady) return;
+		if (!viewportReady) {
+			if (!handoff) return;
+			let disposed = false;
+			queueMicrotask(() => {
+				if (!disposed) handoff.settle(false);
+			});
+			return () => {
+				disposed = true;
+			};
+		}
 		const element = contentRef.current;
 		if (!element) return;
 		// Check live `[data-workspace-frame]` containment directly on `element`
@@ -776,12 +805,68 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			return measureBrowserRouteRect(element, borderRadiusRef.current);
 		};
 		const unregisterRect = registerBrowserViewRect(readRect);
-		const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
-		return () => {
-			unregisterRect();
-			stop();
+		if (!handoff) {
+			const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
+			return () => {
+				unregisterRect();
+				stop();
+			};
+		}
+
+		// Cancel any scheduled ordinary sample and withdraw the previous view
+		// before making this slot visible. Wait a frame so layout cleanup (even
+		// effect replay or replacement by another surface) happens before attach.
+		chrome.setContentRect(null);
+		let disposed = false;
+		let issued = false;
+		let acknowledged = false;
+		let stop: (() => void) | undefined;
+		const finish = (attached: boolean) => {
+			if (disposed) return;
+			acknowledged = handoff.settle(attached);
+			if (!acknowledged) chrome.setContentRect(null);
 		};
-	}, [chrome.setContentRect, viewportReady]);
+		const report = (rect: ContentRect | null) => {
+			if (acknowledged || disposed) return;
+			if (!rect) {
+				if (issued) finish(false);
+				return;
+			}
+			if (issued || !handoff.isCurrent()) return;
+			issued = true;
+			// This is an external page, not the prior tab's start/failure page.
+			// The null rect above ensures this visibility report cannot attach it.
+			chrome.setViewVisible(true);
+			void deliverHandoffContentRect(handoff.sessionId, handoff.proof, rect)
+				.then(async (matched) => {
+					// The ack proves the attach happened. A read started after it also
+					// catches a close or replacement queued while the reply traveled.
+					return (
+						matched &&
+						!disposed &&
+						handoff.isCurrent() &&
+						(await refreshBrowserProjection())?.activeTabId === handoff.tabId
+					);
+				})
+				.then(finish, () => finish(false));
+		};
+		const frame = requestAnimationFrame(() => {
+			stop = trackBrowserRouteRect(
+				() =>
+					browserOverlaySuppressing(suppressedOverlayIds().join(","))
+						? null
+						: readRect(),
+				report,
+			);
+		});
+		return () => {
+			disposed = true;
+			cancelAnimationFrame(frame);
+			stop?.();
+			unregisterRect();
+			if (!acknowledged) chrome.setContentRect(null);
+		};
+	}, [chrome.setContentRect, chrome.setViewVisible, handoff, viewportReady]);
 
 	// A banner click names the pending request; the band is already rendering it,
 	// so the only job here is to make sure this surface is showing current state.
@@ -1061,12 +1146,19 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	// (QA Q3-1: deriving it from the overlay filter turned the own-state refusal
 	// off the moment the ⋯ menu opened).
 	useEffect(() => {
+		if (handoff) return; // The guarded rect owns visibility until it settles.
 		chrome.setViewVisible(
 			!suppressed,
 			suppressed && !overlaySuppressing,
 			suppressed && browserOwnState,
 		);
-	}, [chrome.setViewVisible, suppressed, overlaySuppressing, browserOwnState]);
+	}, [
+		chrome.setViewVisible,
+		handoff,
+		suppressed,
+		overlaySuppressing,
+		browserOwnState,
+	]);
 
 	const overlayHealth = state?.addressOverlay;
 	const overlayMode: "popout" | "suspend" =

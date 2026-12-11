@@ -8,6 +8,7 @@ import type {
 	AddressHistoryResponse,
 } from "../../../../../shared/browser-address-history";
 import type { BrowserAvailability } from "../../../../../shared/browser-availability";
+import type { BrowserHandoff } from "../../../../../shared/browser-handoff";
 import type {
 	MediaPermissionDecision,
 	MediaPermissionView,
@@ -342,6 +343,22 @@ function deliverContentRect(rect: ContentRect | null): void {
  * reader after an unmount sees null, which is exactly "nowhere to paint".
  */
 let lastDeliveredRect: ContentRect | null = null;
+
+export async function deliverHandoffContentRect(
+	sessionId: string,
+	proof: BrowserHandoff,
+	rect: ContentRect,
+): Promise<boolean> {
+	const api = bridge();
+	if (!api?.presentHandoff) return false;
+	lastDeliveredRect = rect;
+	const reply = await api.presentHandoff(sessionId, proof, rect);
+	return (
+		reply?.surface === proof.surface &&
+		reply.origin === proof.origin &&
+		reply.key === proof.key
+	);
+}
 
 export function lastDeliveredContentRect(): ContentRect | null {
 	return lastDeliveredRect === null ? null : { ...lastDeliveredRect };

@@ -118,13 +118,13 @@ import {
 	useEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
 import {
 	type NavigateFunction,
 	useInRouterContext,
 	useNavigate,
 } from "react-router-dom";
+import { useStore } from "zustand";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import {
 	answerQueuedAsk,
@@ -150,6 +150,12 @@ import type {
 	AskPresentation,
 } from "../../ask-queue";
 import {
+	type FleetAskDraftCache,
+	discardFleetAskDraft,
+	fleetAskDraftKey,
+	useFleetAskDraftCache,
+} from "../../fleet-ask-drafts";
+import {
 	FLEET_ASKS_QUERY_KEY,
 	fleetAskConversationLabels,
 	fleetAskRows,
@@ -158,7 +164,7 @@ import {
 } from "../../fleet-asks";
 import { pressLandsOnOverlay } from "../../keyboard-scopes";
 import { openConversation } from "../../open-conversation";
-import { useAskOutcomes } from "../../use-ask-outcomes";
+import { type AskAct, useAskOutcomes } from "../../use-ask-outcomes";
 import { AskDrawer } from "./ask-drawer";
 import type { AskCommandRequest } from "./ask-panel";
 
@@ -177,9 +183,6 @@ const NavigateInto = ({
 	target.current = useNavigate();
 	return null;
 };
-
-/** No drafts, as one stable object: a fresh `{}` per render would re-key every card. */
-const EMPTY_ASK_DRAFTS: Record<string, AskDraft> = {};
 
 export const FleetAskDrawer = ({
 	onClose,
@@ -208,7 +211,7 @@ export const FleetAskDrawer = ({
 	 */
 	presentation?: "docked" | "overlay";
 	/** The shell may replace the drawer with Canvas. Keep only ordinary drafts in memory. */
-	draftCache?: MutableRefObject<Record<string, AskDraft>>;
+	draftCache?: FleetAskDraftCache;
 }) => {
 	const { rows, frontend } = useFleetAsks();
 	const currentSessionId =
@@ -243,12 +246,8 @@ export const FleetAskDrawer = ({
 		currentSessionId,
 		notificationsEnabled,
 	);
-	const [drafts, setDrafts] = useState(
-		() => draftCache?.current ?? EMPTY_ASK_DRAFTS,
-	);
-	useEffect(() => {
-		if (draftCache) draftCache.current = drafts;
-	}, [draftCache, drafts]);
+	const cache = useFleetAskDraftCache(draftCache);
+	const drafts = useStore(cache);
 	/*
 	 * WHICH CONVERSATION EACH CARD IS ABOUT: the same name the sessions list gives
 	 * it. The catalogue is the list's own source (`CanonicalSessionsStore`), joined
@@ -356,25 +355,30 @@ export const FleetAskDrawer = ({
 	 * refresh below lands. Each accepted act still gets this pane's receipt - the
 	 * toast naming the conversation - because the row leaves the pane on the refresh.
 	 */
+	const actDraftKeys = useRef(new WeakMap<AskAct, string>()).current;
 	const { lock, outcomes, answering, run } = useAskOutcomes({
 		onAccepted: (act) => {
-			setDrafts((current) => {
-				if (!(act.askId in current)) return current;
-				const next = { ...current };
-				delete next[act.askId];
-				return next;
-			});
+			const key = actDraftKeys.get(act);
+			if (key) discardFleetAskDraft(cache, key);
 			receipt(act.kind, act.askId);
 			refresh();
 		},
 	});
+	const runFor = useCallback(
+		(ask: PendingAsk, act: AskAct) => {
+			// A late receipt can only clear the draft the act actually addressed.
+			actDraftKeys.set(act, fleetAskDraftKey(ask));
+			run(act);
+		},
+		[actDraftKeys, run],
+	);
 
 	const onAnswer = useCallback(
 		(askId: string, answers: Record<string, string[]>) => {
 			const sessionId = fleetAskSessionFor(rows ?? [], askId);
 			const ask = rows?.find((row) => row.ask_id === askId);
 			if (!sessionId || !ask) return;
-			run({
+			runFor(ask, {
 				askId,
 				kind: "answered",
 				answers,
@@ -387,7 +391,7 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run],
+		[lock, rows, runFor],
 	);
 
 	/*
@@ -404,7 +408,7 @@ export const FleetAskDrawer = ({
 			if (!sessionId || !raw) return;
 			// Edit the SAME decision the card paints, not a still-OPEN aggregate row.
 			const ask = askWithLocalSettle(raw, outcomes[askId], sessionId);
-			run({
+			runFor(raw, {
 				askId,
 				kind: "changed",
 				answers,
@@ -417,7 +421,7 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run, outcomes],
+		[lock, rows, runFor, outcomes],
 	);
 
 	/*
@@ -435,7 +439,7 @@ export const FleetAskDrawer = ({
 			const ask = revise
 				? askWithLocalSettle(raw, outcomes[askId], sessionId)
 				: raw;
-			run({
+			runFor(raw, {
 				askId,
 				kind: revise ? "changed" : "answered",
 				answers,
@@ -448,14 +452,15 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run, outcomes],
+		[lock, rows, runFor, outcomes],
 	);
 
 	const onDecline = useCallback(
 		(askId: string) => {
 			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			if (!sessionId) return;
-			run({
+			const ask = rows?.find((row) => row.ask_id === askId);
+			if (!sessionId || !ask) return;
+			runFor(ask, {
 				askId,
 				kind: "declined",
 				send: () =>
@@ -464,12 +469,23 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run],
+		[lock, rows, runFor],
 	);
 
-	const onDraftChange = useCallback((askId: string, next: AskDraft) => {
-		setDrafts((current) => ({ ...current, [askId]: next }));
-	}, []);
+	const onDraftChange = useCallback(
+		(key: string, next: AskDraft) => {
+			// An input event from the old render must not repopulate a pruned draft.
+			const current = client.getQueryData<PendingAsk[]>(FLEET_ASKS_QUERY_KEY);
+			if (
+				!current?.some(
+					(row) => row.status === "open" && fleetAskDraftKey(row) === key,
+				)
+			)
+				return;
+			cache.setState({ [key]: next });
+		},
+		[cache, client],
+	);
 
 	/*
 	 * THE DISMISS DOOR (harness PR #2833, SA-D5), the decline's sibling. It settles
@@ -479,8 +495,9 @@ export const FleetAskDrawer = ({
 	const onDismiss = useCallback(
 		(askId: string, reason: AskDismissReason) => {
 			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			if (!sessionId) return;
-			run({
+			const ask = rows?.find((row) => row.ask_id === askId);
+			if (!sessionId || !ask) return;
+			runFor(ask, {
 				askId,
 				kind: "dismissed",
 				reason,
@@ -491,7 +508,7 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run],
+		[lock, rows, runFor],
 	);
 
 	/*
@@ -664,6 +681,7 @@ export const FleetAskDrawer = ({
 				answering={answering}
 				outcomes={outcomes}
 				drafts={drafts}
+				draftKeyOf={fleetAskDraftKey}
 				onDraftChange={onDraftChange}
 				conversationOf={conversationOf}
 				onCommand={inRouter ? onCommand : undefined}

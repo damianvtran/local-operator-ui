@@ -361,6 +361,9 @@ export class TabRegistry {
 	 * overlay also hiding the view. Controls are refused on it. */
 	private ownStateContent = false;
 	private contentRect: ContentRect | null = null;
+	// Until ordinary geometry takes over, this rectangle does not belong to a
+	// successor tab (e.g. when the target closes before the renderer sees the ack).
+	private handoffRectOwner: TabRecord | null = null;
 	/** Tabs with a command in flight, keyed by tabId. See `lane`. */
 	private readonly busy = new Set<number>();
 	/** The protection window an agent's click or key press opens on a tab: what
@@ -406,7 +409,7 @@ export class TabRegistry {
 		private readonly onPresentation: (
 			view: DriveableView,
 			presented: boolean,
-		) => void = () => {},
+		) => boolean = () => false,
 		// Runs at the top of every layout pass, with the NEW state already set but
 		// before any view is hidden or detached. The live composite bridge
 		// (`composite-bridge.ts`) subscribes to the page's frames here so the
@@ -991,8 +994,30 @@ export class TabRegistry {
 	 * it. A null rect is also how the caller hides the view at teardown, so it must
 	 * never be swallowed on the way here (see `use-browser-chrome`). */
 	setContentRect(rect: ContentRect | null): void {
+		this.handoffRectOwner = null;
 		this.contentRect = rect;
 		this.applyLayout();
+	}
+
+	/** One layout pass for both the validated record and its first real rect.
+	 * Neither an old rect nor the previously selected tab may be presented by it. */
+	presentHandoff(record: TabRecord, rect: ContentRect): boolean {
+		if (!this.visible || this.tabs.get(record.tabId) !== record) return false;
+		const previousId = this.activeTabId;
+		this.activeTabId = record.tabId;
+		this.handoffRectOwner = record;
+		this.contentRect = rect;
+		let attached = false;
+		try {
+			attached = this.applyLayout(record);
+		} finally {
+			if (!attached) {
+				this.activeTabId = previousId;
+				this.setContentRect(null);
+			}
+		}
+		if (attached) this.onChanged();
+		return attached;
 	}
 
 	/** Full-window overlays hide the view (design 11.3): a native view paints
@@ -1055,14 +1080,19 @@ export class TabRegistry {
 		this.onChanged();
 	}
 
-	private applyLayout(): void {
+	private applyLayout(expectedAttachment?: TabRecord): boolean {
+		const active =
+			this.activeTabId === null ? null : this.tabs.get(this.activeTabId);
+		if (this.handoffRectOwner && this.handoffRectOwner !== active) {
+			this.handoffRectOwner = null;
+			this.contentRect = null;
+		}
+		let attached = false;
 		try {
 			this.onBeforeLayout();
 		} catch {
 			// Same rule as `onLayout`: an observer must never interrupt page layout.
 		}
-		const active =
-			this.activeTabId === null ? null : this.tabs.get(this.activeTabId);
 		for (const record of this.tabs.values()) {
 			const isActive = record === active;
 			record.presented = isActive && this.visible && this.contentRect !== null;
@@ -1088,7 +1118,9 @@ export class TabRegistry {
 					: 0;
 			record.view.setBorderRadius?.(radius);
 			record.view.setVisible(record.presented);
-			this.onPresentation(record.view, record.presented);
+			const nativeAttached = this.onPresentation(record.view, record.presented);
+			if (record === expectedAttachment && record.presented)
+				attached = nativeAttached === true;
 		}
 		this.layoutRevision += 1;
 		const rect = this.contentRect;
@@ -1114,6 +1146,7 @@ export class TabRegistry {
 			// An observer must never interrupt page layout. The controller logs its
 			// own failures; this catch is the load-bearing last resort.
 		}
+		return attached;
 	}
 
 	// ---- removal -------------------------------------------------------------

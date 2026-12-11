@@ -60,7 +60,7 @@ export type RightCanvasTab =
 			kind: "browser";
 			browserTabId: number | null;
 			title?: string;
-			/** One-shot guard until the already activated native tab is presented. */
+			/** One-shot guard until main acknowledges exact native presentation. */
 			browserHandoff?: BrowserHandoff;
 	  }
 	| { id: "console"; kind: "console" }
@@ -564,10 +564,12 @@ export type CanvasStoreState = {
 		options?: { openCanvas?: boolean },
 	) => void;
 	activateCanvasTab: (conversationId: string, tabId: string) => void;
-	finishBrowserHandoff: (
+	settleBrowserHandoff: (
 		conversationId: string,
 		tabId: string,
 		handoff: BrowserHandoff,
+		presented: boolean,
+		closeOnCancel?: boolean,
 	) => void;
 	closeCanvasTab: (conversationId: string, tabId: string) => void;
 	closeOtherCanvasTabs: (conversationId: string, keepTabId: string) => void;
@@ -956,14 +958,33 @@ export const useCanvasStore = create<CanvasStoreState>()(
 					rightCanvasOpenHandler?.(true);
 				}
 			},
-			finishBrowserHandoff: (conversationId, tabId, handoff) => {
+			settleBrowserHandoff: (
+				conversationId,
+				tabId,
+				handoff,
+				presented,
+				closeOnCancel,
+			) => {
+				const existing = get().conversations[conversationId];
+				const active = resolveActiveRightCanvasTab(existing);
+				if (
+					!presented &&
+					closeOnCancel &&
+					active?.kind === "browser" &&
+					active.id === tabId &&
+					active.browserHandoff === handoff
+				) {
+					// Close before pruning the transient row. A neighboring ordinary
+					// tab must not appear as the result of a refused Ask press.
+					rightCanvasOpenHandler?.(false);
+				}
 				set((state) => {
 					const conv = state.conversations[conversationId];
 					const tab = conv?.tabs.find((candidate) => candidate.id === tabId);
 					if (
-						conv?.activeTabId !== tabId ||
 						tab?.kind !== "browser" ||
-						tab.browserHandoff !== handoff
+						tab.browserHandoff !== handoff ||
+						(presented && conv.activeTabId !== tabId)
 					)
 						return state;
 					return {
@@ -971,11 +992,19 @@ export const useCanvasStore = create<CanvasStoreState>()(
 							...state.conversations,
 							[conversationId]: {
 								...conv,
-								tabs: conv.tabs.map((candidate) =>
-									candidate === tab
-										? createBrowserCanvasTab(tab.browserTabId, tab.title)
-										: candidate,
-								),
+								...(presented
+									? {
+											tabs: conv.tabs.map((candidate) =>
+												candidate === tab
+													? createBrowserCanvasTab(tab.browserTabId, tab.title)
+													: candidate,
+											),
+										}
+									: {
+											tabs: conv.tabs.filter((candidate) => candidate !== tab),
+											activeTabId:
+												conv.activeTabId === tabId ? null : conv.activeTabId,
+										}),
 							},
 						},
 					};
