@@ -330,8 +330,8 @@ export type SlashCompletionState = {
 	activeDescendantId: string | null;
 	/** The command word whose argument list is up, when in the argument phase. */
 	argumentCommand: string | null;
-	/** The inline disposition of that command. Presence is the whole of
-	 *  "completing its word opens a list".
+	/** The inline disposition of that command. Most lists open on completing the
+	 * word; a flag list can instead let the bare command run its own presentation.
 	 *
 	 *  It is the EFFECTIVE disposition: `effectiveInlineArgument` has already
 	 *  dropped a list the backend does not license, so every reader — the two

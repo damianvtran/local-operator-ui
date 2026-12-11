@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "date": "2026-12-11",
+  "status": "audited-source-only",
+  "reviewed_worktree_base": "bcc3cf934a5e6a438f7ea3587d72613c23c47a9e",
+  "namespace": "ui.chat.header",
+  "scope": "Wave 1: only ui.chat.header.rename_automatically against pinned HEAD plus the frozen translation delta; full namespace files are hashed. Unchanged wording and product behavior were not re-audited.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.header/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "The immutable portable receipt is the namespace-scoped record. canonical_record gives its canonical equivalent; there is no duplicate copy.",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.chat.header.json",
+    "sha256": "e9c725547a5e5884923af41ed2710cd5a74f34b72bfb3fdf3815cbc33fc210b5"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.chat.header.context.json",
+    "sha256": "e41db996d414fbbd773ccd24ef6d3473554ca61a053e719cca35a8c91479c8c2"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "job": "83030230d789",
+    "model": "openai/gpt-6.2-sol",
+    "provenance": "Frozen translation job and served model named in the audit brief."
+  },
+  "guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "frozen_catalogue_diff_sha256": "31e413cb6567581dd7b15720f389eb743dbd299c16a70ed24a11fff99584defa",
+  "records": [
+    {
+      "locale": "fr",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-fr",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-fr.json",
+      "canonical_record": "i18n/audits/evidence/fr/ui.chat.header/97abb755c3d5-rename-fr/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-fr.json",
+      "receipt_sha256": "740535cf267dfe0799b961d660b71e4de4c9e66a528aebc9e2fd72b243bcd8f3",
+      "target": {
+        "path": "src/i18n/catalogues/fr/ui.chat.header.json",
+        "sha256": "c2c0c81299a1e1bfdcaf4303a950ded0bc7771b7206b4dfcc063c103df10ecfd"
+      }
+    },
+    {
+      "locale": "es",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-es",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-es.json",
+      "canonical_record": "i18n/audits/evidence/es/ui.chat.header/97abb755c3d5-rename-es/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-es.json",
+      "receipt_sha256": "a70a8726aa27da0cd38cbeac8f3004c730d029a4a70111c73810845bcb1356f0",
+      "target": {
+        "path": "src/i18n/catalogues/es/ui.chat.header.json",
+        "sha256": "72cd0673b415632ecdeda15df4b2f24dca4096bdefb62546f064d8f357c1bc36"
+      }
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-zh-cn",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-zh-cn.json",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.chat.header/97abb755c3d5-rename-zh-cn/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-zh-cn.json",
+      "receipt_sha256": "b01edb06655651f26cac7989e184f47b2a29c2604fd4b420565aaf15daf2948a",
+      "target": {
+        "path": "src/i18n/catalogues/zh-CN/ui.chat.header.json",
+        "sha256": "38863a3493dcefaba697b8e8648d42dcb1d81b7640ec13e71d7dea91937c4784"
+      }
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-ru",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-ru.json",
+      "canonical_record": "i18n/audits/evidence/ru/ui.chat.header/97abb755c3d5-rename-ru/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-ru.json",
+      "receipt_sha256": "b48caf015ef8006908c088ac66458f915fd110755f498d75cb86a6759adcfa4c",
+      "target": {
+        "path": "src/i18n/catalogues/ru/ui.chat.header.json",
+        "sha256": "8431cc43c5fb1c9bc2d7574f7ca8886e553268ec7190795811bb6459f68410d8"
+      }
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-vi",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-vi.json",
+      "canonical_record": "i18n/audits/evidence/vi/ui.chat.header/97abb755c3d5-rename-vi/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-vi.json",
+      "receipt_sha256": "f6f9d183bc279c030b799fa2ede236201d428de6b62bfcc4c4abe85077bd5469",
+      "target": {
+        "path": "src/i18n/catalogues/vi/ui.chat.header.json",
+        "sha256": "0caaeab94a6326c3837fc6129baedf8b3692d9672d199f05393c9f9c5318cbe1"
+      }
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-ur",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-ur.json",
+      "canonical_record": "i18n/audits/evidence/ur/ui.chat.header/97abb755c3d5-rename-ur/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-ur.json",
+      "receipt_sha256": "80748fa067f8b7ac5c99f608f41af9a5a5eed012700ea13061340ce3a5142ae9",
+      "target": {
+        "path": "src/i18n/catalogues/ur/ui.chat.header.json",
+        "sha256": "1fbb74fa6d7671c929fe8915d2592712d9cb644a8913ec001040891d6a72083d"
+      }
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.chat.header",
+      "instance": "97abb755c3d5-rename-hi",
+      "session": "97abb755c3d5",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.2-sol",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "record": "i18n/receipts/97abb755c3d5-rename-hi.json",
+      "canonical_record": "i18n/audits/evidence/hi/ui.chat.header/97abb755c3d5-rename-hi/record.json",
+      "receipt": "i18n/receipts/97abb755c3d5-rename-hi.json",
+      "receipt_sha256": "bc5b95061a9fad79d67ff23a3f687636dfa2c21472f8965750c5961f7645c813",
+      "target": {
+        "path": "src/i18n/catalogues/hi/ui.chat.header.json",
+        "sha256": "ca859658799b32650cd33f7f1869f36901f9621474713fa43e163b28125d4946"
+      }
+    }
+  ]
+}

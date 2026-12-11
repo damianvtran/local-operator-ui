@@ -13,6 +13,7 @@
 	"ui.chat.header.new_chat": "Nuevo chat",
 	"ui.chat.header.new_chat_with": "Nuevo chat con {target}",
 	"ui.chat.header.open_run_details": "Abrir detalles de ejecución",
+	"ui.chat.header.rename_automatically": "Renombrar automáticamente",
 	"ui.chat.header.rename_conversation": "Renombrar conversación",
 	"ui.chat.header.restore_conversation": "Restaurar conversación",
 	"ui.chat.header.saving_conversation_name": "Guardando el nombre de la conversación",

@@ -126,7 +126,10 @@ import {
 	draftSelectionCapability,
 	draftSelectionRoute,
 } from "../pickers/picker-registry";
-import { isNativeAction } from "../pickers/use-picker-backend";
+import {
+	isNativeAction,
+	isSessionCommandUnconfirmed,
+} from "../pickers/use-picker-backend";
 import { invalidateApprovalMode } from "../session-status/approval-mode";
 import type { Message } from "../types/message";
 import { commandBudgetRefusal } from "../utils/message-budget";
@@ -138,6 +141,7 @@ import { flagTokenSelects } from "./slash-argument-rows";
 import type { SlashCommandMeta } from "./slash-commands";
 import type { SlashCommandInvocation } from "./slash-submit";
 import { SEPARATOR_RUN } from "./slash-token";
+import { startTitleRefresh } from "./title-refresh-command";
 
 type SlashDispatchOptions = {
 	/** Also identifies draft-to-draft moves without a live session id. */
@@ -1454,7 +1458,10 @@ export function useSlashDispatch({
 							),
 							true,
 						);
-						return "consumed";
+						// Rename retires its token before dispatch; this pane cannot run it.
+						return spec.destination === "session.rename"
+							? "retained"
+							: "consumed";
 					}
 				}
 				/*
@@ -1667,37 +1674,18 @@ export function useSlashDispatch({
 				// left them advice they could not act on (round 2, Q-7).
 				return "retained";
 			}
-			/*
-			 * THE PRE-FLIGHT LINE FOR A PAID, IRREVERSIBLE ACT (UX round 1, U2; design
-			 * round 1, D3). `/rename --refresh` spends a provider call and RELEASES
-			 * `user_set`, i.e. it hands the conversation's name back to automatic
-			 * naming — and the desktop was showing nothing until the receipt landed,
-			 * where the TUI prints `refreshing the title…` first. A user who typed the
-			 * word as a guess had no way to know a call had been placed at all.
-			 *
-			 * THE RECEIPT AFTER IT IS NOT A SUBSTITUTE, which is why both exist here
-			 * while `/compact` deliberately has only one. `compact`'s start is visible
-			 * in the transcript (`compaction_start` paints a rung), so a note would
-			 * announce a third time what two surfaces already say. A refresh paints
-			 * NOTHING until it settles, and its wait is bounded by the provider
-			 * (`routed_refresh`, an 8 s ceiling), so the line is the only thing
-			 * between the keystroke and the answer. Same idiom as the TUI's, same
-			 * ellipsis, so the two hosts read alike.
-			 *
-			 * IT IS KEYED ON THE DISPATCHED ARGUMENT, not on the row or the list: a
-			 * user may reach the refresh by ANY honoured spelling (`--refresh`,
-			 * `refresh`, `--auto`, `update`, ... — the backend's `parse_title_arg`),
-			 * or by typing `/rename refresh` outright with no list ever drawn, and
-			 * every one of them spends the same call. The test is therefore the same
-			 * predicate the run gate uses — `flagTokenSelects` against the
-			 * `title-refresh` vocabulary, the one derivation — asked about what is
-			 * about to be POSTED.
-			 */
+			// Every accepted flag spelling spends the same provider call. Share the
+			// claim with the title button; bare rename still asks for the manual form.
 			if (
-				spec.name === "rename" &&
+				spec.destination === "session.rename" &&
 				flagTokenSelects("title-refresh", commandArgs)
 			) {
+				const refresh = startTitleRefresh(sessionId, commandArgs);
+				if (!refresh) return "consumed"; // That session already has a refresh in flight.
 				note(t("ui.chat.slash.dispatch.refreshing_title"));
+				const { text, tone, retainDraft } = await refresh;
+				if (text) note(text, tone === "error");
+				return retainDraft ? "retained" : "consumed";
 			}
 			try {
 				const receipt = await desktopResult<DesktopCommandReceipt>({
@@ -1798,6 +1786,19 @@ export function useSlashDispatch({
 				// backend; the renderer must not resubmit result.data.request.
 				return "consumed";
 			} catch (error) {
+				if (
+					spec.destination === "session.rename" &&
+					isSessionCommandUnconfirmed(error)
+				) {
+					// Match automatic rename: a lost receipt is not permission to
+					// put a potentially applied command back into the draft.
+					note(
+						t(
+							"ui.projects.use_request_update.the_request_could_not_be_confirmed",
+						),
+					);
+					return "consumed";
+				}
 				note(
 					t("ui.chat.slash.dispatch.could_not_run", {
 						name: spec.name,
