@@ -52,7 +52,12 @@ export function browserTabIdsFromCanvasTabs(
 ): number[] {
 	const ids: number[] = [];
 	for (const tab of tabs) {
-		if (tab.kind !== "browser" || tab.browserTabId === null) continue;
+		if (
+			tab.kind !== "browser" ||
+			tab.browserHandoff ||
+			tab.browserTabId === null
+		)
+			continue;
 		const parsed = Number(tab.browserTabId);
 		if (Number.isSafeInteger(parsed) && parsed > 0) {
 			ids.push(parsed);

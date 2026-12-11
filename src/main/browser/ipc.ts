@@ -231,6 +231,7 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-close-tab",
 	"browser-close-tabs",
 	"browser-activate-tab",
+	"browser-present-handoff",
 	"browser-address-history",
 	"browser-address-overlay-project",
 	"browser-navigate",
@@ -448,6 +449,18 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 			if (trusted === true) options.onTrustedTabSelection?.(id);
 			return state;
 		},
+	);
+
+	// Old preload/main pairs cannot mistake a guarded first rect for ordinary
+	// geometry (or for the former selection-only handoff).
+	ipcMain.handle(
+		"browser-present-handoff",
+		(event, sessionId: unknown, handoff: unknown, rect: unknown) =>
+			authorize(event).presentBrowserHandoff(
+				sessionId,
+				handoff,
+				contentRectOrNull(rect),
+			),
 	);
 
 	ipcMain.handle(

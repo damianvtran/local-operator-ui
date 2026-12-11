@@ -57,6 +57,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
+import type { AskBrowserHandoffAction } from "../../ask-browser-handoff";
 import { type AskAgentPlacement, askCommandOf } from "../../ask-command";
 import {
 	type AskAnswerAttempt,
@@ -70,6 +71,7 @@ import {
 	askDeadlineShortText,
 	askExpiryText,
 	askSecretPlaceholder,
+	askWithLocalSettle,
 	draftFor,
 } from "../../ask-queue";
 import { handCaretToComposer } from "../../composer-caret";
@@ -89,6 +91,7 @@ import {
 	resolveAskBarPrimaryCta,
 	stepIsAnswered,
 } from "./ask-bar-model";
+import { AskBrowserHandoffButton } from "./ask-browser-handoff-button";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
 import {
 	type AskApprovalPlacementSource,
@@ -181,6 +184,7 @@ export type AskBarProps = {
 	answering?: boolean;
 	outcomes?: Readonly<Record<string, AskOutcome | undefined>>;
 	onCommand?: (request: AskCommandRequest) => boolean;
+	browserHandoff?: AskBrowserHandoffAction;
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
 	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
 	approvalPlacement?: AskApprovalPlacementSource;
@@ -211,6 +215,7 @@ export const AskBar: FC<AskBarProps> = memo(
 		answering = false,
 		outcomes,
 		onCommand,
+		browserHandoff,
 		commandPlacementOf,
 		approvalSessionIdOf,
 		approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
@@ -1160,6 +1165,19 @@ export const AskBar: FC<AskBarProps> = memo(
 									enabled={!busy && currentStep.presentation.canAnswer}
 								/>
 							</div>
+						) : null}
+
+						{currentStep.presentation.canAnswer ? (
+							<AskBrowserHandoffButton
+								ask={askWithLocalSettle(
+									currentStep.ask,
+									currentOutcome,
+									sessionId,
+								)}
+								action={browserHandoff}
+								disabled={busy}
+								className="mx-3"
+							/>
 						) : null}
 
 						{/* Footer */}

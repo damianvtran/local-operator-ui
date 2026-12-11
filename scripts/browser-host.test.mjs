@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
@@ -42,6 +43,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/main/browser/registry";',
+			'export { setBrowserViewPresented } from "./src/main/browser/view-presentation";',
 			'export * from "./src/main/browser/lifecycle";',
 			// `session-store` is here for the capture rule alone: what a change capture
 			// contains is a property of `captureTabs`, and a restore's own capture is what
@@ -141,6 +143,7 @@ const {
 	MAX_START_ATTEMPTS,
 	INSTANCE_HEADER,
 	TabRegistry,
+	setBrowserViewPresented,
 	MAX_AGENT_TABS,
 	captureTabs,
 	readSession,
@@ -285,6 +288,11 @@ class FakeWebContents extends EventEmitter {
 		return false;
 	}
 
+	isLoadingMainFrame() {
+		this.#assertAlive();
+		return this.mainFrameLoading === true;
+	}
+
 	reload() {}
 
 	stop() {}
@@ -375,7 +383,7 @@ class FakeView {
 	}
 }
 
-function makeRegistry() {
+function makeRegistry(presentView) {
 	const views = new Map();
 	const removed = [];
 	/** Every `onChanged` the registry fired, so a test can count NOTIFICATIONS rather than
@@ -389,8 +397,13 @@ function makeRegistry() {
 			views.set(tabId, view);
 			return view;
 		},
-		(tabId, webContentsId) => removed.push({ tabId, webContentsId }),
+		(tabId, webContentsId) => {
+			presentView?.(views.get(tabId), false);
+			removed.push({ tabId, webContentsId });
+		},
 		() => notified.push(Date.now()),
+		undefined,
+		presentView,
 	);
 	return { registry, views, removed, notified };
 }
@@ -3163,12 +3176,12 @@ test("LOH-13: Home returns the active tab to the start state and open-link creat
 	);
 });
 
-function makeHost(overrides = {}) {
+function makeHost(overrides = {}, presentView = undefined) {
 	// `removed` and `notified` travel too: the batch-close tests count the webContents
 	// RELEASES and the registry's own NOTIFICATIONS, which are the two things the design's
 	// §6.1 asks for by name, and reaching for either separately would test a different path
 	// from the one `destroyMany` goes through.
-	const { registry, views, removed, notified } = makeRegistry();
+	const { registry, views, removed, notified } = makeRegistry(presentView);
 	const cdp = {
 		attach: async () => {},
 		send: async (_contents, method, params) => {
@@ -3254,6 +3267,202 @@ function makeHost(overrides = {}) {
 		downloads,
 	};
 }
+
+test("Ask handoff IPC acknowledges only the exact live, committed, attached view", () => {
+	let canAttach = true;
+	const attached = new Set();
+	const additions = [];
+	const parent = {
+		get children() {
+			return [...attached];
+		},
+		addChildView(view) {
+			if (canAttach) {
+				attached.add(view);
+				additions.push(view);
+			}
+		},
+		removeChildView(view) {
+			attached.delete(view);
+		},
+	};
+	const presentView = (view, presented) => {
+		setBrowserViewPresented(parent, view, presented);
+		return attached.has(view);
+	};
+	const { host, registry } = makeHost({}, presentView);
+	const sessionId = "synthetic-ask-owner";
+	const record = registry.create({ owner: "agent", sessionId });
+	const contents = record.view.webContents;
+	contents.url = "https://handoff.example.test/login?not_in_ask=1";
+	const other = registry.create({ owner: "user" });
+	const token = surfaceToken(record);
+	const origin = "https://handoff.example.test";
+	const handoff = {
+		surface: `ui:${record.tabId}`,
+		origin,
+		key: createHash("sha256").update(token, "utf8").digest("hex"),
+	};
+	const row = host.chromeState().tabs.find((tab) => tab.tabId === record.tabId);
+	assert.deepEqual(row.browserHandoff, { key: handoff.key, origin });
+	assert.ok(!JSON.stringify(row).includes(token));
+
+	const frame = { url: "http://localhost:5173/index.html" };
+	const webContents = { id: 1, mainFrame: frame };
+	const window = { isDestroyed: () => false, webContents };
+	const event = { sender: webContents, senderFrame: frame };
+	ipcMain.reset();
+	registerBrowserIpc({
+		window: () => window,
+		expectedUrl: "http://localhost:5173",
+		headless: true,
+		host: () => host,
+		clearData: async () => {},
+		log: () => {},
+	});
+	try {
+		const present = ipcMain.handlers.get("browser-present-handoff");
+		const setRect = ipcMain.handlers.get("browser-set-content-rect");
+		const rect = { x: 20, y: 50, width: 500, height: 600, borderRadius: 9 };
+		assert.throws(
+			() =>
+				present(
+					{ ...event, senderFrame: { ...frame } },
+					sessionId,
+					handoff,
+					rect,
+				),
+			/cannot use/,
+		);
+		assert.equal(present(event, "different-session", handoff, rect), null);
+		assert.equal(
+			present(
+				event,
+				sessionId,
+				{ ...handoff, origin: `${origin}/login` },
+				rect,
+			),
+			null,
+		);
+		assert.equal(present(event, sessionId, handoff, null), null);
+		assert.equal(
+			present(event, sessionId, handoff, { ...rect, width: 0 }),
+			null,
+		);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		assert.equal(attached.size, 0);
+
+		setRect(event, rect);
+		assert.deepEqual(
+			[...attached],
+			[other.view],
+			"ordinary geometry still presents the active tab",
+		);
+		setRect(event, null);
+		contents.mainFrameLoading = true;
+		assert.equal(
+			present(event, sessionId, handoff, rect),
+			null,
+			"uncommitted loads can still report the old URL",
+		);
+		contents.mainFrameLoading = false;
+		contents.url = "https://another.example.test/";
+		assert.equal(present(event, sessionId, handoff, rect), null);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		assert.equal(attached.size, 0);
+
+		const closed = registry.create({ owner: "agent", sessionId });
+		closed.view.webContents.url = `${origin}/removed`;
+		const closedKey = host
+			.chromeState()
+			.tabs.find((tab) => tab.tabId === closed.tabId).browserHandoff.key;
+		host.closeTab(closed.tabId);
+		assert.equal(
+			present(
+				event,
+				sessionId,
+				{ ...handoff, surface: `ui:${closed.tabId}`, key: closedKey },
+				rect,
+			),
+			null,
+		);
+		assert.equal(
+			attached.size,
+			0,
+			"closing before the first rect never presents the active decoy",
+		);
+
+		contents.url = `${origin}/different-path`;
+		host.setViewVisible(false);
+		assert.equal(
+			present(event, sessionId, handoff, rect),
+			null,
+			"suppressed is not presented",
+		);
+		host.setViewVisible(true);
+		canAttach = false;
+		assert.equal(
+			present(event, sessionId, handoff, rect),
+			null,
+			"layout without native parenting is not success",
+		);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		assert.equal(registry.presentationContentRect, null);
+		canAttach = true;
+		assert.deepEqual(present(event, sessionId, handoff, rect), handoff);
+		assert.equal(registry.activeTab.tabId, record.tabId);
+		assert.deepEqual(registry.presentationContentRect, rect);
+		assert.deepEqual([...attached], [record.view]);
+		assert.deepEqual(
+			additions,
+			[other.view, record.view],
+			"no unidentified view used the guarded rect",
+		);
+		assert.deepEqual(
+			contents.loaded,
+			[],
+			"reveal never navigates or loads a URL",
+		);
+
+		host.closeTab(record.tabId);
+		assert.equal(present(event, sessionId, handoff, rect), null);
+		assert.equal(registry.activeTab.tabId, other.tabId);
+		assert.equal(
+			attached.size,
+			0,
+			"closing the target cannot pass its guarded rect to the successor",
+		);
+		setRect(event, rect);
+		assert.deepEqual(
+			[...attached],
+			[other.view],
+			"ordinary geometry works after the refusal",
+		);
+	} finally {
+		unregisterBrowserIpc();
+	}
+
+	const restarted = makeHost();
+	const replacement = restarted.registry.create({ owner: "agent", sessionId });
+	replacement.view.webContents.url = `${origin}/login`;
+	const restartActive = restarted.registry.create({ owner: "user" });
+	assert.equal(
+		replacement.tabId,
+		record.tabId,
+		"the new host reused the numeric id",
+	);
+	assert.notEqual(surfaceToken(replacement), token);
+	assert.equal(
+		restarted.host.presentBrowserHandoff(sessionId, handoff, {
+			x: 0,
+			y: 0,
+			width: 500,
+			height: 500,
+		}),
+		null,
+	);
+	assert.equal(restarted.registry.activeTab.tabId, restartActive.tabId);
+});
 
 test("address history refuses a stale expected tab and reads the live snapshot", async () => {
 	const { host } = makeHost();

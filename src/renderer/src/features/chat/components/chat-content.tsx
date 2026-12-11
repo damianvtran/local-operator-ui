@@ -99,6 +99,10 @@ import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
+	type AskBrowserHandoffAction,
+	openAskBrowserHandoff,
+} from "../ask-browser-handoff";
+import {
 	askApprovalPlacement,
 	askCommandStillRunnable,
 	fileAskCommand,
@@ -117,6 +121,7 @@ import {
 	askComposerHoldsSecret,
 	askQueueView,
 	askSecretField,
+	askWithLocalSettle,
 	effectiveGate,
 	fillSecretField,
 } from "../ask-queue";
@@ -2076,6 +2081,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const sessionAsksViewRef = useRef(sessionAsksView);
 		sessionAsksViewRef.current = sessionAsksView;
+		const askOutcomesRef = useRef(canonical.askOutcomes);
+		askOutcomesRef.current = canonical.askOutcomes;
 		const allowCommandSubmit = useCallback(
 			(intent: ConsoleCommandIntent) =>
 				intent.sessionId === sessionId &&
@@ -2570,6 +2577,33 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			[sessionId],
 		);
 		const readAskApprovalSessionId = useCallback(() => sessionId, [sessionId]);
+		const askBrowserHandoff = useMemo<AskBrowserHandoffAction | undefined>(
+			() =>
+				sessionId
+					? {
+							sessionIdOf: () => sessionId,
+							open: (ask) =>
+								openAskBrowserHandoff({
+									sessionId,
+									ask,
+									readAsk: () => {
+										const current = sessionAsksViewRef.current.rows.find(
+											(row) => row.ask.ask_id === ask.ask_id,
+										)?.ask;
+										return (
+											current &&
+											askWithLocalSettle(
+												current,
+												askOutcomesRef.current?.[ask.ask_id],
+												sessionId,
+											)
+										);
+									},
+								}),
+						}
+					: undefined,
+			[sessionId],
+		);
 
 		const canvasTabs = canvasState?.tabs ?? EMPTY_CANVAS_TABS;
 		// Call directly (not wrapped in `useMemo([files])`) so `document-buffers.ts`'s
@@ -3324,6 +3358,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											answering={Boolean(canonical?.admitting)}
 											outcomes={canonical?.askOutcomes}
 											onCommand={handleAskCommand}
+											browserHandoff={askBrowserHandoff}
 											commandPlacementOf={readAskCommandPlacement}
 											approvalSessionIdOf={readAskApprovalSessionId}
 											approvalPlacement={askApprovalPlacement}

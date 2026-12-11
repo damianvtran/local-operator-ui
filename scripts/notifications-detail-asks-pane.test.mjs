@@ -30,6 +30,13 @@ const pageBundle = await build({
 		contents: [
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
+			'export { fleetAskDraftKey, useFleetAskDraftCache } from "./src/renderer/src/features/chat/fleet-ask-drafts";',
+			'export { RightCanvas } from "./src/renderer/src/features/chat/components/canvas/right-canvas";',
+			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { setDiscoveredBackendUrl } from "./src/renderer/src/shared/config/api-config";',
+			'export { chordPlatform } from "./src/renderer/src/shared/navigation-gesture";',
 			'export { askQueueView, askRevisionEvidence, askAttentionCount, askChipClause, ASK_STATUS_COPY, askStatusWord } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { useAskClock } from "./src/renderer/src/features/chat/use-ask-clock";',
 			'export { setLocale } from "./src/i18n";',
@@ -190,8 +197,10 @@ after(() => {
 const PAGE = await import(pageBundlePath.href);
 await unlink(pageBundlePath);
 const { createRoot } = await import("react-dom/client");
-const { act, createElement: h } = await import("react");
-const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { act, createElement: h, StrictMode } = await import("react");
+const { HashRouter, MemoryRouter, Route, Routes } = await import(
+	"react-router-dom"
+);
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
@@ -1971,6 +1980,768 @@ for (const surface of ["pane", "fleet"]) {
 		},
 	);
 }
+
+test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follow only the authoritative Ask instance", async (t) => {
+	const other = "bbbbbbbbbbb2";
+	const target = {
+		surface: "ui:7",
+		origin: "https://fixture.test",
+		key: "a".repeat(64),
+	};
+	const tab = {
+		tabId: 7,
+		sessionId: SESSION,
+		title: "Synthetic tab",
+		url: `${target.origin}/sign-in`,
+		browserHandoff: { origin: target.origin, key: target.key },
+	};
+	const otherTab = {
+		tabId: 8,
+		sessionId: SESSION,
+		title: "Decoy",
+		url: `${target.origin}/previous`,
+	};
+	const decoyProjection = {
+		tabs: [tab, otherTab],
+		activeTabId: otherTab.tabId,
+		url: otherTab.url,
+		canGoBack: true,
+		canGoForward: true,
+	};
+	const ask = {
+		...askRow("a-browser", "Finish in the synthetic browser"),
+		questions: [{ id: "q1", question: "Finish in the synthetic browser" }],
+		browser_handoff: target,
+	};
+	const {
+		useCanonicalSessionsStore: sessions,
+		useCanvasStore: canvas,
+		useUiPreferencesStore: ui,
+	} = PAGE;
+	const saved = [sessions.getState(), canvas.getState(), ui.getState()];
+	const previousApi = window.api;
+	const previousHash = window.location.hash;
+	const reads = [];
+	const traffic = [];
+	const pageTraffic = [];
+	const asksKey = ["desktop", "asks"];
+	let browserState = decoyProjection;
+	const pageAction = (kind, ...args) =>
+		pageTraffic.push([kind, browserState.activeTabId, ...args]);
+	const currentBrowserState = async () => browserState;
+	let readBrowserState = currentBrowserState;
+	let onRect = () => {};
+	let rows = [ask];
+	let draftCache;
+	let width = 0;
+	const rect = { x: 20, y: 60, width: 500, height: 400 };
+	const previousRaf = globalThis.requestAnimationFrame;
+	const previousCancelRaf = globalThis.cancelAnimationFrame;
+	const previousBounds = window.HTMLElement.prototype.getBoundingClientRect;
+	const frames = new Map();
+	const pending = [];
+	const tabMenus = [];
+	const stateObservers = new Set();
+	const chordObservers = new Set();
+	let nextFrame = 0;
+	const shell = document.createElement("div");
+	document.body.append(shell);
+	const root = createRoot(shell);
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	const noSubscription = () => () => {};
+	const closeCanvas = () => ui.getState().setRightCanvasOpen(false);
+	const Selector = ({ showCanvas, showTabStrip }) => {
+		draftCache = PAGE.useFleetAskDraftCache();
+		const fleetOpen = ui(
+			(state) => state.isAskDrawerOpen && state.askDrawerScope === "fleet",
+		);
+		const canvasOpen = ui((state) => state.isRightCanvasOpen);
+		return fleetOpen
+			? h(PAGE.FleetAskDrawer, {
+					onClose: () => ui.getState().setAskDrawerOpen(false, "fleet"),
+					draftCache,
+				})
+			: canvasOpen && showCanvas
+				? h(PAGE.RightCanvas, {
+						conversationId: SESSION,
+						sessionId: SESSION,
+						consoleOwner: SESSION,
+						paneWidth: 600,
+						documents: [],
+						goalHistory: [],
+						runDetails: null,
+						pulses: {},
+						onCloseCanvas: closeCanvas,
+						showTabStrip,
+					})
+				: null;
+	};
+	const render = (showCanvas = true, showTabStrip = false) =>
+		act(async () =>
+			root.render(
+				h(
+					StrictMode,
+					null,
+					h(
+						HashRouter,
+						null,
+						h(
+							QueryClientProvider,
+							{ client },
+							h(Selector, { showCanvas, showTabStrip }),
+						),
+					),
+				),
+			),
+		);
+	const frame = () =>
+		act(async () => {
+			for (const id of [...frames.keys()]) {
+				const callback = frames.get(id);
+				frames.delete(id);
+				callback?.(0);
+			}
+		});
+	const see = async (predicate) => {
+		for (let i = 0; i < 30 && !predicate(); i++) {
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+		}
+		assert.ok(predicate());
+	};
+	const handoff = () => shell.querySelector("[data-lo-ask-browser-handoff]");
+	const field = () => shell.querySelector("textarea[data-ask-other]");
+	const browserControl = (tag) =>
+		shell.querySelector(`[data-tour-tag="browser-${tag}"]`);
+	const primary =
+		PAGE.chordPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
+	const pressBrowserKey = (element, key, modifiers = {}) =>
+		element.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key,
+				bubbles: true,
+				cancelable: true,
+				...modifiers,
+			}),
+		);
+	const publishBrowserState = (next) => {
+		browserState = next;
+		for (const observer of stateObservers) observer();
+	};
+	const state = () => canvas.getState().conversations[SESSION];
+	const receipt = () =>
+		state()?.tabs.find((row) => row.id === "browser:7")?.browserHandoff;
+	const noOrdinaryPresent = (start = 0) =>
+		assert.equal(
+			traffic
+				.slice(start)
+				.some(
+					([kind, rect]) =>
+						kind === "activate" ||
+						kind === "close" ||
+						kind === "close-tabs" ||
+						(kind === "rect" && rect !== null),
+				),
+			false,
+		);
+	const setRows = (next) =>
+		act(async () => {
+			rows = next;
+			client.setQueryData(asksKey, rows);
+		});
+	const reopenDrawer = () =>
+		act(async () => ui.getState().setAskDrawerOpen(true, "fleet"));
+	const type = (text) =>
+		act(async () => {
+			const input = field();
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(input, text);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+	try {
+		globalThis.requestAnimationFrame = (callback) => {
+			frames.set(++nextFrame, callback);
+			return nextFrame;
+		};
+		globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+		window.HTMLElement.prototype.getBoundingClientRect = function () {
+			if (this.dataset.tourTag !== "browser-content")
+				return previousBounds.call(this);
+			return {
+				left: rect.x,
+				top: rect.y,
+				right: rect.x + width,
+				bottom: rect.y + rect.height,
+				width,
+				height: rect.height,
+			};
+		};
+		PAGE.setDiscoveredBackendUrl("http://127.0.0.1:1");
+		window.history.replaceState(null, "", `#/chat/${other}`);
+		sessions.setState({
+			activeSessionId: other,
+			activeDraftKey: null,
+			placementFacts: {},
+			sessions: [
+				{ session_id: SESSION, title: "Owner", locality: "local" },
+				{ session_id: other, title: "Other", locality: "local" },
+			],
+		});
+		canvas.setState({ conversations: {} });
+		ui.getState().setAskDrawerOpen(true, "fleet");
+		window.api = {
+			desktop: {
+				request: async ({ op }) => {
+					reads.push([op, window.location.hash]);
+					if (op === "asks.list")
+						return { status: 200, body: { result: { asks: rows } } };
+					if (op === "capabilities")
+						return {
+							status: 200,
+							body: {
+								result: {
+									desktop_contract: 1,
+									desktop_available: true,
+									desktop_auth: "bearer",
+									features: {},
+								},
+							},
+						};
+					return { status: 404, body: { detail: "out of fixture scope" } };
+				},
+			},
+			browser: {
+				state: () => readBrowserState(),
+				onStateChanged: (callback) => {
+					stateObservers.add(callback);
+					return () => stateObservers.delete(callback);
+				},
+				onConsentChanged: noSubscription,
+				onConsentAttention: noSubscription,
+				onChord: (callback) => {
+					chordObservers.add(callback);
+					return () => chordObservers.delete(callback);
+				},
+				setChordFocus: async () => {},
+				activateTab: async (id) => traffic.push(["activate", id]),
+				closeTab: async (id) => traffic.push(["close", id]),
+				closeTabs: async (intent) => traffic.push(["close-tabs", intent]),
+				tabActionsMenu: (request) => {
+					const { promise, resolve } = Promise.withResolvers();
+					tabMenus.push({ request, resolve });
+					return promise;
+				},
+				navigate: async (url, expectedTabId) =>
+					pageAction("navigate", url, expectedTabId),
+				history: async (direction) => pageAction("history", direction),
+				reload: async (hard) => pageAction("reload", hard === true),
+				stop: async () => pageAction("stop"),
+				home: async () => pageAction("home"),
+				focusPage: async () => pageAction("focus-page"),
+				setContentRect: async (rect) => {
+					traffic.push(["rect", rect]);
+					onRect(rect);
+				},
+				setViewVisible: async (visible) => traffic.push(["visible", visible]),
+				presentHandoff: (sessionId, hint, rect) => {
+					traffic.push([
+						"present",
+						{ sessionId, hint, rect, route: window.location.hash },
+					]);
+					const { promise, resolve } = Promise.withResolvers();
+					pending.push(resolve);
+					return promise;
+				},
+			},
+		};
+		await render();
+		await see(() => handoff() && field());
+		assert.deepEqual(traffic, [], "rendering the fleet card is not a press");
+		await type("Keep the synthetic draft");
+		const draftKey = PAGE.fleetAskDraftKey(ask);
+		assert.deepEqual(draftCache.getState()[draftKey], {
+			q1: ["Keep the synthetic draft"],
+		});
+		const press = async () => {
+			await act(async () => handoff().click());
+			await see(
+				() =>
+					receipt() && shell.querySelector('[data-tour-tag="browser-content"]'),
+			);
+		};
+		await press();
+		await frame();
+		assert.equal(
+			pending.length,
+			0,
+			"a zero-area layout does not consume the receipt",
+		);
+		noOrdinaryPresent();
+		assert.deepEqual(
+			receipt()?.proof,
+			target,
+			"a null rect does not finish the handoff",
+		);
+		width = rect.width;
+		await frame();
+		assert.equal(pending.length, 1);
+		assert.deepEqual(traffic.at(-1), [
+			"present",
+			{ sessionId: SESSION, hint: target, rect, route: `#/chat/${SESSION}` },
+		]);
+		assert.ok(
+			traffic
+				.slice(0, -1)
+				.some(([kind, rect]) => kind === "rect" && rect === null),
+		);
+		assert.deepEqual(
+			receipt()?.proof,
+			target,
+			"the positive geometry request is still in flight",
+		);
+		noOrdinaryPresent();
+		assert.ok(
+			reads.some(
+				([op, hash]) => op === "asks.list" && hash === `#/chat/${SESSION}`,
+			),
+			"the fleet source was refreshed after the owner opened",
+		);
+		assert.equal(canvas.getState().conversations[other], undefined);
+		assert.equal(ui.getState().isAskDrawerOpen, false);
+		assert.equal(handoff(), null, "Canvas has the one right slot");
+
+		await t.test(
+			"positive geometry does not enable controls while its exact ack is pending",
+			async () => {
+				assert.equal(browserState.activeTabId, otherTab.tabId);
+				const surface = browserControl("canvas-surface");
+				const address = browserControl("address");
+				assert.ok(surface && address);
+				assert.ok(
+					chordObservers.size > 0,
+					"the mounted shortcut door is listening",
+				);
+				await act(async () => {
+					for (const name of ["address", "back", "forward", "reload", "home"]) {
+						const element = browserControl(name);
+						assert.equal(element?.disabled, true, `${name} is disabled`);
+						element.click();
+					}
+					surface.focus();
+					for (const key of ["l", "r", "[", "]"])
+						pressBrowserKey(surface, key, primary);
+					pressBrowserKey(surface, "g");
+					for (const callback of chordObservers)
+						callback({ intent: "hard-reload", origin: "chrome" });
+				});
+				assert.notEqual(document.activeElement, address);
+				await act(async () =>
+					publishBrowserState({
+						...decoyProjection,
+						loading: true,
+						tabs: [{ ...tab, loading: true }, otherTab],
+					}),
+				);
+				const stop = browserControl("stop");
+				assert.equal(stop?.disabled, true);
+				await act(async () => stop.click());
+				assert.deepEqual(
+					pageTraffic,
+					[],
+					"no action reached the previously active tab",
+				);
+				assert.deepEqual(receipt()?.proof, target);
+				await act(async () => publishBrowserState(decoyProjection));
+			},
+		);
+
+		await render(false);
+		assert.ok(
+			!state().tabs.some((row) => row.id === "browser:7"),
+			"actual unmount discards an unacknowledged selection",
+		);
+		assert.equal(ui.getState().isRightCanvasOpen, false);
+		await render();
+		await frame();
+		assert.equal(
+			pending.length,
+			1,
+			"remount doesn't replay a withdrawn tab by id",
+		);
+		noOrdinaryPresent();
+
+		await reopenDrawer();
+		await see(() => field()?.value === "Keep the synthetic draft");
+		await press();
+		await frame();
+		assert.equal(pending.length, 2, "only a fresh press can retry");
+		const secondReceipt = receipt();
+		await act(async () => pending[0](target));
+		assert.equal(
+			receipt(),
+			secondReceipt,
+			"a late ack after unmount cannot promote the new attempt",
+		);
+		await act(async () => pending[1]({ ...target, key: "b".repeat(64) }));
+		await see(() => !ui.getState().isRightCanvasOpen);
+		assert.ok(!state().tabs.some((row) => row.id === "browser:7"));
+		noOrdinaryPresent();
+
+		await reopenDrawer();
+		await see(() => handoff() && field());
+		await press();
+		await frame();
+		assert.equal(pending.length, 3);
+		await act(async () => pending[2](null));
+		await see(() => !ui.getState().isRightCanvasOpen);
+		assert.ok(!state().tabs.some((row) => row.id === "browser:7"));
+		noOrdinaryPresent();
+
+		await reopenDrawer();
+		await see(() => handoff() && field());
+		await press();
+		await frame();
+		assert.equal(pending.length, 4);
+		await act(async () => {
+			// Close after the native attach but before the matching reply is
+			// handled. Don't give the renderer a state push to tip it off.
+			browserState = { ...decoyProjection, tabs: [otherTab] };
+			pending[3](target);
+		});
+		await see(() => !ui.getState().isRightCanvasOpen);
+		assert.ok(!state().tabs.some((row) => row.id === "browser:7"));
+		noOrdinaryPresent();
+
+		browserState = decoyProjection;
+		await reopenDrawer();
+		await see(() => handoff() && field());
+		await press();
+		await frame();
+		assert.equal(pending.length, 5);
+		await act(async () => {
+			publishBrowserState({
+				...browserState,
+				activeTabId: tab.tabId,
+				url: tab.url,
+			});
+			pending[4](target);
+		});
+		await see(() => state().activeTabId === "browser:7" && !receipt());
+		await frame();
+		assert.ok(
+			traffic.some(([kind, rect]) => kind === "rect" && rect?.width === 500),
+			"ordinary geometry resumes only after the matching ack",
+		);
+		assert.equal(
+			traffic.some(([kind]) => kind === "activate"),
+			false,
+		);
+		const destination = `${target.origin}/after-attach`;
+		await t.test(
+			"the matching acknowledgement enables the exact tab's toolbar",
+			async () => {
+				const address = browserControl("address");
+				const surface = browserControl("canvas-surface");
+				assert.equal(address?.disabled, false);
+				assert.equal(browserControl("reload")?.disabled, false);
+				await act(async () => {
+					browserControl("reload").click();
+					surface.focus();
+					pressBrowserKey(surface, "l", primary);
+				});
+				assert.equal(document.activeElement, address);
+				await act(async () => {
+					Object.getOwnPropertyDescriptor(
+						window.HTMLInputElement.prototype,
+						"value",
+					).set.call(address, destination);
+					address.dispatchEvent(new window.Event("input", { bubbles: true }));
+				});
+				await act(async () => pressBrowserKey(address, "Enter"));
+				assert.deepEqual(pageTraffic, [
+					["reload", tab.tabId, false],
+					["navigate", tab.tabId, destination, tab.tabId],
+				]);
+			},
+		);
+
+		// A different conversation may reuse the short ID even when it never
+		// appears beside the original. A new instance in that session is also
+		// distinct, and a disappearance while unmounted revokes a former draft.
+		await reopenDrawer();
+		await see(() => field()?.value === "Keep the synthetic draft");
+		const otherAsk = { ...ask, session_id: other, browser_handoff: undefined };
+		await setRows([otherAsk]);
+		await see(() => field()?.value === "");
+		assert.deepEqual(draftCache.getState(), {});
+		await type("Other conversation draft");
+		const replacement = { ...otherAsk, created_at: otherAsk.created_at + 1 };
+		await setRows([replacement]);
+		await see(() => field()?.value === "");
+		assert.deepEqual(draftCache.getState(), {});
+		await type("Draft before authority withdrew");
+		await act(async () => ui.getState().setAskDrawerOpen(false, "fleet"));
+		await setRows([{ ...replacement, status: "withdrawn" }]);
+		assert.deepEqual(
+			draftCache.getState(),
+			{},
+			"a resolved authoritative loss prunes while the drawer is absent",
+		);
+		await setRows([replacement]);
+		await reopenDrawer();
+		await see(() => field()?.value === "");
+		const stageWithNeighbor = async (showTabStrip = false) => {
+			browserState = decoyProjection;
+			await reopenDrawer();
+			await act(async () => {
+				canvas.setState({ conversations: {} });
+				canvas.getState().syncBrowserTabs(SESSION, [otherTab], otherTab.tabId);
+			});
+			await setRows([ask]);
+			await render(true, showTabStrip);
+			await see(() => handoff());
+			const start = { traffic: traffic.length, requests: pending.length };
+			await press();
+			return start;
+		};
+		const assertCancelled = (start) => {
+			assert.equal(ui.getState().isRightCanvasOpen, false);
+			assert.equal(state().activeTabId, null);
+			assert.deepEqual(
+				state().tabs.map((row) => row.id),
+				["browser:8"],
+			);
+			noOrdinaryPresent(start.traffic);
+		};
+
+		await t.test(
+			"closing the pending tab in the real strip retracts before removing it, not showing its neighbor",
+			async () => {
+				const start = await stageWithNeighbor(true);
+				await frame();
+				assert.equal(pending.length, start.requests + 1);
+				await act(async () => {
+					browserState = { ...browserState, activeTabId: tab.tabId };
+					for (const observer of stateObservers) observer();
+				});
+				const close = shell.querySelector(
+					'[data-right-canvas-tab-close="browser:7"]',
+				);
+				assert.ok(close, "the actual strip renders the guarded close button");
+				const beforeRemove = [];
+				const atRemove = [];
+				onRect = (rect) => {
+					if (rect === null)
+						beforeRemove.push([
+							Boolean(receipt()),
+							ui.getState().isRightCanvasOpen,
+						]);
+				};
+				const unsubscribe = canvas.subscribe(() => {
+					if (!receipt()) atRemove.push(ui.getState().isRightCanvasOpen);
+				});
+				try {
+					await act(async () => close.click());
+					await act(async () => pending[start.requests](target));
+					await frame();
+					await frame();
+					assertCancelled(start);
+					assert.deepEqual(
+						beforeRemove[0],
+						[true, true],
+						"withdraw the geometry while the guarded row still owns the slot",
+					);
+					assert.equal(
+						atRemove[0],
+						false,
+						"close the slot before pruning its row",
+					);
+				} finally {
+					unsubscribe();
+					onRect = () => {};
+				}
+			},
+		);
+
+		await t.test(
+			"expired, withdrawn, replaced, or nonlocal Ask cannot send a positive layout sample",
+			async () => {
+				const cases = [
+					() => setRows([{ ...ask, expires_at: NOW - 1 }]),
+					() => setRows([{ ...ask, status: "withdrawn" }]),
+					() => setRows([{ ...ask, created_at: ask.created_at + 1 }]),
+					() =>
+						act(async () =>
+							sessions.setState({
+								placementFacts: { [SESSION]: { locality: "remote" } },
+							}),
+						),
+				];
+				for (const invalidate of cases) {
+					const start = await stageWithNeighbor();
+					try {
+						await invalidate();
+						await frame();
+						assert.equal(
+							pending.length,
+							start.requests,
+							"invalid Ask sent guarded geometry",
+						);
+						assertCancelled(start);
+					} finally {
+						await act(async () => sessions.setState({ placementFacts: {} }));
+					}
+				}
+			},
+		);
+
+		await t.test(
+			"a matching ack cannot promote an Ask withdrawn during its fresh browser read",
+			async () => {
+				const start = await stageWithNeighbor();
+				await frame();
+				assert.equal(pending.length, start.requests + 1);
+				const { promise, resolve } = Promise.withResolvers();
+				let reading = false;
+				readBrowserState = () => {
+					reading = true;
+					return promise;
+				};
+				try {
+					await act(async () => pending[start.requests](target));
+					await see(() => reading);
+					assert.ok(receipt(), "promotion is still waiting for the fresh read");
+					await setRows([]);
+					await act(async () =>
+						resolve({ ...browserState, activeTabId: tab.tabId }),
+					);
+					await frame();
+					await frame();
+					assertCancelled(start);
+					assert.deepEqual(traffic.at(-1), ["rect", null]);
+				} finally {
+					readBrowserState = currentBrowserState;
+					resolve(browserState);
+				}
+			},
+		);
+		await t.test(
+			"a native menu opened before the receipt cannot close the guarded native tab",
+			async () => {
+				const left = { ...otherTab, tabId: 6, title: "Left" };
+				const right = { ...otherTab, tabId: 9, title: "Right", failed: true };
+				const browserTabs = [left, otherTab, { ...tab, failed: true }, right];
+				const cases = [
+					["close-others", [6, 9], [8]],
+					["close-right", [9], [6, 8]],
+					["close-failed", [9], [6, 8, 9]],
+					["close-conversation", [6, 8, 9], [6, 8, 9]],
+				];
+				for (const [action, nativeIds, canvasIds] of cases) {
+					await act(async () => {
+						publishBrowserState({ ...decoyProjection, tabs: browserTabs });
+						canvas.setState({ conversations: {} });
+						canvas
+							.getState()
+							.syncBrowserTabs(SESSION, browserTabs, otherTab.tabId);
+						canvas.getState().activateCanvasTab(SESSION, "browser:8");
+						ui.getState().setRightCanvasOpen(true);
+					});
+					await render(true, true);
+					const anchor = shell.querySelector(
+						'[data-right-canvas-tab="browser:8"]',
+					);
+					await see(
+						() => browserControl("reload")?.disabled === false && anchor,
+					);
+					const menuCount = tabMenus.length;
+					await act(async () =>
+						anchor.dispatchEvent(
+							new window.MouseEvent("contextmenu", {
+								bubbles: true,
+								cancelable: true,
+								button: 2,
+							}),
+						),
+					);
+					assert.equal(tabMenus.length, menuCount + 1);
+					const menu = tabMenus.at(-1);
+					assert.equal(menu.request.tabId, otherTab.tabId);
+					assert.ok(
+						menu.request.items.some((item) => item.id === action),
+						action,
+					);
+					const staleReload = browserControl("reload");
+					const staged = {
+						proof: target,
+						controller: new AbortController(),
+						isEligible: () => true,
+					};
+					const start = traffic.length;
+					await act(async () => {
+						const row = state().tabs.find(
+							(candidate) => candidate.id === "browser:7",
+						);
+						canvas
+							.getState()
+							.openCanvasTab(SESSION, { ...row, browserHandoff: staged });
+						// The store is already guarded, even though the previous render's
+						// enabled control and its callback are still mounted in this turn.
+						assert.equal(staleReload.disabled, false);
+						staleReload.click();
+					});
+					await see(
+						() => receipt() === staged && browserControl("reload")?.disabled,
+					);
+					await act(async () => menu.resolve(action));
+					assert.equal(staged.controller.signal.aborted, true, action);
+					assert.equal(ui.getState().isRightCanvasOpen, false, action);
+					assert.equal(state().activeTabId, null, action);
+					assert.deepEqual(
+						state().tabs.map((row) => row.browserTabId),
+						canvasIds,
+						action,
+					);
+					assert.deepEqual(
+						traffic.slice(start).filter(([kind]) => kind.startsWith("close")),
+						nativeIds.length === 1
+							? [["close", nativeIds[0]]]
+							: [["close-tabs", { mode: "ids", tabIds: nativeIds }]],
+						action,
+					);
+				}
+			},
+		);
+		assert.ok(
+			reads.every(
+				([op]) => op !== "sessions.answer" && op !== "asks.attestedAnswer",
+			),
+			"neither staging, typing nor cancellation sent an answer",
+		);
+		assert.deepEqual(pageTraffic, [
+			["reload", tab.tabId, false],
+			["navigate", tab.tabId, destination, tab.tabId],
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		shell.remove();
+		globalThis.requestAnimationFrame = previousRaf;
+		globalThis.cancelAnimationFrame = previousCancelRaf;
+		window.HTMLElement.prototype.getBoundingClientRect = previousBounds;
+		window.history.replaceState(null, "", `/${previousHash}`);
+		window.api = previousApi;
+		PAGE.setDiscoveredBackendUrl(null);
+		sessions.setState(saved[0]);
+		canvas.setState(saved[1]);
+		ui.setState(saved[2]);
+	}
+});
 
 /*
  * THE PANE'S BOTTOM EDGE (agent review round 1, M1). Taking the bottom padding off

@@ -1,9 +1,15 @@
+import { createHash } from "node:crypto";
 import { t } from "../../i18n";
 import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../../shared/browser-address-history";
 import { isExtensionId } from "../../shared/browser-extensions";
+import {
+	type BrowserHandoff,
+	browserHandoffOrigin,
+	parseBrowserHandoff,
+} from "../../shared/browser-handoff";
 import type { MediaPermissionView } from "../../shared/browser-media-permission";
 import type {
 	PasskeyNoticeView,
@@ -1621,6 +1627,7 @@ export class BrowserHost implements BrowserActionContext {
 						: this.titleForChrome(entry.title) ||
 							t("ui.browser.browser_tab_strip.new_tab"),
 					url: entry.url,
+					browserHandoff: this.browserHandoffIdentity(entry.tabId) ?? undefined,
 					owner: entry.owner,
 					// WHICH CONVERSATION THIS TAB BELONGS TO, and the ONLY new field this
 					// change adds to the wire. `null` is a real and common value — a restored
@@ -2536,9 +2543,68 @@ export class BrowserHost implements BrowserActionContext {
 		}
 	}
 
-	activateTab(tabId: number): Record<string, unknown> {
+	private browserHandoffIdentity(tabId: number) {
+		const record = this.registry.get(tabId);
+		if (!record?.sessionId) return null;
+		const token = surfaceToken(record);
+		if (
+			!token ||
+			(record.owner !== "agent" && record.handedTo !== record.sessionId)
+		)
+			return null;
+		const contents = record.view.webContents;
+		// Only a committed top-level page is eligible. The URL during a pending
+		// navigation may still be the previous site, before a redirect commits.
+		if (
+			contents.isDestroyed() ||
+			contents.isLoadingMainFrame() ||
+			this.loadFailures.has(tabId)
+		)
+			return null;
+		const origin = browserHandoffOrigin(contents.getURL());
+		if (!origin) return null;
+		// A proof of allocation for chrome only. Unlike the nonce this digest
+		// cannot drive the tab, and it changes even when a fresh host reuses an id.
+		return {
+			origin,
+			key: createHash("sha256").update(token, "utf8").digest("hex"),
+		};
+	}
+
+	presentBrowserHandoff(
+		sessionId: unknown,
+		value: unknown,
+		rect: ContentRect | null,
+	): BrowserHandoff | null {
+		const target = parseBrowserHandoff(value);
+		if (
+			!target ||
+			typeof sessionId !== "string" ||
+			!sessionId ||
+			!rect ||
+			rect.width < 1 ||
+			rect.height < 1
+		)
+			return null;
+		const record = this.registry.get(target.tabId);
+		if (record?.sessionId !== sessionId) return null;
+		const current = this.browserHandoffIdentity(target.tabId);
+		if (current?.key !== target.key || current.origin !== target.origin)
+			return null;
+		// Commit the selection and its actual native geometry together. A renderer
+		// snapshot cannot tell which record is still safe to attach at this point.
+		return this.registry.presentHandoff(record, rect)
+			? { surface: target.surface, origin: current.origin, key: current.key }
+			: null;
+	}
+
+	private selectTab(tabId: number): void {
 		this.registry.activate(tabId);
 		this.onChanged();
+	}
+
+	activateTab(tabId: number): Record<string, unknown> {
+		this.selectTab(tabId);
 		return this.chromeState();
 	}
 

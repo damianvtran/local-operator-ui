@@ -14,8 +14,12 @@
  */
 
 import { paneApprovalHeaderLabel } from "@features/browser/components/browser-approvals-tray";
-import { BrowserSurface } from "@features/browser/components/browser-surface";
+import {
+	BrowserSurface,
+	type BrowserSurfaceHandoff,
+} from "@features/browser/components/browser-surface";
 import { useBrowserChrome } from "@features/browser/hooks/use-browser-chrome";
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import type { SurfaceScope } from "@features/browser/model/tab-index-model";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
 import { ConsolePane } from "@features/console/components/console-pane";
@@ -30,18 +34,27 @@ import {
 	resolveActiveRightCanvasTab,
 	useCanvasStore,
 } from "@shared/store/canvas-store";
-import type { ConsoleCommandIntent } from "@shared/store/ui-preferences-store";
+import {
+	type ConsoleCommandIntent,
+	useUiPreferencesStore,
+} from "@shared/store/ui-preferences-store";
 import {
 	type CSSProperties,
 	type FC,
 	memo,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
+import {
+	askBrowserCanvasIsCurrent,
+	browserTabForHandoff,
+} from "../../ask-browser-handoff";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
 import type { useSessionFiles } from "../../canonical/use-session-files";
 import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
@@ -107,9 +120,10 @@ BrowserConversationTabSync.displayName = "BrowserConversationTabSync";
  */
 const RightCanvasBrowserBody: FC<{
 	activeTab: Extract<RightCanvasTab, { kind: "browser" }>;
+	conversationId: string;
 	sessionId: string | null;
 	glassSurface: boolean;
-}> = memo(({ activeTab, sessionId, glassSurface }) => {
+}> = memo(({ activeTab, conversationId, sessionId, glassSurface }) => {
 	const chrome = useBrowserChrome();
 	const navigate = useNavigate();
 
@@ -118,20 +132,133 @@ const RightCanvasBrowserBody: FC<{
 		[sessionId],
 	);
 
+	const { id, browserHandoff, browserTabId } = activeTab;
+	const hasPendingBrowserHandoff = useCallback(() => {
+		// Store changes precede the render that disables the old toolbar and
+		// shortcut handlers. They must not act on that render's native tab.
+		const selected = resolveActiveRightCanvasTab(
+			useCanvasStore.getState().conversations[conversationId],
+		);
+		return (
+			selected?.kind === "browser" && selected.browserHandoff !== undefined
+		);
+	}, [conversationId]);
+	const handedOffTabId = useRef<number | null>(null);
+	const presentation = useMemo<BrowserSurfaceHandoff | undefined>(() => {
+		if (!browserHandoff || !sessionId || browserTabId === null) return;
+		const { proof, controller, isEligible } = browserHandoff;
+		const isCurrent = () => {
+			const canvas = useCanvasStore.getState().conversations[conversationId];
+			return (
+				!controller.signal.aborted &&
+				askBrowserCanvasIsCurrent(sessionId) &&
+				canvas?.activeTabId === id &&
+				canvas.tabs.some(
+					(tab) =>
+						tab.id === id &&
+						tab.kind === "browser" &&
+						tab.browserHandoff === browserHandoff,
+				) &&
+				isEligible()
+			);
+		};
+		return {
+			sessionId,
+			tabId: browserTabId,
+			proof,
+			signal: controller.signal,
+			isCurrent,
+			settle: (attached) => {
+				const latest = readBrowserProjection().state;
+				const presented =
+					attached &&
+					isCurrent() &&
+					latest?.activeTabId === browserTabId &&
+					Boolean(
+						browserTabForHandoff(latest, sessionId, {
+							...proof,
+							tabId: browserTabId,
+						}),
+					);
+				if (presented) handedOffTabId.current = browserTabId;
+				useCanvasStore
+					.getState()
+					.settleBrowserHandoff(
+						conversationId,
+						id,
+						browserHandoff,
+						presented,
+						askBrowserCanvasIsCurrent(sessionId),
+					);
+				return presented;
+			},
+		};
+	}, [browserHandoff, browserTabId, conversationId, id, sessionId]);
+
+	const mountedPresentation = useRef<BrowserSurfaceHandoff | undefined>(
+		undefined,
+	);
+	useLayoutEffect(() => {
+		mountedPresentation.current = presentation;
+		return () => {
+			mountedPresentation.current = undefined;
+			// React may replay setup on the same mounted body. A real unmount must
+			// cancel before a remount can send a sample on the next frame.
+			queueMicrotask(() => {
+				if (mountedPresentation.current !== presentation)
+					presentation?.settle(false);
+			});
+		};
+	}, [presentation]);
+
 	useEffect(() => {
-		if (!chrome.state || activeTab.browserTabId === null) return;
-		const numericId = activeTab.browserTabId;
-		if (!Number.isSafeInteger(numericId) || numericId <= 0) return;
-		if (chrome.state.activeTabId === numericId) return;
-		const exists = chrome.state.tabs.some((tab) => tab.tabId === numericId);
+		if (!chrome.state || browserTabId === null) return;
+		if (browserHandoff) {
+			// Don't leave a removed or redirected target queued behind a zero-area
+			// or suppressed viewport. This can only cancel, never authorize attach.
+			if (
+				presentation &&
+				!browserTabForHandoff(chrome.state, presentation.sessionId, {
+					...presentation.proof,
+					tabId: browserTabId,
+				})
+			)
+				presentation.settle(false);
+			return;
+		}
+		// Acknowledgment already selected it. Explicit strip presses still use
+		// the ordinary action. A stale effect cannot act on a guarded version
+		// of the same id (including BEFORE the new body's layout effect runs).
+		if (handedOffTabId.current === browserTabId) return;
+		handedOffTabId.current = null;
+		const selected = resolveActiveRightCanvasTab(
+			useCanvasStore.getState().conversations[conversationId],
+		);
+		if (
+			!useUiPreferencesStore.getState().isRightCanvasOpen ||
+			selected?.id !== id ||
+			selected.kind !== "browser" ||
+			selected.browserHandoff
+		)
+			return;
+		if (!Number.isSafeInteger(browserTabId) || browserTabId <= 0) return;
+		if (chrome.state.activeTabId === browserTabId) return;
+		const exists = chrome.state.tabs.some((tab) => tab.tabId === browserTabId);
 		if (!exists) return;
-		void chrome.activateTab(numericId, true);
-	}, [chrome, activeTab.browserTabId]);
+		void chrome.activateTab(browserTabId, true);
+	}, [chrome, id, browserHandoff, browserTabId, conversationId, presentation]);
 
 	const handleShowAllTabs = useCallback(() => {
 		navigate("/browser");
 	}, [navigate]);
 
+	if (browserHandoff && !presentation) {
+		return (
+			<output className="block p-3 text-body-sm text-ink-muted">
+				{t("ui.browser.errors.browser_unavailable")}
+			</output>
+		);
+	}
 	return (
 		<BrowserSurface
 			tabScope={scope}
@@ -143,6 +270,8 @@ const RightCanvasBrowserBody: FC<{
 				sessionId !== null ? paneApprovalHeaderLabel : undefined
 			}
 			chromeMode="canvas-integrated"
+			handoff={presentation}
+			hasPendingBrowserHandoff={hasPendingBrowserHandoff}
 			glassSurface={glassSurface}
 			surfaceGround={glassSurface ? "canvas" : "elevated"}
 			onShowAllTabs={handleShowAllTabs}
@@ -409,6 +538,7 @@ export const RightCanvas: FC<RightCanvasProps> = memo(
 						{activeTab?.kind === "browser" && (
 							<RightCanvasBrowserBody
 								activeTab={activeTab}
+								conversationId={conversationId}
 								sessionId={sessionId ?? null}
 								glassSurface={glassSurface}
 							/>

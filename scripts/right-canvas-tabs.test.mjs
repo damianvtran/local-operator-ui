@@ -300,6 +300,90 @@ test("syncBrowserTabs never steals focus on background agent tabs and promotes b
 	assert.equal(afterPromote.activeTabId, "browser:99");
 });
 
+test("a pending Ask browser receipt never falls back to another tab or persists by id", () => {
+	resetStores();
+	const conv = "conv-1";
+	const store = useCanvasStore.getState();
+	const state = () => useCanvasStore.getState().conversations[conv];
+	const handoff = {
+		proof: {
+			surface: "ui:7",
+			origin: "https://fixture.test",
+			key: "a".repeat(64),
+		},
+		isEligible: () => true,
+		controller: new AbortController(),
+	};
+	const target = createBrowserCanvasTab(7);
+	store.openCanvasTab(conv, createBrowserCanvasTab(8));
+	store.openCanvasTab(conv, target);
+	store.openCanvasTab(conv, { ...target, browserHandoff: handoff });
+	assert.equal(
+		resolveActiveRightCanvasTab(state()).browserHandoff,
+		handoff,
+		"a pre-existing synced row acquires the guard",
+	);
+	assert.equal(
+		JSON.stringify([...persisted.values()]).includes(handoff.proof.key),
+		false,
+	);
+	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
+	assert.equal(
+		state().activeTabId,
+		target.id,
+		"native disappearance does not select the decoy",
+	);
+	assert.deepEqual(
+		browserTabIdsFromCanvasTabs(state().tabs),
+		[8],
+		"a guarded entry cannot close an id-only replacement",
+	);
+	store.settleBrowserHandoff(conv, target.id, { ...handoff }, true);
+	assert.equal(
+		resolveActiveRightCanvasTab(state()).browserHandoff,
+		handoff,
+		"an older receipt cannot clear this one",
+	);
+	store.settleBrowserHandoff(conv, target.id, handoff, false, true);
+	assert.equal(handoff.controller.signal.aborted, true);
+	assert.equal(state().activeTabId, null);
+	assert.ok(!state().tabs.some((tab) => tab.id === target.id));
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	assert.ok(!JSON.stringify([...persisted.values()]).includes(target.id));
+
+	for (const close of [
+		store.closeOtherCanvasTabs,
+		store.closeCanvasTabsToRight,
+	]) {
+		store.openCanvasTab(conv, createBrowserCanvasTab(8));
+		const pending = { ...handoff, controller: new AbortController() };
+		store.openCanvasTab(conv, { ...target, browserHandoff: pending });
+		store.openCanvasTab(conv, createBrowserCanvasTab(9), { openCanvas: false });
+		store.activateCanvasTab(conv, target.id);
+		close(conv, "browser:8");
+		assert.equal(pending.controller.signal.aborted, true);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+		assert.equal(state().activeTabId, null);
+		assert.deepEqual(
+			state().tabs.map((tab) => tab.id),
+			["browser:8"],
+		);
+	}
+
+	const retry = { ...handoff, controller: new AbortController() };
+	store.openCanvasTab(conv, { ...target, browserHandoff: retry });
+	store.settleBrowserHandoff(conv, target.id, handoff, true);
+	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, retry);
+	store.settleBrowserHandoff(conv, target.id, retry, true);
+	assert.equal(resolveActiveRightCanvasTab(state()).browserHandoff, undefined);
+	store.syncBrowserTabs(conv, [{ tabId: 8 }], 8);
+	assert.equal(
+		state().activeTabId,
+		"browser:8",
+		"normal Canvas close behavior resumes after a completed reveal",
+	);
+});
+
 test("resolveRightCanvasWidth implements 50% default split and tab-kind floors", () => {
 	assert.equal(rightCanvasTabFloor(createBrowserCanvasTab(1)), 480);
 	assert.equal(rightCanvasTabFloor(CONSOLE_CANVAS_TAB), 480);

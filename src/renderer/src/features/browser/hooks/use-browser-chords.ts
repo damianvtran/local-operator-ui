@@ -153,11 +153,24 @@ export function useBrowserChords(
 	address: RefObject<AddressController>,
 	/** The surface's own-state fact, shared with the page menu (see surface). */
 	browserOwnState: boolean,
+	controlsBlocked?: () => boolean,
 ) {
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const findReturnToPage = useRef(false);
-	const latest = useRef({ chrome, tabs, sessionId, browserOwnState });
-	latest.current = { chrome, tabs, sessionId, browserOwnState };
+	const latest = useRef({
+		chrome,
+		tabs,
+		sessionId,
+		browserOwnState,
+		controlsBlocked,
+	});
+	latest.current = {
+		chrome,
+		tabs,
+		sessionId,
+		browserOwnState,
+		controlsBlocked,
+	};
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	rootRef.current = root;
 	/**
@@ -179,7 +192,10 @@ export function useBrowserChords(
 	const closeAndReplace = useCallback(
 		async (tabId: number): Promise<{ closed: boolean; replaced: boolean }> => {
 			const current = latest.current;
-			if (!current.tabs.some((tab) => tab.tabId === tabId))
+			if (
+				current.controlsBlocked?.() ||
+				!current.tabs.some((tab) => tab.tabId === tabId)
+			)
 				return { closed: false, replaced: false };
 			const surface = rootRef.current;
 			const focused = document.activeElement;
@@ -191,7 +207,10 @@ export function useBrowserChords(
 			)
 				surface.focus({ preventScroll: true });
 			const closed = await current.chrome.closeTab(tabId);
-			const replaced = closed && current.tabs.length === 1;
+			const replaced =
+				closed &&
+				current.tabs.length === 1 &&
+				!latest.current.controlsBlocked?.();
 			if (replaced) await current.chrome.newTab(current.sessionId);
 			return { closed, replaced };
 		},
@@ -217,7 +236,8 @@ export function useBrowserChords(
 		/* The surface's one own-state fact, shared with the disabled menu
 		   (Q4-3/Q5 U27): start and failure pages refuse controls; an empty URL is
 		   start, while `about:blank` during a submitted load is a real page. */
-		if (latest.current.browserOwnState) return;
+		if (latest.current.browserOwnState || latest.current.controlsBlocked?.())
+			return;
 		if (
 			c.state?.pageControls?.find?.tabId !== tabId &&
 			findSession.current !== tabId
@@ -226,7 +246,11 @@ export function useBrowserChords(
 			findSession.current = tabId;
 		}
 		await c.pageControl(tabId, "open");
-		if (latest.current.chrome.state?.activeTabId !== tabId) return;
+		if (
+			latest.current.controlsBlocked?.() ||
+			latest.current.chrome.state?.activeTabId !== tabId
+		)
+			return;
 		const field = rootRef.current?.querySelector<HTMLInputElement>(
 			"[data-tour-tag=browser-find-row] input",
 		);
@@ -256,8 +280,8 @@ export function useBrowserChords(
 			}
 		};
 		const execute = async ({ intent, origin }: BrowserChordMessage) => {
-			if (!alive) return;
 			const current = latest.current;
+			if (!alive || current.controlsBlocked?.()) return;
 			const c = current.chrome;
 			const projected = c.state?.activeTabId ?? null;
 			if (projected !== projectedCursor) {
@@ -323,10 +347,13 @@ export function useBrowserChords(
 					await c.activateTab(target);
 				}
 			}
-			if (origin === "page" && alive) await api.focusPage();
+			if (origin === "page" && alive && !latest.current.controlsBlocked?.())
+				await api.focusPage();
 		};
 		const enqueue = (message: BrowserChordMessage) => {
-			// Hook-to-renderer messages are internal main output, not an agent door.
+			// Drop guarded presses at arrival as well as at execution: a press must
+			// not wait in the queue for an attach it was never authorized against.
+			if (latest.current.controlsBlocked?.()) return;
 			chain = chain.then(() => execute(message)).catch(() => {});
 		};
 		const key = (event: KeyboardEvent) => {
@@ -372,6 +399,7 @@ export function useBrowserChords(
 				// outside the BMP could not seed the field. A spread counts the
 				// character the user actually pressed.
 				if (
+					latest.current.controlsBlocked?.() ||
 					[...event.key].length !== 1 ||
 					event.metaKey ||
 					event.ctrlKey ||
@@ -407,6 +435,7 @@ export function useBrowserChords(
 			}
 			event.preventDefault();
 			event.stopPropagation();
+			if (latest.current.controlsBlocked?.()) return;
 			// Main clears its report on restart/teardown; a real accepted DOM press
 			// reasserts the derived owner, never an OS/window focus override.
 			report(true, true);

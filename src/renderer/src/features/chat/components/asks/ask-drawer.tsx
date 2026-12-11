@@ -353,7 +353,8 @@ export type AskDrawerProps = {
 	outcomes?: Record<string, AskOutcome | undefined>;
 	/** The in-flight answers, keyed by ask id then question id. Caller-owned so a draft outlives the drawer being closed; the panel's own controls are its only writers. */
 	drafts?: Record<string, AskDraft>;
-	onDraftChange?: (askId: string, next: AskDraft) => void;
+	draftKeyOf?: AskPanelProps["draftKeyOf"];
+	onDraftChange?: (key: string, next: AskDraft) => void;
 	/**
 	 * WHICH CONVERSATION A ROW BELONGS TO, when the surface is showing more than
 	 * one - the per-card conversation line the fleet scope draws (see
@@ -378,6 +379,7 @@ export type AskDrawerProps = {
 	 * scope, not of this container.
 	 */
 	onCommand?: AskPanelProps["onCommand"];
+	browserHandoff?: AskPanelProps["browserHandoff"];
 	commandPlacementOf?: AskPanelProps["commandPlacementOf"];
 	approvalSessionIdOf?: AskPanelProps["approvalSessionIdOf"];
 	approvalPlacement?: AskPanelProps["approvalPlacement"];
@@ -420,9 +422,11 @@ const AskDrawerBase = ({
 	answering = false,
 	outcomes,
 	drafts,
+	draftKeyOf,
 	onDraftChange,
 	conversationOf,
 	onCommand,
+	browserHandoff,
 	commandPlacementOf,
 	approvalSessionIdOf,
 	approvalPlacement,
@@ -1501,6 +1505,7 @@ const AskDrawerBase = ({
 							answering={answering}
 							outcomes={outcomes}
 							drafts={drafts ?? EMPTY_DRAFTS}
+							draftKeyOf={draftKeyOf}
 							onDraftChange={onDraftChange ?? noopDraftChange}
 							onAnswer={(task, answers) => onAnswer?.(task.ask_id, answers)}
 							onDecline={(task) => onDecline?.(task.ask_id)}
@@ -1529,6 +1534,7 @@ const AskDrawerBase = ({
 							 */
 							conversationOf={conversationOf}
 							onCommand={onCommand}
+							browserHandoff={browserHandoff}
 							commandPlacementOf={commandPlacementOf}
 							approvalSessionIdOf={approvalSessionIdOf}
 							approvalPlacement={approvalPlacement}

@@ -17,6 +17,7 @@ import {
 	sidebarToggleCap,
 } from "@features/chat/chat-sidebar-layout";
 import { FleetAskDrawer } from "@features/chat/components/asks/fleet-ask-drawer";
+import { useFleetAskDraftCache } from "@features/chat/fleet-ask-drafts";
 import { pressLandsOnOverlay } from "@features/chat/keyboard-scopes";
 import { UpdateQuietIndicator } from "@shared/components/common/update-quiet-indicator";
 import { DesktopNavigationControls } from "@shared/components/navigation/desktop-navigation-controls";
@@ -249,6 +250,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 		(s) => s.restoreDefaultRightSlotWidth,
 	);
 	const fleetAsksOpen = askDrawerOpen && askDrawerScope === "fleet";
+	const fleetAskDrafts = useFleetAskDraftCache();
 	/*
 	 * WHETHER A CANVAS-FAMILY PANE IS ACTUALLY DRAWN, not whether its flag is up
 	 * (#868, agent review round 1 R2): the flags outlive the route that can draw
@@ -827,6 +829,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 									data-ask-mode={askPresentation.mode}
 								>
 									<FleetAskDrawer
+										draftCache={fleetAskDrafts}
 										/*
 										 * AN OPAQUE GROUND OVER THE CONVERSATION (2026-11-03): the glass
 										 * marker is a TRANSLUCENT ground meant for a pane over window

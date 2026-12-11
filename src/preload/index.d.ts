@@ -17,6 +17,7 @@ import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../shared/browser-address-history";
+import type { BrowserHandoff } from "../shared/browser-handoff";
 import type { MediaPermissionDecision } from "../shared/browser-media-permission";
 import type { HumanTabActionOutcome } from "../shared/browser-tab-action";
 import type {
@@ -257,6 +258,17 @@ declare global {
 				 * sessionId }` which main resolves against the live registry. */
 				closeTabs: (intent: unknown) => Promise<unknown>;
 				activateTab: (tabId: number, trusted?: boolean) => Promise<unknown>;
+				presentHandoff?: (
+					sessionId: string,
+					handoff: BrowserHandoff,
+					rect: {
+						x: number;
+						y: number;
+						width: number;
+						height: number;
+						borderRadius?: number;
+					},
+				) => Promise<BrowserHandoff | null>;
 				/** Local address suggestions. The expected tab is the one the field's
 				 * draft belongs to; main refuses a request for a tab that is no longer
 				 * active. */
