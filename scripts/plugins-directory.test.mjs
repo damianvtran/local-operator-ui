@@ -1493,10 +1493,11 @@ for (const reason of [
 ]) {
 	test(`${reason} cancels a pending stream receipt`, async (t) => {
 		const answer = Promise.withResolvers();
+		const nextSession = "aaaacccceeee";
 		t.after(() => answer.resolve("live"));
-		const { client, switchBackend } = await mount(t, {
+		const { client, requests, setAidaSession, switchBackend } = await mount(t, {
 			features: guidedFeatures,
-			validateChat: () => answer.promise,
+			validateChat: (id) => (id === AIDA_SESSION ? answer.promise : "live"),
 			includeRouteLink: reason === "another client-side route",
 		});
 		await settle(() => guidedReady("slack"));
@@ -1504,6 +1505,7 @@ for (const reason of [
 		await settle(() => validationStatus() === "pending");
 		await act(async () => {
 			if (reason === "same-address replacement") {
+				setAidaSession(nextSession);
 				switchBackend("http://127.0.0.1:1", "fixture-daemon-2");
 			} else if (reason === "changed Aida target") {
 				client.setQueryData(["desktop", "aida"], (status) => ({
@@ -1516,12 +1518,24 @@ for (const reason of [
 		});
 		await settle(() => validationStatus() === undefined);
 		await act(async () => answer.resolve("live"));
+		// The receipt is cleared in the store before the button can render
+		// the controller's cleared busy state. Observe the recovered control.
+		await settle(() => guidedReady("slack"));
 		assertNoDraft();
 		assert.ok(settingsOpen());
 		assert.ok(docs("slack"));
-		assert.ok(guidedReady("slack"));
 		if (reason === "another client-side route")
 			assert.equal(window.location.hash, "#/library");
+		if (reason === "same-address replacement") {
+			assertNoDraft(nextSession);
+			await click(guided("slack"));
+			await settle(() => arrived(nextSession));
+			assert.ok(
+				composerRow(nextSession).currentInput.startsWith("Set up Slack MCP"),
+			);
+			assertNoDraft();
+		}
+		assertGuidedReadAndEnsureOnly(requests, AIDA_SESSION, nextSession);
 	});
 }
 

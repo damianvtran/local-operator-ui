@@ -232,7 +232,8 @@ export function useFixtureChatValidation(
 			const store = useCanonicalSessionsStore.getState();
 			if (disposed || store.sessionValidationReceipt?.ticket !== ticket) return;
 			if (outcome === "missing") store.confirmSessionMissing(sessionId);
-			else if (outcome === "live") store.confirmSessionLive(sessionId);
+			else if (outcome === "live")
+				store.confirmSessionLive(sessionId, sessionId);
 			else store.endSessionValidation(ticket, "refused");
 		});
 		return () => {

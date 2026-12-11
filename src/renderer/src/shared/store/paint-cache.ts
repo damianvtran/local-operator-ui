@@ -296,6 +296,8 @@ export type PaintedConversation = {
 	 * `open{gap: false, delta_resumed: true}` without waiting for a full snapshot.
 	 */
 	deltaResumeEligible?: boolean;
+	/** Verified identity travels only with paint eligible for a zero-snapshot resume. */
+	verifiedSessionId?: string;
 	/** Whether the facade was `cold` when `cachedFrontend` was captured. */
 	cachedCold?: boolean;
 	/**
@@ -827,6 +829,7 @@ export function writePaint(
 		 * (e.g. leaving mid-attach or while the stream's live updates are paused).
 		 */
 		deltaResumeEligible?: boolean;
+		verifiedSessionId?: string | null;
 		/** Whether the session facade was `cold` when this paint was captured. */
 		cachedCold?: boolean;
 		/**
@@ -980,6 +983,11 @@ export function writePaint(
 			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
 			: {}),
 		...(canDeltaResume ? { deltaResumeEligible: true } : {}),
+		...(canDeltaResume &&
+		input.verifiedSessionId === sessionId &&
+		sanitizedFrontend?.session_id === sessionId
+			? { verifiedSessionId: sessionId }
+			: {}),
 		...(deltaResumeBaseline !== null ? { deltaResumeBaseline } : {}),
 		...(input.cachedCold === true ? { cachedCold: true } : {}),
 	};

@@ -401,6 +401,8 @@ export type CanonicalSessionStatus =
 
 export type CanonicalSessionView = {
 	status: CanonicalSessionStatus;
+	/** Identity evidence for a handoff, separate from ordinary chat liveness. */
+	verifiedSessionId: string | null;
 	frontend: CanonicalFrontendState | null;
 	/**
 	 * The last AUTHORITATIVE `frontend` this pane painted, held across a
@@ -3222,6 +3224,7 @@ export function useCanonicalSessionStream(
 				: null;
 		return {
 			status: "connecting",
+			verifiedSessionId: null,
 			frontend: null,
 			// Nothing has been painted yet, so there is no reading to hold: a pane
 			// that has never had a snapshot is genuinely without readings, and a
@@ -3671,6 +3674,7 @@ export function useCanonicalSessionStream(
 				orderRead: JournalOrderRead;
 				connection: number;
 				projection: HistoryProjection;
+				identityVerified: boolean;
 			}
 		>();
 		/*
@@ -5529,6 +5533,7 @@ export function useCanonicalSessionStream(
 						// value the pane painted - one line later it is null.
 						next = {
 							...next,
+							verifiedSessionId: null,
 							frontend: null,
 							heldFrontend: next.frontend ?? next.heldFrontend,
 							history: null,
@@ -5654,6 +5659,7 @@ export function useCanonicalSessionStream(
 							const held = next.frontend ?? next.heldFrontend;
 							next = {
 								...next,
+								verifiedSessionId: null,
 								frontend: null,
 								heldFrontend: held,
 								history: null,
@@ -5724,6 +5730,15 @@ export function useCanonicalSessionStream(
 							next = {
 								...next,
 								status: "live",
+								// Only this subscription's resume of verified paint for the
+								// same room can stand in for a fresh authoritative snapshot.
+								verifiedSessionId:
+									verifiedProbeOpen &&
+									frame.session_id === sessionId &&
+									promoted.session_id === sessionId &&
+									seedPaintRef.current?.verifiedSessionId === sessionId
+										? sessionId
+										: null,
 								stale: false,
 								paintBusy: resumedAttaching
 									? next.paintBusy ||
@@ -6014,6 +6029,11 @@ export function useCanonicalSessionStream(
 									snapshot.frontend.snapshot.live_events,
 								),
 								status: "live",
+								verifiedSessionId:
+									source?.identityVerified &&
+									source.connection === connectionRef.current
+										? sessionId
+										: null,
 								// The fresh owner has answered; its readings and liveness can
 								// paint immediately, even if history still owes a tail.
 								stale: false,
@@ -7208,18 +7228,25 @@ export function useCanonicalSessionStream(
 							performance.clearMeasures("lop:open:parse");
 						}
 						if (frame.type === "snapshot") {
-							// Both IDs are required even on the legacy stream. A snapshot
-							// that cannot identify this conversation must not move its cursor,
-							// paint its transcript, or prove liveness to the setup handoff.
+							const frontend = frame.payload?.frontend?.snapshot;
+							const outerId = frame.session_id;
+							const innerId = frontend?.session_id;
+							// Older projections can omit an ID and still feed the scoped
+							// chat stream. A contradiction cannot paint or move its cursor;
+							// an omission is compatible, but not proof for a draft handoff.
 							if (
-								frame.session_id !== sessionId ||
-								frame.payload?.frontend?.snapshot?.session_id !== sessionId
+								!frontend ||
+								typeof frontend !== "object" ||
+								(outerId !== undefined && outerId !== sessionId) ||
+								(innerId !== undefined && innerId !== sessionId)
 							)
 								return;
 							snapshotSources.set(frame, {
 								orderRead: sourceRead,
 								connection,
 								projection,
+								identityVerified:
+									outerId === sessionId && innerId === sessionId,
 							});
 						}
 						// Early composer unlock on the exact microtask an admission
@@ -7840,6 +7867,7 @@ export function useCanonicalSessionStream(
 		}
 		commitView((current) => ({
 			...current,
+			verifiedSessionId: null,
 			frontend: null,
 			/*
 			 * The held readings follow the TRANSCRIPT's rule, not `frontend`'s, and
@@ -8079,6 +8107,12 @@ export function useCanonicalSessionStream(
 						viewRef.current.frontend ??
 						viewRef.current.heldFrontend ??
 						viewRef.current.cachedFrontend,
+					// Preserve the seed's proof on a rapid leave only if the following
+					// delta-resume gate still accepts that same untouched seed.
+					verifiedSessionId:
+						viewRef.current.frontend !== null
+							? viewRef.current.verifiedSessionId
+							: seedPaintRef.current?.verifiedSessionId,
 					openFrame:
 						openFrameFacts(viewRef.current.history) ??
 						viewRef.current.cachedOpenFrame,

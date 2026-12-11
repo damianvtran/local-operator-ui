@@ -4597,15 +4597,18 @@ function SessionPanel({
 			// Record the 404 before closing the open trace's validation window.
 			openTrace.fail(sessionId, "missing");
 			store.confirmSessionMissing(sessionId);
-		} else if (canonical.status === "live") store.confirmSessionLive(sessionId);
-		else if (canonical.status === "unavailable" && validationTicket)
+		} else if (canonical.status === "live") {
+			store.confirmSessionLive(sessionId, canonical.verifiedSessionId);
+		} else if (canonical.status === "unavailable" && validationTicket) {
 			store.endSessionValidation(validationTicket, "refused");
+		}
 	}, [
 		sessionId,
 		windowOpen,
 		validationTicket,
 		canonical.status,
 		canonical.missing,
+		canonical.verifiedSessionId,
 	]);
 	/*
 	 * The held sends' side of the window (see `send`): each waiter is settled by

@@ -5732,9 +5732,14 @@ type CanonicalSessionsState = {
 	 *
 	 * The window's only positive bound now - see `validatingSessionId`. Guarded
 	 * on the id, so a snapshot belonging to an abandoned target cannot vouch for
-	 * the session the user is actually on.
+	 * the session the user is actually on. A setup handoff additionally requires
+	 * the current stream to verify the target's identity; chat liveness alone
+	 * can release the normal send gate, but cannot confirm the handoff receipt.
 	 */
-	confirmSessionLive: (sessionId: string | null) => void;
+	confirmSessionLive: (
+		sessionId: string | null,
+		verifiedSessionId?: string | null,
+	) => void;
 	/**
 	 * The validation window's NEGATIVE bound: the session's own stream answered
 	 * 404, so the conversation is gone. Tombstones it (`forgetSession`) and closes
@@ -9001,11 +9006,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * unconditionally here would let an abandoned target's own snapshot vouch
 			 * for a window the user is no longer waiting in.
 			 */
-			confirmSessionLive: (sessionId) => {
+			confirmSessionLive: (sessionId, verifiedSessionId) => {
 				const state = get();
 				if (!sessionId) return;
 				const receipt =
-					state.activeSessionId === sessionId && !state.activeDraftKey
+					verifiedSessionId === sessionId &&
+					state.activeSessionId === sessionId &&
+					!state.activeDraftKey
 						? state.sessionValidationReceipt
 						: null;
 				const windowOpen = state.validatingSessionId === sessionId;
