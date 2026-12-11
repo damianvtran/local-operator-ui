@@ -24,6 +24,12 @@ export {
 	desktopRequestSchema,
 } from "./src/shared/desktop-contract";
 export {
+	journalLookupIds,
+} from "./src/renderer/src/features/chat/canonical/journal-order";
+export {
+	admitVerifiedDiffBinding,
+} from "./src/renderer/src/features/chat/components/trace/diff-history-model";
+export {
 	EMPTY_TRANSCRIPT,
 	applyEvent,
 	applyHistoryPage,
@@ -112,6 +118,8 @@ const {
 	desktopEndpoint,
 	desktopRequestDeadlineDetail,
 	desktopRequestSchema,
+	journalLookupIds,
+	admitVerifiedDiffBinding,
 	EMPTY_TRANSCRIPT,
 	applyEvent,
 	applyHistoryPage,
@@ -4068,4 +4076,981 @@ test("readCurrentTranscriptDisplayMode uses registered reader and falls back cle
 			Reflect.deleteProperty(globalThis, "localStorage");
 		}
 	}
+});
+
+test("ephemeral nested eval retirement and generation-rotated condensed pruning preserve running eval, diff bindings, and same-gen hydrated-wins", () => {
+	const hexLive = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const hexBind = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+	// 1. Live running eval keeps its nested sub-call across an authoritative snapshot;
+	// settling outer eval retires the ephemeral nested sub-call while keeping a
+	// durable diff_binding_v1 intact.
+	let live = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u1", 0, 100, "run eval")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "eval-run",
+			tool_name: "eval",
+			args: { code: "tool('read')" },
+		},
+		101_000,
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-run:${hexLive}`,
+			tool_name: "read",
+			args: { path: "README.md" },
+		},
+		101_100,
+	);
+	live = applyEvent(
+		live,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-run:${hexLive}`,
+			tool_name: "read",
+			result: { content: [{ type: "text", text: "ok" }] },
+		},
+		101_200,
+	);
+	// Mid-turn authoritative snapshot while outer eval is STILL running keeps nested sub-call.
+	const midTurn = applyHistoryPage(
+		live,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u1", 0, 100, "run eval")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		midTurn.index.has(`tool:eval-run:${hexLive}`),
+		true,
+		"nested eval sub-call stays visible while outer eval is still running",
+	);
+
+	// Durable page settles outer eval and includes a durable diff_binding_v1 row.
+	const bindingPayload = {
+		custom_type: "tool_call_diff_binding_v1",
+		details: {
+			v: 1,
+			session_id: SID,
+			outer_call_id: "eval-run",
+			call_id: `eval-run:${hexBind}`,
+			tool: "write",
+			diff_full: { v: 1, state: "archived", rows: 5 },
+		},
+	};
+	admitVerifiedDiffBinding(bindingPayload, SID);
+	const settled = applyHistoryPage(
+		midTurn,
+		{
+			condensed: false,
+			journal_generation: "gen-eval-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [
+				userEntry("u1", 0, 100, "run eval"),
+				{
+					id: "e-bind",
+					type: "custom",
+					ts: 101.5,
+					journal_seq: 1,
+					payload: bindingPayload,
+				},
+				{
+					id: "e-eval-run",
+					type: "message",
+					ts: 102,
+					journal_seq: 2,
+					payload: {
+						id: "e-eval-run",
+						role: "tool",
+						tool_call_id: "eval-run",
+						tool_name: "eval",
+						content: [{ type: "text", text: "done" }],
+					},
+				},
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		settled.index.has(`tool:eval-run:${hexLive}`),
+		false,
+		"ephemeral nested eval sub-call retires when durable page delivers settled outer eval",
+	);
+	assert.equal(
+		settled.index.has(`tool:eval-run:${hexBind}`),
+		true,
+		"durable nested write/edit diff_binding_v1 stays preserved when outer eval settles",
+	);
+
+	// 2. Generation rotation on a non-replace authoritative condensed reopen prunes
+	// stale old-gen durable raw rows, restores new-gen collapsed_segments (even
+	// when old-gen rows were previously hydrated), preserves in-flight rows, and
+	// leaves zero stale old-gen IDs in journalLookupIds.
+	const gen1Condensed = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-rot-1",
+		journal_order_state: "ready",
+		has_more: false,
+		cursor_missing: false,
+		entries: [
+			userEntry("u-old", 0, 100, "old question"),
+			assistantAnswerEntry("a-old", 3, 103, "old answer"),
+		],
+		collapsed_segments: [
+			{
+				id: "seg-span:m-mid-1",
+				run_key: "a-old",
+				segment_key: "seg:a-old",
+				span_start_id: "m-mid-1",
+				span_end_id: "m-mid-2",
+				first_id: "m-mid-1",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 101,
+				last_ts: 102,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				closes_quietly: false,
+				quiet_close_id: null,
+				after_answer: false,
+				completed: false,
+				has_narration_rows: false,
+				all_cross_session: false,
+				label_kind: null,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				partial: false,
+				complete: true,
+				cross_session_action_count: 0,
+				cross_session_worked_seconds: null,
+				action_buckets: [{ name: "read", count: 1 }],
+				group: null,
+				internal: null,
+				media: [],
+				media_count: 0,
+				stamp_ts: 103,
+				carries_turn_head: true,
+			},
+		],
+	};
+	let rotState = applyHistoryPage(EMPTY_TRANSCRIPT, gen1Condensed, {
+		authoritative: true,
+	});
+	rotState = applyHistorySpan(rotState, "m-mid-1", {
+		journal_generation: "gen-rot-1",
+		journal_order_state: "ready",
+		has_more_in_span: false,
+		entries: [
+			assistantCallsEntry(
+				"m-mid-1",
+				1,
+				101,
+				[{ id: "c-mid", name: "read", arguments: { path: "a.ts" } }],
+				"checking",
+			),
+			toolResultEntry("m-mid-2", 2, 102, "c-mid", "read", {
+				output: "contents",
+			}),
+		],
+	});
+	// Same-generation reconnect still obeys hydrated-wins.
+	const sameGen = applyHistoryPage(rotState, gen1Condensed, {
+		authoritative: true,
+	});
+	assert.equal(sameGen.index.has("seg-span:m-mid-1"), false);
+	assert.deepEqual(
+		sameGen.records.map((r) => r.id),
+		["u-old", "m-mid-1", "tool:c-mid", "a-old"],
+	);
+
+	// Add a live in-flight tool before generation rotation to verify it stays safe.
+	const withInFlight = applyEvent(
+		sameGen,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "still-running",
+			tool_name: "bash",
+			args: { command: "sleep 1" },
+		},
+		200_000,
+	);
+	// Same-projection (`replace: false`) authoritative condensed snapshot under gen-rot-2.
+	const afterRotation = applyHistoryPage(
+		withInFlight,
+		{
+			...gen1Condensed,
+			journal_generation: "gen-rot-2",
+			entries: [
+				userEntry("u-old", 0, 100, "old question"),
+				assistantAnswerEntry("a-old", 3, 103, "old answer"),
+				userEntry("u-new", 4, 150, "new question"),
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(afterRotation.hydratedSpans, undefined);
+	assert.deepEqual(
+		afterRotation.records.map((r) => r.id),
+		["u-old", "seg-span:m-mid-1", "a-old", "tool:still-running", "u-new"],
+		"generation rotation without replace restores collapsed_segments, prunes stale old-gen raw rows, and preserves in-flight tools at their arrival anchor",
+	);
+	assert.deepEqual(
+		journalLookupIds(afterRotation),
+		[],
+		"pruned old-generation raw rows must not trigger order_ids repair lookups",
+	);
+});
+
+test("B2a: generationRotated + has_more=true prunes interior old-gen raw rows inside collapsed segment with zero inversion or duplication after order_ids repair", () => {
+	const makeSegment = (
+		spanStartId,
+		spanEndId,
+		firstId,
+		firstSeq,
+		lastSeq,
+		firstTs,
+		lastTs,
+		runKey,
+	) => ({
+		id: collapsedSegmentId(spanStartId),
+		run_key: runKey,
+		segment_key: `seg:${runKey}`,
+		span_start_id: spanStartId,
+		span_end_id: spanEndId,
+		first_id: firstId,
+		first_seq: firstSeq,
+		last_seq: lastSeq,
+		first_ts: firstTs,
+		last_ts: lastTs,
+		row_count: lastSeq - firstSeq + 1,
+		paintable_count: lastSeq - firstSeq + 1,
+		saw_work: true,
+		is_step: true,
+		closes_quietly: false,
+		quiet_close_id: null,
+		after_answer: false,
+		completed: false,
+		has_narration_rows: false,
+		all_cross_session: false,
+		label_kind: null,
+		action_count: 2,
+		failed_count: 0,
+		worked_seconds: 2,
+		partial: false,
+		complete: true,
+		cross_session_action_count: 0,
+		cross_session_worked_seconds: null,
+		action_buckets: [{ name: "read", count: 2 }],
+		group: null,
+		internal: null,
+		media: [],
+		media_count: 0,
+		stamp_ts: lastTs,
+		carries_turn_head: true,
+	});
+
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2a-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-189",
+			entries: [
+				userEntry("u-189", 189, 1890, "Check build"),
+				assistantAnswerEntry("a-195", 195, 1950, "Build verified."),
+			],
+			collapsed_segments: [
+				makeSegment("m-190", "m-192", "m-190", 190, 192, 1900, 1920, "a-195"),
+			],
+		},
+		{ authoritative: true },
+	);
+
+	// Hydrate the span so m-190 (start), m-191 (interior!), and m-192 (end) live in gen-1.
+	state = applyHistorySpan(state, "m-190", {
+		journal_generation: "gen-b2a-1",
+		journal_order_state: "ready",
+		has_more_in_span: false,
+		entries: [
+			assistantCallsEntry(
+				"m-190",
+				190,
+				1900,
+				[{ id: "c-190", name: "read", arguments: { path: "a.ts" } }],
+				"reading a",
+			),
+			toolResultEntry("m-191", 191, 1910, "c-190", "read", { output: "a" }),
+			toolResultEntry("m-192", 192, 1920, "c-192", "bash", { output: "ok" }),
+		],
+	});
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u-189", "m-190", "tool:c-190", "tool:c-192", "a-195"],
+	);
+
+	// Generation rotates to gen-2 with has_more: true and a newer turn u-196/a-197.
+	const rotated = applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2a-2",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-189",
+			entries: [
+				userEntry("u-189", 189, 1890, "Check build"),
+				assistantAnswerEntry("a-195", 195, 1950, "Build verified."),
+				userEntry("u-196", 196, 1960, "Next check"),
+				assistantAnswerEntry("a-197", 197, 1970, "All green."),
+			],
+			collapsed_segments: [
+				makeSegment("m-190", "m-192", "m-190", 190, 192, 1900, 1920, "a-195"),
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.deepEqual(
+		rotated.records.map((r) => r.id),
+		["u-189", "seg-span:m-190", "a-195", "u-196", "a-197"],
+		"interior raw row tool:c-190 (m-191) must be pruned on gen rotation even when has_more is true",
+	);
+	assert.deepEqual(
+		journalLookupIds(rotated),
+		[],
+		"no stale interior raw rows remain to trigger order_ids lookups",
+	);
+
+	// Even if a subsequent order_ids / journal_order_ready correction mentions
+	// m-191, no duplicate row appears alongside seg-span:m-190.
+	const afterOrderRepair = applyEvent(rotated, {
+		type: "journal_order_ready",
+		journal_generation: "gen-b2a-2",
+		rows: [
+			{ id: "m-191", journal_seq: 191, role: "tool", tool_call_id: "c-190" },
+		],
+	});
+	assert.deepEqual(
+		afterOrderRepair.records.map((r) => r.id),
+		["u-189", "seg-span:m-190", "a-195", "u-196", "a-197"],
+	);
+});
+
+test("B2b: generationRotated + has_more=true preserves older continuation history (sourcePrecedes) above reloaded window while pruning shifted old-gen segments and advancing oldestId", () => {
+	const makeSegment = (
+		spanStartId,
+		spanEndId,
+		firstId,
+		firstSeq,
+		lastSeq,
+		firstTs,
+		lastTs,
+		runKey,
+	) => ({
+		id: collapsedSegmentId(spanStartId),
+		run_key: runKey,
+		segment_key: `seg:${runKey}`,
+		span_start_id: spanStartId,
+		span_end_id: spanEndId,
+		first_id: firstId,
+		first_seq: firstSeq,
+		last_seq: lastSeq,
+		first_ts: firstTs,
+		last_ts: lastTs,
+		row_count: lastSeq - firstSeq + 1,
+		paintable_count: lastSeq - firstSeq + 1,
+		saw_work: true,
+		is_step: true,
+		closes_quietly: false,
+		quiet_close_id: null,
+		after_answer: false,
+		completed: false,
+		has_narration_rows: false,
+		all_cross_session: false,
+		label_kind: null,
+		action_count: 1,
+		failed_count: 0,
+		worked_seconds: 1,
+		partial: false,
+		complete: true,
+		cross_session_action_count: 0,
+		cross_session_worked_seconds: null,
+		action_buckets: [{ name: "read", count: 1 }],
+		group: null,
+		internal: null,
+		media: [],
+		media_count: 0,
+		stamp_ts: lastTs,
+		carries_turn_head: true,
+	});
+
+	// 1. Initial gen-1 tail window starts at u-189 with seg-span:m-190 and a-195.
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2b-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-189",
+			entries: [
+				userEntry("u-189", 189, 1890, "Turn 189"),
+				assistantAnswerEntry("a-195", 195, 1950, "Answer 195"),
+			],
+			collapsed_segments: [
+				makeSegment(
+					"m-190",
+					"m-192",
+					"tool:c-190",
+					190,
+					192,
+					1900,
+					1920,
+					"a-195",
+				),
+			],
+		},
+		{ authoritative: true },
+	);
+
+	// User pages up ("Load earlier") to fetch older continuation history u-180..a-180.
+	state = applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2b-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-180",
+			entries: [
+				userEntry("u-180", 180, 1800, "Older turn 180"),
+				assistantAnswerEntry("a-180", 183, 1830, "Older answer 180"),
+			],
+			collapsed_segments: [
+				makeSegment(
+					"m-180",
+					"m-181",
+					"tool:c-180",
+					181,
+					182,
+					1810,
+					1820,
+					"a-180",
+				),
+			],
+		},
+		{ pagedBefore: "u-189" },
+	);
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u-180", "seg-span:m-180", "a-180", "u-189", "seg-span:m-190", "a-195"],
+	);
+	assert.equal(state.oldestId, "u-180");
+
+	// Generation rotates to gen-2 with has_more: true; seg-span:m-190 shifted to seg-span:m-188.
+	// Also add an in-flight tool at the tail to prove live rows survive.
+	const withLive = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "live-tail",
+			tool_name: "bash",
+			args: { command: "pwd" },
+		},
+		1_980_000,
+	);
+	const rotated = applyHistoryPage(
+		withLive,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2b-2",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-189",
+			entries: [
+				userEntry("u-189", 187, 1890, "Turn 189"),
+				assistantAnswerEntry("a-195", 195, 1950, "Answer 195"),
+				userEntry("u-196", 196, 1960, "Turn 196"),
+				assistantAnswerEntry("a-197", 197, 1970, "Answer 197"),
+			],
+			collapsed_segments: [
+				makeSegment(
+					"m-188",
+					"m-192",
+					"tool:c-188",
+					188,
+					192,
+					1880,
+					1920,
+					"a-195",
+				),
+			],
+		},
+		{ authoritative: true },
+	);
+	// `tool:live-tail` arrived when `a-195` was the tail, so its
+	// `sourceAdmissionAnchor` is `"a-195"`: it survives generation-rotated
+	// pruning and remains anchored right after `a-195` ahead of `u-196`/`a-197`.
+	assert.deepEqual(
+		rotated.records.map((r) => r.id),
+		[
+			"u-180",
+			"seg-span:m-180",
+			"a-180",
+			"u-189",
+			"seg-span:m-188",
+			"a-195",
+			"tool:live-tail",
+			"u-196",
+			"a-197",
+		],
+		"older paged-up continuation history stays above reloaded window while shifted seg-span:m-190 is pruned and in-flight live row survives at its anchor",
+	);
+	assert.equal(
+		rotated.oldestId,
+		"u-180",
+		"oldestId stays valid at the preserved older continuation cursor",
+	);
+
+	// 2. When state.oldestId matches a pruned shifted collapsed_segment's spanStartId
+	// ("m-190") and the page starts directly at the shifted segment ("m-188"),
+	// oldestId must advance cleanly to "m-188".
+	const segHeadGen1 = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2b-head-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "m-190",
+			entries: [assistantAnswerEntry("a-195", 195, 1950, "Answer 195")],
+			collapsed_segments: [
+				makeSegment(
+					"m-190",
+					"m-192",
+					"tool:c-190",
+					190,
+					192,
+					1900,
+					1920,
+					"a-195",
+				),
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(segHeadGen1.oldestId, "m-190");
+	const segHeadGen2 = applyHistoryPage(
+		segHeadGen1,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b2b-head-2",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "m-188",
+			entries: [
+				assistantAnswerEntry("a-195", 195, 1950, "Answer 195"),
+				userEntry("u-196", 196, 1960, "Turn 196"),
+			],
+			collapsed_segments: [
+				makeSegment(
+					"m-188",
+					"m-194",
+					"tool:c-188",
+					188,
+					194,
+					1880,
+					1940,
+					"a-195",
+				),
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.deepEqual(
+		segHeadGen2.records.map((r) => r.id),
+		["seg-span:m-188", "a-195", "u-196"],
+		"shifted leading collapsed_segment seg-span:m-190 is pruned even when next_before_id shifted to m-188",
+	);
+	assert.equal(
+		segHeadGen2.oldestId,
+		"m-188",
+		"prunedOldGenIds includes spanStartId so oldestId advances to the new leading segment cursor",
+	);
+});
+
+test("B3: partially hydrated gen-1 collapsed_segment resets cleanly to full un-hydrated gen-2 segment on generationRotated", () => {
+	const segSpec = {
+		id: collapsedSegmentId("m-1"),
+		run_key: "a-1",
+		segment_key: "seg:a-1",
+		span_start_id: "m-1",
+		span_end_id: "m-4",
+		first_id: "tool:c-1",
+		first_seq: 1,
+		last_seq: 4,
+		first_ts: 1001,
+		last_ts: 1004,
+		row_count: 4,
+		paintable_count: 4,
+		saw_work: true,
+		is_step: true,
+		action_count: 4,
+		failed_count: 0,
+		worked_seconds: 4,
+		complete: true,
+		action_buckets: [{ name: "read", count: 4 }],
+	};
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b3-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-1",
+			entries: [
+				userEntry("u-1", 0, 1000, "Audit"),
+				assistantAnswerEntry("a-1", 5, 1005, "Audited."),
+			],
+			collapsed_segments: [segSpec],
+		},
+		{ authoritative: true },
+	);
+
+	// Partially hydrate chunk 1 (m-1, m-2) so continuationAfterId is set on seg-span:m-1.
+	state = applyHistorySpan(state, "m-1", {
+		journal_generation: "gen-b3-1",
+		journal_order_state: "ready",
+		has_more_in_span: true,
+		next_after_id: "m-2",
+		remaining_rows: 2,
+		entries: [
+			toolResultEntry("m-1", 1, 1001, "c-1", "read", { output: "1" }),
+			toolResultEntry("m-2", 2, 1002, "c-2", "read", { output: "2" }),
+		],
+	});
+	const partialBefore = state.records.find((r) => r.id === "seg-span:m-1");
+	assert.equal(partialBefore?.kind, "collapsed_segment");
+	assert.equal(partialBefore.continuationAfterId, "m-2");
+	assert.equal(partialBefore.remainingRows, 2);
+
+	// Same-generation reconnect must still preserve partial hydration progress.
+	const sameGen = applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b3-1",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-1",
+			entries: [
+				userEntry("u-1", 0, 1000, "Audit"),
+				assistantAnswerEntry("a-1", 5, 1005, "Audited."),
+			],
+			collapsed_segments: [segSpec],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		sameGen.records.find((r) => r.id === "seg-span:m-1")?.continuationAfterId,
+		"m-2",
+	);
+
+	// Generation rotation resets hydratedSpans AND prunes old hydrated rows m-1, m-2,
+	// so the placeholder MUST reset to the full un-hydrated gen-2 collapsed_segment.
+	const rotated = applyHistoryPage(
+		sameGen,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b3-2",
+			journal_order_state: "ready",
+			has_more: true,
+			cursor_missing: false,
+			next_before_id: "u-1",
+			entries: [
+				userEntry("u-1", 0, 1000, "Audit"),
+				assistantAnswerEntry("a-1", 5, 1005, "Audited."),
+			],
+			collapsed_segments: [segSpec],
+		},
+		{ authoritative: true },
+	);
+	assert.deepEqual(
+		rotated.records.map((r) => r.id),
+		["u-1", "seg-span:m-1", "a-1"],
+		"old-gen partially hydrated rows m-1 and m-2 are pruned alongside full reset",
+	);
+	const resetPlaceholder = rotated.records.find((r) => r.id === "seg-span:m-1");
+	assert.equal(resetPlaceholder?.kind, "collapsed_segment");
+	assert.equal(
+		resetPlaceholder.continuationAfterId,
+		undefined,
+		"gen-2 placeholder must not retain stale gen-1 continuationAfterId",
+	);
+	assert.equal(resetPlaceholder.rowCount, 4);
+	assert.equal(resetPlaceholder.journalGeneration, "gen-b3-2");
+});
+
+test("M1 & m1: unbound live nested edit retires on collapse/rotation while durable diff_binding_v1 survives, and still-running nested call before outer survives authoritative page", () => {
+	const hexUnbound = "11111111111111111111111111111111";
+	const hexDurable = "22222222222222222222222222222222";
+	const hexEarly = "33333333333333333333333333333333";
+
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-m1-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u-1", 0, 100, "Edit file")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+
+	// m1: A still-running nested call arriving BEFORE outer tool_execution_start
+	// must NOT be deleted by an authoritative snapshot.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-early:${hexEarly}`,
+			tool_name: "read",
+			args: { path: "early.ts" },
+		},
+		100_500,
+	);
+	const afterEarlyAuth = applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-m1-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [userEntry("u-1", 0, 100, "Edit file")],
+			collapsed_segments: [],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		afterEarlyAuth.index.has(`tool:eval-early:${hexEarly}`),
+		true,
+		"still-running nested call arriving before outerRec must survive authoritative page (m1)",
+	);
+
+	// Now create an unbound live nested edit (diff != null, no sourceEntryId/journalSeq)
+	// alongside a settled outer eval and a durable diff_binding_v1 nested edit.
+	let editState = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "eval-edit",
+			tool_name: "eval",
+			args: { code: "tool('edit')" },
+		},
+		101_000,
+	);
+	editState = applyEvent(
+		editState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: `eval-edit:${hexUnbound}`,
+			tool_name: "edit",
+			args: { path: "app.ts" },
+		},
+		101_100,
+	);
+	editState = applyEvent(
+		editState,
+		{
+			type: "tool_execution_end",
+			tool_call_id: `eval-edit:${hexUnbound}`,
+			tool_name: "edit",
+			result: {
+				content: [{ type: "text", text: "updated" }],
+				details: { diff: ["-old", "+new"] },
+			},
+		},
+		101_200,
+	);
+	const unboundRec = editState.records.find(
+		(r) => r.id === `tool:eval-edit:${hexUnbound}`,
+	);
+	assert.ok(unboundRec && unboundRec.diff !== null);
+	assert.equal(unboundRec.sourceEntryId, undefined);
+	assert.equal(unboundRec.captureOnly, undefined);
+
+	// Settling outer eval in an uncollapsed page keeps unbound live nested edit alive
+	// beside outerRec AND admits durable diff_binding_v1.
+	const bindingPayload = {
+		custom_type: "tool_call_diff_binding_v1",
+		details: {
+			v: 1,
+			session_id: SID,
+			outer_call_id: "eval-edit",
+			call_id: `eval-edit:${hexDurable}`,
+			tool: "edit",
+			diff_full: { v: 1, state: "archived", rows: 2 },
+		},
+	};
+	admitVerifiedDiffBinding(bindingPayload, SID);
+	const uncollapsed = applyHistoryPage(
+		editState,
+		{
+			condensed: false,
+			journal_generation: "gen-m1-1",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [
+				userEntry("u-1", 0, 100, "Edit file"),
+				{
+					id: "e-bind-m1",
+					type: "custom",
+					ts: 101.5,
+					journal_seq: 1,
+					payload: bindingPayload,
+				},
+				{
+					id: "e-eval-edit",
+					type: "message",
+					ts: 102,
+					journal_seq: 2,
+					payload: {
+						id: "e-eval-edit",
+						role: "tool",
+						tool_call_id: "eval-edit",
+						tool_name: "eval",
+						content: [{ type: "text", text: "done" }],
+					},
+				},
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		uncollapsed.index.has(`tool:eval-edit:${hexUnbound}`),
+		true,
+		"unbound live nested edit stays visible beside uncollapsed settled outer eval",
+	);
+	assert.equal(uncollapsed.index.has(`tool:eval-edit:${hexDurable}`), true);
+
+	// On generationRotated collapse, unbound live nested edit MUST retire, while
+	// durable diff_binding_v1 included in the new generation survives!
+	const afterRotateCollapse = applyHistoryPage(
+		uncollapsed,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-m1-2",
+			journal_order_state: "ready",
+			has_more: false,
+			cursor_missing: false,
+			entries: [
+				userEntry("u-1", 0, 100, "Edit file"),
+				{
+					id: "e-bind-m1",
+					type: "custom",
+					ts: 101.5,
+					journal_seq: 1,
+					payload: bindingPayload,
+				},
+				assistantAnswerEntry("a-1", 3, 103, "Edited."),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("e-eval-edit"),
+					run_key: "a-1",
+					segment_key: "seg:a-1",
+					span_start_id: "e-eval-edit",
+					span_end_id: "e-eval-edit",
+					first_id: "tool:eval-edit",
+					first_seq: 2,
+					last_seq: 2,
+					first_ts: 102,
+					last_ts: 102,
+					row_count: 1,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 1,
+					complete: true,
+					action_buckets: [{ name: "eval", count: 1 }],
+				},
+			],
+		},
+		{ authoritative: true },
+	);
+	assert.equal(
+		afterRotateCollapse.index.has(`tool:eval-edit:${hexUnbound}`),
+		false,
+		"unbound live nested edit must retire on generationRotated collapse (M1)",
+	);
+	assert.equal(
+		afterRotateCollapse.index.has(`tool:eval-edit:${hexDurable}`),
+		true,
+		"durable diff_binding_v1 nested edit must survive generationRotated collapse (M1)",
+	);
+	assert.deepEqual(
+		afterRotateCollapse.records.map((r) => r.id),
+		["u-1", `tool:eval-edit:${hexDurable}`, "seg-span:e-eval-edit", "a-1"],
+	);
 });
