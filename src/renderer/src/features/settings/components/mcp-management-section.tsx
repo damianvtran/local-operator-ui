@@ -4,6 +4,10 @@ import {
 	pluginsQueryKey,
 	usePluginDirectory,
 } from "@features/plugins/plugins-page";
+import {
+	type ProviderSetupController,
+	useProviderSetupController,
+} from "@features/plugins/use-provider-setup";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
@@ -172,6 +176,7 @@ export const McpManagementSection: FC<ManagementProps> = ({
 		override?.nonce === requestNonce ? override : undefined;
 	const homeOnly = currentOverride?.home ?? home;
 	const focusScope = useRef(false);
+	const setupController = useProviderSetupController();
 	return (
 		<PluginsManagement
 			// A dialog or confirm for one folder must never migrate to the next.
@@ -181,9 +186,11 @@ export const McpManagementSection: FC<ManagementProps> = ({
 			highlightServer={currentOverride ? undefined : highlightServer}
 			requestNonce={requestNonce}
 			focusScope={focusScope}
+			setupController={setupController}
 			onToggleHome={
 				sessionId
 					? () => {
+							setupController.cancel();
 							focusScope.current = true;
 							setOverride({ nonce: requestNonce, home: !homeOnly });
 						}
@@ -198,6 +205,7 @@ const NO_SERVERS: readonly IntegrationRowData[] = [];
 const PluginsManagement: FC<
 	ManagementProps & {
 		focusScope: { current: boolean };
+		setupController: ProviderSetupController;
 		onToggleHome?: () => void;
 	}
 > = ({
@@ -206,6 +214,7 @@ const PluginsManagement: FC<
 	requestNonce,
 	home,
 	focusScope,
+	setupController,
 	onToggleHome,
 }) => {
 	useI18nLocale();
@@ -220,6 +229,7 @@ const PluginsManagement: FC<
 
 	const directory = usePluginDirectory({
 		servers,
+		setupController,
 		catalogCwd: integrations.catalogCwd,
 		resolvingCwd: integrations.resolvingCwd,
 		catalogManagementAvailable:

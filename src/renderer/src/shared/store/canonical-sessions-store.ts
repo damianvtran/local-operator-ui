@@ -5214,8 +5214,11 @@ type CanonicalSessionsState = {
 	 * field too), so that shape is closed in the same commit.
 	 */
 	validatingSessionId: string | null;
-	/** A close handoff needs positive proof for its own switch, not a cleared gate. */
-	sessionValidationReceipt: { ticket: object; confirmed: boolean } | null;
+	/** A draft handoff needs its own stream receipt, not just a cleared send gate. */
+	sessionValidationReceipt: {
+		ticket: object;
+		status: "pending" | "confirmed" | "refused";
+	} | null;
 	/**
 	 * A pin press that did not survive, held until the user presses again.
 	 *
@@ -5735,9 +5738,14 @@ type CanonicalSessionsState = {
 	 *
 	 * The window's only positive bound now - see `validatingSessionId`. Guarded
 	 * on the id, so a snapshot belonging to an abandoned target cannot vouch for
-	 * the session the user is actually on.
+	 * the session the user is actually on. A setup handoff additionally requires
+	 * the current stream to verify the target's identity; chat liveness alone
+	 * can release the normal send gate, but cannot confirm the handoff receipt.
 	 */
-	confirmSessionLive: (sessionId: string | null) => void;
+	confirmSessionLive: (
+		sessionId: string | null,
+		verifiedSessionId?: string | null,
+	) => void;
 	/**
 	 * The validation window's NEGATIVE bound: the session's own stream answered
 	 * 404, so the conversation is gone. Tombstones it (`forgetSession`) and closes
@@ -5749,6 +5757,11 @@ type CanonicalSessionsState = {
 	 * `missing` state rather than rewriting the catalogue.
 	 */
 	confirmSessionMissing: (sessionId: string | null) => void;
+	/** A terminal stream failure or the end of the waiting caller's own attempt. */
+	endSessionValidation: (
+		ticket: object,
+		outcome: "refused" | "released",
+	) => void;
 	/**
 	 * The operator's own gesture: "I am looking at this conversation now".
 	 *
@@ -8997,21 +9010,42 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * unconditionally here would let an abandoned target's own snapshot vouch
 			 * for a window the user is no longer waiting in.
 			 */
-			confirmSessionLive: (sessionId) => {
+			confirmSessionLive: (sessionId, verifiedSessionId) => {
 				const state = get();
-				if (!sessionId || state.validatingSessionId !== sessionId) return;
-				const receipt = state.sessionValidationReceipt;
+				if (!sessionId) return;
+				const receipt =
+					verifiedSessionId === sessionId &&
+					state.activeSessionId === sessionId &&
+					!state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				const windowOpen = state.validatingSessionId === sessionId;
+				if (!windowOpen && receipt?.status !== "pending") return;
 				set({
-					validatingSessionId: null,
-					sessionValidationReceipt: receipt && { ...receipt, confirmed: true },
+					...(windowOpen ? { validatingSessionId: null } : {}),
+					...(receipt?.status === "pending"
+						? { sessionValidationReceipt: { ...receipt, status: "confirmed" } }
+						: {}),
 				});
 			},
 			confirmSessionMissing: (sessionId) => {
-				if (!sessionId || get().validatingSessionId !== sessionId) return;
+				const state = get();
+				if (!sessionId) return;
+				const receipt =
+					state.activeSessionId === sessionId && !state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				if (state.validatingSessionId !== sessionId) {
+					if (receipt) get().endSessionValidation(receipt.ticket, "refused");
+					return;
+				}
 				set({
 					validatingSessionId: null,
-					sessionValidationReceipt: null,
-					...forgetSession(get(), sessionId),
+					sessionValidationReceipt: receipt && {
+						...receipt,
+						status: "refused",
+					},
+					...forgetSession(state, sessionId),
 				});
 				/*
 				 * A conversation this window's own stream reported gone must not keep a
@@ -9020,6 +9054,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * notice for a screen the header calls a new chat.
 				 */
 				get().retireDraftsForSession(sessionId);
+			},
+			endSessionValidation: (ticket, outcome) => {
+				const receipt = get().sessionValidationReceipt;
+				if (receipt?.ticket !== ticket || receipt.status === outcome) return;
+				set({
+					sessionValidationReceipt:
+						outcome === "refused" ? { ...receipt, status: outcome } : null,
+				});
 			},
 			rearmReadAck: (sessionId) => {
 				set((state) => ({
@@ -9321,10 +9363,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * a log; `useCompletionView` is the only reader.
 				 */
 				if (get().activeSessionId === sessionId && !get().activeDraftKey) {
-					// An explicit repeat selection replaces a close intent even though it
-					// does not reopen the send gate or restart the stream.
-					if (get().sessionValidationReceipt)
-						set({ sessionValidationReceipt: null });
+					// A handoff on the active pane still needs its stream's answer. An
+					// ordinary repeat selection supersedes it without reopening the gate.
+					if (validationTicket || get().sessionValidationReceipt)
+						set({
+							sessionValidationReceipt: validationTicket
+								? { ticket: validationTicket, status: "pending" }
+								: null,
+						});
 					get().rearmReadAck(sessionId);
 					return true;
 				}
@@ -9379,7 +9425,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					activeDraftKey: null,
 					validatingSessionId: sessionId,
 					sessionValidationReceipt: validationTicket
-						? { ticket: validationTicket, confirmed: false }
+						? { ticket: validationTicket, status: "pending" }
 						: null,
 					error: null,
 					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),

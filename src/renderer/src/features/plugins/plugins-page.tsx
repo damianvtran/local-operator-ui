@@ -24,7 +24,6 @@ import {
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
 import { Input } from "@shared/components/ui/input";
-import { useServerHealth } from "@shared/hooks/use-connectivity-status";
 import { USER_TEXT_ALIGN, t, userTextDir } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -62,7 +61,12 @@ import {
 	pluginChatDraft,
 	pluginDirectory,
 	pluginDocsUrl,
+	providerSetupDraft,
 } from "./plugins-model";
+import {
+	type ProviderSetupController,
+	useProviderSetup,
+} from "./use-provider-setup";
 
 export const pluginsQueryKey = ["desktop", "plugins"] as const;
 export const pluginGridClass =
@@ -89,11 +93,13 @@ export function usePluginDirectory({
 	catalogCwd: requestedCwd,
 	catalogManagementAvailable,
 	resolvingCwd,
+	setupController,
 }: {
 	servers: readonly IntegrationRow[];
 	catalogCwd: string | null;
 	catalogManagementAvailable: boolean;
 	resolvingCwd: boolean;
+	setupController: ProviderSetupController;
 }) {
 	useI18nLocale();
 	const queryClient = useQueryClient();
@@ -102,7 +108,7 @@ export function usePluginDirectory({
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
 	const catalogCwd = mcpTransportCwd(requestedCwd);
 	const queryKey = [...pluginsQueryKey, catalogCwd] as const;
-	const { data: health } = useServerHealth();
+	const { health } = setupController;
 	const localDraftAvailable =
 		desktopFeatureEnabled(capabilities.data, "session_catalogue", 2) &&
 		Boolean(window.api?.desktop && health?.snapshot?.pairing.available) &&
@@ -156,6 +162,7 @@ export function usePluginDirectory({
 	});
 
 	const googleCloudNote = useId();
+	const setupLabelPrefix = useId();
 	const search = useRef<HTMLInputElement>(null);
 	const [query, setQuery] = useState("");
 	const [installedOnly, setInstalledOnly] = useState(false);
@@ -164,6 +171,15 @@ export function usePluginDirectory({
 	const shelfPending = enabled && (resolvingCwd || list.isPending);
 	const items =
 		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
+	const providerSetup = useProviderSetup(
+		localDraftAvailable &&
+			Boolean(health?.online && health.snapshot?.instanceId) &&
+			desktopFeatureEnabled(capabilities.data, "aida", 1) &&
+			!list.isPlaceholderData &&
+			!list.isError &&
+			items.some((plugin) => providerSetupDraft(plugin) !== null),
+		setupController,
+	);
 	const entries = pluginDirectory(items, servers);
 	const categories = pluginCategories(items);
 	const category =
@@ -246,8 +262,11 @@ export function usePluginDirectory({
 		const error = install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
 		const draft = pluginChatDraft(plugin, setupAvailable);
+		const canSetUpWithAida =
+			providerSetup.available && providerSetupDraft(plugin) !== null;
+		const setupLabel = `${setupLabelPrefix}-${plugin.id}`;
 		const isGoogle = plugin.setup_action === "native_google";
-		const docsOnly = plugin.setup_action === "provider_setup";
+		const providerManaged = plugin.setup_action === "provider_setup";
 		// Older native descriptions promise broader scopes than these workflows.
 		// For other rows, backend prose is search metadata, not localized UI copy.
 		const description = isGoogle
@@ -262,6 +281,7 @@ export function usePluginDirectory({
 			<PluginTile plugin={plugin} key={`plugin:${plugin.id}`}>
 				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
 					<h2
+						id={canSetUpWithAida ? `${setupLabel}-provider` : undefined}
 						className={cn(
 							USER_TEXT_ALIGN,
 							"min-w-0 break-words text-body font-semibold text-ink",
@@ -276,7 +296,7 @@ export function usePluginDirectory({
 								plugin.enabled ? "ui.plugins.installed" : "ui.plugins.disabled",
 							)}
 						</span>
-					) : docsOnly ? (
+					) : providerManaged && !canSetUpWithAida ? (
 						<span className="text-meta text-ink-dim">
 							{t("ui.plugins.docs_only")}
 						</span>
@@ -293,11 +313,12 @@ export function usePluginDirectory({
 						{description}
 					</p>
 				)}
-				{docsOnly && (plugin.id === "slack" || plugin.id === "hubspot") && (
-					<p className="text-body-sm text-ink-muted">
-						{t("ui.plugins.provider_setup_note")}
-					</p>
-				)}
+				{providerManaged &&
+					(plugin.id === "slack" || plugin.id === "hubspot") && (
+						<p className="text-body-sm text-ink-muted">
+							{t("ui.plugins.provider_setup_note")}
+						</p>
+					)}
 				{isGoogle && draft && (
 					<p id={googleCloudNote} className="text-body-sm text-ink-muted">
 						{t("ui.plugins.gcloud_note")}
@@ -315,7 +336,12 @@ export function usePluginDirectory({
 							: t("ui.plugins.install_error", { name: plugin.name })}
 					</p>
 				)}
-				{(canInstall || draft || docsUrl) && (
+				{providerSetup.error?.id === plugin.id && (
+					<p role="alert" className="text-body-sm text-danger">
+						{providerSetup.error.text}
+					</p>
+				)}
+				{(canInstall || draft || canSetUpWithAida || docsUrl) && (
 					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
 						{canInstall && (
 							<Button
@@ -363,6 +389,29 @@ export function usePluginDirectory({
 										? "ui.plugins.gcloud_setup"
 										: "ui.plugins.microsoft_setup",
 								)}
+							</Button>
+						)}
+						{canSetUpWithAida && (
+							<Button
+								type="button"
+								variant="tonal"
+								size="sm"
+								aria-disabled={providerSetup.busy}
+								aria-labelledby={`${setupLabel} ${setupLabel}-provider`}
+								className={cn(
+									wrapPluginAction,
+									"aria-disabled:text-ink-disabled",
+								)}
+								onClick={() => void providerSetup.start(plugin)}
+							>
+								<span
+									id={setupLabel}
+									className="min-w-0 [overflow-wrap:anywhere]"
+								>
+									{t("ui.plugins.setup_with_chief", {
+										name: providerSetup.name,
+									})}
+								</span>
 							</Button>
 						)}
 						<PluginDocsLink plugin={plugin} />

@@ -168,5 +168,18 @@
 	"ui.plugins.gcloud_note": {
 		"role": "Clarification next to the gcloud chat button",
 		"note": "Google Cloud CLI and Gmail are product names. This Cloud sign-in neither signs in to Gmail nor enables Gmail tools."
+	},
+	"ui.plugins.setup_draft_busy": {
+		"role": "Inline notice on the clicked Plugins tile after Set up in chat",
+		"note": "Setup cannot prefill over an existing draft in Aida’s chat, whether it contains text, a file, or a reply. Use the localized chief of staff persona title, not Aida’s name.",
+		"length": "Two short sentences"
+	},
+	"ui.plugins.setup_with_chief": {
+		"role": "Settings Plugins button for guided setup that opens the chief of staff’s chat",
+		"note": "Not for native gcloud or Outlook setup in a new chat, or for Install.",
+		"length": "short",
+		"placeholders": {
+			"name": "Editable, operator-configured display name of the chief of staff; defaults to Aida. Insert exactly as configured. This is a name, not a role title; do not translate, transliterate, or inflect it."
+		}
 	}
 }

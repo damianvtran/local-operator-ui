@@ -144872,47 +144872,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "2665b135ff7cfe877962e16c4088d523a2828a762f225e0017fff6e9f34236e7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-es",
+					"instance": "c46112a3c6bf-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-es.json",
-					"receipt_sha256": "9c3b158b8613fec569774ca306c8463c1ca29d0957976feedb5cac05389d6b7c",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-es.json",
-					"receipt_sha256": "7f76b8b643db021e57a14a0e7a94284b1af5e25f56461d9e994838e5bec4ed87",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-es.json",
+					"receipt_sha256": "145397eaafad7d44031581ba66d1d3b78e32cfee76ae30feb4343700d8807bff",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145005,53 +144989,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-es.json",
+							"receipt_sha256": "9c3b158b8613fec569774ca306c8463c1ca29d0957976feedb5cac05389d6b7c",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-es.json",
+							"receipt_sha256": "7f76b8b643db021e57a14a0e7a94284b1af5e25f56461d9e994838e5bec4ed87",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "7dc3d15c2810b099696302e4a1204069e0fa02f399de7c4812ae93f3e93440f5",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-es.json",
+							"receipt_sha256": "703352772a1509843b5e658c0d0fd71f1c366b15578985f29fe2ccf43503d495",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "7882bbec0891b0e5e10904c46d0d70b2227f94b0d300b6a56bb44f738eb30d15",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-fr",
+					"instance": "c46112a3c6bf-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-fr.json",
-					"receipt_sha256": "38f807d03515b3404819c24b5ae209aafb938a610ee6169e014ca89a0571b99a",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-fr.json",
-					"receipt_sha256": "ea3c362b824668b550147d9b6775af7ca38fc1286a94c8e8a0f4060788ce017b",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-fr.json",
+					"receipt_sha256": "ab2db85e5c7e7bdc9b00cbc7de57c5678d5d9ac32c55d0e3400cd0cbe59c049f",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145144,53 +145177,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-fr.json",
+							"receipt_sha256": "38f807d03515b3404819c24b5ae209aafb938a610ee6169e014ca89a0571b99a",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-fr.json",
+							"receipt_sha256": "ea3c362b824668b550147d9b6775af7ca38fc1286a94c8e8a0f4060788ce017b",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "b78ce907e12f6d951e93ccedbe0336152c1d6d1ae5da3b063887e2e0c1256e64",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-fr.json",
+							"receipt_sha256": "5db1913d198662d9f085c692025ad0bb500eee317d2d975e5cc893f5a4a531ac",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "d6d17c652ea1da878bd7cffe1674a5ccd1624348e06797b01d92268df4dfb97a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-hi",
+					"instance": "c46112a3c6bf-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-hi.json",
-					"receipt_sha256": "069ddf3f5897dbd70c09a063417c1e05a065a65b32232217e62b242b6ee62c69",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-hi.json",
-					"receipt_sha256": "6d7336f904867d62bcbdbe9b48056c88dc0ab13519820787bfd3c5bf063a56b0",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-hi.json",
+					"receipt_sha256": "bf6622eeea73d8c818c4a16a1f652f3a503dbde23b55c7ad0c8aac93c46dce29",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145259,53 +145341,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-hi.json",
+							"receipt_sha256": "069ddf3f5897dbd70c09a063417c1e05a065a65b32232217e62b242b6ee62c69",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-hi.json",
+							"receipt_sha256": "6d7336f904867d62bcbdbe9b48056c88dc0ab13519820787bfd3c5bf063a56b0",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "097f9c6719617699986ba40fba55397c7a999367adb2c9815e0024da5a86884a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-hi.json",
+							"receipt_sha256": "8c7d856244af68bb72f4eec50e05419f48f401ffe499229853c44837d477b5d5",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "f519b3c4367a5235258554a58e47d2f4d2e92fdf74c2adeff890fef877fb9ea6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-ru",
+					"instance": "c46112a3c6bf-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-ru.json",
-					"receipt_sha256": "b0e8ff57457f9b91d2c65dde54a5290cde3f62b239b8df149ef0a26e39a50d0d",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-ru.json",
-					"receipt_sha256": "6765840bc59931b26c326577a7e8d6f94f29626d787de048587e9c67d5aee70f",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-ru.json",
+					"receipt_sha256": "79b5c3414845bf45039b38c62932b96d72b8d5272caa13c5b69552fc4fc28f50",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145398,53 +145529,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-ru.json",
+							"receipt_sha256": "b0e8ff57457f9b91d2c65dde54a5290cde3f62b239b8df149ef0a26e39a50d0d",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-ru.json",
+							"receipt_sha256": "6765840bc59931b26c326577a7e8d6f94f29626d787de048587e9c67d5aee70f",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "6a439858b405df8531941dee5ad7e02f8b462de701c1bafb6a676e4a9982e001",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-ru.json",
+							"receipt_sha256": "bbffafbf7dec5020da1cc8e2445c26c32431d1e327b1d5bd81d2be55d2b09484",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "d7da97c7e5a967a946f965286edfbd2bcdc5008b9f0b28b8f0f96e9c34187ef7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-ur",
+					"instance": "c46112a3c6bf-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-ur.json",
-					"receipt_sha256": "fc2783cf6f39e9b6b8301e9143834c62439dafad0c4274b294a721ad2ab0f25e",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-ur.json",
-					"receipt_sha256": "4addd3fe0beee96ea850e6931e0d87b5a7b7a22c941822a27fcf9eb4e3858374",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-ur.json",
+					"receipt_sha256": "573ba1301fa914eca18e287b631392128cfebfce4757eecec54ec012e62c9124",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145513,53 +145693,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-ur.json",
+							"receipt_sha256": "fc2783cf6f39e9b6b8301e9143834c62439dafad0c4274b294a721ad2ab0f25e",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-ur.json",
+							"receipt_sha256": "4addd3fe0beee96ea850e6931e0d87b5a7b7a22c941822a27fcf9eb4e3858374",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "7ae864964254d64a2d7cf30f9bb149e8fc892d5c4fe07d997bec03c1383f4bc9",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-ur.json",
+							"receipt_sha256": "a35ff2b70135cfc49b45ab288dbb65ff47a068be11dd775bf55ba33592f9e821",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "ec474d43cbefcd710db4f3136ecce325bac7e64bb34d4182a92bb2a5883cc052",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-vi",
+					"instance": "c46112a3c6bf-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-vi.json",
-					"receipt_sha256": "410cdac3165550237f0227168cb47d36f98c839ac64dc22604467d2c08d0cec1",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-vi.json",
-					"receipt_sha256": "7fdb84fc34280d3323580f4f66579ac3b51d818c50410668f4d909b837cca61a",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-vi.json",
+					"receipt_sha256": "ecf7bc2dead972d8d026c5467a44dc7a8ea6e8d990f9e32c4d82f96c388dabd7",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145652,53 +145881,102 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-vi.json",
+							"receipt_sha256": "410cdac3165550237f0227168cb47d36f98c839ac64dc22604467d2c08d0cec1",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-vi.json",
+							"receipt_sha256": "7fdb84fc34280d3323580f4f66579ac3b51d818c50410668f4d909b837cca61a",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "0c3e78000a118e9c5dec861d12321442047973419752029dfa120820b9db0e29",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-vi.json",
+							"receipt_sha256": "35e7eacae2f5fda0cb96eb7b2f21f4808004a456e275613bd677aa1d44b04f69",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins",
-			"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
-			"target_sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e",
+			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+			"target_sha256": "b13cac7c24c30e70f0a1df8091dd2ede1b7e7a06f42206229dd34b098c552c6a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"date": "2026-12-10",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "91c471ffb42b-zh-CN",
+					"instance": "c46112a3c6bf-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/91c471ffb42b-zh-CN.json",
-					"receipt_sha256": "50ffc1b53d570269060064a17db86f293967abc9557ba288e549d4603defd407",
-					"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
-					"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "ed03ecae059e-zh-CN",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ed03ecae059e-zh-CN.json",
-					"receipt_sha256": "a69c110907e4140d10a56cd65b38c1dfddfcf7acc6fdd3399a57922107317981",
-					"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
-					"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+					"receipt": "i18n/receipts/c46112a3c6bf-zh-CN.json",
+					"receipt_sha256": "4c664012f422f8c5c3c2510886310d430c75e1db59cc2052143d442b9e12928d",
+					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -145788,6 +146066,71 @@
 							"receipt_sha256": "941b426d896ae168433d84d5991d6c570b9f9576328f4ef462a24b4d7f7d511d",
 							"scope": "PLUGINS-OWNER-01: ui.plugins.microsoft_note and ui.plugins.microsoft_unavailable only. ‘本地实例所有者’ denotes the local instance owner rather than a chat owner. ‘审阅并发送草稿’ in a new local chat starts setup and does not imply OAuth consent. ‘兼容的后端和本地对话’ states two separate prerequisites in the hint. Both values format as literal ICU text.",
 							"note": "Fresh audit of the Outlook owner wording only. Evidence map: i18n/audits/evidence/desktop-plugins-outlook-owner-20261210-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+					"target_sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "91c471ffb42b-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/91c471ffb42b-zh-CN.json",
+							"receipt_sha256": "50ffc1b53d570269060064a17db86f293967abc9557ba288e549d4603defd407",
+							"scope": "22 added Plugins directory keys and the revised Gmail verification note. Source-only audit, no native rendering or live authorization.",
+							"note": "Independent catalogue audit. Evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "ed03ecae059e-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ed03ecae059e-zh-CN.json",
+							"receipt_sha256": "a69c110907e4140d10a56cd65b38c1dfddfcf7acc6fdd3399a57922107317981",
+							"scope": "Second independent audit of the 22 added Plugins directory keys and revised Gmail verification notice.",
+							"note": "Source and copy only; evidence map: i18n/audits/evidence/desktop-plugins-directory-refresh-ed03ecae059e-manifest.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9",
+					"target_sha256": "380643986668686a0bc49b604f11c0bee5fa9a7d9ae5d942370640c56683bc2a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c883d6779282-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c883d6779282-zh-CN.json",
+							"receipt_sha256": "204034288e2156990592b72363dd66dae54d8f49dcf1c14c7b0d74061b6040be",
+							"scope": "One-key source-only audit of guided setup draft protection; no runtime or rendered claims.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-guided-setup-c883d6779282-manifest.json."
 						}
 					],
 					"status": "audited"

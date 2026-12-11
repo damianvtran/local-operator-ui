@@ -1,0 +1,22 @@
+{
+  "auditor": "reviewer",
+  "instance": "c883d6779282-vi",
+  "session": "c883d6779282",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {"agent": "i18n-translator", "session": "5543c4340c6d", "model": "openai/gpt-6.2-sol", "provenance": "task brief"},
+  "date": "2026-12-10",
+  "locale": "vi",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "scope": "Working-tree delta only: ui.plugins.setup_draft_busy",
+  "base_head": "88ffcfade1d1d468835e892f8d8c4506b448ec8f",
+  "paths": {"en": "src/i18n/catalogues/en/ui.plugins.json", "context": "src/i18n/catalogues/en/ui.plugins.context.json", "vi": "src/i18n/catalogues/vi/ui.plugins.json"},
+  "sha256": {"en": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9", "context": "faa59e52add4eaa0bea2198fe6eb2a3d847f2cd813e42bc5875bb2c171f5a054", "vi": "0c3e78000a118e9c5dec861d12321442047973419752029dfa120820b9db0e29"},
+  "guides": {"repo": "local-operator", "revision": "b42471d3935cb7e95d64428af27c32626665f4c0", "glossary": "i18n/glossary.md", "style": "i18n/style-guides/vi.md"},
+  "audit_notes": [
+    "Chánh văn phòng matches the explicit Vietnamese guide term and desktop persona. Bản nháp is generic; hoàn tất hoặc xóa bản nháp rồi thử lại preserves the options and order, with the guide's xóa spelling and natural pronoun omission.",
+    "Checked the catalogue and context patch, UTF-8/NFC and key parity; the new value parses as a single ICU literal with no placeholders or bidi controls and reads as two sentences. No rendered fit claimed."
+  ],
+  "findings": []
+}
