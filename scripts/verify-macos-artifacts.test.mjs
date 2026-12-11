@@ -4,12 +4,13 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { PYTHON_VERSION } from "./bundled-runtime-layout.mjs";
 import { MACH_O_CPUTYPE, MACH_O_FILETYPE } from "./prune-python-seed.mjs";
@@ -17,8 +18,10 @@ import {
 	LAUNCH_PROBE_FLAG,
 	LAUNCH_PROBE_MARKER,
 	ROSETTA_EXEC_REFUSAL,
+	discoverArtifacts,
 	hostArchitecture,
 	isGitHubHostedRunner,
+	itemRequiresTranslation,
 	nativeComponentsCheck,
 	refusesLocalRosettaExec,
 	runChecks,
@@ -815,5 +818,469 @@ writeFileSync(out, JSON.stringify(okPayload));
 		assert.match(partial.stderr, /must all be provided together/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("itemRequiresTranslation classifies Mach-O apps, directory fallbacks, and container filenames", () => {
+	const root = tempDir("lo-verify-item-translation-");
+
+	// 1. `.app` bundles with real Mach-O launcher headers: Mach-O truth wins.
+	const x64App = join(root, "dist", "mac", "Local Operator.app");
+	writeThin(
+		join(x64App, "Contents", "MacOS", "Local Operator"),
+		MACH_O_CPUTYPE.X86_64,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: x64App },
+			{ hostArch: "arm64" },
+		),
+		true,
+	);
+	assert.equal(
+		itemRequiresTranslation({ kind: "app", path: x64App }, { hostArch: "x64" }),
+		false,
+	);
+
+	const arm64App = join(root, "dist", "mac-arm64", "Local Operator.app");
+	writeThin(
+		join(arm64App, "Contents", "MacOS", "Local Operator"),
+		MACH_O_CPUTYPE.ARM64,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: arm64App },
+			{ hostArch: "arm64" },
+		),
+		false,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: arm64App },
+			{ hostArch: "x64" },
+		),
+		false,
+	);
+
+	// Fat universal carries an arm64 slice -> native on arm64.
+	const fatUniversalApp = join(
+		root,
+		"dist",
+		"mac-universal",
+		"Local Operator.app",
+	);
+	writeFat(join(fatUniversalApp, "Contents", "MacOS", "Local Operator"), [
+		MACH_O_CPUTYPE.ARM64,
+		MACH_O_CPUTYPE.X86_64,
+	]);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: fatUniversalApp },
+			{ hostArch: "arm64" },
+		),
+		false,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: fatUniversalApp },
+			{ hostArch: "x64" },
+		),
+		false,
+	);
+
+	// Fat header with only an x86_64 slice still requires Rosetta on arm64.
+	const fatX64OnlyApp = join(root, "dist", "mac-arm64", "FatX64Only.app");
+	writeFat(join(fatX64OnlyApp, "Contents", "MacOS", "FatX64Only"), [
+		MACH_O_CPUTYPE.X86_64,
+	]);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: fatX64OnlyApp },
+			{ hostArch: "arm64" },
+		),
+		true,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: fatX64OnlyApp },
+			{ hostArch: "x64" },
+		),
+		false,
+	);
+
+	// Mach-O header overrides misleading parent directory name in both directions.
+	const misnamedX64InArmDir = join(root, "override", "mac-arm64", "Wrong.app");
+	writeThin(
+		join(misnamedX64InArmDir, "Contents", "MacOS", "Wrong"),
+		MACH_O_CPUTYPE.X86_64,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: misnamedX64InArmDir },
+			{ hostArch: "arm64" },
+		),
+		true,
+	);
+	const misnamedArmInMacDir = join(root, "override", "mac", "Native.app");
+	writeThin(
+		join(misnamedArmInMacDir, "Contents", "MacOS", "Native"),
+		MACH_O_CPUTYPE.ARM64,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: misnamedArmInMacDir },
+			{ hostArch: "arm64" },
+		),
+		false,
+	);
+
+	// Unreadable/truncated Mach-O falls back to parent directory name.
+	const truncatedArmApp = join(
+		root,
+		"trunc",
+		"mac-arm64",
+		"Local Operator.app",
+	);
+	writeTruncated(join(truncatedArmApp, "Contents", "MacOS", "Local Operator"));
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: truncatedArmApp },
+			{ hostArch: "arm64" },
+		),
+		false,
+	);
+	const truncatedX64App = join(root, "trunc", "mac", "Local Operator.app");
+	writeTruncated(join(truncatedX64App, "Contents", "MacOS", "Local Operator"));
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "app", path: truncatedX64App },
+			{ hostArch: "arm64" },
+		),
+		true,
+	);
+
+	// 2. `.app` fallback when no launcher binary exists.
+	const appFallbacks = [
+		[join(root, "empty", "mac-arm64", "Local Operator.app"), false],
+		[join(root, "empty", "mac", "Local Operator.app"), true],
+		[join(root, "empty", "mac-x64", "Local Operator.app"), true],
+		[join(root, "empty", "custom-dir", "Local Operator.app"), true],
+	];
+	for (const [appPath, expectedOnArm64] of appFallbacks) {
+		assert.equal(
+			itemRequiresTranslation(
+				{ kind: "app", path: appPath },
+				{ hostArch: "arm64" },
+			),
+			expectedOnArm64,
+			`arm64 fallback for ${appPath}`,
+		);
+		assert.equal(
+			itemRequiresTranslation(
+				{ kind: "app", path: appPath },
+				{ hostArch: "x64" },
+			),
+			false,
+			`x64 host for ${appPath}`,
+		);
+	}
+
+	// 3. `.dmg` and `.zip` container filenames (including -<arch>-mac.zip & unlabelled fail-safe).
+	const containers = [
+		["dmg", "dist/local-operator-ui-0.73.2-arm64.dmg", false],
+		["dmg", "dist/local-operator-ui-0.73.2-x64.dmg", true],
+		["zip", "dist/local-operator-ui-0.73.2-arm64.zip", false],
+		["zip", "dist/local-operator-ui-0.73.2-x64.zip", true],
+		["zip", "dist/local-operator-ui-0.73.2-arm64-mac.zip", false],
+		["zip", "dist/local-operator-ui-0.73.2-x64-mac.zip", true],
+		["dmg", "dist/local-operator-ui-0.73.2.dmg", true],
+		["zip", "dist/local-operator-ui-0.73.2.zip", true],
+	];
+	for (const [kind, path, expectedOnArm64] of containers) {
+		assert.equal(
+			itemRequiresTranslation({ kind, path }, { hostArch: "arm64" }),
+			expectedOnArm64,
+			`arm64 container ${path}`,
+		);
+		assert.equal(
+			itemRequiresTranslation({ kind, path }, { hostArch: "x64" }),
+			false,
+			`x64 host container ${path}`,
+		);
+	}
+
+	// 4. Unknown kinds and malformed items fail safe on arm64, false on x64.
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "pkg", path: "dist/app-arm64.pkg" },
+			{ hostArch: "arm64" },
+		),
+		true,
+	);
+	assert.equal(
+		itemRequiresTranslation(
+			{ kind: "pkg", path: "dist/app-arm64.pkg" },
+			{ hostArch: "x64" },
+		),
+		false,
+	);
+	assert.equal(itemRequiresTranslation(null, { hostArch: "arm64" }), true);
+	assert.equal(itemRequiresTranslation(null, { hostArch: "x64" }), false);
+});
+
+/**
+ * Create a 6-artifact dual-arch `dist/` fixture (2 apps with real Mach-O
+ * launchers, 2 DMGs, 2 ZIPs) and a deterministic tracing child worker.
+ *
+ * The worker never executes any `.app` binary — it only logs start/end events
+ * to a trace file, holds for `SCHED_HOLD_MS`, and emits synthetic JSON results.
+ */
+function setupDualArchSchedulingFixture(root) {
+	const dist = join(root, "dist");
+	const x64App = join(dist, "mac", "Local Operator.app");
+	const arm64App = join(dist, "mac-arm64", "Local Operator.app");
+	writeThin(
+		join(x64App, "Contents", "MacOS", "Local Operator"),
+		MACH_O_CPUTYPE.X86_64,
+	);
+	writeThin(
+		join(arm64App, "Contents", "MacOS", "Local Operator"),
+		MACH_O_CPUTYPE.ARM64,
+	);
+	writeFileSync(join(dist, "local-operator-ui-0.73.2-arm64.dmg"), "dmg-arm64");
+	writeFileSync(join(dist, "local-operator-ui-0.73.2-x64.dmg"), "dmg-x64");
+	writeFileSync(join(dist, "local-operator-ui-0.73.2-arm64.zip"), "zip-arm64");
+	writeFileSync(join(dist, "local-operator-ui-0.73.2-x64.zip"), "zip-x64");
+
+	const workerScript = join(root, "trace-worker.mjs");
+	writeFileSync(
+		workerScript,
+		`import { appendFileSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
+const argv = process.argv.slice(2);
+const kind = argv[argv.indexOf("--worker-kind") + 1];
+const p = argv[argv.indexOf("--worker-path") + 1];
+const out = argv[argv.indexOf("--json-out") + 1];
+const traceFile = process.env.SCHED_TRACE_FILE;
+const holdMs = Number(process.env.SCHED_HOLD_MS || "180");
+const isX64 = kind === "app"
+  ? basename(dirname(p)) === "mac"
+  : basename(p).includes("-x64.");
+const label = \`\${kind}:\${basename(dirname(p))}/\${basename(p)}\`;
+appendFileSync(traceFile, JSON.stringify({ event: "start", kind, path: p, isX64, ts: Date.now() }) + "\\n");
+setTimeout(() => {
+  appendFileSync(traceFile, JSON.stringify({ event: "end", kind, path: p, isX64, ts: Date.now() }) + "\\n");
+  if (process.env.SCHED_CRASH_PATH === p) {
+    process.exit(2);
+  }
+  writeFileSync(out, JSON.stringify({
+    missing: false,
+    logs: [\`log:\${label}\`],
+    results: [{ id: \`chk:\${label}\`, passed: true, description: "ok", output: "" }],
+  }));
+}, holdMs);
+`,
+	);
+
+	return { dist, x64App, arm64App, workerScript };
+}
+
+/** Replay a worker start/end trace file into concurrency metrics. */
+function analyzeSchedulingTrace(traceFile) {
+	const events = readFileSync(traceFile, "utf8")
+		.trim()
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line));
+	let activeTotal = 0;
+	let activeX64 = 0;
+	let activeArm64 = 0;
+	let maxActiveTotal = 0;
+	let maxActiveX64 = 0;
+	let maxActiveArm64 = 0;
+	let startedX64 = 0;
+	let startedArm64 = 0;
+	let firstX64StartIndex = -1;
+	let firstEndIndex = -1;
+
+	events.forEach((ev, index) => {
+		if (ev.event === "start") {
+			activeTotal += 1;
+			if (ev.isX64) {
+				activeX64 += 1;
+				startedX64 += 1;
+				if (firstX64StartIndex === -1) firstX64StartIndex = index;
+			} else {
+				activeArm64 += 1;
+				startedArm64 += 1;
+			}
+			maxActiveTotal = Math.max(maxActiveTotal, activeTotal);
+			maxActiveX64 = Math.max(maxActiveX64, activeX64);
+			maxActiveArm64 = Math.max(maxActiveArm64, activeArm64);
+		} else if (ev.event === "end") {
+			if (firstEndIndex === -1) firstEndIndex = index;
+			activeTotal -= 1;
+			if (ev.isX64) activeX64 -= 1;
+			else activeArm64 -= 1;
+		}
+	});
+
+	assert.equal(activeTotal, 0, "every started worker must record an end event");
+	return {
+		maxActiveTotal,
+		maxActiveX64,
+		maxActiveArm64,
+		startedX64,
+		startedArm64,
+		startedTotal: startedX64 + startedArm64,
+		firstX64StartIndex,
+		firstEndIndex,
+	};
+}
+
+test("verifyArtifactsParallel serializes translated x64 workers on arm64 while keeping native workers concurrent", async () => {
+	const root = tempDir("lo-verify-sched-arm64-");
+	const { dist, workerScript } = setupDualArchSchedulingFixture(root);
+	const traceFile = join(root, "trace.jsonl");
+	writeFileSync(traceFile, "");
+
+	const discovered = discoverArtifacts(dist);
+	const canonicalItems = [
+		...discovered.apps.map((path) => ({ kind: "app", path })),
+		...discovered.dmgs.map((path) => ({ kind: "dmg", path })),
+		...discovered.zips.map((path) => ({ kind: "zip", path })),
+	];
+	const expectedLogs = canonicalItems.map(
+		({ kind, path }) =>
+			`log:${kind}:${basename(dirname(path))}/${basename(path)}`,
+	);
+	const expectedIds = canonicalItems.map(
+		({ kind, path }) =>
+			`chk:${kind}:${basename(dirname(path))}/${basename(path)}`,
+	);
+
+	process.env.SCHED_TRACE_FILE = traceFile;
+	process.env.SCHED_HOLD_MS = "180";
+	try {
+		const logs = [];
+		const res = await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			hostArch: "arm64",
+			scriptPath: workerScript,
+			log: (line) => logs.push(String(line)),
+		});
+
+		const stats = analyzeSchedulingTrace(traceFile);
+		assert.equal(stats.startedTotal, 6);
+		assert.equal(stats.startedX64, 3);
+		assert.equal(stats.startedArm64, 3);
+		assert.equal(
+			stats.maxActiveX64,
+			1,
+			"at most one Rosetta-translated x64 worker may run at a time on arm64",
+		);
+		assert.ok(
+			stats.maxActiveArm64 >= 2,
+			`expected native arm64 workers to overlap (got maxActiveArm64=${stats.maxActiveArm64})`,
+		);
+		assert.ok(
+			stats.maxActiveTotal >= 3 && stats.maxActiveTotal <= 4,
+			`expected 3..4 active workers (got maxActiveTotal=${stats.maxActiveTotal})`,
+		);
+		assert.ok(
+			stats.firstX64StartIndex >= 0 &&
+				stats.firstX64StartIndex < stats.firstEndIndex,
+			"first translated x64 worker must start at t=0 alongside native workers",
+		);
+
+		const emittedLogs = logs.filter((line) => line.startsWith("log:"));
+		assert.deepEqual(emittedLogs, expectedLogs);
+		const emittedIds = res.results
+			.map((r) => r.id)
+			.filter((id) => id.startsWith("chk:"));
+		assert.deepEqual(emittedIds, expectedIds);
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
+	}
+});
+
+test("verifyArtifactsParallel continues serializing remaining translated workers after a translated worker crashes", async () => {
+	const root = tempDir("lo-verify-sched-crash-");
+	const { dist, x64App, workerScript } = setupDualArchSchedulingFixture(root);
+	const traceFile = join(root, "trace-crash.jsonl");
+	writeFileSync(traceFile, "");
+
+	process.env.SCHED_TRACE_FILE = traceFile;
+	process.env.SCHED_HOLD_MS = "120";
+	process.env.SCHED_CRASH_PATH = x64App;
+	try {
+		const res = await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			hostArch: "arm64",
+			scriptPath: workerScript,
+			log: () => {},
+		});
+
+		assert.equal(res.ok, false);
+		assert.ok(
+			res.results.some(
+				(r) =>
+					!r.passed && r.id === "worker-app" && r.output.includes("exited 2"),
+			),
+		);
+
+		const stats = analyzeSchedulingTrace(traceFile);
+		assert.equal(
+			stats.startedX64,
+			3,
+			"remaining translated workers must still execute without deadlock",
+		);
+		assert.equal(stats.startedTotal, 6);
+		assert.equal(
+			stats.maxActiveX64,
+			1,
+			"remaining translated workers must remain strictly serialized after crash",
+		);
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
+		Reflect.deleteProperty(process.env, "SCHED_CRASH_PATH");
+	}
+});
+
+test("verifyArtifactsParallel runs x64 workers concurrently on an x64 host", async () => {
+	const root = tempDir("lo-verify-sched-x64-");
+	const { dist, workerScript } = setupDualArchSchedulingFixture(root);
+	const traceFile = join(root, "trace-x64.jsonl");
+	writeFileSync(traceFile, "");
+
+	process.env.SCHED_TRACE_FILE = traceFile;
+	process.env.SCHED_HOLD_MS = "180";
+	try {
+		await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			hostArch: "x64",
+			scriptPath: workerScript,
+			log: () => {},
+		});
+
+		const stats = analyzeSchedulingTrace(traceFile);
+		assert.equal(stats.startedTotal, 6);
+		assert.equal(stats.startedX64, 3);
+		assert.ok(
+			stats.maxActiveX64 >= 2,
+			`expected x64 workers to overlap on an x64 host (got maxActiveX64=${stats.maxActiveX64})`,
+		);
+		assert.ok(
+			stats.maxActiveTotal <= 4,
+			`expected maxActiveTotal <= 4 (got ${stats.maxActiveTotal})`,
+		);
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
 	}
 });
