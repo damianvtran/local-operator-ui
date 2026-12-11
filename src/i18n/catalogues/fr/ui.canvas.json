@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "Retour au parent",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} enfant} many {{count, number, ::group-off} d’enfants} other {{count, number, ::group-off} enfants}}",
 	"ui.canvas.right_strip.empty_title": "Aucun onglet d’espace de travail ouvert",
-	"ui.canvas.right_strip.empty_detail": "Ouvrez un fichier, un terminal, un onglet de navigateur ou un sous-agent depuis le menu + ou la conversation."
+	"ui.canvas.right_strip.empty_detail": "Ouvrez un fichier, un terminal, un onglet de navigateur ou un sous-agent depuis le menu + ou la conversation.",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "Code en ligne (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "Séparateur"
 }

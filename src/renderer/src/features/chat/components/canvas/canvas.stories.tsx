@@ -27,7 +27,14 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { Meta, StoryObj } from "@storybook/react";
 import { fireEvent, screen, userEvent, waitFor, within } from "@storybook/test";
 import { Mic, Paperclip, Send } from "lucide-react";
-import { type FC, type ReactNode, useEffect, useMemo } from "react";
+import {
+	type FC,
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import type { UserAttachmentsState } from "../../canonical/use-user-attachments";
 import type { UserAttachment } from "../../canonical/user-attachments";
@@ -35,7 +42,11 @@ import "../../../../styles/index.css";
 import type { EditDiff } from "@shared/api/local-operator/types";
 import { useCanvasStore } from "@shared/store/canvas-store";
 import { resetToastDedup } from "@shared/utils/toast-manager";
+import * as XLSX from "xlsx";
+import type { DesktopLibraryAsset } from "../../../../../../shared/desktop-control-contract";
 import type { CanonicalGoalHistoryEntry } from "../../../../../../shared/desktop-session-contract";
+import { LibraryViewer } from "../../../library/components/library-viewers";
+import { SystemPromptEditor } from "../../../settings/components/system-prompt-editor";
 import type { MentionScanHandle } from "../../canonical/use-mentioned-files";
 import type { CanvasDocument } from "../../types/canvas";
 import { Canvas } from "./index";
@@ -3160,4 +3171,481 @@ export const ProjectsUnpaired: Story = {
 /** A draft: no conversation to have projects yet. */
 export const ProjectsDraft: Story = {
 	render: () => projectsFrame(undefined, { sessionId: null }),
+};
+
+/* ------------------------------------------------------------------ */
+/* Shared WYSIWYG & Library Detail Viewer Proof Stories                */
+/* ------------------------------------------------------------------ */
+
+const EDITORIAL_MARKDOWN = `# Design system & quarterly review
+
+All customer metrics pull from \`invoices/march.csv\` and link directly to the [billing ledger](https://example.invalid/billing).
+
+## Typography & block rhythm
+
+### Heading level 3
+
+#### Heading level 4
+
+##### Heading level 5
+
+###### Heading level 6
+
+- [x] Ship blended borderless WYSIWYG toolbar
+- [x] Replace dual selection overlays with unified bubble
+- [ ] Complete multi-sheet XLSX verification
+
+> Quiet borderless quotes let typography carry the hierarchy across light, dark, and Window Glass palettes.
+
+---
+
+| Customer | Invoice | Amount | Status |
+| --- | --- | --- | --- |
+| Northwind | INV-2213 | $4,280.00 | Open |
+| Contoso | INV-2231 | $1,150.00 | Paid |
+| Fabrikam | INV-2240 | $860.00 | Review |
+
+\`\`\`typescript
+export function excelColumnName(index: number): string {
+  let n = index;
+  let label = "";
+  while (n >= 0) {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  }
+  return label;
+}
+\`\`\`
+`;
+
+const EDITORIAL_DOCUMENT: CanvasDocument = {
+	id: "/Users/dana/work/reports/editorial-review.md",
+	title: "editorial-review.md",
+	path: "/Users/dana/work/reports/editorial-review.md",
+	content: EDITORIAL_MARKDOWN,
+	type: "markdown",
+	readMtimeMs: MODIFIED_AT,
+};
+
+const STORY_LIBRARY_ASSETS: Record<
+	string,
+	{ asset: DesktopLibraryAsset; bytes: Uint8Array }
+> = (() => {
+	const wb = XLSX.utils.book_new();
+	const wideHeaders = Array.from({ length: 30 }, (_, i) => `Metric ${i + 1}`);
+	const wideRow1 = Array.from({ length: 30 }, (_, i) =>
+		i === 0 ? "Northwind" : `$${((i + 1) * 145).toLocaleString("en-US")}`,
+	);
+	const wideRow2 = Array.from({ length: 30 }, (_, i) =>
+		i === 0 ? "Contoso" : `$${((i + 1) * 98).toLocaleString("en-US")}`,
+	);
+	const wideRow3 = Array.from({ length: 30 }, (_, i) =>
+		i === 0 ? "Fabrikam" : `$${((i + 1) * 72).toLocaleString("en-US")}`,
+	);
+	XLSX.utils.book_append_sheet(
+		wb,
+		XLSX.utils.aoa_to_sheet([wideHeaders, wideRow1, wideRow2, wideRow3]),
+		"Summary",
+	);
+	XLSX.utils.book_append_sheet(
+		wb,
+		XLSX.utils.aoa_to_sheet([
+			["Region", "Invoices", "Total", "Settled"],
+			["North America", "14", "$28,400", "92%"],
+			["Europe", "9", "$16,250", "88%"],
+			["Asia-Pacific", "6", "$11,900", "100%"],
+		]),
+		"Regional Breakdown",
+	);
+	const xlsxBytes = new Uint8Array(
+		XLSX.write(wb, { type: "array", bookType: "xlsx" }),
+	);
+
+	const base = (
+		id: string,
+		kind: DesktopLibraryAsset["kind"],
+		name: string,
+		path: string,
+		contentType: string,
+		exists = true,
+	): DesktopLibraryAsset => ({
+		id,
+		ref: {
+			type: "path",
+			path,
+			display_path: `~/work/${name}`,
+			digest: null,
+			content_type: contentType,
+		},
+		name,
+		derived_name: name,
+		description: "",
+		kind,
+		category:
+			kind === "code"
+				? "code"
+				: kind === "spreadsheet"
+					? "spreadsheet"
+					: "document",
+		origin: "written",
+		origin_group: "created",
+		origins: ["written"],
+		tags: [],
+		primary_tag: null,
+		size_bytes: 2048,
+		width: null,
+		height: null,
+		duration_s: null,
+		created_at: MODIFIED_AT / 1000,
+		modified_at: MODIFIED_AT / 1000,
+		last_seen_at: MODIFIED_AT / 1000,
+		exists,
+		highlighted: false,
+		highlight_why: null,
+		occurrences: [],
+		session_count: 1,
+		chat: null,
+		preview: { state: "ready", mime_type: contentType, pages: null },
+		organized: null,
+		locked: false,
+		favorite: false,
+		archived: false,
+	});
+
+	return {
+		markdownEditable: {
+			asset: base(
+				"la_story_md_edit",
+				"markdown",
+				"editorial-review.md",
+				"/story/library/editorial-review.md",
+				"text/markdown",
+				true,
+			),
+			bytes: new TextEncoder().encode(EDITORIAL_MARKDOWN),
+		},
+		markdownReadOnly: {
+			asset: base(
+				"la_story_md_ro",
+				"markdown",
+				"release-notes.md",
+				"/story/library/release-notes.md",
+				"text/markdown",
+				false,
+			),
+			bytes: new TextEncoder().encode(EDITORIAL_MARKDOWN),
+		},
+		code: {
+			asset: base(
+				"la_story_code",
+				"code",
+				"reconcile.py",
+				"/story/library/reconcile.py",
+				"text/x-python",
+				true,
+			),
+			bytes: new TextEncoder().encode(PYTHON),
+		},
+		spreadsheet: {
+			asset: base(
+				"la_story_xlsx",
+				"spreadsheet",
+				"q1-metrics.xlsx",
+				"/story/library/q1-metrics.xlsx",
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+				true,
+			),
+			bytes: xlsxBytes,
+		},
+	};
+})();
+
+const LibraryViewerStoryHost: FC<{
+	entry: { asset: DesktopLibraryAsset; bytes: Uint8Array };
+	expanded?: boolean;
+}> = ({ entry, expanded = true }) => {
+	const [ready, setReady] = useState(false);
+
+	useLayoutEffect(() => {
+		const prevApi = window.api;
+		const prevDesktop = prevApi?.desktop;
+		const pathMap = new Map<string, Uint8Array>([
+			[entry.asset.ref.path ?? "", entry.bytes],
+		]);
+		const idMap = new Map<string, { bytes: Uint8Array; mimeType: string }>([
+			[
+				entry.asset.id,
+				{
+					bytes: entry.bytes,
+					mimeType: entry.asset.ref.content_type || "application/octet-stream",
+				},
+			],
+		]);
+		window.api = {
+			...(prevApi ?? {}),
+			readFileBytes: async (path: string) => {
+				const found = pathMap.get(path);
+				return found
+					? { success: true as const, data: found, sizeBytes: found.byteLength }
+					: {
+							success: false as const,
+							code: "not-found" as const,
+							error: "not found",
+						};
+			},
+			desktop: {
+				...(prevDesktop ?? {}),
+				media: async (request: { op: string; assetId?: string }) => {
+					if (request.op === "library.content" && request.assetId) {
+						const found = idMap.get(request.assetId);
+						if (found) {
+							return {
+								status: 200,
+								kind: "bytes" as const,
+								mimeType: found.mimeType,
+								data: found.bytes,
+							};
+						}
+					}
+					return {
+						status: 404,
+						kind: "error" as const,
+						detail: "Asset not found",
+					};
+				},
+			},
+		} as unknown as typeof window.api;
+		setReady(true);
+		return () => {
+			window.api = prevApi;
+			setReady(false);
+		};
+	}, [entry]);
+
+	return (
+		<div className="flex h-screen flex-col bg-sunken">
+			{ready ? (
+				<LibraryViewer
+					asset={entry.asset}
+					expanded={expanded}
+					mtimeMs={MODIFIED_AT}
+				/>
+			) : null}
+		</div>
+	);
+};
+
+/** Full editorial typography showcase of the modernized shared WYSIWYG editor. */
+export const MarkdownEditorialDocument: Story = {
+	render: () => (
+		<div className="h-screen bg-canvas">
+			<WysiwygMarkdownEditor
+				document={EDITORIAL_DOCUMENT}
+				conversationId={CONVERSATION_ID}
+				measure="reading"
+			/>
+		</div>
+	),
+};
+
+/** Unified SelectionBubbleToolbar open over highlighted prose (zero collision). */
+export const MarkdownSelectionBubble: Story = {
+	render: () => (
+		<div className="h-screen bg-canvas">
+			<WysiwygMarkdownEditor
+				document={EDITORIAL_DOCUMENT}
+				conversationId={CONVERSATION_ID}
+				measure="reading"
+			/>
+		</div>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(150);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraph = editor?.querySelector("p");
+		const textNode = paragraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, 4);
+		range.setEnd(textNode, Math.min(20, textNode.textContent?.length ?? 20));
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-selection-bubble]")) {
+				throw new Error("Waiting for selection bubble");
+			}
+		});
+	},
+};
+
+/** Floating `/` SlashCommandMenu open at the caret inside the WYSIWYG editor. */
+export const MarkdownSlashMenu: Story = {
+	render: () => (
+		<div className="h-screen bg-canvas">
+			<WysiwygMarkdownEditor
+				document={{
+					...EDITORIAL_DOCUMENT,
+					id: "/Users/dana/work/reports/slash-demo.md",
+					content: "# Weekly notes\n\n/\n",
+				}}
+				conversationId={CONVERSATION_ID}
+				measure="reading"
+			/>
+		</div>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(150);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraph = editor?.querySelector("p");
+		const textNode = paragraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, textNode.textContent?.length ?? 1);
+		range.collapse(true);
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		fireEvent.input(editor);
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-slash-menu]")) {
+				throw new Error("Waiting for slash command menu");
+			}
+		});
+	},
+};
+
+/** Library detail editable Markdown blended cleanly (`surface="transparent"`). */
+export const LibraryBlendedMarkdown: Story = {
+	render: () => (
+		<LibraryViewerStoryHost
+			entry={STORY_LIBRARY_ASSETS.markdownEditable}
+			expanded={false}
+		/>
+	),
+};
+
+/** Library detail read-only Markdown styled via `.lo-markdown` editorial prose. */
+export const LibraryReadOnlyMarkdown: Story = {
+	render: () => (
+		<LibraryViewerStoryHost
+			entry={STORY_LIBRARY_ASSETS.markdownReadOnly}
+			expanded={false}
+		/>
+	),
+};
+
+/** Library detail Code viewer powered by CodeMirror 6 ReadOnlyCanvasText. */
+export const LibraryCodeViewer: Story = {
+	render: () => (
+		<LibraryViewerStoryHost entry={STORY_LIBRARY_ASSETS.code} expanded />
+	),
+};
+
+/** Library detail Multi-sheet Spreadsheet viewer with AA..AD column headers. */
+export const LibraryMultiSheetSpreadsheet: Story = {
+	render: () => (
+		<LibraryViewerStoryHost entry={STORY_LIBRARY_ASSETS.spreadsheet} expanded />
+	),
+};
+
+/** SelectionBubbleToolbar inside a 400px Right Canvas (zero clipping, h-8 rounded-md). */
+export const MarkdownSelectionBubbleNarrow: Story = {
+	render: () => (
+		<CanvasFrame
+			view="documents"
+			activeId={EDITORIAL_DOCUMENT.id}
+			documents={[EDITORIAL_DOCUMENT, ...DOCUMENTS.slice(1)]}
+			width={400}
+		/>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(200);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraph = editor?.querySelector("p");
+		const textNode = paragraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, 4);
+		range.setEnd(textNode, Math.min(20, textNode.textContent?.length ?? 20));
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-selection-bubble]")) {
+				throw new Error("Waiting for selection bubble at 400px");
+			}
+		});
+	},
+};
+
+/** Window Glass WYSIWYG with inline code, blockquote, and full 11-item SlashCommandMenu. */
+export const MarkdownWindowGlassSlashMenu: Story = {
+	render: () => (
+		<div className="h-screen p-4">
+			<WysiwygMarkdownEditor
+				document={{
+					...EDITORIAL_DOCUMENT,
+					id: "/Users/dana/work/reports/glass-slash-demo.md",
+					content:
+						"# Glass & typography\n\nAll metrics pull from `invoices/march.csv`.\n\n> Quiet borderless quotes blend over Window Glass.\n\n/\n",
+				}}
+				conversationId={CONVERSATION_ID}
+				measure="reading"
+				surface="transparent"
+			/>
+		</div>
+	),
+	play: async ({ canvasElement }) => {
+		await settle(150);
+		const editor = canvasElement.querySelector<HTMLElement>(
+			"[data-wysiwyg-editor-root]",
+		);
+		const paragraphs = editor?.querySelectorAll("p");
+		const slashParagraph = paragraphs?.[paragraphs.length - 1];
+		const textNode = slashParagraph?.firstChild;
+		if (!editor || !textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(textNode, textNode.textContent?.length ?? 1);
+		range.collapse(true);
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		fireEvent.input(editor);
+		await waitFor(() => {
+			if (!canvasElement.querySelector("[data-lo-slash-menu]")) {
+				throw new Error("Waiting for glass slash menu");
+			}
+		});
+	},
+};
+
+const SettingsSystemPromptHost: FC = () => {
+	const [value, setValue] = useState(
+		"# Workspace assistant\n\nKeep answers concise and reference `invoices/march.csv` when reconciling totals.\n\n- Verify every invoice number\n- Flag overdue balances above `$1,000`\n",
+	);
+	return (
+		<div className="min-h-screen bg-canvas p-8">
+			<div className="mx-auto max-w-3xl">
+				<SystemPromptEditor value={value} onChange={setValue} />
+			</div>
+		</div>
+	);
+};
+
+/** Settings SystemPromptEditor on bg-canvas (3:1 border-control + bg-surface shell). */
+export const SettingsSystemPromptEditor: Story = {
+	render: () => <SettingsSystemPromptHost />,
 };

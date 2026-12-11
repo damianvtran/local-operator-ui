@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "पैरेंट पर वापस",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} उप-एजेंट} other {{count, number, ::group-off} उप-एजेंट}}",
 	"ui.canvas.right_strip.empty_title": "कोई कार्यक्षेत्र टैब खुला नहीं है",
-	"ui.canvas.right_strip.empty_detail": "+ मेनू या बातचीत से कोई फ़ाइल, टर्मिनल, ब्राउज़र टैब या उप-एजेंट खोलें।"
+	"ui.canvas.right_strip.empty_detail": "+ मेनू या बातचीत से कोई फ़ाइल, टर्मिनल, ब्राउज़र टैब या उप-एजेंट खोलें।",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "इनलाइन कोड (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "विभाजक"
 }

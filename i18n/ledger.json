@@ -2014,8 +2014,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "e1aaa6d6e73ccc36f9292bf756a576a76c93270ff5797a2f6e810c4cab6c1a9f",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "f334975fd46cd2b3ff1003d914f5a59831f2be77789935f2792734471e6c3035",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -2025,19 +2025,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "mchrome-r1-es",
+					"instance": "5173fbd4977f-wysiwyg-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-es.json",
-					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-es.json",
+					"receipt_sha256": "a0db84714b0f3b5badfc65d0e3e23f8373f74e3b91d2e31d1296d368a140af50",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -2272,6 +2272,29 @@
 							},
 							"receipt": "i18n/receipts/a9ee8572dff0.json",
 							"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "e1aaa6d6e73ccc36f9292bf756a576a76c93270ff5797a2f6e810c4cab6c1a9f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-es.json",
+							"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -17042,8 +17065,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "829d178cdfa303fd0ed69bbf96a4211b80d1032197aaf0151dc44fce8bd5f962",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "787efe782cfa16c654fd1a94c82d84f90b07ecbd9e0f94fc1d04dbc63da50a4d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -17054,19 +17077,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "mchrome-r1-fr",
+					"instance": "5173fbd4977f-wysiwyg-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-fr.json",
-					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-fr.json",
+					"receipt_sha256": "738f0b68f7746c2c623f60e4dc4d3f2fef790dfe8ee046702fb69bb1ece9e1d5",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"superseded": [
@@ -17300,6 +17323,29 @@
 							},
 							"receipt": "i18n/receipts/16655c1d1913.json",
 							"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "829d178cdfa303fd0ed69bbf96a4211b80d1032197aaf0151dc44fce8bd5f962",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-fr.json",
+							"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -32694,8 +32740,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "47af8de3a13d6bf6ff7a00794b907c052b0959cab62865785d4de9a605cc6716",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "5faed912d460ad58abafcc8fd09f8162b4764520883ca0f19ffb731c12e1ec8c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -32705,19 +32751,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "mchrome-r1-hi",
+					"instance": "5173fbd4977f-wysiwyg-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-hi.json",
-					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-hi.json",
+					"receipt_sha256": "9c69a6863bf26c1c087818b76ec5c581a87f2cdd180ba46bbc17dd34ed4d1f95",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -32929,6 +32975,29 @@
 							},
 							"receipt": "i18n/receipts/6c6609d4af4d.json",
 							"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "47af8de3a13d6bf6ff7a00794b907c052b0959cab62865785d4de9a605cc6716",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-hi.json",
+							"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -47901,8 +47970,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "a5922bd478e84f0a2d938a08ad3068b5eae13ae8ae5d86a93d8c72e4bc401a68",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "72c54b3bd90ecb8cdd20f9cb7ccc28d5d597bcf16e5bb22d103d3c510c685135",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -47912,19 +47981,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-ru",
+					"model": "google/gemini",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "5173fbd4977f-wysiwyg-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-ru.json",
-					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ru.json",
+					"receipt_sha256": "c6a68917ecf7d375ad9fedd947e1be715276c328276ce6e81f2ed702a29bb6bb",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -48136,6 +48205,29 @@
 							},
 							"receipt": "i18n/receipts/2c6807f03acd.json",
 							"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "a5922bd478e84f0a2d938a08ad3068b5eae13ae8ae5d86a93d8c72e4bc401a68",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-ru.json",
+							"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -62975,8 +63067,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "3884f9b7e2509ce9cfeefb06d3e81836e713f9ce4724d8a549ebc3b8ce7774d3",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "2d32954683d41b82d69ae6d19fe65e0a8888529bed7611b67e9f84c57047e7fd",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -62986,19 +63078,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r2-ur",
+					"model": "google/gemini",
+					"date": "2026-12-10",
+					"result": "clean",
+					"instance": "5173fbd4977f-wysiwyg-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-ur.json",
-					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-ur.json",
+					"receipt_sha256": "5ddde805d6055aa23d6d38c70456f4770fb9c0975eb23c1b16ce0c80379c1f8b",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -63211,6 +63303,29 @@
 							},
 							"receipt": "i18n/receipts/13b8374041bd.json",
 							"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "3884f9b7e2509ce9cfeefb06d3e81836e713f9ce4724d8a549ebc3b8ce7774d3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r2-ur.json",
+							"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -78145,8 +78260,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "d68291f454aa3ddb7bf0c36a84216bf61fa6bf64de167a116c8413da2bb50bc6",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "d34f0a8963d3c51c7312b02934bf71493b0f85c3f78ca4de006f761b1878c27b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -78156,19 +78271,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "mchrome-r2-vi",
+					"instance": "5173fbd4977f-wysiwyg-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-vi.json",
-					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-vi.json",
+					"receipt_sha256": "d5ca6f7934fa54d597ac606344757d931f0d82dcdae96dff1ffc725a762d5788",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -78380,6 +78495,29 @@
 							},
 							"receipt": "i18n/receipts/38831ad85d10.json",
 							"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "d68291f454aa3ddb7bf0c36a84216bf61fa6bf64de167a116c8413da2bb50bc6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r2-vi.json",
+							"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
@@ -94013,8 +94151,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.canvas",
-			"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
-			"target_sha256": "062939356a1de6437fdcf3b755793beaed564b427aa088a0dfa8b2773fd4ea6e",
+			"source_sha256": "c4b7ef3c01f2403f932391c650109aa5e70782ab12c8fd02c59d8a5004af8057",
+			"target_sha256": "fc38ffbd6c6f167494415aa56a92ddfea492442f482b03ce3df376166187b18f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-5",
@@ -94024,19 +94162,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "google/gemini",
+					"date": "2026-12-10",
 					"result": "clean",
-					"instance": "mchrome-r1-zh-CN",
+					"instance": "5173fbd4977f-wysiwyg-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
-					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/5173fbd4977f-wysiwyg-zh-CN.json",
+					"receipt_sha256": "741ebd67d03997a17c2f041080183622f01c830b0208ac28cdba6c81641fc61c",
+					"scope": "Delta audit of 2 new WYSIWYG keys in ui.canvas (eb04f3f9cf..3fe477b935)"
 				}
 			],
 			"status": "audited",
@@ -94248,6 +94386,29 @@
 							},
 							"receipt": "i18n/receipts/d555eb73b874.json",
 							"receipt_sha256": "2e3efe7f4bbc1ba64b78a7eef5636c33e7c8f000e9137300fe63462a9e92b6d2"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a161a9a281660bd6e3f20c07ceb2b104aee9c9d38715fa53f0823317af30dd97",
+					"target_sha256": "062939356a1de6437fdcf3b755793beaed564b427aa088a0dfa8b2773fd4ea6e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+							"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
 						}
 					],
 					"status": "audited"
