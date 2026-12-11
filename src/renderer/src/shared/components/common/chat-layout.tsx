@@ -736,8 +736,19 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 					 * is called with — the column is the same width with the pane open as
 					 * with it closed, which is exactly what keeps the lane's stop and the
 					 * pane's leading edge one number.
+					 *
+					 * `overflow-clip`, NOT `overflow-hidden` (design review round 2, D8;
+					 * mirrors `chat-content.tsx`'s `pane-row`): `hidden` is still a scroll
+					 * container that `scrollIntoView` can horizontally scroll at 200% zoom,
+					 * translating the pinned `[data-tour-tag="ask-fleet-slot"]` overlay and
+					 * `[data-ask-scrim]` out of the viewport. `clip` clips without creating
+					 * a scroll box, and `data-tour-tag="fleet-pane-row"` names the pinning
+					 * row explicitly so geometry proofs read it without fragile DOM walks.
 					 */}
-					<div className="relative flex h-full min-h-0 w-full overflow-hidden">
+					<div
+						data-tour-tag="fleet-pane-row"
+						className="relative flex h-full min-h-0 w-full overflow-clip"
+					>
 						{/*
 						 * THE COVERED CONTENT, wrapped so the fleet sheet can inert it
 						 * without disturbing the flex row (`display: contents`). See
