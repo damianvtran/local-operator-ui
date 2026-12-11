@@ -5715,3 +5715,187 @@ test("a settled job whose result never paints is read at most 3 times (R23-2)", 
 		"JOB_RESULT_READ_ATTEMPTS bounds the reads one job can cost",
 	);
 });
+
+for (const source of ["update", "split update", "replacement", "snapshot"]) {
+	test(`an accepted successor seed keeps its own live Wait (${source})`, async () => {
+		const row = userRow("rollover-request", 100, "Stay with the new runtime.");
+		reset({ transcript: makeTranscript([row]) });
+		const panel = await mount();
+		const a = { epoch: "owner-a", streaming: true, generation: 41 };
+		const bWait = { ...waitStart("b-wait"), started_at_epoch: 201 };
+		const bAnswer = liveFrame("message_start", "b-answer");
+		const b = {
+			epoch: "owner-b",
+			streaming: true,
+			generation: 1,
+			activity_started_at: 201,
+			live_events: [
+				bWait,
+				bAnswer,
+				waitStart("b-seed-only"),
+				waitStart("finished"),
+				liveFrame("message_start", "finished-answer"),
+			],
+		};
+		const frontend = (seq, state) =>
+			turnSnapshot(seq, row, state).payload.frontend;
+		const full = (seq, state) => {
+			const value = frontend(seq, state);
+			return turnPatch(seq, value.sequence, value.snapshot, {
+				epoch: value.epoch,
+				cold: false,
+				attaching: false,
+			});
+		};
+		const replace = (seq, state) => ({
+			...eventFrame(seq, {
+				cold: false,
+				attaching: false,
+				frontend: frontend(seq, state),
+			}),
+			type: "frontend.replace",
+		});
+
+		deliver(openFrame(1, true));
+		deliver(turnSnapshot(2, row, a));
+		deliver(eventFrame(3, { type: "agent_start", generation: 41 }));
+		deliver(eventFrame(4, waitStart("a-wait")));
+		deliver(eventFrame(5, liveFrame("message_start", "a-answer")));
+		deliver(eventFrame(6, waitStart("finished")));
+		deliver(
+			eventFrame(7, {
+				type: "tool_execution_end",
+				tool_call_id: "finished",
+				tool_name: "wait",
+				result: "already finished",
+			}),
+		);
+		deliver(eventFrame(8, liveFrame("message_start", "finished-answer")));
+		deliver(
+			eventFrame(
+				9,
+				liveFrame("message_end", "finished-answer", {
+					message: {
+						id: "finished-answer",
+						role: "assistant",
+						content: [{ type: "text", text: "Already delivered." }],
+					},
+				}),
+			),
+		);
+		await pump();
+		assert.equal(panel.row("tool:a-wait").phase, "running");
+		const finished = panel.row("tool:finished");
+		assert.equal(finished.phase, "done");
+		const finishedAnswer = panel.row("finished-answer");
+		assert.equal(finishedAnswer.streaming, false);
+
+		let seq = 10;
+		if (source === "snapshot") deliver(openFrame(seq++, true));
+		// Core's retained attach drains these raw starts before the warm full
+		// projection vouches for them. They are still on the same bridge epoch.
+		deliver(eventFrame(seq++, { type: "agent_start", generation: 1 }));
+		if (source === "split update") await pump();
+		deliver(eventFrame(seq++, bWait));
+		deliver(eventFrame(seq++, bAnswer));
+		if (source === "split update") {
+			await pump();
+			assert.equal(panel.row("tool:b-wait").liveGeneration, 41);
+		}
+		deliver(
+			source === "snapshot"
+				? turnSnapshot(seq++, row, b)
+				: source === "replacement"
+					? replace(seq++, b)
+					: full(seq++, b),
+		);
+		await pump();
+		assert.equal(panel.readings().epoch, "owner-b");
+		assert.equal(panel.readings().activity_started_at, 201);
+		const current = panel.row("tool:b-wait");
+		assert.equal(current.phase, "running");
+		assert.equal(panel.handle().transcript.generation, 1);
+		assert.equal(
+			current.startedAt,
+			201_000,
+			"elapsed still counts from B's actual start",
+		);
+		assert.equal(current.liveGeneration, 1);
+		assert.equal(panel.row("b-answer").streaming, true);
+		assert.equal(panel.row("tool:b-seed-only").phase, "running");
+		assert.equal(
+			panel.row("tool:finished"),
+			finished,
+			"a real outcome cannot reopen",
+		);
+		assert.equal(panel.row("finished-answer"), finishedAnswer);
+		const retired = panel.row("tool:a-wait");
+		assert.equal(retired.phase, "done");
+		assert.equal(retired.startedAt, null);
+		assert.equal(panel.row("a-answer").streaming, false);
+
+		deliver(replace(seq++, b));
+		deliver(
+			full(seq++, {
+				...a,
+				live_events: [waitStart("a-wait"), waitStart("a-stale")],
+			}),
+		);
+		await pump();
+		assert.equal(panel.readings().epoch, "owner-b");
+		assert.equal(panel.row("tool:b-wait"), current);
+		assert.equal(panel.row("tool:a-wait"), retired);
+		assert.equal(panel.row("tool:a-stale"), undefined);
+		deliver(
+			eventFrame(seq, { type: "agent_end", generation: 1, aborted: true }),
+		);
+		await pump();
+		assert.equal(panel.row("tool:b-wait").stopped, true);
+		assert.equal(panel.row("tool:a-wait"), retired);
+	});
+}
+
+test("a same-owner full idle update withdraws the Wait clock reversibly, unlike a bare dip", async () => {
+	const row = userRow(
+		"full-update-request",
+		100,
+		"Keep the active clock intact.",
+	);
+	reset({ transcript: makeTranscript([row]) });
+	const panel = await mount();
+	const wait = waitStart("resync-wait");
+	const busy = { streaming: true, generation: 4, active_duration_s: 500 };
+	deliver(openFrame(1, true));
+	deliver(turnSnapshot(2, row, busy));
+	deliver(eventFrame(3, { type: "agent_start", generation: 4 }));
+	deliver(eventFrame(4, wait));
+	await pump();
+	const current = panel.row("tool:resync-wait");
+	assert.equal(current.phase, "running");
+	deliver(turnPatch(5, 3, idleTurnProjection));
+	await pump();
+	assert.equal(panel.row("tool:resync-wait"), current);
+
+	const full = turnSnapshot(6, row, {
+		...busy,
+		...idleTurnProjection,
+		sequence: 3,
+		live_events: [wait],
+	}).payload.frontend;
+	deliver(turnPatch(6, full.sequence, full.snapshot));
+	await pump();
+	assert.equal(panel.row("tool:resync-wait").phase, "done");
+	assert.equal(panel.row("tool:resync-wait").startedAt, null);
+	assert.equal(
+		panel.handle().transcript.turnAuthority.closedGeneration,
+		undefined,
+	);
+
+	deliver(turnPatch(7, 4, { streaming: true, activity_started_at: 101 }));
+	await pump();
+	assert.equal(
+		panel.row("tool:resync-wait"),
+		current,
+		"the fold kept the original clock",
+	);
+});

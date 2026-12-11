@@ -74,6 +74,7 @@ import {
 	appendLocalNote,
 	appendPendingUser,
 	applyEvent,
+	applyFrontendTurn,
 	applyHistoryPage,
 	applyHistorySpan,
 	applyJournalOrderMetadata,
@@ -88,7 +89,6 @@ import {
 	labelTargetsBehindIds,
 	markLiveRecordsTruncated,
 	markSourceUnavailable,
-	observeFrontendTurn,
 	pageLabels,
 	pageOpensTurn,
 	pageOrphanResultInstants,
@@ -6262,6 +6262,11 @@ export function useCanonicalSessionStream(
 							const mergedFrontend: CanonicalFrontendState = {
 								...next.frontend,
 								...changes,
+								// An omitted seed on a full state cannot attest to rows carried
+								// from the previous projection (possibly a different owner).
+								...(fullState && changes.live_events === undefined
+									? { live_events: [] }
+									: {}),
 								/*
 								 * THE LIVE ROSTER'S DELTA, folded over the roster this view already
 								 * paints. `changes.jobs` (the snapshot's full list) OUTRANKS it when
@@ -6312,10 +6317,13 @@ export function useCanonicalSessionStream(
 									"active_duration_s" in changes ||
 									"last_turn_outcome" in changes ||
 									"pending_gate" in changes)
-									? observeFrontendTurn(next.transcript, nextFrontend, {
-											epoch: frame.epoch,
-											seq: frame.seq,
-										})
+									? applyFrontendTurn(
+											next.transcript,
+											nextFrontend,
+											now,
+											{ epoch: frame.epoch, seq: frame.seq },
+											fullState,
+										)
 									: next.transcript;
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
@@ -6502,9 +6510,10 @@ export function useCanonicalSessionStream(
 									!frame.payload.attaching &&
 									replaced.epoch &&
 									replaced.epoch === replaced.snapshot.epoch
-										? observeFrontendTurn(
+										? applyFrontendTurn(
 												next.transcript,
 												replaced.snapshot,
+												now,
 												{ epoch: frame.epoch, seq: frame.seq },
 												true,
 											)

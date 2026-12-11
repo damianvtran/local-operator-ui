@@ -9341,6 +9341,7 @@ type FrontendTurn = Pick<
 	| "activity_started_at"
 	| "active_duration_s"
 	| "pending_gate"
+	| "live_events"
 > & { last_turn_outcome?: unknown };
 
 type TurnProjection = {
@@ -9416,12 +9417,51 @@ function recordTurnEnd(
 	};
 }
 
+function successorLiveRows(frontend: FrontendTurn): Set<string> {
+	const ids = new Set<string>();
+	for (const data of frontend.live_events ?? []) {
+		const event = data as LiveEvent;
+		const id = seededRecordId(event);
+		if (id === null) continue;
+		if (
+			event.type === "tool_execution_end" ||
+			event.type === "message_end" ||
+			(event.type === "tool_call_compose" && !opensTurnWork(event))
+		) {
+			ids.delete(id);
+		} else if (
+			opensTurnWork(event) &&
+			event.type !== "tool_execution_update" &&
+			event.type !== "tool_execution_user_action"
+		) {
+			ids.add(id);
+		}
+	}
+	return ids;
+}
+
 function withoutLiveClaims(
 	state: TranscriptState,
 	turn: TurnIdentity,
+	successor?: { ids: ReadonlySet<string>; generation: number },
 ): TranscriptState {
 	let changed = false;
 	const records = state.records.map((record): TranscriptRecord => {
+		if (successor?.ids.has(record.id)) {
+			// A raw start may have been folded with the departed owner's generation.
+			if (
+				record.kind === "tool" &&
+				record.phase === "running" &&
+				record.liveGeneration !== successor.generation
+			) {
+				changed = true;
+				return freezeRecordDeep({
+					...record,
+					liveGeneration: successor.generation,
+				});
+			}
+			return record;
+		}
 		if (record.kind === "tool" && record.phase !== "done") {
 			changed = true;
 			return freezeRecordDeep(unconfirmedTool(record, turn));
@@ -9453,7 +9493,7 @@ export function transcriptForPaint(state: TranscriptState): TranscriptState {
 }
 
 /** Read only an accepted warm owner projection, never a cold/attaching stand-in. */
-export function observeFrontendTurn(
+function observeFrontendTurn(
 	state: TranscriptState,
 	frontend: FrontendTurn,
 	frame?: DeltaFrame,
@@ -9501,10 +9541,15 @@ export function observeFrontendTurn(
 					projection.outcome === "aborted" ||
 					projection.outcome === "error")));
 	if (ownerChanged && prior?.ownerEpoch) {
-		// Numbers from different runtime owners are unrelated. A retired owner
-		// cannot reclaim the pane by announcing another full state at a later seq.
+		// A retained attach can relay the successor's raw starts before publishing
+		// its full state. Only that accepted live seed can vouch for a row across
+		// the sweep; generation numbers from the two owners are unrelated.
+		const successor =
+			resync && frontend.streaming === true
+				? { ids: successorLiveRows(frontend), generation: frontend.generation }
+				: undefined;
 		const neutral = retireToolActionNotices(
-			withoutLiveClaims(state, turnIdentity(state)),
+			withoutLiveClaims(state, turnIdentity(state), successor),
 		);
 		return clearPendingInvocationStart({
 			...neutral,
@@ -9694,6 +9739,8 @@ export function applyLiveSeed(
 	let next = ownerAuthority
 		? observeFrontendTurn(state, frontend, frame, true)
 		: state;
+	// If the owner projection was refused, its seed cannot fold under the old owner.
+	if (ownerChanged && next === state) return state;
 	const currentActionSeed =
 		ownerChanged || frontend.generation >= state.generation;
 	const inFlight =
@@ -9768,7 +9815,18 @@ export function applyLiveSeed(
 			continue;
 		let clock = now;
 		const id = seededRecordId(event);
-		if (id !== null && !next.index.has(id)) {
+		const current =
+			id === null ? undefined : next.records[next.index.get(id) ?? -1];
+		// A rollover seed can prove activity, not undo a receipt already on screen
+		// (even the raw-start exception for a never-run tool is not seed evidence).
+		if (
+			ownerChanged &&
+			opensTurnWork(event) &&
+			((current?.kind === "tool" && current.phase === "done") ||
+				(current?.kind === "assistant" && !current.streaming))
+		)
+			continue;
+		if (id !== null && !current) {
 			const stated = seededClock(event, next);
 			if (stated !== null) {
 				clock = stated;
@@ -9815,6 +9873,24 @@ export function applyLiveSeed(
 	// own durable row is still what ends its hold.
 	const records = withTimeOrder(next.records, statedIds, next);
 	return { ...next, records, index: withIndex(records) };
+}
+
+/** Warm full updates and replacements seed a successor just like a snapshot. */
+export function applyFrontendTurn(
+	state: TranscriptState,
+	frontend: CanonicalFrontendState,
+	now: number,
+	frame: DeltaFrame,
+	resync: boolean,
+): TranscriptState {
+	const owner = state.turnAuthority?.ownerEpoch;
+	return resync &&
+		frontend.streaming === true &&
+		owner &&
+		frontend.epoch &&
+		owner !== frontend.epoch
+		? applyLiveSeed(state, frontend, now, frame)
+		: observeFrontendTurn(state, frontend, frame, resync);
 }
 
 /**
