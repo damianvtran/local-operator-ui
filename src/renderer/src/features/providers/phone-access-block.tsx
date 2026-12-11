@@ -92,6 +92,7 @@ import {
 	type PhoneSetupResult,
 	phoneSetupSkipsCloudflared,
 } from "../../../../shared/desktop-contract";
+import { PhoneAppStoreLink } from "./phone-access-guide";
 
 type PhoneAccessBlockProps = {
 	/**
@@ -310,19 +311,22 @@ const Failure: FC<{
 
 /**
  * The next step after success (spec U9): the native app, signed in as this
- * Radient account. A COMPONENT so the account read mounts only here, in the one
- * state that names the email, and only with the #3945 vocabulary; the address
- * stays below it as the alternative.
+ * Radient account. The download stays available here because Settings is where
+ * the first-sign-in guide hands off. The account read still mounts only when
+ * verified and the address stays below as the browser alternative.
  */
 const NextStep: FC = () => {
 	const { user } = useRadientAuth();
 	const email = user?.email ?? "";
 	return (
-		<p className="break-words text-body-sm text-ink" data-phone-next-step="app">
-			{email
-				? t("ui.providers.phone.next_step_app", { email })
-				: t("ui.providers.phone.next_step_app_no_email")}
-		</p>
+		<div className="flex flex-col gap-2" data-phone-next-step="app">
+			<p className="break-words text-body-sm text-ink">
+				{email
+					? t("ui.providers.phone.next_step_app", { email })
+					: t("ui.providers.phone.next_step_app_no_email")}
+			</p>
+			<PhoneAppStoreLink />
+		</div>
 	);
 };
 

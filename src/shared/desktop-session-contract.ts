@@ -18,7 +18,28 @@ export type CanonicalSessionId = string;
  * asked to care. A client's job with a code it does not recognise is to show it as
  * unknown rather than to normalise it into a state it does understand. */
 export type SessionCatalogueStatus = { code: string; label: string };
-export type SessionBinding = { agent: string | null; team: string | null };
+export type SessionBinding = {
+	agent: string | null;
+	team: string | null;
+	/**
+	 * Whether the recorded team is IN FORCE on the device that owns the session
+	 * (core damianvtran/local-operator#5040). Only a REMOTE row's binding
+	 * (`locality: "remote"`) carries it, and only when `team` is set:
+	 *
+	 * - `false`: the team is recorded but detached on the owner device (its
+	 *   definition was edited there and the running session dropped it), so the
+	 *   session is running WITHOUT its team's brief;
+	 * - `true`: the team is in force;
+	 * - ABSENT: not reported (an older core or owner, or no team). Draw exactly
+	 *   what a row drew before the field existed.
+	 *
+	 * Never `null` on the wire, and local rows never carry it. The sidebar reads
+	 * only `=== false` (`remoteTeamDetachedClause` in `chat-remote.ts`), so an
+	 * absent key and `true` are the same picture - which is what lets this
+	 * build and the core change ship in either order.
+	 */
+	team_attached?: boolean;
+};
 /**
  * Why the core is holding a temporary chat open rather than counting its idle
  * window down (contract §2.2, a CLOSED enum the copy is keyed off). A code
@@ -1557,6 +1578,17 @@ export type CanonicalEffortDisplacement = {
 	note?: string;
 };
 
+/** Additive live notice: the running tool needs the operator to act. */
+export type DesktopUserActionNotice = {
+	type: "notice";
+	kind: "info";
+	attention: "user_action";
+	tool_call_id: string;
+	text: string;
+	code?: string;
+	params?: Record<string, unknown>;
+};
+
 export type CanonicalFrontendState = {
 	attention?: CompletionAttention;
 	state_version: number;
@@ -2284,10 +2316,10 @@ export type DesktopChildInputAck = {
  * Read on demand rather than carried on every `JobState` row because the
  * effort rungs are per-model and the frame has a byte budget. `model` is the
  * child's own spec in the shape the parent's strip already reads
- * (`CanonicalModel`'s `provider`/`model_id`), with the runtime's `label` as
- * the display name; `effort_choices` are the rungs `/effort` accepts on this
- * child. Every field is optional on the read side because the frame is wire
- * data: a missing or malformed field is "unknown", never a crash.
+ * (`CanonicalModel`'s `provider`/`model_id`/`display_name`). The runtime's
+ * `label` remains the selector; `effort_choices` are the rungs `/effort`
+ * accepts on this child. Every field is optional on the read side because the
+ * frame is wire data: a missing or malformed field is "unknown", never a crash.
  */
 export type DesktopChildStatus = {
 	job_id?: string;
@@ -2303,6 +2335,7 @@ export type DesktopChildStatus = {
 		model_id?: string | null;
 		label?: string | null;
 		requested_label?: string | null;
+		display_name?: string | null;
 	} | null;
 	effort?: string | null;
 	effort_choices?: string[] | null;

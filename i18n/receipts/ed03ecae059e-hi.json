@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "ed03ecae059e",
+  "instance": "ed03ecae059e-hi",
+  "model": "openai/gpt-6.2-sol",
+  "actual_model_source": "Current Local Operator runtime banner, corroborated by the session provider/model environment.",
+  "date": "2026-12-10",
+  "locale": "hi",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "findings": [],
+  "scope": "Independent audit of 22 additions and the revised Google verification notice in ui.plugins. The other 20 values were read as terminology/context and verified unchanged from base.",
+  "audited_keys": [
+    "ui.plugins.search",
+    "ui.plugins.clear_search",
+    "ui.plugins.scope",
+    "ui.plugins.scope_all",
+    "ui.plugins.category",
+    "ui.plugins.category_all",
+    "ui.plugins.category.productivity",
+    "ui.plugins.category.communication",
+    "ui.plugins.category.developer",
+    "ui.plugins.category.cloud_hosting",
+    "ui.plugins.category.design_media",
+    "ui.plugins.category.crm_commerce",
+    "ui.plugins.category.data_analytics",
+    "ui.plugins.category.security",
+    "ui.plugins.category.research_legal",
+    "ui.plugins.category.automation",
+    "ui.plugins.empty",
+    "ui.plugins.no_results",
+    "ui.plugins.reset_filters",
+    "ui.plugins.docs_only",
+    "ui.plugins.gcloud_setup",
+    "ui.plugins.gcloud_note",
+    "ui.plugins.google_verification"
+  ],
+  "independence": "This is the second audit, not a reuse of translation job b7ac0b70478a or first audit job 7b31e582e2e3. No ledger, product or catalogue edits.",
+  "repo": "damianvtran/local-operator-ui",
+  "worktree_base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+  "sha256": {
+    "en": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902",
+    "hi": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850"
+  },
+  "catalogues": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.plugins.json",
+      "sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.plugins.context.json",
+      "sha256": "df23e5786f165b3d0810c5a3f6f2ae75e2a20b58cc0deafa800a88a6d10ca2a1"
+    },
+    "hi": {
+      "path": "src/i18n/catalogues/hi/ui.plugins.json",
+      "sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850"
+    }
+  },
+  "translation_provenance": {
+    "path": "i18n/audits/evidence/desktop-plugins-directory-refresh-7215553743a0-translation.json",
+    "sha256": "65086f77c4efdb1ca4cb984c4df40b52881bcb7f63bee5be33b6de68550a5cad"
+  },
+  "references": {
+    "core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/hi.md",
+      "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+    },
+    "desktop_precedent": "i18n/audits/evidence/desktop-plugins-audit-r2-57d961169791-native-fit.json (historical, not fit proof for this snapshot)"
+  },
+  "copy_observation": "आम उपयोगकर्ता scopes general availability, and Google से सत्यापन ज़रूरी है states the requirement without claiming submission. Polite imperatives, nukta and danda usage, and the separate Cloud/Gmail status are natural.",
+  "mechanical": {
+    "delta": "43 keys, exact parity with English and sidecar; 22 added, 1 revised, 20 unchanged vs base.",
+    "icu": "FormatJS parsed and formatted all 344 messages across eight catalogues. Literal delta, existing {name} retained, no plural/select arms, rich tags, or bidi controls.",
+    "validator": "pnpm check-i18n: exit 1 at the ledger (28 stale ui.plugins rows/receipt checks, all in this namespace); generator freshness, duplicates, literal guard passed. Context parity, base-aware added-copy check, and coverage independently passed."
+  },
+  "rendered_fit": {
+    "status": "pending",
+    "note": "This receipt covers source and copy only. No numeric maxCells/maxChars in this sidecar. Browser/Electron fit is for the designer on the pushed head."
+  }
+}

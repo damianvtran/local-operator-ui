@@ -49,11 +49,11 @@
  *
  * ## Layout and copy
  *
- * The handles are text buttons at `ink-muted` (hover steps to `ink` and
- * underlines), below the Approve/Deny band and never above it, so the two
- * controls the card exists for keep their position. `min-h-11` is the 44px hit
- * target; `flex-wrap` lets the pair take two lines rather than truncating a
- * destination. The status line is an `<output>` (implicit `role="status"`) whose
+ * The policy actions use the same borderless tonal buttons as Ask. A neutral
+ * fill makes the click targets visible without competing with Approve/Deny.
+ * Use Ask's compact button height; the row gives the buttons their breathing
+ * room above and below and wraps rather than truncating a destination. The
+ * status line is an `<output>` (implicit `role="status"`) whose
  * slot reserves `2lh` — two line boxes at the card's own text size — so the
  * idle, session-saved, refused and short-partial states occupy the same box and
  * none of them moves the hint when it lands (design round 1, D1: a `min-h-5`
@@ -64,8 +64,7 @@
  * ## The policy line
  *
  * Above the handles sits one quiet line naming the session's effective mode and
- * where it came from — `Approvals: Ask — global default.`, `Approvals: Ask —
- * session override; global Auto.`, `Approvals: Auto — this run.` It is read from
+ * where it came from, for example `Approvals: Ask (global default).` It is read from
  * the gate's additively carried `approval_mode` / `approval_provenance` (and
  * `approval_global_mode` when a session override differs from the default) and
  * is OMITTED when an older backend sends neither, never inferred from the
@@ -82,6 +81,7 @@
  */
 
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import { Button } from "@shared/components/ui/button";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -153,7 +153,7 @@ export const approvalPolicyLine = ({
  * WHY. `approvalMode`/`approvalProvenance` come from the pending gate
  * (`question-dock.tsx`, `gate.approval_mode`), which describes the policy when
  * the request was RAISED; nothing in this tree re-reads it after a press, so the
- * frames kept "Approvals: Ask — global default." above "✓ Auto is now the
+ * frames kept "Approvals: Ask (global default)." above "Auto is now the
  * default". The press's own outcome is the fresher fact: a session save makes
  * this session auto by its own choice; a default save moves the global mode
  * (and, when both landed, the session too). A refusal changes nothing.
@@ -414,25 +414,19 @@ export const ApprovalLatchedNote = ({ className }: { className?: string }) => {
 	);
 };
 
-const ESCAPE_LINK =
-	"inline-flex min-h-11 items-center rounded-sm text-meta text-ink-muted underline-offset-2 transition-colors duration-fast ease-out-quart hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:text-ink-disabled disabled:no-underline";
+// The dock is already `surface`, the tonal button's default hover fill.
+// Step up to elevated so the button stays visibly filled under the pointer.
+const POLICY_BUTTON =
+	"h-auto min-h-7 max-w-full whitespace-normal py-0.5 text-start [overflow-wrap:anywhere] hover:bg-elevated";
 
-/*
- * A handle whose state already holds: warning ink (design round 1, D3 - the
- * composer chip marks Auto amber, and "auto is on" is one fact with one tone;
- * amber also matches the guardrail note's "this loosens a check"), no underline, and the
- * not-allowed cursor dropped - the press is not refused, it is finished. The
- * `disabled:` variants of ESCAPE_LINK would otherwise paint it as unavailable.
- */
-const DONE_HANDLE =
-	"disabled:cursor-default disabled:text-warning hover:no-underline";
+/* A saved setting is a receipt, not a refused or repeatable press. Keep the
+ * amber used for Auto in the composer, rather than dimming the confirmation. */
+const DONE_HANDLE = "disabled:cursor-default disabled:text-warning";
 
-/*
- * The handle whose press is in flight (design round 1, D1): its label IS the
- * press's status, so it keeps muted body ink instead of the disabled palette
- * (measured 2.30:1), and is refused by `aria-disabled` and the press guard.
- */
-const PENDING_HANDLE = "cursor-progress text-ink-muted hover:no-underline";
+/* Keep the in-flight control focusable but do not make it look pressable. The
+ * press guard backs up aria-disabled; the label still needs readable ink. */
+const PENDING_HANDLE =
+	"aria-disabled:cursor-progress aria-disabled:text-ink-muted aria-disabled:hover:bg-sunken aria-disabled:active:bg-sunken";
 
 /**
  * Bring `element` into view inside its OWN nearest scrolling ancestor only
@@ -607,9 +601,10 @@ export const ApprovalEscapeControls = ({
 					{policyLine}
 				</p>
 			) : null}
-			<div className="flex flex-wrap items-center gap-x-4">
-				<button
-					type="button"
+			<div className="flex flex-wrap items-center gap-2 py-1">
+				<Button
+					variant="tonal"
+					size="sm"
 					data-approval-escape-session=""
 					data-state={sessionState}
 					disabled={
@@ -622,18 +617,17 @@ export const ApprovalEscapeControls = ({
 						if (!busy) onSetSession();
 					}}
 					className={cn(
-						ESCAPE_LINK,
+						POLICY_BUTTON,
 						sessionState === "done" && DONE_HANDLE,
 						sessionState === "pending" && PENDING_HANDLE,
 					)}
 				>
-					{sessionState === "done" ? (
-						<Check aria-hidden="true" className="me-1 size-3.5 shrink-0" />
-					) : null}
+					{sessionState === "done" ? <Check aria-hidden="true" /> : null}
 					{handleLabel("session", sessionState)}
-				</button>
-				<button
-					type="button"
+				</Button>
+				<Button
+					variant="tonal"
+					size="sm"
 					data-approval-escape-all=""
 					data-state={allState}
 					disabled={allState === "done" || (busy && allState !== "pending")}
@@ -644,19 +638,18 @@ export const ApprovalEscapeControls = ({
 						if (!busy) onSetAll();
 					}}
 					className={cn(
-						ESCAPE_LINK,
+						POLICY_BUTTON,
 						allState === "done" && DONE_HANDLE,
 						allState === "pending" && PENDING_HANDLE,
 					)}
 				>
-					{allState === "done" ? (
-						<Check aria-hidden="true" className="me-1 size-3.5 shrink-0" />
-					) : null}
+					{allState === "done" ? <Check aria-hidden="true" /> : null}
 					{handleLabel("all", allState)}
-				</button>
+				</Button>
 				{showAlwaysAsk && onAlwaysAsk ? (
-					<button
-						type="button"
+					<Button
+						variant="tonal"
+						size="sm"
 						data-approval-escape-ask=""
 						data-state={askState}
 						disabled={busy && askState !== "pending"}
@@ -670,12 +663,12 @@ export const ApprovalEscapeControls = ({
 							if (!busy) onAlwaysAsk();
 						}}
 						className={cn(
-							ESCAPE_LINK,
+							POLICY_BUTTON,
 							askState === "pending" && PENDING_HANDLE,
 						)}
 					>
 						{handleLabel("ask", askState)}
-					</button>
+					</Button>
 				) : null}
 			</div>
 			<p data-approval-guardrails-note="" className="text-ink-muted text-meta">

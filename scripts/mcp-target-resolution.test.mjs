@@ -7,7 +7,7 @@ import { build } from "esbuild";
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { resolveMcpServerTarget, newestRosterRow } from "./src/renderer/src/features/settings/components/mcp-management-section";',
+			'export { resolveMcpServerTarget } from "./src/renderer/src/features/settings/mcp-settings-target"; export { newestRosterRow } from "./src/renderer/src/features/settings/components/integrations/use-integrations";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,

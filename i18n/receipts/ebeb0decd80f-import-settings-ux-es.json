@@ -1,0 +1,113 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"locale": "es",
+	"namespace": "ui.settings.imports",
+	"date": "2026-12-10",
+	"head": "03b0af59d3cc2b8260c0e6bdfb1329190997e33f",
+	"comparison_base": "c27218fb213573324811ff0958c2b9f99b03a5e6",
+	"snapshot": "Frozen English/context and locale deltas; hashes refer to the reviewed worktree bytes including unstaged targets.",
+	"auditor": "i18n-auditor",
+	"instance": "ebeb0decd80f-import-settings-ux-es",
+	"session": "ebeb0decd80f",
+	"model": "openai/gpt-6.2-sol",
+	"fallback": "None used",
+	"independence": "Different team role and run from the named translator; audited only, authored no catalogue or product edits.",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.2-sol",
+		"job": "372d595de266",
+		"provenance_source": "Manager’s audit assignment identifies the translator of this nine-key delta."
+	},
+	"prior_namespace_provenance": {
+		"ledger_revision": "c27218fb213573324811ff0958c2b9f99b03a5e6",
+		"ledger_path": "i18n/ledger.json",
+		"translator": {
+			"agent": "i18n-translator",
+			"model": "deepseek/deepseek-flash",
+			"date": "2026-10-18"
+		},
+		"source_sha256": "1f8b1941bd65b91c84b1b4c41bfb1406f0e4790936c8690b04bfd788b4a1b082",
+		"target_sha256": "ce7d73189831afa843ed7bb8b8ce702a6123588c3190365d5c98441fef90eb57"
+	},
+	"scope": "Nine changed UI message values in ui.settings.imports; delta-only review of the frozen worktree bytes.",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"audited_keys": [
+		"ui.settings.imports.empty_sources",
+		"ui.settings.imports.select_all",
+		"ui.settings.imports.clear_all",
+		"ui.settings.imports.session_index_only",
+		"ui.settings.imports.preview_required",
+		"ui.settings.imports.review_scope",
+		"ui.settings.imports.preview_changed",
+		"ui.settings.imports.details",
+		"ui.settings.imports.progress_count"
+	],
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.json",
+		"sha256": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+		"sha256": "3281bd5c237e0d9133fb65083602c53bee92510a55678991058af15552dc60c0"
+	},
+	"target": {
+		"path": "src/i18n/catalogues/es/ui.settings.imports.json",
+		"sha256": "0017731b4ba6a8fb3a1e2d963f9576409dd3e4e3885451f399c75a36e5f495de"
+	},
+	"sha256": {
+		"en": "1ba16d486e6def3e3ecea6ac8c4a3df42dc558c7719b53520c762386f12cd092",
+		"es": "0017731b4ba6a8fb3a1e2d963f9576409dd3e4e3885451f399c75a36e5f495de"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/glossary.md",
+		"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/style-guides/es.md",
+		"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"notes": [
+		"Orígenes / Actualizar align with the existing chooser and button; “filas visibles” restricts both actions to the shown group.",
+		"The many arms use “de sesiones”; the localized list supplies y rather than hardcoding a conjunction.",
+		"No maxCells or maxChars constraint on these nine sidecar entries; source-level scope and text fit only. Native Electron screenshots and geometry are separate and were not tested here.",
+		"No changed message accepts a path. The scope callsite passes a whole-selection count and formatted source labels, not roots or session working directories. Diagnostics originating outside this catalogue were not audited.",
+		"Only the nine changed message values received linguistic review. The unchanged warnings_heading was exercised as a count-formatting neighbour, not re-audited. The source_heading context note changes, not its copy."
+	],
+	"execution": {
+		"command_from_desktop_root": "node i18n/audits/evidence/en/ui.settings.imports/ebeb0decd80f-import-settings-ux/verify-import-copy.mjs . c27218fb213573324811ff0958c2b9f99b03a5e6",
+		"stdout": "i18n/audits/evidence/en/ui.settings.imports/ebeb0decd80f-import-settings-ux/formatter-validation.txt",
+		"artifacts": [
+			{
+				"path": "i18n/audits/evidence/en/ui.settings.imports/ebeb0decd80f-import-settings-ux/verify-import-copy.mjs",
+				"sha256": "ea6ad53d130a524d694bb02d404a5eac2d8bf138480c7d8ac9f591d2ecafcd3c"
+			},
+			{
+				"path": "i18n/audits/evidence/en/ui.settings.imports/ebeb0decd80f-import-settings-ux/formatter-validation.txt",
+				"sha256": "f24d8dedcb3eee1095b2388a8ad2d0ac0809b35385ef2b493e418b47e0be4d66"
+			}
+		],
+		"frozen_probe_exit": 0,
+		"desktop_targeted_tests": {
+			"paths": [
+				"scripts/i18n/locale-parity.test.mjs",
+				"scripts/i18n/bidi-isolation.test.mjs"
+			],
+			"pass": 63,
+			"fail": 0
+		}
+	}
+}

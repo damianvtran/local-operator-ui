@@ -176,6 +176,13 @@ function makeRuntime() {
 		return out;
 	};
 	runtime.rerender = rerender;
+	runtime.unmount = () => {
+		for (const cell of cells) {
+			const cleanup = cell.cleanup;
+			cell.cleanup = undefined;
+			cleanup?.();
+		}
+	};
 	const slot = () => {
 		const index = cursor++;
 		if (!cells[index]) cells[index] = {};
@@ -423,15 +430,8 @@ async function pump() {
 
 const ids = (transcript) => transcript.records.map((record) => record.id);
 
-/**
- * Mount the shipped hook on a session, deliver `frames` in order, and hand back
- * the handle the hook returned.
- *
- * A fresh mount per case, because the acceptance rule is about ONE
- * subscription's cursor: reusing a handle would carry a cursor across cases and
- * make every "duplicate" assertion pass for the wrong reason.
- */
-async function run(cwdAtSnapshot, frames) {
+/** A fresh mount per case so a prior subscription's cursor cannot affect it. */
+function mountSession() {
 	subscriptions.length = 0;
 	requests.length = 0;
 	rafQueue = [];
@@ -454,17 +454,153 @@ async function run(cwdAtSnapshot, frames) {
 	};
 	runtime.rerender();
 	assert.equal(subscriptions.length, 1, "the panel subscribes on mount");
+	return { getHandle: () => handle, unmount: runtime.unmount };
+}
 
-	let seq = 1;
-	deliver(openFrame(seq++));
-	deliver(snapshotFrame(seq++, cwdAtSnapshot));
+async function run(cwdAtSnapshot, frames) {
+	const { getHandle } = mountSession();
+	deliver(openFrame(1));
+	deliver(snapshotFrame(2, cwdAtSnapshot));
 	await pump();
 	for (const frame of frames) deliver(frame);
 	await pump();
-	return handle;
+	return getHandle();
 }
 
 /* ------------------------------------------------------------------ the cases */
+
+function assertHandoffReceipt(handle, expected) {
+	const ticket = {};
+	const previous = useCanonicalSessionsStore.getState();
+	useCanonicalSessionsStore.setState({
+		activeSessionId: SESSION,
+		activeDraftKey: null,
+		validatingSessionId: SESSION,
+		sessionValidationReceipt: { ticket, status: "pending" },
+	});
+	try {
+		previous.confirmSessionLive(SESSION, handle.verifiedSessionId);
+		const state = useCanonicalSessionsStore.getState();
+		assert.equal(state.validatingSessionId, null, "ordinary chat is ready");
+		assert.deepEqual(state.sessionValidationReceipt, {
+			ticket,
+			status: expected,
+		});
+	} finally {
+		useCanonicalSessionsStore.setState({
+			activeSessionId: previous.activeSessionId,
+			activeDraftKey: previous.activeDraftKey,
+			validatingSessionId: previous.validatingSessionId,
+			sessionValidationReceipt: previous.sessionValidationReceipt,
+		});
+	}
+}
+
+test("a contradictory bootstrap snapshot cannot paint or move the receipt cursor", async (t) => {
+	__resetPaintCache();
+	const { getHandle, unmount } = mountSession();
+	t.after(unmount);
+	deliver(openFrame(1));
+	await pump();
+
+	for (const [frameId, payloadId] of [
+		[OTHER_SESSION, SESSION],
+		[SESSION, OTHER_SESSION],
+		[OTHER_SESSION, undefined],
+		[undefined, OTHER_SESSION],
+	]) {
+		const frame = snapshotFrame(10, "/unexpected");
+		frame.session_id = frameId;
+		frame.payload.frontend.snapshot.session_id = payloadId;
+		frame.payload.history.entries = [
+			{ ...DURABLE_ROWS[1], id: "unexpected-reply" },
+		];
+		deliver(frame);
+		await pump();
+
+		const handle = getHandle();
+		const identity = `receipt=${frameId}, snapshot=${payloadId}`;
+		assert.notEqual(handle.status, "live", identity);
+		assert.equal(handle.verifiedSessionId, null, identity);
+		assert.equal(handle.getReceipt(), null, identity);
+		assert.equal(handle.frontend, null, identity);
+		assert.deepEqual(ids(handle.transcript), [], identity);
+	}
+
+	// A valid snapshot at the original cursor still bootstraps the same stream.
+	deliver(snapshotFrame(2, "/expected"));
+	await pump();
+	const handle = getHandle();
+	assert.equal(handle.status, "live");
+	assert.deepEqual(handle.getReceipt(), { epoch: BRIDGE_EPOCH, seq: 2 });
+	assert.equal(handle.frontend?.session_id, SESSION);
+	assert.deepEqual(
+		ids(handle.transcript),
+		DURABLE_ROWS.map((row) => row.id),
+	);
+	assertHandoffReceipt(handle, "confirmed");
+});
+
+for (const [label, frameId, payloadId] of [
+	["outer", undefined, SESSION],
+	["nested", SESSION, undefined],
+	["both", undefined, undefined],
+]) {
+	test(`a snapshot missing ${label} identity paints chat but cannot confirm a handoff`, async (t) => {
+		__resetPaintCache();
+		const { getHandle, unmount } = mountSession();
+		t.after(unmount);
+		deliver(openFrame(1));
+		const frame = snapshotFrame(2, "/legacy");
+		frame.session_id = frameId;
+		frame.payload.frontend.snapshot.session_id = payloadId;
+		deliver(frame);
+		await pump();
+
+		const handle = getHandle();
+		assert.equal(handle.status, "live");
+		assert.equal(handle.verifiedSessionId, null);
+		assert.equal(handle.frontend?.cwd, "/legacy");
+		assert.deepEqual(handle.getReceipt(), { epoch: BRIDGE_EPOCH, seq: 2 });
+		assert.deepEqual(
+			ids(handle.transcript),
+			DURABLE_ROWS.map((row) => row.id),
+		);
+		assertHandoffReceipt(handle, "pending");
+	});
+}
+
+for (const verified of [true, false]) {
+	test(`zero-snapshot resume ${verified ? "retains" : "does not invent"} verified identity`, async (t) => {
+		__resetPaintCache();
+		const first = mountSession();
+		t.after(first.unmount);
+		deliver(openFrame(1));
+		const frame = snapshotFrame(2, "/seen");
+		if (!verified) frame.session_id = undefined;
+		deliver(frame);
+		await pump();
+		first.unmount();
+
+		const revisit = mountSession();
+		t.after(revisit.unmount);
+		assert.equal(
+			revisit.getHandle().verifiedSessionId,
+			null,
+			"paint alone is not live proof",
+		);
+		assert.equal(subscriptions[0].args.deltaResume, true);
+		assert.equal(subscriptions[0].args.afterSeq, 2);
+		const open = openFrame(2);
+		open.payload.delta_resumed = true;
+		deliver(open);
+		await pump();
+		const resumed = revisit.getHandle();
+		assert.equal(resumed.status, "live");
+		assert.equal(resumed.verifiedSessionId, verified ? SESSION : null);
+		assertHandoffReceipt(resumed, verified ? "confirmed" : "pending");
+	});
+}
 
 test("a same-epoch replacement IS applied, and it keeps the transcript", async () => {
 	const handle = await run("/old", [replaceFrame(3)]);

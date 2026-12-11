@@ -287,15 +287,24 @@ export const NumberRun = ({
 			)}
 		>
 			{figures.map((figure, index) => (
-				<span key={figure.key} className={cn("flex items-baseline gap-1")}>
-					{index > 0 && <span className={cn("text-ink-dim")}>·</span>}
+				<span
+					key={figure.key}
+					className={cn(
+						"flex items-baseline gap-1",
+						// Keep numeric figures intact while allowing the trailing model
+						// segment to shrink within narrow single-line reader headers
+						// (and wrap cleanly inside card disclosures).
+						figure.key === "model" ? "min-w-0" : "shrink-0",
+					)}
+				>
+					{index > 0 && <span className={cn("shrink-0 text-ink-dim")}>·</span>}
 					<span
 						className={cn(
 							figure.tabular && "tabular-nums",
 							// The model is a machine string on a row that otherwise holds
-							// figures, so on single-line rows it truncates; wrapped cards
-							// let the full model string flow cleanly.
-							figure.key === "model" && !wrap && "max-w-32 truncate",
+							// figures, so on single-line rows it shrinks and truncates to
+							// fit the remaining width; wrapped cards let it flow cleanly.
+							figure.key === "model" && !wrap && "min-w-0 truncate",
 							figure.key === "model" && wrap && "break-all",
 						)}
 						title={figure.key === "model" ? figure.text : undefined}

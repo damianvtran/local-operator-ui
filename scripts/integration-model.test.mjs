@@ -980,7 +980,9 @@ test("the section renders from the model and prints no wire word", () => {
 		);
 	}
 	assert.match(rowSource, /bg-row-selected/);
-	assert.match(section, /groupIntegrations\(/);
+	assert.match(section, /directory\.visible\.map/);
+	assert.match(rowSource, /integrationStatus\(row, operations, memories/);
+	assert.match(rowSource, /primaryAction\(row, operations, memories/);
 });
 
 /* ------------------------------------------------------------------------

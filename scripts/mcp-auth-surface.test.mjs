@@ -26,7 +26,7 @@ const bundle = await build({
 		contents:
 			'export * from "./src/renderer/src/shared/api/local-operator/mcp-list";' +
 			'export { parseMcpIntent } from "./src/renderer/src/features/chat/pickers/mcp-command";' +
-			'export { resolveMcpServerTarget } from "./src/renderer/src/features/settings/components/mcp-management-section";',
+			'export { resolveMcpServerTarget } from "./src/renderer/src/features/settings/mcp-settings-target";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,

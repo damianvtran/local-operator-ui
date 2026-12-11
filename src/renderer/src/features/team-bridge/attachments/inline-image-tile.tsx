@@ -25,7 +25,7 @@ import { Skeleton } from "@shared/components/ui/skeleton";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { Clock, Download, ImageIcon, ImageOff, Maximize2 } from "lucide-react";
-import { type Ref, useEffect, useId, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useState } from "react";
 
 /** A reserved single-image box, or `null` for a grid cell that fills its slot. */
 export type InlineImageBox = { width: number; height: number } | null;
@@ -89,8 +89,11 @@ export function InlineImageTile({
 	onOpen,
 	onDownload,
 	buttonRef,
+	tileRef,
 	onImageReadiness,
+	fileControls,
 	overflow,
+	separateOverflow,
 	busy,
 }: {
 	/** `null` while the bytes are on their way: the reserved box is the state. */
@@ -105,6 +108,18 @@ export function InlineImageTile({
 	/** Omitted where this client offers no download (owner audit, #1634). */
 	onDownload?: () => void;
 	buttonRef?: Ref<HTMLButtonElement>;
+	tileRef?: Ref<HTMLDivElement>;
+	/** A member file can be opened explicitly before automatic admission, or
+	 * after an inline failure. The trigger stays mounted to restore focus. */
+	fileControls?: {
+		deferred: boolean;
+		failure?: string;
+		fileName: ReactNode;
+		fileNameId: string;
+		saveRef?: Ref<HTMLButtonElement>;
+		saving?: boolean;
+		saveFeedback?: string | null;
+	};
 	/** The audit approval waits for rendered image decode, not just a blob URL. */
 	onImageReadiness?: (ready: boolean) => void;
 	/**
@@ -113,10 +128,16 @@ export function InlineImageTile({
 	 * only for its accessible name and to drop the action cluster.
 	 */
 	overflow?: number;
+	/** The group has a separate, persistent opener for hidden member slides. */
+	separateOverflow?: boolean;
 	/** `aria-busy` while loading, for the audit tile's existing contract. */
 	busy?: boolean;
 }) {
-	const held = useHeld(!url);
+	const deferred = fileControls?.deferred;
+	const failure = fileControls?.failure;
+	const fileNameId = fileControls?.fileNameId;
+	const held = useHeld(!url && !deferred && !failure);
+	const feedbackId = useId();
 	const single = box !== null;
 	const more = overflow && overflow > 0 ? overflow : 0;
 	/*
@@ -124,14 +145,13 @@ export function InlineImageTile({
 	 * name chat's own picture strip uses, so a speech user saying what they see
 	 * hits it. It still opens this picture and the lightbox walks on from it.
 	 */
-	const name = more
-		? t("ui.chat.canonical.fold.more_images", {
-				count: more,
-				count_display: String(more),
-			})
-		: openLabel;
+	const name = more && !separateOverflow ? moreImagesName(more) : openLabel;
+	const describedBy =
+		[fileNameId, failure && feedbackId].filter(Boolean).join(" ") || undefined;
 	return (
 		<div
+			ref={tileRef}
+			data-image-failure={failure ? "" : undefined}
 			className={cn(
 				"group/tile relative max-w-full",
 				single ? "rounded-md" : "size-full rounded-xs",
@@ -144,7 +164,8 @@ export function InlineImageTile({
 				aria-label={name}
 				title={name}
 				aria-busy={busy}
-				disabled={!url}
+				aria-describedby={describedBy}
+				disabled={!url && !fileControls}
 				onClick={onOpen}
 				className={cn(
 					"block size-full cursor-zoom-in overflow-hidden leading-none disabled:cursor-progress",
@@ -152,7 +173,7 @@ export function InlineImageTile({
 					/* The letterbox ground once the picture is in. While it loads the
 					   Skeleton paints the same role and pulses it; a fill under the
 					   pulse would hide it. */
-					url && "bg-media-surface",
+					(url || failure || deferred) && "bg-media-surface",
 					/*
 					 * OUTSET on a single image: there is no border to sit the ring
 					 * inside any more. INSET in a grid, whose shared 10px corner is an
@@ -191,6 +212,33 @@ export function InlineImageTile({
 							fit === "cover" ? "object-cover" : "object-scale-down",
 						)}
 					/>
+				) : failure || deferred ? (
+					<span className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center text-meta-sm text-ink-muted">
+						{failure ? (
+							<>
+								{fileControls ? (
+									<span className="block min-w-0 max-w-full">
+										{fileControls.fileName}
+									</span>
+								) : (
+									<ImageOff
+										size={20}
+										aria-hidden="true"
+										className="shrink-0 text-ink-dim"
+									/>
+								)}
+								<span id={feedbackId} className="line-clamp-2 break-words">
+									{failure}
+								</span>
+							</>
+						) : (
+							<ImageIcon
+								size={20}
+								aria-hidden="true"
+								className="text-ink-dim"
+							/>
+						)}
+					</span>
 				) : (
 					/* The reserved box pulses at its final size; after the held delay a
 					   picture glyph says what is coming. Nothing here changes size. */
@@ -210,29 +258,42 @@ export function InlineImageTile({
 					</span>
 				)}
 			</button>
-			{url && !more && (
+			{fileControls && !failure && (
+				<span className="sr-only">{fileControls.fileName}</span>
+			)}
+			{((url && !more) ||
+				(fileControls && onDownload && (url || failure || deferred))) && (
 				<div
 					data-lo-floating=""
-					className={CLUSTER_CLASS}
+					className={cn(
+						CLUSTER_CLASS,
+						fileControls &&
+							"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+					)}
 					data-attachment-actions=""
 				>
 					{/* Out of the tab order AND the accessibility tree: the tile itself
 					    is the open control, and a second node with its name would be
 					    read twice by a virtual cursor (agent review round 1, nit 2). */}
-					<button
-						type="button"
-						tabIndex={-1}
-						aria-hidden="true"
-						aria-label={openLabel}
-						title={openLabel}
-						onClick={onOpen}
-						className={CLUSTER_BUTTON_CLASS}
-					>
-						<Maximize2 size={16} aria-hidden="true" />
-					</button>
-					{onDownload && (
+					{url && !more && (
 						<button
 							type="button"
+							tabIndex={-1}
+							aria-hidden="true"
+							aria-label={openLabel}
+							title={openLabel}
+							onClick={onOpen}
+							className={CLUSTER_BUTTON_CLASS}
+						>
+							<Maximize2 size={16} aria-hidden="true" />
+						</button>
+					)}
+					{onDownload && (
+						<button
+							ref={fileControls?.saveRef}
+							type="button"
+							aria-busy={fileControls?.saving || undefined}
+							aria-disabled={fileControls?.saving || undefined}
 							/*
 							 * NAMED PER IMAGE (agent review round 1, minor 5): in a set,
 							 * a screen reader's button list must tell the Saves apart, so
@@ -242,6 +303,7 @@ export function InlineImageTile({
 							aria-label={t("ui.common.forms.autocomplete_field.save", {
 								label,
 							})}
+							aria-describedby={fileNameId}
 							title={t("ui.chat.image_actions.save_as")}
 							onClick={onDownload}
 							className={CLUSTER_BUTTON_CLASS}
@@ -250,6 +312,11 @@ export function InlineImageTile({
 						</button>
 					)}
 				</div>
+			)}
+			{fileControls?.saveFeedback && (
+				<output className="pointer-events-none absolute inset-x-2 bottom-2 rounded-sm bg-elevated px-2 py-1 text-center text-meta-sm text-ink-muted">
+					{fileControls.saveFeedback}
+				</output>
 			)}
 		</div>
 	);
@@ -338,8 +405,8 @@ export function InlineImageFailure({
  * the fourth picture is in - a refused, expired or failed fourth tile used to
  * drop it and hide images 5+ with no cue. A raised label rather than an alpha
  * scrim: there is no scrim role, and the picture under it stays legible as
- * the set's fourth image. `aria-hidden`: the ready tile's name already says
- * "+N more images" (label in name), and a failed one keeps its own name.
+ * the set's fourth image. When hidden member slides can be opened, the badge
+ * itself is a persistent button, even if the fourth tile never decodes.
  *
  * ON A FAILED FOURTH TILE IT MOVES TO THE TOP-END CORNER (#1659 review minor
  * 1). Centred, it covered the failure glyph and the top half of a retryable
@@ -347,16 +414,51 @@ export function InlineImageFailure({
  * is the `group/slot`; `data-image-failure` on the failure tile is what the
  * corner placement keys on, so a picture keeps the centred label.
  */
-export function InlineImageOverflow({ count }: { count: number }) {
+function moreImagesName(count: number) {
+	return t("ui.chat.canonical.fold.more_images", {
+		count,
+		count_display: String(count),
+	});
+}
+
+export function InlineImageOverflow({
+	count,
+	file = false,
+	onOpen,
+}: {
+	count: number;
+	file?: boolean;
+	onOpen?: (button: HTMLButtonElement) => void;
+}) {
+	const badge =
+		"rounded-sm bg-elevated px-2 py-1 font-semibold text-[13px] text-ink";
 	return (
 		<span
-			aria-hidden="true"
+			aria-hidden={onOpen ? undefined : true}
 			data-attachment-overflow={String(count)}
-			className="pointer-events-none absolute inset-0 flex items-center justify-center group-has-[[data-image-failure]]/slot:items-start group-has-[[data-image-failure]]/slot:justify-end group-has-[[data-image-failure]]/slot:p-1"
+			className={cn(
+				"pointer-events-none absolute inset-0 z-10 flex items-center justify-center group-has-[[data-image-failure]]/slot:items-start group-has-[[data-image-failure]]/slot:p-1",
+				file
+					? "group-has-[[data-image-failure]]/slot:justify-start"
+					: "group-has-[[data-image-failure]]/slot:justify-end",
+			)}
 		>
-			<span className="rounded-sm bg-elevated px-2 py-1 font-semibold text-[13px] text-ink">
-				{`+${count}`}
-			</span>
+			{onOpen ? (
+				<button
+					type="button"
+					aria-haspopup="dialog"
+					aria-label={moreImagesName(count)}
+					className={cn(
+						badge,
+						"pointer-events-auto cursor-zoom-in hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+					)}
+					onClick={(event) => onOpen(event.currentTarget)}
+				>
+					{`+${count}`}
+				</button>
+			) : (
+				<span className={badge}>{`+${count}`}</span>
+			)}
 		</span>
 	);
 }

@@ -202,6 +202,7 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 		// (the URL bridge renders the background location instead), so the
 		// table has no row for it and a direct match takes the catch-all.
 		"/settings",
+		"/plugins",
 		"/agents/id/unknown",
 	]) {
 		assertRedirect(url, bindings);

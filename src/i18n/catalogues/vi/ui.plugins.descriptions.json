@@ -1,0 +1,17 @@
+{
+	"ui.plugins.descriptions.atlassian": "Thao tác với đầu việc Jira và trang Confluence.",
+	"ui.plugins.descriptions.figma": "Tài liệu Figma về tệp thiết kế và thành phần.",
+	"ui.plugins.descriptions.github": "Duyệt kho mã và rà soát pull request.",
+	"ui.plugins.descriptions.gitlab": "Làm việc với dự án, đầu việc và merge request.",
+	"ui.plugins.descriptions.google_developer_knowledge": "Tài liệu chính thức của Google cho nhà phát triển.",
+	"ui.plugins.descriptions.hubspot": "Hướng dẫn thiết lập HubSpot CRM.",
+	"ui.plugins.descriptions.linear": "Quản lý đầu việc, dự án và lộ trình.",
+	"ui.plugins.descriptions.minerva": "Truy cập công cụ quản lý rủi ro và tuân thủ.",
+	"ui.plugins.descriptions.notion": "Tìm trang, cơ sở dữ liệu và wiki của nhóm.",
+	"ui.plugins.descriptions.posthog": "Truy vấn dữ liệu phân tích sản phẩm, phễu và thử nghiệm.",
+	"ui.plugins.descriptions.sentry": "Điều tra lỗi và sự cố hiệu năng.",
+	"ui.plugins.descriptions.slack": "Hướng dẫn thiết lập Slack.",
+	"ui.plugins.descriptions.stripe": "Làm việc với khoản thanh toán, khách hàng và hóa đơn.",
+	"ui.plugins.descriptions.supabase": "Tài liệu Supabase về dự án và cơ sở dữ liệu.",
+	"ui.plugins.descriptions.vercel": "Tài liệu Vercel về dự án và bản triển khai."
+}

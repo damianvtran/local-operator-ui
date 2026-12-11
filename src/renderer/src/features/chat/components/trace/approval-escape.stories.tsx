@@ -34,7 +34,7 @@ const meta: Meta<typeof ApprovalEscapeControls> = {
 	args: {
 		onSetSession: () => {},
 		onSetAll: () => {},
-		policyLine: "Approvals: Ask — global default.",
+		policyLine: approvalPolicyLine(GATE),
 	},
 };
 export default meta;

@@ -1,0 +1,77 @@
+{
+	"ui.plugins.descriptions.atlassian": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: atlassian. Jira and Confluence are separate Atlassian products; an issue is a tracked work item. Describes what the connector is for, not what is already connected."
+	},
+	"ui.plugins.descriptions.figma": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: figma. Describe the topic of the linked provider documentation, not tools the app can already use. Components are reusable design elements."
+	},
+	"ui.plugins.descriptions.github": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: github. Use GitHub terminology for repositories and pull requests (proposed changes for review), distinct from GitLab merge requests."
+	},
+	"ui.plugins.descriptions.gitlab": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: gitlab. Use GitLab terminology for projects, tracked issues, and merge requests (proposed changes for review)."
+	},
+	"ui.plugins.descriptions.google_developer_knowledge": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: google-developer-knowledge. The documentation is published by Google for people developing with its products; do not imply an available search tool or an account connection."
+	},
+	"ui.plugins.descriptions.hubspot": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: hubspot. This row links to setup instructions for the provider's customer relationship management product (CRM); the app does not install or connect it here."
+	},
+	"ui.plugins.descriptions.linear": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: linear. Issues are tracked work items; roadmaps are plans for future work. Use natural product-management language."
+	},
+	"ui.plugins.descriptions.minerva": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: minerva. Minerva is the vendor; risk and compliance are business and regulatory functions. Do not imply expanded permissions."
+	},
+	"ui.plugins.descriptions.notion": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: notion. Databases and team wikis are Notion content types. Search refers to finding workspace content."
+	},
+	"ui.plugins.descriptions.posthog": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: posthog. Product analytics means analyzing product usage; funnels track steps toward an outcome, and experiments are tests such as A/B tests."
+	},
+	"ui.plugins.descriptions.sentry": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: sentry. Errors and performance issues concern the software being monitored, not this app's own error messages."
+	},
+	"ui.plugins.descriptions.slack": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: slack. This row links to provider setup instructions, not a way to install or connect Slack from this app."
+	},
+	"ui.plugins.descriptions.stripe": {
+		"role": "plugin directory row summary",
+		"tone": "one short, plain sentence; no marketing",
+		"note": "Stable ID: stripe. Payments, customers, and invoices are Stripe dashboard objects. Do not imply that simply installing it moves money."
+	},
+	"ui.plugins.descriptions.supabase": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: supabase. Describe the topics of the linked documentation; this is not an action to query or change a database."
+	},
+	"ui.plugins.descriptions.vercel": {
+		"role": "documentation-only plugin row summary",
+		"tone": "one short, plain sentence",
+		"note": "Stable ID: vercel. A deployment is a published build; describe documentation about it, not an available action to deploy."
+	}
+}

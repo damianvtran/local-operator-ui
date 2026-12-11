@@ -1,3 +1,4 @@
+import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { stripFormatCharacters } from "../../chat/components/trace/bridge-row-model";
 
 /** Wire metadata is untrusted; neither dimensions nor state grant byte access. */
@@ -111,8 +112,8 @@ export function attachmentBox(
 /**
  * A generic FILE on a message (agent-server S3b `files[]`), kept apart from
  * `BridgeAttachmentDescriptor`: the hub ships opaque download bytes, not a
- * media URL or trusted render type. A member can explicitly preview a safe
- * subset in memory after validation; the shared card grants no byte access.
+ * media URL or trusted render type. Members can render a safe subset in
+ * memory after validation; the shared card grants no byte access.
  * Save is still commissioned by the caller (member or owner-audit relay).
  *
  * `displayName` is message content shown to the authorized human as visible
@@ -185,9 +186,15 @@ export function fileView(
 
 export type BridgeRasterMime = "image/png" | "image/jpeg";
 export type BridgeFilePreviewKind = BridgeRasterMime | "markdown" | "text";
+export type BridgePlaybackMime =
+	| "audio/mpeg"
+	| "audio/wav"
+	| "video/mp4"
+	| "video/webm";
+export type BridgeByteViewKind = BridgeFilePreviewKind | BridgePlaybackMime;
 
 export function isBridgeRaster(
-	kind: BridgeFilePreviewKind,
+	kind: BridgeByteViewKind,
 ): kind is BridgeRasterMime {
 	return kind === "image/png" || kind === "image/jpeg";
 }
@@ -222,6 +229,66 @@ export function filePreviewKind(
 	return !suffix || PREVIEW_TEXT_SUFFIX.test(suffix) ? "text" : null;
 }
 
+const PLAYBACK_SUFFIX = new Map<string, BridgePlaybackMime>([
+	["mp3", "audio/mpeg"],
+	["wav", "audio/wav"],
+	["mp4", "video/mp4"],
+	["webm", "video/webm"],
+]);
+
+/** An affordance only. The byte relay provides no render MIME for files. */
+export function filePlaybackKind(
+	file: BridgeFileDescriptor,
+): BridgePlaybackMime | null {
+	if (
+		!file.id ||
+		fileView(file) !== "available" ||
+		(file.fileClass !== "other" && file.fileClass !== "")
+	)
+		return null;
+	const suffix = file.displayName?.toLowerCase().match(FILE_NAME_SUFFIX)?.[1];
+	return suffix ? (PLAYBACK_SUFFIX.get(suffix) ?? null) : null;
+}
+
+/** The member relay caps native images at 5 MiB. Keep the same unattended
+ * budget for generic rasters; the explicit file route still permits 25 MiB. */
+export const BRIDGE_AUTO_RASTER_MAX_BYTES = 5 * 1024 * 1024;
+export function canAutoReadRaster(file: BridgeFileDescriptor): boolean {
+	return (
+		Number.isSafeInteger(file.size) &&
+		file.size > 0 &&
+		file.size <= BRIDGE_AUTO_RASTER_MAX_BYTES
+	);
+}
+
+/** Compare the private contents of a binding, not its React identity. Even a
+ * descriptor rename must invalidate an in-flight read, but the name can never
+ * be part of a reconciliation key (React can write keys to diagnostics). */
+export function sameBridgeFile(
+	a: BridgeFileDescriptor,
+	b: BridgeFileDescriptor,
+) {
+	return (
+		a.id === b.id &&
+		a.fileClass === b.fileClass &&
+		a.size === b.size &&
+		a.state === b.state &&
+		a.expiresAt === b.expiresAt &&
+		a.displayName === b.displayName
+	);
+}
+
+/** A repeated wire ID is still the same route, not a separate attachment.
+ * Keep its first position and descriptor; never create a second source for it. */
+export function uniqueBridgeIds<T extends { id: string }>(rows: readonly T[]) {
+	const seen = new Set<string>();
+	return rows.filter(({ id }) => {
+		if (seen.has(id)) return false;
+		seen.add(id);
+		return true;
+	});
+}
+
 export type BridgeGalleryImage =
 	| { key: string; source: "attachment"; id: string }
 	| {
@@ -239,8 +306,8 @@ export function bridgeGalleryKey(
 	return `${source}:${id}`;
 }
 
-/** Native tiles are shown before file cards. Preserve each list's wire order,
- * and don't count metadata-only, expired, or non-image rows as slides. */
+/** Native images precede generic images, preserving each list's wire order.
+ * Metadata-only, expired and non-image rows do not become slides. */
 export function memberImageGallery(
 	attachments: readonly BridgeAttachmentDescriptor[],
 	files: readonly BridgeFileDescriptor[],
@@ -279,11 +346,31 @@ export function memberImageGallery(
  * never explained beyond "unavailable" (the D7 rule images already follow).
  */
 export type BridgeFileSaveFailure = "unavailable" | "too_large" | "failed";
-export function fileSaveFailure(status: number | null): BridgeFileSaveFailure {
+export function fileSaveFailure(
+	status: number | null,
+	code?: unknown,
+): BridgeFileSaveFailure {
 	if (status === 413) return "too_large";
+	if (
+		code === DESKTOP_REFUSAL_CODE.noCredential ||
+		code === DESKTOP_REFUSAL_CODE.planeClosed ||
+		code === DESKTOP_REFUSAL_CODE.refused
+	)
+		return "unavailable";
 	if (status === null || status === 408 || status === 429 || status >= 500)
 		return "failed";
 	return "unavailable";
+}
+
+/** The wire name is already cleaned. Strip spoofing controls again at the
+ * presentation boundary without applying filesystem-only Save substitutions. */
+export function cleanBridgeFileLabel(name: string): string {
+	return Array.from(stripFormatCharacters(name), (character) => {
+		const code = character.codePointAt(0) ?? 0;
+		return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : character;
+	})
+		.join("")
+		.trim();
 }
 
 /* Characters no desktop file system takes in a name (controls handled apart). */

@@ -1,0 +1,53 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"audit_kind": "independent translation delta audit, PR damianvtran/local-operator-ui#2313 round 2 (last-report detached note)",
+	"locale": "ru",
+	"namespace": "ui.chat.sidebar_notes",
+	"pr": 2313,
+	"date": "2026-12-10",
+	"head": "27ab227dbcbc",
+	"instance": "f5c18ccd7111-pr2313-r2-ru",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"role": "independent i18n auditor (lopdev team); not the translator",
+		"model": "anthropic/claude-opus-5-5",
+		"independence": "Session f5c18ccd7111 (i18n-auditor, lopdev team), served model anthropic/claude-opus-5-5 per this session's harness system prompt, no fallback. Translator: agent coder (commit 27ab227dbc); the auditor did not write or edit these strings. Judged by reasoning against English, the context sidecar, the render sites, the core glossary and the locale style guide; no MT used.",
+		"instance": "f5c18ccd7111-pr2313-r2-ru"
+	},
+	"translator": {
+		"agent": "coder"
+	},
+	"model": "anthropic/claude-opus-5-5",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audited_values": {
+		"ui.chat.sidebar_notes.remote_team_detached_last_report": "{device}: по последним данным, команда не прикреплена",
+		"ui.chat.sidebar_notes.remote_team_detached": "{device}: команда не прикреплена"
+	},
+	"verdict": "Clean. Changed remote_team_detached '{device}: команда не прикреплена' is the round-1 proposal: fallback now 'другое устройство: команда не прикреплена' (no case break) and 'прикреплена' matches 'Прикрепить команду'; round-1 MINOR+NIT resolved. New '{device}: по последним данным, команда не прикреплена': 'по последним данным' is the standard last-known qualifier, comma after the parenthetical phrase correct, same colon form.",
+	"checks": {
+		"placeholders": "both keys carry exactly one {device} argument, same as English; each value parses (@formatjs/icu-messageformat-parser) and formats with intl-messageformat for the locale with device='cloud-node-1' and with the locale's remote_another_device fallback",
+		"key_parity": "key set of the locale file equals en/ui.chat.sidebar_notes.json",
+		"plurals": "none in English or the target; none expected",
+		"register": "lowercase status clause, no full stop, as the context sidecar requires; the sr-only list joiner is listSeparator(), not part of the value",
+		"bidi_controls": "no U+200E/U+200F/U+202A-202E/U+2066-2069 in either value",
+		"tooling": "at 27ab227dbcbc: run-desktop-tests.mjs ur-activation 3/3, bidi-isolation 18/18, rtl-code-tokens 6/6, locale-parity 45/45; ledger-check failed only on the 21 stale ui.chat.sidebar_notes findings this audit binds; catalogue gates re-run after binding",
+		"meaning_basis": "chat-remote.ts remoteTeamDetachedClause: remote_team_detached when remoteTeamStateIsCurrent(row) (owner answering and live_state non-empty), else remote_team_detached_last_report (link_down, reachable false, peer_reach not-attempted/unknown, or stored session). The new key must read as the device's last-known report of the team binding, not a present-tense claim and not a network state.",
+		"width": "tooltip and flyout lines are block spans that wrap (no truncation); new values 21-60 characters vs English 44"
+	},
+	"references": {
+		"glossary": "damianvtran/local-operator i18n/glossary.md sha256 ef07b446668778822d0ff4dcd7b380543456ddf7b08e060dce5818cb8fd6fdcd",
+		"style_guide": "damianvtran/local-operator i18n/style-guides/ru.md sha256 97e41ced06d41df40d7f71b6609d43147b4af04f92bc15a9a40c662bb252a465"
+	},
+	"binding": "sha256 of on-disk bytes in the feat/team-attached-badge worktree at 27ab227dbcbc (clean tree): target src/i18n/catalogues/ru/ui.chat.sidebar_notes.json c633b5b179b9444ed32c46f86540342d91a8fba47c79156a3d96d449352aad62; English src/i18n/catalogues/en/ui.chat.sidebar_notes.json 3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9; context 3921e8e504d270e32de7ed7647b51824614a04906e02291a5b81c190696bf487. Key set equals English.",
+	"scope": "PR #2313 r2 (289558fc448d..27ab227dbcbc): new key ui.chat.sidebar_notes.remote_team_detached_last_report and the changed ru remote_team_detached; other keys unchanged since round-1 receipt f5c18ccd7111-pr2313-ru (now superseded). Static linguistic/mechanical audit; no rendered-fit sign-off.",
+	"en_sha256": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9",
+	"context_sha256": "3921e8e504d270e32de7ed7647b51824614a04906e02291a5b81c190696bf487",
+	"target_sha256": "c633b5b179b9444ed32c46f86540342d91a8fba47c79156a3d96d449352aad62",
+	"sha256": {
+		"ru": "c633b5b179b9444ed32c46f86540342d91a8fba47c79156a3d96d449352aad62",
+		"en": "3da6c2a50a4fd0ed40d52ebd43c8d611a440b509c3053fc196d671164a37fab9"
+	}
+}

@@ -74,6 +74,27 @@ export type IntegrationDocument = Omit<McpCatalog, "servers"> & {
 	servers: IntegrationRow[];
 };
 
+/**
+ * A UI guard for observable row changes, not a backend declaration ID.
+ * Changes to unprojected fields (such as auth headers) can still look identical.
+ */
+export function visibleIntegrationIdentity(row: IntegrationRow): string {
+	return JSON.stringify([
+		row.id,
+		row.name,
+		row.scope,
+		row.source.kind,
+		row.source.path,
+		row.source.owned_scope,
+		row.transport,
+		row.endpoint.command,
+		row.endpoint.url,
+		row.endpoint.endpoint_redacted,
+		row.auth.kind,
+		row.auth.secret_refs.map(({ id }) => id).sort(),
+	]);
+}
+
 /* ------------------------------------------------------------------ copy */
 
 /** "1 tool", "12 tools" - the walk's "1 tools available" (N1) was this. */

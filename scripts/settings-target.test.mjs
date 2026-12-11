@@ -68,6 +68,7 @@ test("every old page section id resolves to the panel that now holds it", () => 
 		providers: "models",
 		"model-settings": "models",
 		integrations: "integrations",
+		plugins: "integrations",
 		radient: "account",
 		"agent-messages": "agent-messages",
 		backend: "advanced",
@@ -206,6 +207,17 @@ test("hrefs parse and round-trip", () => {
 	assert.deepEqual(parseSettingsHref("?filter=web&setting="), {
 		filter: "web",
 	});
+	assert.equal(isSettingsHref("#/plugins?mcp=linear"), true);
+	assert.equal(isSettingsHref("/plugins/other"), false);
+	for (const path of [
+		"/plugins?mcp=linear",
+		"/settings?section=plugins&mcp=linear",
+		"/settings?section=integrations&mcp=linear",
+	]) {
+		const parsed = parseSettingsHref(path);
+		assert.equal(parsed.mcp, "linear");
+		assert.equal(resolveSettingsPanel(parsed, "general"), "integrations");
+	}
 	assert.deepEqual(parseSettingsHref("/settings?mcp=reauth%20hubspot"), {
 		mcp: "reauth hubspot",
 	});

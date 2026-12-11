@@ -26,19 +26,19 @@
 		"length": "",
 		"note": "Switches this conversation back to asking before each tool; the opposite of auto.",
 		"placeholders": {},
-		"role": "link under an approval request, shown while the session is on auto, that turns approval prompts back on",
+		"role": "button under an approval request, shown while the session is on auto, that turns approval prompts back on",
 		"tone": "short imperative, sentence case, no trailing period"
 	},
 	"ui.chat.approval.escape.always_ask_scope": {
 		"length": "2-4 words",
-		"note": "Says the 'Always ask' link changes only this conversation, not every session; it sits next to the all-sessions link.",
+		"note": "Says the 'Always ask' button changes only this conversation, not every session; it sits next to the all-sessions button.",
 		"placeholders": {},
-		"role": "tooltip on the 'Always ask' link under an approval request",
+		"role": "tooltip on the 'Always ask' button under an approval request",
 		"tone": "plain, no trailing period"
 	},
 	"ui.chat.approval.escape.ask_saved": {
 		"length": "",
-		"note": "The pending request is still unanswered; keep that clause.",
+		"note": "The pending request is still unanswered; keep that fact in a separate sentence without a long dash.",
 		"placeholders": {},
 		"role": "status after the session was switched back to asking",
 		"tone": "plain statement"
@@ -47,7 +47,7 @@
 		"length": "",
 		"note": "Names two typed terminal commands, /approvals auto and /new; keep them exactly as written. Do not translate them.",
 		"placeholders": {},
-		"role": "inline note on an approval request, shown in place of the two set-auto links when the conversation holds a teammate agent's message and auto cannot be turned on from the desktop",
+		"role": "inline note on an approval request, shown in place of the two auto-approve buttons when the conversation holds a teammate agent's message and auto cannot be turned on from the desktop",
 		"tone": "two short plain sentences, each ending with a full stop"
 	},
 	"ui.chat.approval.escape.default_saved": {
@@ -73,13 +73,13 @@
 			"mode": "the already-localized mode name (Auto or Ask)"
 		},
 		"role": "line on an approval request naming the effective mode when it comes from the global default",
-		"tone": "short label, em dash, source; ends with a full stop"
+		"tone": "short label, then the source in parentheses or equivalent local punctuation; no long dash"
 	},
 	"ui.chat.approval.escape.guardrails_note": {
 		"length": "one line",
 		"note": "'guardrail' = the user's protective rules that block tool calls; 'dangerous-delete review' = the built-in review of destructive deletes. Auto mode does not disable either.",
 		"placeholders": {},
-		"role": "quiet note under the approval-mode links explaining what auto does not switch off",
+		"role": "quiet note under the approval-mode buttons explaining what auto does not switch off",
 		"tone": "reassuring, factual"
 	},
 	"ui.chat.approval.escape.not_changed": {
@@ -96,7 +96,7 @@
 			"mode": "the already-localized mode name (Auto or Ask)"
 		},
 		"role": "line on an approval request naming the effective mode when it is fixed for this run",
-		"tone": "short label, em dash, source; ends with a full stop"
+		"tone": "short label, then the source in parentheses or equivalent local punctuation; no long dash"
 	},
 	"ui.chat.approval.escape.session_override": {
 		"length": "",
@@ -105,7 +105,7 @@
 			"mode": "the already-localized mode name (Auto or Ask)"
 		},
 		"role": "line on an approval request naming the effective mode when this conversation overrides the default",
-		"tone": "short label, em dash, source; ends with a full stop"
+		"tone": "short label, then the source in parentheses or equivalent local punctuation; no long dash"
 	},
 	"ui.chat.approval.escape.session_override_of": {
 		"length": "",
@@ -115,27 +115,27 @@
 			"globalMode": "the already-localized global mode name"
 		},
 		"role": "line on an approval request naming the effective mode, the override, and the global mode it overrides",
-		"tone": "short label, em dash, source; ends with a full stop"
+		"tone": "short label, then the source in parentheses or equivalent local punctuation; no long dash"
 	},
 	"ui.chat.approval.escape.session_saved": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",
 		"placeholders": {},
 		"role": "status after switching this conversation to automatic approvals while a request is still open",
-		"tone": "one sentence with an em dash, ends with a full stop"
+		"tone": "two short sentences; no long dash"
 	},
 	"ui.chat.approval.escape.set_all": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",
 		"placeholders": {},
-		"role": "link under an approval request that makes automatic approvals the default for every conversation",
+		"role": "button under an approval request that makes automatic approvals the default for every conversation",
 		"tone": "short imperative, sentence case, no trailing period"
 	},
 	"ui.chat.approval.escape.set_session": {
 		"length": "",
 		"note": "'auto' refers to the Auto mode name.",
 		"placeholders": {},
-		"role": "link under an approval request that switches this conversation to automatic approvals (no prompts)",
+		"role": "button under an approval request that switches this conversation to automatic approvals (no prompts)",
 		"tone": "short imperative, sentence case, no trailing period"
 	},
 	"ui.chat.approval.escape.unchanged": {
@@ -149,14 +149,14 @@
 	},
 	"ui.chat.approval.mode.ask": {
 		"length": "",
-		"note": "Used inside sentences such as 'Approvals: Ask — global default.'",
+		"note": "Used in sentences such as 'Approvals: Ask (global default).'",
 		"placeholders": {},
 		"role": "name of the approval mode where the agent asks before each action",
 		"tone": "one word"
 	},
 	"ui.chat.approval.mode.auto": {
 		"length": "",
-		"note": "Used inside sentences such as 'Approvals: Auto — global default.'",
+		"note": "Used in sentences such as 'Approvals: Auto (global default).'",
 		"placeholders": {},
 		"role": "name of the approval mode where the agent runs actions without asking",
 		"tone": "one word"

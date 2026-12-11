@@ -1,0 +1,113 @@
+{
+	"schema": 1,
+	"namespace": "ui.plugins",
+	"status": "second-independent-audit-clean",
+	"date": "2026-12-10",
+	"scope": "Independent audit of 22 additions and the revised Google verification notice in ui.plugins. The other 20 values were read as terminology/context and verified unchanged from base.",
+	"reviewed_worktree_base": "7215553743a0c6bc76c03cc5be2cbf515814230d",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "ed03ecae059e",
+		"model": "openai/gpt-6.2-sol",
+		"independence": "This is the second audit, not a reuse of translation job b7ac0b70478a or first audit job 7b31e582e2e3. No ledger, product or catalogue edits."
+	},
+	"translation": {
+		"path": "i18n/audits/evidence/desktop-plugins-directory-refresh-7215553743a0-translation.json",
+		"sha256": "65086f77c4efdb1ca4cb984c4df40b52881bcb7f63bee5be33b6de68550a5cad"
+	},
+	"first_audit": {
+		"path": "i18n/audits/evidence/desktop-plugins-directory-refresh-91c471ffb42b-manifest.json",
+		"sha256": "fb70e66b5df96fbe631b38f4fae8008fd610236f7eb05aabac8ab47b1c8c0608"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.plugins.json",
+		"sha256": "f2c32d1195348776348e6fc9c526c1c55cd93e87911a88fe6d8d4e4a28a3a902"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.plugins.context.json",
+		"sha256": "df23e5786f165b3d0810c5a3f6f2ae75e2a20b58cc0deafa800a88a6d10ca2a1"
+	},
+	"targets": [
+		{
+			"locale": "es",
+			"target": {
+				"path": "src/i18n/catalogues/es/ui.plugins.json",
+				"sha256": "affef057eb342748c66d82be1380466259227ca2b62a88b1ca811aa1f57db52a"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-es.json",
+				"sha256": "7f76b8b643db021e57a14a0e7a94284b1af5e25f56461d9e994838e5bec4ed87"
+			}
+		},
+		{
+			"locale": "fr",
+			"target": {
+				"path": "src/i18n/catalogues/fr/ui.plugins.json",
+				"sha256": "6b86ddc7e80eb48b474fd1d621e6ef9b251a47f505fc1caa8ccb0f9513d30963"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-fr.json",
+				"sha256": "ea3c362b824668b550147d9b6775af7ca38fc1286a94c8e8a0f4060788ce017b"
+			}
+		},
+		{
+			"locale": "hi",
+			"target": {
+				"path": "src/i18n/catalogues/hi/ui.plugins.json",
+				"sha256": "1dd100a0445dcd6f73df1d0341fd6ba6f409ee863a7dd7bf2e770c061b933850"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-hi.json",
+				"sha256": "6d7336f904867d62bcbdbe9b48056c88dc0ab13519820787bfd3c5bf063a56b0"
+			}
+		},
+		{
+			"locale": "ru",
+			"target": {
+				"path": "src/i18n/catalogues/ru/ui.plugins.json",
+				"sha256": "c25dda1cee36988eee93196c8357d5697da750b53dac5a1237f77d1fcd66a1ee"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-ru.json",
+				"sha256": "6765840bc59931b26c326577a7e8d6f94f29626d787de048587e9c67d5aee70f"
+			}
+		},
+		{
+			"locale": "ur",
+			"target": {
+				"path": "src/i18n/catalogues/ur/ui.plugins.json",
+				"sha256": "2731c125e6eacfaac970a35227ef21c59dbe1ae2fb6eb20add4a8756d678f7f0"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-ur.json",
+				"sha256": "4addd3fe0beee96ea850e6931e0d87b5a7b7a22c941822a27fcf9eb4e3858374"
+			}
+		},
+		{
+			"locale": "vi",
+			"target": {
+				"path": "src/i18n/catalogues/vi/ui.plugins.json",
+				"sha256": "8bcb198618084bb5e27c352bd5e9b576b46a726ee4df0dcb8ecdca5e79fc81e1"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-vi.json",
+				"sha256": "7fdb84fc34280d3323580f4f66579ac3b51d818c50410668f4d909b837cca61a"
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"target": {
+				"path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+				"sha256": "03035062db67fd66cb9a318765895cf5485be4d6acac2f8ad600d5a73201af1e"
+			},
+			"receipt": {
+				"path": "i18n/receipts/ed03ecae059e-zh-CN.json",
+				"sha256": "a69c110907e4140d10a56cd65b38c1dfddfcf7acc6fdd3399a57922107317981"
+			}
+		}
+	],
+	"rendered_fit": {
+		"status": "pending",
+		"note": "This receipt covers source and copy only. No numeric maxCells/maxChars in this sidecar. Browser/Electron fit is for the designer on the pushed head."
+	}
+}

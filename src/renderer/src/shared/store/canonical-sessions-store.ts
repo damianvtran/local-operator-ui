@@ -26,6 +26,8 @@ import {
  */
 import {
 	type ConversationInputState,
+	composerHasUnsentPayload,
+	hasPendingAttachmentIntake,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -85,6 +87,10 @@ import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
 import { draftModelForWire } from "../../features/chat/draft-selection";
+import {
+	sameDraftTarget,
+	targetDraftEntryKey,
+} from "../../features/chat/draft-target-entry";
 import {
 	type FailureCause,
 	failureCauseOf,
@@ -5208,8 +5214,11 @@ type CanonicalSessionsState = {
 	 * field too), so that shape is closed in the same commit.
 	 */
 	validatingSessionId: string | null;
-	/** A close handoff needs positive proof for its own switch, not a cleared gate. */
-	sessionValidationReceipt: { ticket: object; confirmed: boolean } | null;
+	/** A draft handoff needs its own stream receipt, not just a cleared send gate. */
+	sessionValidationReceipt: {
+		ticket: object;
+		status: "pending" | "confirmed" | "refused";
+	} | null;
 	/**
 	 * A pin press that did not survive, held until the user presses again.
 	 *
@@ -5729,9 +5738,14 @@ type CanonicalSessionsState = {
 	 *
 	 * The window's only positive bound now - see `validatingSessionId`. Guarded
 	 * on the id, so a snapshot belonging to an abandoned target cannot vouch for
-	 * the session the user is actually on.
+	 * the session the user is actually on. A setup handoff additionally requires
+	 * the current stream to verify the target's identity; chat liveness alone
+	 * can release the normal send gate, but cannot confirm the handoff receipt.
 	 */
-	confirmSessionLive: (sessionId: string | null) => void;
+	confirmSessionLive: (
+		sessionId: string | null,
+		verifiedSessionId?: string | null,
+	) => void;
 	/**
 	 * The validation window's NEGATIVE bound: the session's own stream answered
 	 * 404, so the conversation is gone. Tombstones it (`forgetSession`) and closes
@@ -5743,6 +5757,11 @@ type CanonicalSessionsState = {
 	 * `missing` state rather than rewriting the catalogue.
 	 */
 	confirmSessionMissing: (sessionId: string | null) => void;
+	/** A terminal stream failure or the end of the waiting caller's own attempt. */
+	endSessionValidation: (
+		ticket: object,
+		outcome: "refused" | "released",
+	) => void;
 	/**
 	 * The operator's own gesture: "I am looking at this conversation now".
 	 *
@@ -5960,13 +5979,15 @@ type CanonicalSessionsState = {
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
-	 * Re-stage the pane's ACTIVE draft under a picked identity, carrying the
-	 * box's text across the key flip. See the action's own comment for why the
-	 * flip is a remount and why the text has to move with it (issue #780).
-	 * `undefined` re-stages a bare (default-agent) draft: the New chat header's
-	 * target chip offers "Default agent" as a way back from a picked identity.
+	 * Change the active unsent draft's recipient in place. Only a blank, unused
+	 * box may reopen a saved draft. An explicit `carry` replaces the command with
+	 * its remaining text. An undefined target selects the default agent; null
+	 * means the edit was refused.
 	 */
-	restageDraft: (target: ChatTarget | undefined, carry?: string) => string;
+	restageDraft: (
+		target: ChatTarget | undefined,
+		carry?: string,
+	) => string | null;
 	/**
 	 * The missing-session notice's way out: a fresh new chat, carrying the box the
 	 * dead conversation still held.
@@ -5980,13 +6001,8 @@ type CanonicalSessionsState = {
 	 * new-chat composer, or it is discarded" is a rule about the DRAFT, so it
 	 * lives where drafts and their composer rows already meet.
 	 *
-	 * THE MOVE IS THE WHOLE-ROW ONE (`returnInFlight`), not the text-only flip
-	 * `restageDraft` performs (agent review round 1, R1-1): the box holds chips as
-	 * well as words (`inputByConversation[key].attachments`), and a reader whose
-	 * file followed them to a dead conversation would lose it while the words came
-	 * home. The same primitive carries the retired-draft payload, so "the user's
-	 * payload" answers with one list everywhere. It is a MOVE: the source row is
-	 * deleted, which is what clears the old key.
+	 * `returnInFlight` hands back a send claim from the dead conversation. A
+	 * recipient change on an unsent draft leaves its composer row in place.
 	 *
 	 * AND IT CLEARS THE SELECTION (QA round 1, Q1). Staging alone left
 	 * `activeSessionId` (and the route) naming the dead conversation, so a reload
@@ -6736,33 +6752,34 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-/**
- * Move the composer's TEXT from one identity to another, once.
- *
- * THE ONE EXPRESSION for a key flip that must not lose what the user typed
- * (issue #780): the box's value lives under the identity the pane carried, and a
- * flip to a new identity is a remount that reads the NEW key. `carry` is text the
- * caller has already decided survives the gesture (a picker's spliced tail);
- * absent, the box as it stands is carried. A move, never a copy - the source is
- * cleared, so the old key cannot resurrect the words if it is ever opened again
- * (`openDraft`). The target is written only when there is something to write, so
- * a gesture with an empty box does not materialise a row for the new key.
- *
- * TEXT ONLY, deliberately: this is the picker/re-stage flip, where the caller
- * hands over words and the box follows the same draft. A gesture that promises
- * the whole box - the missing notice's way out - uses the store's own
- * whole-row move (`returnInFlight`, see `startNewChat`) rather than growing a
- * second payload rule here (agent review round 1, R1-1).
- */
-function carryComposerText(
-	from: string | null | undefined,
-	to: string,
-	carry?: string,
-): void {
-	const input = useConversationInputStore.getState();
-	const text = carry ?? (from ? input.getCurrentInput(from) : "");
-	if (text) input.setComposerText(to, text);
-	if (from && from !== to) input.setComposerText(from, "");
+function hasDraftChoices(draft: ChatDraft | undefined): boolean {
+	return !!(draft?.model !== undefined || draft?.peer || draft?.temporary);
+}
+
+function canRetargetDraft(
+	draft: ChatDraft | undefined,
+	input: ConversationInputState | undefined,
+): draft is ChatDraft {
+	// Leave send claims and credential-capture text with their owner.
+	return (
+		!!draft &&
+		!(
+			draft.sessionId ||
+			draft.pending ||
+			draft.earlyAdmitted ||
+			draft.admissionAttempted ||
+			input?.inFlight ||
+			input?.volatilePendingText
+		)
+	);
+}
+
+function hasDraftRetry(draft: ChatDraft | undefined): boolean {
+	return !!(
+		draft?.error ||
+		draft?.submittedText !== undefined ||
+		draft?.undelivered
+	);
 }
 
 /**
@@ -8993,21 +9010,42 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * unconditionally here would let an abandoned target's own snapshot vouch
 			 * for a window the user is no longer waiting in.
 			 */
-			confirmSessionLive: (sessionId) => {
+			confirmSessionLive: (sessionId, verifiedSessionId) => {
 				const state = get();
-				if (!sessionId || state.validatingSessionId !== sessionId) return;
-				const receipt = state.sessionValidationReceipt;
+				if (!sessionId) return;
+				const receipt =
+					verifiedSessionId === sessionId &&
+					state.activeSessionId === sessionId &&
+					!state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				const windowOpen = state.validatingSessionId === sessionId;
+				if (!windowOpen && receipt?.status !== "pending") return;
 				set({
-					validatingSessionId: null,
-					sessionValidationReceipt: receipt && { ...receipt, confirmed: true },
+					...(windowOpen ? { validatingSessionId: null } : {}),
+					...(receipt?.status === "pending"
+						? { sessionValidationReceipt: { ...receipt, status: "confirmed" } }
+						: {}),
 				});
 			},
 			confirmSessionMissing: (sessionId) => {
-				if (!sessionId || get().validatingSessionId !== sessionId) return;
+				const state = get();
+				if (!sessionId) return;
+				const receipt =
+					state.activeSessionId === sessionId && !state.activeDraftKey
+						? state.sessionValidationReceipt
+						: null;
+				if (state.validatingSessionId !== sessionId) {
+					if (receipt) get().endSessionValidation(receipt.ticket, "refused");
+					return;
+				}
 				set({
 					validatingSessionId: null,
-					sessionValidationReceipt: null,
-					...forgetSession(get(), sessionId),
+					sessionValidationReceipt: receipt && {
+						...receipt,
+						status: "refused",
+					},
+					...forgetSession(state, sessionId),
 				});
 				/*
 				 * A conversation this window's own stream reported gone must not keep a
@@ -9016,6 +9054,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * notice for a screen the header calls a new chat.
 				 */
 				get().retireDraftsForSession(sessionId);
+			},
+			endSessionValidation: (ticket, outcome) => {
+				const receipt = get().sessionValidationReceipt;
+				if (receipt?.ticket !== ticket || receipt.status === outcome) return;
+				set({
+					sessionValidationReceipt:
+						outcome === "refused" ? { ...receipt, status: outcome } : null,
+				});
 			},
 			rearmReadAck: (sessionId) => {
 				set((state) => ({
@@ -9317,10 +9363,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * a log; `useCompletionView` is the only reader.
 				 */
 				if (get().activeSessionId === sessionId && !get().activeDraftKey) {
-					// An explicit repeat selection replaces a close intent even though it
-					// does not reopen the send gate or restart the stream.
-					if (get().sessionValidationReceipt)
-						set({ sessionValidationReceipt: null });
+					// A handoff on the active pane still needs its stream's answer. An
+					// ordinary repeat selection supersedes it without reopening the gate.
+					if (validationTicket || get().sessionValidationReceipt)
+						set({
+							sessionValidationReceipt: validationTicket
+								? { ticket: validationTicket, status: "pending" }
+								: null,
+						});
 					get().rearmReadAck(sessionId);
 					return true;
 				}
@@ -9375,7 +9425,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					activeDraftKey: null,
 					validatingSessionId: sessionId,
 					sessionValidationReceipt: validationTicket
-						? { ticket: validationTicket, confirmed: false }
+						? { ticket: validationTicket, status: "pending" }
 						: null,
 					error: null,
 					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
@@ -9383,9 +9433,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {
-				const stable =
-					!fresh && target ? `draft:${target.kind}:${target.name}` : null;
-				const key = stable ?? `draft:${crypto.randomUUID()}`;
+				const key =
+					!fresh && target
+						? targetDraftEntryKey(get().drafts, target)
+						: `draft:${crypto.randomUUID()}`;
 				const existing = get().drafts[key];
 				/*
 				 * A NEW-CHAT PRESS IS NOT A CONVERSATION, WHICH IS THE WHOLE DEFECT THIS
@@ -9468,47 +9519,49 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}));
 				return key;
 			},
-			/*
-			 * RE-STAGE THE PANE'S DRAFT UNDER A PICKED IDENTITY, CARRYING THE BOX'S
-			 * TEXT (issue #780).
-			 *
-			 * The same act the sidebar's "New chat with <team>" performs through
-			 * `stageDraft({kind, name})` — with one addition the picking pane forces:
-			 * the user is standing ON a draft, mid-composition, and the stage flips
-			 * the pane's identity (`draft:<uuid>` -> `draft:<kind>:<name>`), which is
-			 * a REMOUNT. The composer reads its text from `conversation-input-store`
-			 * under the NEW key, so prose left behind under the old one would vanish
-			 * from the box at the exact moment the user picks their team — the text
-			 * is where it was, but the pane is not (`panelIdentityFor`, "THE FLIP IS
-			 * A REMOUNT").
-			 *
-			 * `carry` is the text the CALLER has already decided survives the
-			 * gesture: the composer's pick splices the command token out and passes
-			 * the rest, the dispatcher passes the tail of `/team <name> <tail>`.
-			 * `undefined` (the picker dialog's pick, which never re-parses the
-			 * draft) carries the box as it stands. The store does not parse drafts.
-			 *
-			 * The source row's text is CLEARED — a move, not a copy: leaving the
-			 * old key holding a token whose command has just been consumed would
-			 * resurrect it the next time that key is opened (`openDraft`). A row the
-			 * stage REUSES (`draft:<kind>:<name>` already exists) keeps its own text
-			 * when nothing is carried, and is overwritten only by text the user is
-			 * looking at right now.
-			 */
 			restageDraft: (target, carry) => {
-				const from = get().activeDraftKey;
-				/*
-				 * NO TARGET IS A FRESH BARE DRAFT, never the source row reused: a
-				 * bare draft's key is a `draft:<uuid>` mint, and `stageDraft()` with
-				 * no target mints one, so "back to the default agent" lands on a row
-				 * that carries no `target` and the first send creates a default
-				 * session (`sessions.create` omits `target`).
-				 */
-				const key = get().stageDraft(target);
-				// The flip is a remount; `carryComposerText` is the one expression that
-				// moves the box with it (its own note carries the why and the source's
-				// clear).
-				carryComposerText(from, key, carry);
+				const state = get();
+				const key = state.activeDraftKey;
+				if (!key) return null;
+				const source = state.drafts[key];
+				const input = useConversationInputStore.getState();
+				const row = input.inputByConversation[key];
+				if (!canRetargetDraft(source, row)) return null;
+
+				if (!sameDraftTarget(source.target, target)) {
+					// A genuinely untouched box may reopen the target's saved draft.
+					// A file picker/read can already own this key before a chip exists.
+					if (
+						target &&
+						carry === undefined &&
+						!hasDraftChoices(source) &&
+						!hasDraftRetry(source) &&
+						!source.warmId &&
+						!draftWarmInFlight.has(key) &&
+						!composerHasUnsentPayload(row) &&
+						!hasPendingAttachmentIntake(key)
+					) {
+						const savedKey = targetDraftEntryKey(state.drafts, target);
+						const saved = state.drafts[savedKey];
+						const savedRow = input.inputByConversation[savedKey];
+						if (
+							canRetargetDraft(saved, savedRow) &&
+							!hasPendingAttachmentIntake(savedKey) &&
+							(hasDraftChoices(saved) || composerHasUnsentPayload(savedRow))
+						)
+							return state.stageDraft(target);
+					}
+
+					// The target changes the create and warm bodies, not the logical
+					// draft. History and async attachment writers keep using `key`.
+					state.updateDraft(key, {
+						target,
+						createRequestId: crypto.randomUUID(),
+						draftRequestId: crypto.randomUUID(),
+						warmId: undefined,
+					});
+				}
+				if (carry !== undefined) input.setComposerText(key, carry);
 				return key;
 			},
 			startNewChat: (from) => {

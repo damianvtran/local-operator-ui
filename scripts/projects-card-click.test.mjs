@@ -113,7 +113,7 @@ const PROJECT = {
 	milestones_total: 5,
 };
 
-export function mount(container) {
+export function mount(container, overrides) {
 	/* A counter, not a spy library: the assertions are about how many
 	 * navigations a press performs. */
 	const calls = { open: 0, edit: 0, del: 0, move: 0 };
@@ -139,7 +139,7 @@ export function mount(container) {
 				MemoryRouter,
 				null,
 				createElement(ProjectBoard, {
-					projects: [PROJECT],
+					projects: [{ ...PROJECT, ...overrides }],
 					nowMs: Date.now(),
 					onOpen: () => {
 						calls.open += 1;
@@ -190,10 +190,10 @@ const MENU = '[aria-label="Actions for payments-migration"]';
 const SESSIONS = '[data-project-sessions="p1"]';
 
 /** Mount the board on its own host and return the handles the tests drive. */
-async function open() {
+async function open(overrides) {
 	const host = document.createElement("div");
 	document.body.append(host);
-	const handle = await act(() => mount(host));
+	const handle = await act(() => mount(host, overrides));
 	const card = () => host.querySelector(CARD);
 	const press = async (el) => {
 		assert.ok(el, "the harness must find the element it presses");
@@ -223,6 +223,29 @@ async function open() {
 			host.remove();
 		},
 	};
+}
+
+for (const { status, stale } of [
+	{ status: "active", stale: false },
+	{ status: "done", stale: false },
+	{ status: "active", stale: true },
+]) {
+	test(`an unreported ${status} project displays exactly the daemon's stale flag (${stale})`, async () => {
+		const view = await open({ status, progress_stale: stale });
+		try {
+			const card = view.card();
+			assert.ok(card, "the board renders the project");
+			assert.ok(
+				[...card.querySelectorAll("span")].some(
+					(span) => span.textContent === "no progress",
+				),
+				"the progress row still announces the missing report",
+			);
+			assert.equal(Boolean(card.querySelector('[aria-label="Stale"]')), stale);
+		} finally {
+			await view.unmount();
+		}
+	});
 }
 
 test("a press anywhere on the card opens it, exactly once per press", async () => {

@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "date": "2026-12-10",
+  "status": "audited-source-only",
+  "scope": "One new localized inline message when setup cannot replace the chief of staff’s existing draft. Prior keys were checked for retention. No rendering or authorization claim.",
+  "reviewed_worktree_base": "88ffcfade1d1d468835e892f8d8c4506b448ec8f",
+  "namespace": "ui.plugins",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "source": {
+    "path": "src/i18n/catalogues/en/ui.plugins.json",
+    "sha256": "25fdebae1f123fadc648bfbed9e636a5393ef1d8d60d165d796f078f443587d9"
+  },
+  "context": {
+    "path": "src/i18n/catalogues/en/ui.plugins.context.json",
+    "sha256": "faa59e52add4eaa0bea2198fe6eb2a3d847f2cd813e42bc5875bb2c171f5a054"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "5543c4340c6d",
+    "model": "openai/gpt-6.2-sol"
+  },
+  "records": [
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-fr",
+      "locale": "fr",
+      "receipt": "i18n/receipts/c883d6779282-fr.json",
+      "receipt_sha256": "5db1913d198662d9f085c692025ad0bb500eee317d2d975e5cc893f5a4a531ac",
+      "target_sha256": "b78ce907e12f6d951e93ccedbe0336152c1d6d1ae5da3b063887e2e0c1256e64",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-es",
+      "locale": "es",
+      "receipt": "i18n/receipts/c883d6779282-es.json",
+      "receipt_sha256": "703352772a1509843b5e658c0d0fd71f1c366b15578985f29fe2ccf43503d495",
+      "target_sha256": "7dc3d15c2810b099696302e4a1204069e0fa02f399de7c4812ae93f3e93440f5",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-zh-CN",
+      "locale": "zh-CN",
+      "receipt": "i18n/receipts/c883d6779282-zh-CN.json",
+      "receipt_sha256": "204034288e2156990592b72363dd66dae54d8f49dcf1c14c7b0d74061b6040be",
+      "target_sha256": "380643986668686a0bc49b604f11c0bee5fa9a7d9ae5d942370640c56683bc2a",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-ru",
+      "locale": "ru",
+      "receipt": "i18n/receipts/c883d6779282-ru.json",
+      "receipt_sha256": "bbffafbf7dec5020da1cc8e2445c26c32431d1e327b1d5bd81d2be55d2b09484",
+      "target_sha256": "6a439858b405df8531941dee5ad7e02f8b462de701c1bafb6a676e4a9982e001",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-vi",
+      "locale": "vi",
+      "receipt": "i18n/receipts/c883d6779282-vi.json",
+      "receipt_sha256": "35e7eacae2f5fda0cb96eb7b2f21f4808004a456e275613bd677aa1d44b04f69",
+      "target_sha256": "0c3e78000a118e9c5dec861d12321442047973419752029dfa120820b9db0e29",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-ur",
+      "locale": "ur",
+      "receipt": "i18n/receipts/c883d6779282-ur.json",
+      "receipt_sha256": "a35ff2b70135cfc49b45ab288dbb65ff47a068be11dd775bf55ba33592f9e821",
+      "target_sha256": "7ae864964254d64a2d7cf30f9bb149e8fc892d5c4fe07d997bec03c1383f4bc9",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    },
+    {
+      "agent": "reviewer",
+      "session": "c883d6779282",
+      "model": "openai/gpt-6.2-sol",
+      "instance": "c883d6779282-hi",
+      "locale": "hi",
+      "receipt": "i18n/receipts/c883d6779282-hi.json",
+      "receipt_sha256": "8c7d856244af68bb72f4eec50e05419f48f401ffe499229853c44837d477b5d5",
+      "target_sha256": "097f9c6719617699986ba40fba55397c7a999367adb2c9815e0024da5a86884a",
+      "result": "clean",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "finding_ids": []
+    }
+  ]
+}

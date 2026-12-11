@@ -835,10 +835,7 @@ export const Filtered: Story = {
 		return <Ground />;
 	},
 	play: async () => {
-		await userEvent.type(
-			await screen.findByLabelText("Search integrations"),
-			"n",
-		);
+		await userEvent.type(await screen.findByLabelText("Search plugins"), "n");
 	},
 };
 
@@ -848,10 +845,7 @@ export const FilteredEmpty: Story = {
 		return <Ground />;
 	},
 	play: async () => {
-		await userEvent.type(
-			await screen.findByLabelText("Search integrations"),
-			"zzz",
-		);
+		await userEvent.type(await screen.findByLabelText("Search plugins"), "zzz");
 	},
 };
 

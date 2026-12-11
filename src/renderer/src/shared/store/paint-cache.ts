@@ -68,7 +68,42 @@ import {
 	type TranscriptState,
 	dropLiveRecords,
 } from "@features/chat/canonical/transcript-reducer";
-import type { CanonicalFrontendState } from "../../../../shared/desktop-session-contract";
+import type {
+	CanonicalFrontendState,
+	DesktopDisplayMode,
+	DesktopHistoryPage,
+} from "../../../../shared/desktop-session-contract";
+
+export type HistoryProjection =
+	| "raw"
+	| "open-frame"
+	| `condensed:${DesktopDisplayMode}:${"hide" | "show"}`;
+
+/** Only the negotiation bits that can change which history rows exist. */
+export function requestedHistoryProjection(options: {
+	openFrame?: boolean;
+	condensed?: boolean;
+	displayMode?: DesktopDisplayMode;
+	hideCrossSession?: boolean;
+}): HistoryProjection {
+	if (options.condensed)
+		return `condensed:${options.displayMode ?? "by-turn"}:${options.hideCrossSession ? "hide" : "show"}`; // i18n: ignore internal transcript projection cache key; never shown
+	return options.openFrame ? "open-frame" : "raw";
+}
+
+/** A capability/request is not proof that the owner returned that shape. */
+export function deliveredHistoryProjection(
+	page: DesktopHistoryPage,
+	requested: HistoryProjection,
+): HistoryProjection | null {
+	if (page.condensed === true && page.condensed_state !== "unsupported") {
+		// The body certifies condensation; only the matching request names its mode/filter.
+		return requested !== "raw" && requested !== "open-frame" ? requested : null;
+	}
+	return page.runs_state && page.runs_state !== "unsupported"
+		? "open-frame"
+		: "raw";
+}
 
 /**
  * Total bytes across every cached conversation.
@@ -121,6 +156,7 @@ export const PINNED_SCROLL: PaintedScroll = { pinned: true };
 
 export type PaintedConversation = {
 	transcript: TranscriptState;
+	projection: HistoryProjection | null;
 	/** `Date.now()` at write, for eviction order and for a test to read. */
 	savedAt: number;
 	/** The reader's place; see `PaintedScroll`. */
@@ -260,6 +296,8 @@ export type PaintedConversation = {
 	 * `open{gap: false, delta_resumed: true}` without waiting for a full snapshot.
 	 */
 	deltaResumeEligible?: boolean;
+	/** Verified identity travels only with paint eligible for a zero-snapshot resume. */
+	verifiedSessionId?: string;
 	/** Whether the facade was `cold` when `cachedFrontend` was captured. */
 	cachedCold?: boolean;
 	/**
@@ -364,6 +402,7 @@ export function canDeltaResumePaint(
 ): boolean {
 	return (
 		cached != null &&
+		cached.projection !== null &&
 		cached.deltaResumeEligible === true &&
 		cached.cachedFrontend != null &&
 		typeof cached.streamEpoch === "string" &&
@@ -738,6 +777,8 @@ export function writePaint(
 	sessionId: string,
 	input: {
 		transcript: TranscriptState;
+		/** Null when the retained rows do not prove a single projection. */
+		projection?: HistoryProjection | null;
 		/** The call ids still waiting on a label read; see `owedLabels`. */
 		owedLabels?: ReadonlySet<string>;
 		/**
@@ -788,6 +829,7 @@ export function writePaint(
 		 * (e.g. leaving mid-attach or while the stream's live updates are paused).
 		 */
 		deltaResumeEligible?: boolean;
+		verifiedSessionId?: string | null;
 		/** Whether the session facade was `cold` when this paint was captured. */
 		cachedCold?: boolean;
 		/**
@@ -872,6 +914,7 @@ export function writePaint(
 	};
 	const entry: Entry = {
 		transcript,
+		projection: input.projection === undefined ? "raw" : input.projection,
 		savedAt: Date.now(),
 		bytes,
 		/*
@@ -940,6 +983,11 @@ export function writePaint(
 			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
 			: {}),
 		...(canDeltaResume ? { deltaResumeEligible: true } : {}),
+		...(canDeltaResume &&
+		input.verifiedSessionId === sessionId &&
+		sanitizedFrontend?.session_id === sessionId
+			? { verifiedSessionId: sessionId }
+			: {}),
 		...(deltaResumeBaseline !== null ? { deltaResumeBaseline } : {}),
 		...(input.cachedCold === true ? { cachedCold: true } : {}),
 	};
@@ -1016,6 +1064,31 @@ function retainedScroll(
 /** The cached paint for `sessionId`, or null. Does not change eviction order. */
 export function readPaint(sessionId: string): PaintedConversation | null {
 	return cache.get(sessionId) ?? null;
+}
+
+export function readCompatiblePaint(
+	sessionId: string | undefined,
+	projection: HistoryProjection,
+): PaintedConversation | null {
+	const cached = sessionId ? readPaint(sessionId) : null;
+	return cached?.projection === projection ? cached : null;
+}
+
+/** Call with the same compatible paint used for rows, never an independent cursor. */
+export function readPaintCursor(cached: PaintedConversation | null): {
+	epoch: string;
+	afterSeq: number;
+	deltaResume?: boolean;
+} | null {
+	return typeof cached?.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached.lastSeq === "number"
+		? {
+				epoch: cached.streamEpoch,
+				afterSeq: cached.lastSeq,
+				...(canDeltaResumePaint(cached) ? { deltaResume: true } : {}),
+			}
+		: null;
 }
 
 /**

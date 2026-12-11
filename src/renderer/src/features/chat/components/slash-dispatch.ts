@@ -250,8 +250,14 @@ type SlashDispatchOptions = {
  * and the composer must keep the text so the user can shorten it and try again -
  * the same contract `use-message-input.ts:167` states for messages, where
  * admission and not the keypress is what retires a draft.
+ * `draft-applied` means the store already replaced the command with its tail,
+ * which may be empty. The composer observes that write rather than clearing it.
  */
-export type SlashDispatchOutcome = "not-a-command" | "consumed" | "retained";
+export type SlashDispatchOutcome =
+	| "not-a-command"
+	| "consumed"
+	| "retained"
+	| "draft-applied";
 
 /**
  * The catalogue row for a destination, or a stand-in where the catalogue has none.
@@ -1388,9 +1394,8 @@ export function useSlashDispatch({
 				 * The remaining text is a MESSAGE for the team, exactly as it is on
 				 * a session (`/team engineering write the docs` — the tail becomes
 				 * the first message's draft); the name is the first token, the same
-				 * split `name_argument` publishes. The composer clears the line on
-				 * `consumed`, so the tail is WRITTEN to the re-staged draft here,
-				 * or it would be lost in that clear.
+				 * split `name_argument` publishes. The same draft stays mounted, so
+				 * the store owns the tail write and the composer must not clear it.
 				 *
 				 * Keyed on the ROW's `draftIdentity` opt-in, not on the
 				 * destination string and not on `destinationNeedsSession` below:
@@ -1463,13 +1468,13 @@ export function useSlashDispatch({
 					const argument = args.trim();
 					const name = argument.split(SEPARATOR_RUN)[0] ?? "";
 					if (name) {
-						useCanonicalSessionsStore
+						const key = useCanonicalSessionsStore
 							.getState()
 							.restageDraft(
 								{ kind: draftKind, name },
 								argument.slice(name.length).trim(),
 							);
-						return "consumed";
+						return key ? "draft-applied" : "retained";
 					}
 				}
 				/*

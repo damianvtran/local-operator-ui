@@ -1631,14 +1631,12 @@ export const SettingsPage: FC = () => {
 				</SettingsPanel>
 
 				<SettingsPanel id="integrations" active={panel === "integrations"}>
-					{/*
-					 * MCP management replaced the Google OIDC cards: the section
-					 * negotiates the `mcp` capability itself and reads the active
-					 * canonical session, so it renders unconditionally here.
-					 */}
+					{/* The controller negotiates catalogue and MCP routes independently. */}
 					<McpManagementSection
 						sessionId={activeSessionId ?? undefined}
-						highlightServer={mcpTarget}
+						home={request?.mcpHome}
+						highlightServer={panel === "integrations" ? mcpTarget : undefined}
+						requestNonce={request?.nonce}
 					/>
 				</SettingsPanel>
 

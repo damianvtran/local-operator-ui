@@ -8,7 +8,7 @@ import { build } from "esbuild";
  * The component, the drag layer and the stories all compose these functions,
  * so this is where the layout invariants are checked rather than in a rendered
  * frame: every one of them is a statement the renderer is allowed to rely on
- * (all ten ids, no duplicates, one fold, unavailable rows staying put). The
+ * (all known ids, no duplicates, one fold, unavailable rows staying put). The
  * bundle is the same mechanism `library-model.test.mjs` uses - esbuild over the
  * real TypeScript, so a signature change breaks this suite instead of drifting
  * behind a hand-copied fixture.
@@ -54,7 +54,8 @@ const DEFAULT_VISIBLE = [
 	"agents",
 	"browser",
 ];
-const DEFAULT_MORE = ["schedules", "team-bridge", "agent-hub", "mesh"];
+const LEGACY_MORE = ["schedules", "team-bridge", "agent-hub", "mesh"];
+const DEFAULT_MORE = [...LEGACY_MORE, "plugins"];
 // The arrangement every user had before the addendum - a stored file written
 // by an earlier build looks like this, minus the id it never knew.
 const PRE_NOTIFICATIONS_VISIBLE = [
@@ -71,12 +72,13 @@ const layout = (visible, more) => ({ visible, more });
 
 test("the id tuple is the wire vocabulary, grown only at its end", () => {
 	// Wire order, not display order: core validates the same tuple and both
-	// sides only append. `notifications` is LAST on the wire even though it
-	// renders second - the display default is a separate rank.
+	// sides only append. Notifications renders second, although it was added
+	// near the end of the wire tuple. Plugins was appended after it.
 	assert.deepEqual(SIDEBAR_DESTINATION_IDS, [
 		...PRE_NOTIFICATIONS_VISIBLE,
 		...PRE_NOTIFICATIONS_MORE,
 		"notifications",
+		"plugins",
 	]);
 	// ...and the default layout names exactly those ids, once each.
 	assert.deepEqual(
@@ -132,7 +134,7 @@ test("sanitize re-inserts a missing id at its default position", () => {
 		custom,
 		layout(
 			["browser", "aida", "notifications", "library", "projects", "agents"],
-			["schedules", "team-bridge", "agent-hub", "mesh"],
+			DEFAULT_MORE,
 		),
 	);
 });
@@ -159,7 +161,7 @@ test("an existing stored layout gains Notifications under Aida and keeps Schedul
 				"schedules",
 				"browser",
 			],
-			PRE_NOTIFICATIONS_MORE,
+			[...PRE_NOTIFICATIONS_MORE, "plugins"],
 		),
 	);
 	// Without Aida stored at all, it still leads the visible region's remainder.
@@ -184,15 +186,33 @@ test("stripUnadvertisedIds removes a gated id only when its feature is absent", 
 		"agents",
 		"browser",
 	]);
-	assert.deepEqual(old.more, DEFAULT_MORE);
-	// A backend that advertises it receives the layout unchanged.
-	const current = stripUnadvertisedIds(
-		value,
-		(feature) => feature === "notifications",
-	);
+	assert.deepEqual(old.more, LEGACY_MORE);
+	// A backend that advertises both receives the layout unchanged.
+	const current = stripUnadvertisedIds(value, () => true);
 	assert.deepEqual(current, value);
 	// Never mutates its input.
 	assert.deepEqual(value, layout(DEFAULT_VISIBLE, DEFAULT_MORE));
+});
+
+test("Plugins upgrades and old-engine saves preserve the supplied layout order", () => {
+	const oldEngineLayout = layout(
+		[...DEFAULT_VISIBLE].reverse(),
+		[...LEGACY_MORE].reverse(),
+	);
+	const upgraded = sanitizeSidebarLayout(oldEngineLayout);
+	assert.deepEqual(
+		upgraded,
+		layout(oldEngineLayout.visible, [...oldEngineLayout.more, "plugins"]),
+	);
+
+	const moved = moveToRegion(upgraded, "plugins", "visible");
+	assert.deepEqual(sanitizeSidebarLayout(moved), moved);
+	const oldEngine = (feature) => feature === "notifications";
+	assert.deepEqual(stripUnadvertisedIds(moved, oldEngine), oldEngineLayout);
+	assert.deepEqual(
+		stripUnadvertisedIds(DEFAULT_SIDEBAR_LAYOUT, oldEngine),
+		layout(DEFAULT_VISIBLE, LEGACY_MORE),
+	);
 });
 
 test("sanitize puts a missing id back in its DEFAULT region", () => {
@@ -279,7 +299,7 @@ test("moveWithinRegion swaps rendered neighbours inside one region", () => {
 	// The regions are independent: moving the first visible id up is a boundary.
 	assert.equal(moveWithinRegion(value, "aida", -1, ALL), null);
 	assert.equal(moveWithinRegion(value, "browser", 1, ALL), null);
-	assert.equal(moveWithinRegion(value, "mesh", 1, ALL), null);
+	assert.equal(moveWithinRegion(value, "plugins", 1, ALL), null);
 	assert.equal(moveWithinRegion(value, "schedules", -1, ALL), null);
 });
 
@@ -324,12 +344,18 @@ test("moveToRegion appends across the fold", () => {
 		"team-bridge",
 		"agent-hub",
 		"mesh",
+		"plugins",
 		"browser",
 	]);
 
 	const toVisible = moveToRegion(value, "team-bridge", "visible");
 	assert.deepEqual(toVisible.visible, [...DEFAULT_VISIBLE, "team-bridge"]);
-	assert.deepEqual(toVisible.more, ["schedules", "agent-hub", "mesh"]);
+	assert.deepEqual(toVisible.more, [
+		"schedules",
+		"agent-hub",
+		"mesh",
+		"plugins",
+	]);
 });
 
 test("placeInRegion inserts before a rendered row across the boundary", () => {
@@ -350,7 +376,7 @@ test("placeInRegion inserts before a rendered row across the boundary", () => {
 		"agents",
 		"browser",
 	]);
-	assert.deepEqual(placed?.more, ["schedules", "agent-hub", "mesh"]);
+	assert.deepEqual(placed?.more, ["schedules", "agent-hub", "mesh", "plugins"]);
 
 	// Insertion goes before the anchor's STORED index, so an unavailable row
 	// between the previous rendered row and the anchor keeps its slot.

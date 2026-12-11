@@ -1,0 +1,25 @@
+{
+  "auditor": "reviewer",
+  "instance": "c46112a3c6bf-ur",
+  "session": "c46112a3c6bf",
+  "model": "openai/gpt-6.2-sol",
+  "independent": true,
+  "translator": {"agent": "i18n-translator", "session": "ee117a9e26e0", "model": "openai/gpt-6.2-sol", "provenance": "task brief"},
+  "date": "2026-12-10",
+  "locale": "ur",
+  "namespace": "ui.plugins",
+  "status": "passed",
+  "scope": "Round 2 source-only: working-tree addition of ui.plugins.setup_with_chief and its translator context. No native or visual sign-off.",
+  "base_head": "699b6fe8eebf9f51fa9e9a3b5d0469f3101082a8",
+  "paths": {"en": "src/i18n/catalogues/en/ui.plugins.json", "context": "src/i18n/catalogues/en/ui.plugins.context.json", "ur": "src/i18n/catalogues/ur/ui.plugins.json"},
+  "sha256": {"en": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5", "context": "29076ef1f222c292b23e305b04e558a7523eb80fa5a181ec61a8d4858f049914", "ur": "d7da97c7e5a967a946f965286edfbd2bcdc5008b9f0b28b8f0f96e9c34187ef7"},
+  "guides": {"repo": "local-operator", "revision": "b42471d3935cb7e95d64428af27c32626665f4c0", "glossary": "i18n/glossary.md", "style": "i18n/style-guides/ur.md"},
+  "retained": {"locale_messages": 44, "english_messages": 44, "context_entries": 44, "previous_receipt": "i18n/receipts/c883d6779282-ur.json"},
+  "message": "{name} کے ساتھ سیٹ اپ کریں",
+  "formatter": {"entry": "src/i18n/messages.ts", "runtime": "Node v24.22.1, in-memory source bundle", "samples": {"Aida": "Aida کے ساتھ سیٹ اپ کریں", "Zoë 李": "Zoë 李 کے ساتھ سیٹ اپ کریں", "Мария": "Мария کے ساتھ سیٹ اپ کریں", "نور Aida": "نور Aida کے ساتھ سیٹ اپ کریں"}, "missing_name": "returns ui.plugins.setup_with_chief", "isolation_observed": {"Aida": "\u2068Aida\u2069 کے ساتھ سیٹ اپ کریں", "Zoë 李": "\u2068Zoë 李\u2069 کے ساتھ سیٹ اپ کریں"}},
+  "audit_notes": [
+    "کے ساتھ follows the name in logical order and preserves ‘with’; the respectful کریں matches the Urdu guide, and سیٹ اپ agrees with the adjacent Urdu setup label. No manual bidi controls in the NFC catalogue string.",
+    "One plain ICU argument {name}. All four raw outputs keep the exact name bytes. The production formatter added FSI/PDI around the Aida and Zoë 李 arguments without changing their bytes; this is a logical-text check, not a visual RTL claim. Prior English, locale, and context entries match the prior receipt-bound bytes except for the new-entry separator."
+  ],
+  "findings": []
+}
