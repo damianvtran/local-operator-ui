@@ -21,7 +21,10 @@ export function DirectorySearch({
 	inputRef?: React.Ref<HTMLInputElement>;
 }) {
 	return (
-		<div className="flex min-w-[min(100%,15rem)] flex-1 items-center rounded-sm bg-sunken focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-1">
+		<div
+			data-glass-well=""
+			className="flex min-w-[min(100%,15rem)] flex-1 items-center rounded-sm bg-sunken focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-1"
+		>
 			<Search
 				aria-hidden="true"
 				className="ms-2.5 size-4 shrink-0 text-ink-dim"

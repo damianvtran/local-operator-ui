@@ -915,7 +915,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 								<legend className="sr-only">
 									{t("ui.hub.pages.scope_legend")}
 								</legend>
-								<div className="flex flex-wrap gap-0.5 rounded-md bg-sunken p-0.5">
+								<div
+									data-glass-well=""
+									className="flex flex-wrap gap-0.5 rounded-md bg-sunken p-0.5"
+								>
 									{[
 										{
 											value: PUBLIC_SCOPE,

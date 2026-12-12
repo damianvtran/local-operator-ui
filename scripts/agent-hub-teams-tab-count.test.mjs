@@ -641,6 +641,20 @@ test("the public Teams tab counts total_records, not the page's rows", async () 
 			3,
 			"the page really holds fewer rows than the total it reports",
 		);
+		// Glass targets the element painting the sunken fill, not the input inside it.
+		const { document } = mounted.dom.window;
+		assert.ok(
+			document.querySelector(
+				'.bg-sunken[data-glass-well] > [data-testid="agent-hub-public-teams-search"]',
+			),
+			"the search well follows canvas glass",
+		);
+		assert.ok(
+			document.querySelector(
+				'[data-testid="agent-hub-public-teams-signed-out"] button.bg-sunken[data-glass-well]',
+			),
+			"the signed-out settings action follows canvas glass",
+		);
 		assert.equal(
 			mounted.publicTeamReads.length,
 			1,
@@ -721,6 +735,10 @@ test("the count follows the scope chip, and each scope is one read", async () =>
 			'[data-testid="agent-hub-scope-org-org-1"]',
 		);
 
+		assert.ok(
+			orgChip.parentElement.matches(".bg-sunken[data-glass-well]"),
+			"the scope track follows canvas glass",
+		);
 		await click(mounted.dom, orgChip);
 		await settle(
 			() => tabCount(mounted.dom, "teams") === "2",

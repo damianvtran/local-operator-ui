@@ -233,7 +233,12 @@ export const PublicTeamsLibrary: FC<{
 					<span className="text-meta text-ink-dim">
 						{t("ui.hub.pages.teams.sign_in")}
 					</span>
-					<Button variant="tonal" size="sm" onClick={onOpenSettings}>
+					<Button
+						data-glass-well=""
+						variant="tonal"
+						size="sm"
+						onClick={onOpenSettings}
+					>
 						{t("ui.hub.teams.public.open_settings")}
 					</Button>
 				</div>
@@ -322,6 +327,7 @@ export const PublicTeamsLibrary: FC<{
 							<Button
 								size="sm"
 								variant="tonal"
+								data-glass-well=""
 								onClick={() => handleSearchChange("")}
 							>
 								{t("ui.hub.pages.clear.search")}
@@ -443,6 +449,7 @@ const PublicTeamRow: FC<{
 				actions={
 					<Button
 						ref={pullButtonRef}
+						data-glass-well=""
 						variant="tonal"
 						size="sm"
 						onClick={() => onPull(team)}
@@ -467,7 +474,12 @@ const PublicTeamRow: FC<{
 								{failureBody}
 							</output>
 							{openSettings && (
-								<Button size="sm" variant="tonal" onClick={openSettings}>
+								<Button
+									data-glass-well=""
+									size="sm"
+									variant="tonal"
+									onClick={openSettings}
+								>
 									{t("ui.hub.teams.public.open_settings")}
 								</Button>
 							)}
