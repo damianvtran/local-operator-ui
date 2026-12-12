@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "视频已排队",
+    "ui.media_jobs.video.unavailable": "视频状态不可用",
+    "ui.media_jobs.video.stop_requested": "已请求停止生成视频。视频仍可能生成完毕并产生费用。",
+    "ui.media_jobs.music.save_failed": "未能保存音频。请查看音乐生成状态以取回音频，无需再次付费。",
+    "ui.media_jobs.stop_requested": "已请求停止。提供商仍可能完成这项任务并收取费用。"
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "other",
+      "text": "0条音轨可播放，共0条"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "other",
+      "text": "0条音轨可播放，共1条"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "1条音轨可播放，共2条"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "2条音轨可播放，共3条"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "3条音轨可播放，共5条"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "4条音轨可播放，共21条"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "5条音轨可播放，共22条"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "1条音轨可播放，共1.5条"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "other",
+      "text": "2条音轨可播放，共1,000,000条"
+    }
+  ]
+}

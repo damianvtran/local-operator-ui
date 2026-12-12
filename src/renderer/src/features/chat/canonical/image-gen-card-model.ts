@@ -78,7 +78,12 @@
  * result's own content either way.
  */
 
-import { soundCostCaption } from "./sound-cost-caption";
+import { mediaJobId } from "../components/trace/tool-result-details";
+import {
+	type MediaCost,
+	mediaCost,
+	soundCostCaption,
+} from "./sound-cost-caption";
 export { soundCostCaption } from "./sound-cost-caption";
 import {
 	type SoundBatchItem,
@@ -103,9 +108,7 @@ export type ImageGenToolRecord = Extract<TranscriptRecord, { kind: "tool" }>;
  * `source_image_path` argument, and `generate_altered_image` will NOT exist.
  * The video phase adds the second member (contract §1.0): `generate_video`
  * registers a detached `AsyncJob` and returns a receipt in milliseconds, so
- * its card paints only the submit-to-receipt frames (the minutes-long motif is
- * the run-details Jobs row and the completion row, §5.4) — but it is the same
- * card, and THIS is the one edit that routes it there.
+ * the receipt hands off from the in-turn card to the detached Jobs lifecycle.
  *
  * The video member is a named constant because exactly one string may spell
  * it: the set routes the card, and `isVideoGenTool` below is the material
@@ -152,6 +155,49 @@ export function isImageGenTool(toolName: string): boolean {
 /** Whether a tool call is the video lane's generating call. */
 export function isVideoGenTool(toolName: string): boolean {
 	return toolName === VIDEO_GEN_TOOL_NAME;
+}
+
+/** A successful registration, not the generation itself. Both the fold and
+ * the card must agree on this handoff. A legacy result with inline bytes,
+ * a refused call or another tool's job_id stays on its original path. */
+export function videoJobIdOf(record: ImageGenToolRecord): string | null {
+	const details = record.details;
+	return isVideoGenTool(record.toolName) &&
+		record.phase === "done" &&
+		!record.isError &&
+		!record.stopped &&
+		!record.neverSent &&
+		!record.notRunKind &&
+		!record.notRunReason &&
+		!record.images?.length &&
+		details?.stage === "queued" &&
+		!details.__fault
+		? mediaJobId(details.job_id)
+		: null;
+}
+
+export type VideoJob = {
+	id: string;
+	estimate: MediaCost | null;
+	preview: string;
+};
+
+// This snippet also goes to the confirmation and screen reader. Use only
+// plain words, never a URL, path, grant or the serialized argument bundle.
+// Keep the original job id visible even for identical or truncated prompts.
+function videoPreview(args: ImageGenToolRecord["args"]): string {
+	for (const value of [args?.prompt, args?.filename]) {
+		if (typeof value !== "string") continue;
+		const excerpt = value
+			.split(/\s+/u, 16)
+			.filter(
+				(word) =>
+					/^[\p{L}\p{N}\p{M}.,'’!()_-]+$/u.test(word) && !/^www\./i.test(word),
+			)
+			.join(" ");
+		if (excerpt) return Array.from(excerpt).slice(0, 80).join("");
+	}
+	return "";
 }
 
 /**
@@ -378,6 +424,7 @@ const NO_PROGRESS: ImageGenProgress = Object.freeze({
 export type ImageGenCardView =
 	| {
 			state: "queued";
+			videoJob?: VideoJob;
 			/**
 			 * Which artifact this call will produce. Carried on the queued arm so a
 			 * queued SOUND can draw its own seat (`SoundGeneratingTile`'s queued
@@ -494,6 +541,7 @@ export type ImageGenCardView =
 	  }
 	| {
 			state: "cancelled";
+			notRun?: true;
 			material?: ImageGenMaterial;
 			batch?: SoundBatchItem[] | null;
 			batchSummary?: string;
@@ -607,6 +655,27 @@ export function imageGenCardView(
 	 * cancelled line branches on it (see `ImageGenCancelFact`).
 	 */
 	const cancel = cancelFact(record.details);
+	// The material field also selects a stopped sound tile and its extra
+	// billing note. A single audio stop already has its own wire receipt;
+	// keep that path intact while distinguishing non-audio fallback copy.
+	const stopMaterial = !sound || batch ? { material } : {};
+	// A synthetic skip survives replay as __fault, not a start timestamp.
+	// An actual stop can also lack a timestamp, so require positive evidence.
+	if (
+		!sound &&
+		(record.details?.__fault === "skipped" ||
+			record.notRunKind === "skipped" ||
+			record.notRunKind === "aborted" ||
+			(record.neverSent && !record.notRunReason))
+	) {
+		return {
+			state: "cancelled",
+			material,
+			notRun: true,
+			generating: false,
+			message: record.notRunReason ?? record.output,
+		};
+	}
 	/*
 	 * ARM 1, the interrupts. `stopped` is the call that was running when the
 	 * turn was aborted; `skipped`/`aborted` are the harness's verdicts that the
@@ -617,12 +686,12 @@ export function imageGenCardView(
 	if (record.stopped === true)
 		return {
 			state: "cancelled",
+			...stopMaterial,
 			generating: record.startedAt !== null,
 			message: canonical.error ?? record.output,
 			...(batch
 				? {
 						...batchFields,
-						material,
 						costCaption: soundBatchCostCaption(record.details),
 					}
 				: {}),
@@ -634,7 +703,12 @@ export function imageGenCardView(
 				: {}),
 		};
 	if (record.notRunKind === "skipped" || record.notRunKind === "aborted")
-		return { state: "cancelled", generating: false, message: record.output };
+		return {
+			state: "cancelled",
+			...stopMaterial,
+			generating: false,
+			message: record.output,
+		};
 	/*
 	 * ARM 2, the planning verdicts (`unknown_tool`, `invalid_arguments`,
 	 * `duplicate_id`, `denied`, `gate_failed`): the harness's own reason is the
@@ -659,7 +733,12 @@ export function imageGenCardView(
 	 * restart affordance is the honest one, and no error sentence is invented.
 	 */
 	if (record.neverSent === true)
-		return { state: "cancelled", generating: false, message: record.output };
+		return {
+			state: "cancelled",
+			...stopMaterial,
+			generating: false,
+			message: record.output,
+		};
 	// An all-failed batch is one failed call, but its individual server errors
 	// are still the product. Keep them instead of collapsing to one text blob.
 	if (batch && record.isError)
@@ -704,6 +783,7 @@ export function imageGenCardView(
 		if (canonical.stage === "cancelled" && canonical.errorType === null)
 			return {
 				state: "cancelled",
+				...stopMaterial,
 				/*
 				 * The result calls itself cancelled; whether that was a queued or
 				 * an in-flight stop is the START fact, which the record carries.
@@ -799,6 +879,24 @@ export function imageGenCardView(
 			};
 		}
 		case "done": {
+			const job = videoJobIdOf(record);
+			if (job) {
+				return {
+					state: "queued",
+					material,
+					composing: false,
+					argumentBytes: 0,
+					queuePosition: null,
+					videoJob: {
+						id: job,
+						preview: videoPreview(record.args),
+						estimate: mediaCost(
+							record.details?.estimated_cost_usd,
+							"estimated",
+						),
+					},
+				};
+			}
 			const cost = sound
 				? soundCostCaption(record.details, record.output)
 				: null;

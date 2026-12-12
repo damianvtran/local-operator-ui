@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Video đang chờ xử lý",
+	"ui.media_jobs.video.unavailable": "Không đọc được trạng thái video",
+	"ui.media_jobs.video.stop_requested": "Đã yêu cầu dừng tạo video. Video vẫn có thể được tạo xong và bạn có thể bị tính phí.",
+	"ui.media_jobs.music.partial": "{total, plural, other {{ready, number}/# bản nhạc đã sẵn sàng}}",
+	"ui.media_jobs.music.save_failed": "Không lưu được âm thanh. Kiểm tra trạng thái tạo nhạc để lấy lại âm thanh mà không phải trả tiền lần nữa.",
+	"ui.media_jobs.stop_requested": "Đã yêu cầu dừng. Nhà cung cấp vẫn có thể hoàn tất yêu cầu và tính phí."
+}

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "locale": "fr",
+  "namespace": "ui.media_jobs",
+  "date": "2026-12-12",
+  "instance": "6730b9e15aff-fr",
+  "auditor": "reviewer",
+  "session": "6730b9e15aff",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "None observed per reviewer",
+  "independent_from_translator": true,
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "ffb9513ab8b8",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "fallback": "None reported in delegation"
+  },
+  "provenance": "Independent read-only reviewer session 6730b9e15aff, job 5b318b260492. Session 278fc31a19b6 transcribed the verdict from the manager-relayed report and recomputed its nine-file binding. Locale suffix scopes the receipt, not a new reviewer.",
+  "base_revision": "f9bc4c87983990df02e4fcf28f336334acdade93",
+  "scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL.",
+  "keys": [
+    "ui.media_jobs.video.queued",
+    "ui.media_jobs.video.unavailable",
+    "ui.media_jobs.video.stop_requested",
+    "ui.media_jobs.music.partial",
+    "ui.media_jobs.music.save_failed",
+    "ui.media_jobs.stop_requested"
+  ],
+  "paths": {
+    "source": "src/i18n/catalogues/en/ui.media_jobs.json",
+    "context": "src/i18n/catalogues/en/ui.media_jobs.context.json",
+    "target": "src/i18n/catalogues/fr/ui.media_jobs.json"
+  },
+  "source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+  "context_sha256": "d605887ade028621a0780aa9e95eaa68a4d8baa76fffb03157e25e4cf6ba13e3",
+  "target_sha256": "879e17e96249758d851b5569e2d21f8e92ba4c211f16950c45e1b1652a658310",
+  "style_reference": {
+    "repository": "local-operator",
+    "revision": "158fa6cd0d8a35a3190b97c46534753b93919652",
+    "sha256": {
+      "i18n/glossary.md": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "i18n/style-guides/fr.md": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+    }
+  },
+  "status": "passed",
+  "findings": [],
+  "notes": {
+    "review": "All seven translations distinguish pending, unavailable and stop requested. No cancellation or refund promise; recovery without repurchase and both track counts retained.",
+    "limitations": "Financial/safety copy and formatter review only. Not native layout, shaping, billing or provider evidence."
+  },
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/en/ui.media_jobs/6730b9e15aff/record.json",
+      "sha256": "c64acf80c0d6c643abc1155decae721b2ba4cedf53876b9331f45ef5a234ced9",
+      "kind": "Source-only nits and original independent review report binding"
+    }
+  ],
+  "portable_receipt": "i18n/receipts/6730b9e15aff-fr.json"
+}

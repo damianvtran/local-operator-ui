@@ -10,12 +10,12 @@ import { EMPTY_TRANSCRIPT, applyHistoryPage } from "./transcript-reducer";
 import "../../../styles/index.css";
 import toneUrl from "../../../../../../scripts/fixtures/music-tone.mp3?url";
 import type { SubagentRow } from "../components/run-details/run-detail-model";
-import { ConnectedMusicGeneratingCard } from "./music-generating-card";
 import {
-	type MusicJobSettlement,
-	MusicJobsLiveContext,
-	musicGeneratingView,
-} from "./music-generating-model";
+	type MediaJobSettlement,
+	MediaJobsLiveContext,
+} from "./media-job-model";
+import { ConnectedMusicGeneratingCard } from "./music-generating-card";
+import { musicGeneratingView } from "./music-generating-model";
 import { MusicJobMotif } from "./music-job-motif";
 import { type MusicReceipt, musicReceiptOf } from "./music-receipt-model";
 import { MusicResult } from "./music-result";
@@ -303,7 +303,7 @@ const InlineCard = ({
 	job: string;
 	toolName?: string;
 	row?: SubagentRow;
-	settlement?: MusicJobSettlement;
+	settlement?: MediaJobSettlement;
 	rtl?: boolean;
 	/** Run details loaded and the hook's missing-job grace elapsed. */
 	liveLoaded?: boolean;
@@ -316,7 +316,7 @@ const InlineCard = ({
 		liveLoaded,
 	});
 	return (
-		<MusicJobsLiveContext.Provider
+		<MediaJobsLiveContext.Provider
 			value={{
 				rows: new Map<string, SubagentRow>(row ? [[row.id, row]] : []),
 				request: () => undefined,
@@ -326,10 +326,10 @@ const InlineCard = ({
 			<div dir={rtl ? "rtl" : "ltr"}>
 				{view && <ConnectedMusicGeneratingCard view={view} />}
 			</div>
-		</MusicJobsLiveContext.Provider>
+		</MediaJobsLiveContext.Provider>
 	);
 };
-const zeroBilled = (status: string): MusicJobSettlement => ({
+const zeroBilled = (status: string): MediaJobSettlement => ({
 	status,
 	receipt: {
 		attribution: "",

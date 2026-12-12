@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Video queued",
+	"ui.media_jobs.video.unavailable": "Video status unavailable",
+	"ui.media_jobs.video.stop_requested": "Video stop requested. It may still finish and be charged.",
+	"ui.media_jobs.music.partial": "{total, plural, one {{ready, number} of # track ready} other {{ready, number} of # tracks ready}}",
+	"ui.media_jobs.music.save_failed": "Audio couldn’t be saved. Check music status to retrieve it without buying it again.",
+	"ui.media_jobs.stop_requested": "Stop requested. The provider may still finish and charge for this request."
+}

@@ -400,6 +400,8 @@ export type SubagentRow = {
 	 * is withheld rather than guessed onto it.
 	 */
 	jobType: string | null;
+	/** Structured progress, not the human-readable activity or result text. */
+	video?: { job: string; stage: string };
 	music?: {
 		/**
 		 * The music job this row carries (`latest_details.music.job`). Differs
@@ -1498,6 +1500,16 @@ const deriveChild = (
 		label,
 		role,
 		jobType: wireText(job.type) || null,
+		...(wireText(job.type) === "video" &&
+		isRecord(job.latest_details) &&
+		isRecord(job.latest_details.video)
+			? {
+					video: {
+						job: wireText(job.latest_details.video.job),
+						stage: wireText(job.latest_details.video.stage),
+					},
+				}
+			: {}),
 		...(wireText(job.type) === "music" &&
 		isRecord(job.latest_details) &&
 		isRecord(job.latest_details.music)

@@ -268,20 +268,20 @@ import {
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
+import {
+	MediaJobSettlementsContext,
+	jobResultStatus,
+	mediaJobSettlementsOf,
+} from "./media-job-model";
 import { attachedImageLabel, imageLabel, soundLabel } from "./media-label";
 import { jobResultMentionsOutput } from "./mentioned-files";
 import { forkEntryId } from "./message-actions";
 import { AnswerActionRow } from "./message-actions-row";
+import { isMusicGenTool } from "./music-gen-tool";
 import {
 	ConnectedMusicGeneratingCard,
 	useMusicGeneratingView,
 } from "./music-generating-card";
-import {
-	MusicJobSettlementsContext,
-	isMusicGenTool,
-	jobResultStatus,
-	musicJobSettlementsOf,
-} from "./music-generating-model";
 import { MusicResult } from "./music-result";
 import { noticeText } from "./notice-copy";
 import {
@@ -433,6 +433,7 @@ import {
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
+import { VideoResult } from "./video-job-card";
 import { workingActivityHeading } from "./working-line-copy";
 import {
 	type WorkingLineState,
@@ -2831,6 +2832,13 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
+	if (record.video) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<VideoResult receipt={record.video} scope={scope} />
+			</MessageContainer>
+		);
+	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
 	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
@@ -3322,6 +3330,15 @@ const NoticeRow = memo(function NoticeRow({
 }) {
 	useI18nLocale();
 	if (record.kind === "custom") {
+		// The display sentence can contain a failed registration's provider URL.
+		// Only the structured receipt is a player source, even in an open fold.
+		if (record.video) {
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<VideoResult receipt={record.video} scope={scope} />
+				</MessageContainer>
+			);
+		}
 		// Structured hub and Bridge receipts already have dedicated rows. The
 		// remaining receipts include old hub records with no structured payload.
 		if (
@@ -4086,6 +4103,7 @@ function recordHasStatefulLocalState(record: TranscriptRecord): boolean {
 		case "custom":
 			return Boolean(
 				record.music ||
+					record.video ||
 					record.receipt ||
 					(record.level !== "error" && isInternalReceipt(record)),
 			);
@@ -5254,30 +5272,35 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 	function CanonicalTranscript(props: CanonicalTranscriptProps) {
 		/*
-		 * Settled detached jobs by id, for the music generating card: a fact about
+		 * Settled detached jobs by id, for the media generating cards: a fact about
 		 * the LIST (the settlement is a later row), so it is derived once here and
 		 * read by context rather than threaded through every row's memo props.
 		 */
 		const records = props.transcript.records;
 		const prevSettlementsRef = useRef<{
 			records: readonly TranscriptRecord[];
-			settlements: ReturnType<typeof musicJobSettlementsOf>;
+			settlements: ReturnType<typeof mediaJobSettlementsOf>;
 		} | null>(null);
 		const settlements = useMemo(() => {
 			const prev = prevSettlementsRef.current;
 			if (prev !== null && prev.records.length === records.length) {
-				let customChanged = false;
+				let settlementChanged = false;
 				for (let i = 0; i < records.length; i += 1) {
 					const a = prev.records[i];
 					const b = records[i];
 					if (a === b) continue;
-					// Assistant/user text deltas never carry `jobId` settlements.
-					if (a.kind === "custom" || b.kind === "custom") {
-						customChanged = true;
+					// A status call can settle in place without changing list length.
+					if (
+						a.kind === "custom" ||
+						b.kind === "custom" ||
+						(a.kind === "tool" && a.toolName === "video_status") ||
+						(b.kind === "tool" && b.toolName === "video_status")
+					) {
+						settlementChanged = true;
 						break;
 					}
 				}
-				if (!customChanged) {
+				if (!settlementChanged) {
 					prevSettlementsRef.current = {
 						records,
 						settlements: prev.settlements,
@@ -5285,7 +5308,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 					return prev.settlements;
 				}
 			}
-			const next = musicJobSettlementsOf(records);
+			const next = mediaJobSettlementsOf(records);
 			prevSettlementsRef.current = { records, settlements: next };
 			return next;
 		}, [records]);
@@ -5301,11 +5324,11 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 						: null
 				}
 			>
-				<MusicJobSettlementsContext.Provider value={settlements}>
+				<MediaJobSettlementsContext.Provider value={settlements}>
 					<SpeechGateScope>
 						<CanonicalTranscriptPane {...props} />
 					</SpeechGateScope>
-				</MusicJobSettlementsContext.Provider>
+				</MediaJobSettlementsContext.Provider>
 			</ProviderRecoveryContext.Provider>
 		);
 	},

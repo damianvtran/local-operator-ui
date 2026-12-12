@@ -335,7 +335,12 @@ test("the failure pair reads verbatim, the conflict is a receipt, and a plain ca
 				details: canonical({ stage: "cancelled" }),
 			}),
 		),
-		{ state: "cancelled", generating: false, message: "Cancelled" },
+		{
+			state: "cancelled",
+			material: "image",
+			generating: false,
+			message: "Cancelled",
+		},
 	);
 	// An error-shaped result with no canonical payload keeps the old read.
 	assert.deepEqual(imageGenCardView(tool({ isError: true, output: "boom" })), {
@@ -438,12 +443,8 @@ test("a failure carries the error text verbatim, and a verdict keeps its own", (
 test("the interrupted endings map to cancelled, with no text claimed for them", () => {
 	assert.deepEqual(imageGenCardView(tool({ stopped: true })), {
 		state: "cancelled",
-		/*
-		 * The fixture states no `startedAt` and no output, so the stop is a QUEUED
-		 * one with no detail: `generating: false` is what picks the no-charge
-		 * sentence at the card, and `message: null` is what leaves it to fall
-		 * back rather than to claim a detail the record never had.
-		 */
+		// Queued, but not audio: a stop here cannot promise a refund.
+		material: "image",
 		generating: false,
 		message: null,
 	});
@@ -815,6 +816,99 @@ test("the mid-walk note rides under the live body, and the live affordances stay
  * re-spelled anywhere, and that the mount passes a video card no Cancel (R4,
  * contract §4.2).
  */
+
+test("a detached submit is queued, not a completed movie or billed seconds", () => {
+	const record = tool({
+		toolName: "generate_video",
+		durationS: 0.04,
+		details: { job_id: "movie", stage: "queued", estimated_cost_usd: 0.5 },
+	});
+	const view = imageGenCardView(record);
+	assert.equal(view.state, "queued");
+	assert.equal(view.videoJob.id, "movie");
+	const queued = markupOf(view);
+	assert.match(queued, /Video queued/);
+	assert.match(queued, /estimated \$0.5/);
+	assert.doesNotMatch(
+		queued,
+		/Generated video|billed|0.1s|<button|<video|progressbar/,
+	);
+	for (const details of [
+		null,
+		{ job_id: "x" },
+		{ job_id: "  ", stage: "queued" },
+	]) {
+		assert.equal(imageGenCardView({ ...record, details }).state, "done");
+	}
+	assert.equal(imageGenCardView({ ...record, isError: true }).state, "failed");
+});
+
+test("only an explicit never-run fact suppresses the stop warning", () => {
+	for (const toolName of ["generate_video", "generate_image"]) {
+		for (const record of [
+			{ neverSent: true },
+			{ notRunKind: "skipped" },
+			{ stopped: true, details: { __fault: "skipped" } },
+		]) {
+			const html = markupOf(
+				imageGenCardView(
+					tool({ ...record, toolName, startedAt: null, output: null }),
+				),
+			);
+			assert.match(html, /Not run/);
+			assert.doesNotMatch(html, /charge|stop requested/i);
+		}
+	}
+});
+
+test("video costs preserve zero, subprecision amounts and missing estimates", () => {
+	for (const [amount, label] of [
+		[0, "estimated $0"],
+		[0.000001, "estimated &lt;$0.0001"],
+		[null, null],
+		[-1, null],
+	]) {
+		const html = markupOf(
+			imageGenCardView(
+				tool({
+					toolName: "generate_video",
+					args: {
+						prompt: "https://example.org/?grant=private",
+						filename: "boat.mp4",
+					},
+					details: { job_id: "v", stage: "queued", estimated_cost_usd: amount },
+				}),
+			),
+		);
+		assert.match(html, /boat\.mp4/);
+		assert.doesNotMatch(html, /example.org|private/);
+		if (label) assert.ok(html.includes(label));
+		else assert.doesNotMatch(html, /estimated/);
+	}
+});
+
+test("image and video stops never claim audio semantics or a refund", () => {
+	for (const toolName of ["generate_video", "generate_image"]) {
+		for (const startedAt of [null, 100]) {
+			const record = tool({
+				toolName,
+				startedAt,
+				phase: startedAt ? "running" : "queued",
+			});
+			for (const view of [
+				imageGenCardView(record, { stopping: true }),
+				imageGenCardView({ ...record, stopped: true }),
+			]) {
+				const html = markupOf(view);
+				assert.match(html, /stop requested/i);
+				assert.doesNotMatch(
+					html,
+					/audio|not be charged|Checking for settlement|no cancellation endpoint/i,
+				);
+			}
+		}
+	}
+});
 
 test("a video call maps through the same machine, with the material fact derived once", () => {
 	const video = (over = {}) => tool({ toolName: "generate_video", ...over });
