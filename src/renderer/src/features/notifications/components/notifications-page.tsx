@@ -56,11 +56,7 @@ import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client"
 import { formatNumber, formatTime, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import {
-	showErrorToast,
-	showInfoToast,
-	showSuccessToast,
-} from "@shared/utils/toast-manager";
+import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import { useQuery } from "@tanstack/react-query";
 import {
 	Bell,
@@ -156,8 +152,8 @@ import {
 import { NotificationRow } from "./notification-row";
 import { NotificationRowExit } from "./notification-row-exit";
 import { OperationProgressLine } from "./operation-progress-line";
+import { useNotificationUndo } from "./use-notification-undo";
 
-/** The design's Undo window (§ 0.8): 6 s, after which the toast leaves. */
 /*
  * From the model, where it lives so the reel and the transcript drawer's Updates
  * tab share one window (design audit OD3); re-exported for the suites that read
@@ -169,7 +165,7 @@ export { receiptDuration, UNDO_WINDOW_MS };
 /*
  * THE INLINE STATUS LINE IS NOT A PERMANENT RECORD (code round 2, minor 1).
  * It reports work in flight and rows still without a conclusive answer; once
- * the operation settles with nothing unconfirmed the toast is the receipt, and
+ * the operation settles the changed rows or a partial receipt tell the story, and
  * a strip that stayed on screen would read as an action still running. Anything
  * unresolved stays visible, because a lost response is exactly the case where
  * clearing it would imply the rows were untouched.
@@ -349,7 +345,6 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		| null
 	>(null);
 	const previewGeneration = useRef(0);
-	const lastBulkUndo = useRef<{ tokens: string[]; at: number } | null>(null);
 	const [anchorId, setAnchorId] = useState<string | null>(null);
 	const [focusId, setFocusId] = useState<string | null>(null);
 	const [confirmSession, setConfirmSession] = useState<{
@@ -361,6 +356,8 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const [operationProgress, setOperationProgress] =
 		useState<OperationProgress | null>(null);
 	const [operationBusy, setOperationBusy] = useState(false);
+	const { clearUndo, offerUndo, undoLatest, undoControl } =
+		useNotificationUndo(operationBusy);
 	const operationLock = useRef(false);
 	/*
 	 * ROWS MARKED READ STAY ON THE UNREAD FILTER until the next navigation or
@@ -953,15 +950,9 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	 * ONE WRITE PATH with its receipt and Undo (design § 0.8, 6 s). The Undo is
 	 * the inverse verb over EXACTLY the ids the server reported as changed, at
 	 * the revisions the client sent: undismiss/unread are permissive on the
-	 * server (contract § 12 "undo within a window"), so the toast's window is the
+	 * server (contract § 12 "undo within a window"), so the offer window is the
 	 * UI's promise, not a server deadline.
 	 */
-	const lastUndo = useRef<{
-		verb: NotificationsVerb;
-		items: { id: string; revision: number }[];
-		at: number;
-	} | null>(null);
-
 	const writeUndo = useCallback(
 		async (
 			verb: NotificationsVerb,
@@ -970,7 +961,6 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			if (operationLock.current) return;
 			operationLock.current = true;
 			setOperationBusy(true);
-			lastUndo.current = null;
 			let settled: { pending: unknown[]; error?: unknown } | null = null;
 			try {
 				const receipt = await applyNotificationOperation(
@@ -987,11 +977,9 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						for (const token of receipt.changed) next.delete(token.id);
 						return next;
 					});
-				// "Restored" is reserved for a complete, confirmed inverse. Zero or
-				// partial inversions keep the actual three-way receipt visible (R3).
-				if (isCompleteInverse(receipt, undoItems.length))
-					showSuccessToast(t("ui.notifications.toast.undone"));
-				else showInfoToast(operationText(progress));
+				// Only a complete inverse can rely on the rows for feedback.
+				if (!isCompleteInverse(receipt, undoItems.length))
+					showInfoToast(operationText(progress));
 				settled = receipt;
 				/* R7-1: the confirmed ids edit the cached rows in place - no page refetch. */
 				applyConfirmedWrite(
@@ -1017,6 +1005,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				result: Pick<DesktopNotificationsWriteResult, "changed" | "skipped">,
 			) => string | null,
 			ownsLock = false,
+			filteredAsks = 0,
 		) => {
 			if (operationLock.current && !ownsLock) return;
 			operationLock.current = true;
@@ -1024,7 +1013,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			let settled: { pending: unknown[]; error?: unknown } | null = null;
 			// A failed original operation cannot leave a keyboard Undo for work
 			// that was never confirmed. Populate only from actual changed receipts.
-			lastUndo.current = null;
+			clearUndo();
 			try {
 				const snapshot =
 					"items" in target
@@ -1080,14 +1069,6 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 					});
 					setConfirmedReadVersion((version) => version + 1);
 				}
-				const undo = receipt.changed.length
-					? {
-							verb: inverseNotificationVerb(verb),
-							items: receipt.changed,
-							at: Date.now(),
-						}
-					: null;
-				lastUndo.current = undo;
 				const summary = message({
 					changed: receipt.changed.map((token) => token.id),
 					skipped: receipt.skipped,
@@ -1101,31 +1082,15 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				 * `OperationProgressLine` stories photograph.
 				 */
 				const partial = progress.pending > 0 || progress.skipped > 0;
-				/*
-				 * A partial receipt is HELD (design round 1, D2): see `receiptDuration`.
-				 * The Undo window and the toast's lifetime are read from the same value so
-				 * a held receipt's Undo cannot expire underneath it.
-				 */
-				const receiptWindow = receiptDuration(partial);
-				showInfoToast(
+				offerUndo(
 					[summary, partial ? operationText(progress) : null]
 						.filter(Boolean)
 						.join(". "),
-					{
-						duration: receiptWindow,
-						action: undo
-							? {
-									label: t("ui.notifications.toast.undo"),
-									onClick: () => {
-										if (
-											lastUndo.current === undo &&
-											Date.now() - undo.at <= receiptWindow
-										)
-											void writeUndo(undo.verb, undo.items);
-									},
-								}
-							: undefined,
-					},
+					receipt.changed.length
+						? () =>
+								void writeUndo(inverseNotificationVerb(verb), receipt.changed)
+						: null,
+					partial || filteredAsks > 0,
 				);
 				settled = receipt;
 				/* R7-1: the confirmed ids edit the cached rows in place - no page refetch. */
@@ -1146,7 +1111,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				settleOperationProgress(settled, setOperationProgress);
 			}
 		},
-		[client, byId, clearExit, writeUndo, sendWrite],
+		[client, byId, clearExit, writeUndo, sendWrite, clearUndo, offerUndo],
 	);
 
 	const toggleRead = useCallback(
@@ -1204,18 +1169,25 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			setFocusId(next?.id ?? null);
 			if (notificationId && ids.has(notificationId)) navigate("/notifications");
 			clearSelection();
-			runWrite("dismiss", { items: tokens }, tokens, (result) => {
-				const skippedAsks = result.skipped.filter(
-					(entry) => entry.reason === "live_ask",
-				).length;
-				const message = t("ui.notifications.toast.dismissed", {
-					count: result.changed.length,
-				});
-				const stays = asksStaying + skippedAsks;
-				return stays > 0
-					? `${message}. ${t("ui.notifications.select.asks_stay", { count: stays })}`
-					: message;
-			});
+			runWrite(
+				"dismiss",
+				{ items: tokens },
+				tokens,
+				(result) => {
+					const skippedAsks = result.skipped.filter(
+						(entry) => entry.reason === "live_ask",
+					).length;
+					const message = t("ui.notifications.toast.dismissed", {
+						count: result.changed.length,
+					});
+					const stays = asksStaying + skippedAsks;
+					return stays > 0
+						? `${message}. ${t("ui.notifications.select.asks_stay", { count: stays })}`
+						: message;
+				},
+				false,
+				asksStaying,
+			);
 		},
 		[
 			beginExit,
@@ -1484,7 +1456,6 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			if (operationLock.current) return;
 			operationLock.current = true;
 			setOperationBusy(true);
-			lastBulkUndo.current = null;
 			try {
 				const receipts = [];
 				for (const token of tokens)
@@ -1499,9 +1470,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 						0,
 					),
 				};
-				if (receipt.skipped_count === 0)
-					showSuccessToast(t("ui.notifications.toast.undone"));
-				else
+				if (receipt.skipped_count > 0)
 					showInfoToast(
 						t("ui.notifications.bulk.partial", {
 							changed: formatNumber(receipt.changed_count),
@@ -1535,8 +1504,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			}
 			operationLock.current = true;
 			setOperationBusy(true);
-			lastUndo.current = null;
-			lastBulkUndo.current = null;
+			clearUndo();
 			restoreBulkFocus.current = Boolean(
 				document.activeElement?.closest("[data-notifications-page]"),
 			);
@@ -1583,16 +1551,9 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 					if (openItem && matches(openItem)) navigate("/notifications");
 				}
 				clearSelection();
-				const undo =
-					receipt.changed_count > 0
-						? {
-								tokens: outcome.receipts
-									.filter((result) => result.changed_count > 0)
-									.map((result) => result.operation_token),
-								at: Date.now(),
-							}
-						: null;
-				lastBulkUndo.current = undo;
+				const tokens = outcome.receipts
+					.filter((result) => result.changed_count > 0)
+					.map((result) => result.operation_token);
 				/*
 				 * BOTH DIMENSIONS SURVIVE A COMPOUND PARTIAL (agent review round 2, R2-1).
 				 * This composer used to RETURN from the unresolved and the refused branch,
@@ -1638,32 +1599,13 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				]
 					.filter(Boolean)
 					.join(". ");
-				/*
-				 * A receipt reporting a refusal, a skip or a count that never resolved is
-				 * HELD (design round 1, D2): see `receiptDuration`. Held on every dimension
-				 * the message above can carry, because what earns the hold is the receipt
-				 * having something to explain - not which branch happened to explain it.
-				 */
-				const receiptWindow = receiptDuration(
+				offerUndo(
+					message,
+					tokens.length ? () => void writeBulkUndo(tokens) : null,
 					outcome.pending > 0 ||
 						receipt.skipped_count > 0 ||
 						outcome.skippedAsks > 0,
 				);
-				showInfoToast(message, {
-					duration: receiptWindow,
-					action: undo
-						? {
-								label: t("ui.notifications.toast.undo"),
-								onClick: () => {
-									if (
-										lastBulkUndo.current === undo &&
-										Date.now() - undo.at <= receiptWindow
-									)
-										void writeBulkUndo(undo.tokens);
-								},
-							}
-						: undefined,
-				});
 			} catch (error) {
 				showErrorToast(
 					userFacingMessage(error, t("ui.notifications.error.load.title")),
@@ -1681,6 +1623,8 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			refreshFailed,
 			openItem,
 			navigate,
+			clearUndo,
+			offerUndo,
 			writeBulkUndo,
 		],
 	);
@@ -1938,22 +1882,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				return;
 			case "z":
 			case "Z":
-				if (
-					primary &&
-					lastBulkUndo.current &&
-					Date.now() - lastBulkUndo.current.at <= UNDO_WINDOW_MS
-				) {
-					event.preventDefault();
-					void writeBulkUndo(lastBulkUndo.current.tokens);
-					return;
-				}
-				if (primary && lastUndo.current) {
-					event.preventDefault();
-					const undo = lastUndo.current;
-					lastUndo.current = null;
-					if (Date.now() - undo.at <= UNDO_WINDOW_MS && undo.items.length > 0)
-						writeUndo(undo.verb, undo.items);
-				}
+				if (primary && undoLatest()) event.preventDefault();
 				return;
 			case "Escape":
 				if (effectiveSelected.size > 0 || frozenSelection) {
@@ -2043,6 +1972,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 				<Toolbar
 					trailing={
 						<>
+							{undoControl}
 							{list.newerCount > 0 && (
 								/*
 								 * BACK TO TOP (code round 5, R5-1). While the operator is scrolled

@@ -6,7 +6,7 @@ import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
 import { useChatStore } from "@shared/store/chat-store";
 import { useMessageHistoryStore } from "@shared/store/message-history-store";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 /**
@@ -42,9 +42,6 @@ export const useClearAgentConversation = () => {
 
 			// Clear message history for the conversation
 			clearMessageHistory(variables.agentId);
-
-			// Show success toast
-			showSuccessToast(t("ui.notices.sessions.cleared"));
 		},
 		onError: (error) => {
 			console.error("Error clearing agent conversation:", error);

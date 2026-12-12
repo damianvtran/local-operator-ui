@@ -623,22 +623,16 @@ test(
 				"every unread row left on the click",
 			);
 			assert.equal(page.badge(), "0", "the badge moved on the click");
-			infoToasts.length = 0;
+			const before = infoToasts.length;
 			await release();
-			assert.ok(
-				await page.settle(() => infoToasts.length > 0),
-				"the receipt was shown",
-			);
-			const receipt = infoToasts.at(-1);
-			assert.equal(receipt.message, "Marked 5 read");
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
+			assert.equal(page.q("[data-notifications-undo]").textContent, "Undo");
 			assert.equal(
-				receipt.options?.action?.label,
-				"Undo",
-				"the receipt offers Undo",
+				infoToasts.length,
+				before,
+				"the changed badge is the receipt",
 			);
-			await act(async () => {
-				receipt.options.action.onClick();
-			});
+			await page.click("[data-notifications-undo]");
 			await flush();
 			assert.equal(page.rowIds().length, 5, "Undo restored the rows at once");
 			assert.ok(
@@ -647,6 +641,8 @@ test(
 				),
 				`after Undo: badge ${page.badge()} tab ${page.tabCount()}`,
 			);
+			assert.equal(page.q("[data-notifications-undo]"), null);
+			assert.equal(infoToasts.length, before, "no second receipt after Undo");
 		} finally {
 			await page.unmount();
 		}
@@ -1240,13 +1236,11 @@ test(
 			);
 			// The same action then succeeds, so there is an Undo to refuse.
 			await page.click("[data-drawer-mark-all-read]");
-			assert.ok(
-				await page.settle(() => infoToasts.length > firstInfo),
-				"precondition: the Undo card exists",
-			);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
+			assert.equal(infoToasts.length, firstInfo);
 			const beforeUndo = errorToasts.length;
 			page.refuseNextWrite();
-			await act(async () => infoToasts.at(-1).options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(
 				await page.settle(() => errorToasts.length > beforeUndo),
 				"a refused Undo must answer inside the dedupe window",
@@ -1283,13 +1277,12 @@ test(
 		const page = await mount();
 		try {
 			await page.settle(() => page.rowIds().length === 5);
-			const index = infoToasts.length;
 			await page.click("[data-drawer-mark-all-read]");
-			await page.settle(() => infoToasts.length > index);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
 			const before = errorToasts.length;
 			DRAWER.resetToastDedup();
 			page.refuseNextWrite();
-			await act(async () => infoToasts[index].options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(await page.settle(() => errorToasts.length > before));
 			assert.equal(page.rowIds().length, 0);
 			assert.equal(
@@ -1510,9 +1503,8 @@ test(
 	},
 );
 
-/* U4: a successful Undo confirms itself where its rows are not on screen. */
 test(
-	"U4: a successful Undo says so, from the view where the restored rows are not drawn",
+	"a clean Undo in the Read view restores the Unread count without a toast",
 	BOUNDED,
 	async () => {
 		const page = await mount();
@@ -1520,22 +1512,15 @@ test(
 			await page.settle(() => page.rowIds().length === 5);
 			const info = infoToasts.length;
 			await page.click("[data-drawer-mark-all-read]");
-			assert.ok(
-				await page.settle(() => infoToasts.length > info),
-				"the mark-all receipt exists",
-			);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
 			await page.click('[data-drawer-read-view="read"]');
-			const undone = infoToasts.length;
-			await act(async () => infoToasts.at(info).options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(
-				await page.settle(() => infoToasts.length > undone),
-				"the Undo confirms itself instead of only moving rows elsewhere",
+				await page.settle(
+					() => page.badge() === "5" && page.tabCount() === "5",
+				),
 			);
-			assert.equal(
-				infoToasts.at(-1).message,
-				"Restored",
-				"with the copy the Notifications page already uses",
-			);
+			assert.equal(infoToasts.length, info);
 		} finally {
 			await page.unmount();
 			page.client.clear();

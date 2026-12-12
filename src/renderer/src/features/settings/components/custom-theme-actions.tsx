@@ -19,7 +19,6 @@ import {
 	reloadCustomThemes,
 	useCustomThemes,
 } from "@shared/themes/custom-theme-store";
-import { showSuccessToast } from "@shared/utils/toast-manager";
 import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import type { CustomThemeV1 } from "../../../../../shared/theme-engine/appearance.mjs";
@@ -224,7 +223,6 @@ export const useCustomThemeActions = () => {
 									if (active === deleting.id)
 										useUiPreferencesStore.setState({ customThemeId: null });
 									setDeleting(null);
-									showSuccessToast(t("ui.settings.appearance.editor.deleted"));
 								} catch {
 									setError(t("ui.settings.appearance.editor.save_error"));
 								}

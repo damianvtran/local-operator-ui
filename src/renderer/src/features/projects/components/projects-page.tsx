@@ -668,7 +668,6 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 	 */
 	const moveTo = (project: DesktopProject, status: string) => {
 		const key = project.id;
-		const label = projectStatusMeta(status).label;
 		setMovingKeys((keys) => (keys.includes(key) ? keys : [...keys, key]));
 		void runStatusMove({
 			move: () =>
@@ -685,11 +684,6 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 		})
 			.then((outcome) => {
 				if (outcome.kind === "accepted") {
-					showSuccessToast(
-						t("ui.projects.projects_page.moved_to_label", {
-							label: String(label),
-						}),
-					);
 					/*
 					 * THE CARET COMES BACK AFTER THE LIST SETTLES, from here rather than
 					 * from the card: the refetch re-parents the card into its new column,
@@ -1265,7 +1259,6 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 						key: deleting.id,
 						confirmedName: typedName,
 					});
-					showSuccessToast(t("ui.projects.projects_page.project_deleted"));
 					setDeleting(null);
 				}}
 			/>
@@ -1313,9 +1306,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 				onSubmit={async (payload) => {
 					const created = await create.mutateAsync(payload.fields);
 					/*
-					 * The toasts name the TITLE when the author gave one (UX round 1,
-					 * U4): the machine key is the route's identity, not the author's —
-					 * "Project S6d-ii part 2 created" reads back what was typed.
+					 * A partial create names the title the author chose, not the machine key.
 					 */
 					const label = payload.followUp?.title ?? payload.fields.name;
 					/*
@@ -1351,11 +1342,6 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 							return;
 						}
 					}
-					showSuccessToast(
-						t("ui.projects.projects_page.project_label_created", {
-							label: String(label),
-						}),
-					);
 				}}
 			/>
 		</div>

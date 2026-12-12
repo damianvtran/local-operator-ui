@@ -130,6 +130,12 @@ const { ThemedToastContainer, setLocale } = module_.exports;
 const container = ThemedToastContainer({ duration: undefined });
 const inline = container.props.toastOptions.style;
 
+test("the themed receipt drops the frame, not the overlay or its close control", () => {
+	assert.equal(inline.border, 0);
+	assert.equal(inline.boxShadow, "var(--shadow-overlay)");
+	assert.equal(container.props.toastOptions.closeButton, true);
+});
+
 /**
  * One declaration block's properties, as a name -> value map.
  *

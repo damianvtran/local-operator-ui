@@ -618,14 +618,6 @@ export const LoadError: Story = {
 
 /** The mock's populated state on the All filter: waiting group, ×6 repeat, provenance. */
 export const Populated: Story = {
-	/*
-	 * This parameter holds a container-default toast, and NOTHING on this page takes
-	 * the container default: both receipt paths pass their own lifetime, because an
-	 * Undo offer has to outlive exactly its window (design round 1, D2). A receipt
-	 * that reports a refusal is held by `receiptDuration` itself, which is what
-	 * makes `BulkDismissPartial` below capturable without racing anything.
-	 */
-	parameters: { toastDuration: Number.POSITIVE_INFINITY },
 	render: () =>
 		page(
 			{ items: POPULATED, waiting: WAITING },
@@ -1373,9 +1365,6 @@ const Drawer = ({
 
 /** The asks drawer's Updates tab for one conversation (design § 18). */
 export const DrawerUpdatesTab: Story = {
-	/* Hold the receipt so a reviewer can photograph the toast and its Undo,
-	   rather than racing the 6 s window the product deliberately uses. */
-	parameters: { toastDuration: Number.POSITIVE_INFINITY },
 	render: () => {
 		install({ items: DRAWER_ITEMS, waiting: [] });
 		return (
@@ -1829,6 +1818,7 @@ export const BulkBeyondLoaded: Story = {
 };
 
 export const BulkUndoToast: Story = {
+	name: "Bulk inline Undo",
 	render: () =>
 		page(
 			{ items: POPULATED, waiting: [] },
@@ -1838,7 +1828,7 @@ export const BulkUndoToast: Story = {
 		bulkStory(async () => {
 			await waitBulkElement("[data-notification-row]");
 			(await waitBulkElement("[data-notifications-dismiss-all]")).click();
-			await waitBulkElement(".Toastify__toast");
+			await waitBulkElement("[data-notifications-undo]");
 			const until = Date.now() + 5_000;
 			while (
 				document.querySelector("[data-notification-row]") &&

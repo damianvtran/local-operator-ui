@@ -115,7 +115,6 @@ import {
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
 import { formatDirectory } from "@shared/utils/path-utils";
-import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type MutableRefObject,
@@ -3545,17 +3544,6 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, outcome.status === "sent");
-		/*
-		 * THE RECEIPT (UX round 1, U3). The fleet pane already toasts this act
-		 * (`Answer changed for <conversation>` — the conversation is the fact that
-		 * surface alone knows); here the conversation is the one on screen, so the
-		 * toast names the act and nothing else. Without it the two surfaces disagreed
-		 * about confirming the SAME submit: the pane said so and the drawer said
-		 * nothing, leaving the card's own receipt (below, in `AskPanel`) as the only
-		 * trace on one side and a stale frame on the other.
-		 */
-		if (outcome.status === "sent")
-			showSuccessToast(t("ui.notices.chat.answer_changed"));
 	};
 	/*
 	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
@@ -3586,8 +3574,6 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
-		if (revise && outcome.status === "sent")
-			showSuccessToast(t("ui.notices.chat.answer_changed"));
 	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;

@@ -19,8 +19,8 @@
  * LTR drops `right` — and a unit test cannot resolve a `var()` at all.
  *
  * So this drives `scripts/toast-close-geometry.html` — the SHIPPED
- * `ThemedToastContainer`, holding the SHIPPED receipt copy for the operator's own
- * toast — over raw CDP against a private headless Chrome, the same approach as
+ * `ThemedToastContainer`, holding a real clipboard or partial chat receipt
+ * — over raw CDP against a private headless Chrome, the same approach as
  * `capture-evidence.mjs`, `chat-alignment-geometry.mjs` and
  * `composer-alert-geometry.mjs`: a fresh user-data-dir under /tmp, killed on
  * exit, and no browser-automation dependency added to the repo.
@@ -32,11 +32,9 @@
  * The placement this app wants is that same straddle on the RIGHT — the mirror
  * image, which sonner already ships as its RTL transform against `right: 0`.
  * The numbers below are therefore read off the boxes rather than off the
- * declaration, and the expected outward offset is 6px rather than 7: the
- * button's absolutely positioned containing block is the toast's PADDING box and
- * the toast draws a 1px border, so a `right: 0` inset lands 1px inside the
- * border box and the 7px translate then puts the button's right edge 6px outside
- * it. The rig asserts that number on the toast's top-right corner, in both
+ * declaration. Without a perimeter border the padding edge is the outer
+ * edge: the whole 7px translation projects outside the corner. The rig
+ * asserts that number on the toast's top-right corner, in both
  * shapes and three themes, and reports every measurement whether it passes or
  * not, because the numbers are what a reviewer reads.
  *
@@ -86,8 +84,8 @@ const VIEWPORT = { width: 1380, height: 900 };
 /**
  * The two bodies, and the three themes.
  *
- * `one-line` is the operator's own toast and `multi-line` is the same receipt
- * carrying its two remainder sentences, which is the case where the toast is
+ * `one-line` is a clipboard confirmation and `multi-line` a partial chat
+ * receipt with two remainder sentences, which is the case where the toast is
  * taller than its close button — the corner the button sits on does not move
  * when the box grows, and that is worth a number rather than an assumption.
  *
@@ -190,8 +188,9 @@ const PROBE = `(() => {
 			borderTop: px(toastEl, "borderTopWidth"),
 			borderRight: px(toastEl, "borderRightWidth"),
 			backgroundColor: toastCs.backgroundColor,
+			backgroundImage: toastCs.backgroundImage,
 		},
-		button: { ...box, backgroundColor: cs.backgroundColor },
+		button: { ...box, backgroundColor: cs.backgroundColor, borderTop: px(button, "borderTopWidth") },
 		buttonStyle: {
 			position: cs.position,
 			left: cs.left,
@@ -253,8 +252,7 @@ const SETTLE_PROBE = `(() => {
 })()`;
 
 const STRADDLE = 0.35 * 20;
-const BORDER = 1;
-const OUTSET = STRADDLE - BORDER;
+const OUTSET = STRADDLE;
 const TOLERANCE = 1;
 
 /** The transform matrix's translate components, from `matrix(a, b, c, d, tx, ty)`. */
@@ -278,6 +276,10 @@ const assertions = (m, label) => {
 		);
 		return failures;
 	}
+	if (m.toast.borderTop || m.toast.borderRight || m.button.borderTop)
+		fail("the card and close button must be borderless");
+	if (!m.toast.backgroundImage.includes("linear-gradient"))
+		fail("the receipt must carry the composer's sheen");
 	/*
 	 * The defect itself, named as the cascade rather than as a distance.
 	 *
@@ -309,7 +311,7 @@ const assertions = (m, label) => {
 	 */
 	if (Math.abs(m.deltas.right - OUTSET) > TOLERANCE)
 		fail(
-			`the button's right edge is ${m.deltas.right}px from the toast's right edge; the straddle sonner's own rule produces is ${OUTSET}px outside it (7px of a 20px box at 35%, less the toast's ${BORDER}px border)`,
+			`the button's right edge is ${m.deltas.right}px from the toast's right edge; expected ${OUTSET}px (35% of a 20px box)`,
 		);
 	if (Math.abs(m.deltas.top + OUTSET) > TOLERANCE)
 		fail(

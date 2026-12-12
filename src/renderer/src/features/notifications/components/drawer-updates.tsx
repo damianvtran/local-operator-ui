@@ -53,7 +53,7 @@ import {
 	useNotificationsWrite,
 	useSessionNotifications,
 } from "../notifications-api";
-import { UNDO_WINDOW_MS, rowTimeOf, seenMarkOf } from "../notifications-model";
+import { rowTimeOf, seenMarkOf } from "../notifications-model";
 import {
 	NotificationDetail,
 	copyNotificationLink,
@@ -63,6 +63,13 @@ import {
 } from "./notification-detail";
 import { RowAction, rowTimeText } from "./notification-row";
 import { PriorityBars } from "./priority-bars";
+import { useNotificationUndo } from "./use-notification-undo";
+
+const partialWriteText = (changed: number, skipped: number) =>
+	t("ui.notifications.bulk.partial", {
+		changed: formatNumber(changed),
+		skipped: formatNumber(skipped),
+	});
 
 export type DrawerTab = "asks" | "updates" | "all";
 
@@ -360,6 +367,7 @@ export const DrawerUpdates: FC<{
 	const [isAtTop, setIsAtTop] = useState(true);
 	const list = useSessionNotifications(sessionId, true, { atTop: isAtTop });
 	const write = useNotificationsWrite();
+	const { offerUndo, undoControl } = useNotificationUndo(write.isPending);
 	const nowMs = pinnedNow ?? Date.now();
 	/*
 	 * THE DRAWER GETS THE SAME BACK-TO-TOP AS THE REEL (QA round 4, R6-2). Its list
@@ -664,16 +672,10 @@ export const DrawerUpdates: FC<{
 				{ verb, target: { items } },
 				{
 					onSuccess: (result) => {
-						/*
-						 * CONFIRM THE UNDO (UX round 2, U4). Undone from the Read view, the
-						 * restored rows appear in a list the person is not looking at, so a
-						 * successful Undo said nothing at all where it did the most. The same
-						 * key the Notifications page confirms its own undo with: no new copy.
-						 * Only when rows really came back: a receipt that changed nothing is
-						 * not a restore, and "Restored" would be a claim the server refused.
-						 */
-						if (!result.changed?.length) return;
-						showInfoToast(t("ui.notifications.toast.undone"));
+						if (result.changed.length !== items.length || result.skipped.length)
+							showInfoToast(
+								partialWriteText(result.changed.length, result.skipped.length),
+							);
 					},
 					onError: () =>
 						/*
@@ -715,8 +717,11 @@ export const DrawerUpdates: FC<{
 			{ verb, target: { items: tokensOf([item]) } },
 			{
 				onSuccess: (result) => {
-					if (!result.changed.includes(item.id)) return;
-					showInfoToast(
+					if (!result.changed.includes(item.id)) {
+						showInfoToast(partialWriteText(0, result.skipped.length));
+						return;
+					}
+					offerUndo(
 						verb === "dismiss"
 							? t("ui.notifications.toast.dismissed", { count: 1 })
 							: verb === "read"
@@ -726,13 +731,8 @@ export const DrawerUpdates: FC<{
 								: t("ui.notifications.toast.marked_unread", {
 										count: formatNumber(1),
 									}),
-						{
-							duration: UNDO_WINDOW_MS,
-							action: {
-								label: t("ui.notifications.toast.undo"),
-								onClick: () => undoWrite(inverse, tokensOf([item])),
-							},
-						},
+						() => undoWrite(inverse, tokensOf([item])),
+						false,
 					);
 				},
 				onError: () =>
@@ -765,18 +765,16 @@ export const DrawerUpdates: FC<{
 				onSuccess: (result) => {
 					const changed = new Set(result.changed);
 					const undo = tokens.filter((token) => changed.has(token.id));
-					if (undo.length === 0) return;
-					showInfoToast(
-						t("ui.notifications.toast.marked_read", {
-							count: formatNumber(undo.length),
-						}),
-						{
-							duration: UNDO_WINDOW_MS,
-							action: {
-								label: t("ui.notifications.toast.undo"),
-								onClick: () => undoWrite("unread", undo),
-							},
-						},
+					const partial =
+						undo.length !== tokens.length || result.skipped.length > 0;
+					offerUndo(
+						partial
+							? partialWriteText(undo.length, result.skipped.length)
+							: t("ui.notifications.toast.marked_read", {
+									count: formatNumber(undo.length),
+								}),
+						undo.length ? () => undoWrite("unread", undo) : null,
+						partial,
 					);
 				},
 				onError: () =>
@@ -801,24 +799,29 @@ export const DrawerUpdates: FC<{
 				}}
 				unreadCount={unreadCount}
 				action={
-					/*
-					 * NOT WHILE A DETAIL IS OPEN (design round 1, D5): the bulk "Mark read"
-					 * marks the whole conversation, and it sat ~80 px above the detail's
-					 * per-item "Mark read" - same words, different reach. The segmented
-					 * control sets the row's height, so hiding it moves nothing.
-					 */
-					view === "unread" && unread.length > 0 && !openItem ? (
-						<Button
-							variant="ghost"
-							size="sm"
-							className="shrink-0"
-							data-drawer-mark-all-read=""
-							disabled={list.isError}
-							onClick={markAllRead}
-						>
-							{t("ui.notifications.drawer.mark_read")}
-						</Button>
-					) : null
+					<>
+						{undoControl}
+						{
+							/*
+							 * NOT WHILE A DETAIL IS OPEN (design round 1, D5): the bulk "Mark read"
+							 * marks the whole conversation, and it sat ~80 px above the detail's
+							 * per-item "Mark read" - same words, different reach. The segmented
+							 * control sets the row's height, so hiding it moves nothing.
+							 */
+							view === "unread" && unread.length > 0 && !openItem ? (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="shrink-0"
+									data-drawer-mark-all-read=""
+									disabled={list.isError}
+									onClick={markAllRead}
+								>
+									{t("ui.notifications.drawer.mark_read")}
+								</Button>
+							) : null
+						}
+					</>
 				}
 			/>
 			{/*

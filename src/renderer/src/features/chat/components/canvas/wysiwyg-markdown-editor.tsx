@@ -1235,14 +1235,9 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 			 * `debouncedContent` from here, which is how the reader's PRE-LOAD text
 			 * reached the file ~130ms after a press had loaded the file's version.
 			 */
-			void saveBuffer(document.id)
-				.then((outcome) => {
-					if (outcome.status === "written")
-						showSuccessToast(t("ui.canvas.wysiwyg_markdown_editor.file_saved"));
-				})
-				.catch((error) => {
-					console.error("Could not save the document:", error);
-				});
+			void saveBuffer(document.id).catch((error) => {
+				console.error("Could not save the document:", error);
+			});
 		}
 	}, [debouncedContent, document.id, document.path, hasUserChanges, draft]);
 
@@ -2516,14 +2511,13 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		if (document.path && finalContent !== originalContentRef.current) {
 			proposeBuffer(document.id, finalContent);
 			void saveBuffer(document.id, { explicit: true }).then((outcome) => {
-				if (outcome.status !== "written") return;
-				showSuccessToast(
-					outcome.replaced
-						? t(
-								"ui.canvas.wysiwyg_markdown_editor.file_saved_replacing_the_change",
-							)
-						: t("ui.canvas.wysiwyg_markdown_editor.file_saved"),
-				);
+				// Applying the edit is visible. Only replacing an external change isn't.
+				if (outcome.status === "written" && outcome.replaced)
+					showSuccessToast(
+						t(
+							"ui.canvas.wysiwyg_markdown_editor.file_saved_replacing_the_change",
+						),
+					);
 			});
 		}
 	};

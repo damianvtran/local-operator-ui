@@ -744,7 +744,7 @@ const mountRename = async (
 };
 
 for (const enter of [false, true]) {
-	test(`a successful rename closes on ${enter ? "form submission" : "click"} and keeps the owner's receipt`, async (context) => {
+	test(`a successful rename closes on ${enter ? "form submission" : "click"} without a redundant receipt`, async (context) => {
 		const run = await mountRename(
 			context,
 			async () => ({
@@ -756,7 +756,7 @@ for (const enter of [false, true]) {
 		assert.equal(run.requests.length, 1);
 		assert.equal(run.closed(), 1);
 		assert.equal(document.querySelector('[role="dialog"]') === null, true);
-		assert.deepEqual(toasts, ["renamed to New name"]);
+		assert.deepEqual(toasts, []);
 	});
 }
 
@@ -782,7 +782,7 @@ test("a StrictMode remount still lets a successful rename close its dialog", asy
 	assert.equal(run.requests.length, 1);
 	assert.equal(run.closed(), 1, "the dialog closes on a dev-build mount too");
 	assert.equal(document.querySelector('[role="dialog"]') === null, true);
-	assert.deepEqual(toasts, ["renamed to New name"]);
+	assert.deepEqual(toasts, []);
 });
 
 for (const outcome of [
@@ -837,7 +837,7 @@ test("an acknowledged rename refusal keeps its inline error and can be retried",
 	await run.submit();
 	assert.equal(run.requests.length, 2);
 	assert.equal(run.closed(), 1);
-	assert.deepEqual(toasts, ["renamed to New name"]);
+	assert.deepEqual(toasts, []);
 });
 
 test("a lost rename acknowledgement keeps uncertainty inline without automatic replay", async (context) => {
@@ -877,7 +877,7 @@ test("a lost rename acknowledgement keeps uncertainty inline without automatic r
 	await run.submit();
 	assert.equal(run.requests.length, 2, "only an explicit retry sends again");
 	assert.equal(run.closed(), 1);
-	assert.deepEqual(toasts, ["renamed to New name"]);
+	assert.deepEqual(toasts, []);
 });
 
 for (const cell of [
@@ -984,7 +984,7 @@ for (const cell of [
 		assert.equal(calls, 2);
 		assert.equal(run.closed(), 1);
 		assert.equal(durableName, "New name");
-		assert.deepEqual(toasts, ["renamed to New name"]);
+		assert.deepEqual(toasts, []);
 	});
 }
 
@@ -1005,7 +1005,7 @@ test("rename waits for the owner's response before closing", async (context) => 
 		});
 	});
 	assert.equal(run.closed(), 1);
-	assert.deepEqual(toasts, ["renamed to New name"]);
+	assert.deepEqual(toasts, []);
 });
 
 /*
