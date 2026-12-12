@@ -143,11 +143,9 @@ export const markAllReadCopy = (
 			: scope;
 	return {
 		count,
-		// Read at call time: the sidebar calls `markAllReadCopy` in its render and
-		// subscribes to the locale, so the label follows the language picker.
-		label: hasNotices
-			? t("ui.chat.sidebar.mark_all_read.results_label", { count })
-			: t("ui.chat.sidebar.mark_all_read.label", { count }),
+		// Keep the count with its verb: a bare catalogue total beside Unread
+		// looks like a section count. Explain the separate notice scope below.
+		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
 		scope: hasNotices
 			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
 					chats: receiptScope,

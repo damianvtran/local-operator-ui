@@ -109,12 +109,7 @@ import {
 	useServerUpdating,
 } from "@shared/hooks/use-connectivity-status";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
-import {
-	type WithoutParams,
-	formatNumber,
-	listSeparator,
-	t,
-} from "@shared/i18n";
+import { type WithoutParams, listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -494,13 +489,6 @@ const MARK_ALL_READ_LABEL_SHED: Record<MarkAllReadShedWidth, string> = {
 	245: "@max-[245px]/chatheading:sr-only",
 	268: "@max-[268px]/chatheading:sr-only",
 	291: "@max-[291px]/chatheading:sr-only",
-};
-const MARK_RESULTS_COUNT_SHED: Record<MarkAllReadShedWidth, string> = {
-	200: "@min-[200px]/chatheading:hidden",
-	223: "@min-[223px]/chatheading:hidden",
-	245: "@min-[245px]/chatheading:hidden",
-	268: "@min-[268px]/chatheading:hidden",
-	291: "@min-[291px]/chatheading:hidden",
 };
 
 /**
@@ -2488,13 +2476,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
 				{unreadCopy.label}
 			</span>
-			{noticeScope && (
-				// The full label still names the action. At the compact step,
-				// keep its count next to the check, without announcing it twice.
-				<span aria-hidden="true" className={MARK_RESULTS_COUNT_SHED[shedWidth]}>
-					{formatNumber(unreadCopy.count)}
-				</span>
-			)}
 			{/*
 			 * The rows this control reaches outside its own section, in the accessible
 			 * name as well as the tooltip. APPENDED rather than replacing the label, so
@@ -10013,7 +9994,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					}}
 					className={cn(
 						"relative min-h-0 flex-1 overflow-y-auto p-1 [overflow-anchor:none] [scrollbar-gutter:stable]",
-						"sidebar-section-stack pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
+						"sidebar-section-stack",
+						"pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
 					)}
 					/*
 					 * The reader's own gesture ends the Tag-mode foot's anchor hold

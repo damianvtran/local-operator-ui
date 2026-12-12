@@ -879,7 +879,7 @@ test("hiding Unread restores dates while a pinned working failure keeps both cue
 	}
 });
 
-test("a notice on an off-page pin still narrows the catalogue read label", async () => {
+test("a notice on an off-page pin still explains the catalogue read scope", async () => {
 	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
 	globalThis.__agentNotices = { [OTHER]: Date.now() };
 	store.setState({
@@ -898,7 +898,10 @@ test("a notice on an off-page pin still narrows the catalogue read label", async
 				'[data-chat-section="pinned"] [data-unread-dot]',
 			),
 		);
-		assert.ok(harness.control().textContent.includes("Mark 1 result read"));
+		assert.equal(harness.control().textContent, "Mark all 1 read");
+		assert.ok(
+			harness.control().title.endsWith("Read agent updates in Notifications."),
+		);
 	} finally {
 		await harness.unmount();
 		store.setState({ pinFacts: {} });
@@ -960,7 +963,49 @@ test("a notice-only row explains the dot and opens its own Notifications without
 	}
 });
 
-test("mixed dots name results, keep a compact count for wide translations and leave the notice alone", async () => {
+test("the default sidebar spells out a cross-section action, not a count beside Unread", async () => {
+	globalThis.__sidebarFeatures = { notifications: 1, session_pins: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	// Four results and one notice in Unread, three more results in Pinned.
+	const reply = {
+		sequence: 4,
+		at_ms: Date.now(),
+		completion_token: TOKEN,
+		anchor_id: "result-1",
+		kind: "complete",
+	};
+	const rows = Array.from({ length: 7 }, (_, index) => {
+		const id = (index + 1).toString(16).padStart(12, "0");
+		return {
+			...PILE[1],
+			session_id: id,
+			pinned: index >= 4,
+			attention: unread(id, { human_unread: reply }),
+		};
+	});
+	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
+	try {
+		const control = harness.control();
+		const section = control.closest('[data-chat-section="unread"]');
+		assert.equal(
+			section.querySelectorAll("[data-session-row-button]").length,
+			5,
+		);
+		// At the 260px default, spell out the action. Below its threshold
+		// shed to the icon, never a bare 7 that could be a section count.
+		const label = control.querySelector("span.truncate");
+		assert.equal(label.textContent, "Mark all 7 read");
+		assert.ok(label.className.includes("@max-[200px]/chatheading:sr-only"));
+		assert.equal(control.textContent, label.textContent);
+		assert.equal(control.getAttribute("aria-label"), null);
+	} finally {
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		await harness.unmount();
+	}
+});
+
+test("mixed dots keep one localized action, explain scope and leave the notice alone", async () => {
 	globalThis.__sidebarFeatures = { notifications: 1 };
 	globalThis.__agentNotices = { [SESSION]: Date.now() };
 	const rows = Array.from({ length: 12 }, (_, index) => {
@@ -979,7 +1024,7 @@ test("mixed dots name results, keep a compact count for wide translations and le
 	const harness = await mount([{ ...PILE[0], attention: undefined }, ...rows]);
 	try {
 		const control = harness.control();
-		assert.match(control.textContent, /Mark 12 results read/);
+		assert.equal(control.textContent, "Mark all 12 read");
 		assert.match(control.title, /Read agent updates in Notifications\./);
 		assert.equal(
 			control.getAttribute("aria-description"),
@@ -999,11 +1044,9 @@ test("mixed dots name results, keep a compact count for wide translations and le
 		);
 		await act(async () => setLocale("ru"));
 		const label = control.querySelector("span.truncate");
-		assert.equal(label.textContent, "Отметить 12 результатов прочитанными");
-		assert.ok(label.className.includes("@max-[291px]/chatheading:sr-only"));
-		const compact = control.querySelector('span[aria-hidden="true"]');
-		assert.equal(compact.textContent, "12");
-		assert.ok(compact.className.includes("@min-[291px]/chatheading:hidden"));
+		assert.equal(label.textContent, "Отметить прочитанными: 12");
+		assert.ok(label.className.includes("@max-[268px]/chatheading:sr-only"));
+		assert.equal(control.textContent, label.textContent);
 		assert.ok(control.className.includes("max-w-[calc(100cqi-74px)]"));
 		await act(async () => setLocale("en"));
 		await harness.click(control);
