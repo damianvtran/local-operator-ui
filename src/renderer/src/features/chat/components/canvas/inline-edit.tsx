@@ -65,21 +65,12 @@ import { WaveformAnimation } from "../waveform-animation";
 /**
  * A take short enough to hold no words is discarded rather than transcribed -
  * the same floor the composer applies: both doors speak the manager's
- * `{ start, stop }` contract, and a release that beats `getUserMedia` settles
- * into a ~0 ms take, so "discard" is the only outcome that does not ship an
- * empty request for a press that captured nothing.
+ * `{ start, stop }` contract. A release that beats `getUserMedia` abandons the
+ * grant before capture; this floor applies once a recorder has actually started.
  */
 const MIN_DICTATION_CLIP_MS = 250;
 
-/**
- * The take in flight, and the marks a release or abort can leave on it before
- * the recorder exists.
- */
-type RecordingAttempt = {
-	startedAt: number | null;
-	released: boolean;
-	aborted: boolean;
-};
+type RecordingAttempt = { startedAt: number | null };
 
 type InlineEditProps = {
 	selection: string;
@@ -205,22 +196,8 @@ export const InlineEdit: FC<InlineEditProps> = ({
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const isCancelledRef = useRef(false);
 	const containerRef = useRef<HTMLDivElement>(null);
-	/**
-	 * The take in flight: the ONE recorder this component owns, plus the marks a
-	 * release or abort can leave on it before the recorder exists.
-	 *
-	 * WHY THE ATTEMPT IS A REF AND NOT THE STATE HANDLERS (review round 1, M1).
-	 * The first shape queued a release in a boolean and consumed it by calling
-	 * `handleConfirmRecording()` from `handleStartRecording`'s own closure - the
-	 * instance created with `deps: [canEnableRecordingFeature]`, whose
-	 * `isRecording` is `false` forever - so the consume was a NO-OP: the recorder
-	 * started and kept going, and only a manual Confirm/Cancel ended it. The
-	 * abort arm was equally dead: it called `handleCancelRecording()`, whose
-	 * guard is also `isRecording` (false until the recorder is up), so an abort
-	 * before the start did nothing at all. Settling BY THE REF means the outcome
-	 * does not depend on a render having happened: a mark left on the attempt is
-	 * read back the moment `start()` returns, whatever a closure remembers.
-	 */
+	// A press owns its grant by identity, not by the last render's isRecording.
+	// A release, unmount or retry while permission is pending invalidates it.
 	const recordingAttemptRef = useRef<RecordingAttempt | null>(null);
 
 	useEffect(() => {
@@ -355,6 +332,24 @@ export const InlineEdit: FC<InlineEditProps> = ({
 		setIsRecording(false);
 	}, []);
 
+	useEffect(
+		() => () => {
+			// The popover can disappear with a grant pending or a live take. Neither
+			// may leave a microphone open or transcribe into a closed editor.
+			recordingAttemptRef.current = null;
+			const recorder = mediaRecorderRef.current;
+			if (!recorder || recorder.state === "inactive") return;
+			recorder.ondataavailable = null;
+			recorder.onstop = null;
+			try {
+				recorder.stop();
+			} finally {
+				for (const track of recorder.stream.getTracks()) track.stop();
+			}
+		},
+		[],
+	);
+
 	const handleStartRecording = useCallback(async () => {
 		if (!canEnableRecordingFeature) return;
 		/*
@@ -365,15 +360,18 @@ export const InlineEdit: FC<InlineEditProps> = ({
 		 */
 		if (recordingAttemptRef.current) return;
 		if (navigator?.mediaDevices?.getUserMedia) {
-			recordingAttemptRef.current = {
-				startedAt: null,
-				released: false,
-				aborted: false,
-			};
+			const attempt: RecordingAttempt = { startedAt: null };
+			recordingAttemptRef.current = attempt;
+			let granted: MediaStream | undefined;
 			try {
 				const stream = await navigator.mediaDevices.getUserMedia({
 					audio: true,
 				});
+				if (recordingAttemptRef.current !== attempt) {
+					for (const track of stream.getTracks()) track.stop();
+					return;
+				}
+				granted = stream;
 				mediaRecorderRef.current = new MediaRecorder(stream);
 				audioChunksRef.current = [];
 
@@ -399,19 +397,12 @@ export const InlineEdit: FC<InlineEditProps> = ({
 				};
 
 				mediaRecorderRef.current.start();
-				const attempt = recordingAttemptRef.current;
-				if (attempt) attempt.startedAt = performance.now();
+				attempt.startedAt = performance.now();
 				setIsRecording(true);
 				setAudioBlob(null); // Clear previous blob
-				/*
-				 * RELEASED OR ABORTED BEFORE THE RECORDER EXISTED: settle it now rather
-				 * than orphan it. The take is ~0 ms old, so the minimum-clip rule discards
-				 * it - the correct outcome for a press that captured nothing.
-				 */
-				if (attempt?.released || attempt?.aborted) {
-					settleRecordingAttempt(attempt.aborted ? "abort" : "release");
-				}
 			} catch (err) {
+				for (const track of granted?.getTracks() ?? []) track.stop();
+				if (recordingAttemptRef.current !== attempt) return;
 				recordingAttemptRef.current = null;
 				console.error("Error accessing microphone:", err);
 				showErrorToast(
@@ -428,7 +419,7 @@ export const InlineEdit: FC<InlineEditProps> = ({
 				t("ui.canvas.inline_edit.dictation_is_not_available_on_this_device"),
 			);
 		}
-	}, [canEnableRecordingFeature, settleRecordingAttempt]);
+	}, [canEnableRecordingFeature]);
 
 	const handleConfirmRecording = useCallback(() => {
 		settleRecordingAttempt("release");
@@ -438,20 +429,14 @@ export const InlineEdit: FC<InlineEditProps> = ({
 		settleRecordingAttempt("abort");
 	}, [settleRecordingAttempt]);
 
-	/**
-	 * The hold contract's stop (the manager's `{ start, stop }`). Before the
-	 * recorder exists the mark is left on the ATTEMPT and settled by
-	 * `handleStartRecording` when `start()` returns - the release arm confirms
-	 * (subject to the clip floor), the abort arm discards; after it exists, the
-	 * same settle runs here.
-	 */
+	// A hold released before capture contains no words. Abandon its pending
+	// grant immediately, without starting a recorder just to discard it.
 	const handleStopRecording = useCallback(
 		(reason: "release" | "abort" = "release") => {
 			const attempt = recordingAttemptRef.current;
 			if (!attempt) return;
 			if (attempt.startedAt === null) {
-				if (reason === "abort") attempt.aborted = true;
-				else attempt.released = true;
+				recordingAttemptRef.current = null;
 				return;
 			}
 			settleRecordingAttempt(reason);
@@ -943,7 +928,10 @@ export const InlineEdit: FC<InlineEditProps> = ({
 						/>
 					)}
 					{isRecording ? (
-						<AudioRecordingIndicator isRecording={isRecording} />
+						<AudioRecordingIndicator
+							isRecording={isRecording}
+							stream={mediaRecorderRef.current?.stream ?? null}
+						/>
 					) : isTranscribing ? (
 						<div
 							className={cn(

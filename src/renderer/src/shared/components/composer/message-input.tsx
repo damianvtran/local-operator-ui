@@ -8434,6 +8434,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * wait below stays as long as it is, but it is no longer silent.
 				 */
 				setIsPreparing(true);
+				let granted: MediaStream | undefined;
 				try {
 					const stream = await navigator.mediaDevices.getUserMedia({
 						audio: true,
@@ -8452,6 +8453,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						}
 						return;
 					}
+					granted = stream;
 					mediaRecorderRef.current = new MediaRecorder(stream);
 					audioChunksRef.current = [];
 
@@ -8526,6 +8528,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * unreachable the moment the ref started being nulled.
 					 */
 				} catch (err) {
+					// Construction or start() can fail AFTER permission was granted.
+					for (const track of granted?.getTracks() ?? []) track.stop();
 					/*
 					 * THE SAME OWNERSHIP GUARD AS THE RESOLVE ARM (convergence round
 					 * 1, MAJOR). A refusal belongs to the press that asked for it: an
@@ -12132,6 +12136,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							{(isRecording || (isPreparing && micControlShown)) && (
 								<AudioRecordingIndicator
 									isRecording={isRecording}
+									stream={
+										isRecording
+											? (mediaRecorderRef.current?.stream ?? null)
+											: null
+									}
 									preparingLabel={
 										!isRecording && isPreparing
 											? isSmallView
