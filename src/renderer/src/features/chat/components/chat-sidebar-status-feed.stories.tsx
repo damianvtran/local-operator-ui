@@ -2720,7 +2720,6 @@ export const MarkAllReadPartlyRead: Story = {
 };
 
 export const MarkAllReadCleared: Story = {
-	parameters: { toastDuration: Number.POSITIVE_INFINITY },
 	render: () => {
 		holdShutter();
 		fixtures({
@@ -2741,16 +2740,15 @@ export const MarkAllReadCleared: Story = {
 		try {
 			await catalogueSettled(PILE.length);
 			clickMarkAllRead();
-			await waitFor(() =>
-				useCanonicalSessionsStore
-					.getState()
-					.sessions.every((row) => !row.attention?.unseen),
+			const cleared = await waitFor(
+				() =>
+					useCanonicalSessionsStore
+						.getState()
+						.sessions.every((row) => !row.attention?.unseen) &&
+					!document.querySelector('[data-tour-tag="mark-all-read"]'),
 			);
-			await screen.findByText(
-				"Marked 3 chats as read.",
-				{},
-				{ timeout: 4_000 },
-			);
+			if (!cleared || document.querySelector("[data-sonner-toast]"))
+				throw new Error("Expected cleared badges without a receipt");
 		} catch (error) {
 			releaseShutter();
 			throw error;

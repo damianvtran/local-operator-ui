@@ -45,7 +45,6 @@ export const useCreateAgent = () => {
 		onSuccess: () => {
 			// Invalidate agents query to refetch the list
 			queryClient.invalidateQueries({ queryKey: agentsQueryKey });
-			showSuccessToast(t("ui.notices.agents.created"));
 		},
 		onError: (error) => {
 			console.error("Error creating agent:", error);
@@ -92,7 +91,6 @@ export const useDeleteAgent = () => {
 			});
 			// Invalidate agents query to refetch the list
 			queryClient.invalidateQueries({ queryKey: agentsQueryKey });
-			showSuccessToast(t("ui.notices.agents.deleted"));
 		},
 		onError: (error) => {
 			console.error("Error deleting agent:", error);

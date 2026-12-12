@@ -1069,7 +1069,6 @@ export function SkillDetail({
 			setEditing(false);
 			setConfirmDiscard(false);
 			setBase(draft);
-			showSuccessToast(t("ui.agents.skills.notice.saved", { name: card.name }));
 			requestAnimationFrame(() => headingRef.current?.focus());
 		} catch (caught) {
 			if (refusalCode(caught) === "skill_stale") {

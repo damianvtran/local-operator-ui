@@ -565,7 +565,12 @@ export const FleetAskDrawer = ({
 									),
 									body:
 										activeTab === "updates" && currentSessionId ? (
-											<DrawerUpdates sessionId={currentSessionId} />
+											// The drawer follows the active chat; a pending write and its
+											// Undo belong to the conversation that issued it.
+											<DrawerUpdates
+												key={currentSessionId}
+												sessionId={currentSessionId}
+											/>
 										) : null,
 									action:
 										activeTab === "updates" ? (

@@ -29,6 +29,9 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { DrawerUpdates, DrawerTabs, drawerTabStep, useSessionUnreadUpdates } from "./src/renderer/src/features/notifications/components/drawer-updates";',
+			'export { FleetAskDrawer } from "./src/renderer/src/features/chat/components/asks/fleet-ask-drawer";',
+			'export { useNotificationDrawerTab as tabs } from "./src/renderer/src/features/notifications/drawer-tab-store";',
+			'export { useCanonicalSessionsStore as sessions } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { NotificationsPage } from "./src/renderer/src/features/notifications/components/notifications-page";',
 			'export { createNotificationFixture } from "./src/renderer/src/features/notifications/notifications-fixture";',
 			'export { beginOptimisticWrite, applyConfirmedWrite, notificationKeys, useNotificationReadState, useNotificationsCount } from "./src/renderer/src/features/notifications/notifications-api";',
@@ -39,6 +42,7 @@ const bundle = await build({
 			 * `showInfoToast` holds (the `mark-all-read-control.test.mjs` approach).
 			 */
 			'export { toast as sonnerToast } from "sonner";',
+			'export { ThemedToastContainer } from "./src/renderer/src/shared/components/common/themed-toast-container";',
 			'export { resetToastDedup } from "./src/renderer/src/shared/utils/toast-manager";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -257,7 +261,7 @@ async function mount(options = {}) {
 	const fixture = DRAWER.createNotificationFixture(items, []);
 	let held = null;
 	let factsHeld = null;
-	let refuseNext = false;
+	const refusals = [];
 	const writes = [];
 	window.api = {
 		desktop: {
@@ -288,11 +292,11 @@ async function mount(options = {}) {
 				) {
 					writes.push(request);
 					if (held) await held.promise;
-					/* A refusal on its merits (4xx) is not retried, so it is what a rollback sees. */
-					if (refuseNext) {
-						refuseNext = false;
-						return { status: 409, body: { detail: "test bridge: refused" } };
-					}
+					if (refusals.length)
+						return {
+							status: refusals.shift(),
+							body: { detail: "test bridge: refused" },
+						};
 				}
 				return (
 					fixture.request(request) ?? {
@@ -309,9 +313,27 @@ async function mount(options = {}) {
 		defaultOptions: { queries: { retry: false } },
 	});
 	const root = createRoot(container);
+	// Exercise the real parent when switching chats: keying a test wrapper
+	// would mask a missing session boundary in the fleet drawer itself.
+	if (options.fleet) {
+		DRAWER.sessions.getState().setActiveSession(SESSION);
+		DRAWER.tabs.getState().setTab("updates");
+	}
+	const screen = options.fleet
+		? h(DRAWER.FleetAskDrawer, { onClose() {} })
+		: h(Screen);
 	await act(async () => {
 		root.render(
-			h(MemoryRouter, null, h(QueryClientProvider, { client }, h(Screen))),
+			h(
+				MemoryRouter,
+				null,
+				h(
+					QueryClientProvider,
+					{ client },
+					screen,
+					options.toaster && h(DRAWER.ThemedToastContainer),
+				),
+			),
 		);
 	});
 	const q = (selector) => container.querySelector(selector);
@@ -372,12 +394,15 @@ async function mount(options = {}) {
 	};
 	const unmount = async () => {
 		await act(async () => root.unmount());
+		if (options.fleet) {
+			DRAWER.tabs.getState().setTab(null);
+			DRAWER.sessions.getState().setActiveSession(null);
+		}
 		container.remove();
 	};
 	return {
-		refuseNextWrite: () => {
-			refuseNext = true;
-		},
+		// A 409 rolls back immediately; a transport failure gets one automatic retry.
+		refuseNextWrite: (status = 409) => refusals.push(status),
 		client,
 		fixture,
 		writes,
@@ -470,8 +495,10 @@ after(() => {
 const infoToasts = [];
 const originalInfo = DRAWER.sonnerToast.info;
 DRAWER.sonnerToast.info = (message, options) => {
-	infoToasts.push({ message, options });
-	return infoToasts.length;
+	// Keep Sonner's real active registry so dismissal is observable by ID.
+	const id = originalInfo(message, options);
+	infoToasts.push({ message, options, id });
+	return id;
 };
 after(() => {
 	DRAWER.sonnerToast.info = originalInfo;
@@ -623,23 +650,22 @@ test(
 				"every unread row left on the click",
 			);
 			assert.equal(page.badge(), "0", "the badge moved on the click");
-			infoToasts.length = 0;
+			const before = infoToasts.length;
 			await release();
-			assert.ok(
-				await page.settle(() => infoToasts.length > 0),
-				"the receipt was shown",
-			);
-			const receipt = infoToasts.at(-1);
-			assert.equal(receipt.message, "Marked 5 read");
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
+			assert.equal(page.q("[data-notifications-undo]").textContent, "Undo");
 			assert.equal(
-				receipt.options?.action?.label,
-				"Undo",
-				"the receipt offers Undo",
+				infoToasts.length,
+				before,
+				"the changed badge is the receipt",
 			);
-			await act(async () => {
-				receipt.options.action.onClick();
-			});
+			page.q("[data-notifications-undo]").focus();
+			await page.click("[data-notifications-undo]");
 			await flush();
+			assert.ok(
+				document.activeElement === page.q('[data-drawer-read-view="unread"]'),
+				"consuming focused Undo hands focus back to the current view",
+			);
 			assert.equal(page.rowIds().length, 5, "Undo restored the rows at once");
 			assert.ok(
 				await page.settle(
@@ -647,6 +673,8 @@ test(
 				),
 				`after Undo: badge ${page.badge()} tab ${page.tabCount()}`,
 			);
+			assert.equal(page.q("[data-notifications-undo]"), null);
+			assert.equal(infoToasts.length, before, "no second receipt after Undo");
 		} finally {
 			await page.unmount();
 		}
@@ -810,10 +838,219 @@ const fullReceipt = (changed, high_water, unread_count, skipped = []) => ({
 	waiting_unread_count: 2,
 });
 
+const otherChat = {
+	...row(9),
+	session: { id: "bbbbbbbbbbb2", title: "another chat" },
+};
+const switchChat = async (page) => {
+	await act(async () =>
+		DRAWER.sessions.getState().setActiveSession(otherChat.session.id),
+	);
+	assert.ok(await page.settle(() => page.rowIds().join() === otherChat.id));
+};
+
+for (const pending of [false, true]) {
+	test(
+		`fleet: switching chats drops ${pending ? "in-flight" : "settled"} Undo`,
+		BOUNDED,
+		async () => {
+			const first = row(1);
+			const page = await mount({
+				fleet: true,
+				items: [first, { ...otherChat }],
+			});
+			let release = pending ? page.hold() : null;
+			try {
+				assert.ok(await page.settle(() => page.rowIds().join() === first.id));
+				await page.click('[data-row-action="dismiss"]');
+				assert.ok(await page.settle(() => page.writes.length === 1));
+				if (pending) assert.equal(first.dismissed, false);
+				else
+					assert.ok(
+						await page.settle(() => page.q("[data-notifications-undo]")),
+					);
+				await switchChat(page);
+				if (release) await release();
+				release = null;
+				assert.ok(
+					await page.settle(() => first.dismissed && !page.client.isMutating()),
+				);
+				assert.ok(
+					!page.q("[data-notifications-undo]"),
+					"no prior-chat Undo in the new conversation",
+				);
+				assert.deepEqual(page.rowIds(), [otherChat.id]);
+			} finally {
+				if (release) await release();
+				await page.unmount();
+				page.client.clear();
+			}
+		},
+	);
+}
+
+for (const failures of [[409], [503, 503]]) {
+	test(
+		`fleet: late Undo failure (${failures.join(", ")}) keeps Try again for the original chat`,
+		BOUNDED,
+		async (t) => {
+			// Click the actual error action, not just its captured callback.
+			t.mock.method(DRAWER.sonnerToast, "error", originalErrorToast);
+			const first = row(1);
+			const second = { ...otherChat };
+			const page = await mount({
+				fleet: true,
+				toaster: true,
+				items: [first, second],
+			});
+			const undo = "[data-notifications-undo]";
+			const retry = '[data-sonner-toast][data-type="error"] [data-action]';
+			const before = infoToasts.length;
+			let release;
+			try {
+				assert.ok(await page.settle(() => page.rowIds().join() === first.id));
+				await page.click('[data-row-action="dismiss"]');
+				assert.ok(await page.settle(() => first.dismissed && page.q(undo)));
+				release = page.hold();
+				for (const status of failures) page.refuseNextWrite(status);
+				await page.click(undo);
+				assert.ok(
+					await page.settle(
+						() => page.writes.length === 2 && page.rowIds().includes(first.id),
+					),
+				);
+				await switchChat(page);
+				assert.equal(page.q(undo), null);
+				await act(async () =>
+					DRAWER.sessions.getState().setActiveSession(SESSION),
+				);
+				assert.ok(await page.settle(() => page.rowIds().join() === first.id));
+				await release();
+				release = null;
+				assert.ok(
+					await page.settle(
+						() => !page.client.isMutating() && !page.rowIds().length,
+					),
+				);
+				assert.equal(page.writes.length, 1 + failures.length);
+				assert.equal(page.q(undo), null);
+				assert.ok(
+					await page.settle(() => page.q(retry)),
+					"rollback must offer recovery after remount",
+				);
+				await page.click(retry);
+				assert.ok(
+					await page.settle(
+						() =>
+							!first.dismissed &&
+							page.rowIds().join() === first.id &&
+							!page.q(retry),
+					),
+				);
+				assert.equal(page.writes.length, 2 + failures.length);
+				for (const attempt of page.writes.slice(1)) {
+					assert.equal(attempt.verb, "undismiss");
+					assert.deepEqual(attempt.target.items, [
+						{ id: first.id, revision: 1 },
+					]);
+				}
+				assert.equal(second.dismissed, false);
+				assert.equal(infoToasts.length, before, "no success toast");
+			} finally {
+				if (release) await release();
+				await page.unmount();
+				page.client.clear();
+			}
+		},
+	);
+}
+
+const activeToast = (id) =>
+	DRAWER.sonnerToast.getToasts().some((toast) => toast.id === id);
+
+test(
+	"a held partial Undo retires on the next write, not just on click",
+	BOUNDED,
+	async () => {
+		const confirmed = row(1);
+		const skipped = row(2);
+		const unrelated = { ...row(3), read: true, read_via: "explicit" };
+		const page = await mount({
+			toaster: true,
+			items: [confirmed, skipped, unrelated],
+		});
+		try {
+			assert.ok(await page.settle(() => page.rowIds().length === 2));
+			page.fixture.revise(skipped.id);
+			const index = infoToasts.length;
+			await page.click("[data-drawer-mark-all-read]");
+			const action = () => page.q("[data-sonner-toast] [data-action]");
+			assert.ok(await page.settle(action));
+			const { id, options } = infoToasts[index];
+			assert.equal(options.duration, Number.POSITIVE_INFINITY);
+			assert.ok(activeToast(id));
+			await page.click('[data-drawer-read-view="read"]');
+			await page.click(
+				'[data-drawer-update="n_row3"] [data-row-action="read"]',
+			);
+			assert.ok(
+				await page.settle(
+					() => !unrelated.read && page.q("[data-notifications-undo]"),
+				),
+			);
+			assert.equal(activeToast(id), false);
+			assert.ok(
+				await page.settle(() => !action()),
+				"Sonner removed the stale button",
+			);
+			// A delayed click on the outgoing toast cannot consume the new offer.
+			await act(async () => options.action.onClick());
+			assert.equal(confirmed.read, true);
+			assert.equal(skipped.read, false);
+			await page.click("[data-notifications-undo]");
+			assert.ok(await page.settle(() => unrelated.read));
+			assert.equal(page.writes.length, 3);
+		} finally {
+			await page.unmount();
+			page.client.clear();
+		}
+	},
+);
+
+test(
+	"switching chats retires held actions but not all-skipped information",
+	BOUNDED,
+	async () => {
+		for (const allSkipped of [false, true]) {
+			const page = await mount({
+				fleet: true,
+				items: [row(1), row(2), { ...otherChat }],
+			});
+			const index = infoToasts.length;
+			try {
+				assert.ok(await page.settle(() => page.rowIds().length === 2));
+				page.fixture.revise("n_row1");
+				if (allSkipped) page.fixture.revise("n_row2");
+				await page.click("[data-drawer-mark-all-read]");
+				assert.ok(await page.settle(() => infoToasts[index]));
+				const { id, options } = infoToasts[index];
+				assert.equal(Boolean(options.action), !allSkipped);
+				assert.ok(activeToast(id));
+				await switchChat(page);
+				assert.equal(activeToast(id), allSkipped);
+			} finally {
+				if (infoToasts[index]) DRAWER.sonnerToast.dismiss(infoToasts[index].id);
+				await page.unmount();
+				page.client.clear();
+			}
+		}
+	},
+);
+
 test(
 	"R1: partial and all-skipped success receipts preserve refused rows, including Undo",
 	BOUNDED,
-	async () => {
+	async (t) => {
 		const page = await mount();
 		let release;
 		try {
@@ -842,7 +1079,12 @@ test(
 			);
 			await page.settle(() => false, 50);
 			release = page.holdFacts();
+			// The held action remains valid past the inline six-second deadline.
+			const now = Date.now;
+			const clock = t.mock.method(Date, "now", () => now() + 7_000);
 			await act(async () => infoToasts[index].options.action.onClick());
+			clock.mock.restore();
+			assert.equal(activeToast(infoToasts[index].id), false);
 			assert.ok(await page.settle(() => page.rowIds().length === 4));
 			assert.ok(!page.rowIds().includes("n_row6"));
 		} finally {
@@ -1240,13 +1482,11 @@ test(
 			);
 			// The same action then succeeds, so there is an Undo to refuse.
 			await page.click("[data-drawer-mark-all-read]");
-			assert.ok(
-				await page.settle(() => infoToasts.length > firstInfo),
-				"precondition: the Undo card exists",
-			);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
+			assert.equal(infoToasts.length, firstInfo);
 			const beforeUndo = errorToasts.length;
 			page.refuseNextWrite();
-			await act(async () => infoToasts.at(-1).options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(
 				await page.settle(() => errorToasts.length > beforeUndo),
 				"a refused Undo must answer inside the dedupe window",
@@ -1283,13 +1523,12 @@ test(
 		const page = await mount();
 		try {
 			await page.settle(() => page.rowIds().length === 5);
-			const index = infoToasts.length;
 			await page.click("[data-drawer-mark-all-read]");
-			await page.settle(() => infoToasts.length > index);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
 			const before = errorToasts.length;
 			DRAWER.resetToastDedup();
 			page.refuseNextWrite();
-			await act(async () => infoToasts[index].options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(await page.settle(() => errorToasts.length > before));
 			assert.equal(page.rowIds().length, 0);
 			assert.equal(
@@ -1510,9 +1749,8 @@ test(
 	},
 );
 
-/* U4: a successful Undo confirms itself where its rows are not on screen. */
 test(
-	"U4: a successful Undo says so, from the view where the restored rows are not drawn",
+	"a clean Undo in the Read view restores the Unread count without a toast",
 	BOUNDED,
 	async () => {
 		const page = await mount();
@@ -1520,22 +1758,15 @@ test(
 			await page.settle(() => page.rowIds().length === 5);
 			const info = infoToasts.length;
 			await page.click("[data-drawer-mark-all-read]");
-			assert.ok(
-				await page.settle(() => infoToasts.length > info),
-				"the mark-all receipt exists",
-			);
+			assert.ok(await page.settle(() => page.q("[data-notifications-undo]")));
 			await page.click('[data-drawer-read-view="read"]');
-			const undone = infoToasts.length;
-			await act(async () => infoToasts.at(info).options.action.onClick());
+			await page.click("[data-notifications-undo]");
 			assert.ok(
-				await page.settle(() => infoToasts.length > undone),
-				"the Undo confirms itself instead of only moving rows elsewhere",
+				await page.settle(
+					() => page.badge() === "5" && page.tabCount() === "5",
+				),
 			);
-			assert.equal(
-				infoToasts.at(-1).message,
-				"Restored",
-				"with the copy the Notifications page already uses",
-			);
+			assert.equal(infoToasts.length, info);
 		} finally {
 			await page.unmount();
 			page.client.clear();

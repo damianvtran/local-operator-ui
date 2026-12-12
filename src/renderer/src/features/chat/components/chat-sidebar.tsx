@@ -2264,7 +2264,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const clearUnread = async () => {
 		setClearingUnread(true);
 		try {
-			const { tone, message } = markAllReadReceipt(await markAllRead());
+			const receipt = markAllReadReceipt(await markAllRead());
+			if (!receipt) return;
+			const { tone, message } = receipt;
 			if (tone === "success") showSuccessToast(message);
 			else showWarningToast(message);
 		} catch (failure) {

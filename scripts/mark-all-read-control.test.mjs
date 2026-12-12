@@ -940,7 +940,13 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 		assert.ok(firstRow, "the list's first conversation row is missing");
 		const control = harness.control();
 		control.focus();
+		const before = sonnerToast.getHistory().length;
 		await harness.click(control);
+		assert.equal(
+			sonnerToast.getHistory().length,
+			before,
+			"the cleared badges need no toast",
+		);
 		// The receipt is applied synchronously enough that the control is already
 		// gone; the effect that moves focus runs on the commit that removes it.
 		assert.equal(

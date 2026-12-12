@@ -3741,9 +3741,14 @@ html:not([data-glass]):has([data-workspace-inset])
 	--composer-dock-shelf-gloss: 12%;
 }
 
-/* Inset content well — solid mode mirrors `.composer-dock-editor` with full
- * theme `elevated` fill, specular top ridge, soft sheen wash and top highlight. */
-[data-quick-picker] [data-picker-well] {
+/* Inset content well and floating receipts share the composer's short ridge
+ * and faint vertical wash. Beat Sonner's injected background shorthand without
+ * replacing its geometry, transitions or close-button placement. */
+[data-quick-picker] [data-picker-well],
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
 	background-color: var(--lo-elevated);
 	background-image: linear-gradient(
 			90deg,
@@ -3762,6 +3767,40 @@ html:not([data-glass]):has([data-workspace-inset])
 	background-position: 9% top, center top;
 	background-size: 61% 1px, 100% 100%;
 	background-repeat: no-repeat;
+}
+
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
+	border: 0;
+}
+
+/* Sonner resets outlines and supplies a grey focus shadow. Use a theme
+ * outline instead, leaving the card's one overlay shadow intact. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible,
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	box-shadow: none;
+}
+
+@media (forced-colors: active) {
+	[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+	[data-sonner-toaster]
+		[data-sonner-toast][data-styled="true"]
+		[data-close-button] {
+		background-image: none;
+		outline: 1px solid CanvasText;
+	}
+}
+
+[data-quick-picker] [data-picker-well] {
 	box-shadow: inset 0 1px 0
 		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
 }

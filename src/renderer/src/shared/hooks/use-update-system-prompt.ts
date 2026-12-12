@@ -9,7 +9,7 @@ import {
 } from "@shared/api/local-operator";
 import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { systemPromptQueryKey } from "./use-system-prompt";
 
@@ -68,8 +68,6 @@ export const useUpdateSystemPrompt = () => {
 				queryKey: systemPromptQueryKey,
 				type: "all", // Refetch all related queries at once
 			});
-
-			showSuccessToast(t("ui.notices.settings.system_prompt_updated"));
 		},
 		onError: (error) => {
 			console.error("Error updating system prompt:", error);
