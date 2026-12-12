@@ -1290,6 +1290,8 @@ export type DesktopNotificationsList = {
 	 * conversation" scope; `unread` is notify rows unread and not dismissed.
 	 */
 	session_counts?: Record<string, { undismissed: number; unread: number }>;
+	/** Undismissed explicit notify items, not system rows or priority-filtered badge totals. */
+	agent_unread_at_ms?: Record<string, number>;
 };
 
 /** `GET /v1/desktop/notifications/count`, and the feed frame's payload. */

@@ -127,7 +127,7 @@ Unused tags (2)  · + New tag ← existing v3 footer
 - **Primary only, one row once.** A conversation with several tags appears only
   under its primary tag ("Group under" in the picker). The header count is
   `bucket.rows.length`, so it never double-counts.
-- **No time headings.** No Pinned, Running, Today, This week or Older sections.
+- **No time headings.** No Pinned, Unread, Running, Today, Yesterday, This week or Older sections.
   The row's trailing time label still reads the chosen basis, so recency stays
   visible on every row.
 - **Header component:** `ChatTagHeader`, reused unchanged: 28px row, #1745
@@ -151,7 +151,7 @@ Unused tags (2)  · + New tag ← existing v3 footer
 
 ### 2.4 Pinned and running membership in tag mode (explicit reversal)
 
-In Time section mode, Pinned/running membership wins over tags. **In Tag mode,
+In Time section mode, Pinned and Running keep their members; Unread precedes Running and holds only other actionable rows. Tags subdivide each section. **In Tag mode,
 tags win:**
 
 - **Pinned rows join their tag group** and lead it, in the reader's manual pin

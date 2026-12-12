@@ -345,6 +345,7 @@ const merged = (file, expression, stubs) => {
 	const withDefaults = {
 		menuOpen: true,
 		pinned: true,
+		unreadDot: true,
 		USER_CONTENT_CLASS: "ph-sensitive ph-mask",
 		...stubs,
 	};

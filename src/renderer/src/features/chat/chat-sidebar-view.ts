@@ -67,8 +67,10 @@ import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store
 import {
 	SIDEBAR_BASES,
 	type SidebarBasis,
+	attentionOrderMs,
 	isRunningRow,
 	isStoppedOnReader,
+	needsSidebarAttention,
 	rowTimeMs,
 	runningOrderMs,
 } from "./chat-list-sections";
@@ -76,6 +78,7 @@ import {
 /** Every section the sidebar can draw, in the order a fresh column draws them. */
 export type SidebarSectionKey =
 	| "pinned"
+	| "unread"
 	| "running"
 	| "today"
 	| "yesterday"
@@ -96,6 +99,7 @@ export type SidebarSectionKey =
  */
 export const SIDEBAR_SECTIONS: readonly SidebarSectionKey[] = [
 	"pinned",
+	"unread",
 	"running",
 	"today",
 	"yesterday",
@@ -115,6 +119,7 @@ export const SIDEBAR_SECTIONS: readonly SidebarSectionKey[] = [
  */
 export const SIDEBAR_SECTION_LABEL: Record<SidebarSectionKey, WithoutParams> = {
 	pinned: "ui.chat.sidebar_view.section.pinned",
+	unread: "ui.chat.sidebar_view.section.unread",
 	running: "ui.chat.sidebar_view.section.running",
 	today: "ui.chat.sidebar_view.section.today",
 	yesterday: "ui.chat.sidebar_view.section.yesterday",
@@ -749,15 +754,17 @@ export function pageReveal(
 	ordered: readonly CanonicalSessionRow[],
 	loads: number,
 	remaining: number,
+	heldIds?: readonly (string | undefined)[],
 ): number {
 	const step = pageLimit(loads + 1) - pageLimit(loads);
 	const from = pageLimit(loads);
 	const to = Math.min(from + step, ordered.length);
-	let live = 0;
+	let visible = 0;
 	for (let index = from; index < to; index += 1) {
-		if (isActiveRow(ordered[index] as CanonicalSessionRow)) live += 1;
+		if (visiblePastCut(ordered[index] as CanonicalSessionRow, heldIds))
+			visible += 1;
 	}
-	const add = Math.max(0, to - from - live);
+	const add = Math.max(0, to - from - visible);
 	if (add > 0) return add;
 	return Math.max(0, Math.min(step, remaining));
 }
@@ -821,7 +828,10 @@ function orderKeyMs(
 	row: CanonicalSessionRow,
 	basis: SidebarBasis,
 ): number | null {
-	return isRunningRow(row) ? runningOrderMs(row) : rowTimeMs(row, basis);
+	if (isRunningRow(row)) return runningOrderMs(row);
+	if (basis === "active" && needsSidebarAttention(row))
+		return attentionOrderMs(row);
+	return rowTimeMs(row, basis);
 }
 
 /**
@@ -891,11 +901,20 @@ export function pageOrder(
 	rows: readonly CanonicalSessionRow[],
 	orderBy: SidebarOrderBy,
 	basis: SidebarBasis,
+	unreadFirst = false,
 ): CanonicalSessionRow[] {
 	const keyed = rows.map((row, index) => ({
 		row,
 		index,
-		lane: orderBy === "active-first" ? liftLane(row) : 0,
+		// In section mode Unread gets first access to the page, even if
+		// live rows would fill it. pageRows always keeps every Running row.
+		// Flat/tagged lists keep the reader's existing arrangement.
+		lane:
+			unreadFirst && !isRunningRow(row) && needsSidebarAttention(row)
+				? -1
+				: orderBy === "active-first"
+					? liftLane(row)
+					: 0,
 		at: orderKeyMs(row, basis),
 	}));
 	keyed.sort(
@@ -1062,7 +1081,11 @@ export function withholdPastHorizon<T extends CanonicalSessionRow>(
 	const kept: T[] = [];
 	const withheld: T[] = [];
 	for (const row of rows) {
-		if (row.locality !== "remote" || isRunningRow(row)) {
+		if (
+			row.locality !== "remote" ||
+			isRunningRow(row) ||
+			needsSidebarAttention(row)
+		) {
 			kept.push(row);
 			continue;
 		}
@@ -1071,6 +1094,14 @@ export function withholdPastHorizon<T extends CanonicalSessionRow>(
 		else withheld.push(row);
 	}
 	return { rows: kept, withheld };
+}
+
+/** Rows drawn beyond the cut are never counted again by “Show more”. */
+function visiblePastCut(
+	row: CanonicalSessionRow,
+	heldIds?: readonly (string | undefined)[],
+) {
+	return isActiveRow(row) || heldIds?.includes(row.session_id);
 }
 
 export type PageResult = {
@@ -1112,6 +1143,9 @@ export function pageRows(
 	options: {
 		limit: number;
 		currentId?: string | null;
+		/** A promotion may displace the row under a stationary pointer or
+		 * keyboard cursor. Keep just those targets, in their sorted positions. */
+		heldIds?: readonly (string | undefined)[];
 		searching?: boolean;
 		/**
 		 * Rows `withholdPastHorizon` kept out of the arrangement. Read ONLY to find
@@ -1165,7 +1199,7 @@ export function pageRows(
 			quota -= 1;
 			continue;
 		}
-		if (isActiveRow(row)) head.push(row);
+		if (visiblePastCut(row, options.heldIds)) head.push(row);
 	}
 	const remaining = Math.max(0, ordered.length - head.length);
 	if (!currentId) return { rows: head, lifted: false, remaining };
@@ -1574,6 +1608,7 @@ export function moveSection(
  * `canMoveSection` for what that costs a reorder press.
  */
 export const CHAT_SECTION_KEYS: readonly SidebarSectionKey[] = [
+	"unread",
 	"running",
 	"today",
 	"yesterday",
@@ -1706,6 +1741,16 @@ export function parseSidebarView(value: unknown): SidebarView {
 			? order.indexOf("today")
 			: order.indexOf("running");
 		if (anchor >= 0) order.splice(anchor + 1, 0, "yesterday");
+	}
+	// Preserve explicit arrangements. Pre-Unread layouts gain the new
+	// section immediately before Running (after Pinned in the default).
+	if (order.length && !order.includes("unread")) {
+		if (order.includes("running"))
+			order.splice(order.indexOf("running"), 0, "unread");
+		else if (order.includes("pinned"))
+			order.splice(order.indexOf("pinned") + 1, 0, "unread");
+		else if (order.includes("today"))
+			order.splice(order.indexOf("today"), 0, "unread");
 	}
 	for (const key of SIDEBAR_SECTIONS) if (!order.includes(key)) order.push(key);
 	const hidden: SidebarSectionKey[] = [];

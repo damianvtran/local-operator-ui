@@ -1,0 +1,81 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "es",
+	"namespace": "ui.chat.sidebar_view",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "5e6fb1fccc52",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator": true
+	},
+	"instance": "5e6fb1fccc52-unread-es",
+	"translator": {
+		"agent": "i18n-translator",
+		"job": "a2b1be97bb17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Translator identity and model from the delegating manager’s handoff; no fallback reported. New key only."
+	},
+	"base": "147fd53e59c23099fabe0b70bfd2d2be5e78826b",
+	"source_state": "Uncommitted catalogue delta at audit time. Hashes bind files, not a target commit.",
+	"scope": "ui.chat.sidebar_view.section.unread only; 41 pre-existing messages unchanged, not re-audited.",
+	"keys_audited": [
+		"ui.chat.sidebar_view.section.unread"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.sidebar_view.json",
+		"context": "src/i18n/catalogues/en/ui.chat.sidebar_view.context.json",
+		"es": "src/i18n/catalogues/es/ui.chat.sidebar_view.json"
+	},
+	"sha256": {
+		"en": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa",
+		"context": "814ca35fc668ee0b3038dc97797a30ce2fd5d07a01967b56924137af3b0b3da7",
+		"es": "95ef7bbb232ef4e2015d28d081fe64b905adaadfd71af44969d96e7638da2cf6"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/es.md",
+			"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+		}
+	],
+	"previous_row_translator": {
+		"agent": "lopdev coder",
+		"model": "radient/auto",
+		"date": "2026-11-19",
+		"note": "Sidebar Yesterday key (2026-11-19): wording reused from this locale's audited ui.common.time.yesterday / ui.notifications.group.yesterday; independent audit bcdb056e3f77-sy-es."
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audit_notes": [
+		"Short Unread heading as specified, not an instruction or a question counter.",
+		"Sin leer is a compact, gender-neutral read-state heading."
+	],
+	"checks": {
+		"key_parity": true,
+		"unchanged": 41,
+		"added": 1,
+		"manual_bidi_controls": 0,
+		"normalization": "NFC",
+		"runtime": "Bundled t() and translateRaw() via esbuild in Node; compared with target text and ICU AST.",
+		"pseudo_en_XA": "[ÚÚnrééáád]",
+		"icu": "Literal, no arguments or markup",
+		"text": "Sin leer",
+		"width": {
+			"method": "rich.cells.cell_len",
+			"cells": 8,
+			"maxCells": 20,
+			"pseudo_cells": 11
+		}
+	},
+	"manifest": "i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json"
+}

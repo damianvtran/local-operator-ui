@@ -409,7 +409,17 @@ export type SessionSearchResult = {
 	query: string;
 	limit: number;
 };
+export type HumanUnread = {
+	sequence: number;
+	completion_token: string;
+	anchor_id: string;
+	kind: "complete" | "error";
+	at_ms: number;
+};
+
 export type CompletionAttention = {
+	/** Missing on legacy owners. Null is authoritative: no direct reply to read. */
+	human_unread?: HumanUnread | null;
 	conversation_id: string;
 	completion_token: string | null;
 	anchor_id: string | null;
@@ -544,52 +554,111 @@ export const SESSION_IS_REMOTE_CODE = "session_is_remote";
  */
 export const SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND = "owner_build_behind";
 
-/**
- * Whether an acknowledgement may be taken as marking this conversation READ.
- *
- * `sessions.seen` answers with the resulting attention state, and `unseen` is the
- * whole verdict: a 2xx is NOT a read. A backend that had already moved past the
- * token answered with a 200 whose body still said `unseen: true`, and a client
- * that latched on the resolved call stopped retrying -- leaving the completion's
- * mark on forever, over a result the operator was looking at (the reported
- * defect). Identity is part of the test rather than assumed: only a state about
- * THIS conversation can settle this attempt.
- */
+/** Reject partial, coerced and stale clocks before either merging or declaring
+ * a read. Publications and acknowledgements are independent high-water marks. */
+function validRevision(revision: unknown): revision is [number, number] {
+	return (
+		Array.isArray(revision) &&
+		revision.length === 2 &&
+		Number.isSafeInteger(revision[0]) &&
+		revision[0] >= 0 &&
+		Number.isSafeInteger(revision[1]) &&
+		revision[1] >= 0
+	);
+}
+
+function precedes(
+	revision: CompletionAttention["revision"],
+	previous: CompletionAttention,
+) {
+	return (
+		revision[0] < previous.revision[0] || revision[1] < previous.revision[1]
+	);
+}
+
+/** A 2xx alone is not a read. An older retained reply can settle below an
+ * unseen wake, but only at the requested sequence, never by regressing to
+ * the head that happened to name that token before the wake was published. */
 export function receiptSettled(
 	state: unknown,
 	sessionId: string,
 	token: string,
+	observed: CompletionAttention,
+	latest?: CompletionAttention,
 ): boolean {
 	if (!state || typeof state !== "object") return false;
 	const attention = state as Partial<CompletionAttention>;
+	const { revision } = attention;
+	if (
+		attention.conversation_id !== `session/${sessionId}` ||
+		!validRevision(revision) ||
+		!validRevision(observed.revision) ||
+		precedes(revision, observed) ||
+		(latest && precedes(revision, latest))
+	)
+		return false;
+	const human = observed.human_unread;
+	if (human && human.completion_token !== token) return false;
+	const requested = human?.sequence ?? observed.revision[0];
+	if (requested > observed.revision[0] || revision[1] !== requested)
+		return false;
+	if (requested < observed.revision[0]) {
+		// A peer can withhold the ambient token; null is not omission.
+		return (
+			attention.human_unread === null &&
+			attention.unseen === true &&
+			attention.completion_token !== token &&
+			(attention.completion_token === null ||
+				(typeof attention.completion_token === "string" &&
+					attention.completion_token.length > 0))
+		);
+	}
 	return (
+		revision[0] === requested &&
 		attention.unseen === false &&
-		attention.conversation_id === `session/${sessionId}` &&
+		attention.human_unread == null &&
 		attention.completion_token === token
 	);
 }
 
 export function mergeCompletionAttention(
 	current: CompletionAttention | undefined,
-	incoming: CompletionAttention | undefined,
+	update: CompletionAttention | undefined,
 	sessionId: string,
 ): CompletionAttention | undefined {
+	let incoming = update;
 	if (
 		!incoming ||
 		incoming.conversation_id !== `session/${sessionId}` ||
-		!Array.isArray(incoming.revision) ||
-		incoming.revision.length !== 2 ||
-		!incoming.revision.every((n) => Number.isSafeInteger(n) && n >= 0)
+		!validRevision(incoming.revision)
 	)
 		return current;
 	// These clocks survive owner/server epochs; an old snapshot or delayed ACK
 	// can never make a newer completion, or an already-observed read, disappear.
 	if (
 		current?.conversation_id === incoming.conversation_id &&
-		(incoming.revision[0] < current.revision[0] ||
-			incoming.revision[1] < current.revision[1])
+		precedes(incoming.revision, current)
 	)
 		return current;
+	// An older intermediary can publish a newer wake without knowing
+	// about the retained reply. Only an acknowledgement covering that
+	// sequence or an explicit human projection can displace the target.
+	// Known-none, by contrast, describes only the same publication.
+	if (
+		current?.human_unread !== undefined &&
+		incoming.human_unread === undefined &&
+		current.conversation_id === incoming.conversation_id &&
+		(current.revision[0] === incoming.revision[0] ||
+			(current.human_unread &&
+				current.human_unread.sequence > incoming.revision[1]))
+	) {
+		const previous = current.human_unread;
+		incoming = {
+			...incoming,
+			human_unread:
+				previous && previous.sequence > incoming.revision[1] ? previous : null,
+		};
+	}
 	// `supported` is OPTIONAL and its ABSENCE is not a value.
 	//
 	// Two producers reach this merge with different attention payloads. A

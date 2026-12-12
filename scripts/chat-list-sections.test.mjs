@@ -97,8 +97,9 @@ const CREATED = "created";
 /** A row the reader must act on, whatever its last write was. */
 const BUSY = { status: { code: "busy", label: "Working" } };
 
-test("the sections are the five names, in the order they are drawn", () => {
+test("the sections are the six names, in the order they are drawn", () => {
 	assert.deepEqual(CHAT_LIST_SECTIONS, [
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -115,6 +116,7 @@ test("the sections are the five names, in the order they are drawn", () => {
 	assert.deepEqual(
 		CHAT_LIST_SECTIONS.map((key) => CHAT_LIST_SECTION_LABEL[key]),
 		[
+			"ui.chat.sidebar_view.section.unread",
 			"ui.chat.sidebar_view.section.running",
 			"ui.chat.sidebar_view.section.today",
 			"ui.chat.sidebar_view.section.yesterday",
@@ -122,6 +124,16 @@ test("the sections are the five names, in the order they are drawn", () => {
 			"ui.chat.sidebar_view.section.older",
 		],
 	);
+});
+
+test("legacy unseen keeps its date and never asserts focused provenance", () => {
+	const unknown = row({
+		...at(NOW),
+		status: { code: "complete" },
+		attention: { unseen: true, completion_token: "legacy" },
+	});
+	assert.equal(sectionOf(unknown, NOW, ACTIVE), "today");
+	assert.equal(sectionOf({ ...unknown, asks_open: 1 }, NOW, ACTIVE), "unread");
 });
 
 test("a running row is RUNNING wherever its last write sorted it", () => {
@@ -183,6 +195,7 @@ test("YESTERDAY is the calendar day before today, and WEEK starts at its midnigh
 	 */
 	// The bins keep their order, and `sectionRows` draws every one of them.
 	assert.deepEqual(Object.keys(sectionRows([], NOW, ACTIVE)), [
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -224,6 +237,20 @@ test("the Created basis keeps every boundary rule, read at birth", () => {
 	);
 });
 
+test("hiding Unread returns priority rows to their dates without hiding work", () => {
+	const ordered = [
+		row({ session_id: "queued", ...at(NOW), asks_open: 2 }),
+		row({ session_id: "busy", ...BUSY, ...at(NOW), asks_open: 1 }),
+		row({ session_id: "notice", ...at(NOW - DAY), agent_unread_at_ms: NOW }),
+	];
+	const bins = sectionRows(ordered, NOW, ACTIVE, false);
+	assert.deepEqual(bins.unread, []);
+	assert.deepEqual(bins.today, [ordered[0]]);
+	assert.deepEqual(bins.running, [ordered[1]]);
+	assert.deepEqual(bins.yesterday, [ordered[2]]);
+	assert.equal(Object.values(bins).flat().length, 3);
+});
+
 test("the sections keep their order and the running rule still wins over yesterday", () => {
 	const yesterdayMidday = new Date(2026, 8, 23, 12, 0, 0).getTime();
 	// A running conversation does not file under the day it last moved.
@@ -246,6 +273,7 @@ test("the sections keep their order and the running rule still wins over yesterd
 			sectioned[key].map((entry) => entry.session_id),
 		]),
 		[
+			["unread", []],
 			["running", ["run"]],
 			["today", ["today"]],
 			["yesterday", ["yesterday"]],
@@ -708,7 +736,10 @@ test("the basis is threaded from the view to the call sites, never defaulted", (
 	 * call site would make the control half-wired while every unit test above
 	 * stayed green.
 	 */
-	assert.match(sidebar, /sectionRows\(pagedRows, listNow, view\.basis\)/);
+	assert.match(
+		sidebar,
+		/sectionRows\(pagedRows, listNow, view\.basis, unreadFirst\)/,
+	);
 	assert.match(sidebar, /view\.basis !== DEFAULT_SIDEBAR_VIEW\.basis/);
 });
 
@@ -745,7 +776,7 @@ test("[M-section-idle-asks1] an idle conversation with a queued ask is not runni
 		ASK_COUNT,
 	);
 	assert.equal(isRunningRow(derived), false);
-	assert.equal(sectionOf(derived, NOW, ACTIVE), "today");
+	assert.equal(sectionOf(derived, NOW, ACTIVE), "unread");
 });
 
 test("[M-section-busy-asks1] a busy conversation with a queued ask stays Running, and is not stopped on the reader", () => {

@@ -102,6 +102,15 @@
 		"note": "Screen-reader name of the drafts block's trash control, which also carries a visible 'Clear all'. The longer form names the object so the two controls in the column cannot be confused.",
 		"placeholders": {}
 	},
+	"ui.chat.sidebar.groups.attention": {
+		"role": "accessible count of chats needing attention in a collapsed sidebar group",
+		"tone": "plain statement, no trailing punctuation",
+		"length": "One number plus a short phrase.",
+		"note": "Counts distinct chats with unread activity or an outstanding question. A chat counts once even if both apply. This is not the total number of chats in the group or the number of questions or messages.",
+		"placeholders": {
+			"count": "Number of distinct chats needing attention. Use # in each plural arm."
+		}
+	},
 	"ui.chat.sidebar.groups.badge": {
 		"role": "what a collaboration group's chat-count badge means, for its title and screen-reader name",
 		"tone": "plain statement, sentence case, no trailing punctuation",
@@ -645,6 +654,22 @@
 		"placeholders": {
 			"count": "number of unread chats the click will mark read; ungrouped digits"
 		}
+	},
+	"ui.chat.sidebar.mark_all_read.results_label": {
+		"role": "visible label of the bulk action that marks chat results as read",
+		"tone": "imperative, sentence case, no trailing punctuation",
+		"length": "Short; sits in a narrow sidebar header.",
+		"note": "Shown when agent notifications are also unread. Results are chat replies or errors, not notifications. This action marks only those results as read; it does not clear notifications or resolve pending decisions. Keep the number and the word for results.",
+		"placeholders": {
+			"count": "Number of chat results the action will mark as read. Use # in each plural arm."
+		}
+	},
+	"ui.chat.sidebar.notice_read_scope": {
+		"role": "tooltip and accessible hint for the unread notice dot and the results-only bulk action",
+		"tone": "short instruction, sentence case, full stop at the end",
+		"length": "One sentence.",
+		"note": "Notifications is the name of the destination where users can read updates from agents. These are separate from chat results. The bulk action does not mark these updates as read or resolve pending decisions.",
+		"placeholders": {}
 	},
 	"ui.chat.sidebar.mark_all_read.scope_chats": {
 		"role": "tooltip (title) of the bulk control that marks every unread chat as read; states the full extent before the click",

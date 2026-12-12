@@ -35,8 +35,9 @@ import { type PersistStorage, persist } from "zustand/middleware";
 import { t } from "../../../../i18n/messages";
 import {
 	type UnreadCompletionKind,
-	isUnreadAckableCompletion,
-	unreadCompletionKind,
+	retainedReceipt,
+	sidebarReadToken,
+	sidebarUnreadKind,
 } from "../../../../shared/completion-attention";
 import type {
 	SettingsIntent,
@@ -67,6 +68,7 @@ import {
 	type SessionStatusFrameCounts,
 	type SessionTemporaryInfo,
 	mergeCompletionAttention,
+	receiptSettled,
 } from "../../../../shared/desktop-session-contract";
 import type { LaunchTarget } from "../../../../shared/open-session";
 /*
@@ -308,6 +310,9 @@ export type CanonicalSessionRow = {
 	last_user_at?: number | null;
 	preview?: string | null;
 	attention?: CompletionAttention;
+	/** Sidebar projection only: the existing inbox and open-question clocks. */
+	agent_unread_at_ms?: number;
+	ask_opened_at_ms?: number;
 	live_state?: string;
 	link_down?: boolean;
 	/**
@@ -5882,11 +5887,9 @@ type CanonicalSessionsState = {
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
 	 * the render is not in it and stays unread, a mark with no token (which names
-	 * no completion) is neither sent nor counted, and a row whose live state has
-	 * taken it over (busy, wedged, a parked gate) is not in the batch at all:
-	 * acknowledging a completion the reader was never shown would clear a mark
-	 * that could then never appear, because an acknowledgement is the only thing
-	 * that clears `unseen`.
+	 * no completion) is neither sent nor counted. A legacy watermark hidden by
+	 * work or a gate is excluded. A direct reply alongside that same glyph has
+	 * its own visible mark and its own token, so reading it leaves the gate alone.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -6258,47 +6261,13 @@ function mergeRow(
 	};
 }
 
-/**
- * The kind of completion mark a row is DRAWING, or null when it draws none.
- *
- * THE ONE DECISION behind every "unread" word and number on the sidebar: the
- * glyph and its ink, the accessible name's `, unread`, the row's tooltip, and
- * the bulk control's count all ask this function. Two derivations of one fact
- * is precisely how the reported defect happened — the count read
- * `attention.unseen` alone while the glyph read a code as well, so a session
- * that finished a turn and then started another was counted under a control
- * whose row was drawing a spinner, and clicking it acknowledged a completion
- * nobody was ever shown (an acknowledgement is the only thing that clears
- * `unseen`, so that mark could never appear afterwards).
- *
- * IT READS `status.code`, and that is the point rather than a detail. The
- * runtime's `CatalogEntry.shows_completion_mark` (`local_operator/session/
- * catalog.py`) is the single arbiter of "does an unread completion win the
- * glyph, or does live state", and `status_code` is its stable transport
- * spelling: a parked gate publishes `approval`/`answer`, `wedged` and `busy`
- * publish themselves, and the unseen completion publishes `complete` / `error`
- * / `interrupted` only where the mark wins. A row's `status.code` therefore IS
- * that precedence, already decided by the side that owns it — re-deciding it
- * here from `live_state`/`pending`/`unseen` would be a SECOND derivation of one
- * fact, which is the drift this function exists to remove.
- *
- * `unseen` is still read, and it is not redundant: it is a LEVEL, not an edge —
- * true from the moment a turn completes until somebody READS that session,
- * because resuming does not acknowledge it — so the code alone cannot say
- * whether the mark still stands. On its own it is not enough either: that is
- * the defect.
- *
- * `error` and `interrupted` draw marks. They are the "error X indicators" a
- * reader counts, the runtime ranks them as outstanding completions
- * (`session/creation.py::session_category`), and it labels them "Unseen error"
- * / "Unseen interruption" — so they belong on the counted side even though the
- * glyph they carry is their own code's. A code this build does not know draws
- * no mark, and neither does an ABSENT status (a locally created row carries
- * none until the next catalogue read): unknown is not unread.
- */
+/** The sidebar's completion receipt set. Live work and decisions can
+ * coexist with a retained reply. Explicit notifications have a different
+ * item-revision receipt; an open ask is settled by answering, not reading.
+ * Older owners keep the status-based fallback in sidebarUnreadKind. */
 export type UnreadMarkKind = UnreadCompletionKind;
 
-export const unreadMarkKind = unreadCompletionKind;
+export const unreadMarkKind = sidebarUnreadKind;
 
 /**
  * The rows a bulk acknowledgement can NAME, in the store's own terms.
@@ -6325,7 +6294,7 @@ export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
 	const ackable: CanonicalSessionRow[] = [];
 	let unsupported = 0;
 	for (const row of rows) {
-		if (!isUnreadAckableCompletion(row)) continue;
+		if (!unreadMarkKind(row) || !sidebarReadToken(row.attention)) continue;
 		// Discovery can draw these marks, but naming one would refuse the entire
 		// batch. Report them separately from both eligibility and backend outcomes.
 		if (bulkReceiptSessionIdPattern.test(row.session_id)) ackable.push(row);
@@ -9176,7 +9145,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 				const items = ackable.map((row) => ({
 					sessionId: row.session_id,
-					completionToken: row.attention?.completion_token as string,
+					completionToken: sidebarReadToken(row.attention) as string,
+					...retainedReceipt(row.attention),
 				}));
 				/*
 				 * Nothing unread is not an empty request: `items` has a 1-item floor on
@@ -9197,7 +9167,36 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					op: "attention.seen",
 					items,
 				});
-				get().applyAttentionMany(receipt.read);
+				// A malformed 2xx must not count as a successful read here any
+				// more than on the single-item path. Match by identity, never by
+				// response order, and accept at most one answer per observation.
+				const answers = new Map(
+					receipt.read.map((state) => [state?.conversation_id, state]),
+				);
+				const latest = new Map(
+					get().sessions.map((row) => [row.session_id, row.attention]),
+				);
+				const settled: CompletionAttention[] = [];
+				let rejected = 0;
+				for (const row of ackable) {
+					const state = answers.get(`session/${row.session_id}`);
+					if (!state) continue;
+					const token = sidebarReadToken(row.attention);
+					if (
+						row.attention &&
+						token &&
+						receiptSettled(
+							state,
+							row.session_id,
+							token,
+							row.attention,
+							latest.get(row.session_id),
+						)
+					) {
+						settled.push(state);
+					} else rejected += 1;
+				}
+				get().applyAttentionMany(settled);
 				/*
 				 * WHY THE UNKNOWN BUCKET IS SPLIT: see the action's own docblock above
 				 * (`deferred`) - the subset of `unknown` whose ids this client's state
@@ -9208,9 +9207,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const deferred = receipt.unknown.filter((id) => remote.has(id)).length;
 				return {
 					attempted: items.length,
-					cleared: receipt.read.length,
+					cleared: settled.length,
 					superseded: receipt.superseded.length,
-					unknown: receipt.unknown.length,
+					// Reject only purported successes; leave the owner's deferral
+					// and superseded buckets intact.
+					unknown: receipt.unknown.length + rejected,
 					deferred,
 					unsupported,
 				};
@@ -9219,16 +9220,51 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const target = get().sessions.find(
 					(row) => row.session_id === sessionId,
 				);
-				const completionToken = target?.attention?.completion_token;
-				if (!target || unreadMarkKind(target) === null || !completionToken) {
+				const completionToken = sidebarReadToken(target?.attention);
+				if (
+					!target?.attention ||
+					unreadMarkKind(target) === null ||
+					!completionToken
+				) {
 					return false;
 				}
-				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
-					op: "attention.seen",
-					items: [{ sessionId, completionToken }],
-				});
-				get().applyAttentionMany(receipt.read);
-				return receipt.read.length > 0;
+				// The batch route is local. Only sessions.seen routes a named
+				// remote reply to its owner, like an active view receipt.
+				const request = {
+					sessionId,
+					completionToken,
+					...retainedReceipt(target.attention),
+				};
+				const state = remoteOwnedId(
+					get().sessions,
+					get().placementFacts,
+					sessionId,
+				)
+					? await desktopResult<CompletionAttention>({
+							op: "sessions.seen",
+							...request,
+						})
+					: (
+							await desktopResult<CompletionAttentionAckReceipt>({
+								op: "attention.seen",
+								items: [request],
+							})
+						).read[0];
+				const latest = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				)?.attention;
+				if (
+					!receiptSettled(
+						state,
+						sessionId,
+						completionToken,
+						target.attention,
+						latest,
+					)
+				)
+					return false;
+				get().applyAttention(sessionId, state);
+				return true;
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
 				// Scan before calling `set()` or cloning `state.sessions` so no-op

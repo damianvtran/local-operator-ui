@@ -201,6 +201,7 @@ const STUB_PATHS = [
 	"@shared/api/local-operator/desktop-hooks",
 	"@shared/api/local-operator/profile-hooks",
 	"@shared/api/local-operator/session-search",
+	"@features/notifications/notifications-api",
 	"@shared/hooks/use-desktop-feed",
 	"@shared/api/local-operator/backend-error",
 	"react-router-dom",
@@ -257,6 +258,9 @@ export const useDesktopCapabilities = () => ({
 export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
+	// No notifications capability here: return the disabled hook's result without IO.
+	"@features/notifications/notifications-api":
+		"export const useUnreadAgentNotices = () => undefined;",
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	"@shared/hooks/use-connectivity-status":

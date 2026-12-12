@@ -8690,6 +8690,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.entity.pin": { name: string };
 	"ui.chat.sidebar.entity.show_chats": { count: number };
 	"ui.chat.sidebar.entity.unpin": { name: string };
+	"ui.chat.sidebar.groups.attention": { count: number };
 	"ui.chat.sidebar.groups.badge": { badge: number };
 	"ui.chat.sidebar.groups.empty": undefined;
 	"ui.chat.sidebar.groups.loading": undefined;
@@ -8708,6 +8709,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.list.truncated_legacy": undefined;
 	"ui.chat.sidebar.mark_all_read.label": { count: number };
 	"ui.chat.sidebar.mark_all_read.name_suffix_elsewhere": { elsewhere: number };
+	"ui.chat.sidebar.mark_all_read.results_label": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats": { count: number };
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": {
 		count: number;
@@ -8719,6 +8721,7 @@ export type MessageParams = {
 	};
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": { count: number };
 	"ui.chat.sidebar.nav.chats": undefined;
+	"ui.chat.sidebar.notice_read_scope": undefined;
 	"ui.chat.sidebar.pins.drag_title": undefined;
 	"ui.chat.sidebar.pins.failure": { action: string; title: string };
 	"ui.chat.sidebar.pins.pin_label": { title: string };
@@ -8812,6 +8815,7 @@ export type MessageParams = {
 	"ui.chat.sidebar_view.section.teams": undefined;
 	"ui.chat.sidebar_view.section.temporary": { count: number };
 	"ui.chat.sidebar_view.section.today": undefined;
+	"ui.chat.sidebar_view.section.unread": undefined;
 	"ui.chat.sidebar_view.section.week": undefined;
 	"ui.chat.sidebar_view.section.yesterday": undefined;
 	"ui.chat.sidebar_view.sections": undefined;

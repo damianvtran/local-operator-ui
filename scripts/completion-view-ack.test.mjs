@@ -246,7 +246,8 @@ const {
 	DESKTOP_FOREGROUND_REQUIRED_CODE,
 	DESKTOP_FOREGROUND_REQUIRED_MESSAGE,
 } = contract;
-const receiptSettled = (...args) => contract.receiptSettled(...args, TOKEN);
+const receiptSettled = (...args) =>
+	contract.receiptSettled(...args, TOKEN, attention());
 
 const SESSION = "abcdef123456";
 const OTHER = "ffffffffffff";
@@ -466,7 +467,9 @@ function mount(
 			// for is the one that token names.
 			querySelector: (selector) => {
 				queries.push(selector);
-				return anchor ? element : null;
+				return (typeof anchor === "function" ? anchor(selector) : anchor)
+					? element
+					: null;
 			},
 		},
 	};
@@ -828,6 +831,82 @@ test("only the backend's own superseded refusal is terminal", async () => {
 	);
 });
 
+test("a later wake cannot acknowledge the earlier reply or rearm itself after the read", async () => {
+	const hidden = attention({
+		completion_token: "wake",
+		anchor_id: "wake-anchor",
+		revision: [2, 0],
+		human_unread: {
+			sequence: 1,
+			completion_token: TOKEN,
+			anchor_id: "reply-anchor",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	const settled = { ...hidden, human_unread: null, revision: [2, 1] };
+	let visible = "wake-anchor";
+	const calls = [];
+	const harness = mount(
+		async (request) => {
+			calls.push(request);
+			return settled;
+		},
+		{ anchor: (selector) => selector.includes(visible) },
+	);
+	harness.seed([row(hidden)]);
+	harness.start(frontend({ attention: hidden }));
+	await harness.tick();
+	assert.equal(calls.length, 0, "only the automation is visible");
+	assert.ok(harness.queries().at(-1).includes("reply-anchor"));
+	visible = "reply-anchor";
+	await harness.tick();
+	assert.deepEqual(
+		calls.map((call) => call.completionToken),
+		[TOKEN],
+	);
+	assert.equal(calls[0].human, true);
+	assert.equal(rowAttention().human_unread, null);
+	assert.equal(rowAttention().unseen, true);
+	visible = "wake-anchor";
+	harness.start(frontend({ attention: hidden }));
+	await harness.tick();
+	assert.equal(calls.length, 1);
+	assert.deepEqual(harness.live(), []);
+	harness.unmount();
+});
+
+test("a stale same-token or malformed answer cannot stop the active retained read", async () => {
+	const hidden = attention({
+		completion_token: "wake",
+		revision: [5, 3],
+		human_unread: {
+			sequence: 4,
+			completion_token: TOKEN,
+			anchor_id: "result-1",
+			kind: "error",
+			at_ms: 100,
+		},
+	});
+	const settled = { ...hidden, human_unread: null, revision: [5, 4] };
+	for (const answer of [
+		{ ...settled, revision: ["5", 4] },
+		{ ...settled, revision: [5, 4, 8] },
+		attention({ unseen: false, revision: [4, 4] }),
+	]) {
+		let attempts = 0;
+		const harness = mount(async () => (++attempts === 1 ? answer : settled));
+		harness.seed([row(hidden)]);
+		harness.start(frontend({ attention: hidden }));
+		await harness.tick();
+		assert.equal(rowAttention().human_unread, hidden.human_unread);
+		await harness.tick();
+		assert.equal(attempts, 2);
+		assert.equal(rowAttention().human_unread, null);
+		harness.unmount();
+	}
+});
+
 test("the feed's newer completion is the token an attempt carries", async () => {
 	// THE RE-READ, and the half of M1 the terminal arm depends on. The two channels
 	// are independent by construction (the backend's durable store and its feed
@@ -843,7 +922,7 @@ test("the feed's newer completion is the token an attempt carries", async () => 
 		return attention({
 			completion_token: "fresh",
 			unseen: false,
-			revision: [2, 1],
+			revision: [2, 2],
 		});
 	});
 	// The ROW (the feed's copy) already names the newer completion; the stream does not.
@@ -1605,7 +1684,10 @@ test("opening another conversation stamps that conversation", async () => {
 });
 
 test("the verdict is read from the state, not from the call resolving", () => {
-	assert.equal(receiptSettled(attention({ unseen: false }), SESSION), true);
+	assert.equal(
+		receiptSettled(attention({ unseen: false, revision: [1, 1] }), SESSION),
+		true,
+	);
 	assert.equal(receiptSettled(attention(), SESSION), false);
 	assert.equal(receiptSettled(undefined, SESSION), false);
 	assert.equal(receiptSettled(null, SESSION), false);
@@ -1961,7 +2043,7 @@ test("an attempt whose render is gone lands nothing", async () => {
 		"the re-created loop did not attempt the state that superseded the token",
 	);
 	pending[1].resolve(
-		attention({ completion_token: "fresh", unseen: false, revision: [2, 1] }),
+		attention({ completion_token: "fresh", unseen: false, revision: [2, 2] }),
 	);
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.equal(

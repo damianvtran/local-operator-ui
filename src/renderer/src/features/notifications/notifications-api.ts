@@ -169,6 +169,25 @@ export function readNotificationsFacts(
 	});
 }
 
+/** The sidebar reuses the reel's page-one query and coalesced feed
+ * invalidations. No per-chat requests, scroll-window walk or new interval. */
+export function useUnreadAgentNotices(enabled: boolean) {
+	useNotificationsFeedInvalidation();
+	const { client, provided } = useOptionalQueryClient();
+	const result = useQuery(
+		{
+			queryKey: notificationKeys.facts("all"),
+			queryFn: () => readNotificationsFacts("all"),
+			enabled: enabled && provided,
+			select: (facts) => facts.agent_unread_at_ms,
+			retry: retryDesktopQuery,
+			staleTime: 5_000,
+		},
+		client,
+	);
+	return enabled ? result.data : undefined;
+}
+
 /**
  * Each conversation's "Dismiss all from this conversation" count, from core's
  * `session_counts` when the facts answer carries it; `undefined` on an older

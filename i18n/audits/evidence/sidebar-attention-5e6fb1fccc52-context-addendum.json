@@ -1,0 +1,116 @@
+{
+	"schema": 1,
+	"kind": "translation-audit-context-addendum",
+	"date": "2026-12-12",
+	"namespace": "ui.chat.sidebar_view",
+	"key": "ui.chat.sidebar_view.section.unread",
+	"base": "147fd53e59c23099fabe0b70bfd2d2be5e78826b",
+	"scope": "Placement note only. Same independent auditor, not a second audit or a new receipt. The original receipts and manifest remain immutable.",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "5e6fb1fccc52",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator": true
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"job": "a2b1be97bb17",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Session and job IDs from the delegating manager. The model in this record denotes the original translation job.",
+		"session": "0092edd70bcf",
+		"context_followup_job": "0da3ebb568aa"
+	},
+	"original_manifest": {
+		"path": "i18n/audits/evidence/sidebar-attention-5e6fb1fccc52-manifest.json",
+		"sha256": "f7cdd70a6e97c75a8a9ecbcd93b2fe86e43f2a4c04601f6c63150bfda140ab74"
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.chat.sidebar_view.json",
+		"sha256": "93c36156d2ed41805aaf65d76eb337a1f0b6d5df07fbb49fc23a16d0d4d1ddaa"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.chat.sidebar_view.context.json",
+		"previous_sha256": "814ca35fc668ee0b3038dc97797a30ce2fd5d07a01967b56924137af3b0b3da7",
+		"sha256": "61221f9aaa796a7f6dfedf703b1db2fd31d372b92a012e8a8b6c7b1f3588b41d",
+		"previous_note_prefix": "Between Running and Today by default.",
+		"current_note_prefix": "Between Pinned and Running by default.",
+		"default_section_prefix": [
+			"pinned",
+			"unread",
+			"running",
+			"today",
+			"yesterday"
+		]
+	},
+	"verification": "Restoring the previous note prefix reproduces the original context hash. The short heading still covers unread activity and outstanding questions, including seen questions. Role, tone, 20-cell budget, English and all seven translations are unchanged. The other namespace and its context are unchanged.",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"records": [
+		{
+			"locale": "es",
+			"instance": "5e6fb1fccc52-unread-es",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-es.json",
+			"receipt_sha256": "e5c77dc89fdf7ed2142d038daf90bdb13abc9bd236409a10c1dacd67659dced8",
+			"target": "src/i18n/catalogues/es/ui.chat.sidebar_view.json",
+			"target_sha256": "95ef7bbb232ef4e2015d28d081fe64b905adaadfd71af44969d96e7638da2cf6",
+			"result": "clean"
+		},
+		{
+			"locale": "fr",
+			"instance": "5e6fb1fccc52-unread-fr",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-fr.json",
+			"receipt_sha256": "46e84530e55d358c57a3158dd23604d7ec006c305153678420ba897cb558ea34",
+			"target": "src/i18n/catalogues/fr/ui.chat.sidebar_view.json",
+			"target_sha256": "3495f23d5823209dbddd2d8cc6776bcfc9f3e731679020098f8f626b5c8b7eaa",
+			"result": "clean"
+		},
+		{
+			"locale": "hi",
+			"instance": "5e6fb1fccc52-unread-hi",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-hi.json",
+			"receipt_sha256": "b638b379abf8948dba56a5fc5586626cd30f52c804a018223db12aa96c0f8335",
+			"target": "src/i18n/catalogues/hi/ui.chat.sidebar_view.json",
+			"target_sha256": "0b3b52994a4d16aa453754e479e33cc30a9e34e243e6197461c4b28a028fb016",
+			"result": "clean"
+		},
+		{
+			"locale": "ru",
+			"instance": "5e6fb1fccc52-unread-ru",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-ru.json",
+			"receipt_sha256": "f712fe567d501b4736e834f4856c886437cd8fe3e7ab13a2f98d790098d4e9be",
+			"target": "src/i18n/catalogues/ru/ui.chat.sidebar_view.json",
+			"target_sha256": "364909f0e4b8e190e3a3c225d385885dedcbac0eb4be4fc906eea47137e85233",
+			"result": "clean"
+		},
+		{
+			"locale": "ur",
+			"instance": "5e6fb1fccc52-unread-ur",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-ur.json",
+			"receipt_sha256": "7dc2bdb0937a927a1df25ff2e5f4e4cec7c1f2d124b6077be5e6122743e45d00",
+			"target": "src/i18n/catalogues/ur/ui.chat.sidebar_view.json",
+			"target_sha256": "c6a0b288a3f2d774451160d8721e14ae24d965de5d93b3e3065d23e3d18f8f65",
+			"result": "clean"
+		},
+		{
+			"locale": "vi",
+			"instance": "5e6fb1fccc52-unread-vi",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-vi.json",
+			"receipt_sha256": "482175d375eefd1120fc7abfaa1a40b961ff437da3f60ef19f4f3945cb54c444",
+			"target": "src/i18n/catalogues/vi/ui.chat.sidebar_view.json",
+			"target_sha256": "745f2b371992a70eb03d8948a6f7daeb624ca2689f937e08f172a8ef983ffd54",
+			"result": "clean"
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "5e6fb1fccc52-unread-zh-CN",
+			"receipt": "i18n/receipts/5e6fb1fccc52-unread-zh-CN.json",
+			"receipt_sha256": "0a013052d7fdbd654911aad76214c0290275e4dd5c577292ef16d42450b2230f",
+			"target": "src/i18n/catalogues/zh-CN/ui.chat.sidebar_view.json",
+			"target_sha256": "1c33a097e7fbfd96a9ed8cfc8ac4f5f6ccffd1e1651a947cf2c61933b3fbb336",
+			"result": "clean"
+		}
+	]
+}
