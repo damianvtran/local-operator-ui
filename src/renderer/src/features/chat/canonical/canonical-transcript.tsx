@@ -2193,6 +2193,7 @@ const UserRow = memo(function UserRow({
 
 const AssistantRow = memo(function AssistantRow({
 	record,
+	localImages,
 	isSmallView,
 	revealOnMount,
 	animateStream,
@@ -2204,6 +2205,7 @@ const AssistantRow = memo(function AssistantRow({
 	conversationId,
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
+	localImages: boolean;
 	isSmallView: boolean;
 	revealOnMount: boolean;
 	animateStream: boolean;
@@ -2450,6 +2452,7 @@ const AssistantRow = memo(function AssistantRow({
 						// before completion. Once it exists, the one authoritative parse
 						// owns its slot through end and durable refresh; no DOM handoff.
 						streaming={record.streaming}
+						localImages={localImages && !record.streaming}
 						linkify={!record.streaming}
 						inserts={inserts}
 						// A new message's identity for the link evidence's one re-check,
@@ -4702,6 +4705,8 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<AssistantRow
 					record={record}
+					// An absent placement is not proof this machine owns the path.
+					localImages={placementKnown && !remote}
 					isSmallView={isSmallView}
 					revealOnMount={enter}
 					animateStream={animateStream}
