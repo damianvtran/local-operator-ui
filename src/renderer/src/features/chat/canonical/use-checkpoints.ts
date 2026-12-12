@@ -24,10 +24,9 @@ import {
  *   `checkpoint-manifest-cache.ts`'s — one request per ask, shared with the
  *   conversation's own open-time prefetch, and the memory that seeds the first
  *   render so the ticks ride the first contentful commit.
- * - Only `kind === "user"` checkpoints are exposed: agent completion ticks and
- *   LLM turn naming are deliberately absent, so user ticks preview the user's
- *   own message text directly and `useActiveCheckpoint` never lands on a hidden
- *   completion row.
+ * - Only user messages are navigation targets. The rail also gets the original
+ *   entries so it can identify the closing response without a second read or
+ *   any background naming.
  *
  * ## Degrading without the op
  *
@@ -40,9 +39,8 @@ import {
  * A failure AFTER a manifest exists keeps painting the last answer rather than
  * blanking a rail the reader is already using.
  *
- * Wired where the transcript mounts it: `canonical-transcript.tsx` gives both
- * `useActiveCheckpoint` and `<CheckpointRail>` this hook's user-only
- * `checkpoints`/`building` and wires `onJump` to `reveal-record.ts`.
+ * `canonical-transcript.tsx` gives `useActiveCheckpoint` the user-only list
+ * and wires the rail's `onJump` to `reveal-record.ts`.
  */
 
 /**
@@ -89,6 +87,8 @@ export type UseCheckpointsResult = {
 	building: boolean;
 	/** User-message checkpoints only, ordered as the manifest returned them. */
 	checkpoints: Checkpoint[];
+	/** Original manifest order, including non-navigable completion targets. */
+	railEntries: Checkpoint[];
 	/** Re-read the manifest now. */
 	refresh: () => void;
 };
@@ -421,9 +421,8 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 	const building = manifestIsBuilding(manifest);
 
 	/*
-	 * Filter to user messages BEFORE exposing checkpoints to `useActiveCheckpoint`
-	 * and `<CheckpointRail>`: agent completion rows are excluded so ticks only
-	 * mark user turns and `activeId` can never settle on a hidden completion row.
+	 * Filter before handing the navigation list to `useActiveCheckpoint`: the
+	 * active id must never settle on a hidden completion row.
 	 * Returning `NO_CHECKPOINTS` when empty keeps a stable reference across empty
 	 * building answers for the memoised rail.
 	 */
@@ -439,6 +438,8 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 		state,
 		building,
 		checkpoints,
+		railEntries:
+			checkpoints.length && manifest ? manifest.checkpoints : NO_CHECKPOINTS,
 		refresh,
 	};
 }

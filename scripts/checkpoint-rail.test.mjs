@@ -6,12 +6,12 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
 /*
- * THE CHECKPOINT RAIL, RENDERED — ticks, hit targets, the hover card's two
- * kinds, and §D5's states, driven through the shipped component.
+ * THE CHECKPOINT RAIL, RENDERED — dots, hit targets, passive turn previews
+ * and §D5's states, driven through the shipped component.
  *
  * A static render would prove none of it: the card is a hover/focus-gated
  * Radix popover with an intent delay, so whether it opens, what it says, and
- * that it stays open while the pointer is inside it are all EFFECTS of real
+ * when it closes after leaving a mark are all EFFECTS of real
  * event dispatch and real timers. The intent window is exercised with REAL
  * milliseconds (the delays are the shipped constants, so a change to either is
  * felt here) rather than fake timers, because React's scheduler and Radix's
@@ -21,9 +21,8 @@ import React, { act } from "react";
  *
  * The ported layout is jsdom's, so this file cannot see the card's position or
  * the overlap density of 267 ticks — those are the driver scenes' subject
- * (Phase 2). What it can see, and what it pins, is that every tick exists,
- * carries its accessible name, is placed at the fixed pitch, and that
- * the card's sentences come from the manifest rather than from markup.
+ * (Phase 2). It can check the mounted window, accessible labels, fixed pitch,
+ * and whether each preview reads the right manifest and resident records.
  */
 
 const bundle = await build({
@@ -225,7 +224,9 @@ async function mountRail(initial) {
 			act(() => {
 				root.unmount();
 			});
-			await act(async () => {});
+			// Radix queues its unmount autofocus event for the next task. Drain
+			// it before restoring the host's incompatible CustomEvent constructor.
+			await act(async () => sleep(0));
 			for (const [name, descriptor] of originals) {
 				if (descriptor) Object.defineProperty(globalThis, name, descriptor);
 				else Reflect.deleteProperty(globalThis, name);
@@ -287,9 +288,9 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 		);
 		assert.equal(marks[0].getAttribute("aria-hidden"), "true");
 		assert.ok(
-			marks[0].className.includes("ms-1") &&
-				marks[0].className.includes("me-auto"),
-			"building mark aligns to the inline-start edge",
+			marks[0].className.includes("mx-auto") &&
+				marks[0].className.includes("size-1.5"),
+			"building dot shares the centre and size of the resting marks",
 		);
 
 		await rail.render({
@@ -366,24 +367,21 @@ test("only user checkpoints render (completions are excluded defensively) at the
 		for (const tick of ticks) {
 			assert.equal(tick.tagName, "BUTTON");
 			assert.equal(tick.getAttribute("type"), "button");
-			/* The compact 24 x 8 hit row vertically centering the 12 x 1.5px dash. */
-			assert.ok(tick.className.includes("h-2"), "the hit row is 8px tall");
+			assert.equal(
+				tick.style.height,
+				`${RAIL_PITCH_PX}px`,
+				"the full pitch is hittable",
+			);
 			assert.ok(tick.className.includes("w-6"), "and 24px wide");
+			assert.ok(
+				tick.className.includes("justify-center"),
+				"marks share one centre in either direction",
+			);
 			const bar = tick.querySelector("span");
-			assert.ok(bar.className.includes("h-[1.5px]"), "the dash is 1.5px tall");
-			assert.ok(bar.className.includes("w-3"), "and 12px wide");
 			assert.ok(
-				bar.className.includes("ms-1") && bar.className.includes("me-auto"),
-				"the dash aligns to the inline-start edge",
-			);
-			assert.ok(
-				bar.className.includes("origin-left") &&
-					bar.className.includes("rtl:origin-right"),
-				"the dash scales inward from the inline-start edge",
-			);
-			assert.ok(
-				bar.className.includes("scale-x-50"),
-				"rest dash scales down to 6px",
+				bar.className.includes("size-1.5") &&
+					bar.className.includes("rounded-full"),
+				"rest is a 6px dot",
 			);
 			assert.ok(
 				bar.className.includes("bg-ink-disabled"),
@@ -425,7 +423,7 @@ test("only user checkpoints render (completions are excluded defensively) at the
 		);
 		assert.equal(indices[0], 0, "the window covers the port at the head");
 		for (const [position, tick] of mounted.entries()) {
-			assert.ok(tick.className.includes("h-2"));
+			assert.equal(tick.style.height, `${RAIL_PITCH_PX}px`);
 			assert.equal(
 				tick.style.top,
 				`${RAIL_TRACK_PAD_PX + indices[position] * RAIL_PITCH_PX}px`,
@@ -494,9 +492,9 @@ test("hover/focus popover opens inward (right in LTR, left in RTL) with no colli
 			top: 400,
 			left: 700,
 			right: 724,
-			bottom: 408,
+			bottom: 400 + RAIL_PITCH_PX,
 			width: 24,
-			height: 8,
+			height: RAIL_PITCH_PX,
 			toJSON() {
 				return this;
 			},
@@ -535,9 +533,8 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 		checkpoint({ id: "u2", turn: 2, seq: 50 }),
 	];
 	/*
-	 * 240 inbound user marks: a 1968px track (24 + 240 x 8 + 24), written whole
-	 * and clamped by a 420px port to 1548. The inbound mark `v230` sits at
-	 * 1864-1872, inside that port past the follow's 24px pad.
+	 * The browser clamps the seed to the track less a 420px port. The inbound
+	 * mark `v230` already sits in that port, past the follow's 24px pad.
 	 */
 	const inbound = Array.from({ length: 240 }, (_, index) =>
 		checkpoint({ id: `v${index}`, turn: index + 1, seq: index }),
@@ -620,6 +617,206 @@ test("a switch seeds the inbound port while the outbound mark is still reported 
 	}
 });
 
+test("reply previews separate the prompt from passive quotes and show only its closing answer", async () => {
+	const rail = await mountRail({
+		checkpoints: [
+			checkpoint({ id: "u1", text: "First prompt", ts: 0 }),
+			checkpoint({
+				id: "u2",
+				turn: 2,
+				seq: 11,
+				text: "<reply-to>First</reply-to> Compare <reply-to>Second</reply-to> these",
+				ts: new Date(2026, 11, 8, 11, 18).getTime() / 1000,
+			}),
+			completion({ turn: 2, seq: 12, text: "The second is longer." }),
+		],
+		getResidentRecord: (id) =>
+			id === "c1"
+				? {
+						kind: "assistant",
+						text: "<reply-to>Echo</reply-to> The second is longer.",
+					}
+				: undefined,
+	});
+	try {
+		await rail.focusTick("u2");
+		const card = rail.dialog();
+		assert.doesNotMatch(card.textContent, /<\/?reply-to>/);
+		assert.equal(
+			card.querySelector("[data-checkpoint-card-text]").textContent,
+			"Compare these",
+		);
+		assert.deepEqual(
+			[...card.querySelectorAll("[data-lo-quote-chip] [dir=auto]")].map(
+				(chip) => chip.textContent,
+			),
+			["First", "Second"],
+		);
+		assert.equal(
+			card.querySelector("button, [title]"),
+			null,
+			"passive chips expose no controls or unmasked quote attributes",
+		);
+		assert.ok(
+			card.matches(".ph-sensitive.ph-mask"),
+			"quotes, prompt and answer share one privacy boundary",
+		);
+		assert.equal(rail.tick("u2").getAttribute("aria-describedby"), card.id);
+		assert.equal(
+			card.querySelector("[data-checkpoint-card-answer]").textContent,
+			"The second is longer.",
+		);
+		assert.ok(
+			card
+				.querySelector("[data-checkpoint-card-answer]")
+				.classList.contains("line-clamp-3"),
+		);
+		assert.match(card.textContent, /Turn 2 of 2/);
+		assert.match(
+			card.querySelector("time").textContent,
+			/Dec.*8.*2026.*11:18.*AM/,
+		);
+		await act(async () => setLocale("fr"));
+		assert.match(card.textContent, /Tour 2 sur 2/);
+		assert.equal(
+			card.querySelector("time").textContent,
+			new Intl.DateTimeFormat("fr", {
+				dateStyle: "medium",
+				timeStyle: "short",
+			}).format(new Date(2026, 11, 8, 11, 18)),
+		);
+		await act(async () => setLocale("en"));
+		await rail.focusTick("u1");
+		assert.equal(
+			rail
+				.dialog()
+				.querySelector(
+					"[data-checkpoint-card-answer], time, [data-lo-quote-chip]",
+				),
+			null,
+		);
+		assert.match(rail.dialog().textContent, /Turn 1 of 2/);
+	} finally {
+		await rail.close();
+		setLocale("en");
+	}
+});
+
+test("a capped quote stays a chip while cold; a resident row recovers the prompt beyond it", async () => {
+	const full = `<reply-to>${"First paragraph.\n".repeat(50)}</reply-to>\nWhat was missing?`;
+	const clipped = full.replace(/\s+/g, " ").slice(0, 600);
+	const checkpoints = [checkpoint({ text: clipped })];
+	const rail = await mountRail({ checkpoints });
+	try {
+		await rail.focusTick("u1");
+		const card = rail.dialog();
+		assert.doesNotMatch(card.textContent, /reply-to/);
+		assert.match(
+			card.querySelector("[data-lo-quote-chip]").textContent,
+			/First paragraph/,
+		);
+		assert.equal(
+			card.querySelector("[data-checkpoint-card-text]"),
+			null,
+			"the quote is not the prompt",
+		);
+		await rail.render({
+			checkpoints,
+			getResidentRecord: () => ({ kind: "user", text: full }),
+		});
+		assert.equal(
+			card.querySelector("[data-checkpoint-card-text]").textContent,
+			"What was missing?",
+		);
+		assert.doesNotMatch(card.textContent, /reply-to/);
+		assert.equal(rail.calls.jumps.length, 0);
+	} finally {
+		await rail.close();
+	}
+});
+
+test("quote-only, clipped inline, literal and code examples keep their distinct meanings", async () => {
+	const code =
+		"`<reply-to>code</reply-to>`\n```xml\n<reply-to>sample</reply-to>\n```";
+	const checkpoints = [
+		checkpoint({
+			text: "<reply-to>One</reply-to> <reply-to>Two</reply-to> <reply-to>Three</reply-to>",
+		}),
+		checkpoint({
+			id: "u2",
+			turn: 2,
+			text: "Review <reply-to>".padEnd(600, "x"),
+		}),
+		checkpoint({ id: "u3", turn: 3, text: code }),
+		checkpoint({
+			id: "u4",
+			turn: 4,
+			text: "An unmatched <reply-to> is literal",
+		}),
+	];
+	const rail = await mountRail({ checkpoints });
+	try {
+		await rail.focusTick("u1");
+		const card = rail.dialog();
+		assert.equal(card.querySelectorAll("[data-lo-quote-chip]").length, 2);
+		assert.match(card.textContent, /\+1/);
+		assert.equal(card.querySelector("[data-checkpoint-card-text]"), null);
+		await rail.focusTick("u2");
+		assert.equal(
+			card.querySelector("[data-checkpoint-card-text]").textContent,
+			"Review",
+		);
+		assert.ok(card.querySelector("[data-lo-quote-chip]"));
+		assert.doesNotMatch(card.textContent, /reply-to/);
+		for (const literal of checkpoints.slice(2)) {
+			await rail.focusTick(literal.id);
+			assert.equal(card.querySelector("[data-lo-quote-chip]"), null);
+			assert.equal(
+				card.querySelector("[data-checkpoint-card-text]").textContent,
+				literal.text.replaceAll("\n", " "),
+			);
+		}
+	} finally {
+		await rail.close();
+	}
+});
+
+test("unverified completion fallbacks and in-flight narration never masquerade as answers", async () => {
+	const text = "Private injected fallback";
+	const settled = { kind: "assistant", text };
+	const cases = [
+		[undefined],
+		[{ kind: "custom", text }],
+		[{ kind: "tool", text }],
+		[{ ...settled, streaming: true }],
+		[{ ...settled, callsTools: true }],
+		[settled, { turn: 2 }],
+		[settled, { outcome: "open" }],
+		[settled, { outcome: "interrupted" }],
+		[settled, { outcome: "error" }],
+	];
+	const rail = await mountRail({ checkpoints: [] });
+	try {
+		for (const [record, overrides] of cases) {
+			await rail.render({
+				checkpoints: [
+					checkpoint(),
+					completion({ seq: 11, text, ...overrides }),
+				],
+				getResidentRecord: (id) => (id === "c1" ? record : undefined),
+			});
+			await rail.focusTick("u1");
+			assert.equal(
+				rail.dialog().querySelector("[data-checkpoint-card-answer]"),
+				null,
+			);
+			assert.ok(!rail.dialog().textContent.includes(text));
+		}
+	} finally {
+		await rail.close();
+	}
+});
+
 test("focus opens the user message preview; Escape closes it; click triggers jump", async () => {
 	const rail = await mountRail({
 		checkpoints: [
@@ -640,12 +837,11 @@ test("focus opens the user message preview; Escape closes it; click triggers jum
 		const clamped = card.querySelector("[data-checkpoint-card-text]");
 		assert.ok(clamped, "the user text is the clamped preview surface");
 		assert.ok(
-			clamped.className.includes("line-clamp-3"),
+			clamped.className.includes("line-clamp-2"),
 			"clamped to its budget rather than scrollable",
 		);
 		assert.ok(
-			clamped.className.includes("ph-sensitive") &&
-				clamped.className.includes("ph-mask"),
+			clamped.closest(".ph-sensitive.ph-mask"),
 			"user text preview is masked with USER_CONTENT_CLASS",
 		);
 
@@ -691,7 +887,7 @@ test("hover opens by intent after the delay and closes on the same discipline", 
 			"nothing opens on the enter edge alone — the intent window has to elapse",
 		);
 
-		await sleep(CHECKPOINT_CARD_OPEN_DELAY_MS + 80);
+		await act(async () => sleep(CHECKPOINT_CARD_OPEN_DELAY_MS + 80));
 		await rail.flush();
 		const card = rail.dialog();
 		assert.ok(card, "the card opens once the intent window elapses");
@@ -704,7 +900,7 @@ test("hover opens by intent after the delay and closes on the same discipline", 
 		 * pointer that cannot be inside it.
 		 */
 		pointer(rail, tick, "pointerout");
-		await sleep(CHECKPOINT_CARD_CLOSE_DELAY_MS + 80);
+		await act(async () => sleep(CHECKPOINT_CARD_CLOSE_DELAY_MS + 80));
 		await rail.flush();
 		assert.equal(
 			rail.dialog(),
@@ -854,10 +1050,10 @@ const many = (count) =>
 	);
 
 test("the window math covers the port plus one port each side, at every size", () => {
-	/* The class pairs the virtualiser positions from (h-2, py-6, h-[1.5px], 420px max). */
-	assert.equal(RAIL_PITCH_PX, 8);
+	/* Geometry pairs the virtualiser positions with the rendered hit rows. */
+	assert.equal(RAIL_PITCH_PX, 11);
 	assert.equal(RAIL_TRACK_PAD_PX, 24);
-	assert.equal(RAIL_BUILDING_MARK_PX, 1.5);
+	assert.equal(RAIL_BUILDING_MARK_PX, 6);
 	assert.equal(RAIL_PORT_MAX_PX, 420);
 	assert.deepEqual(checkpointRailWindow(0, 0, false), { start: 0, end: 0 });
 	assert.deepEqual(checkpointRailWindow(0, 1, false), { start: 0, end: 1 });
@@ -896,24 +1092,24 @@ test("the window math covers the port plus one port each side, at every size", (
 			}
 		}
 	}
-	/* Quantised: two scroll positions inside one 32*8=256px block yield the same window. */
+	/* Quantised: two scroll positions inside one 32-mark block yield the same window. */
 	assert.deepEqual(
-		checkpointRailWindow(257, 16_000, false),
-		checkpointRailWindow(511, 16_000, false),
+		checkpointRailWindow(32 * RAIL_PITCH_PX + 1, 16_000, false),
+		checkpointRailWindow(64 * RAIL_PITCH_PX - 1, 16_000, false),
 	);
 });
 
 test("the reveal rule is the follow's: pad 24 inside the port, null when already inside", () => {
-	/* Mark 0 at 24..32 in a port at 0: already 24px clear of the top. */
+	/* Mark 0 is already 24px clear of the top. */
 	assert.equal(checkpointRailRevealScrollTop(0, false, 0, 420), null);
-	/* Mark 100 at 824..832: below the port, lands 24px above its bottom. */
+	/* Mark 100 at 1124..1135: below the port, lands 24px above its bottom. */
 	assert.equal(
 		checkpointRailRevealScrollTop(100, false, 0, 420),
-		832 - 420 + 24,
+		1135 - 420 + 24,
 	);
 	/* Above the port: lands 24px below its top. */
-	assert.equal(checkpointRailRevealScrollTop(10, false, 1000, 420), 104 - 24);
-	assert.equal(checkpointRailRevealScrollTop(5, false, 300, 420), 64 - 24);
+	assert.equal(checkpointRailRevealScrollTop(10, false, 1000, 420), 134 - 24);
+	assert.equal(checkpointRailRevealScrollTop(5, false, 300, 420), 79 - 24);
 });
 
 test("a 16,000-mark rail mounts a window, seeds the tail without measuring", async () => {
@@ -1037,7 +1233,7 @@ test("a focused mark and its open card stay mounted when the port scrolls away",
 		 * must fire inside this case's DOM, not after its globals are restored.
 		 */
 		act(() => focused.blur());
-		await sleep(CHECKPOINT_CARD_CLOSE_DELAY_MS + 40);
+		await act(async () => sleep(CHECKPOINT_CARD_CLOSE_DELAY_MS + 40));
 		await rail.flush();
 	} finally {
 		await rail.close();

@@ -24,9 +24,10 @@ export type QuoteChipProps = {
 	fullText: string;
 	/**
 	 * `"composer"` paints inside the composer's measured overlay plane;
-	 * `"inline"` paints in-flow inside a sent user message or aside question.
+	 * `"inline"` paints in-flow inside a sent user message or aside question;
+	 * `"preview"` is a passive excerpt in a non-interactive tooltip.
 	 */
-	mode: "composer" | "inline";
+	mode: "composer" | "inline" | "preview";
 	/**
 	 * Host surface tone. `"sunken"` lifts the light-mode chip fill to
 	 * `elevated` (via `.lo-chip-surface-on-sunken`) so chips mounted inside
@@ -80,7 +81,9 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 			onDragEnd={onDragEnd}
 			onClick={onClick}
 			onDoubleClick={onDoubleClick}
-			title={fullText}
+			// Replay masks text, not attributes. A pointer-inert preview has no
+			// use for a native tooltip and must not copy a quote into its title.
+			title={mode === "preview" ? undefined : fullText}
 			style={style}
 			className={cn(
 				"inline-flex max-w-full items-center gap-1.5 px-2 text-ink",
@@ -101,7 +104,7 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 			<Quote aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
 			<span
 				dir="auto"
-				aria-hidden={mode === "inline" ? true : undefined}
+				aria-hidden={mode !== "composer" ? true : undefined}
 				className={cn(
 					"min-w-0 flex-1 truncate",
 					mode === "inline" && "self-baseline",
@@ -128,9 +131,11 @@ export const QuoteChip: FC<QuoteChipProps> = ({
 					<X aria-hidden="true" className="size-3" />
 				</button>
 			)}
-			{mode === "inline" && (
+			{mode !== "composer" && (
 				<span className="sr-only select-none">
-					{t("ui.chat.reply.quoted_text", { text: fullText })}
+					{t("ui.chat.reply.quoted_text", {
+						text: mode === "preview" ? snippet : fullText,
+					})}
 				</span>
 			)}
 		</span>

@@ -274,7 +274,10 @@ function scanInlineCodeSpan(content: string, pos: number): number {
  * authority for assistant rows and legacy callers), this supports interleaved
  * inline quotes placed before, between, and after prose.
  */
-export function parseInlineReplies(content: string): InlineReplySegment[] {
+export function parseInlineReplies(
+	content: string,
+	{ truncated = false }: { truncated?: boolean } = {},
+): InlineReplySegment[] {
 	if (!content) return [];
 	if (!content.includes(REPLY_OPEN)) {
 		return [{ kind: "text", text: content }];
@@ -326,6 +329,19 @@ export function parseInlineReplies(content: string): InlineReplySegment[] {
 				pos = closeIdx + REPLY_CLOSE.length;
 				plainStart = pos;
 				continue;
+			}
+			// A bounded excerpt can end inside the quote or its closing tag.
+			// Recover only here, AFTER the code guards; an unmatched opener in
+			// a complete message is still literal text.
+			if (truncated) {
+				flushPlain(pos);
+				const tail = content.lastIndexOf("</");
+				const end =
+					tail >= bodyStart && REPLY_CLOSE.startsWith(content.slice(tail))
+						? tail
+						: content.length;
+				segments.push({ kind: "quote", text: content.slice(bodyStart, end) });
+				return segments;
 			}
 		}
 		pos += 1;
@@ -383,13 +399,16 @@ function normalizeStrippedSegments(
  * genuine quote blocks into inline `<QuoteChip>` elements inside the rendered
  * Markdown tree without touching code fences or inline code spans.
  */
-export function extractInlineQuotes(content: string): {
+export function extractInlineQuotes(
+	content: string,
+	options?: { truncated?: boolean },
+): {
 	markdown: string;
 	quotes: InlineQuoteEntry[];
 	plainBody: string;
 	sentinelPrefix: string;
 } {
-	const segments = parseInlineReplies(content);
+	const segments = parseInlineReplies(content, options);
 	const hasQuote = segments.some((segment) => segment.kind === "quote");
 	if (!hasQuote) {
 		return {
