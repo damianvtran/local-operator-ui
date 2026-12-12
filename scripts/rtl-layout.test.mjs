@@ -171,7 +171,10 @@ test("table and composer utilities stay logical", () => {
 		"src/renderer/src/features/chat/canonical/checkpoint-rail.tsx",
 	);
 	assert.match(checkpointRail, /\bstart-3\b/);
-	assert.match(checkpointRail, /\bms-1 me-auto\b/);
+	assert.match(
+		checkpointRail,
+		/\bstart-0 flex w-6 items-center justify-center\b/,
+	);
 	assert.match(checkpointRail, /side=\{isRtl \? "left" : "right"\}/);
 });
 

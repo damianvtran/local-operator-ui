@@ -966,10 +966,14 @@ route inventory and body boundary.
   navigation ticks live on the inline-start edge (`start-3` / `12px`, left in
   LTR, right in RTL) via
   [`CheckpointRail`](../src/renderer/src/features/chat/canonical/checkpoint-rail.tsx):
-  user turns only (zero background turn naming), 12x1.5px dashes on a fixed 8px
-  pitch, quiet ink-disabled to ink-muted hover/active ramp, inward-opening
-  preview tooltip (`side="right"` in LTR, `side="left"` in RTL), hiding cleanly
-  below a 900px chat column. Top and bottom scroll fades appear only while more
+  user turns only (zero background turn naming), 6px dots on a fixed 11px
+  pitch with the full 24px-wide row hittable. Unloaded dots are smaller, the
+  preview dot grows to 8px and the reading position keeps the strongest ink.
+  The inward-opening 288px preview (`side="right"` in LTR, `side="left"` in
+  RTL) separates passive quote chips from the two-line prompt, shows up to
+  three lines of a verified closing answer when resident, and aligns turn and
+  local date/time below. The rail hides below a 900px chat column.
+  Top and bottom scroll fades appear only while more
   content can scroll past that edge, clear at endpoints, and never cover the
   composer or controls.
 - **Floating top-right Overview card.**

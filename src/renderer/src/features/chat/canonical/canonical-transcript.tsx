@@ -5954,9 +5954,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * from the previous manifest survives (the hook owns that reset).
 	 *
 	 * The rail is met with the hook's policy rather than a second one: one
-	 * read per conversation, the warm only on the reader's own gestures, the
-	 * poll only while a requested name is pending, and a backend without the
-	 * op degrading to a hidden rail with one warn (`use-checkpoints.ts`).
+	 * read per conversation, a follow while the index builds, and a backend
+	 * without the op degrading to a hidden rail (`use-checkpoints.ts`).
 	 */
 	const checkpoints = useCheckpoints(sessionId ?? "");
 	const previousRows = useRef<Row[]>([]);
@@ -6382,6 +6381,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const collapseRef = useRef<CollapsePlan | null>(null);
 	const transcriptRef = useRef(transcript);
 	transcriptRef.current = transcript;
+	// Read only the open preview's records from the existing index. Passing the
+	// transcript itself would invalidate the memoised rail on every token.
+	const getResidentRecord = useCallback((id: string) => {
+		const { index, records } = transcriptRef.current;
+		const position = index.get(id);
+		return position === undefined ? undefined : records[position];
+	}, []);
 
 	useEffect(() => {
 		void conversation;
@@ -10313,7 +10319,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				 */}
 				<CheckpointRail
 					sessionId={sessionId ?? ""}
-					checkpoints={checkpoints.checkpoints}
+					checkpoints={checkpoints.railEntries}
+					getResidentRecord={getResidentRecord}
 					building={checkpoints.building}
 					loadedIds={loadedCheckpointIds}
 					activeId={activeCheckpointId}

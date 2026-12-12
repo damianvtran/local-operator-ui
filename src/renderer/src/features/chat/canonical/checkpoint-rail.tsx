@@ -1,6 +1,12 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Popover, PopoverAnchor, PopoverContent } from "@shared/components/ui";
-import { currentLocale, t, textDirectionFor } from "@shared/i18n";
+import {
+	currentLocale,
+	formatDateTime,
+	formatNumber,
+	t,
+	textDirectionFor,
+} from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type {
@@ -19,12 +25,18 @@ import {
 	useState,
 } from "react";
 import type { Checkpoint } from "../../../../../shared/desktop-contract";
+import { QuoteChip } from "../components/quote-chip";
+import { extractInlineQuotes, splitReplyPrefix } from "../utils/reply-utils";
 import {
 	CHECKPOINT_MARK_CLASS,
 	checkpointAriaLabel,
+	checkpointDate,
 	checkpointMarkState,
 	checkpointTurnCount,
 } from "./checkpoint-model";
+import { displayTextOf } from "./skill-row";
+import type { TranscriptRecord } from "./transcript-reducer";
+import { isFinalResponse } from "./turn-segments";
 
 /**
  * The transcript's checkpoint rail: a subtle inline-start overlay whose marks
@@ -33,8 +45,7 @@ import {
  *
  * ## Geometry
  *
- * One mark per user message, drawn as a compact horizontal dash (12x1.5px) in a
- * fixed 8px pitch, inline-start-aligned inside a 24px frame at
+ * One dot per user message on an 11px pitch, centred inside a 24px frame at
  * `inset-inline-start: 12px` (left edge in LTR, right edge in RTL), vertically
  * centred with `max-height: min(band - 64px, 420px)` and its own scroll (24px
  * mask fades, no chrome) when the conversation outgrows it. The rail hides
@@ -48,7 +59,7 @@ import {
  * ONE rail-level `previewId` scalar and per-mark `onPointerMove`; each mark is
  * `memo`ised and its state derives from that scalar, so a fly-over re-renders
  * exactly the two marks whose state flips. Hovering triggers no background
- * naming requests — user ticks preview the user's own message text directly.
+ * naming requests or history loads; the open card reads only resident data.
  *
  * ## Virtualised (conversation-first-paint, lane P1)
  *
@@ -61,19 +72,14 @@ import {
  *
  * ## States (quiet subtle ladder)
  *
- * rest `scaleX(0.5)` in `ink-disabled` (6px); preview `scaleX(0.85)` in
- * `ink-dim` (10.2px); active `scaleX(1)` in `ink-muted` (12px, reading
- * position); unloaded `scaleX(0.35)` in `ink-disabled` at 70% opacity (4.2px).
- * Transitions use `duration-fast` on transform+colour and turn off under
- * reduced motion. Keyboard `:focus-visible` uses the global `outline` rule
- * (never `box-shadow`).
+ * The larger dot names the preview; the strongest ink marks the reading
+ * position. Keyboard `:focus-visible` uses the global `outline` rule.
  *
  * ## The hover card
  *
  * One Radix popover re-anchored to the previewed mark, opening inward toward
- * the transcript (`side="right"` in LTR, `side="left"` in RTL), at most 300px
- * wide, `role="tooltip"` and `pointer-events-none`: it previews the user's own
- * message text (`line-clamp-3`, masked with `USER_CONTENT_CLASS`).
+ * the transcript (`side="right"` in LTR, `side="left"` in RTL). The entire
+ * passive tooltip is masked, including the quotes and the closing answer.
  */
 
 /** Hover intent (D5): ~120 ms to open, ~80 ms to close. Exported for tests. */
@@ -81,15 +87,12 @@ export const CHECKPOINT_CARD_OPEN_DELAY_MS = 120;
 export const CHECKPOINT_CARD_CLOSE_DELAY_MS = 80;
 
 /**
- * The rail's fixed geometry, in CSS px. These restate the classes the marks and
- * the track carry (`h-2`, `py-6`, the building mark's `h-[1.5px]`, the frame's
- * `max-h-[...420px]`) because the virtualiser POSITIONS marks from them instead
- * of measuring: a class change that is not mirrored here would misplace every
- * mark, so the rendered test pins the pairs together.
+ * Geometry in CSS px. The same pitch positions marks and sizes their hit rows;
+ * the other constants mirror py-6, the building dot and the frame's max height.
  */
-export const RAIL_PITCH_PX = 8;
+export const RAIL_PITCH_PX = 11;
 export const RAIL_TRACK_PAD_PX = 24;
-export const RAIL_BUILDING_MARK_PX = 1.5;
+export const RAIL_BUILDING_MARK_PX = 6;
 export const RAIL_PORT_MAX_PX = 420;
 /**
  * The window moves in blocks of this many marks, so a scroll inside one block
@@ -176,8 +179,10 @@ export const checkpointRailLabel = (): string =>
 export type CheckpointRailProps = {
 	/** The conversation this rail belongs to. Changing it drops any open card. */
 	sessionId: string;
-	/** User-message checkpoints (any non-user entries are ignored defensively). */
+	/** Manifest order. Only user entries are navigation targets. */
 	checkpoints: Checkpoint[];
+	/** Synchronous lookup only: previewing a cold turn must not load history. */
+	getResidentRecord?: (id: string) => TranscriptRecord | undefined;
 	/**
 	 * Activate a checkpoint's jump. The parent owns the jump itself (`reveal-record.ts`
 	 * / the shared loader): ensure-loaded, reveal, land, highlight — the rail
@@ -197,12 +202,129 @@ export type CheckpointRailProps = {
 	 */
 	loadedIds?: ReadonlySet<string>;
 	/**
-	 * The reading position's user checkpoint, painted at `scaleX(1)` in calm
-	 * `ink-muted`. The transcript derives it from its own viewport; absent means
+	 * The reading position's user checkpoint, in the strongest ink.
+	 * The transcript derives it from its own viewport; absent means
 	 * no mark is active.
 	 */
 	activeId?: string | null;
 };
+
+// transcript_index.py::_flatten caps a checkpoint at 600 Unicode code points,
+// without an ellipsis. Never infer truncation from UTF-16 length alone.
+const CHECKPOINT_TEXT_CAP = 600;
+
+function excerpt(text: string): string {
+	// Clamp the DOM payload too, but only AFTER separating the quoted prefix:
+	// the prompt can follow many paragraphs of quoted text.
+	const flat = text.trim().replace(/\s+/g, " ");
+	return flat.length <= CHECKPOINT_TEXT_CAP
+		? flat
+		: Array.from(flat.slice(0, 2 * CHECKPOINT_TEXT_CAP))
+				.slice(0, CHECKPOINT_TEXT_CAP)
+				.join("");
+}
+
+/** Resolve just the open tooltip, not every mounted mark or streaming delta. */
+function CheckpointPreview({
+	checkpoint,
+	closingId,
+	getResidentRecord,
+	turnCount,
+}: {
+	checkpoint: Checkpoint;
+	closingId?: string;
+	getResidentRecord: CheckpointRailProps["getResidentRecord"];
+	turnCount: number;
+}) {
+	const user = getResidentRecord?.(checkpoint.id);
+	const closing = closingId ? getResidentRecord?.(closingId) : undefined;
+	const { plainBody, quotes } = useMemo(() => {
+		// A resident row retains line boundaries (including code fences) and
+		// the prompt beyond the cap. Treat an incomplete tag as transport only
+		// when the source could actually have been clipped.
+		const resident = user?.kind === "user" && !user.clipped;
+		const text = resident ? displayTextOf(user.text) : checkpoint.text;
+		return extractInlineQuotes(text, {
+			truncated:
+				!resident &&
+				text.length >= CHECKPOINT_TEXT_CAP &&
+				Array.from(text).length === CHECKPOINT_TEXT_CAP,
+		});
+	}, [user, checkpoint.text]);
+	// A completion can point to a tool or injected message when no answer
+	// exists. Its manifest text has no role, so require the transcript's own
+	// final-response signal AND intact text: even a settled row can have a
+	// missing prefix or a gap. Only a leading run is a reply in assistant prose.
+	const answer = useMemo(
+		() =>
+			closing?.kind === "assistant" &&
+			!closing.clipped &&
+			!closing.truncated &&
+			isFinalResponse(closing)
+				? excerpt(splitReplyPrefix(closing.text).rest)
+				: "",
+		[closing],
+	);
+	const date = checkpointDate(checkpoint.ts);
+	// Keep all quotations on a single row so they can never push the user's
+	// own words off the card. Two composer snippets fit side by side.
+	const visibleQuotes = quotes.slice(0, 2);
+	const remaining = quotes.length - visibleQuotes.length;
+	return (
+		<>
+			{quotes.length > 0 && (
+				<div className="flex min-w-0 items-center gap-1">
+					{visibleQuotes.map((quote) => (
+						<QuoteChip
+							key={quote.index}
+							mode="preview"
+							small
+							snippet={quote.snippet}
+							fullText={quote.text}
+							className="min-w-0 py-0.5"
+						/>
+					))}
+					{remaining > 0 && (
+						<span className="shrink-0 text-ink-muted text-meta">
+							{formatNumber(remaining, { signDisplay: "always" })}
+						</span>
+					)}
+				</div>
+			)}
+			{plainBody && (
+				<div
+					data-checkpoint-card-text=""
+					dir="auto"
+					className="line-clamp-2 text-body font-semibold text-ink leading-[1.3] [overflow-wrap:anywhere]"
+				>
+					{excerpt(plainBody)}
+				</div>
+			)}
+			{answer && (
+				<div
+					data-checkpoint-card-answer=""
+					dir="auto"
+					className="line-clamp-3 text-body-sm text-ink-muted leading-[1.3] [overflow-wrap:anywhere]"
+				>
+					{answer}
+				</div>
+			)}
+			<div className="flex flex-wrap items-baseline justify-between gap-x-2 text-ink-dim text-meta leading-4 tabular-nums">
+				<span>
+					{t("ui.chat.checkpoint.turn", {
+						turn: checkpoint.turn,
+						total: turnCount,
+					})}
+				</span>
+				{date && (
+					<time className="ms-auto text-end" dateTime={date.toISOString()}>
+						{formatDateTime(date, { dateStyle: "medium", timeStyle: "short" })}
+					</time>
+				)}
+			</div>
+		</>
+	);
+}
 
 /**
  * One mark. `memo` is the whole point: the parent re-renders on every preview
@@ -243,7 +365,7 @@ const CheckpointMark = memo(function CheckpointMark({
 }) {
 	const enter = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		/*
-		 * `pointermove`, not `pointerenter`: a move WITHIN one 10px row must
+		 * `pointermove`, not `pointerenter`: a move WITHIN one row must
 		 * cost nothing, and the id-equality guard here is what makes the
 		 * setState a no-op rather than a re-render (the parent's state setter
 		 * also bails, but the call is the same either way).
@@ -260,16 +382,9 @@ const CheckpointMark = memo(function CheckpointMark({
 			aria-label={label}
 			aria-describedby={describedBy}
 			tabIndex={roving ? 0 : -1}
-			/*
-			 * The compact hit row: 24x8px fixed pitch (`w-6 h-2`), vertically
-			 * centering the 12x1.5px dash (`w-3 h-[1.5px]`) so hover targets align
-			 * evenly above and below the thin tick without overlapping neighbours.
-			 * Focus uses the global `:focus-visible` outline (never `box-shadow`).
-			 */
-			className={cn(
-				"group pointer-events-auto absolute start-0 flex h-2 w-6 items-center rounded-sm",
-			)}
-			style={{ top }}
+			// Give the whole pitch to the button, not just the visible dot.
+			className="pointer-events-auto absolute start-0 flex w-6 items-center justify-center rounded-sm"
+			style={{ top, height: RAIL_PITCH_PX }}
 			onPointerMove={enter}
 			onPointerLeave={onPreviewEnd}
 			onFocus={() => onFocusMark(checkpoint.id)}
@@ -280,8 +395,7 @@ const CheckpointMark = memo(function CheckpointMark({
 			<span
 				aria-hidden="true"
 				className={cn(
-					"ms-1 me-auto block h-[1.5px] w-3 origin-left rtl:origin-right rounded-full",
-					"transition-[transform,background-color] duration-fast ease-out-quart",
+					"block rounded-full transition-colors duration-fast ease-out-quart",
 					"motion-reduce:transition-none",
 					CHECKPOINT_MARK_CLASS[state],
 				)}
@@ -303,6 +417,7 @@ export const dbgRailRenders = { count: 0 };
 const CheckpointRailView: FC<CheckpointRailProps> = ({
 	sessionId,
 	checkpoints,
+	getResidentRecord,
 	onJump,
 	building = false,
 	loadedIds,
@@ -318,19 +433,25 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	 */
 	useI18nLocale();
 	const isRtl = textDirectionFor(currentLocale()) === "rtl";
-	/*
-	 * User-message checkpoints only. `useCheckpoints` already filters before
-	 * handing checkpoints to `useActiveCheckpoint` and this rail; this fast-path
-	 * guard guarantees direct callers cannot accidentally render completion ticks
-	 * while preserving reference identity on already-filtered lists.
-	 */
-	const userCheckpoints = useMemo(() => {
-		for (let i = 0; i < checkpoints.length; i += 1) {
-			if (checkpoints[i].kind !== "user") {
-				return checkpoints.filter((entry) => entry.kind === "user");
+	// The index emits each user followed by its optional completion. A steer
+	// starts a new ordinal even within a run: never walk past the next user
+	// looking for a response. Only the user's id enters the navigation list.
+	const { userCheckpoints, closingIds } = useMemo(() => {
+		const userCheckpoints: Checkpoint[] = [];
+		const closingIds = new Map<string, string>();
+		for (const [index, user] of checkpoints.entries()) {
+			if (user.kind !== "user") continue;
+			userCheckpoints.push(user);
+			const next = checkpoints[index + 1];
+			if (
+				next?.kind === "completion" &&
+				next.turn === user.turn &&
+				(next.outcome === undefined || next.outcome === "complete")
+			) {
+				closingIds.set(user.id, next.id);
 			}
 		}
-		return checkpoints;
+		return { userCheckpoints, closingIds };
 	}, [checkpoints]);
 	const cardElementId = useId();
 	const [previewId, setPreviewId] = useState<string | null>(null);
@@ -793,9 +914,7 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 					<span
 						aria-hidden="true"
 						data-rail-building=""
-						className={cn(
-							"ms-1 me-auto block h-[1.5px] w-3 animate-pulse-visible rounded-full bg-ink-disabled",
-						)}
+						className="mx-auto block size-1.5 animate-pulse-visible rounded-full bg-ink-disabled"
 					/>
 				)}
 				<div
@@ -849,12 +968,12 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 					<PopoverContent
 						id={cardElementId}
 						data-checkpoint-card=""
+						data-lo-floating-finish=""
 						side={isRtl ? "left" : "right"}
 						align="center"
 						sideOffset={10}
 						collisionPadding={8}
 						role="tooltip"
-						aria-label={t("ui.chat.transcript_copy.row.your_message")}
 						onOpenAutoFocus={(event) => event.preventDefault()}
 						onCloseAutoFocus={(event) => event.preventDefault()}
 						onFocusOutside={(event) => {
@@ -869,25 +988,16 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 							}
 						}}
 						className={cn(
-							"pointer-events-none max-h-[120px] w-[300px] max-w-[300px] overflow-hidden",
-							"flex flex-col gap-2",
+							USER_CONTENT_CLASS,
+							"pointer-events-none flex w-72 max-w-[var(--radix-popover-content-available-width)] flex-col gap-1.5 px-3 py-2.5",
 						)}
 					>
-						<div
-							/*
-							 * `data-checkpoint-card-text` is the measurement hook for the
-							 * 3-line clamp; `USER_CONTENT_CLASS` masks user text in analytics
-							 * and session replay.
-							 */
-							data-checkpoint-card-text=""
-							className={cn(
-								USER_CONTENT_CLASS,
-								"line-clamp-3 break-words whitespace-pre-wrap",
-								"text-body-sm text-ink",
-							)}
-						>
-							{activeCheckpoint.text}
-						</div>
+						<CheckpointPreview
+							checkpoint={activeCheckpoint}
+							closingId={closingIds.get(activeCheckpoint.id)}
+							getResidentRecord={getResidentRecord}
+							turnCount={turnCount}
+						/>
 					</PopoverContent>
 				)}
 			</Popover>

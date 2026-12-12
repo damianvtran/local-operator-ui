@@ -241,9 +241,14 @@ function scanFencedCodeBlock(content: string, lineStart: number): number {
 /**
  * Scan an inline code span starting at a backtick run at `pos`. Returns the
  * index immediately after the matching closing backtick run, or `-1` if no
- * matching closer exists before a blank-line paragraph break.
+ * matching closer exists before a blank-line paragraph break. A clipped
+ * excerpt can run out before the closing ticks, just like a fenced block.
  */
-function scanInlineCodeSpan(content: string, pos: number): number {
+function scanInlineCodeSpan(
+	content: string,
+	pos: number,
+	truncated: boolean,
+): number {
 	let ticks = 0;
 	while (pos + ticks < content.length && content[pos + ticks] === "`") {
 		ticks += 1;
@@ -263,7 +268,7 @@ function scanInlineCodeSpan(content: string, pos: number): number {
 		}
 		cursor += 1;
 	}
-	return -1;
+	return truncated ? content.length : -1;
 }
 
 /**
@@ -274,9 +279,12 @@ function scanInlineCodeSpan(content: string, pos: number): number {
  * authority for assistant rows and legacy callers), this supports interleaved
  * inline quotes placed before, between, and after prose.
  */
-export function parseInlineReplies(content: string): InlineReplySegment[] {
+export function parseInlineReplies(
+	content: string,
+	{ truncated = false }: { truncated?: boolean } = {},
+): InlineReplySegment[] {
 	if (!content) return [];
-	if (!content.includes(REPLY_OPEN)) {
+	if (!content.includes(truncated ? "<" : REPLY_OPEN)) {
 		return [{ kind: "text", text: content }];
 	}
 
@@ -304,7 +312,7 @@ export function parseInlineReplies(content: string): InlineReplySegment[] {
 			}
 		}
 		if (content[pos] === "`") {
-			const codeEnd = scanInlineCodeSpan(content, pos);
+			const codeEnd = scanInlineCodeSpan(content, pos, truncated);
 			if (codeEnd !== -1) {
 				pos = codeEnd;
 				continue;
@@ -313,6 +321,16 @@ export function parseInlineReplies(content: string): InlineReplySegment[] {
 			// shorter prefixes of the same run.
 			while (pos < content.length && content[pos] === "`") pos += 1;
 			continue;
+		}
+		// A cut can leave just the start of the next opener, even a lone
+		// `<`. Only drop a matching suffix outside protected code spans.
+		if (
+			truncated &&
+			content[pos] === "<" &&
+			REPLY_OPEN.startsWith(content.slice(pos))
+		) {
+			flushPlain(pos);
+			return segments;
 		}
 		if (content.startsWith(REPLY_OPEN, pos)) {
 			const bodyStart = pos + REPLY_OPEN.length;
@@ -326,6 +344,20 @@ export function parseInlineReplies(content: string): InlineReplySegment[] {
 				pos = closeIdx + REPLY_CLOSE.length;
 				plainStart = pos;
 				continue;
+			}
+			// A bounded excerpt can end inside the quote or its closing tag.
+			// Recover only here, AFTER the code guards; an unmatched opener in
+			// a complete message is still literal text.
+			if (truncated) {
+				flushPlain(pos);
+				const tail = content.lastIndexOf("<");
+				const end =
+					tail >= bodyStart && REPLY_CLOSE.startsWith(content.slice(tail))
+						? tail
+						: content.length;
+				const text = content.slice(bodyStart, end);
+				if (text.trim()) segments.push({ kind: "quote", text });
+				return segments;
 			}
 		}
 		pos += 1;
@@ -383,19 +415,25 @@ function normalizeStrippedSegments(
  * genuine quote blocks into inline `<QuoteChip>` elements inside the rendered
  * Markdown tree without touching code fences or inline code spans.
  */
-export function extractInlineQuotes(content: string): {
+export function extractInlineQuotes(
+	content: string,
+	options?: { truncated?: boolean },
+): {
 	markdown: string;
 	quotes: InlineQuoteEntry[];
 	plainBody: string;
 	sentinelPrefix: string;
 } {
-	const segments = parseInlineReplies(content);
+	const segments = parseInlineReplies(content, options);
 	const hasQuote = segments.some((segment) => segment.kind === "quote");
 	if (!hasQuote) {
+		// A cut first opener can leave only plain text. Use the scanned
+		// segment, not the original input, or the fragment comes back.
+		const markdown = segments[0]?.text ?? "";
 		return {
-			markdown: content,
+			markdown,
 			quotes: [],
-			plainBody: content.trim(),
+			plainBody: markdown.trim(),
 			sentinelPrefix: "",
 		};
 	}

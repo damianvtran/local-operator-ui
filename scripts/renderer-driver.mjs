@@ -13927,15 +13927,14 @@ async function sceneTranscriptRail(cdp) {
 		})()`);
 		/*
 		 * A clamp CLIPS; it does not shrink scrollHeight. So the bounded
-		 * reading is the clamp's own two facts - three lines, and no scroll -
-		 * rather than an absence of overflow (measured: a working
-		 * line-clamp-3 reads clamp=3 with overflows=true).
+		 * reading is the prompt clamp's own two facts - two lines, and no
+		 * scroll - rather than an absence of overflow.
 		 */
 		check(
 			`the long user card is bounded by its clamp (${theme})`,
 			longCard.ok &&
 				bound !== null &&
-				bound.clamp === "3" &&
+				bound.clamp === "2" &&
 				bound.overflowY === "hidden",
 			JSON.stringify(bound),
 		);
