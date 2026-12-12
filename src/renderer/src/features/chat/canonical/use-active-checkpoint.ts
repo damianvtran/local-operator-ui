@@ -119,11 +119,10 @@ export const useActiveCheckpoint = (
 	 * perf audit A2). `rows` is a fresh array on every streaming flush, so a memo
 	 * keyed on it rebuilt the Set — and the filtered checkpoint list, the scan
 	 * callback and the effect that attaches the scroll listener downstream of it
-	 * — on every frame even when no id had moved. The resident window grows and
-	 * shrinks only at its two ENDS (pages load tail-first and contiguously), so
-	 * the count plus the first and last ids name the set exactly: a prepend or an
-	 * append moves an end, a session switch moves all three, and no other event
-	 * can add or remove an id without one of them moving.
+	 * — on every frame even when no id had moved. The two ends and count cover
+	 * ordinary page loads. A batched rollback and send can also replace a user
+	 * INSIDE that window without moving either end. The navigation list changes
+	 * then, but (like the signature) stays stable across streaming deltas.
 	 */
 	const loadedIdSignature = useMemo(
 		() =>
@@ -132,10 +131,10 @@ export const useActiveCheckpoint = (
 			}`,
 		[rows],
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the Set is rebuilt from `rows` only when the content signature above moves; a `rows` dependency would rebuild it on every flush, which is the per-update cost this memo exists to remove.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: use the window and navigation identities above, not the per-token `rows` array.
 	const loadedCheckpointIds = useMemo(
 		() => new Set(rows.map((row) => row.record.id)),
-		[loadedIdSignature],
+		[loadedIdSignature, checkpoints],
 	);
 	const loadedCheckpoints = useMemo(
 		() =>
