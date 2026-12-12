@@ -952,10 +952,10 @@ route inventory and body boundary.
   column ([`RightCanvasTabStrip`](../src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx)
   with `surface="header"`). Tabs render as floating pills separated from close
   by a flexible window-drag spacer; inactive pills rest clear and the active
-  pill marks itself with a quiet `row-selected` tint (on glass, the translucent
-  selected-row ink veil rather than an opaque plate) with no bottom rail or
-  accent underline. When narrow, Right Canvas opens as a solid `bg-elevated`
-  overlay sheet carrying its own inline pill strip (`surface="overlay"`). Native
+  pill shares the Browser route's ink step off `surface` (a translucent ink
+  veil on glass), without a bottom rail or accent underline. When narrow,
+  Right Canvas opens as a solid `bg-elevated` overlay sheet. Its inline pills
+  (`surface="overlay"`) step toward ink from `elevated` instead. Native
   Browser owns its separate outer tab/address chrome (`[data-browser-route-chrome]`)
   and native rounded `WebContentsView` clipping.
 - **Centered conversation inset, left checkpoint ticks, and far-right scrollbar.**
@@ -1629,7 +1629,7 @@ never bleed past rounded corners or tear against macOS vibrancy.
 On `main`, Notifications paints `data-glass-region="canvas"` directly, docked
 Right Canvas blends on `bg-canvas` when opaque and `data-glass-region="pane"`
 when glass is active (with its outer-bar active tab pill using the translucent
-selected-row ink veil rather than an opaque slab, and narrow Right Canvas
+Browser tab ink veil rather than an opaque slab, and narrow Right Canvas
 overlays rendering solid `bg-elevated`), and the shared Markdown WYSIWYG gates
 `data-glass-plane="clear"` strictly on active glass
 (`data-glass-plane={glassSurface ? "clear" : undefined}`). On `main`, Library
@@ -1779,7 +1779,8 @@ opaque root behind opaque descendants.
 | Well behind blocks | `data-glass-well="clear"` paints nothing | a well-as-ink never sits under a veil |
 | Lane (the Projects board's well and column strip) | `data-glass-lane`: the derived scheme role (`sunken` dark / `surface` light) at a scale of the page alpha, over the page glass | the card's veil is the only ink under its text; a wash that tracks the slider keeps its step at every frosted/clear position instead of one |
 | Segmented-control tracks, bands | ink overlay at 0.05 (`data-glass-well` or `role=tablist`) | a track is a well, not a block |
-| Row hover / selected (nav, list rows, rail, tabs, the active browser tab) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
+| Selected Browser and docked Right Canvas tabs | palette `ink` at 0.11 over the glass | shared stronger step off the outer band, distinct from hover |
+| Row hover / selected (nav, list rows, rail, other tabs) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
 | Text fields, outlined controls, segmented-control tracks | ink overlay at 0.05; `border-control` mixed toward `ink` by `controlMix` | the BORDER carries the 3:1 edge, the fill only lifts it |
 | Focus | `outline`, never a fill; `accent` held 3:1 against the glass ground | unchanged from section 6 |
 | Pressed (`active:bg-sunken`) | stays opaque `sunken` | a sub-200 ms state of the control, not a surface |

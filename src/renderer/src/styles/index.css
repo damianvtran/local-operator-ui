@@ -1020,11 +1020,15 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	margin-block-end: 4px;
 	border-radius: var(--radius-md, 6px);
 }
-/* Browser chrome gets two ink steps off the host ground: a firm current tab
- * and a quieter address field. Mixing toward palette ink lifts dark fills and
- * deepens light ones, unlike hopping to `elevated` in both schemes. */
-[data-browser-pill-tab] {
+/* Browser and docked Right Canvas tabs share the outer surface. Mixing toward
+ * ink lifts dark fills and deepens light ones. On the narrow elevated sheet
+ * the extra point keeps selection distinct from row-hover on light palettes. */
+[data-browser-pill-tab],
+[data-right-canvas-strip-surface="header"] [data-right-canvas-tab] {
 	--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 15%, var(--lo-surface));
+}
+[data-right-canvas-strip-surface="overlay"] [data-right-canvas-tab] {
+	--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 16%, var(--lo-elevated));
 }
 [data-browser-omnibox] {
 	--browser-omnibox-ground: var(--lo-canvas);
@@ -4697,31 +4701,44 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
-/* Browser chrome in a translucent region uses the same polarity, but mixes
- * with transparency so the material still shows through. The inset outline
- * and secondary text need more ink over a composite than on the solid ground. */
+/* Only the two glass bands take a translucent tab fill. The solid elevated
+ * sheet needs the same stronger focus and glyph inks, not the glass fill. */
 :is(
 		html[data-glass~="sidebar"] [data-browser-route-chrome],
 		html[data-glass~="pane"]
-			:is([data-browser-route-chrome], [data-glass-region="pane"])
+			:is([data-browser-route-chrome], [data-glass-region="pane"]),
+		html[data-glass~="sidebar"] [data-workspace-header],
+		[data-right-canvas-strip-surface="overlay"]
 	) {
 	--browser-glass-accent: color-mix(
 		in srgb,
 		var(--lo-ink) 35%,
 		var(--lo-accent)
 	);
-	&[data-browser-route-chrome] [data-browser-pill-tab] {
+	&[data-browser-route-chrome] [data-browser-pill-tab],
+	&[data-workspace-header] [data-right-canvas-tab] {
 		--browser-tab-fill: color-mix(in srgb, var(--lo-ink) 11%, transparent);
-		&[data-active="true"] {
-			--browser-tab-accent: var(--browser-glass-accent);
-			--browser-tab-ink-dim: color-mix(
-				in srgb,
-				var(--lo-ink) 20%,
-				var(--lo-ink-dim)
-			);
+	}
+	&[data-browser-route-chrome] [data-browser-pill-tab][data-active="true"],
+	& [data-right-canvas-tab][data-active="true"] {
+		--browser-tab-accent: var(--browser-glass-accent);
+		--browser-tab-ink-dim: color-mix(
+			in srgb,
+			var(--lo-ink) 20%,
+			var(--lo-ink-dim)
+		);
+		/* Canvas also uses ordinary role utilities for the inset focus outline,
+		 * non-browser icons, console/review dots and failed subagent mark. */
+		&[data-right-canvas-tab] {
+			--color-accent: var(--browser-tab-accent);
+			--color-ink-dim: var(--browser-tab-ink-dim);
+			--color-info: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-info));
+			--color-warning: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-warning));
+			--color-danger: color-mix(in srgb, var(--lo-ink) 20%, var(--lo-danger));
 		}
 	}
-	& [data-browser-omnibox] {
+	&:where([data-browser-route-chrome], [data-glass-region="pane"])
+		[data-browser-omnibox] {
 		--browser-omnibox-ground: transparent;
 		--browser-omnibox-aim-weight: 8%;
 		--browser-omnibox-secondary: color-mix(
@@ -5088,17 +5105,6 @@ html[data-glass~="canvas"]
 	[data-tour-tag="files-scroller"]
 	[data-glass-selected] {
 	background-color: var(--color-row-selected);
-}
-/* The docked Right Canvas shell tabs keep their shared selected-row veil.
- * Browser route tabs take their own stronger chrome step above. */
-html[data-glass~="sidebar"]
-	[data-workspace-header]
-	[data-right-canvas-tab][data-glass-selected] {
-	background-color: color-mix(
-		in srgb,
-		var(--lo-ink) calc(var(--lo-glass-a-row-selected) * 100%),
-		transparent
-	);
 }
 /*
  * A WELL'S SELECTED SEGMENT ON A PANE'S OWN TRACK (the chat rail's updates
