@@ -29,7 +29,8 @@ const stateLine = (view: MusicGeneratingView): string => {
 				total: view.total,
 			});
 		case "save_failed":
-			return t("ui.media_jobs.music.save_failed");
+			// The per-track receipt owns the retrieval instruction and the bill.
+			return t("ui.chat.canonical.sound.batch_attachment_unavailable");
 		case "failed":
 			return t("ui.music.job_failed");
 		case "cancelled":

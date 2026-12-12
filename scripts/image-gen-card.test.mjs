@@ -828,7 +828,7 @@ test("a detached submit is queued, not a completed movie or billed seconds", () 
 	assert.equal(view.videoJob.id, "movie");
 	const queued = markupOf(view);
 	assert.match(queued, /Video queued/);
-	assert.match(queued, /Cost \$0.5 \(estimated\)/);
+	assert.match(queued, /estimated \$0.5/);
 	assert.doesNotMatch(
 		queued,
 		/Generated video|billed|0.1s|<button|<video|progressbar/,
@@ -841,6 +841,50 @@ test("a detached submit is queued, not a completed movie or billed seconds", () 
 		assert.equal(imageGenCardView({ ...record, details }).state, "done");
 	}
 	assert.equal(imageGenCardView({ ...record, isError: true }).state, "failed");
+});
+
+test("only an explicit never-run fact suppresses the stop warning", () => {
+	for (const toolName of ["generate_video", "generate_image"]) {
+		for (const record of [
+			{ neverSent: true },
+			{ notRunKind: "skipped" },
+			{ stopped: true, details: { __fault: "skipped" } },
+		]) {
+			const html = markupOf(
+				imageGenCardView(
+					tool({ ...record, toolName, startedAt: null, output: null }),
+				),
+			);
+			assert.match(html, /Not run/);
+			assert.doesNotMatch(html, /charge|stop requested/i);
+		}
+	}
+});
+
+test("video costs preserve zero, subprecision amounts and missing estimates", () => {
+	for (const [amount, label] of [
+		[0, "estimated $0"],
+		[0.000001, "estimated &lt;$0.0001"],
+		[null, null],
+		[-1, null],
+	]) {
+		const html = markupOf(
+			imageGenCardView(
+				tool({
+					toolName: "generate_video",
+					args: {
+						prompt: "https://example.org/?grant=private",
+						filename: "boat.mp4",
+					},
+					details: { job_id: "v", stage: "queued", estimated_cost_usd: amount },
+				}),
+			),
+		);
+		assert.match(html, /boat\.mp4/);
+		assert.doesNotMatch(html, /example.org|private/);
+		if (label) assert.ok(html.includes(label));
+		else assert.doesNotMatch(html, /estimated/);
+	}
 });
 
 test("image and video stops never claim audio semantics or a refund", () => {

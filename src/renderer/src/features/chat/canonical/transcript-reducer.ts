@@ -74,8 +74,10 @@ import {
 	wakeIsHidden,
 } from "../components/trace/receipt-row-model";
 import {
+	mediaJobId,
 	preferToolResultDetails,
 	profileWriteDetails,
+	videoDigest,
 } from "../components/trace/tool-result-details";
 import {
 	type SendDeliveryState,
@@ -88,7 +90,6 @@ import {
 } from "../components/trace/tool-row-model";
 import { parseClippedMarker, sameClippedMarker } from "./clipped-row-model";
 import { isHarnessChromeText } from "./harness-chrome";
-import { soundCostCaption } from "./image-gen-card-model";
 import {
 	type JournalOrderRead,
 	type JournalPosition,
@@ -115,6 +116,11 @@ import {
 	freezeRecordDeep,
 } from "./record-immutability";
 import { type SkillRow, skillOf } from "./skill-row";
+import {
+	type MediaCost,
+	mediaCost,
+	soundCostCaption,
+} from "./sound-cost-caption";
 import {
 	SUPPLEMENT_CUSTOM_TYPE,
 	type SupplementComponent,
@@ -178,38 +184,27 @@ export type TranscriptImage = {
 export type VideoReceipt = {
 	job: string;
 	clip: TranscriptImage | null;
-	cost: string | null;
+	cost: MediaCost | null;
 };
 
 const VIDEO_CONTENT_TYPE = /^video\/[a-z0-9.+-]+$/i;
-const VIDEO_DIGEST = /^[a-f0-9]{32}$/;
 function videoReceiptOf(
 	details: Record<string, unknown>,
 ): VideoReceipt | undefined {
+	const job = mediaJobId(details.job ?? details.job_id);
 	if (
-		typeof details.job_id !== "string" ||
-		!details.job_id.trim() ||
+		!job ||
+		!mediaJobId(details.job_id) ||
 		typeof details.content_type !== "string" ||
 		!VIDEO_CONTENT_TYPE.test(details.content_type) ||
-		(details.media_result !== true &&
-			(typeof details.job !== "string" || !details.job.trim())) ||
+		(details.media_result !== true && !mediaJobId(details.job)) ||
 		(details.material !== undefined && details.material !== "video")
 	)
 		return undefined;
-	const job =
-		typeof details.job === "string" && details.job.trim()
-			? details.job
-			: details.job_id;
-	const digest = [
-		details.digest,
-		...(Array.isArray(details.digests) ? details.digests : []),
-	].find(
-		(value): value is string =>
-			typeof value === "string" && VIDEO_DIGEST.test(value),
-	);
+	const digest = videoDigest(details);
 	return {
 		job,
-		cost: soundCostCaption(details),
+		cost: mediaCost(details.cost_usd, details.billing_basis),
 		clip: digest
 			? {
 					id: `video:${job}:${digest}`,
@@ -225,6 +220,21 @@ function videoReceiptOf(
 				}
 			: null,
 	};
+}
+
+// A successful cold poll can be the only delivery. Keep it on the tool
+// row, with the same receipt and playback identity as a background result.
+function toolResultFacts(
+	toolName: string,
+	raw: unknown,
+	previous: Record<string, unknown> | null | undefined,
+	failed: boolean,
+) {
+	const details = preferToolResultDetails(toolName, raw, previous);
+	if (toolName !== "video_status" || failed || details?.state !== "completed")
+		return { details };
+	const video = videoReceiptOf({ ...details, job: details.job_id });
+	return { details, video, images: video?.clip ? [video.clip] : [] };
 }
 
 /**
@@ -758,6 +768,7 @@ type TranscriptPayloadRecord =
 			 * it; absent reads exactly as `null`.
 			 */
 			details?: Record<string, unknown> | null;
+			video?: VideoReceipt;
 	  }
 	| {
 			kind: "notice";
@@ -791,6 +802,8 @@ type TranscriptPayloadRecord =
 			bridgeReceipt?: BridgeReceipt;
 			music?: MusicReceipt;
 			video?: VideoReceipt;
+			/** Original generation on receipt-less observer failures. */
+			mediaJobId?: string;
 			/** Validated Core verdict, preferred over the legacy display sentence. */
 			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
 			/**
@@ -4532,6 +4545,11 @@ function durableRecordBody(
 			...(video ? { video, images: video.clip ? [video.clip] : [] } : {}),
 			...(jobStatus ? { jobStatus } : {}),
 			...(customType === "job_result" &&
+			details.media_result === true &&
+			mediaJobId(details.job)
+				? { mediaJobId: String(details.job) }
+				: {}),
+			...(customType === "job_result" &&
 			typeof details.job_id === "string" &&
 			details.job_id.length > 0
 				? { jobId: details.job_id }
@@ -4842,10 +4860,11 @@ function durableRecordBody(
 			// reloaded transcript reads the cancelled/conflict/refusal states from
 			// the same payload the live frames painted them from, and a row whose
 			// page carries no details keeps what it held.
-			details: preferToolResultDetails(
+			...toolResultFacts(
 				String(payload.tool_name ?? ""),
 				providerPayload.details,
 				previous?.kind === "tool" ? (previous.details ?? null) : null,
+				Boolean(payload.is_error) || interrupted,
 			),
 		};
 	}
@@ -9484,17 +9503,11 @@ export function applyEvent(
 				// unable-to-generate results carry it (the conflict pair included),
 				// a success result carries the last live frame's facts forward, and
 				// a budget-stripped frame keeps what the row held.
-				/*
-				 * A PROFILE WRITE KEEPS ITS OWN DETAILS. The progress carrier below drops
-				 * everything that is not progress-shaped, which threw away the saved/queued
-				 * receipt an `agent`/`team` result carries - and the card reads that receipt
-				 * (its `output` is prose). Narrow on purpose: the helper accepts only the
-				 * profile tools' bounded shapes, so no other row's details survive here.
-				 */
-				details: preferToolResultDetails(
+				...toolResultFacts(
 					base.toolName,
 					result.details,
 					base.details,
+					claimsFailure || interruptedFault,
 				),
 			});
 		}

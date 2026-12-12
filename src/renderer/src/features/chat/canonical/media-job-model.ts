@@ -36,6 +36,8 @@ export type MediaJobSettlement = MediaJobOutcome & {
 	 * on after a cancel, when one has landed (see `mediaJobSettlementsOf`).
 	 */
 	successor?: MediaJobOutcome;
+	/** Explicit link from video_status, including older roster rows without video.job. */
+	watcherId?: string;
 };
 
 /*
@@ -66,36 +68,97 @@ export function mediaJobSettlementsOf(
 	records: readonly TranscriptRecord[],
 ): ReadonlyMap<string, MediaJobSettlement> {
 	let own: Map<string, MediaJobSettlement> | null = null;
-	let successors: Map<
-		string,
-		NonNullable<MediaJobSettlement["successor"]>
-	> | null = null;
+	let successors: Map<string, MediaJobOutcome> | null = null;
+	// A cold poll can return the finished receipt itself, or the id of a
+	// replacement observer. Keep the latest link per original, not a guess
+	// based on label/order of the Jobs roster. The first playable receipt
+	// owns the seat even if another poll or delivery arrives afterwards.
+	let recoveries: Map<string, MediaJobSettlement> | null = null;
+	let observerResults: Map<string, MediaJobOutcome> | null = null;
 	for (const record of records) {
+		if (
+			record.kind === "tool" &&
+			record.toolName === "video_status" &&
+			record.phase === "done" &&
+			!record.isError &&
+			!record.stopped &&
+			!record.neverSent
+		) {
+			const details = record.details;
+			const original = details?.job_id;
+			if (typeof original !== "string" || !details) continue;
+			const watcher = details.watcher_job_id;
+			if (details.state === "running" && typeof watcher === "string") {
+				recoveries ??= new Map();
+				if (!recoveries.get(original)?.video?.clip)
+					recoveries.set(original, {
+						status: null,
+						receipt: null,
+						watcherId: watcher,
+					});
+			} else if (
+				record.video ||
+				details.state === "failed" ||
+				details.state === "cancelled"
+			) {
+				recoveries ??= new Map();
+				if (!recoveries.get(original)?.video?.clip)
+					recoveries.set(original, {
+						status: record.video ? "completed" : String(details.state),
+						receipt: null,
+						video: record.video,
+					});
+			}
+			continue;
+		}
 		if (record.kind !== "custom" || !record.jobId) continue;
+		// Do not move a playing status result to a later duplicate delivery.
+		if (record.video && recoveries?.get(record.video.job)?.video?.clip)
+			continue;
 		const settled = {
 			status: record.jobStatus ?? jobResultStatus(record.text),
 			...(record.video ? { video: record.video } : {}),
 			receipt: record.music ?? null,
 		};
-		const originalJob = record.music?.job ?? record.video?.job;
+		const originalJob =
+			record.music?.job ?? record.video?.job ?? record.mediaJobId;
 		if (originalJob && originalJob !== record.jobId) {
+			observerResults ??= new Map();
+			observerResults.set(record.jobId, settled);
 			successors ??= new Map();
-			successors.set(originalJob, settled);
+			if (!successors.get(originalJob)?.video?.clip)
+				successors.set(originalJob, settled);
 		} else {
 			own ??= new Map();
-			own.set(record.jobId, settled);
+			if (!own.get(record.jobId)?.video?.clip) own.set(record.jobId, settled);
 		}
 	}
-	if (own === null && successors === null) return EMPTY_SETTLEMENTS;
+	if (own === null && successors === null && recoveries === null)
+		return EMPTY_SETTLEMENTS;
 	const result = own ?? new Map<string, MediaJobSettlement>();
 	if (successors !== null) {
 		for (const [originalJob, successor] of successors) {
 			// A successor with no own settlement yet (the cancelled row has not been
 			// delivered) still settles its job: status unknown, receipt absent.
+			if (result.get(originalJob)?.video?.clip) continue;
 			result.set(originalJob, {
 				...(result.get(originalJob) ?? { status: null, receipt: null }),
 				successor,
 			});
+		}
+	}
+	if (recoveries) {
+		for (const [original, recovery] of recoveries) {
+			const prior = result.get(original);
+			if (prior?.video?.clip || prior?.successor?.video?.clip) continue;
+			const watcherId = recovery.watcherId;
+			if (watcherId) {
+				// Before Core supplied job on failures, only the observer's
+				// own id linked its receipt-less job_result to this purchase.
+				const successor =
+					observerResults?.get(watcherId) ?? result.get(watcherId);
+				result.set(original, { ...recovery, successor });
+			} else result.set(original, recovery);
 		}
 	}
 	return result;
@@ -115,8 +178,18 @@ export function mediaJobsLiveRowsOf(rows: readonly SubagentRow[]): {
 		if (row.jobType !== MUSIC_JOB_TYPE && row.jobType !== VIDEO_JOB_TYPE)
 			continue;
 		const originalJob = row.music?.job ?? row.video?.job;
-		if (originalJob && originalJob !== row.id) successors.set(originalJob, row);
-		else byId.set(row.id, row);
+		if (originalJob && originalJob !== row.id) {
+			// Several resumed observers can coexist in the roster. Preserve
+			// each video id so the latest explicit link beats roster order.
+			if (row.jobType === VIDEO_JOB_TYPE) byId.set(row.id, row);
+			const previous = successors.get(originalJob);
+			if (
+				row.jobType !== VIDEO_JOB_TYPE ||
+				!previous ||
+				(previous.status !== "running" && previous.status !== "queued")
+			)
+				successors.set(originalJob, row);
+		} else byId.set(row.id, row);
 	}
 	return { rows: byId, successors };
 }
@@ -158,11 +231,20 @@ export const MEDIA_JOB_MISSING_GRACE_MS = 5000;
 export function useMediaJob(jobId: string | null, type: "music" | "video") {
 	const live = useContext(MediaJobsLiveContext);
 	const settlements = useContext(MediaJobSettlementsContext);
-	const own = jobId ? live?.rows.get(jobId) : undefined;
-	const observer = jobId ? live?.successors?.get(jobId) : undefined;
+	const indexed = jobId ? settlements.get(jobId) : undefined;
+	const watcherId = type === "video" ? indexed?.watcherId : undefined;
+	const own = jobId && !watcherId ? live?.rows.get(jobId) : undefined;
+	const direct = jobId ? live?.successors?.get(jobId) : undefined;
+	const observer =
+		watcherId && direct?.id !== watcherId ? live?.rows.get(watcherId) : direct;
 	const row = own?.jobType === type ? own : undefined;
-	const successorRow = observer?.jobType === type ? observer : undefined;
-	const settlement = jobId ? settlements.get(jobId) : undefined;
+	const successorRow =
+		observer?.jobType === type &&
+		(!observer.video?.job || observer.video.job === jobId)
+			? observer
+			: undefined;
+	// A link alone is not a settlement: a lost observer still expires.
+	const settlement = watcherId && !indexed?.successor ? undefined : indexed;
 	const missing =
 		jobId !== null &&
 		live?.loaded === true &&

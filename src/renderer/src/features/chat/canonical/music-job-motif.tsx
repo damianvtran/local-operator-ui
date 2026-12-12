@@ -42,7 +42,7 @@ export const MusicJobMotif = ({
 		data-music-processing=""
 		className={cn("flex min-w-0 flex-col gap-1 py-1")}
 	>
-		{typeof total === "number" && total > 1 && (
+		{!settled && typeof total === "number" && total > 1 && (
 			<span className={cn("text-ink-muted text-body-sm")}>
 				{t("ui.music.progress", {
 					completed: (completed ?? 0).toLocaleString(),

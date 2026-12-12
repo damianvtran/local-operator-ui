@@ -39,7 +39,7 @@ export { imageGenCardView } from "./src/renderer/src/features/chat/canonical/ima
 export { ownsMaterialArtifact, collapsePlan, isTraceFoldable } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";
 export { buildRows } from "./src/renderer/src/features/chat/canonical/transcript-rows";
 export { MusicResult } from "./src/renderer/src/features/chat/canonical/music-result";
-export { EMPTY_TRANSCRIPT, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+export { EMPTY_TRANSCRIPT, applyHistoryPage, applyEvent } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";`,
 		resolveDir: process.cwd(),
 	},
@@ -96,6 +96,7 @@ const {
 	MediaJobsLiveContext,
 	ownsMaterialArtifact,
 	EMPTY_TRANSCRIPT,
+	applyEvent,
 	applyHistoryPage,
 	buildRows,
 	collapsePlan,
@@ -540,7 +541,7 @@ test("a finished card counts every track settled and rests its motif (D1)", () =
 	);
 	assert.match(resting(partial, "partial"), /1 of 2 tracks ready/);
 	assert.doesNotMatch(resting(partial, "partial"), /Music ready/);
-	assert.match(resting(partial, "partial"), /2\/2 tracks settled/);
+	assert.doesNotMatch(resting(partial, "partial"), /tracks settled/);
 	const failed = settle("failed", [lost]);
 	assert.deepEqual(
 		[failed.state, failed.completed, failed.total],
@@ -930,18 +931,68 @@ test("structured verdict outranks display text; registration failure is not a fa
 		settlement,
 	});
 	assert.equal(view.state, "save_failed");
-	for (const html of [
-		renderToStaticMarkup(h(MusicGeneratingCard, { view })),
-		renderToStaticMarkup(
-			h(MusicResult, { receipt: result.music, scope: null }),
-		),
-	]) {
-		assert.match(html, /without buying it again/);
-		assert.match(html, /\$0.42 \(billed\)/);
-		assert.doesNotMatch(
-			html,
-			/Music ready|could not be generated|Music generation failed/,
-		);
+	const card = renderToStaticMarkup(h(MusicGeneratingCard, { view }));
+	const receipt = renderToStaticMarkup(
+		h(MusicResult, { receipt: result.music, scope: null }),
+	);
+	assert.match(card, /Audio attachment unavailable/);
+	assert.doesNotMatch(card, /buying|billed/);
+	assert.match(receipt, /without buying it again/);
+	assert.match(receipt, /\$0.42 \(billed\)/);
+	assert.doesNotMatch(
+		card + receipt,
+		/Music ready|could not be generated|Music generation failed|<audio/,
+	);
+});
+
+const toolEnd = (tool_name, details, live = false, tool_call_id = "status") => {
+	const payload = {
+		kind: "message",
+		role: "tool",
+		tool_call_id,
+		tool_name,
+		content: [{ text: "receipt" }],
+		provider_payload: { details },
+	};
+	return (
+		live
+			? applyEvent(
+					EMPTY_TRANSCRIPT,
+					{
+						type: "tool_execution_end",
+						tool_call_id,
+						tool_name,
+						result: { details, content: payload.content },
+						is_error: false,
+					},
+					1000,
+				)
+			: applyHistoryPage(EMPTY_TRANSCRIPT, {
+					entries: [{ id: tool_call_id, type: "message", ts: 1, payload }],
+				})
+	).records.find((r) => r.kind === "tool");
+};
+
+test("skips survive composing, live end and replay without a possible charge", () => {
+	for (const tool_name of ["generate_video", "generate_image"]) {
+		const [composed] = applyEvent(
+			EMPTY_TRANSCRIPT,
+			{
+				type: "tool_call_compose",
+				tool_call_id: "c",
+				tool_name,
+				not_run_kind: "skipped",
+				not_run_reason: "Tool call skipped: interrupted by steering.",
+			},
+			1,
+		).records;
+		for (const item of [
+			composed,
+			toolEnd(tool_name, { __fault: "skipped" }),
+			toolEnd(tool_name, { __fault: "skipped" }, true),
+		]) {
+			assert.equal(imageGenCardView(item).notRun, true);
+		}
 	}
 });
 
@@ -972,6 +1023,78 @@ const videoEntry = (id, fields = {}) =>
 		text: `background job 'Movie' failed:\nhttps://invalid.example/${digest}`,
 		...fields,
 	});
+
+test("video status: only explicit recovery states join the original, even after re-observation", () => {
+	const status = (details, live) => toolEnd("video_status", details, live);
+	const get = (...rows) => mediaJobSettlementsOf(rows).get("first");
+	const watcher = {
+		job_id: "first",
+		state: "running",
+		watcher_job_id: "w",
+		provider: "radient",
+		log_tail: "ignored",
+	};
+	const failed = (fields) =>
+		applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				jobResultEntry("failure", {
+					job_id: "w",
+					job_status: "failed",
+					text: "failure",
+					...fields,
+				}),
+			],
+		}).records[0];
+	for (const live of [true, false]) {
+		const resumed = status(watcher, live);
+		assert.deepEqual(resumed.details, {
+			job_id: "first",
+			state: "running",
+			watcher_job_id: "w",
+		});
+		assert.equal(get(resumed).watcherId, "w");
+		assert.equal(get(resumed, failed({})).successor.status, "failed");
+		assert.equal(
+			get(failed({ media_result: true, job: "first" })).successor.status,
+			"failed",
+		);
+		const other = status({ ...watcher, watcher_job_id: "w2" }, live);
+		assert.equal(get(resumed, failed({}), other).watcherId, "w2");
+		assert.equal(get(resumed, failed({}), other).successor, undefined);
+		assert.equal(
+			get(resumed, failed({ media_result: true, job: "first" }), other)
+				.successor,
+			undefined,
+		);
+		for (const fields of [
+			{ job_id: "first", state: null },
+			{ job_id: "first", state: "unknown", digest, content_type: "video/mp4" },
+			{ job: "first", content_type: "audio/mp4", digest },
+		])
+			assert.equal(get(status(fields, live)), undefined);
+		for (const shape of [
+			{ job: "first" },
+			{ job_id: "first", state: "completed" },
+		]) {
+			const details = {
+				...shape,
+				content_type: "video/mp4",
+				digest,
+				billing_basis: "billed",
+				cost_usd: 0.000001,
+			};
+			const recovered = status(details, live);
+			assert.equal(isTraceFoldable(recovered), false);
+			assert.equal(recovered.video.clip.attachment, digest);
+			const broken = status(
+				{ ...details, digest: null, source_url: "https://invalid.example" },
+				live,
+			);
+			assert.equal(broken.video.clip, null);
+			assert.equal(get(broken, recovered, broken).video, recovered.video);
+		}
+	}
+});
 
 test("a video receipt and its original queued call survive both folds on replay", async () => {
 	const { records } = applyHistoryPage(EMPTY_TRANSCRIPT, {
@@ -1023,7 +1146,7 @@ test("a video receipt and its original queued call survive both folds on replay"
 	assert.equal(result.images.length, 1);
 	assert.equal(result.video.clip.attachment, digest);
 	assert.equal(result.video.clip.sourceUrl, undefined);
-	assert.equal(result.video.cost, "Cost $0.45 (billed).");
+	assert.deepEqual(result.video.cost, { amount: 0.45, basis: "billed" });
 	const source = readFileSync(
 		new URL(
 			"../src/renderer/src/features/chat/canonical/image-gen-card.stories.tsx",
@@ -1071,6 +1194,35 @@ test("a video receipt and its original queued call survive both folds on replay"
 		assert.equal(player.controls, true);
 		assert.equal(player.autoplay, false);
 		assert.ok(player.src.startsWith("blob:"));
+		const recovered = toolEnd("video_status", {
+			job: "first",
+			digest,
+			content_type: "video/mp4",
+			cost_usd: 0.000001,
+			billing_basis: "billed",
+		});
+		const replay = [recovered, ...records];
+		const index = mediaJobSettlementsOf(replay);
+		assert.equal(index.get("first").video, recovered.video);
+		await act(async () =>
+			root.render(
+				h(
+					MediaJobSettlementsContext.Provider,
+					{ value: index },
+					...replay
+						.filter((row) => row.video)
+						.map((row) =>
+							h(VideoResult, {
+								key: row.id,
+								receipt: row.video,
+								scope: { sessionId: "synthetic", childId: null },
+							}),
+						),
+				),
+			),
+		);
+		assert.equal(container.querySelectorAll("video").length, 1);
+		assert.match(container.textContent, /billed <\$0.0001/);
 		assert.doesNotMatch(
 			container.innerHTML,
 			/invalid\.example|data-video-cancel|estimated/,
@@ -1139,14 +1291,14 @@ test("only the selected live video job reaches Jobs confirmation; no interrupt o
 			controlAttribute: "data-media-cancel",
 		});
 		dialog = controls.popover;
-		const jobs = ["first", "second"].map((id) => ({
+		const jobs = ["first", "watcher"].map((id) => ({
 			id,
-			label: id,
+			label: "Identical video label",
 			type: "video",
 			status: "running",
 			latest_details: {
 				video: {
-					stage: requested && id === "second" ? "cancel_requested" : "polling",
+					stage: requested && id === "watcher" ? "cancel_requested" : "polling",
 				},
 			},
 		}));
@@ -1160,27 +1312,55 @@ test("only the selected live video job reaches Jobs confirmation; no interrupt o
 		return h(
 			MediaJobsLiveContext.Provider,
 			{ value: live },
-			...jobs.map(({ id }) =>
-				h(VideoJobCard, {
-					key: id,
-					job: imageGenCardView(videoCall(id)).videoJob,
-				}),
+			h(
+				MediaJobSettlementsContext.Provider,
+				{
+					value: mediaJobSettlementsOf([
+						toolEnd("video_status", {
+							job_id: "second",
+							state: "running",
+							watcher_job_id: "watcher",
+						}),
+					]),
+				},
+				...["first", "second"].map((id) =>
+					h(VideoJobCard, {
+						key: id,
+						job: imageGenCardView({
+							...videoCall(id),
+							args: {
+								prompt:
+									id === "first"
+										? "A lighthouse at dusk"
+										: "Paper boat https://invalid.example/movie?grant=private",
+							},
+						}).videoJob,
+					}),
+				),
 			),
 		);
 	}
 	try {
 		await act(async () => root.render(h(Harness, { requested: false })));
 		assert.equal(container.querySelectorAll("button").length, 2);
+		assert.match(container.textContent, /A lighthouse at dusk/);
+		assert.doesNotMatch(container.innerHTML, /invalid.example|grant=|private/);
+		assert.equal(
+			container
+				.querySelector('[data-media-cancel="watcher"]')
+				.getAttribute("aria-label"),
+			"Cancel Paper boat · second",
+		);
 		await act(async () =>
 			container.querySelector('[data-video-cancel="second"]').click(),
 		);
 		assert.deepEqual(
 			[dialog.label, dialog.jobType, dialog.open],
-			["second", "video", true],
+			["Paper boat · second", "video", true],
 		);
 		assert.deepEqual(cancelled, []);
 		await act(async () => dialog.onConfirm());
-		assert.deepEqual(cancelled, ["second"]);
+		assert.deepEqual(cancelled, ["watcher"]);
 		await act(async () => root.render(h(Harness, { requested: true })));
 		assert.equal(container.querySelectorAll("button").length, 1);
 		assert.ok(container.querySelector('[data-video-cancel="first"]'));

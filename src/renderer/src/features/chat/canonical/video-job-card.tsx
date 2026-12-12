@@ -12,6 +12,7 @@ import {
 	MediaJobsLiveContext,
 	useMediaJob,
 } from "./media-job-model";
+import { type MediaCost, mediaCostAmount } from "./sound-cost-caption";
 import type { VideoReceipt } from "./transcript-reducer";
 import type { AttachmentScope } from "./use-attachment-url";
 
@@ -66,17 +67,28 @@ function stateLine(state: ReturnType<typeof videoJobState>): string {
 	}
 }
 
+function costLabel(cost: MediaCost): string {
+	return t("ui.chat.session_spend.summary.basis_amount", {
+		label:
+			cost.basis === "billed"
+				? t("ui.chat.session_spend.basis.billed")
+				: t("ui.chat.session_spend.basis.estimated"),
+		amount: mediaCostAmount(cost.amount),
+	});
+}
+
 export const VideoJobCard = ({ job }: { job: VideoJob }) => {
 	const facts = useMediaJob(job.id, "video");
 	const request = useContext(MediaJobsLiveContext)?.request;
 	const row = facts.successorRow ?? facts.row;
 	const state = videoJobState(facts);
 	const working = state === "queued" || state === "running";
+	const label = job.preview ? `${job.preview} · ${job.id}` : job.id;
 	return (
 		<div
 			data-video-job={job.id}
 			data-video-state={state}
-			className={cn("mt-2 flex min-w-0 flex-col gap-2 text-body-sm")}
+			className={cn("mt-4 flex min-w-0 flex-col gap-2 text-body-sm")}
 		>
 			<div className={cn("flex min-w-0 flex-wrap items-start gap-2")}>
 				<p
@@ -90,9 +102,16 @@ export const VideoJobCard = ({ job }: { job: VideoJob }) => {
 								: "text-ink",
 					)}
 				>
+					<span className={cn("flex min-w-0 gap-1 text-ink-muted")}>
+						{job.preview && <bdi className={cn("truncate")}>{job.preview}</bdi>}
+						<bdi className={cn("shrink-0")}>{job.id}</bdi>
+					</span>
 					{stateLine(state)}
 					{(working || state === "cancel_requested") && job.estimate && (
-						<span className={cn("text-ink-muted")}> {job.estimate}</span>
+						<span className={cn("text-ink-muted")}>
+							{" "}
+							· {costLabel(job.estimate)}
+						</span>
 					)}
 				</p>
 				{working && row && request && jobRowCanCancel(row) && (
@@ -102,13 +121,16 @@ export const VideoJobCard = ({ job }: { job: VideoJob }) => {
 						data-video-cancel={job.id}
 						data-media-cancel={row.id}
 						aria-label={t("ui.chat.run_details.job_cancel_aria", {
-							label: row.label,
+							label,
 						})}
 						className={cn(
 							"h-6 shrink-0 px-1.5 hover:bg-danger-wash hover:text-danger",
 						)}
 						onClick={(event) =>
-							request(row, event.currentTarget.getBoundingClientRect())
+							request(
+								{ ...row, label },
+								event.currentTarget.getBoundingClientRect(),
+							)
 						}
 					>
 						{t("ui.common.actions.cancel")}
@@ -168,7 +190,9 @@ export const VideoResult = ({
 				<BrokenAttachment name={label} kind="media_unavailable" />
 			)}
 			{receipt.cost && (
-				<p className={cn("text-body-sm text-ink-muted")}>{receipt.cost}</p>
+				<p className={cn("text-body-sm text-ink-muted")}>
+					{costLabel(receipt.cost)}
+				</p>
 			)}
 		</div>
 	);

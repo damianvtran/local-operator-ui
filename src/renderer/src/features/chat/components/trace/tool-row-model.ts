@@ -403,6 +403,8 @@ function progressDetailsFrom(details: unknown): Record<string, unknown> | null {
  */
 const PROGRESS_DETAIL_KEYS = [
 	"stage",
+	"job_id",
+	"estimated_cost_usd",
 	"queue_position",
 	"progress_fraction",
 	"log_lines",

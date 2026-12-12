@@ -44,6 +44,62 @@ export function profileWriteDetails(
 	return details as Record<string, unknown>;
 }
 
+// A status read can be the only durable record of a restart. Both the
+// direct poll (`job`) and a terminal reread (`job_id`, `state`) name the
+// original job. Never retain arbitrary logs, signed URLs or provider payloads.
+export const mediaJobId = (id: unknown): string | null =>
+	typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id) ? id : null;
+
+export const videoDigest = (
+	record: Record<string, unknown>,
+): string | undefined => {
+	const valid = (value: unknown): value is string =>
+		typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+	return valid(record.digest)
+		? record.digest
+		: Array.isArray(record.digests)
+			? record.digests.find(valid)
+			: undefined;
+};
+
+function videoStatusDetails(
+	raw: Record<string, unknown>,
+): Record<string, unknown> | null {
+	if (raw.__fault || (raw.material !== undefined && raw.material !== "video"))
+		return null;
+	const direct = raw.state === undefined && raw.job_id === undefined;
+	const job = mediaJobId(direct ? raw.job : raw.job_id);
+	if (!job || (raw.job !== undefined && raw.job !== job)) return null;
+	if (raw.state === "running") {
+		const watcher = mediaJobId(raw.watcher_job_id);
+		return {
+			job_id: job,
+			state: raw.state,
+			...(watcher && watcher !== job ? { watcher_job_id: watcher } : {}),
+		};
+	}
+	if (raw.state === "failed" || raw.state === "cancelled")
+		return { job_id: job, state: raw.state };
+	if (!direct && raw.state !== "completed") return null;
+	if (
+		typeof raw.content_type !== "string" ||
+		!/^video\/[a-z0-9.+-]+$/i.test(raw.content_type)
+	)
+		return null;
+	return {
+		job_id: job,
+		state: "completed",
+		content_type: raw.content_type,
+		digest: videoDigest(raw),
+		duration_s: typeof raw.duration_s === "number" ? raw.duration_s : undefined,
+		cost_usd: typeof raw.cost_usd === "number" ? raw.cost_usd : undefined,
+		billing_basis:
+			raw.billing_basis === "billed" || raw.billing_basis === "estimated"
+				? raw.billing_basis
+				: undefined,
+	};
+}
+
 /**
  * Live settle and cold history must admit the same bounded metadata. Keeping this
  * below the view-model layer avoids pulling card/i18n rendering into the reducer.
@@ -55,6 +111,27 @@ export function preferToolResultDetails(
 	details: unknown,
 	previous: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null {
+	if (details && typeof details === "object" && !Array.isArray(details)) {
+		const raw = details as Record<string, unknown>;
+		if (toolName === "video_status") {
+			const status = videoStatusDetails(raw);
+			if (
+				status &&
+				previous &&
+				Object.keys(previous).length === Object.keys(status).length &&
+				Object.keys(status).every((key) => status[key] === previous[key])
+			)
+				return previous;
+			return status;
+		}
+		if (
+			(toolName === "generate_image" || toolName === "generate_video") &&
+			raw.__fault === "skipped"
+		)
+			return previous?.__fault === "skipped"
+				? previous
+				: { __fault: "skipped" };
+	}
 	return (
 		profileWriteDetails(toolName, details) ??
 		preferProgressDetails(details, previous)

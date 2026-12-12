@@ -522,6 +522,10 @@ function StateLine({
 			emphasis = true;
 			break;
 		case "cancelled": {
+			if (view.notRun) {
+				text = view.message || t("ui.chat.canonical.transcript.not_run");
+				break;
+			}
 			// The no-endpoint and queued no-charge promises belong to audio only.
 			if (
 				!view.batch &&

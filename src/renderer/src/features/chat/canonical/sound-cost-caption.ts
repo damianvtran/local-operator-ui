@@ -1,6 +1,19 @@
 const LEGACY_COST_CAPTION =
 	/Cost \$[0-9]+(?:\.[0-9]+)? \((?:billed|estimated[^)]*)\)\.?/;
 
+export type MediaCost = { amount: number; basis: "billed" | "estimated" };
+
+// Keep provenance as data: video renders it in the current locale, whereas
+// the existing sound path must also preserve older verbatim cost sentences.
+export function mediaCost(amount: unknown, basis: unknown): MediaCost | null {
+	return typeof amount === "number" &&
+		Number.isFinite(amount) &&
+		amount >= 0 &&
+		(basis === "billed" || basis === "estimated")
+		? { amount, basis }
+		: null;
+}
+
 /** Keep settlement provenance: a quote or an absent amount is not a charge. */
 export function soundCostCaption(
 	details: unknown,
@@ -16,6 +29,10 @@ export function soundCostCaption(
 	if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
 		return legacy;
 	if (basis !== "billed" && basis !== "estimated") return null;
+	return `Cost ${mediaCostAmount(amount)} (${basis}).`;
+}
+
+export function mediaCostAmount(amount: number): string {
 	/*
 	 * A CHARGED CALL MUST NOT PRINT AS $0. Four decimals is the receipt's
 	 * precision, and trimming them is what keeps `$0.002` from reading as
@@ -25,6 +42,5 @@ export function soundCostCaption(
 	 * rounded up, because rounding would overstate what was taken.
 	 */
 	const rounded = Number(amount.toFixed(4));
-	const printed = rounded === 0 && amount > 0 ? "<$0.0001" : `$${rounded}`;
-	return `Cost ${printed} (${basis}).`;
+	return rounded === 0 && amount > 0 ? "<$0.0001" : `$${rounded}`;
 }

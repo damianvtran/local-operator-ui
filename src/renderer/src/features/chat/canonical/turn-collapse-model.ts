@@ -496,7 +496,8 @@ export function ownsDetachedMediaJob(record: TranscriptRecord): boolean {
 		record.kind === "tool" &&
 		((isMusicGenTool(record.toolName) &&
 			musicJobIdOf(record.details) !== null) ||
-			videoJobIdOf(record) !== null)
+			videoJobIdOf(record) !== null ||
+			Boolean(record.video))
 	);
 }
 

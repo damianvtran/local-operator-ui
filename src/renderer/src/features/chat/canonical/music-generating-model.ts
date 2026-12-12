@@ -221,7 +221,6 @@ export function musicGeneratingView({
 				state: "save_failed",
 				completed: total,
 				total,
-				cost: receiptCost(receipt),
 			};
 		}
 	}

@@ -78,7 +78,12 @@
  * result's own content either way.
  */
 
-import { soundCostCaption } from "./sound-cost-caption";
+import { mediaJobId } from "../components/trace/tool-result-details";
+import {
+	type MediaCost,
+	mediaCost,
+	soundCostCaption,
+} from "./sound-cost-caption";
 export { soundCostCaption } from "./sound-cost-caption";
 import {
 	type SoundBatchItem,
@@ -166,13 +171,34 @@ export function videoJobIdOf(record: ImageGenToolRecord): string | null {
 		!record.notRunReason &&
 		!record.images?.length &&
 		details?.stage === "queued" &&
-		typeof details.job_id === "string" &&
-		details.job_id.trim()
-		? details.job_id
+		!details.__fault
+		? mediaJobId(details.job_id)
 		: null;
 }
 
-export type VideoJob = { id: string; estimate: string | null };
+export type VideoJob = {
+	id: string;
+	estimate: MediaCost | null;
+	preview: string;
+};
+
+// This snippet also goes to the confirmation and screen reader. Use only
+// plain words, never a URL, path, grant or the serialized argument bundle.
+// Keep the original job id visible even for identical or truncated prompts.
+function videoPreview(args: ImageGenToolRecord["args"]): string {
+	for (const value of [args?.prompt, args?.filename]) {
+		if (typeof value !== "string") continue;
+		const excerpt = value
+			.split(/\s+/u, 16)
+			.filter(
+				(word) =>
+					/^[\p{L}\p{N}\p{M}.,'’!()_-]+$/u.test(word) && !/^www\./i.test(word),
+			)
+			.join(" ");
+		if (excerpt) return Array.from(excerpt).slice(0, 80).join("");
+	}
+	return "";
+}
 
 /**
  * Whether a tool call is one of the two AUDIO calls, whose settlement can
@@ -515,6 +541,7 @@ export type ImageGenCardView =
 	  }
 	| {
 			state: "cancelled";
+			notRun?: true;
 			material?: ImageGenMaterial;
 			batch?: SoundBatchItem[] | null;
 			batchSummary?: string;
@@ -632,6 +659,23 @@ export function imageGenCardView(
 	// billing note. A single audio stop already has its own wire receipt;
 	// keep that path intact while distinguishing non-audio fallback copy.
 	const stopMaterial = !sound || batch ? { material } : {};
+	// A synthetic skip survives replay as __fault, not a start timestamp.
+	// An actual stop can also lack a timestamp, so require positive evidence.
+	if (
+		!sound &&
+		(record.details?.__fault === "skipped" ||
+			record.notRunKind === "skipped" ||
+			record.notRunKind === "aborted" ||
+			(record.neverSent && !record.notRunReason))
+	) {
+		return {
+			state: "cancelled",
+			material,
+			notRun: true,
+			generating: false,
+			message: record.notRunReason ?? record.output,
+		};
+	}
 	/*
 	 * ARM 1, the interrupts. `stopped` is the call that was running when the
 	 * turn was aborted; `skipped`/`aborted` are the harness's verdicts that the
@@ -845,10 +889,11 @@ export function imageGenCardView(
 					queuePosition: null,
 					videoJob: {
 						id: job,
-						estimate: soundCostCaption({
-							cost_usd: record.details?.estimated_cost_usd,
-							billing_basis: "estimated",
-						}),
+						preview: videoPreview(record.args),
+						estimate: mediaCost(
+							record.details?.estimated_cost_usd,
+							"estimated",
+						),
 					},
 				};
 			}

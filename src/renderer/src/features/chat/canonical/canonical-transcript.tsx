@@ -2832,6 +2832,13 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
+	if (record.video) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<VideoResult receipt={record.video} scope={scope} />
+			</MessageContainer>
+		);
+	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
 	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
@@ -5550,18 +5557,23 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 		const settlements = useMemo(() => {
 			const prev = prevSettlementsRef.current;
 			if (prev !== null && prev.records.length === records.length) {
-				let customChanged = false;
+				let settlementChanged = false;
 				for (let i = 0; i < records.length; i += 1) {
 					const a = prev.records[i];
 					const b = records[i];
 					if (a === b) continue;
-					// Assistant/user text deltas never carry `jobId` settlements.
-					if (a.kind === "custom" || b.kind === "custom") {
-						customChanged = true;
+					// A status call can settle in place without changing list length.
+					if (
+						a.kind === "custom" ||
+						b.kind === "custom" ||
+						(a.kind === "tool" && a.toolName === "video_status") ||
+						(b.kind === "tool" && b.toolName === "video_status")
+					) {
+						settlementChanged = true;
 						break;
 					}
 				}
-				if (!customChanged) {
+				if (!settlementChanged) {
 					prevSettlementsRef.current = {
 						records,
 						settlements: prev.settlements,
