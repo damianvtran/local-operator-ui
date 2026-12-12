@@ -39,6 +39,7 @@ import {
 	pillDisplayLabel,
 	shouldCollapseCodeRequestLabel,
 } from "../code-request-url";
+import { CodeRequestPreview } from "../code-requests-context";
 import {
 	ciClause,
 	forgeSigil,
@@ -286,6 +287,7 @@ export function resolveCodeRequestHoverIdentity(
 type CodeRequestHoverCardBaseProps = {
 	href: string;
 	identity: CodeRequestHoverIdentity;
+	parsed?: ParsedCodeRequestUrl;
 	row: DesktopCodeRequestRow | null;
 	side?: HoverCardContentProps["side"];
 	align?: HoverCardContentProps["align"];
@@ -306,7 +308,8 @@ type CodeRequestHoverCardBaseProps = {
 const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 	href,
 	identity,
-	row,
+	parsed,
+	row: initialRow,
 	side = "top",
 	align = "start",
 	sideOffset = 6,
@@ -482,42 +485,224 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 		[handleOpenChange],
 	);
 
-	const summary = row && !row.link_only ? (row.summary ?? null) : null;
-	const pillBadge = row && !row.link_only && summary ? statePill(row) : null;
-	const numberDisplay = `${forgeSigil(identity)}${identity.number}`;
-	const hasHost = identity.host.length > 0;
-	const isStandardHost = hasHost && STANDARD_HOSTS.has(identity.host);
-	const headerProject =
-		!hasHost || isStandardHost
-			? identity.project
-			: `${identity.host}/${identity.project}`;
-	const fullIdentity = `${headerProject}${numberDisplay}`;
+	const renderPreview = (
+		row: DesktopCodeRequestRow | null,
+		waiting: boolean,
+	) => {
+		const summary = row && !row.link_only ? (row.summary ?? null) : null;
+		const pillBadge = row && !row.link_only && summary ? statePill(row) : null;
+		const numberDisplay = `${forgeSigil(identity)}${identity.number}`;
+		const hasHost = identity.host.length > 0;
+		const isStandardHost = hasHost && STANDARD_HOSTS.has(identity.host);
+		const headerProject =
+			!hasHost || isStandardHost
+				? identity.project
+				: `${identity.host}/${identity.project}`;
+		const fullIdentity = `${headerProject}${numberDisplay}`;
 
-	const loading = row ? rowIsLoading(row) : false;
-	const notice = row ? rowNotice(row) : null;
+		const loading = row ? rowIsLoading(row) : waiting;
+		const notice = row ? rowNotice(row) : null;
 
-	const headRef = summary?.head_ref?.trim() ?? "";
-	const baseRef = summary?.base_ref?.trim() ?? "";
-	const branchText =
-		headRef && baseRef
-			? `${headRef} \u2192 ${baseRef}`
-			: headRef || baseRef || null;
+		const headRef = summary?.head_ref?.trim() ?? "";
+		const baseRef = summary?.base_ref?.trim() ?? "";
+		const branchText =
+			headRef && baseRef
+				? `${headRef} \u2192 ${baseRef}`
+				: headRef || baseRef || null;
 
-	const normalizedAuthor =
-		summary?.author?.trim().replace(LEADING_AT, "") ?? "";
-	const authorText = normalizedAuthor ? `@${normalizedAuthor}` : null;
+		const normalizedAuthor =
+			summary?.author?.trim().replace(LEADING_AT, "") ?? "";
+		const authorText = normalizedAuthor ? `@${normalizedAuthor}` : null;
 
-	const ci = summary ? ciClause(summary.ci) : null;
-	const hasMeta = Boolean(branchText || authorText || ci);
+		const ci = summary ? ciClause(summary.ci) : null;
+		const hasMeta = Boolean(branchText || authorText || ci);
 
-	const excerpt = summary?.body_excerpt?.trim() || null;
-	const copyLabel = copied
-		? t("ui.common.actions.copied")
-		: t("ui.chat.canonical.link_actions.copy_link");
-	const fallbackOpenLabel =
-		!hasHost || isStandardHost
-			? t("ui.chat.canonical.link_actions.open_in_browser")
-			: t("ui.code_review.pill.open_on_host", { host: identity.host });
+		const excerpt = summary?.body_excerpt?.trim() || null;
+		const copyLabel = copied
+			? t("ui.common.actions.copied")
+			: t("ui.chat.canonical.link_actions.copy_link");
+		const fallbackOpenLabel =
+			!hasHost || isStandardHost
+				? t("ui.chat.canonical.link_actions.open_in_browser")
+				: t("ui.code_review.pill.open_on_host", { host: identity.host });
+
+		return (
+			<>
+				<div className={cn("flex items-center gap-1.5")}>
+					<ForgeGlyph forge={identity.forge} />
+					{hasSafeHref ? (
+						<a
+							href={trimmedHref}
+							target="_blank"
+							rel="noopener noreferrer"
+							dir="ltr"
+							className={cn(
+								"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted no-underline hover:text-ink",
+							)}
+							title={fullIdentity}
+						>
+							<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
+								{headerProject}
+							</span>
+							<span className={cn("shrink-0 tabular-nums")}>
+								{numberDisplay}
+							</span>
+						</a>
+					) : (
+						<span
+							dir="ltr"
+							className={cn(
+								"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted",
+							)}
+							title={fullIdentity}
+						>
+							<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
+								{headerProject}
+							</span>
+							<span className={cn("shrink-0 tabular-nums")}>
+								{numberDisplay}
+							</span>
+						</span>
+					)}
+					{hasSafeHref && (
+						<button
+							ref={copyButtonRef}
+							type="button"
+							onClick={handleCopy}
+							aria-label={copyLabel}
+							title={copyLabel}
+							className={cn(
+								"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
+							)}
+						>
+							{copied ? (
+								<Check
+									className={cn("size-3.5 text-success")}
+									aria-hidden={true}
+								/>
+							) : (
+								<Copy className={cn("size-3.5")} aria-hidden={true} />
+							)}
+						</button>
+					)}
+					{pillBadge && (
+						<Badge
+							variant={pillBadge.variant}
+							shape="rounded"
+							className={cn("shrink-0")}
+						>
+							{pillBadge.label}
+						</Badge>
+					)}
+				</div>
+
+				{summary?.title && (
+					<p
+						className={cn(
+							"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
+							USER_CONTENT_CLASS,
+						)}
+					>
+						{summary.title}
+					</p>
+				)}
+
+				{hasMeta && (
+					<dl
+						className={cn(
+							"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
+						)}
+					>
+						{branchText && (
+							<>
+								<dt className={cn("text-ink-dim")}>
+									{t("ui.code_review.pill.branch")}
+								</dt>
+								<dd
+									dir="ltr"
+									className={cn(
+										"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
+										USER_CONTENT_CLASS,
+									)}
+									title={branchText}
+								>
+									{branchText}
+								</dd>
+							</>
+						)}
+						{authorText && (
+							<>
+								<dt className={cn("text-ink-dim")}>
+									{t("ui.code_review.pill.author")}
+								</dt>
+								<dd
+									dir="ltr"
+									className={cn(
+										"min-w-0 truncate text-ink-muted",
+										USER_CONTENT_CLASS,
+									)}
+									title={authorText}
+								>
+									{authorText}
+								</dd>
+							</>
+						)}
+						{ci && (
+							<>
+								<dt className={cn("text-ink-dim")}>
+									{t("ui.code_review.pill.checks")}
+								</dt>
+								<dd
+									className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
+									title={ci.text}
+								>
+									{ci.text}
+								</dd>
+							</>
+						)}
+					</dl>
+				)}
+
+				{excerpt && (
+					<>
+						<div className={cn("my-2 h-px divider-inset")} aria-hidden="true" />
+						<p
+							className={cn(
+								"line-clamp-3 text-meta text-ink-muted",
+								USER_CONTENT_CLASS,
+							)}
+						>
+							{excerpt}
+						</p>
+					</>
+				)}
+
+				{!summary &&
+					(loading ? (
+						<p className={cn("mt-1.5 text-meta text-ink-dim")}>
+							{t("ui.code_review.code_review_row.fetching_current_state")}
+						</p>
+					) : notice ? (
+						<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
+					) : hasSafeHref ? (
+						<a
+							href={trimmedHref}
+							target="_blank"
+							rel="noopener noreferrer"
+							className={cn(
+								"mt-2 inline-flex max-w-full items-center gap-1 text-meta text-ink-muted no-underline transition-colors duration-fast hover:text-ink focus-visible:outline-offset-2!",
+							)}
+						>
+							<ExternalLink
+								className={cn("size-3 shrink-0")}
+								aria-hidden={true}
+							/>
+							<span className={cn("truncate")}>{fallbackOpenLabel}</span>
+						</a>
+					) : null)}
+			</>
+		);
+	};
 
 	return (
 		<>
@@ -540,181 +725,9 @@ const CodeRequestHoverCardBase: FC<CodeRequestHoverCardBaseProps> = ({
 					onBlur={handleContentBlur}
 					onKeyDown={handleContentKeyDown}
 				>
-					<div className={cn("flex items-center gap-1.5")}>
-						<ForgeGlyph forge={identity.forge} />
-						{hasSafeHref ? (
-							<a
-								href={trimmedHref}
-								target="_blank"
-								rel="noopener noreferrer"
-								dir="ltr"
-								className={cn(
-									"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted no-underline hover:text-ink",
-								)}
-								title={fullIdentity}
-							>
-								<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
-									{headerProject}
-								</span>
-								<span className={cn("shrink-0 tabular-nums")}>
-									{numberDisplay}
-								</span>
-							</a>
-						) : (
-							<span
-								dir="ltr"
-								className={cn(
-									"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted",
-								)}
-								title={fullIdentity}
-							>
-								<span className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}>
-									{headerProject}
-								</span>
-								<span className={cn("shrink-0 tabular-nums")}>
-									{numberDisplay}
-								</span>
-							</span>
-						)}
-						{hasSafeHref && (
-							<button
-								ref={copyButtonRef}
-								type="button"
-								onClick={handleCopy}
-								aria-label={copyLabel}
-								title={copyLabel}
-								className={cn(
-									"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
-								)}
-							>
-								{copied ? (
-									<Check
-										className={cn("size-3.5 text-success")}
-										aria-hidden={true}
-									/>
-								) : (
-									<Copy className={cn("size-3.5")} aria-hidden={true} />
-								)}
-							</button>
-						)}
-						{pillBadge && (
-							<Badge
-								variant={pillBadge.variant}
-								shape="rounded"
-								className={cn("shrink-0")}
-							>
-								{pillBadge.label}
-							</Badge>
-						)}
-					</div>
-
-					{summary?.title && (
-						<p
-							className={cn(
-								"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
-								USER_CONTENT_CLASS,
-							)}
-						>
-							{summary.title}
-						</p>
-					)}
-
-					{hasMeta && (
-						<dl
-							className={cn(
-								"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
-							)}
-						>
-							{branchText && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.branch")}
-									</dt>
-									<dd
-										dir="ltr"
-										className={cn(
-											"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
-											USER_CONTENT_CLASS,
-										)}
-										title={branchText}
-									>
-										{branchText}
-									</dd>
-								</>
-							)}
-							{authorText && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.author")}
-									</dt>
-									<dd
-										dir="ltr"
-										className={cn(
-											"min-w-0 truncate text-ink-muted",
-											USER_CONTENT_CLASS,
-										)}
-										title={authorText}
-									>
-										{authorText}
-									</dd>
-								</>
-							)}
-							{ci && (
-								<>
-									<dt className={cn("text-ink-dim")}>
-										{t("ui.code_review.pill.checks")}
-									</dt>
-									<dd
-										className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
-										title={ci.text}
-									>
-										{ci.text}
-									</dd>
-								</>
-							)}
-						</dl>
-					)}
-
-					{excerpt && (
-						<>
-							<div
-								className={cn("my-2 h-px divider-inset")}
-								aria-hidden="true"
-							/>
-							<p
-								className={cn(
-									"line-clamp-3 text-meta text-ink-muted",
-									USER_CONTENT_CLASS,
-								)}
-							>
-								{excerpt}
-							</p>
-						</>
-					)}
-
-					{!summary &&
-						(loading ? (
-							<p className={cn("mt-1.5 text-meta text-ink-dim")}>
-								{t("ui.code_review.code_review_row.fetching_current_state")}
-							</p>
-						) : notice ? (
-							<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
-						) : hasSafeHref ? (
-							<a
-								href={trimmedHref}
-								target="_blank"
-								rel="noopener noreferrer"
-								className={cn(
-									"mt-2 inline-flex max-w-full items-center gap-1 text-meta text-ink-muted no-underline transition-colors duration-fast hover:text-ink focus-visible:outline-offset-2!",
-								)}
-							>
-								<ExternalLink
-									className={cn("size-3 shrink-0")}
-									aria-hidden={true}
-								/>
-								<span className={cn("truncate")}>{fallbackOpenLabel}</span>
-							</a>
-						) : null)}
+					<CodeRequestPreview parsed={parsed} row={initialRow}>
+						{renderPreview}
+					</CodeRequestPreview>
 				</HoverCardContent>
 			</HoverCard>
 			<span className={cn("sr-only")} aria-live="polite">
@@ -841,6 +854,7 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		<CodeRequestHoverCardBase
 			href={href}
 			identity={parsed}
+			parsed={parsed}
 			row={row}
 			side="top"
 			align="start"

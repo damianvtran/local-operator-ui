@@ -122,6 +122,10 @@ const uiBundle = await build({
 	stdin: {
 		contents: [
 			'export { CodeRequestsProvider, indexCodeRequestRows } from "./src/renderer/src/features/code-review/code-requests-context";',
+			'export { ConversationCodeRequestsProvider } from "./src/renderer/src/features/code-review/conversation-code-requests-provider";',
+			'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
+			'export { defaultQueryOptions } from "./src/renderer/src/shared/api/query-client";',
+			'export { codeRequestsKeys, SCAN_POLL_MS, useCodeRequests } from "./src/renderer/src/features/code-review/hooks/use-code-requests";',
 			'export { CodeRequestPill, CodeRequestRowHoverCard, resolveCodeRequestHoverIdentity, resolveCodeRequestPill, codeRequestPillState } from "./src/renderer/src/features/code-review/components/code-request-pill";',
 			'export { MarkdownRenderer, StreamingMarkdown } from "./src/renderer/src/features/chat/components/markdown-renderer";',
 			'export { TeamBridgeMarkdown } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";',
@@ -171,6 +175,7 @@ writeFileSync(uiOutfile, uiBundle.outputFiles[0].text);
 const uiMod = await import(pathToFileURL(uiOutfile).href);
 const {
 	CodeRequestsProvider,
+	ConversationCodeRequestsProvider,
 	CodeRequestPill,
 	CodeRequestRowHoverCard,
 	resolveCodeRequestHoverIdentity,
@@ -179,6 +184,12 @@ const {
 	TeamBridgeMarkdown,
 	ProjectMarkdown,
 	indexCodeRequestRows,
+	QueryClient,
+	QueryClientProvider,
+	codeRequestsKeys,
+	defaultQueryOptions,
+	SCAN_POLL_MS,
+	useCodeRequests,
 } = uiMod;
 
 const makeRow = (overrides = {}) => ({
@@ -692,6 +703,279 @@ test("MarkdownRenderer renders pills without data-lo-kind, preserves prose & dee
 		noPills.querySelectorAll("a[data-lo-code-request-pill]").length,
 		0,
 	);
+});
+
+// Keep the actual renderer, query cache, capability gate and desktop transport.
+// Only the preload boundary is synthetic: the renderer never knows a forge login.
+function Conversation({ sessionId, content, streaming }) {
+	const ledger = useCodeRequests(sessionId, {
+		visible: false,
+		sessionLive: false,
+		summaryOnly: true,
+	});
+	return React.createElement(
+		ConversationCodeRequestsProvider,
+		{ sessionId, rows: ledger.data?.rows ?? [] },
+		React.createElement(streaming ? StreamingMarkdown : MarkdownRenderer, {
+			content,
+		}),
+	);
+}
+
+function previewLedger(t, list, capable = true) {
+	const client = new QueryClient({ defaultOptions: defaultQueryOptions });
+	const calls = [];
+	client.setQueryData(["desktop", "capabilities"], {
+		desktop_available: true,
+		features: { code_requests: Number(capable), desktop_feed: 1 },
+	});
+	let frame;
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				calls.push(request);
+				const result = request.summaryOnly
+					? client.getQueryData(
+							codeRequestsKeys.sessionSummary(request.sessionId),
+						)
+					: await list(request);
+				return { status: 200, body: { result } };
+			},
+			feed: {
+				subscribe: (listener) => {
+					frame = listener;
+					return () => {
+						frame = undefined;
+					};
+				},
+				watchState: () => () => {},
+			},
+		},
+	};
+	t.after(async () => {
+		await unmountAll();
+		client.clear();
+		Reflect.deleteProperty(window, "api");
+	});
+	return {
+		client,
+		calls,
+		revise: (sessionId, revision) =>
+			frame({
+				type: "code_requests",
+				session_id: sessionId,
+				payload: { revision },
+			}),
+		chat: (sessionId, content, compact = [], streaming = false) => {
+			client.setQueryData(codeRequestsKeys.sessionSummary(sessionId), {
+				summary_only: true,
+				total_count: compact.length + 1,
+				rows: compact,
+			});
+			return React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(Conversation, { sessionId, content, streaming }),
+			);
+		},
+	};
+}
+
+async function openPreview(pill, pointer = false) {
+	await act(async () => {
+		if (pointer) {
+			pill.dispatchEvent(
+				new window.MouseEvent("pointerover", { bubbles: true }),
+			);
+		} else {
+			pill.focus();
+		}
+		// Radix's actual openDelay (same as the keyboard test below).
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card);
+	return card;
+}
+
+test("conversation hover resolves a merged GitHub PR absent from the compact ledger", async (t) => {
+	const row = makeRow();
+	row.summary.state = "merged";
+	const { chat, calls, client } = previewLedger(t, () => ({ rows: [row] }));
+	const sessionId = "abc123def456";
+	const container = renderInto(chat(sessionId, `[#2176](${row.url})`));
+	const pill = container.querySelector("a[data-lo-code-request-pill]");
+	assert.ok(pill);
+	assert.deepEqual(calls, []);
+	const card = await openPreview(pill, true);
+	assert.ok(card.textContent.includes(row.summary.title), card.textContent);
+	assert.ok(card.textContent.includes(row.summary.body_excerpt));
+	assert.ok(card.textContent.includes("Merged"));
+	act(() => window.dispatchEvent(new window.Event("scroll")));
+	const full = client
+		.getQueryCache()
+		.find({ queryKey: codeRequestsKeys.session(sessionId) });
+	assert.equal(full.getObserversCount(), 0);
+	assert.ok((await openPreview(pill)).textContent.includes(row.summary.title));
+	assert.deepEqual(calls, [{ op: "code_requests.list", sessionId }]);
+	assert.deepEqual(
+		client.getQueryData(codeRequestsKeys.sessionSummary(sessionId)).rows,
+		[],
+	);
+});
+
+test("a streaming GitLab link missing from nonempty compact and cached rows follows the session feed in place", async (t) => {
+	const sessionId = "abc123def456";
+	const unrelated = makeRow();
+	const mr = makeRow({
+		forge: "gitlab",
+		host: "gitlab.com",
+		project: "group/sub/project",
+		number: 57,
+		key: "gitlab.com/group/sub/project!57",
+		url: "https://gitlab.com/group/sub/project/-/merge_requests/57",
+		summary: {
+			...unrelated.summary,
+			title: "Closed private MR",
+			state: "closed",
+			body_excerpt: "Members only",
+		},
+	});
+	let current = {
+		...mr,
+		link_only: true,
+		fetch_state: "pending",
+		summary: null,
+	};
+	const { chat, calls, revise, client } = previewLedger(t, () => ({
+		rows: [unrelated, current],
+	}));
+	client.setQueryData(codeRequestsKeys.session(sessionId), {
+		rows: [unrelated],
+	});
+	const container = renderInto(
+		chat(sessionId, `${mr.url}\n\nNext paragraph.`, [unrelated], true),
+	);
+	assert.deepEqual(calls, []);
+	const card = await openPreview(
+		container.querySelector("a[data-lo-code-request-pill]"),
+	);
+	assert.ok(card.textContent.includes("Fetching"), card.textContent);
+	assert.ok(!card.textContent.includes(unrelated.summary.title));
+	act(() => revise("other", 1));
+	assert.deepEqual(calls, [{ op: "code_requests.list", sessionId }]);
+	current = mr;
+	await act(async () => revise(sessionId, 2));
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+	assert.ok(card.textContent.includes(mr.summary.title), card.textContent);
+	assert.ok(card.textContent.includes(mr.summary.body_excerpt));
+	assert.ok(card.textContent.includes("Closed"));
+	assert.equal(calls.filter((request) => !request.summaryOnly).length, 2);
+	act(() => window.dispatchEvent(new window.Event("scroll")));
+	await act(async () => revise(sessionId, 3));
+	assert.equal(
+		calls.filter((request) => !request.summaryOnly).length,
+		2,
+		"no closed-card observer",
+	);
+});
+
+test("a delayed scan gets a bounded follow-up without a feed frame, and preserves the access notice", async (t) => {
+	const row = makeRow({
+		link_only: true,
+		summary: null,
+		fetch_state: "unauthenticated",
+		reason: "Sign in on this host",
+	});
+	// Start the fake clock before IPC arms its deadline so clearing it uses
+	// the same clock and never leaves a real timeout behind.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const scan = Promise.withResolvers();
+	const { chat, calls } = previewLedger(t, () => {
+		if (calls.length === 1) return scan.promise;
+		const pending = { ...row, fetch_state: "pending", reason: null };
+		return { rows: [calls.length === 2 ? pending : row], scan_state: "ready" };
+	});
+	try {
+		const container = renderInto(chat("abc123def456", row.url));
+		act(() => container.querySelector("a[data-lo-code-request-pill]").focus());
+		await act(async () => t.mock.timers.tick(300));
+		const card = document.querySelector("[data-lo-floating]");
+		assert.ok(card.textContent.includes("Fetching"), card.textContent);
+		await act(async () => scan.resolve({ scan_state: "refreshing", rows: [] }));
+		await act(async () => t.mock.timers.tick(0));
+		assert.ok(card.textContent.includes("Fetching"), card.textContent);
+		await act(async () => t.mock.timers.tick(SCAN_POLL_MS));
+		await act(async () => t.mock.timers.tick(0));
+		assert.ok(card.textContent.includes("Fetching"), card.textContent);
+		await act(async () => t.mock.timers.tick(SCAN_POLL_MS));
+		await act(async () => t.mock.timers.tick(0));
+		assert.ok(card.textContent.includes(row.reason), card.textContent);
+		await act(async () => t.mock.timers.tick(SCAN_POLL_MS * 3));
+		assert.equal(calls.length, 3);
+	} finally {
+		t.mock.timers.reset();
+	}
+});
+
+test("switching conversations drops the previous session's detail even for the same URL", async (t) => {
+	const row = makeRow();
+	const { chat, calls } = previewLedger(t, ({ sessionId }) => ({
+		session_id: sessionId,
+		rows: sessionId === "abc123def456" ? [row] : [],
+	}));
+	const container = renderInto(chat("abc123def456", row.url));
+	const card = await openPreview(
+		container.querySelector("a[data-lo-code-request-pill]"),
+	);
+	assert.ok(card.textContent.includes(row.summary.title));
+	await act(async () =>
+		mountedRoots.at(-1).root.render(chat("def456abc123", row.url)),
+	);
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+	assert.ok(!card.textContent.includes(row.summary.title));
+	assert.ok(card.textContent.includes("Open in browser"), card.textContent);
+	assert.deepEqual(
+		calls.map((request) => request.sessionId),
+		["abc123def456", "def456abc123"],
+	);
+});
+
+test("capability-off, draft and provider-less previews stay URL-only even with a cached full answer", async (t) => {
+	const row = makeRow();
+	const sessionId = "abc123def456";
+	const { chat, calls, client } = previewLedger(
+		t,
+		() => ({ rows: [row] }),
+		false,
+	);
+	client.setQueryData(codeRequestsKeys.session(sessionId), { rows: [row] });
+	const container = renderInto(chat(sessionId, row.url));
+	const card = await openPreview(
+		container.querySelector("a[data-lo-code-request-pill]"),
+	);
+	assert.ok(card.textContent.includes("Open in browser"));
+	const pill = React.createElement(CodeRequestPill, {
+		href: row.url,
+		parsed: parseCodeRequestUrl(row.url),
+		row: null,
+		open: true,
+	});
+	renderInto(
+		React.createElement(
+			ConversationCodeRequestsProvider,
+			{ rows: [], sessionId },
+			pill,
+		),
+	);
+	renderInto(React.createElement(QueryClientProvider, { client }, pill));
+	renderInto(
+		React.createElement(ConversationCodeRequestsProvider, { rows: [] }, pill),
+	);
+	assert.equal(document.querySelectorAll("[data-lo-floating]").length, 4);
+	assert.ok(!document.body.textContent.includes(row.summary.title));
+	assert.deepEqual(calls, []);
 });
 
 test("StreamingMarkdown suppresses pills in an open block and renders them once closed", () => {

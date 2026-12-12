@@ -2,12 +2,9 @@
  * The Code review pane's data layer: one query, one refresh mutation, and the
  * desktop-feed invalidation that keeps the row list honest.
  *
- * ONE KEY, SHARED BY THREE SURFACES. The pane, the rail item and the composer
- * chip all read the same ledger for the same session, so they read the same
- * key (`["desktop", "code-requests", sessionId]`) through this hook; a fourth
- * spelling of the key is how a rail count and the pane it opens come to
- * disagree. The key module exports it so the refresh mutation and the feed
- * invalidation cannot drift from the reads.
+ * ONE SESSION PREFIX. The pane and open inline previews share the full ledger;
+ * closed-drawer badges read the compact summary sub-key. The refresh mutation
+ * and feed invalidate both together, without making a badge load the full list.
  *
  * FRESHNESS (design record §D.5). Three writers, and none of them is a timer
  * the app forgot about:
@@ -192,22 +189,35 @@ export function useCodeRequests(
 	sessionId: string | null,
 	poll: CodeRequestsPoll,
 ) {
+	useCodeRequestsFeedInvalidation(sessionId);
+	return useCodeRequestsQuery(sessionId, poll).query;
+}
+
+/**
+ * A conversation already watches the feed through useCodeRequests above. A
+ * short-lived preview observes the same query, not a second invalidator that
+ * would replay the last frame (and refetch a fresh ledger) on every re-hover.
+ */
+export function useCodeRequestsQuery(
+	sessionId: string | null,
+	poll: CodeRequestsPoll,
+) {
 	const { client, provided } = useOptionalQueryClient();
 	const capabilities = useDesktopCapabilities();
 	const capable = desktopFeatureEnabled(capabilities.data, "code_requests");
 	const summaryOnly = poll.summaryOnly ?? !poll.visible;
-	useCodeRequestsFeedInvalidation(sessionId, provided);
-	return useQuery(
+	const enabled = codeRequestsEnabled({
+		sessionId,
+		capable,
+		pollEnabled: poll.enabled ?? true,
+		provided,
+	});
+	const query = useQuery(
 		{
 			queryKey: summaryOnly
 				? codeRequestsKeys.sessionSummary(sessionId ?? "")
 				: codeRequestsKeys.session(sessionId ?? ""),
-			enabled: codeRequestsEnabled({
-				sessionId,
-				capable,
-				pollEnabled: poll.enabled ?? true,
-				provided,
-			}),
+			enabled,
 			queryFn: ({ signal }) =>
 				desktopResult<DesktopCodeRequestsList>(
 					{
@@ -237,6 +247,7 @@ export function useCodeRequests(
 		},
 		client,
 	);
+	return { enabled, query };
 }
 
 /**
@@ -253,10 +264,7 @@ export function useCodeRequests(
  */
 const CODE_REQUESTS_FEED_PICK = ["codeRequestsRevision"] as const;
 
-function useCodeRequestsFeedInvalidation(
-	sessionId: string | null,
-	provided: boolean,
-) {
+function useCodeRequestsFeedInvalidation(sessionId: string | null) {
 	// Only re-render when code_requests frames arrive, not on every feed tick.
 	const { codeRequestsRevision } = useDesktopFeed({
 		pick: CODE_REQUESTS_FEED_PICK,
@@ -267,7 +275,7 @@ function useCodeRequestsFeedInvalidation(
 	 * invalidation against a client nobody reads - `provided` false
 	 * short-circuits the client read and the effect.
 	 */
-	const { client: queryClient } = useOptionalQueryClient();
+	const { client: queryClient, provided } = useOptionalQueryClient();
 	const applied = useRef<{ sessionId: string; revision: number } | null>(null);
 	useEffect(() => {
 		if (!provided) return;

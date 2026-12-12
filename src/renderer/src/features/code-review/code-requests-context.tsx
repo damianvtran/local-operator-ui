@@ -6,16 +6,17 @@
  * do not own a conversation's query and often mount with no session at all
  * (Storybook, Projects, Team Bridge, draft panes). Providing the map once where
  * `codeRows` already lives (`ChatContent`, mirroring `CanvasPaneProvider`) lets
- * every inline pill enrich itself with live title/state/CI/excerpt metadata
- * without threading props through the transcript's memoised rows, while surfaces
- * outside a chat session receive `null` and render a clean URL-parsed pill with
- * zero network requests.
+ * the trigger use the rows already on hand without threading props through the
+ * transcript's memoised rows. Those rows may be just the compact attention
+ * subset. Only the open card reads the full ledger, and only in a conversation;
+ * surfaces without a session still make zero requests.
  */
 
 import type { FC, ReactNode } from "react";
 import { createContext, useContext, useMemo } from "react";
 import type { DesktopCodeRequestRow } from "../../../../shared/desktop-contract";
 import {
+	type ParsedCodeRequestUrl,
 	alternatePublicHost,
 	canonicalCodeRequestKey,
 } from "./code-request-url";
@@ -87,8 +88,9 @@ export function indexCodeRequestRows(
 
 export const CodeRequestsProvider: FC<{
 	rows: ReadonlyArray<DesktopCodeRequestRow>;
+	preview?: PreviewReader;
 	children: ReactNode;
-}> = ({ rows, children }) => {
+}> = ({ rows, preview, children }) => {
 	/*
 	 * Memoised on `rows` identity (with an explicit empty-length short-circuit
 	 * returning `EMPTY_CODE_REQUESTS_MAP`): the transcript re-renders per
@@ -101,9 +103,11 @@ export const CodeRequestsProvider: FC<{
 		[rows],
 	);
 	return (
-		<CodeRequestsContext.Provider value={value}>
-			{children}
-		</CodeRequestsContext.Provider>
+		<PreviewContext.Provider value={preview ?? null}>
+			<CodeRequestsContext.Provider value={value}>
+				{children}
+			</CodeRequestsContext.Provider>
+		</PreviewContext.Provider>
 	);
 };
 
@@ -112,3 +116,27 @@ export const useCodeRequestsMap = (): ReadonlyMap<
 	string,
 	DesktopCodeRequestRow
 > | null => useContext(CodeRequestsContext);
+
+type PreviewProps = {
+	row: DesktopCodeRequestRow | null;
+	children: (row: DesktopCodeRequestRow | null, loading: boolean) => ReactNode;
+};
+
+export type InlinePreviewProps = PreviewProps & {
+	parsed: ParsedCodeRequestUrl;
+};
+type PreviewReader = (props: InlinePreviewProps) => ReactNode;
+const PreviewContext = createContext<PreviewReader | null>(null);
+
+/** Only mounted inside Radix's open portal. Keeping the reader on the chat
+ * side of this boundary means standalone markdown doesn't import the desktop
+ * feed and store, let alone subscribe to them. Overview row cards pass no URL
+ * identity for lookup: their own row is already authoritative. */
+export const CodeRequestPreview: FC<
+	PreviewProps & { parsed?: ParsedCodeRequestUrl }
+> = ({ parsed, ...props }) => {
+	const read = useContext(PreviewContext);
+	return read && parsed
+		? read({ ...props, parsed })
+		: props.children(props.row, false);
+};

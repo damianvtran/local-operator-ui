@@ -1,4 +1,4 @@
-import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
+import { ConversationCodeRequestsProvider } from "@features/code-review/conversation-code-requests-provider";
 import {
 	summarizeCodeRequests,
 	useCodeRequests,
@@ -227,7 +227,7 @@ import { QuestionDock } from "./trace/question-dock";
 
 /**
  * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
- * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * `ConversationCodeRequestsProvider` preserves memoized context identity
  * across streaming deltas on drafts, older backends, and initial load.
  */
 const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
@@ -3779,12 +3779,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			</div>
 		);
 		return (
-			<CodeRequestsProvider rows={codeRows}>
+			<ConversationCodeRequestsProvider rows={codeRows} sessionId={sessionId}>
 				<ChatWorkspace header={workspaceHeader}>
 					{workspaceNotice}
 					{paneRow}
 				</ChatWorkspace>
-			</CodeRequestsProvider>
+			</ConversationCodeRequestsProvider>
 		);
 	},
 );
