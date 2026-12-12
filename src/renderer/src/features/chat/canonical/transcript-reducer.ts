@@ -804,14 +804,19 @@ type TranscriptPayloadRecord =
 			video?: VideoReceipt;
 			/** Original generation on receipt-less observer failures. */
 			mediaJobId?: string;
-			/** Validated Core verdict, preferred over the legacy display sentence. */
-			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
+			/** A watch unable to report changes is a warning, not a routine delivery. */
+			monitorAlert?: true;
+			/** Advisory display name only; never infer it from monitor output. */
+			monitorName?: string;
 			/**
 			 * The detached job a `job_result` row settles (`details.job_id`), so an
 			 * in-chat media card can find its own settlement by identity
 			 * rather than by order (`music-generating-model.ts`).
 			 */
 			jobId?: string;
+			/** Newer producers separate the verdict from a free-form job label. */
+			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
+			jobLabel?: string;
 			/** Relayed ask id carried by an `ask_relay` settlement note (`details.ask_id`). */
 			relayAskId?: string;
 			images?: TranscriptImage[];
@@ -4512,15 +4517,6 @@ function durableRecordBody(
 			customType === "job_result" && !music
 				? videoReceiptOf(details)
 				: undefined;
-		const status = details.job_status;
-		const jobStatus =
-			customType === "job_result" &&
-			(status === "completed" ||
-				status === "failed" ||
-				status === "cancelled" ||
-				status === "paused")
-				? status
-				: undefined;
 		// Media receipts carry their own visible body even without a sentence.
 		if (!text.trim() && !music && !video) return null;
 		const prevRelayAskId =
@@ -4543,7 +4539,6 @@ function durableRecordBody(
 				? { music, images: music.tracks.flatMap((track) => track.images) }
 				: {}),
 			...(video ? { video, images: video.clip ? [video.clip] : [] } : {}),
-			...(jobStatus ? { jobStatus } : {}),
 			...(customType === "job_result" &&
 			details.media_result === true &&
 			mediaJobId(details.job)
@@ -4554,7 +4549,31 @@ function durableRecordBody(
 			details.job_id.length > 0
 				? { jobId: details.job_id }
 				: {}),
+			...(customType === "job_result" &&
+			(details.job_status === "completed" ||
+				details.job_status === "failed" ||
+				details.job_status === "cancelled" ||
+				details.job_status === "paused")
+				? {
+						jobStatus: details.job_status,
+						jobLabel:
+							typeof details.label === "string"
+								? senderField(details.label) || undefined
+								: undefined,
+					}
+				: {}),
 			...(relayAskId ? { relayAskId } : {}),
+			...(customType === "monitor_prompt" && typeof details.name === "string"
+				? { monitorName: senderField(details.name) || undefined }
+				: {}),
+			// Lifecycle notices and deltas share the custom type. Use the producer's
+			// kind, not words from a watched diff (or notify, which is opt-in on deltas).
+			...(customType === "monitor_prompt" &&
+			(details.kind === "disabled" ||
+				details.kind === "stalled" ||
+				details.kind === "blind")
+				? { monitorAlert: true as const }
+				: {}),
 			...(customType === "team_bridge_message"
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),

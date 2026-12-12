@@ -57,7 +57,6 @@ import { useSidebarLayout } from "@shared/api/local-operator/sidebar-layout";
 import { useSidebarFrame } from "@shared/components/common/chat-layout";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
-import { CollapsibleAppLogo } from "@shared/components/navigation/collapsible-app-logo";
 import {
 	DEFAULT_SIDEBAR_LAYOUT,
 	type SidebarDestinationId,
@@ -131,9 +130,9 @@ import { t } from "../../../../../i18n/messages";
  * baseline's `geometry.json` records `nav 220, list 280, chat 880/524`).
  *
  * What this is: ONE column of 260px, mounted once in `app.tsx` inside
- * `chat-layout.tsx`, holding - top to bottom - the brand row, the primary
- * action, the destinations, the chat list as its body, and the account at the
- * foot. The body is `chat-sidebar.tsx`'s two SECTIONS - Agents + Teams above,
+ * `chat-layout.tsx`, holding - top to bottom - New chat, the destinations,
+ * the chat list as its body, and the account at the foot. The body is
+ * `chat-sidebar.tsx`'s two SECTIONS - Agents + Teams above,
  * the chats list below - with the draggable, persisted boundary between them
  * (`sidebar-split.ts`), both drawn by default: the operator's call on the
  * preview was that both sections stay visible and relatively sizable, with the
@@ -2287,7 +2286,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * on each side and a 28px hit target fits.
 		 *
 		 * THE LIST IS NOT DRAWN HERE. A 56px column cannot show a conversation
-		 * title. The strip keeps the brand, New chat, the destinations and foot.
+		 * title. The strip keeps New chat, the destinations and foot.
 		 * The titlebar owns collapse/expand and Search at either width.
 		 */
 		return (
@@ -2303,9 +2302,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col items-center bg-surface"
 			>
 				<StripFeedKeeper />
-				<div className="flex h-10 shrink-0 items-center justify-center">
-					<CollapsibleAppLogo expanded={false} />
-				</div>
 				<ul className="flex flex-col items-center gap-1">
 					<li>
 						{stripButton(MessageSquarePlus, newChatLabel, {
@@ -2377,9 +2373,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * `overflow` turns the other axis from `visible` into `auto` (CSS 2.1
 		 * §11.1.1), so `overflow-x-hidden` alone made THIS div a vertical scroller -
 		 * a third scrollbar on the column, wrapping the two the sections below the
-		 * boundary carry, with a wheel event having no unambiguous target and the
-		 * brand row, `New chat` and the destinations able to be scrolled away from
-		 * under the pointer. The column never scrolls: the two panes below the
+		 * boundary carry, with a wheel event having no unambiguous target and
+		 * `New chat` and the destinations able to be scrolled away from under
+		 * the pointer. The column never scrolls: the two panes below the
 		 * boundary each scroll themselves, and anything that would not fit here is
 		 * clipped rather than scrolled.
 		 *
@@ -2392,19 +2388,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			data-glass-region="sidebar"
 			className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col overflow-hidden bg-surface"
 		>
-			{/*
-			 * The brand row, 40px, square with the top row beside it.
-			 *
-			 * 40 is the app's existing toolbar step (the chat header, every pane
-			 * toolbar, this row) and it is what puts the brand and the conversation
-			 * title on ONE line once the chrome lane is shell-level. `pl-4`: the
-			 * column's 8px inset plus a row's 8px padding puts every row's mark 16px
-			 * from this column's edge, and the logo starts on that same line.
-			 */}
-			<div className="flex h-10 shrink-0 items-center gap-1 pe-2 ps-4">
-				<CollapsibleAppLogo expanded />
-			</div>
-
 			{/*
 			 * New chat is followed by the destinations
 			 * group. `pb-2` is the group's bottom step; the body below adds the rest of

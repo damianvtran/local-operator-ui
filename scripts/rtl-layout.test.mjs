@@ -171,7 +171,10 @@ test("table and composer utilities stay logical", () => {
 		"src/renderer/src/features/chat/canonical/checkpoint-rail.tsx",
 	);
 	assert.match(checkpointRail, /\bstart-3\b/);
-	assert.match(checkpointRail, /\bms-1 me-auto\b/);
+	assert.match(
+		checkpointRail,
+		/\bstart-0 flex w-6 items-center justify-center\b/,
+	);
 	assert.match(checkpointRail, /side=\{isRtl \? "left" : "right"\}/);
 });
 
@@ -246,23 +249,19 @@ test("one direction provider gives every portalled menu the locale direction", (
 });
 
 /*
- * THE TOOL-ROW SUMMARY WRAPPER, as source. Two intents live in one expression
- * (S16a design D1): machine text (a path, a command, an identifier) is an
- * isolated `<bdi>` forced `ltr`, so a leading slash cannot move in RTL prose;
- * keyed status copy (`summaryIsCopy`) is the same isolate but takes the
- * locale's `direction`. The regex accepts exactly that ternary and nothing
- * looser: dropping the `"ltr"` machine-voice branch, swapping the arms, or
- * losing the `<bdi>` isolation all fail it. The rendered behaviour is pinned in
- * `scripts/i18n/tool-state-copy.test.mjs`; this is the cheap source-level guard.
+ * Pin all three directions on the same isolated summary. An Ask question may
+ * use a different script from the UI, keyed status copy follows the locale,
+ * and machine text forces LTR so a leading slash cannot move in RTL prose.
+ * `scripts/tool-group-condensing.test.mjs` exercises the mounted Urdu rows.
  */
 const TOOL_SUMMARY_WRAPPER =
-	/<bdi dir=\{summaryIsCopy \? direction : "ltr"\}>\{summaryText\}<\/bdi>/;
+	/<bdi dir=\{ask \? "auto" : summaryIsCopy \? direction : "ltr"\}>\s*\{summaryText\}\s*<\/bdi>/;
 
 test("technical runs are isolated inside RTL prose", () => {
 	assert.match(
 		source("src/renderer/src/features/chat/components/trace/tool-row.tsx"),
 		TOOL_SUMMARY_WRAPPER,
-		"a tool summary keeps its own order: a leading slash must not move, and keyed copy follows the locale",
+		"Ask questions detect direction, keyed copy follows the locale, and machine text stays LTR",
 	);
 	assert.match(
 		source(

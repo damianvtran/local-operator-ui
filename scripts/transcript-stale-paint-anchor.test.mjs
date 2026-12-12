@@ -41,6 +41,8 @@ const originals = new Map();
 const rafQueue = [];
 let nextRafId = 1;
 const shims = {
+	// The active tick queries by record id. These fixture ids are selector-safe.
+	CSS: globalThis.CSS?.escape ? globalThis.CSS : { escape: (v) => String(v) },
 	window,
 	document: window.document,
 	HTMLElement: window.HTMLElement,

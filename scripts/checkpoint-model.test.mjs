@@ -39,12 +39,12 @@ const checkpoint = (over = {}) => ({
 	...over,
 });
 
-test("the state ladder's classes are the subtle dark-tick table", () => {
+test("preview is the larger dot, while the reading position keeps the strongest ink", () => {
 	assert.deepEqual(model.CHECKPOINT_MARK_CLASS, {
-		rest: "scale-x-50 bg-ink-disabled",
-		preview: "scale-x-85 bg-ink-dim",
-		active: "scale-x-100 bg-ink-muted",
-		unloaded: "scale-x-35 bg-ink-disabled opacity-70",
+		rest: "size-1.5 bg-ink-disabled",
+		preview: "size-2 bg-ink-muted",
+		active: "size-1.5 bg-ink",
+		unloaded: "size-1 bg-ink-disabled",
 	});
 });
 

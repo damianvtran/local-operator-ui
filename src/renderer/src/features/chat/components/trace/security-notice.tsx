@@ -26,12 +26,12 @@
  * the palette contract never verified, and a shadow.
  */
 
-import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { CalmReceiptDisclosure } from "./calm-receipt-disclosure";
 
 export type SecurityNoticeProps = {
 	/** The notice text recorded by the security check. */
@@ -76,15 +76,11 @@ export const SecurityNotice = ({
 					<p className="text-body-sm text-ink-muted">{content}</p>
 				) : null}
 				{details ? (
-					<Disclosure
-						summary={
-							<span className="text-meta">
-								{t("ui.chat.canonical.security_notice.show_code")}
-							</span>
-						}
+					<CalmReceiptDisclosure
+						label={t("ui.chat.canonical.security_notice.show_code")}
 					>
 						{details}
-					</Disclosure>
+					</CalmReceiptDisclosure>
 				) : null}
 			</div>
 		</section>

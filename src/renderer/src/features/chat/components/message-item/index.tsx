@@ -23,7 +23,6 @@
  */
 
 import type { AgentExecutionRecord } from "@shared/api/local-operator";
-import { Disclosure } from "@shared/components/ui/disclosure";
 import {
 	// Its RETURN TYPE is what `UnavailableMedia`'s prop is; the function itself is
 	// no longer called at this site, so the import is a type one (biome's
@@ -46,6 +45,7 @@ import {
 	SecurityNotice,
 	TraceLine,
 } from "../trace";
+import { CalmReceiptDisclosure } from "../trace/calm-receipt-disclosure";
 import { AttachmentFrame, BrokenAttachment } from "./attachment-frame";
 import { AudioAttachment } from "./audio-attachment";
 import { CodeBlock } from "./code-block";
@@ -601,16 +601,12 @@ export const MessageItem: FC<MessageItemProps> = memo(
 						<MessageContent content={message.message} isUser={isUser} />
 					)}
 					{!isUser && hasTechnicalBlocks && (
-						<Disclosure
+						<CalmReceiptDisclosure
 							className="mt-2"
-							summary={
-								<span className="text-meta">
-									{t("ui.chat.transcript_copy.technical_details")}
-								</span>
-							}
+							label={t("ui.chat.transcript_copy.technical_details")}
 						>
 							{technicalBlocks}
-						</Disclosure>
+						</CalmReceiptDisclosure>
 					)}
 					{isUser && technicalBlocks}
 				</MessagePaper>

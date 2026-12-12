@@ -43,6 +43,7 @@ for (const name of [
 	"HTMLButtonElement",
 	"Element",
 	"Node",
+	"NodeFilter",
 	"KeyboardEvent",
 	"MouseEvent",
 	"Event",
@@ -92,6 +93,7 @@ const SEAM_NAMES =
 	/^(@shared\/api\/local-operator\/desktop-api|@shared\/themes)$/;
 
 const requests = [];
+let switchReceipt;
 globalThis.__desktopResult = async (request) => {
 	requests.push(request);
 	if (request.op === "sessions.create")
@@ -99,6 +101,7 @@ globalThis.__desktopResult = async (request) => {
 			session_id: "abcdefabcdef",
 			binding: { agent: null, team: null },
 		};
+	if (request.op === "sessions.command") return switchReceipt;
 	if (request.op === "profiles.list") return { profiles: PROFILES };
 	if (request.op === "teams.list") return { teams: TEAMS };
 	return {};
@@ -122,6 +125,8 @@ const bundle = await build({
 			export * from "./src/renderer/src/features/chat/components/chat-header-draft-target-model";
 			export { ChatHeaderDraftTarget, ChatSplashTarget } from "./src/renderer/src/features/chat/components/chat-header-draft-target";
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
+			export { ChatDeviceSlot } from "./src/renderer/src/features/chat/device/chat-device-slot";
+			export { ChatHeaderIdentity } from "./src/renderer/src/features/chat/components/chat-header-identity";
 			export { FILES_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
 			export { useMessageInput } from "./src/renderer/src/shared/hooks/use-message-input";
 			export { untargetedDraftRows } from "./src/renderer/src/features/chat/draft-rows";
@@ -175,8 +180,10 @@ const bundlePath = join(CACHE, `draft-target-${process.pid}.mjs`);
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 
 const {
+	ChatDeviceSlot,
 	ChatHeader,
 	ChatHeaderDraftTarget,
+	ChatHeaderIdentity,
 	ChatSplashTarget,
 	DesktopNavigationRouter,
 	FILES_CANVAS_TAB,
@@ -359,6 +366,7 @@ test("choosing the default clears the target, keeps the text, and the create nam
 	assert.equal("target" in create, false, "a default create carries no target");
 });
 
+const BUILD_BOX = "d_1234567890abcdef";
 const TEAM = { kind: "team", name: "lopdev" };
 const OPS = { kind: "team", name: "ops" };
 const DRAFT_MODEL = {
@@ -549,7 +557,7 @@ test("a same-target slash pick consumes an explicit empty tail without minting",
 
 // ------------------------------------------------------------------ mounted chip
 
-async function mount(target, extra = {}) {
+async function mount(target, extra = {}, Control = ChatHeaderDraftTarget) {
 	document.body.innerHTML = "";
 	const client = new QueryClient({
 		// `gcTime: Infinity` schedules no collection timer, so the test process
@@ -562,6 +570,31 @@ async function mount(target, extra = {}) {
 	// the chip's `useProfiles`/`useTeams` answer from these keys.
 	client.setQueryData(["desktop", "profiles"], PROFILES);
 	client.setQueryData(["desktop", "teams"], TEAMS);
+	if (Control === ChatHeaderIdentity) {
+		for (const kind of ["team", "agent"]) {
+			client.setQueryData(["desktop", "entities", extra.sessionId, kind, ""], {
+				entities: [{ name: "ops", value: "ops", delegate: true }],
+			});
+		}
+	}
+	if (Control === ChatDeviceSlot) {
+		const peer = {
+			device_id: BUILD_BOX,
+			name: "build-box",
+			role: "drive",
+			capabilities: ["move"],
+			reachable: true,
+			active: true,
+		};
+		client.setQueryData(["desktop", "capabilities"], {
+			desktop_available: true,
+			features: { peers: 1, session_transfer: 1 },
+		});
+		client.setQueryData(["desktop", "mesh", "peers"], { peers: [peer] });
+		client.setQueryData(["desktop", "mesh", "networks"], {
+			networks: [{ name: "test", network_id: "n_1", members: [peer] }],
+		});
+	}
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const root = createRoot(container);
@@ -570,7 +603,7 @@ async function mount(target, extra = {}) {
 			React.createElement(
 				QueryClientProvider,
 				{ client },
-				React.createElement(ChatHeaderDraftTarget, {
+				React.createElement(Control, {
 					capabilities: CAPABILITIES,
 					...props,
 				}),
@@ -604,8 +637,8 @@ async function openMenu(chip) {
  * assertion left the root mounted and the file ended SIGKILLed ~19 s later
  * instead of reporting which assertion broke.
  */
-async function withMount(target, extra, body) {
-	const view = await mount(target, extra);
+async function withMount(target, extra, body, Control) {
+	const view = await mount(target, extra, Control);
 	try {
 		await body(view);
 	} finally {
@@ -702,6 +735,150 @@ test("the chip reads the default, opens the rosters, and a pick restages the sto
 			"a staged team reads by its label (the sidebar's 'New chat with <team>' arrives the same way)",
 		);
 	});
+});
+
+for (const [choice, expected] of [
+	["team:ops", OPS],
+	["agent:scout", { kind: "agent", name: "scout" }],
+	["default", undefined],
+	["peer", BUILD_BOX],
+	["local", undefined],
+]) {
+	test(`${choice} selection returns focus before the next keystroke and Radix leaves it there`, async () => {
+		reset();
+		const device = choice === "peer" || choice === "local";
+		const initial = choice === "default" ? TEAM : undefined;
+		const draftKey = store().stageDraft(initial, true);
+		if (choice === "local") store().setDraftPeer(draftKey, BUILD_BOX);
+		const field = document.createElement("textarea");
+		await withMount(
+			initial,
+			{ draftKey, surface: "splash", onComposerFocus: () => field.focus() },
+			async (view) => {
+				document.body.appendChild(field);
+				const trigger = device
+					? document.querySelector("[data-device-chip]")
+					: view.chip();
+				assert.ok(trigger);
+				await openMenu(trigger);
+				const row = device
+					? document.querySelector('[data-device-row="candidate"]')
+					: document.querySelector(`[data-draft-target-row="${choice}"]`);
+				assert.ok(row);
+				await act(async () => {
+					row.focus();
+					if (choice === "agent:scout") {
+						row.dispatchEvent(
+							new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+						);
+					} else row.click();
+					assert.ok(
+						document.activeElement === field,
+						"focus moves in the selection handler",
+					);
+				});
+				const draft = store().drafts[draftKey];
+				assert.deepEqual(device ? draft.peer : draft.target, expected);
+				const expectedFocus =
+					choice === "local" ? document.createElement("input") : field;
+				if (expectedFocus !== field) {
+					document.body.appendChild(expectedFocus);
+					expectedFocus.focus();
+				}
+				await act(async () => new Promise((done) => setTimeout(done, 0)));
+				assert.ok(
+					document.activeElement === expectedFocus,
+					"close autofocus must not undo the handoff or a newer focus",
+				);
+			},
+			device ? ChatDeviceSlot : ChatHeaderDraftTarget,
+		);
+	});
+}
+
+test("a dismissed or refused target pick leaves the composer alone", async () => {
+	reset();
+	const key = store().stageDraft();
+	let focused = false;
+	await withMount(
+		undefined,
+		{
+			onComposerFocus: () => {
+				focused = true;
+			},
+		},
+		async (view) => {
+			const chip = view.chip();
+			await openMenu(chip);
+			await act(async () => {
+				document.activeElement.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+				);
+			});
+			await act(async () => new Promise((done) => setTimeout(done, 0)));
+			assert.ok(document.activeElement === chip);
+			const menu = await openMenu(chip);
+			store().updateDraft(key, { admissionAttempted: true });
+			await act(async () =>
+				menu.querySelector('[data-draft-target-row="team:ops"]').click(),
+			);
+			assert.equal(store().drafts[key].target, undefined);
+			assert.equal(focused, false);
+		},
+	);
+});
+
+test("only confirmed live switches still owning focus return to the composer", async () => {
+	for (const [kind, outcome, moved] of [
+		["team", "notice", false],
+		["agent", "notice", false],
+		["team", "block", false],
+		["agent", "notice", true],
+	]) {
+		reset();
+		const { promise, resolve } = Promise.withResolvers();
+		switchReceipt = promise;
+		const field = document.createElement("textarea");
+		const other = document.createElement("input");
+		await withMount(
+			undefined,
+			{ sessionId: "abcdefabcdef", onComposerFocus: () => field.focus() },
+			async () => {
+				document.body.append(field, other);
+				const trigger = document.querySelector(
+					`[data-header-identity="${kind}"]`,
+				);
+				await act(async () => trigger.click());
+				const row = document.querySelector('[role="option"]');
+				assert.ok(row, "identity menu offers a switch");
+				await act(async () => {
+					row.dispatchEvent(
+						new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+					);
+				});
+				assert.ok(
+					requests.some(
+						(r) => r.op === "sessions.command" && r.command === kind,
+					),
+				);
+				assert.ok(
+					document.activeElement !== field,
+					"a pending command is not a switch",
+				);
+				if (moved) other.focus();
+				await act(async () =>
+					resolve({ result: { kind: outcome, text: "fixture" } }),
+				);
+				await act(async () => new Promise((done) => setTimeout(done, 0)));
+				assert.ok(
+					document.activeElement ===
+						(moved ? other : outcome === "notice" ? field : trigger),
+					`${kind} ${outcome} moved=${moved}: ${document.activeElement.tagName}`,
+				);
+			},
+			ChatHeaderIdentity,
+		);
+	}
 });
 
 test("a busy chip does not open, and steps colour rather than opacity", async () => {
@@ -925,6 +1102,7 @@ test("ChatHeaderDraftTarget shows search input when combined roster exceeds 8 ro
 
 		// Filtering hides Recents band and keeps only matching rows.
 		await act(async () => {
+			search.focus();
 			const setter = Object.getOwnPropertyDescriptor(
 				HTMLInputElement.prototype,
 				"value",
@@ -934,6 +1112,7 @@ test("ChatHeaderDraftTarget shows search input when combined roster exceeds 8 ro
 		});
 		assert.doesNotMatch(menu.textContent, RECENT_TEAMS_HEADING);
 		assert.deepEqual(rowIds(menu), ["agent:beta"]);
+		assert.ok(document.activeElement === search);
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();
@@ -990,6 +1169,7 @@ test("recent-team retargeting preserves older Back entries and independent sideb
 				target: draft.target,
 				capabilities: CAPABILITIES,
 				busy: Boolean(draft.pending),
+				onComposerFocus: () => field()?.focus({ preventScroll: true }),
 				deviceSlot: React.createElement("button", {
 					"data-splash-device": "",
 				}),
@@ -1058,7 +1238,15 @@ test("recent-team retargeting preserves older Back entries and independent sideb
 		assert.equal(field()?.value, "independent work");
 		await open(() => assert.equal(store().stageDraft(TEAM), sourceKey));
 		const composer = field();
+		composer.focus();
+		composer.setSelectionRange(2, 6);
+		quickOps().focus();
 		await act(async () => quickOps().click());
+		assert.ok(
+			document.activeElement === composer,
+			"a quick team pick returns typing to this draft",
+		);
+		assert.deepEqual([composer.selectionStart, composer.selectionEnd], [2, 6]);
 		assertSource();
 		assert.strictEqual(
 			field(),
@@ -1092,7 +1280,12 @@ test("recent-team retargeting preserves older Back entries and independent sideb
 		await open(() => store().openDraft(listed.key));
 		assertSource();
 
+		quickOps().focus();
 		await act(async () => quickOps().click());
+		assert.ok(
+			document.activeElement === field(),
+			"toggling the team off returns focus too",
+		);
 		assert.equal(store().activeDraftKey, sourceKey);
 		assert.equal(store().drafts[sourceKey].target, undefined);
 		assert.equal(quickOps()?.getAttribute("aria-pressed"), "false");

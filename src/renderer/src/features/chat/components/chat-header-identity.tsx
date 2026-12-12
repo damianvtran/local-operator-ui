@@ -107,6 +107,7 @@ import { TeamAvatarBubble } from "./team-avatar-bubble";
 /** The identity fields the header passes through; all optional but the session. */
 export type HeaderIdentityData = {
 	sessionId: string;
+	onComposerFocus?: () => void;
 	/** Live stream values, which win while an owner is attached. */
 	activeAgent?: string | null;
 	activeTeam?: string | null;
@@ -230,8 +231,9 @@ type IdentityControlProps = {
 	busy: boolean;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	/** Runs the switch; resolves when the backend has answered. */
-	onPick: (name: string) => void;
+	/** Only the owner's confirmed switch should move focus. */
+	onPick: (name: string) => Promise<boolean>;
+	onComposerFocus?: () => void;
 	sessionId: string;
 	/** Loads the panel's rows, lazily on first open. */
 	enabled: boolean;
@@ -282,6 +284,7 @@ const IdentityControl: FC<IdentityControlProps> = ({
 	open,
 	onOpenChange,
 	onPick,
+	onComposerFocus,
 	sessionId,
 	enabled,
 	constraint,
@@ -372,6 +375,7 @@ const IdentityControl: FC<IdentityControlProps> = ({
 	 * advance the Tab began.
 	 */
 	const skipReturnRef = useRef(false);
+	const awaitingSwitch = useRef(false);
 	/*
 	 * Whether the listbox is mounted, for the trigger's `aria-controls` (UX
 	 * round 1, U4): the reference may name the list only while it exists, and
@@ -526,10 +530,23 @@ const IdentityControl: FC<IdentityControlProps> = ({
 		 * means. Radix's own dismiss-on-outside-press and Escape/focus-return are the
 		 * same in both families; what differs is the layer, not the contract.
 		 */
-		<Popover open={open} onOpenChange={onOpenChange} modal={false}>
+		<Popover
+			open={open}
+			onOpenChange={(next) => {
+				if (next) {
+					awaitingSwitch.current = false;
+					skipReturnRef.current = false;
+				}
+				onOpenChange(next);
+			}}
+			modal={false}
+		>
 			<PopoverTrigger asChild>
 				<button
 					ref={triggerRef}
+					onBlur={() => {
+						awaitingSwitch.current = false;
+					}}
 					type="button"
 					data-header-identity={kind}
 					/* The capture rig's claim anchor for a CLOSED seat (the runtime's
@@ -734,12 +751,23 @@ const IdentityControl: FC<IdentityControlProps> = ({
 				closedReason={closedReason}
 				closedNoteId={closedNoteId}
 				closedTitle={constraint?.closedTitle}
-				onPick={(value) => {
-					/* A pick is a decision, so the panel closes on it - the chip's own
-					 * busy spinner is what says the switch is in flight, and the label
-					 * does not move until the owner reports the new profile. */
+				onPick={async (value) => {
+					// Park focus on the busy chip ourselves: Radix's later return
+					// could undo a fast success. A blur (even away and back) or an
+					// unmount gives up the claim while the owner is answering.
+					skipReturnRef.current = true;
+					triggerRef.current?.focus({ preventScroll: true });
+					awaitingSwitch.current = true;
 					onOpenChange(false);
-					onPick(value);
+					const switched = await onPick(value);
+					if (
+						switched &&
+						awaitingSwitch.current &&
+						triggerRef.current === document.activeElement
+					) {
+						onComposerFocus?.();
+					}
+					awaitingSwitch.current = false;
 				}}
 				/*
 				 * The TAB path (UX round 1, U1). The field claims Tab (Radix's
@@ -794,6 +822,7 @@ export const ChatHeaderIdentity: FC<
 	HeaderIdentityData & { variant?: ChatHeaderIdentityVariant }
 > = ({
 	sessionId,
+	onComposerFocus,
 	activeAgent,
 	activeTeam,
 	boundAgent,
@@ -985,7 +1014,7 @@ export const ChatHeaderIdentity: FC<
 			// A second pick while the first is in flight would send two
 			// commands for one intent; the menu is closed by then, so this is
 			// the re-open-while-busy path.
-			if (channel.busy) return;
+			if (channel.busy) return false;
 			const { result } = await channel.run(
 				kind,
 				name,
@@ -1010,7 +1039,11 @@ export const ChatHeaderIdentity: FC<
 			 * evidence the profile is in force, so none of them earns a row in the
 			 * band - a "recent" that names a profile the session is not on would be
 			 * the label lying in a smaller font.
-			 */ else if (result.tone === "success") rememberProfile(kind, name);
+			 */ else if (result.tone === "success") {
+				rememberProfile(kind, name);
+				return true;
+			}
+			return false;
 		},
 		[rememberProfile],
 	);
@@ -1036,7 +1069,8 @@ export const ChatHeaderIdentity: FC<
 				variant={variant}
 				open={open === "agent"}
 				onOpenChange={(next) => setOpen(next ? "agent" : null)}
-				onPick={(name) => void runSwitch("agent", name, agentCommand)}
+				onPick={(name) => runSwitch("agent", name, agentCommand)}
+				onComposerFocus={onComposerFocus}
 				sessionId={sessionId}
 				enabled={open === "agent"}
 				recents={recents.agent}
@@ -1058,7 +1092,8 @@ export const ChatHeaderIdentity: FC<
 				variant={variant}
 				open={open === "team"}
 				onOpenChange={(next) => setOpen(next ? "team" : null)}
-				onPick={(name) => void runSwitch("team", name, teamCommand)}
+				onPick={(name) => runSwitch("team", name, teamCommand)}
+				onComposerFocus={onComposerFocus}
 				sessionId={sessionId}
 				enabled={open === "team"}
 				recents={recents.team}

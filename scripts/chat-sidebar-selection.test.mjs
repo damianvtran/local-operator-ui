@@ -1509,10 +1509,8 @@ const ROW_STATE_GROUNDS = [
 	},
 	{
 		/*
-		 * THE SURFACE THIS TABLE WAS WRITTEN FOR. Its `<nav>` was `bg-sunken` and
-		 * the ground now has to come from the row's own element's ANCESTOR, which is
-		 * why this one entry resolves a `cn(...)` rather than a literal: the rail's
-		 * class list is built from `expanded` and the two width constants.
+		 * The expanded shell paints the ground behind the rows. Anchor on that
+		 * panel itself so the check does not depend on which child comes first.
 		 */
 		what: "the one sidebar (the surface that is not the row's own)",
 		rowFile: APP_RAIL,
@@ -1539,12 +1537,7 @@ const ROW_STATE_GROUNDS = [
 			rowDragging,
 			rowDraggingMark,
 		},
-		ground: () =>
-			literalClassAt(
-				APP_RAIL,
-				"flex h-10 shrink-0 items-center gap-1 pe-2 ps-4",
-				"before",
-			),
+		ground: () => literalClassAt(APP_RAIL, 'data-sidebar-shell=""', "after"),
 		groundFile: APP_RAIL,
 	},
 	{

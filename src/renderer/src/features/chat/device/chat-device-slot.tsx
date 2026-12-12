@@ -132,6 +132,7 @@ function deviceNameFor(input: {
 export const ChatDeviceSlot: FC<{
 	sessionId?: string;
 	draftKey?: string;
+	onComposerFocus?: () => void;
 	/**
 	 * The directory this pane's cwd chip paints, handed in by the page that owns the
 	 * pane. It is the same value the header's chip renders, so the Radient sheet cannot
@@ -146,7 +147,13 @@ export const ChatDeviceSlot: FC<{
 	 * move confirmation mounted invisibly for the `...` menu's Move action.
 	 */
 	surface?: ChatDeviceSurface;
-}> = ({ sessionId, draftKey, paneCwd, surface = "header" }) => {
+}> = ({
+	sessionId,
+	draftKey,
+	paneCwd,
+	surface = "header",
+	onComposerFocus,
+}) => {
 	const capabilities = useDesktopCapabilities();
 	const peersEnabled =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
@@ -384,7 +391,16 @@ export const ChatDeviceSlot: FC<{
 			 * creating anything here.
 			 */
 			if (!sessionId) {
-				if (!draftKey) return;
+				if (!draftKey || (deviceId && !row)) return;
+				const state = useCanonicalSessionsStore.getState();
+				const current = state.drafts[draftKey];
+				if (
+					!current ||
+					current.pending ||
+					current.sessionId ||
+					state.activeDraftKey !== draftKey
+				)
+					return;
 				/*
 				 * THE DESTINATION HAS ITS OWN ACTION (agent review R2-2). This used to be a bare
 				 * `updateDraft(draftKey, { peer })`, which changed the create body without
@@ -394,6 +410,10 @@ export const ChatDeviceSlot: FC<{
 				 * re-mints on a change, exactly as `setDraftModel` does for the same reason.
 				 */
 				setDraftPeer(draftKey, row ? row.deviceId : null);
+				if (onComposerFocus && (current.peer ?? null) !== deviceId) {
+					onComposerFocus();
+					return "composer" as const;
+				}
 				return;
 			}
 			/*
@@ -500,6 +520,7 @@ export const ChatDeviceSlot: FC<{
 			beginMove,
 			draftKey,
 			model,
+			onComposerFocus,
 			placement,
 			refuseMove,
 			sessionId,

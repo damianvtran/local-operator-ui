@@ -1554,6 +1554,20 @@ export type CanonicalSpendChannels = {
 		not_tracked_calls?: number;
 		[basis: string]: number | undefined;
 	};
+	/**
+	 * Optional, mutually exclusive partition of total_micro. These are USD
+	 * values of usage, not invoices or counts of credits debited. A v1 reader
+	 * without this split knows only by_basis, never the user's credentials.
+	 */
+	by_funding?: Record<string, number>;
+	/**
+	 * Tree-wide non-inference subtotal already in total_micro. Missing on older
+	 * producers or without tool use; a null amount means unpriced, not free.
+	 */
+	tools?: {
+		amount_micro: number | null;
+		knowledge: "unknown" | "exact" | "partial" | "floor";
+	} | null;
 	rows: CanonicalSpendChannelRow[];
 	children: CanonicalSpendChildren;
 	/**

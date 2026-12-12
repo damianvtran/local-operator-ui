@@ -109,7 +109,7 @@ test("every builder's consumer opens the dialog rather than navigating", () => {
 	// The Link renderers of builder hrefs use the settings-aware Link.
 	for (const file of [
 		"features/chat/components/message-item/error-block.tsx",
-		"features/chat/canonical/canonical-transcript.tsx",
+		"features/chat/canonical/provider-recovery.tsx",
 		"features/chat/canonical/radient-credits-guidance.tsx",
 		"features/chat/components/hub-update-mark.tsx",
 		"features/team-bridge/team-bridge-owner-audit.tsx",

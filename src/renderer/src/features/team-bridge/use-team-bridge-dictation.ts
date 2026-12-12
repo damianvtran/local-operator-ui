@@ -264,6 +264,7 @@ export function useTeamBridgeDictation(args: {
 		 * silent.
 		 */
 		setIsPreparing(true);
+		let granted: MediaStream | undefined;
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 			/*
@@ -276,6 +277,7 @@ export function useTeamBridgeDictation(args: {
 				for (const track of stream.getTracks()) track.stop();
 				return;
 			}
+			granted = stream;
 			const live = new MediaRecorder(stream);
 			recorder.current = live;
 			chunks.current = [];
@@ -298,6 +300,8 @@ export function useTeamBridgeDictation(args: {
 			setIsRecording(true);
 			setElapsedMs(0);
 		} catch (error) {
+			// Construction or start() can fail AFTER permission was granted.
+			for (const track of granted?.getTracks() ?? []) track.stop();
 			/*
 			 * THE SAME OWNERSHIP GUARD AS THE RESOLVE ARM: a refusal belongs to
 			 * the press that asked for it, so an abandoned attempt's rejection

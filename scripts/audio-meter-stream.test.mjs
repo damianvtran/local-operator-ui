@@ -129,6 +129,28 @@ const startSession = (overrides = {}) => {
 
 const stopCalls = (stream) => stream.tracks.map((track) => track.stopCalls);
 
+test("a borrowed recorder stream is never acquired or stopped, even if wiring fails", async () => {
+	const stream = createStream();
+	const context = createContext();
+	const errors = [];
+	context.createMediaStreamSource = (input) => {
+		assert.equal(input, stream);
+		throw new Error("wiring failed");
+	};
+	const handle = acquireAudioMeterStream({
+		stream,
+		createAudioContext: () => context,
+		onAnalyser: () => assert.fail("wiring should fail"),
+		onError: (error) => errors.push(error.message),
+	});
+	await settleMicrotasks();
+	handle.stop();
+	handle.stop();
+	assert.deepEqual(errors, ["wiring failed"]);
+	assert.deepEqual(stopCalls(stream), [0, 0]);
+	assert.equal(context.closeCalls, 1);
+});
+
 test("a stream resolving after release is stopped on arrival, before any context exists", async () => {
 	const session = startSession();
 	const stream = createStream();

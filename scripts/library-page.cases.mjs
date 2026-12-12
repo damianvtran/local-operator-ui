@@ -129,6 +129,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { after } = await import("node:test");
 const { build } = await import("esbuild");
 const { act } = await import("react");
+const { QueryClient } = await import("@tanstack/react-query");
 
 /** Deliver one intersection to the observer watching a matching element. */
 const intersect = async (predicate) => {
@@ -162,6 +163,7 @@ import {
 } from "./src/renderer/src/features/library/components/library-page";
 import { clearLibraryMediaCache } from "./src/renderer/src/features/library/hooks/library-media-cache";
 export { clearLibraryMediaCache, resetLibraryViewMemory };
+export { libraryKeys, prefetchLibraryListing } from "./src/renderer/src/features/library/hooks/use-library-queries";
 export { filterAssets, NO_LIBRARY_FILTERS } from "./src/renderer/src/features/library/library-model";
 export * as locale from "./src/i18n/locale";
 
@@ -257,6 +259,8 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 let mountLibrary;
+let libraryKeys;
+let prefetchLibraryListing;
 let filterAssets;
 let NO_LIBRARY_FILTERS;
 let locale;
@@ -290,6 +294,8 @@ try {
 	await writeFile(bundlePath, bundle.outputFiles[0].text);
 	({
 		mountLibrary,
+		libraryKeys,
+		prefetchLibraryListing,
 		filterAssets,
 		NO_LIBRARY_FILTERS,
 		locale,
@@ -961,6 +967,77 @@ test("an offscreen image card does not read its thumbnail until it is near", asy
 	await act(async () => root.unmount());
 });
 
+test("Library prefetch warms only the first page of a cold filter and reuses it while fresh", async (t) => {
+	const client = new QueryClient();
+	t.after(() => {
+		client.clear();
+		ANSWER.nextCursor = null;
+		sessionStorage.removeItem("library-filters");
+	});
+	const filters = { ...NO_LIBRARY_FILTERS, scope: "all", q: "Invoice" };
+	sessionStorage.setItem("library-filters", JSON.stringify(filters));
+	ANSWER.rows = [ROWS[0]];
+	ANSWER.nextCursor = "more";
+	const start = ANSWER.requests.length;
+	await prefetchLibraryListing(client);
+	await prefetchLibraryListing(client);
+	const requests = ANSWER.requests.slice(start);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].q, filters.q);
+	assert.equal(requests[0].scope, filters.scope);
+	assert.equal(requests[0].cursor, undefined);
+	const state = client.getQueryState(libraryKeys.list(filters));
+	assert.equal(state.status, "success");
+	assert.deepEqual(state.data.pageParams, [undefined]);
+});
+
+test("Library prefetch refreshes loaded pages with the new cursor and stops when the list shrinks", async (t) => {
+	let nextCursor = "old";
+	const cursors = [];
+	t.mock.method(api.desktop, "request", async (request) => {
+		const response = await desktopRequest(request);
+		if (request.op === "library.list") {
+			cursors.push(request.cursor);
+			response.body.result.next_cursor = request.cursor ? null : nextCursor;
+			response.body.result.rows = [request.cursor ? ROWS[1] : ROWS[0]];
+		}
+		return response;
+	});
+	ANSWER.rows = ROWS;
+	const { container, root, client } = await mount();
+	const loadMore = [...container.querySelectorAll("button")].find(
+		(button) => button.textContent?.trim() === "Load more",
+	);
+	assert.ok(loadMore, "the first response offers another page");
+	await act(async () => loadMore.click());
+	await waitFor(() =>
+		container.querySelector(`[data-library-card-id="${ROWS[1].id}"]`),
+	);
+	await act(async () => root.unmount());
+	const queryKey = libraryKeys.list(NO_LIBRARY_FILTERS);
+	assert.deepEqual(client.getQueryData(queryKey).pageParams, [
+		undefined,
+		"old",
+	]);
+
+	// Warm the inactive query as the sidebar does. Prefetch resolves even on
+	// failure; the query state is what the returning page actually sees.
+	const refresh = async (cursor, expected) => {
+		cursors.length = 0;
+		nextCursor = cursor;
+		await client.invalidateQueries({ queryKey });
+		await prefetchLibraryListing(client);
+		const state = client.getQueryState(queryKey);
+		assert.ifError(state.error);
+		assert.equal(state.status, "success");
+		assert.deepEqual(cursors, expected);
+		assert.deepEqual(state.data.pageParams, expected);
+		assert.equal(state.data.pages.length, expected.length);
+	};
+	await refresh("new", [undefined, "new"]);
+	await refresh(null, [undefined]);
+});
+
 test("a failed refetch keeps the painted rows and warns inline", async () => {
 	ANSWER.rows = ROWS;
 	const { container, root, client } = await mount();
@@ -1006,8 +1083,11 @@ test("a failed refetch keeps the painted rows and warns inline", async () => {
 		1,
 		"the warning has one action, not one per child",
 	);
-	await act(async () => root.unmount());
 	ANSWER.failList = null;
+	await act(async () => retry.click());
+	await waitFor(() => !container.querySelector("[data-library-partial-error]"));
+	assert.ok(container.querySelector(`[data-library-card-id="${cardId}"]`));
+	await act(async () => root.unmount());
 });
 
 test("the blended inset shares one canvas glass region with no data-glass-split cutout (D1)", async () => {

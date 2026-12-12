@@ -621,6 +621,18 @@ function SessionPanel({
 			useCanonicalSessionsStore.getState().ensureDraftWarm(draftKey);
 	}, [sessionId, warm, draftKey]);
 	const input = useRef<MessageInputHandle>(null);
+	// Use this pane's handle, not a document-wide textarea lookup: another chat
+	// or a picker search field may also have a composer-sized input mounted.
+	const focusAfterPick = useCallback(() => {
+		const state = useCanonicalSessionsStore.getState();
+		if (
+			sessionId
+				? viewIsOnThisSession(state, sessionId)
+				: state.activeDraftKey === draftKey
+		) {
+			input.current?.focusInput({ preventScroll: true });
+		}
+	}, [sessionId, draftKey]);
 	const container = useRef<HTMLDivElement>(null);
 	const cwd = useCanonicalSessionsStore((state) => state.cwd);
 	// Read here rather than threaded from the page, for the same reason as
@@ -4451,6 +4463,7 @@ function SessionPanel({
 			})
 				? ({
 						sessionId,
+						onComposerFocus: focusAfterPick,
 						activeAgent,
 						activeTeam,
 						boundAgent,
@@ -4468,6 +4481,7 @@ function SessionPanel({
 				: undefined,
 		[
 			sessionId,
+			focusAfterPick,
 			identityPending,
 			teamCatalogueEnabled,
 			identityKnown,
@@ -5613,6 +5627,7 @@ function SessionPanel({
 							draftSessionId: draft?.sessionId,
 						}) ? (
 							<ChatSplashTarget
+								onComposerFocus={focusAfterPick}
 								target={draft?.target}
 								capabilities={capabilities.data}
 								busy={starting || Boolean(draft?.pending)}
@@ -5622,6 +5637,7 @@ function SessionPanel({
 										draftKey={draftKey ?? undefined}
 										paneCwd={chipCwd}
 										surface="splash"
+										onComposerFocus={focusAfterPick}
 									/>
 								}
 							/>
