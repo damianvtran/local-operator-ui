@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "Về tác nhân cha",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, other {{count, number, ::group-off} tác nhân con}}",
 	"ui.canvas.right_strip.empty_title": "Chưa có tab không gian làm việc nào mở",
-	"ui.canvas.right_strip.empty_detail": "Mở tệp, terminal, tab trình duyệt hoặc tác nhân con từ menu + hoặc cuộc trò chuyện."
+	"ui.canvas.right_strip.empty_detail": "Mở tệp, terminal, tab trình duyệt hoặc tác nhân con từ menu + hoặc cuộc trò chuyện.",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "Mã nội tuyến (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "Đường phân cách"
 }

@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "К родительскому",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} потомок} few {{count, number, ::group-off} потомка} many {{count, number, ::group-off} потомков} other {{count, number, ::group-off} потомка}}",
 	"ui.canvas.right_strip.empty_title": "Нет открытых вкладок рабочего пространства",
-	"ui.canvas.right_strip.empty_detail": "Откройте файл, терминал, вкладку браузера или субагента из меню «+» или из разговора."
+	"ui.canvas.right_strip.empty_detail": "Откройте файл, терминал, вкладку браузера или субагента из меню «+» или из разговора.",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "Код в строке (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "Разделитель"
 }

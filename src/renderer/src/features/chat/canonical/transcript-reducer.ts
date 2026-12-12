@@ -93,9 +93,12 @@ import {
 	type JournalOrderRead,
 	type JournalPosition,
 	type SourceCoordinate,
+	isEphemeralNestedToolRecord,
 	isLiveOnlyId,
 	isReusableComposeId,
+	isUnboundNestedToolRecord,
 	journalOrderedRecords,
+	outerToolCallId,
 	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
@@ -1282,8 +1285,8 @@ export type TranscriptState = {
 	clearedAt?: number;
 	/** Oldest durable entry id; the cursor for `sessions.history` paging. */
 	oldestId: string | null;
-	/** A legacy MCP-only opening can page even before it has a display row. */
-	hiddenMcpPage?: boolean;
+	/** A legacy opening with hidden agent context can page before its first display row. */
+	hiddenAgentContextPage?: boolean;
 	/**
 	 * The instant (ms; 0 = none) of the journal entry `oldestId` names, STORED
 	 * beside it rather than derived from it.
@@ -2971,16 +2974,24 @@ function supersedesRekey(
 
 // ---------------------------------------------------------------- durable
 
-// Older runtimes still include this agent guidance in history and catch-up.
-// MCP health is shown separately in Overview, never inferred from row text.
-const MCP_UNAVAILABLE_CUSTOM_TYPE = "session_mcp_unavailable";
+// Older runtimes still send agent context and successful team re-derivation
+// bookkeeping in history and catch-up. Attachment failures and approvals use
+// other paths, and operator-attributed model changes are peer receipts.
+// Match the wire type, never wording that a user or another notice might quote.
+function isAgentContextType(customType: unknown): boolean {
+	return (
+		customType === "session_mcp_unavailable" ||
+		customType === "session_model_switch" ||
+		customType === "team_rederivation_notice"
+	);
+}
 
-function isMcpGuidanceEntry(
+function isAgentContextEntry(
 	entry: DesktopHistoryPage["entries"][number],
 ): boolean {
 	return (
 		(entry.type === "message" || entry.type === "custom") &&
-		entry.payload?.custom_type === MCP_UNAVAILABLE_CUSTOM_TYPE
+		isAgentContextType(entry.payload?.custom_type)
 	);
 }
 
@@ -3336,11 +3347,9 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
 /**
  * Custom rows whose TEXT is the message, not a payload to disclose.
  *
- * The three types here are the harness telling the reader that something changed
- * mid-session (a model switch, a recovered MCP server, a stored credential).
- * Each is a short statement a reader has to be able to read, and the TUI paints
- * it as a wrapping line for the same reason
- * (`tui/widgets/transcript.py::NoticeBlock`).
+ * The remaining inline types tell the reader about a recovered MCP server or
+ * a stored credential. Model-switch context never reaches this presentation
+ * branch: it is filtered with MCP-unavailable guidance at the entry boundary.
  *
  * `session_incident` takes its own arm before this set is read, and brings a
  * classification and a provider with it.
@@ -3362,7 +3371,6 @@ const WAKE_PROMPT_CUSTOM_TYPE = "wake_prompt";
  */
 const INLINE_CUSTOM_TYPES = new Set([
 	"session_mcp_recovery",
-	"session_model_switch",
 	"session_credential",
 ]);
 
@@ -3409,7 +3417,7 @@ const RELAY_INSTRUCTIONS = new Set([
 ]);
 
 /**
- * The bracket the harness prefixes its statement texts with (`[model switch]`).
+ * The bracket the harness prefixes its statement texts with (`[mcp recovery]`).
  *
  * THE `{1,32}` IS A SILENT BEHAVIOUR CHANGE ABOVE 32: a tag longer than that does
  * not strip, so the tag rides into the headline and the row re-quotes its own
@@ -3480,10 +3488,9 @@ function customRow(
 		return { level: "error", ...incidentRow(text, details) };
 	}
 	/*
-	 * The statement's own bracket tag repeats the row's label
-	 * ("session model switch: [model switch] …"), so the headline starts at
-	 * the sentence — and the harness's instruction to the MODEL, which follows
-	 * that sentence, is not a headline at all. A RELAYED payload keeps its
+	 * The statement's own bracket tag repeats the row's label, so the headline
+	 * starts at the sentence — and the harness's instruction to the model, which
+	 * follows that sentence, is not a headline. A relayed payload keeps its
 	 * whole body as the detail, because what makes it bulky is the payload
 	 * itself rather than an instruction appended to a fact.
 	 */
@@ -3496,14 +3503,9 @@ function customRow(
 /**
  * Split a harness statement into the fact and the instruction that follows it.
  *
- * A statement is two things in one string: what changed (`You are now running as
- * X (was Y).`) and what the MODEL is to do about it (`This applies from now on.
- * Capabilities, context window, and tone may differ from the previous model; act
- * as the model you now are.`). Measured over the store, all 231 model-switch rows
- * carry that tail, and painting it inline put a 3-4 line agent-directed block in
- * a one-line ledger, on a row with nothing to disclose. The rule is the same one
- * `incidentRow` applies to an incident's head: the fact is the row, the
- * instruction is what the disclosure is for.
+ * Like an incident, an MCP recovery statement can include instructions to the
+ * model after the fact the reader needs. Keep those in the disclosure rather
+ * than putting an agent-directed paragraph in the one-line ledger.
  */
 function splitStatement(
 	text: string,
@@ -3525,7 +3527,7 @@ function splitStatement(
  *    mid-sentence abbreviation — `e.g. the fast tier`, `(approx. 200k ctx)` — is
  *    not read as a sentence end;
  * 2. a terminator that is preceded only by digits AND opens the text is a list
- *    marker (`1. You are now running as …`), not a sentence end.
+ *    marker (`1. MCP server is connected …`), not a sentence end.
  *
  * This is deliberately not a list of abbreviations, which would be a table to
  * keep in step with English forever. When nothing qualifies there is no split at
@@ -4052,7 +4054,7 @@ function durableRecord(
 	previous?: TranscriptRecord,
 	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
-	if (isMcpGuidanceEntry(entry)) {
+	if (isAgentContextEntry(entry)) {
 		// Drop before the clipped-row fallback can turn it into a placeholder.
 		return null;
 	}
@@ -5932,6 +5934,9 @@ export function applyHistoryPage(
 		options.pagedBefore !== undefined && state.index.has(options.pagedBefore)
 			? options.pagedBefore
 			: state.records[0]?.id;
+	const generationRotated =
+		previousOrder.journalGeneration !== undefined &&
+		previousOrder.journalGeneration !== state.journalGeneration;
 	const profileHistory = profileHistoryReplacements(
 		page.entries,
 		state.records,
@@ -5952,6 +5957,8 @@ export function applyHistoryPage(
 	let carryInvocationStart = false;
 	const invocationStartCallIds = new Set<string>();
 	for (const entry of profileHistory.entries) {
+		// Keep the raw paging cursor, but never let agent context donate a turn start.
+		if (isAgentContextEntry(entry)) continue;
 		if (clearedView && !isCompactionOutcome(entry, state.clearedAt)) continue;
 		if (entryHasInvocationStart(entry)) carryInvocationStart = true;
 		// A tool row keys by call id, not entry id, so the prior record is looked
@@ -6017,17 +6024,37 @@ export function applyHistoryPage(
 				record = { ...record, sourcePrecedes: precedes };
 			// The owner replaces the sent body, not its live ordering witness. A
 			// partial tail page can know this ordinal while older rows still cannot rank.
+			// Never carry an anchor across a full replacement, nor onto a live-only
+			// projection or ephemeral nested `eval` sub-call; carry any proof fallback
+			// alongside a reusable-compose-slot anchor so `proofPredecessor` stays whole.
 			if (
+				!options.replace &&
+				!generationRotated &&
 				!options.peerSource &&
 				!state.journalPeerSource &&
 				record.kind === "user" &&
 				previous?.kind === "user" &&
-				previous.sourceAdmissionAnchor !== undefined
-			)
-				record = {
-					...record,
-					sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
-				};
+				previous.sourceAdmissionAnchor !== undefined &&
+				!isLiveOnlyId(previous.sourceAdmissionAnchor)
+			) {
+				const anchorTarget =
+					state.records[state.index.get(previous.sourceAdmissionAnchor) ?? -1];
+				if (
+					!anchorTarget ||
+					!isUnboundNestedToolRecord(anchorTarget, state.journalCallOwners)
+				) {
+					record = {
+						...record,
+						sourceAdmissionAnchor: previous.sourceAdmissionAnchor,
+						...(previous.sourceAdmissionProofFallback !== undefined
+							? {
+									sourceAdmissionProofFallback:
+										previous.sourceAdmissionProofFallback,
+								}
+							: {}),
+					};
+				}
+			}
 		}
 		if (record && peerAdmits && peerOrdinal(entry.journal_seq)) {
 			/*
@@ -6177,9 +6204,6 @@ export function applyHistoryPage(
 							preserveOnReplace?.(record)),
 				)
 			: [];
-	const generationRotated =
-		previousOrder.journalGeneration !== undefined &&
-		previousOrder.journalGeneration !== state.journalGeneration;
 	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
 	const residentRawIds = new Set<string>();
@@ -6187,9 +6211,23 @@ export function applyHistoryPage(
 	if (!options.replace) {
 		for (const record of backfilled) {
 			if (record.kind === "collapsed_segment") continue;
+			if (isEphemeralNestedToolRecord(record, state.journalCallOwners))
+				continue;
+			// On generation rotation, `hydratedSpans` is reset; old-generation raw
+			// rows belong to the superseded domain and must not suppress the new
+			// generation's `collapsed_segments`.
+			if (
+				generationRotated &&
+				state.journalMode &&
+				record.journalGeneration !== state.journalGeneration
+			) {
+				continue;
+			}
 			residentRawIds.add(record.id);
 			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
 			const seq =
+				(!state.journalMode ||
+					record.journalGeneration === state.journalGeneration) &&
 				typeof record.journalSeq === "number"
 					? record.journalSeq
 					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
@@ -6210,6 +6248,7 @@ export function applyHistoryPage(
 			const previous = state.records[state.index.get(seg.id) ?? -1];
 			if (
 				!options.replace &&
+				!generationRotated &&
 				previous?.kind === "collapsed_segment" &&
 				previous.continuationAfterId !== undefined
 			) {
@@ -6333,7 +6372,8 @@ export function applyHistoryPage(
 		}
 		for (const [key, current] of byId) {
 			if (current.kind !== "collapsed_segment") continue;
-			if (current.continuationAfterId !== undefined) continue;
+			if (!generationRotated && current.continuationAfterId !== undefined)
+				continue;
 			if (incomingSegmentIds.has(key)) continue;
 			if (
 				options.replaceCollapsed === true &&
@@ -6357,8 +6397,16 @@ export function applyHistoryPage(
 					continue;
 				}
 			}
-			const firstSeq = current.firstSeq;
-			const lastSeq = current.lastSeq;
+			const firstSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.firstSeq
+					: undefined;
+			const lastSeq =
+				!state.journalMode ||
+				current.journalGeneration === state.journalGeneration
+					? current.lastSeq
+					: undefined;
 			const overlappedByRaw =
 				incomingIds.has(current.spanStartId) ||
 				incomingRecordIds.has(current.firstId) ||
@@ -6384,6 +6432,7 @@ export function applyHistoryPage(
 			continue;
 		}
 		if (
+			!generationRotated &&
 			current.kind === "collapsed_segment" &&
 			record.kind === "collapsed_segment" &&
 			current.continuationAfterId !== undefined
@@ -6422,6 +6471,389 @@ export function applyHistoryPage(
 		if (!shallowEqual(current, record)) {
 			changed = true;
 			byId.set(record.id, record);
+		}
+	}
+	const prunedOldGenIds = new Set<string>();
+	// On a generation-rotated authoritative condensed snapshot (same-projection
+	// reopen without `replace: true`), prune stale old-generation durable raw
+	// rows and superseded old-gen `collapsed_segment`s within the reloaded
+	// condensed window so they neither linger unplaced in `byId` (inverting
+	// below newest turns) nor duplicate condensed segments after `order_ids`
+	// repair, while strictly preserving genuinely older paged-up continuation
+	// history above the reloaded window and live/provisional/in-flight rows.
+	if (
+		!options.replace &&
+		options.authoritative === true &&
+		!options.peerSource &&
+		!state.journalPeerSource &&
+		page.condensed === true &&
+		collapsedSegments.length > 0 &&
+		generationRotated
+	) {
+		const oldGen = previousOrder.journalGeneration;
+		const baseIndexById = new Map<string, number>();
+		const baseIndexBySourceId = new Map<string, number>();
+		const baseIndexBySpanRef = new Map<string, number>();
+		for (let idx = 0; idx < base.records.length; idx += 1) {
+			const rec = base.records[idx];
+			baseIndexById.set(rec.id, idx);
+			if (
+				rec.sourceEntryId !== undefined &&
+				!baseIndexBySourceId.has(rec.sourceEntryId)
+			) {
+				baseIndexBySourceId.set(rec.sourceEntryId, idx);
+			}
+			if (rec.kind === "collapsed_segment") {
+				if (!baseIndexBySpanRef.has(rec.spanStartId)) {
+					baseIndexBySpanRef.set(rec.spanStartId, idx);
+				}
+				if (!baseIndexBySpanRef.has(rec.spanEndId)) {
+					baseIndexBySpanRef.set(rec.spanEndId, idx);
+				}
+				if (!baseIndexBySpanRef.has(rec.firstId)) {
+					baseIndexBySpanRef.set(rec.firstId, idx);
+				}
+			}
+		}
+		const findBaseIndex = (id: string | undefined): number | undefined => {
+			if (!id) return undefined;
+			return (
+				baseIndexById.get(id) ??
+				baseIndexBySourceId.get(id) ??
+				baseIndexBySpanRef.get(id)
+			);
+		};
+		const oldSeqRangeOf = (
+			rec: TranscriptRecord,
+		): { first: number; last: number } | undefined => {
+			if (rec.kind === "collapsed_segment") {
+				if (
+					rec.journalGeneration === oldGen &&
+					typeof rec.firstSeq === "number"
+				) {
+					return {
+						first: rec.firstSeq,
+						last: typeof rec.lastSeq === "number" ? rec.lastSeq : rec.firstSeq,
+					};
+				}
+				return undefined;
+			}
+			const seq =
+				rec.journalGeneration === oldGen && typeof rec.journalSeq === "number"
+					? rec.journalSeq
+					: (previousOrder.journalPositions?.get(rec.sourceEntryId ?? rec.id)
+							?.seq ?? previousOrder.journalPositions?.get(rec.id)?.seq);
+			return typeof seq === "number" ? { first: seq, last: seq } : undefined;
+		};
+
+		let reloadFloorIndex: number | undefined;
+		let reloadFloorOldSeq: number | undefined;
+		const noteReloadAnchor = (idx: number | undefined): void => {
+			if (idx === undefined) return;
+			if (reloadFloorIndex === undefined || idx < reloadFloorIndex) {
+				reloadFloorIndex = idx;
+			}
+			const range = oldSeqRangeOf(base.records[idx]);
+			if (
+				range !== undefined &&
+				(reloadFloorOldSeq === undefined || range.first < reloadFloorOldSeq)
+			) {
+				reloadFloorOldSeq = range.first;
+			}
+		};
+
+		if (
+			typeof page.next_before_id === "string" &&
+			page.next_before_id.length > 0
+		) {
+			noteReloadAnchor(findBaseIndex(page.next_before_id));
+		}
+		for (const rec of incomingAll) {
+			noteReloadAnchor(findBaseIndex(rec.id));
+			noteReloadAnchor(findBaseIndex(rec.sourceEntryId));
+		}
+
+		const incomingStructuralSegKeys = new Set<string>();
+		const incomingQuietCloseIds = new Set<string>();
+		const segmentOldIndexRanges: Array<{ start: number; end: number }> = [];
+		const shiftedSegmentBaseIndices = new Set<number>();
+
+		for (const seg of collapsedSegments) {
+			if (
+				typeof seg.segment_key === "string" &&
+				(seg.segment_key.startsWith("seg:") ||
+					seg.segment_key.startsWith("qg:"))
+			) {
+				incomingStructuralSegKeys.add(seg.segment_key);
+			}
+			if (typeof seg.run_key === "string" && seg.run_key.length > 0) {
+				const runSegKey = `seg:${seg.run_key}`; // i18n: ignore internal segment key; never rendered
+				incomingStructuralSegKeys.add(runSegKey);
+			}
+			if (
+				typeof seg.quiet_close_id === "string" &&
+				seg.quiet_close_id.length > 0
+			) {
+				incomingQuietCloseIds.add(seg.quiet_close_id);
+			}
+
+			const idxStart =
+				findBaseIndex(seg.span_start_id) ??
+				findBaseIndex(seg.first_id) ??
+				findBaseIndex(seg.id);
+			const idxEnd = findBaseIndex(seg.span_end_id);
+			const idxRun =
+				typeof seg.run_key === "string" && seg.run_key.length > 0
+					? findBaseIndex(seg.run_key)
+					: undefined;
+			noteReloadAnchor(idxStart);
+			noteReloadAnchor(idxEnd);
+
+			if (
+				idxStart !== undefined &&
+				idxEnd !== undefined &&
+				idxStart <= idxEnd
+			) {
+				segmentOldIndexRanges.push({ start: idxStart, end: idxEnd });
+			} else if (
+				idxStart !== undefined &&
+				idxRun !== undefined &&
+				seg.after_answer !== true &&
+				idxStart < idxRun
+			) {
+				segmentOldIndexRanges.push({ start: idxStart, end: idxRun - 1 });
+			}
+
+			// If `span_start_id` shifted (not present in `base.records`) but the
+			// segment's end or `run_key` answer IS present, walk back within the
+			// same turn (bounded by `first_ts..last_ts` and stopping at any
+			// user/prior-turn answer/older continuation boundary) to capture
+			// immediately preceding shifted old-gen segments or hydrated raw rows.
+			const walkFrom =
+				idxEnd !== undefined
+					? idxEnd
+					: idxRun !== undefined && seg.after_answer !== true
+						? idxRun - 1
+						: undefined;
+			const segStartMs =
+				typeof seg.first_ts === "number" && seg.first_ts > 0
+					? Math.round(seg.first_ts * 1000)
+					: undefined;
+			const segEndMs =
+				typeof seg.last_ts === "number" && seg.last_ts > 0
+					? Math.round(seg.last_ts * 1000)
+					: undefined;
+			if (
+				idxStart === undefined &&
+				walkFrom !== undefined &&
+				segStartMs !== undefined &&
+				segEndMs !== undefined
+			) {
+				let spanLow: number | undefined;
+				for (let j = walkFrom; j >= 0; j -= 1) {
+					const rec = base.records[j];
+					if (incomingRecordIds.has(rec.id) || incomingSegmentIds.has(rec.id)) {
+						break;
+					}
+					if (rec.kind === "user") break;
+					if (rec.sourcePrecedes !== undefined) break;
+					const recStart = rec.ts;
+					const recEnd =
+						rec.kind === "collapsed_segment" ? (rec.lastTs ?? rec.ts) : rec.ts;
+					if (recEnd < segStartMs || recStart > segEndMs) {
+						if (recEnd < segStartMs) break;
+						continue;
+					}
+					if (
+						rec.kind === "assistant" &&
+						rec.stopReason === "stop" &&
+						rec.id !== seg.run_key
+					) {
+						break;
+					}
+					spanLow = j;
+					if (rec.kind === "collapsed_segment") {
+						shiftedSegmentBaseIndices.add(j);
+					}
+					noteReloadAnchor(j);
+				}
+				if (spanLow !== undefined && spanLow <= walkFrom) {
+					segmentOldIndexRanges.push({ start: spanLow, end: walkFrom });
+				}
+			}
+		}
+
+		// Match any old-gen `collapsed_segment` sharing a structural key or
+		// quiet_close_id with an incoming segment, and pull `reloadFloorIndex`
+		// back to cover it (while never touching earlier turns).
+		for (let idx = 0; idx < base.records.length; idx += 1) {
+			const rec = base.records[idx];
+			if (rec.kind !== "collapsed_segment") continue;
+			if (incomingSegmentIds.has(rec.id)) continue;
+			if (
+				incomingStructuralSegKeys.has(rec.segmentKey) ||
+				(rec.quietCloseId !== null &&
+					incomingQuietCloseIds.has(rec.quietCloseId))
+			) {
+				shiftedSegmentBaseIndices.add(idx);
+				noteReloadAnchor(idx);
+			}
+		}
+
+		const inSegmentOldRange = (idx: number | undefined): boolean =>
+			idx !== undefined &&
+			segmentOldIndexRanges.some(
+				(range) => idx >= range.start && idx <= range.end,
+			);
+
+		for (const [key, current] of byId) {
+			if (incomingRecordIds.has(key)) continue;
+			const baseIdx = baseIndexById.get(key);
+			const oldRange = oldSeqRangeOf(current);
+			const inReloadedWindow =
+				(baseIdx !== undefined &&
+					reloadFloorIndex !== undefined &&
+					baseIdx >= reloadFloorIndex) ||
+				(oldRange !== undefined &&
+					reloadFloorOldSeq !== undefined &&
+					oldRange.last >= reloadFloorOldSeq);
+
+			if (current.kind === "collapsed_segment") {
+				if (
+					!incomingSegmentIds.has(key) &&
+					current.journalGeneration !== state.journalGeneration &&
+					((!page.has_more && current.journalGeneration !== undefined) ||
+						inReloadedWindow ||
+						(baseIdx !== undefined && shiftedSegmentBaseIndices.has(baseIdx)) ||
+						inSegmentOldRange(baseIdx))
+				) {
+					byId.delete(key);
+					prunedOldGenIds.add(current.id);
+					if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+					if (current.spanStartId) prunedOldGenIds.add(current.spanStartId);
+					if (current.firstId) prunedOldGenIds.add(current.firstId);
+					changed = true;
+				}
+				continue;
+			}
+			if (isLiveOnlyId(current.id)) continue;
+			if (!isDurableOwnerRow(current)) continue;
+			if (current.journalGeneration === state.journalGeneration) continue;
+			if (pageRowIsOlderThanLiveRow(current, options.readWitness)) continue;
+			const currentNewGenSeq =
+				state.journalPositions?.get(current.sourceEntryId ?? current.id)?.seq ??
+				state.journalPositions?.get(current.id)?.seq;
+			const coveredBySegment =
+				inSegmentOldRange(baseIdx) ||
+				collapsedSegments.some(
+					(seg) =>
+						seg.span_start_id === current.id ||
+						seg.span_end_id === current.id ||
+						seg.first_id === current.id ||
+						(current.sourceEntryId !== undefined &&
+							(seg.span_start_id === current.sourceEntryId ||
+								seg.span_end_id === current.sourceEntryId ||
+								seg.first_id === current.sourceEntryId)) ||
+						(typeof seg.first_seq === "number" &&
+							typeof seg.last_seq === "number" &&
+							typeof currentNewGenSeq === "number" &&
+							currentNewGenSeq >= seg.first_seq &&
+							currentNewGenSeq <= seg.last_seq),
+				);
+			if (
+				(current.journalGeneration !== undefined &&
+					(!page.has_more || inReloadedWindow)) ||
+				coveredBySegment
+			) {
+				byId.delete(key);
+				prunedOldGenIds.add(current.id);
+				if (current.sourceEntryId) prunedOldGenIds.add(current.sourceEntryId);
+				changed = true;
+			}
+		}
+	}
+	// Retire orphaned nested `eval` sub-calls:
+	// - Ephemeral sub-calls (`isEphemeralNestedToolRecord`) never persist to
+	//   `transcript.jsonl`, so retire them once their outer `eval` settles in this
+	//   page, is collapsed into a segment, rotates generation, or is absent from
+	//   an authoritative snapshot (once the nested call itself is finished).
+	// - Unbound live nested `write`/`edit` sub-calls (`isUnboundNestedToolRecord`
+	//   with `captureOnly !== true`, i.e. live `diff`/`diffFull` before any
+	//   `diff_binding_v1` entry binds `sourceEntryId`/`journalSeq`) stay visible
+	//   beside an uncollapsed outer `eval`, but retire on generation rotation,
+	//   outer collapse, or finished-without-outer authoritative snapshot so they
+	//   never linger as unrepairable orphans. Durable `diff_binding_v1` records
+	//   carry `sourceEntryId`/`journalSeq`/`captureOnly: true` and are untouched.
+	for (const [key, current] of byId) {
+		if (incomingRecordIds.has(key)) continue;
+		if (current.kind !== "tool") continue;
+		const isEphemeral = isEphemeralNestedToolRecord(
+			current,
+			state.journalCallOwners,
+		);
+		const isUnboundLiveNested =
+			!isEphemeral &&
+			isUnboundNestedToolRecord(current, state.journalCallOwners) &&
+			current.captureOnly !== true;
+		if (!isEphemeral && !isUnboundLiveNested) continue;
+		const outer = outerToolCallId(current.toolCallId);
+		if (outer === null) continue;
+		const outerKey = `tool:${outer}`; // i18n: ignore internal record-index key; never rendered
+		const outerRec = byId.get(outerKey);
+		if (outerRec?.kind === "tool" && outerRec.phase !== "done") continue;
+		const outerOwnerId =
+			state.journalCallOwners?.get(outer) ?? argsByCall.get(outer)?.anchorId;
+		const outerOwnerRec =
+			typeof outerOwnerId === "string" ? byId.get(outerOwnerId) : undefined;
+		const outerSeq =
+			outerRec &&
+			(!state.journalMode ||
+				outerRec.journalGeneration === state.journalGeneration) &&
+			typeof outerRec.journalSeq === "number"
+				? outerRec.journalSeq
+				: (state.journalPositions?.get(outerRec?.sourceEntryId ?? outerKey)
+						?.seq ?? state.journalPositions?.get(outerKey)?.seq);
+		const outerOwnerSeq =
+			typeof outerOwnerId === "string"
+				? outerOwnerRec &&
+					(!state.journalMode ||
+						outerOwnerRec.journalGeneration === state.journalGeneration) &&
+					typeof outerOwnerRec.journalSeq === "number"
+					? outerOwnerRec.journalSeq
+					: (state.journalPositions?.get(
+							outerOwnerRec?.sourceEntryId ?? outerOwnerId,
+						)?.seq ?? state.journalPositions?.get(outerOwnerId)?.seq)
+				: undefined;
+		const outerCoveredBySegment = collapsedSegments.some(
+			(seg) =>
+				seg.first_id === outerKey ||
+				(outerRec?.sourceEntryId !== undefined &&
+					(seg.span_start_id === outerRec.sourceEntryId ||
+						seg.span_end_id === outerRec.sourceEntryId ||
+						seg.first_id === outerRec.sourceEntryId)) ||
+				(typeof outerOwnerId === "string" &&
+					(seg.span_start_id === outerOwnerId ||
+						seg.span_end_id === outerOwnerId ||
+						seg.first_id === outerOwnerId)) ||
+				(typeof seg.first_seq === "number" &&
+					typeof seg.last_seq === "number" &&
+					((typeof outerSeq === "number" &&
+						outerSeq >= seg.first_seq &&
+						outerSeq <= seg.last_seq) ||
+						(typeof outerOwnerSeq === "number" &&
+							outerOwnerSeq >= seg.first_seq &&
+							outerOwnerSeq <= seg.last_seq))),
+		);
+		const retireBecauseOuterAbsent =
+			options.authoritative === true && !outerRec && current.phase === "done";
+		if (
+			(isEphemeral && incomingRecordIds.has(outerKey)) ||
+			generationRotated ||
+			retireBecauseOuterAbsent ||
+			outerCoveredBySegment
+		) {
+			byId.delete(key);
+			changed = true;
 		}
 	}
 	/*
@@ -6513,7 +6945,12 @@ export function applyHistoryPage(
 		// Unchanged by contract, and checked FIRST as it always was: a tail read's
 		// `has_more` describes the session, not this reader's position (review
 		// round 3, R3-5).
-	} else if (options.replace || state.oldestId === null) {
+	} else if (
+		options.replace ||
+		state.oldestId === null ||
+		(prunedOldGenIds.size > 0 &&
+			(!page.has_more || prunedOldGenIds.has(state.oldestId)))
+	) {
 		if (oldestPageId) {
 			oldestId = oldestPageId;
 			oldestTs = firstTs;
@@ -6543,8 +6980,8 @@ export function applyHistoryPage(
 		oldestId !== state.oldestId || oldestTs !== state.oldestTs;
 	// This is provenance for the existing cursor, not a second cursor. An
 	// authoritative legacy page can spend its whole opening budget on filtered
-	// warnings; continuations may also contain other silent journal rows.
-	const hiddenMcpPage =
+	// agent context; continuations may also contain other silent journal rows.
+	const hiddenAgentContextPage =
 		!options.keepPaging &&
 		(cursorMoved || options.replace || options.authoritative)
 			? hasMore &&
@@ -6553,13 +6990,14 @@ export function applyHistoryPage(
 				!page.cursor_missing &&
 				options.statedByOwner !== false &&
 				page.entries.length > 0 &&
-				((options.pagedBefore !== undefined && state.hiddenMcpPage === true) ||
-					page.entries.some(isMcpGuidanceEntry))
-			: state.hiddenMcpPage;
+				((options.pagedBefore !== undefined &&
+					state.hiddenAgentContextPage === true) ||
+					page.entries.some(isAgentContextEntry))
+			: state.hiddenAgentContextPage;
 	if (
 		!changed &&
 		!cursorMoved &&
-		Boolean(state.hiddenMcpPage) === Boolean(hiddenMcpPage) &&
+		Boolean(state.hiddenAgentContextPage) === Boolean(hiddenAgentContextPage) &&
 		state.hasMore === hasMore &&
 		!retiresPass &&
 		released.size === 0
@@ -6622,7 +7060,7 @@ export function applyHistoryPage(
 		oldestId,
 		oldestTs,
 		hasMore,
-		hiddenMcpPage: hiddenMcpPage || undefined,
+		hiddenAgentContextPage: hiddenAgentContextPage || undefined,
 		// Retained even on `replace`: a reseed repaints the rows but does not
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
@@ -8133,10 +8571,14 @@ export function applyEvent(
 			 * row the journal does not have; the journal's own entry carries the id
 			 * the next read will paint it under.
 			 */
+			const replace = event.reset === true;
+			// A bounded legacy reset is a replacement page: even a hidden entry
+			// can be its only paging cursor. Let applyHistoryPage drop those rows
+			// from paint while keeping that raw anchor. A merge has no such duty.
 			const identified = rows.filter(
 				(row) =>
 					String(row.id ?? "") !== "" &&
-					row.custom_type !== MCP_UNAVAILABLE_CUSTOM_TYPE,
+					(replace || !isAgentContextType(row.custom_type)),
 			);
 			/*
 			 * THE DECLARED SOURCE-FACT FAMILY (docs/DESKTOP_API.md "Recovery-delta
@@ -8190,6 +8632,8 @@ export function applyEvent(
 				familyGeneration !== undefined &&
 				familyGeneration === state.journalGeneration;
 			const rowIds = identified
+				// Hidden ids in a replacement page are anchors, not owed payloads.
+				.filter((row) => !replace || !isAgentContextType(row.custom_type))
 				.map((row) => String(row.id ?? ""))
 				.filter((id) => id.length > 0 && id.length <= 128);
 			const page: DesktopHistoryPage = {
@@ -8228,10 +8672,10 @@ export function applyEvent(
 			};
 			// `reset` is the producer stating that this replay REPLACES the viewport
 			// rather than extending it (`HistoryDeltaEvent.reset`, "a replay-changing
-			// generation cannot be appended to the old viewport"), and two of the
-			// three producers send the WHOLE history that way: the legacy-owner and
-			// reset paths in `session/attached.py`. Merging those rows as a page
-			// would paint the full transcript at the reader's arrival SECOND — after
+			// generation cannot be appended to the old viewport"). Both the
+			// legacy-owner and reset paths in `session/attached.py` use it, even
+			// for a bounded window. Merging those rows as a page would paint the
+			// replacement transcript at the reader's arrival SECOND — after
 			// every row already on screen — which is the ordering defect this module
 			// exists to prevent, arriving through a different door. Honouring the
 			// flag is the honest reading of the frame and costs one clause; the third
@@ -8251,15 +8695,15 @@ export function applyEvent(
 			// but joins the tail block with them; the page that states the send
 			// still ends the hold and returns everything to owner instants.
 			let next = applyHistoryPage(state, page, {
-				replace: event.reset === true,
-				statedByOwner: event.reset === true,
+				replace,
+				statedByOwner: replace,
 				peerSource: peerLane,
 			});
 			// Live `wake` / `peer` / custom trigger rows arrive through non-reset
 			// `history_delta` right after `agent_start`: consume `pendingInvocationStart`
 			// on the first newly-inserted paintable work/trigger record (or clear it on
 			// a new user row) so the receipt stays attached to its own live invocation.
-			if (event.reset !== true && next.pendingInvocationStart === true) {
+			if (!replace && next.pendingInvocationStart === true) {
 				for (let i = 0; i < next.records.length; i += 1) {
 					const rec = next.records[i];
 					if (state.index.has(rec.id)) continue;
@@ -10281,8 +10725,9 @@ export function pageLabels(
  * other exits.
  */
 export function pageOpensTurn(entries: DesktopHistoryPage["entries"]): boolean {
-	for (const entry of entries) if (entry.payload?.role === "user") return true;
-	return false;
+	return entries.some(
+		(entry) => entry.payload?.role === "user" && !isAgentContextEntry(entry),
+	);
 }
 
 /**
@@ -10517,7 +10962,7 @@ export function clearTranscript(
 	if (
 		state.records.length === 0 &&
 		!state.profileHistoryPending?.length &&
-		!state.hiddenMcpPage
+		!state.hiddenAgentContextPage
 	) {
 		// Explicit clear also wins on an empty pane that has a read in flight.
 		return { ...state, viewEpoch: state.viewEpoch + 1, clearedAt: at };
@@ -10701,7 +11146,8 @@ export function appendPendingUser(
 			if (
 				isPendingEcho(row) ||
 				isLiveOnlyId(row.id) ||
-				isReusableComposeId(row.id)
+				isReusableComposeId(row.id) ||
+				isUnboundNestedToolRecord(row, state.journalCallOwners)
 			)
 				continue;
 			predecessorId = row.id;

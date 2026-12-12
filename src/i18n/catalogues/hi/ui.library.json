@@ -181,5 +181,17 @@
 	"ui.library.tag_category.source": "स्रोत",
 	"ui.library.tag_category.status": "स्थिति",
 	"ui.library.tag_category.topic": "विषय",
-	"ui.library.tag_category.type": "प्रकार"
+	"ui.library.tag_category.type": "प्रकार",
+	"ui.library.card.lines": "{count, plural, one {{count} पंक्ति} other {{count} पंक्तियाँ}}",
+	"ui.library.card.pages": "{count, plural, one {{count} पेज} other {{count} पेज}}",
+	"ui.library.card.sheets": "{count, plural, one {{count} शीट} other {{count} शीटें}}",
+	"ui.library.card.slides": "{count, plural, one {{count} स्लाइड} other {{count} स्लाइडें}}",
+	"ui.library.librarian.pause": "रोकें",
+	"ui.library.librarian.resume": "फिर शुरू करें",
+	"ui.library.page.clear_search": "खोज साफ़ करें",
+	"ui.library.preview.conversations": "बातचीतें",
+	"ui.library.preview.dimensions": "आयाम",
+	"ui.library.preview.info": "जानकारी",
+	"ui.library.preview.info_panel": "एसेट का विवरण",
+	"ui.library.preview.location": "स्थान"
 }

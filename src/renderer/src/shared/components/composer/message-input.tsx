@@ -522,6 +522,8 @@ import type {
 import {
 	pyTrim,
 	replaceSpan,
+	slashArgumentContext,
+	slashContext,
 	slashTokenSpan,
 } from "@features/chat/components/slash-token";
 import { WaveformAnimation } from "@features/chat/components/waveform-animation";
@@ -5281,6 +5283,65 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		);
 		const highlighting = highlightPaints(composerRuns);
 
+		const runRename = useCallback(
+			async (
+				command: SlashCommandInvocation,
+				original: { text: string; caret: number },
+				remaining: { text: string; caret: number },
+			) => {
+				if (!onSlashCommand) return;
+				const field = textareaRef.current;
+				const draftRow = () =>
+					conversationId
+						? useConversationInputStore.getState().inputByConversation[
+								conversationId
+							]
+						: undefined;
+				const write = ({ text, caret: at }: typeof original) => {
+					bufferNow.current = text;
+					pendingCaret.current =
+						field?.value === text && field.selectionStart === at ? null : at;
+					setNewMessage(text);
+					setCaret(at);
+				};
+				// A rename owns only its token, never the surrounding draft or chips.
+				// Retire it at the gesture; there is no text write on a successful reply.
+				const beforePick = draftRow();
+				slash.close();
+				write(remaining);
+				const afterPick = draftRow();
+				const outcome = await onSlashCommand(command);
+				if (outcome !== "retained" && outcome !== "not-a-command") return;
+				// Even an edit back to the same string (or a chip change) replaces
+				// the row and makes that edit, not this old request, the owner.
+				if (draftRow() !== afterPick) return;
+				if (
+					field &&
+					field === textareaRef.current &&
+					conversationIdRef.current === conversationId
+				) {
+					if (
+						bufferNow.current === remaining.text &&
+						// A same-tick refusal may precede React committing the clear.
+						(field.value === remaining.text || field.value === original.text)
+					) {
+						write(original);
+					}
+				} else if (
+					conversationId &&
+					afterPick !== beforePick &&
+					afterPick?.currentInput === remaining.text
+				) {
+					// The original field is gone or belongs to another session. Write
+					// only the origin row; its revision also notifies a remounted box.
+					useConversationInputStore
+						.getState()
+						.setComposerText(conversationId, original.text);
+				}
+			},
+			[conversationId, onSlashCommand, setNewMessage, slash.close, textareaRef],
+		);
+
 		/**
 		 * Carry out a plan that is not a plain send, and decide what the box holds
 		 * afterwards.
@@ -5347,6 +5408,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							command.name === plan.command.name ||
 							command.aliases.includes(plan.command.name),
 					);
+					if (spec?.destination === "session.rename") {
+						await runRename(
+							plan.command,
+							{ text: draft, caret: at },
+							plan.kind === "whole" ? { text: "", caret: 0 } : plan,
+						);
+						return;
+					}
 					const selector = pyTrim(plan.command.args ?? "");
 					if (spec?.destination === "session.model" && selector) {
 						const provider = connectProviderForSelector(
@@ -5573,6 +5642,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				// inline list's rows, whose own `connected` it asks about.
 				slash.commands,
 				slash.argumentList.rows,
+				runRename,
 				// `/tag`'s submit re-opens the list it dismissed; the setter is a
 				// stable callback, but the lint reads it off the object like the rest.
 				slash.reopen,
@@ -6106,6 +6176,54 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					await slash.actOnTagRow(row.row);
 					return;
 				}
+				// Click and unambiguous Enter share the footer's effective registry
+				// disposition. Tab and ambiguous keys still complete instead of running.
+				const shouldRun =
+					disposition.run &&
+					(row.kind === "command"
+						? pointerPickRuns(
+								row.command.destination,
+								slash.effectiveEntry(row.command.destination),
+							)
+						: (slash.inline?.runs ?? false)) &&
+					Boolean(onSlashCommand);
+				if (
+					shouldRun &&
+					row.kind === "command" &&
+					row.command.destination === "session.rename"
+				) {
+					const word = slashContext(newMessage, caret, slash.commandNames);
+					if (!word) return;
+					// The row accepts the bare word, not an argument from any prose on
+					// the same line. Planning from a completed buffer would take that
+					// whole line as the title and bypass the manual form.
+					await runRename(
+						{ name: row.label, args: "" },
+						{ text: newMessage, caret },
+						replaceSpan(newMessage, word.start, word.end, ""),
+					);
+					return;
+				}
+				if (
+					shouldRun &&
+					row.kind === "argument" &&
+					slash.inline?.source === "title-refresh" &&
+					slash.argumentCommand
+				) {
+					const flag = slashArgumentContext(
+						newMessage,
+						slash.argumentWords,
+						caret,
+						slash.commandNames,
+					);
+					if (!flag) return;
+					await runRename(
+						{ name: slash.argumentCommand, args: row.row.value },
+						{ text: newMessage, caret },
+						replaceSpan(newMessage, flag.tokenStart, flag.end, ""),
+					);
+					return;
+				}
 				const completion = completionFor(
 					newMessage,
 					caret,
@@ -6278,46 +6396,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					buffer: completion.text,
 					caret: completion.caret,
 				});
-				/*
-				 * RUN, when the pick named a row that runs and the gate let it through.
-				 * The ambiguity gate is applied by `handleSlashKeyDown` for the keyboard
-				 * and deliberately waived for a pointer click (`editor.py:8040`);
-				 * `runs: false` is honoured here so no `/team` name can ever be run on
-				 * the keystroke that chose it.
-				 *
-				 * The two row kinds answer "does a pick run this?" from different places,
-				 * because they are different questions. An ARGUMENT row's own list
-				 * declares it (`slash.inline.runs`: `/model` runs its choice, `/team` and
-				 * `/theme` never do). A COMMAND row's DESTINATION declares it
-				 * (`pointerPickRuns`), which is the rule that lets a click open a panel
-				 * instead of only completing the word.
-				 *
-				 * That destination rule is the ONE predicate both gestures read, and it is
-				 * read HERE rather than at either caller so a click and an unambiguous
-				 * Enter cannot disagree about whether `/model` runs: the keyboard's own
-				 * answer is the ambiguity gate alone, and a destination with an inline
-				 * list refuses a run on both paths. It is also why `window.close`,
-				 * `transcript.clear` and `session.compact` keep their TWO-Enter path — a
-				 * single keystroke never detaches the app or clears the transcript view,
-				 * which is the behaviour they already had.
-				 *
-				 * THE ENTRY IS THE EFFECTIVE ONE (`slash.effectiveEntry`, resolved against
-				 * the capability answer in the hook), which is what keeps `/login`,
-				 * `/logout` and `/mcp` clicking through to their pickers on a backend that
-				 * does not license the inline lists: the hook reports no inline for them,
-				 * so the destination runs exactly as it did before the lists existed.
-				 * The two `runs: false` sources complete on a click — that flag is the
-				 * pointer's whole floor, and it must stay false (spec §4.1).
-				 */
-				const shouldRun =
-					disposition.run &&
-					(row.kind === "command"
-						? pointerPickRuns(
-								row.command.destination,
-								slash.effectiveEntry(row.command.destination),
-							)
-						: (slash.inline?.runs ?? false)) &&
-					Boolean(onSlashCommand);
 				if (!shouldRun) return;
 				// Run through the SAME plan a submit takes, so a command picked
 				// mid-draft splices out and leaves the prose, and a whole-draft
@@ -6347,6 +6425,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				onSlashCommand,
 				planFor,
 				applyPlan,
+				runRename,
 				stage,
 				// The staged note's promise is conditioned on whether this pane can run
 				// anything yet (UX U5), so the callback reads the dispatcher's own answer

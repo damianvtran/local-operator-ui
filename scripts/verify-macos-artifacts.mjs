@@ -74,6 +74,7 @@ import {
 	seedModeViolations,
 } from "./prune-python-seed.mjs";
 import {
+	artifactArch,
 	bundledUvToolCheck,
 	finalContainerChecks,
 	finalMetadataChecks,
@@ -2348,14 +2349,93 @@ export function verifyArtifacts({
 	return printVerificationReport(results, log);
 }
 
+const CONTAINER_ARCH_FALLBACK_RE =
+	/(?:^|[-_.])(arm64|x64)(?:[-_.]mac)?\.(?:dmg|zip)$/i;
+
+/**
+ * Whether verifying `item` on `hostArch` requires Rosetta 2 translation.
+ *
+ * Only `arm64` hosts translate (`x86_64` under Rosetta 2), matching
+ * `hostTranslatesExecutable` and `hostLacksNativeSlice`.
+ *
+ * - For `.app` bundles, inspect `mainExecutablePath(item.path)` via
+ *   `machOArchitectures` when the file exists: a readable Mach-O requires
+ *   translation iff it carries no `arm64` slice (thin `x86_64` or fat without
+ *   `arm64` -> `true`; thin `arm64` or universal `arm64`+`x86_64` -> `false`).
+ *   When no readable Mach-O header exists (synthetic fixtures or missing
+ *   launcher), fall back to the bundle's parent directory (`mac-arm64` ->
+ *   `false`; `mac`, `mac-x64`, or any unknown directory -> `true` fail-safe).
+ * - For `.dmg` / `.zip` containers (unmounted/unextracted at dispatch time),
+ *   read the architecture from the filename via `artifactArch` with a fallback
+ *   for `-<arch>-mac.zip` spellings (`arm64` -> `false`; `x64` or unlabelled ->
+ *   `true` fail-safe).
+ * - Any other or malformed item fails safe to `true` on `arm64` so unknown
+ *   artifacts never overlap with an active translated worker.
+ */
+export function itemRequiresTranslation(
+	item,
+	{ hostArch = hostArchitecture() } = {},
+) {
+	if (hostArch !== "arm64") return false;
+	if (!item || typeof item.path !== "string") return true;
+
+	if (item.kind === "app") {
+		const executable = mainExecutablePath(item.path);
+		if (existsSync(executable)) {
+			const slices = machOArchitectures(executable);
+			if (slices != null && slices.length > 0) {
+				return !slices.includes(MACH_O_CPUTYPE.ARM64);
+			}
+		}
+		const parentDir = basename(dirname(item.path));
+		if (parentDir === "mac-arm64") return false;
+		// `mac` (electron-builder's x64 output dir), `mac-x64`, or any unknown
+		// parent fails safe to translated on arm64 so it serializes.
+		return true;
+	}
+
+	if (item.kind === "dmg" || item.kind === "zip") {
+		const arch =
+			artifactArch(item.path) ??
+			CONTAINER_ARCH_FALLBACK_RE.exec(
+				basename(item.path),
+			)?.[1]?.toLowerCase() ??
+			null;
+		if (arch === "arm64") return false;
+		// `x64` or unlabelled containers fail safe to translated on arm64.
+		return true;
+	}
+
+	return true;
+}
+
 /**
  * Run independent artifact verification targets concurrently across isolated
  * child Node processes, reassembling logs and results in canonical order.
  *
  * Every `.app`, `.dmg`, and `.zip` verification owns its own temp mount/extract
- * directory and launch-probe profile, so running them across `--jobs N` child
- * processes preserves 100% of checks and failure semantics while cutting wall
- * time on multi-core macOS release runners (~5.5 min -> ~1.5-2 min).
+ * directory and launch-probe profile, so running native targets across
+ * `--jobs N` child processes preserves 100% of checks and failure semantics.
+ *
+ * WHY TRANSLATED WORKERS ARE SERIALIZED (`activeTranslated <= 1`):
+ * Before PR #2196 (`LOCAL_OPERATOR_UI_VERIFY_JOBS=1`, v0.64.24–v0.65.0), 7/7
+ * releases passed 6/6 `app-spawn` checks on attempt 1 with each x64 artifact
+ * finishing in 93–147s sequentially (well below the 300s
+ * `SPAWN_PROBE_TRANSLATED_TIMEOUT_MS` bound). After enabling `jobs=4`
+ * (v0.65.1–v0.73.2), all arm64 `app-spawn` checks kept passing in ~20s while
+ * concurrent x64 workers (`dist/mac/Local Operator.app`, `x64.dmg`, `x64.zip`)
+ * contended on Rosetta 2 (`oahd`), `syspolicyd`, and `codesign --deep` on
+ * 3-vCPU `macos-26-arm64` runners and repeatedly timed out at 300s (v0.65.3,
+ * v0.69.11, v0.69.12, v0.72.1, v0.72.2, v0.73.2).
+ *
+ * Invariants enforced by the dispatcher:
+ * - `activeTotal <= concurrency`
+ * - `activeTranslated <= 1` (at most one Rosetta-translated worker in flight)
+ * - Translated items start immediately at `t=0` whenever the translated lane is
+ *   idle so they overlap with fast native workers instead of queuing behind them.
+ * - Worker settlement always decrements both counters in `finally` so crashes or
+ *   bad outputs can never deadlock the translated queue.
+ * - Logs and check results are still emitted in canonical `items` order.
  */
 export async function verifyArtifactsParallel({
 	dist = "dist",
@@ -2364,6 +2444,7 @@ export async function verifyArtifactsParallel({
 	jobs = 1,
 	log = console.log,
 	scriptPath = fileURLToPath(import.meta.url),
+	hostArch = hostArchitecture(),
 } = {}) {
 	const discovered = discoverArtifacts(dist);
 	const appPaths = app ? [app] : discovered.apps;
@@ -2444,10 +2525,19 @@ export async function verifyArtifactsParallel({
 		return null;
 	};
 
+	const translatedPending = [];
+	const nativePending = [];
+	for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+		if (itemRequiresTranslation(items[itemIndex], { hostArch })) {
+			translatedPending.push(itemIndex);
+		} else {
+			nativePending.push(itemIndex);
+		}
+	}
+
 	const workDir = mkdtempSync(join(tmpdir(), "lo-verify-macos-"));
 	try {
 		const outputs = new Array(items.length);
-		let nextIndex = 0;
 
 		const runWorker = (itemIndex) =>
 			new Promise((resolvePromise) => {
@@ -2461,22 +2551,30 @@ export async function verifyArtifactsParallel({
 					resolvePromise();
 				};
 
-				const child = spawn(
-					process.execPath,
-					[
-						scriptPath,
-						"--worker-kind",
-						item.kind,
-						"--worker-path",
-						item.path,
-						"--json-out",
-						jsonOut,
-					],
-					{
-						env: { ...process.env, LOCAL_OPERATOR_UI_VERIFY_JOBS: "1" },
-						stdio: ["ignore", "pipe", "pipe"],
-					},
-				);
+				let child;
+				try {
+					child = spawn(
+						process.execPath,
+						[
+							scriptPath,
+							"--worker-kind",
+							item.kind,
+							"--worker-path",
+							item.path,
+							"--json-out",
+							jsonOut,
+						],
+						{
+							env: { ...process.env, LOCAL_OPERATOR_UI_VERIFY_JOBS: "1" },
+							stdio: ["ignore", "pipe", "pipe"],
+						},
+					);
+				} catch (err) {
+					finish(
+						makeWorkerFailure(item, `worker spawn failed: ${err.message}`),
+					);
+					return;
+				}
 				let stdout = "";
 				let stderr = "";
 				// Drain both pipes so verbose child diagnostics can never fill the
@@ -2535,13 +2633,44 @@ export async function verifyArtifactsParallel({
 				});
 			});
 
-		const workers = Array.from({ length: concurrency }, async () => {
-			while (nextIndex < items.length) {
-				const current = nextIndex++;
-				await runWorker(current);
-			}
+		await new Promise((resolveAll) => {
+			let activeTotal = 0;
+			let activeTranslated = 0;
+
+			const dispatch = () => {
+				while (activeTotal < concurrency) {
+					let next = null;
+					let isTranslated = false;
+					if (activeTranslated === 0 && translatedPending.length > 0) {
+						next = translatedPending.shift();
+						isTranslated = true;
+					} else if (nativePending.length > 0) {
+						next = nativePending.shift();
+					} else {
+						break;
+					}
+
+					activeTotal += 1;
+					if (isTranslated) activeTranslated += 1;
+
+					runWorker(next).finally(() => {
+						activeTotal -= 1;
+						if (isTranslated) activeTranslated -= 1;
+						dispatch();
+					});
+				}
+
+				if (
+					activeTotal === 0 &&
+					translatedPending.length === 0 &&
+					nativePending.length === 0
+				) {
+					resolveAll();
+				}
+			};
+
+			dispatch();
 		});
-		await Promise.all(workers);
 
 		const results = [];
 		for (const output of outputs) {

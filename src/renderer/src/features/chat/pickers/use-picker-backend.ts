@@ -273,14 +273,7 @@ export async function runSessionCommand(
 				confirmedByFrame: true,
 			};
 		}
-		// A lost reply can follow an accepted mutation. Keep that disposition
-		// separate from an acknowledged rejection; never replay the command
-		// or turn the old backend's unavailable sentence into proof of failure.
-		const unconfirmed =
-			!(error instanceof DesktopControlError) ||
-			error.code === "runtime_busy" ||
-			error.status === null ||
-			error.status >= 500;
+		const unconfirmed = isSessionCommandUnconfirmed(error);
 		const result: PickerResult = {
 			tone: unconfirmed ? "warning" : "error",
 			text: unconfirmed
@@ -299,6 +292,17 @@ export async function runSessionCommand(
 		};
 		return { outcome: null, result, unconfirmed };
 	}
+}
+
+// A lost reply can follow an accepted mutation. Neither a picker nor a slash
+// input should offer the old command back as if the owner declined it.
+export function isSessionCommandUnconfirmed(error: unknown): boolean {
+	return (
+		!(error instanceof DesktopControlError) ||
+		error.code === "runtime_busy" ||
+		error.status === null ||
+		error.status >= 500
+	);
 }
 
 /**

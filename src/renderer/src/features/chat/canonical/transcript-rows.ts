@@ -159,9 +159,8 @@ type TurnSpan = {
  * module says it ended, and this is that copy fixed.
  *
  * WHY "NOTHING HAS RUN YET", which the vocabulary arm alone cannot cover. A
- * conversation OPENS with harness prefix rows — `system_prefix`, `selected_model`,
- * `session_mcp_unavailable` — that paint but are not `user` rows and are NOT
- * boundaries (an info-level `custom` is not terminal). The first of them opened
+ * conversation can OPEN with a visible harness notice, such as `session_mcp_recovery`,
+ * that is neither a `user` row nor a boundary (an info-level `custom` is not terminal). The first of them opened
  * the run with `openingUserIndex: null`, so EVERY fresh conversation's first user
  * message steered into a head-cut run that held nothing. A steer is a message to
  * an agent that is WORKING; a run that opens off a non-user row and holds no work

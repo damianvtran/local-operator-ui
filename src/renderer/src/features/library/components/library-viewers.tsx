@@ -21,7 +21,9 @@ import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 
 import { SoundPlayer } from "@features/chat/canonical/sound-player";
 import { probeLocalFile } from "@features/chat/components/canvas/file-freshness";
+import { ReadOnlyCanvasText } from "@features/chat/components/canvas/read-only-canvas-text";
 import { WysiwygMarkdownEditor } from "@features/chat/components/canvas/wysiwyg-markdown-editor";
+import "@features/chat/components/markdown.css";
 import type { CanvasDocument } from "@features/chat/types/canvas";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
@@ -636,47 +638,35 @@ const MarkdownAssetView: FC<{
 	}
 	if (document) {
 		return (
-			<div
-				data-lo-pane-edge-cues
-				className="min-h-0 flex-1 overflow-y-auto bg-sunken"
-			>
-				{/* The centered reading column is Library chrome; the shared editor
-				    inside it is untouched, so Canvas keeps the same component and
-				    save semantics. Expanded, the wrapper gives up its cap AND the
-				    editor takes `measure="fill"`: the 640px cap that component
-				    carries for the Canvas would otherwise still narrow the file. */}
-				<div
-					className={cn(
-						"mx-auto flex w-full flex-col gap-4 px-6 py-8",
-						expanded ? "max-w-none" : "max-w-[760px]",
-					)}
-				>
-					{/*
-					 * THE BODY OWNS THE TITLE. A markdown document's first block is
-					 * usually its H1, so a second heading here would repeat it. This
-					 * line says where the file lives; the editor below renders the
-					 * document's own title in its own rhythm.
-					 */}
-					<p className="text-meta text-ink-dim">
-						{t("ui.library.preview.breadcrumb", { name: document.title })}
-					</p>
-					<WysiwygMarkdownEditor
-						document={document}
-						measure={expanded ? "fill" : "reading"}
-					/>
-				</div>
+			<div className="flex min-h-0 flex-1 flex-col">
+				{/* Blended into the preview inset with no extra box or outer scroller:
+				    the shared WYSIWYG owns the single scroller, reading measure, and
+				    autosave buffer directly. */}
+				<WysiwygMarkdownEditor
+					document={document}
+					measure={expanded ? "fill" : "reading"}
+					surface="transparent"
+				/>
 			</div>
 		);
 	}
 	return (
-		<div data-lo-pane-edge-cues className="min-h-0 flex-1 overflow-y-auto p-5">
+		<div
+			data-lo-pane-edge-cues=""
+			className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+		>
 			<div
-				className={cn("mx-auto", expanded ? "max-w-[980px]" : "max-w-[720px]")}
+				className={cn(
+					"mx-auto w-full",
+					expanded ? "max-w-[980px]" : "max-w-3xl",
+				)}
 			>
 				<p className="mb-4 text-meta text-ink-muted">
 					{t("ui.library.preview.read_only_markdown")}
 				</p>
-				<div className="prose-lo max-w-none text-body text-ink">
+				<div
+					className={cn("lo-markdown max-w-none text-ink", USER_CONTENT_CLASS)}
+				>
 					<ReactMarkdown remarkPlugins={[remarkGfm, remarkTableHtml]}>
 						{text}
 					</ReactMarkdown>
@@ -694,15 +684,19 @@ const TextViewer: FC<{
 	mtimeMs: number | null;
 }> = ({ asset, expanded, revision, mtimeMs }) => {
 	const { bytes, error, loading } = useAssetContent(asset, revision);
+	const text = useMemo(
+		() =>
+			bytes ? new TextDecoder("utf-8", { fatal: false }).decode(bytes) : null,
+		[bytes],
+	);
 	if (loading) return <Loading />;
-	if (error || !bytes)
+	if (error || text === null)
 		return (
 			<Failure
 				detail={error || t("ui.library.errors.empty_bytes")}
 				asset={asset}
 			/>
 		);
-	const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 	if (asset.kind === "markdown") {
 		return (
 			<MarkdownAssetView
@@ -714,21 +708,24 @@ const TextViewer: FC<{
 			/>
 		);
 	}
-	/*
-	 * FULL WIDTH, AND THE KIND'S OWN WRAPPING. Prose wraps; code does not — a
-	 * wrapped line in a code viewer is a line the reader can no longer count, so
-	 * it keeps `pre` and scrolls sideways instead.
-	 */
+	if (asset.kind === "code") {
+		return (
+			<ReadOnlyCanvasText
+				text={text}
+				fileName={asset.derived_name || asset.name}
+				privateContent
+				tabStop
+				searchable
+			/>
+		);
+	}
 	return (
 		<pre
-			data-lo-pane-edge-cues
+			data-lo-pane-edge-cues=""
 			className={cn(
-				"min-h-0 w-full flex-1 overflow-auto p-4 font-mono text-mono-sm text-ink",
+				"min-h-0 w-full flex-1 overflow-auto whitespace-pre-wrap break-words px-6 py-5 font-mono text-mono-sm text-ink",
 				// A library file's text is user content (review round 1, Q2).
 				USER_CONTENT_CLASS,
-				asset.kind === "code"
-					? "whitespace-pre"
-					: "whitespace-pre-wrap break-words",
 			)}
 		>
 			{text}
@@ -736,7 +733,7 @@ const TextViewer: FC<{
 	);
 };
 
-/** Spreadsheets: a read-only table from the first sheet (CSV/XLSX/ODS). */
+/** Spreadsheets: a read-only multi-sheet table (CSV/XLSX/ODS). */
 const SpreadsheetViewer: FC<{
 	asset: DesktopLibraryAsset;
 	revision: number;
@@ -750,121 +747,227 @@ const SpreadsheetViewer: FC<{
 				asset={asset}
 			/>
 		);
-	return <SpreadsheetTable asset={asset} bytes={bytes} />;
+	return <SpreadsheetTable key={asset.id} asset={asset} bytes={bytes} />;
 };
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
 
+/**
+ * Bijective base-26 spreadsheet column label (0 -> A, 25 -> Z, 26 -> AA, ...).
+ * Exported so unit tests can pin the wrap boundary beyond column 26.
+ */
+export function excelColumnName(index: number): string {
+	let n = index;
+	let label = "";
+	while (n >= 0) {
+		label = String.fromCharCode(65 + (n % 26)) + label;
+		n = Math.floor(n / 26) - 1;
+	}
+	return label;
+}
+
 const SpreadsheetTable: FC<{
 	asset: DesktopLibraryAsset;
 	bytes: Uint8Array;
 }> = ({ asset, bytes }) => {
-	// `xlsx` is already a dependency for the canvas spreadsheet viewer, and it
-	// reads CSV/TSV/ODS/XLSX from bytes with no path.
-	const sheets = (() => {
+	useI18nLocale();
+	// `xlsx` reads CSV/TSV/ODS/XLSX from bytes with no path. Memoize on `bytes`
+	// so parent re-renders or file-watch ticks never re-parse the workbook on the
+	// main thread.
+	const workbook = useMemo(() => {
 		try {
-			const workbook = XLSX.read(bytes, { type: "array" });
-			const first = workbook.SheetNames[0];
-			if (!first) return null;
-			const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[first], {
-				header: 1,
-				raw: false,
-				defval: "",
-			});
-			return { name: first, rows: rows as unknown[][] };
+			const parsed = XLSX.read(bytes, { type: "array" });
+			return parsed.SheetNames.length > 0 ? parsed : null;
 		} catch {
 			return null;
 		}
-	})();
-	if (!sheets)
+	}, [bytes]);
+	const [activeSheet, setActiveSheet] = useState(0);
+	const tabListRef = useRef<HTMLDivElement>(null);
+
+	const safeSheetIndex =
+		workbook && activeSheet < workbook.SheetNames.length ? activeSheet : 0;
+	const activeSheetName = workbook?.SheetNames[safeSheetIndex] ?? "";
+
+	const sheetRows = useMemo(() => {
+		if (!workbook || !activeSheetName) return null;
+		const sheet = workbook.Sheets[activeSheetName];
+		if (!sheet) return null;
+		try {
+			return XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+				header: 1,
+				raw: false,
+				defval: "",
+			}) as unknown[][];
+		} catch {
+			return null;
+		}
+	}, [workbook, activeSheetName]);
+
+	if (!workbook || !sheetRows)
 		return (
 			<Failure
 				detail={t("ui.library.preview.sheet_unreadable")}
 				asset={asset}
 			/>
 		);
-	const rows = sheets.rows.slice(0, MAX_ROWS);
-	const truncated = sheets.rows.length > MAX_ROWS;
+
+	const rows = sheetRows.slice(0, MAX_ROWS);
+	const truncated = sheetRows.length > MAX_ROWS;
+	const colCount = Math.min(
+		MAX_COLS,
+		rows.reduce((max, row) => Math.max(max, row.length), 0),
+	);
+	const hasMultipleSheets = workbook.SheetNames.length > 1;
+	const sheetTabId = (index: number) =>
+		`library-sheet-tab-${asset.id}-${index}`; // i18n: ignore opaque DOM id
+	const sheetPanelId = `library-sheet-panel-${asset.id}`; // i18n: ignore opaque DOM id
+
+	const selectAndFocusTab = (index: number) => {
+		setActiveSheet(index);
+		const tabs =
+			tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+		tabs?.[index]?.focus();
+	};
+
+	const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+		if (!hasMultipleSheets) return;
+		const count = workbook.SheetNames.length;
+		const isRtl =
+			typeof window !== "undefined" &&
+			tabListRef.current &&
+			window.getComputedStyle(tabListRef.current).direction === "rtl";
+		const nextKey = isRtl ? "ArrowLeft" : "ArrowRight";
+		const prevKey = isRtl ? "ArrowRight" : "ArrowLeft";
+		if (event.key === nextKey) {
+			event.preventDefault();
+			selectAndFocusTab((safeSheetIndex + 1) % count);
+		} else if (event.key === prevKey) {
+			event.preventDefault();
+			selectAndFocusTab((safeSheetIndex - 1 + count) % count);
+		} else if (event.key === "Home") {
+			event.preventDefault();
+			selectAndFocusTab(0);
+		} else if (event.key === "End") {
+			event.preventDefault();
+			selectAndFocusTab(count - 1);
+		}
+	};
+
 	return (
-		<div data-lo-pane-edge-cues className="min-h-0 flex-1 overflow-auto p-2">
-			{/*
-			 * CONTENT-SIZED COLUMNS, AND THE PANE SCROLLS. A `w-full` table with a
-			 * `max-w-60 truncate` on every cell squeezed forty columns into the pane
-			 * and hid the text behind ellipses (operator: the spreadsheet did not use
-			 * the space it had). `w-max min-w-full` lets each column take its
-			 * content's width — never narrower than the pane — and the wrapper's
-			 * horizontal scroll is where a wide sheet belongs.
-			 */}
-			<table className="w-max min-w-full border-collapse text-meta">
-				<thead>
-					<tr>
-						<th
-							/*
-							 * THE LIBRARY'S COLUMN STRIP IS NOT A BAND, and it must
-							 * not be turned into one.
-							 *
-							 * The Files tab's section headers were a 5% ink wash
-							 * over the rows scrolling beneath them, so a file name
-							 * read through the `Images 86` label. This header was
-							 * never that: it carries `bg-sunken`, an OPAQUE role fill
-							 * with no glass opt-in, so the sheet's rows are hidden
-							 * behind it outright. Measured on the running app, the
-							 * pre-change paint shows no row content through the
-							 * strip at all; a translucent band here would show
-							 * `row-008` under the `A` column label - text over
-							 * text, which is the seam the glass model says a
-							 * translucent sticky header creates.
-							 *
-							 * So the Library keeps its own answer, and the shared
-							 * plane (`data-glass-plane="band-backdrop"`) is for the
-							 * bands that actually need isolating. The two families
-							 * are different cases, and the census measured them
-							 * as such.
-							 */
-							className="sticky top-0 bg-sunken px-2 py-1 text-start text-ink-muted"
-						>
-							#
-						</th>
-						{(rows[0] ?? []).slice(0, MAX_COLS).map((_, index) => (
-							<th
-								// biome-ignore lint/suspicious/noArrayIndexKey: a column is its index.
-								key={index}
-								className="sticky top-0 border-b border-hairline bg-sunken px-2 py-1 text-start font-medium text-ink-muted"
+		<div className="flex min-h-0 flex-1 flex-col">
+			{hasMultipleSheets && (
+				<div
+					ref={tabListRef}
+					role="tablist"
+					aria-label={t("ui.library.kind.spreadsheet")}
+					data-library-sheet-tabs=""
+					onKeyDown={handleTabListKeyDown}
+					className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 py-1.5"
+				>
+					{workbook.SheetNames.map((name, index) => {
+						const selected = index === safeSheetIndex;
+						return (
+							<button
+								key={name}
+								id={sheetTabId(index)}
+								type="button"
+								role="tab"
+								tabIndex={selected ? 0 : -1}
+								aria-selected={selected}
+								aria-controls={sheetPanelId}
+								data-library-sheet-tab={name}
+								onClick={() => setActiveSheet(index)}
+								className={cn(
+									"h-7 shrink-0 rounded-sm px-2.5 text-meta font-medium transition-colors duration-fast",
+									selected
+										? "bg-elevated text-ink"
+										: "text-ink-muted hover:bg-row-hover hover:text-ink",
+								)}
 							>
-								{String.fromCharCode(65 + (index % 26))}
+								{name}
+							</button>
+						);
+					})}
+				</div>
+			)}
+			<div
+				id={sheetPanelId}
+				role={hasMultipleSheets ? "tabpanel" : undefined}
+				aria-labelledby={
+					hasMultipleSheets ? sheetTabId(safeSheetIndex) : undefined
+				}
+				data-lo-pane-edge-cues="bottom"
+				className="min-h-0 flex-1 overflow-auto px-3 pb-2"
+			>
+				{/*
+				 * CONTENT-SIZED COLUMNS, AND THE PANE SCROLLS. A `w-full` table with a
+				 * `max-w-60 truncate` on every cell squeezed forty columns into the pane
+				 * and hid the text behind ellipses (operator: the spreadsheet did not use
+				 * the space it had). `w-max min-w-full` lets each column take its
+				 * content's width — never narrower than the pane — and the wrapper's
+				 * horizontal scroll is where a wide sheet belongs.
+				 */}
+				<table className="w-max min-w-full border-collapse text-meta">
+					<thead>
+						<tr>
+							<th
+								/*
+								 * THE LIBRARY'S COLUMN STRIP IS NOT A BAND, and it must
+								 * not be turned into one. It carries `bg-sunken`, an OPAQUE
+								 * role fill with no glass opt-in, so scrolling rows stay
+								 * cleanly occluded beneath the sticky header.
+								 */
+								className="sticky top-0 border-b border-hairline bg-sunken px-2.5 py-1.5 text-end font-medium text-ink-dim"
+							>
+								#
 							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{rows.map((row, rowIndex) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: a row is its index.
-						<tr key={rowIndex} className="odd:bg-canvas">
-							<td className="px-2 py-1 text-right tabular-nums text-ink-dim">
-								{rowIndex + 1}
-							</td>
-							{row.slice(0, MAX_COLS).map((cell, cellIndex) => (
-								<td
-									// biome-ignore lint/suspicious/noArrayIndexKey: a cell is its column index.
-									key={cellIndex}
-									className="whitespace-nowrap border-b border-hairline px-2 py-1 font-mono text-ink"
+							{Array.from({ length: colCount }, (_, index) => (
+								<th
+									// biome-ignore lint/suspicious/noArrayIndexKey: a column is its index.
+									key={index}
+									className="sticky top-0 border-b border-hairline bg-sunken px-3 py-1.5 text-start font-medium text-ink-muted"
 								>
-									{String(cell ?? "")}
-								</td>
+									{excelColumnName(index)}
+								</th>
 							))}
 						</tr>
-					))}
-				</tbody>
-			</table>
-			{truncated && (
-				<p className="px-2 py-2 text-meta text-ink-dim">
-					{t("ui.library.preview.sheet_truncated")}
-				</p>
-			)}
-			<p className="px-2 py-2 text-meta text-ink-dim">
-				{t("ui.library.preview.sheet_name", { name: sheets.name })}
-			</p>
+					</thead>
+					<tbody>
+						{rows.map((row, rowIndex) => (
+							<tr
+								// biome-ignore lint/suspicious/noArrayIndexKey: a row is its index.
+								key={rowIndex}
+								className="hover:bg-row-hover"
+							>
+								<td className="border-b border-hairline/70 px-2.5 py-1.5 text-end tabular-nums text-ink-dim">
+									{rowIndex + 1}
+								</td>
+								{Array.from({ length: colCount }, (_, cellIndex) => (
+									<td
+										// biome-ignore lint/suspicious/noArrayIndexKey: a cell is its column index.
+										key={cellIndex}
+										className="whitespace-nowrap border-b border-hairline/70 px-3 py-1.5 font-mono text-ink"
+									>
+										{String(row[cellIndex] ?? "")}
+									</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				</table>
+				{truncated && (
+					<p className="px-2 py-2 text-meta text-ink-dim">
+						{t("ui.library.preview.sheet_truncated")}
+					</p>
+				)}
+				{!hasMultipleSheets && (
+					<p className="px-2 py-2 text-meta text-ink-dim">
+						{t("ui.library.preview.sheet_name", { name: activeSheetName })}
+					</p>
+				)}
+			</div>
 		</div>
 	);
 };

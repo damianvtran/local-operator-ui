@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "Volver al padre",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, one {{count, number, ::group-off} hijo} many {{count, number, ::group-off} de hijos} other {{count, number, ::group-off} hijos}}",
 	"ui.canvas.right_strip.empty_title": "No hay pestañas abiertas en el espacio de trabajo",
-	"ui.canvas.right_strip.empty_detail": "Abre un archivo, una terminal, una pestaña del navegador o un subagente desde el menú + o la conversación."
+	"ui.canvas.right_strip.empty_detail": "Abre un archivo, una terminal, una pestaña del navegador o un subagente desde el menú + o la conversación.",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "Código en línea (Ctrl+E)",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "Separador"
 }

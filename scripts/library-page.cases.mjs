@@ -42,6 +42,9 @@ for (const name of ["Event", "CustomEvent", "MouseEvent", "KeyboardEvent"]) {
 	globalThis[name] = dom.window[name];
 }
 dom.window.Element.prototype.scrollIntoView = () => {};
+/* JSDOM omits execCommand/queryCommandState, which WysiwygMarkdownEditor calls on focus/selection changes. */
+dom.window.document.queryCommandState = () => false;
+dom.window.document.queryCommandValue = () => "";
 globalThis.localStorage = dom.window.localStorage;
 globalThis.sessionStorage = dom.window.sessionStorage;
 const RESIZE_OBSERVERS = [];
@@ -153,7 +156,12 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { LibraryPage } from "./src/renderer/src/features/library/components/library-page";
+import {
+	LibraryPage,
+	resetLibraryViewMemory,
+} from "./src/renderer/src/features/library/components/library-page";
+import { clearLibraryMediaCache } from "./src/renderer/src/features/library/hooks/library-media-cache";
+export { clearLibraryMediaCache, resetLibraryViewMemory };
 export { filterAssets, NO_LIBRARY_FILTERS } from "./src/renderer/src/features/library/library-model";
 export * as locale from "./src/i18n/locale";
 
@@ -221,6 +229,10 @@ const muiStubPath = new URL(
 	`./_library-page-mui-${process.pid}.mjs`,
 	import.meta.url,
 );
+const codeMirrorStubPath = new URL(
+	`./_library-page-cm-${process.pid}.mjs`,
+	import.meta.url,
+);
 await writeFile(
 	muiStubPath,
 	`export const createTheme = (options) => options;
@@ -228,40 +240,67 @@ await writeFile(
 	export const useTheme = () => ({});
 	export const alpha = (colour) => colour;`,
 );
+/*
+ * `@uiw/react-codemirror` ships extensionless relative ESM imports inside its
+ * `esm/index.js` (`./useCodeMirror`), which Node's strict ESM loader rejects
+ * when `packages: "external"` leaves it unbundled. Stub it to a `<pre>` like
+ * `scripts/remote-viewers-round2.test.mjs` does for the same reason.
+ */
+await writeFile(
+	codeMirrorStubPath,
+	`import { createElement } from "react";
+	export default (props) => createElement("pre", { "data-cm": "" }, props.value);`,
+);
 
-const bundle = await build({
-	stdin: {
-		contents: ENTRY,
-		resolveDir: process.cwd(),
-		sourcefile: "library-page.mjs",
-	},
-	bundle: true,
-	format: "esm",
-	platform: "node",
-	packages: "external",
-	define: { "import.meta.env": "{}" },
-	jsx: "automatic",
-	alias: {
-		"@shared": `${process.cwd()}/src/renderer/src/shared`,
-		"@features": `${process.cwd()}/src/renderer/src/features`,
-		"@features/chat/components/chat-sidebar": `${process.cwd()}/scripts/library-test-stubs/chat-sidebar.ts`,
-		"@shared/components/common/chat-layout": `${process.cwd()}/scripts/library-test-stubs/chat-layout.ts`,
-		"@mui/material/styles": muiStubPath.pathname,
-		"@assets": `${process.cwd()}/src/renderer/src/assets`,
-	},
-	loader: { ".css": "empty", ".png": "dataurl", ".svg": "dataurl" },
-	write: false,
-});
 const bundlePath = new URL(
 	`./_library-page-${process.pid}.mjs`,
 	import.meta.url,
 );
-await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { mountLibrary, filterAssets, NO_LIBRARY_FILTERS, locale } = await import(
-	bundlePath.href
-);
-await unlink(bundlePath);
-await unlink(muiStubPath);
+let mountLibrary;
+let filterAssets;
+let NO_LIBRARY_FILTERS;
+let locale;
+let clearLibraryMediaCache;
+let resetLibraryViewMemory;
+try {
+	const bundle = await build({
+		stdin: {
+			contents: ENTRY,
+			resolveDir: process.cwd(),
+			sourcefile: "library-page.mjs",
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		packages: "external",
+		define: { "import.meta.env": "{}" },
+		jsx: "automatic",
+		alias: {
+			"@shared": `${process.cwd()}/src/renderer/src/shared`,
+			"@features": `${process.cwd()}/src/renderer/src/features`,
+			"@features/chat/components/chat-sidebar": `${process.cwd()}/scripts/library-test-stubs/chat-sidebar.ts`,
+			"@shared/components/common/chat-layout": `${process.cwd()}/scripts/library-test-stubs/chat-layout.ts`,
+			"@mui/material/styles": muiStubPath.pathname,
+			"@uiw/react-codemirror": codeMirrorStubPath.pathname,
+			"@assets": `${process.cwd()}/src/renderer/src/assets`,
+		},
+		loader: { ".css": "empty", ".png": "dataurl", ".svg": "dataurl" },
+		write: false,
+	});
+	await writeFile(bundlePath, bundle.outputFiles[0].text);
+	({
+		mountLibrary,
+		filterAssets,
+		NO_LIBRARY_FILTERS,
+		locale,
+		clearLibraryMediaCache,
+		resetLibraryViewMemory,
+	} = await import(bundlePath.href));
+} finally {
+	await unlink(bundlePath).catch(() => {});
+	await unlink(muiStubPath).catch(() => {});
+	await unlink(codeMirrorStubPath).catch(() => {});
+}
 
 const NOW = new Date(2026, 9, 18, 12, 0, 0).getTime();
 
@@ -550,6 +589,24 @@ const desktopRequest = async (request) => {
 	if (request.op === "library.tags") {
 		return { status: 200, body: { result: [tag("t1", "finance")] } };
 	}
+	if (request.op === "library.tags.create") {
+		return {
+			status: 200,
+			body: { result: tag(`t_${request.name}`, request.name) },
+		};
+	}
+	if (request.op === "library.tags.assign") {
+		const row = ANSWER.rows.find((entry) => entry.id === request.id);
+		if (!row) return { status: 404, body: { detail: "missing" } };
+		const next = {
+			...row,
+			tags: (request.tags ?? []).map((id) => tag(id, id.replace(/^t_/, ""))),
+		};
+		ANSWER.rows = ANSWER.rows.map((entry) =>
+			entry.id === request.id ? next : entry,
+		);
+		return { status: 200, body: { result: next } };
+	}
 	if (request.op === "sessions.create") {
 		if (ANSWER.createGate) await ANSWER.createGate;
 		return {
@@ -697,6 +754,8 @@ const waitFor = async (predicate, rounds = 120) => {
 const MOUNTED = [];
 
 const mount = async (nowMs = NOW) => {
+	clearLibraryMediaCache();
+	resetLibraryViewMemory();
 	const container = document.createElement("div");
 	document.body.append(container);
 	let root;
@@ -827,7 +886,17 @@ test("the header sizes to its tracks and the building row stays above the result
 		assert.equal(headings[0].textContent, "Library");
 		assert.ok(headings[0].classList.contains("sr-only"));
 		assert.ok(header.querySelector("[data-library-search]"));
-		assert.equal(header.querySelectorAll("button[aria-pressed]").length, 2);
+		assert.ok(header.querySelector("[data-library-category-tabs]"));
+		assert.ok(header.querySelector("[data-library-filters-trigger]"));
+		assert.equal(
+			header.querySelectorAll("[data-library-view-toggle] button[aria-pressed]")
+				.length,
+			2,
+		);
+		assert.ok(
+			header.querySelector("[data-library-librarian-track]"),
+			"the inline Librarian slot is reserved even while its status loads",
+		);
 
 		/* The clipped semantic heading must not add a visual track. */
 		const visibleTracks = [...header.children].filter(
@@ -837,20 +906,9 @@ test("the header sizes to its tracks and the building row stays above the result
 			child.className.split(CLASS_TOKENS),
 		);
 		assert.equal(
-			tracks.filter((classes) => classes.includes("h-12")).length,
-			1,
-		);
-		assert.equal(
-			tracks.filter((classes) => classes.includes("min-h-8")).length,
-			1,
-		);
-		assert.equal(
 			tracks.filter((classes) => classes.includes("min-h-10")).length,
 			1,
-		);
-		assert.ok(
-			header.querySelector("[data-library-librarian-track]"),
-			"the 40px Librarian track is reserved even while its row is empty",
+			"one quiet primary toolbar row",
 		);
 		assert.equal(tracks.filter((classes) => classes.includes("h-4")).length, 1);
 		for (const child of visibleTracks) {
@@ -952,17 +1010,26 @@ test("a failed refetch keeps the painted rows and warns inline", async () => {
 	ANSWER.failList = null;
 });
 
-test("the header shares the results' single canvas-content glass region", async () => {
+test("the blended inset shares one canvas glass region with no data-glass-split cutout (D1)", async () => {
 	ANSWER.rows = ROWS;
 	const { container, root } = await mount();
+	const page = container.querySelector("[data-library-page]");
 	const header = container.querySelector("[data-library-header]");
 	const results = container.querySelector("[data-library-results]");
-	const region = header.closest('[data-glass-region="canvas-content"]');
-	assert.ok(region, "the header is inside a canvas-content region");
 	assert.equal(
-		results.closest('[data-glass-region="canvas-content"]'),
-		region,
-		"the header and the results paint from the same region",
+		page.hasAttribute("data-glass-split"),
+		false,
+		"blended inset never sets data-glass-split (which would clear canvas-backing under the dock)",
+	);
+	assert.equal(
+		page.getAttribute("data-glass-region"),
+		"canvas",
+		"the page root marks the single canvas glass region",
+	);
+	assert.equal(
+		header.closest('[data-glass-region="canvas-content"]'),
+		null,
+		"no nested canvas-content region duplicates the canvas glass wash",
 	);
 	assert.equal(
 		results.hasAttribute("data-glass-region"),
@@ -977,12 +1044,12 @@ test("the Librarian track is reserved while its status loads", async () => {
 	ANSWER.librarianHang = true;
 	const { container, root } = await mount();
 	const track = container.querySelector("[data-library-librarian-track]");
-	assert.ok(track, "the reserved track renders before the status answers");
-	assert.ok(track.className.split(CLASS_TOKENS).includes("min-h-10"));
+	assert.ok(track, "the reserved slot renders before the status answers");
+	assert.ok(track.className.split(CLASS_TOKENS).includes("min-w-8"));
 	assert.equal(
 		container.querySelector("[data-library-librarian]"),
 		null,
-		"the row itself still waits for the status",
+		"the pill itself still waits for the status",
 	);
 	ANSWER.librarianHang = false;
 	ANSWER.releaseLibrarian?.();
@@ -1026,23 +1093,15 @@ test("a failed next page stays on the load-more surface, not the top warning", a
 	ANSWER.failNextPage = false;
 });
 
-test("the rail renders as the page row's first column at 1380px", async () => {
+test("the blended inset drops the left rail and empty right dock at 1380px", async () => {
 	ANSWER.rows = ROWS;
 	Object.defineProperty(dom.window, "innerWidth", {
 		configurable: true,
 		value: 1380,
 	});
 	const original = dom.window.Element.prototype.getBoundingClientRect;
-	/*
-	 * A scoped width shim, not a layout engine. `useWorkspaceWidth` reads the
-	 * page root's rect and jsdom reports 0 for every element; returning a width
-	 * for the one node that carries `data-glass-split` makes the real
-	 * `railVisible` conditional render. No observer is involved, and the
-	 * assertions below stay boolean so a failure never serialises a DOM node.
-	 * The rail's top/bottom geometry is measured from Storybook frames.
-	 */
 	dom.window.Element.prototype.getBoundingClientRect = function () {
-		if (this.hasAttribute?.("data-glass-split")) {
+		if (this.hasAttribute?.("data-library-page")) {
 			return {
 				width: 1380,
 				height: 900,
@@ -1059,15 +1118,23 @@ test("the rail renders as the page row's first column at 1380px", async () => {
 	};
 	try {
 		const { container, root } = await mount();
-		const rail = container.querySelector("[data-library-rail]");
-		assert.ok(rail, "the rail renders at 1380px");
-		assert.ok(
-			rail.parentElement?.hasAttribute("data-glass-split"),
-			"the rail is a child of the page row",
+		assert.equal(
+			container.querySelector("[data-library-rail]"),
+			null,
+			"no 192px left filter rail is mounted",
+		);
+		assert.equal(
+			container.querySelector("[data-library-dock]"),
+			null,
+			"no empty 448px right placeholder dock mounts before selection",
 		);
 		assert.ok(
-			rail.nextElementSibling?.querySelector("[data-library-header]") !== null,
-			"the header is in the column right of the rail",
+			container.querySelector("[data-library-category-tabs]"),
+			"horizontal category tabs render in the top toolbar",
+		);
+		assert.ok(
+			container.querySelector("[data-library-filters-trigger]"),
+			"compact Filters popover trigger renders in the top toolbar",
 		);
 		await act(async () => root.unmount());
 	} finally {
@@ -1086,7 +1153,7 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 	let workspaceWidth = 1380;
 	const original = dom.window.Element.prototype.getBoundingClientRect;
 	dom.window.Element.prototype.getBoundingClientRect = function () {
-		if (this.hasAttribute?.("data-glass-split")) {
+		if (this.hasAttribute?.("data-library-page")) {
 			return {
 				width: workspaceWidth,
 				height: 900,
@@ -1106,7 +1173,7 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 		await act(async () => {
 			for (const observer of RESIZE_OBSERVERS) {
 				for (const target of observer.targets) {
-					if (target.hasAttribute?.("data-glass-split")) {
+					if (target.hasAttribute?.("data-library-page")) {
 						observer.callback([{ contentRect: { width } }], observer);
 					}
 				}
@@ -1118,7 +1185,7 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 		const mounted = await mount();
 		await act(async () =>
 			mounted.container
-				.querySelector('[data-library-card-id="la_0000000000000011"] button')
+				.querySelector('[data-library-card-id="la_0000000000000011"] > button')
 				?.click(),
 		);
 		await flush(8);
@@ -1163,7 +1230,9 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 		assert.ok(search?.parentElement?.className.includes("min-w-0"));
 		const toolbar = container.querySelector("[data-library-toolbar]");
 		const sort = [...(toolbar?.querySelectorAll("button") ?? [])].find(
-			(button) => button.textContent === "Sort",
+			(button) =>
+				button.textContent?.includes("Sort") ||
+				button.getAttribute("aria-label")?.startsWith("Sort"),
 		);
 		assert.ok(sort?.className.includes("shrink-0"));
 		assert.ok(
@@ -1191,7 +1260,7 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 		assert.equal(container.querySelector("[data-library-dock]"), null);
 		await act(async () =>
 			container
-				.querySelector('[data-library-card-id="la_0000000000000011"] button')
+				.querySelector('[data-library-card-id="la_0000000000000011"] > button')
 				?.click(),
 		);
 		await flush(8);
@@ -1238,11 +1307,11 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 			);
 		});
 		assert.equal(dock.style.width, "720px");
-		await resizeWorkspace(1200);
-		assert.equal(dock.style.width, "688px");
-		assert.equal(separator.getAttribute("aria-valuemax"), "688");
-		assert.equal(separator.getAttribute("aria-valuenow"), "688");
-		await resizeWorkspace(1152);
+		await resizeWorkspace(1000);
+		assert.equal(dock.style.width, "680px");
+		assert.equal(separator.getAttribute("aria-valuemax"), "680");
+		assert.equal(separator.getAttribute("aria-valuenow"), "680");
+		await resizeWorkspace(960);
 		assert.equal(dock.style.width, "640px");
 		assert.equal(separator.getAttribute("aria-valuemax"), "640");
 		assert.equal(separator.getAttribute("aria-valuenow"), "640");
@@ -1304,7 +1373,7 @@ test("the dock resizes by keyboard and pointer, persists, and clamps to the work
 	}
 });
 
-test("the default listing is final artifacts and the rail switches to all inclusions", async () => {
+test("the default listing is final artifacts and the Filters popover switches to all inclusions", async () => {
 	ANSWER.rows = [
 		asset("la_0000000000000041", {
 			name: "Generated report",
@@ -1327,29 +1396,6 @@ test("the default listing is final artifacts and the rail switches to all inclus
 	];
 	ANSWER.allTotal = 4;
 	ANSWER.ops = [];
-	Object.defineProperty(dom.window, "innerWidth", {
-		configurable: true,
-		value: 1380,
-	});
-	const original = dom.window.Element.prototype.getBoundingClientRect;
-	/* Same scoped width shim as the rail case: the rail must render so its
-	 * Scope rows are clickable. No observer is involved. */
-	dom.window.Element.prototype.getBoundingClientRect = function () {
-		if (this.hasAttribute?.("data-glass-split")) {
-			return {
-				width: 1380,
-				height: 900,
-				top: 0,
-				left: 0,
-				right: 1380,
-				bottom: 900,
-				x: 0,
-				y: 0,
-				toJSON: () => ({}),
-			};
-		}
-		return original.call(this);
-	};
 	try {
 		const { container, root } = await mount();
 		const firstList = ANSWER.ops.find((op) => op.op === "library.list");
@@ -1362,18 +1408,27 @@ test("the default listing is final artifacts and the rail switches to all inclus
 		assert.ok(text(container).includes("Kept note"));
 		assert.equal(text(container).includes("Mentioned file"), false);
 		assert.equal(text(container).includes("Created scratch"), false);
-		const railButton = (label) =>
-			[...container.querySelectorAll("[data-library-rail] button")].find(
-				(button) => button.textContent?.trim().startsWith(label),
-			);
+
+		// Open the single compact Filters popover.
+		const trigger = container.querySelector("[data-library-filters-trigger]");
+		assert.ok(trigger, "Filters popover trigger is mounted");
+		await act(async () => trigger.click());
+		await flush(2);
+
+		const filterButton = (label) =>
+			[
+				...document.body.querySelectorAll(
+					"[data-library-filters-popover] button",
+				),
+			].find((button) => button.textContent?.trim().startsWith(label));
 		assert.equal(
-			railButton("Mentioned"),
+			filterButton("Mentioned"),
 			undefined,
 			"a zero-count source is hidden under final",
 		);
 
-		const scopeAll = railButton("All inclusions");
-		assert.ok(scopeAll, "the rail offers the all-inclusions scope");
+		const scopeAll = filterButton("All inclusions");
+		assert.ok(scopeAll, "the Filters popover offers the all-inclusions scope");
 		assert.ok(
 			scopeAll.textContent?.includes("4"),
 			"the all scope carries the catalog-wide total",
@@ -1386,21 +1441,19 @@ test("the default listing is final artifacts and the rail switches to all inclus
 		assert.equal(lastList?.scope, "all");
 		assert.ok(text(container).includes("Mentioned file"));
 		assert.ok(text(container).includes("Created scratch"));
-		const mentioned = railButton("Mentioned");
+		const mentioned = filterButton("Mentioned");
 		assert.ok(mentioned, "the all scope shows every source row");
 
-		/* m-3: the active source must survive the scope switch. An All ->
-		 * Final move preserves originGroup; hiding its zero-count row would
-		 * leave an empty grid with no visible cause. */
+		/* The active source survives All -> Final scope switches. */
 		await act(async () => mentioned.click());
 		await flush(4);
 		const scopedList = [...ANSWER.ops]
 			.filter((op) => op.op === "library.list")
 			.at(-1);
 		assert.equal(scopedList?.origin_group, "mentioned");
-		await act(async () => railButton("Final artifacts").click());
+		await act(async () => filterButton("Final artifacts").click());
 		await flush(4);
-		const activeMentioned = railButton("Mentioned");
+		const activeMentioned = filterButton("Mentioned");
 		assert.ok(
 			activeMentioned,
 			"the active source row stays visible when the scope empties it",
@@ -1414,7 +1467,7 @@ test("the default listing is final artifacts and the rail switches to all inclus
 		assert.equal(text(container).includes("Mentioned file"), false);
 		await act(async () => root.unmount());
 	} finally {
-		dom.window.Element.prototype.getBoundingClientRect = original;
+		sessionStorage.removeItem("library-filters");
 	}
 	ANSWER.allTotal = null;
 	ANSWER.rows = ROWS;
@@ -1661,24 +1714,29 @@ test("a send refusal keeps the draft and writes no link", async () => {
  * adverbial fragment ("il y a 2 h"), so the row may not keep a "le" that only
  * fits a date.
  */
-test("the Librarian row's age is rendered in the app language", async () => {
+test("the Librarian popover age is rendered in the app language", async () => {
 	ANSWER.rows = ROWS;
 	const twoHoursLater = 1_700_000_000_000 + 2 * 3_600_000;
 	locale.setLocale("en");
 	const { container, root } = await mount(twoHoursLater);
-	const row = () => container.querySelector("[data-library-librarian]");
-	await waitFor(() => row() !== null);
-	assert.match(text(row()), AGE_EN);
+	const trigger = () => container.querySelector("[data-library-librarian]");
+	await waitFor(() => trigger() !== null);
+	await act(async () => trigger().click());
+	await flush(2);
+	const popover = () =>
+		document.body.querySelector("[data-library-librarian-popover]");
+	await waitFor(() => popover() !== null);
+	assert.match(text(popover()), AGE_EN);
 	await act(async () => locale.setLocale("fr"));
 	assert.match(
-		text(row()),
+		text(popover()),
 		AGE_FR,
 		"the age fragment must be French too, not an English tail",
 	);
 	await act(async () => locale.setLocale("zh-CN"));
-	assert.match(text(row()), AGE_ZH_CN);
+	assert.match(text(popover()), AGE_ZH_CN);
 	await act(async () => locale.setLocale("en"));
-	assert.match(text(row()), AGE_EN, "and back again");
+	assert.match(text(popover()), AGE_EN, "and back again");
 	await act(async () => root.unmount());
 });
 
@@ -1863,9 +1921,9 @@ test("favourite paints at the press, survives a refetch, and filters the list", 
 		value: 1380,
 	});
 	const original = dom.window.Element.prototype.getBoundingClientRect;
-	// The rail case's scoped width shim: the dock and rail read a real rect.
+	// Scoped width shim: the dock reads the page root's real rect.
 	dom.window.Element.prototype.getBoundingClientRect = function () {
-		if (this.hasAttribute?.("data-glass-split")) {
+		if (this.hasAttribute?.("data-library-page")) {
 			return {
 				width: 1380,
 				height: 900,
@@ -1885,7 +1943,7 @@ test("favourite paints at the press, survives a refetch, and filters the list", 
 		const cardOf = (id) =>
 			container.querySelector(`[data-library-card-id="${id}"]`);
 		await act(async () =>
-			cardOf("la_0000000000000021")?.querySelector("button")?.click(),
+			cardOf("la_0000000000000021")?.querySelector(":scope > button")?.click(),
 		);
 		await flush(8);
 
@@ -1919,11 +1977,19 @@ test("favourite paints at the press, survives a refetch, and filters the list", 
 		assert.equal(updates.length, 1, "one press, one write");
 		assert.equal(updates[0].fields.favorite, true);
 
-		/* The refetch the filter causes must answer with the persisted field. */
-		const favorites = [...container.querySelectorAll("button")].find((node) =>
-			node.textContent?.includes("Favorites"),
+		/* Open Filters popover and activate Favorites; the refetch carries the persisted field. */
+		const filtersTrigger = container.querySelector(
+			"[data-library-filters-trigger]",
 		);
-		assert.ok(favorites, "the rail's Favorites row is reachable");
+		assert.ok(filtersTrigger, "the Filters popover trigger is reachable");
+		await act(async () => filtersTrigger.click());
+		await flush(2);
+		const favorites = [
+			...document.body.querySelectorAll(
+				"[data-library-filters-popover] button",
+			),
+		].find((node) => node.textContent?.includes("Favorites"));
+		assert.ok(favorites, "the Filters popover's Favorites option is reachable");
 		await act(async () => favorites.click());
 		await flush(10);
 		assert.ok(
@@ -2172,4 +2238,242 @@ test("a stream snapshot paints the persisted conversation below the asset", asyn
 	);
 	await act(async () => root.unmount());
 	ANSWER.stream = null;
+});
+
+test("active filter chips never render a no-op Final artifacts chip and Clear all resets Scope (D4)", async () => {
+	ANSWER.rows = ROWS;
+	ANSWER.requests = [];
+	const { container, root } = await mount();
+	try {
+		// Activate a category tab while scope stays default ("final").
+		const imagesTab = [
+			...container.querySelectorAll("[data-library-category-tabs] button"),
+		].find((btn) => btn.textContent?.includes("Images"));
+		assert.ok(imagesTab);
+		await act(async () => imagesTab.click());
+		await flush(6);
+
+		const chipsBar = container.querySelector("[data-library-active-chips]");
+		assert.ok(chipsBar, "active chips bar mounts when a category is selected");
+		assert.equal(
+			chipsBar.textContent.includes("Final artifacts"),
+			false,
+			"must never emit an undismissable no-op Scope: Final artifacts chip",
+		);
+
+		// Now switch Scope -> All inclusions via Filters popover.
+		const filtersTrigger = container.querySelector(
+			"[data-library-filters-trigger]",
+		);
+		await act(async () => filtersTrigger.click());
+		await flush(2);
+		const allInclusions = [
+			...document.body.querySelectorAll(
+				"[data-library-filters-popover] button",
+			),
+		].find((btn) => btn.textContent?.includes("All inclusions"));
+		assert.ok(allInclusions);
+		await act(async () => allInclusions.click());
+		await flush(6);
+		assert.ok(
+			container
+				.querySelector("[data-library-active-chips]")
+				?.textContent.includes("All inclusions"),
+			"Scope: All inclusions chip renders when scope is non-default",
+		);
+
+		// Click Clear all -> must also reset scope back to "final" and hide chips bar.
+		const clearAll = [
+			...container.querySelectorAll("[data-library-active-chips] button"),
+		].find((btn) => btn.textContent?.includes("Clear all"));
+		assert.ok(clearAll);
+		await act(async () => clearAll.click());
+		await flush(6);
+		assert.equal(
+			container.querySelector("[data-library-active-chips]"),
+			null,
+			"Clear all resets scope to final and clears the active chips bar completely",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		sessionStorage.removeItem("library-filters");
+	}
+});
+
+test("Escape closes Info Drawer first without closing preview, returns focus, and video facts label Duration (D8, M4)", async () => {
+	const video = asset("la_0000000000000099", {
+		name: "Launch teaser",
+		derived_name: "launch-teaser.mp4",
+		kind: "video",
+		category: "video",
+		width: 1920,
+		height: 1080,
+		duration_s: 45,
+		ref: {
+			type: "path",
+			path: "/Users/dana/launch-teaser.mp4",
+			display_path: "~/launch-teaser.mp4",
+			digest: null,
+			content_type: "video/mp4",
+		},
+		preview: { state: "ready", mime_type: "video/mp4", pages: null },
+	});
+	ANSWER.rows = [video];
+	const { container, root } = await mount();
+	try {
+		await flush(6);
+		const cardBtn = container.querySelector(
+			`[data-library-card-id="${video.id}"] > button`,
+		);
+		assert.ok(cardBtn, "video card mounts");
+		await act(async () => cardBtn.click());
+		await flush(8);
+		const toggle = container.querySelector("[data-library-info-toggle]");
+		assert.ok(toggle, "Info toggle mounts in preview header");
+		await act(async () => toggle.click());
+		await flush(4);
+
+		const drawer = container.querySelector("[data-library-info-drawer]");
+		assert.ok(drawer, "Info drawer opens");
+		assert.ok(
+			drawer.hasAttribute("data-lo-pane-edge-cues"),
+			"Info drawer exposes scroll edge cues",
+		);
+		assert.ok(
+			drawer.textContent.includes("Duration") &&
+				drawer.textContent.includes("0:45"),
+			"Video duration is labeled Duration (not Audio)",
+		);
+		assert.equal(
+			drawer.textContent.includes("Audio"),
+			false,
+			"Video asset Info drawer must not label duration as Audio",
+		);
+
+		// Press Escape: must close Info Drawer FIRST while keeping preview mounted.
+		await act(async () => {
+			document.body.dispatchEvent(
+				new dom.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await flush(4);
+		assert.equal(
+			container.querySelector("[data-library-info-drawer]"),
+			null,
+			"first Escape dismisses the Info drawer",
+		);
+		assert.ok(
+			container.querySelector("[data-library-preview]"),
+			"preview remains open after first Escape closes Info drawer",
+		);
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("assigning tags invalidates unfiltered library.list so Filters popover tag counts refresh (M1)", async () => {
+	const doc = asset("la_0000000000000091", { name: "Budget" });
+	ANSWER.rows = [doc];
+	ANSWER.requests = [];
+	const { container, root } = await mount();
+	try {
+		await flush(8);
+		const cardBtn = container.querySelector(
+			`[data-library-card-id="${doc.id}"] > button`,
+		);
+		assert.ok(cardBtn, "doc card mounts");
+		await act(async () => cardBtn.click());
+		await flush(8);
+		const listsBefore = ANSWER.requests.filter(
+			(req) => req.op === "library.list",
+		).length;
+
+		const toggle = container.querySelector("[data-library-info-toggle]");
+		await act(async () => toggle.click());
+		await flush(4);
+
+		const addTagBtn = [
+			...container.querySelectorAll("[data-library-info-drawer] button"),
+		].find((btn) => btn.textContent?.includes("Add a tag"));
+		assert.ok(addTagBtn, "Add a tag button reachable inside Info drawer");
+		await act(async () => addTagBtn.click());
+		await flush(2);
+		const tagInput = container.querySelector(
+			"[data-library-info-drawer] input",
+		);
+		assert.ok(tagInput);
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(
+				dom.window.HTMLInputElement.prototype,
+				"value",
+			).set;
+			setter.call(tagInput, "quarterly");
+			tagInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			tagInput.dispatchEvent(
+				new dom.window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+				}),
+			);
+		});
+		await flush(10);
+
+		const listsAfter = ANSWER.requests.filter(
+			(req) => req.op === "library.list",
+		).length;
+		assert.ok(
+			listsAfter > listsBefore,
+			`expected library.list refetch after tag assign on default view (before=${listsBefore}, after=${listsAfter})`,
+		);
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("scroll position restores when returning from standalone ?full=1 preview (M5)", async () => {
+	ANSWER.rows = ROWS;
+	const { container, root } = await mount();
+	try {
+		await flush(6);
+		const scroller = container.querySelector("[data-library-results]");
+		assert.ok(scroller);
+		scroller.scrollTop = 640;
+		await act(async () => {
+			scroller.dispatchEvent(new dom.window.Event("scroll"));
+		});
+		await flush(2);
+
+		// Open first asset in standalone mode (narrow default viewport -> standalone).
+		const cardBtn = container.querySelector(
+			`[data-library-card-id="${ROWS[0].id}"] > button`,
+		);
+		await act(async () => cardBtn.click());
+		await flush(6);
+		assert.equal(
+			container.querySelector("[data-library-results]"),
+			null,
+			"results unmounted in standalone preview",
+		);
+
+		// Navigate back via the standalone Back button -> scrollTop restores to 640.
+		const backBtn = container.querySelector(
+			'[data-library-preview] button[aria-label="Back to Library"]',
+		);
+		assert.ok(backBtn, "standalone Back button is mounted");
+		await act(async () => backBtn.click());
+		await flush(6);
+		const restoredScroller = container.querySelector("[data-library-results]");
+		assert.ok(restoredScroller, "results remounted after Back");
+		assert.equal(
+			restoredScroller.scrollTop,
+			640,
+			"scroll offset restores to 640 when returning from standalone preview",
+		);
+	} finally {
+		await act(async () => root.unmount());
+	}
 });

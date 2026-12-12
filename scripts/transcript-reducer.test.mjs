@@ -36,6 +36,7 @@ const {
 	applyHistoryPage,
 	applyHistorySpan,
 	loadOlderStep,
+	pageOpensTurn,
 	reanchorAfterCursorMiss,
 	reanchorCandidate,
 	applyLiveSeed,
@@ -4723,13 +4724,7 @@ test("the category is read off the head, and a `raw`-less row falls back to it",
 });
 
 test("a harness statement paints its fact, and puts its instruction to the model behind the disclosure", () => {
-	// Both halves measured over the store: all 231 real model-switch rows carry
-	// the agent-directed tail in the same string, so painting the text whole put
-	// a 3-4 line instruction block in a one-line ledger.
 	const rows = replay([
-		custom("switch", "session_model_switch", {
-			text: "[model switch] You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).\nThis applies from now on. Capabilities, context window, and tone may differ from the previous model; act as the model you now are.",
-		}),
 		custom("recovery", "session_mcp_recovery", {
 			text: "[mcp recovery] MCP server 'gitlab' is connected again and 12 tools are available again. This supersedes the earlier session incident about this server: its tools are usable now, so call them normally and stop reporting it as unavailable.",
 		}),
@@ -4740,32 +4735,111 @@ test("a harness statement paints its fact, and puts its instruction to the model
 	for (const row of rows) {
 		assert.equal(row.level, "info", `${row.customType} is not a failure`);
 		assert.notEqual(row.headline, row.customType.replace(/_/g, " "));
-		// The bracket repeats the row's own label, so the headline starts at the
-		// sentence: "session model switch: You are now running as …".
-		assert.ok(
-			!row.headline.includes("This applies from now on"),
-			`${row.customType}: the instruction to the model is not the headline`,
-		);
-		assert.match(row.detail, /^(This applies|This supersedes|Its value)/);
+		assert.match(row.detail, /^(This supersedes|Its value)/);
 	}
 	assert.equal(
 		rows[0].headline,
-		"You are now running as openrouter/deepseek/deepseek-v4.1-flash (was anthropic/claude-opus-5).",
-	);
-	assert.equal(
-		rows[1].headline,
 		"MCP server 'gitlab' is connected again and 12 tools are available again.",
 	);
-	assert.equal(rows[2].headline, "DEPLOY_KEY was just stored by the operator.");
-	// The tokeniser is a version, not a sentence end: `deepseek-v4.1-flash` must
-	// not split the headline in half.
-	assert.ok(rows[0].headline.includes("deepseek-v4.1-flash (was"));
+	assert.equal(rows[1].headline, "DEPLOY_KEY was just stored by the operator.");
 });
 
 const MCP_WARNING_TEXT =
 	"[session warning] MCP server 'example' is unavailable.\nReason: /mcp reauth example";
 const mcpWarning = (id) =>
 	custom(id, "session_mcp_unavailable", { text: MCP_WARNING_TEXT });
+
+const MODEL_SWITCH_TEXT =
+	"[model switch] You are now running as provider/new-model (was provider/old-model).\nThis applies from now on.";
+const modelSwitch = (id) =>
+	custom(id, "session_model_switch", { text: MODEL_SWITCH_TEXT });
+
+function checkHiddenContext(customType, text) {
+	const context = custom("context", customType, { text });
+	const quote = user("quote", text);
+	const notice = incident("incident", { text });
+	const audit = custom("audit", "peer_message", {
+		body: "Switched the model from provider/old-model to provider/new-model.",
+		sender: { conversation_name: "Operator", model_label: "operator" },
+	});
+	const history = replay([
+		context,
+		{
+			...custom("clipped-context", customType, { text }),
+			type: "custom",
+			truncated: {
+				bytes_total: 100,
+				shown_bytes: 0,
+				omitted: true,
+				reason: "history_cap",
+			},
+		},
+		{ id: "quote", type: "message", ts: context.ts, payload: quote },
+		notice,
+		audit,
+	]);
+	const delta = {
+		type: "history_delta",
+		messages: [
+			{ id: context.id, ...context.payload },
+			quote,
+			{ id: notice.id, ...notice.payload },
+			{ id: audit.id, ...audit.payload },
+		],
+	};
+	const live = applyEvent(EMPTY_TRANSCRIPT, delta, 1000);
+	const reset = applyEvent(live, { ...delta, reset: true }, 1001);
+	for (const rows of [history, live.records, reset.records]) {
+		assert.deepEqual(
+			rows.map((row) => row.id),
+			["quote", "incident", "audit"],
+		);
+		assert.equal(rows[0].text, text);
+		assert.equal(rows[1].level, "error");
+		assert.equal(rows[2].kind, "peer");
+		assert.equal(rows[2].sender.conversationName, "Operator");
+	}
+	const generic = applyEvent(
+		live,
+		{ type: "notice", kind: "info", text },
+		1001,
+	);
+	assert.equal(generic.records.at(-1).text, text);
+}
+
+for (const [customType, text] of [
+	["session_model_switch", MODEL_SWITCH_TEXT],
+	[
+		"team_rederivation_notice",
+		"Team 'lopdev' now uses its current local definition.",
+	],
+]) {
+	test(`typed ${customType} stays out of durable and live transcript rows`, () =>
+		checkHiddenContext(customType, text));
+}
+
+test("typed model-switch context does not open or stamp a history turn", () => {
+	const context = modelSwitch("switch");
+	const stamped = {
+		...context,
+		invocation_start: true,
+		payload: { ...context.payload, role: "user" },
+	};
+	const answer = {
+		id: "answer",
+		type: "message",
+		ts: context.ts + 1,
+		payload: assistant("answer", "An answer."),
+	};
+	const [row] = replay([stamped, answer]);
+	assert.equal(row.id, "answer");
+	assert.notEqual(row.invocationStart, true);
+	assert.equal(pageOpensTurn([stamped]), false);
+	assert.equal(
+		pageOpensTurn([{ ...answer, payload: user(answer.id, MODEL_SWITCH_TEXT) }]),
+		true,
+	);
+});
 
 test("typed MCP guidance never becomes a history record or clipped placeholder", () => {
 	const warning = mcpWarning("mcp-warning");
@@ -5055,19 +5129,19 @@ test("a statement splits at the sentence end, not at an abbreviation or a list m
 	// shipped reducer.
 	const cases = [
 		[
-			"You are now running as gpt-6 (approx. 200k ctx).",
+			"MCP server is back on v2.1 (approx. 200k ctx).",
 			"This applies from now on.",
 		],
 		[
-			"You are now running as gpt-6, e.g. the fast tier.",
+			"MCP server is back on v2.1, e.g. the fast tier.",
 			"This applies from now on.",
 		],
-		["1. You are now running as gpt-6.", "This applies."],
+		["1. MCP server is back on v2.1.", "This applies."],
 	];
 	for (const [fact, instruction] of cases) {
 		const [row] = replay([
-			custom("s", "session_model_switch", {
-				text: `[model switch] ${fact} ${instruction}`,
+			custom("s", "session_mcp_recovery", {
+				text: `[mcp recovery] ${fact} ${instruction}`,
 			}),
 		]);
 		assert.equal(row.headline, fact);
@@ -5077,16 +5151,13 @@ test("a statement splits at the sentence end, not at an abbreviation or a list m
 	// version, a URL with a dotted version in it, and a question.
 	for (const [fact, instruction] of [
 		["Running at 0.5 units.", "This applies."],
-		[
-			"You are now running as deepseek/deepseek-v4.1-flash (was x).",
-			"This applies.",
-		],
+		["MCP server tools/deploy-v4.1 is connected again.", "This applies."],
 		["POST http://1.2.3.4:8000/v2.0 now.", "This applies."],
 		["Are you ready?", "This applies."],
 	]) {
 		const [row] = replay([
-			custom("s", "session_model_switch", {
-				text: `[model switch] ${fact} ${instruction}`,
+			custom("s", "session_mcp_recovery", {
+				text: `[mcp recovery] ${fact} ${instruction}`,
 			}),
 		]);
 		assert.equal(row.headline, fact);

@@ -13,6 +13,7 @@
 	"ui.chat.header.new_chat": "新对话",
 	"ui.chat.header.new_chat_with": "与{target}的新对话",
 	"ui.chat.header.open_run_details": "打开运行详情",
+	"ui.chat.header.rename_automatically": "自动重命名",
 	"ui.chat.header.rename_conversation": "重命名对话",
 	"ui.chat.header.restore_conversation": "恢复对话",
 	"ui.chat.header.saving_conversation_name": "正在保存对话名称",

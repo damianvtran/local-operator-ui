@@ -419,5 +419,7 @@
 	"ui.canvas.right_strip.subagent_parent": "返回父智能体",
 	"ui.canvas.right_strip.subagent_children_count": "{count, plural, other {{count, number, ::group-off}个子智能体}}",
 	"ui.canvas.right_strip.empty_title": "未打开工作区标签页",
-	"ui.canvas.right_strip.empty_detail": "可从+菜单或对话中打开文件、终端、浏览器标签页或子智能体。"
+	"ui.canvas.right_strip.empty_detail": "可从+菜单或对话中打开文件、终端、浏览器标签页或子智能体。",
+	"ui.canvas.wysiwyg_markdown_editor.inline_code_ctrl_e": "行内代码（Ctrl+E）",
+	"ui.canvas.wysiwyg_markdown_editor.divider": "分隔线"
 }
