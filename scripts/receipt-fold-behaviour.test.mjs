@@ -503,6 +503,11 @@ test("one ordinary job result in a user's active Thinking phase belongs to that 
 			.closest("[data-turn-summary]")
 			.contains(container.querySelector(jobRow)),
 	);
+	const jobToggle = container.querySelector(
+		`${jobRow} [data-calm-receipt] button[aria-expanded="false"]`,
+	);
+	assert.equal(jobToggle?.textContent, "worker-live-thinking · completed");
+	await click(jobToggle);
 	assert.match(
 		container.querySelector(jobRow).textContent,
 		/background job 'worker-live-thinking' completed/,
@@ -542,6 +547,10 @@ test("a lone opening, settled, failed or material job verdict is not hidden by t
 	const failed = shape(
 		"background job 'worker-verdict' failed:\nMissing required report.",
 	);
+	// The structured verdict can contradict the older text header. A positive
+	// header alone must not fold a failed job into live Thinking.
+	const typedFailure = shape(job.payload.details.text);
+	typedFailure.payload.details.job_status = "failed";
 	const video = shape(
 		"background job 'worker-verdict' completed:\nVideo ready — job fixture attached: digest abcdefabcdefabcdefabcdefabcdefab",
 	);
@@ -560,6 +569,7 @@ test("a lone opening, settled, failed or material job verdict is not hidden by t
 		["opening", [job], active],
 		["settled", [user, job], {}],
 		["failed", [user, failed], active],
+		["typed failure", [user, typedFailure], active],
 		["video", [user, video], active],
 		["file", [user, file], active],
 		["relative deliverable", [user, deliverable], active],
@@ -1748,11 +1758,16 @@ test("expanding a unified bar reveals every hidden job result and receipt flat w
 		"expanding mounts all 4 job-result rows directly",
 	);
 	for (const id of revealedJobs) {
-		assert.match(
-			mounted.container.querySelector(`[data-record-id="${id}"]`)
-				?.textContent ?? "",
-			/background job/,
+		const row = mounted.container.querySelector(
+			`[data-record-kind="custom"][data-record-id="${id}"]`,
 		);
+		const disclosure = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.ok(disclosure, "each job is a directly expandable activity");
+		assert.doesNotMatch(row.textContent, /background job/);
+		await click(disclosure);
+		assert.match(row.textContent, /background job/);
 	}
 	const revealedReceipts = page.receiptIds.filter((id) => mountedIds.has(id));
 	assert.equal(
@@ -1809,11 +1824,16 @@ test("the real journal slice (8c2ff1914f44) has no standalone job-result rows", 
 		"expanding the bars reveals the hidden job-result rows",
 	);
 	for (const record of revealed) {
-		assert.match(
-			mounted.container.querySelector(`[data-record-id="${record.id}"]`)
-				?.textContent ?? "",
-			/background job/,
+		const row = mounted.container.querySelector(
+			`[data-record-kind="custom"][data-record-id="${record.id}"]`,
 		);
+		const disclosure = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.ok(disclosure, "each job is a directly expandable activity");
+		assert.doesNotMatch(row.textContent, /background job/);
+		await click(disclosure);
+		assert.match(row.textContent, /background job/);
 	}
 });
 

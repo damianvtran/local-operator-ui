@@ -87,13 +87,20 @@ const RADIENT_SIGN_IN = /sign in to radient/i;
 /** The out-of-credit family: failures whose remedy is the account's balance. */
 const BILLING_TEXTS = [/insufficient credits/i, /credit balance is too low/i];
 
-/**
- * The rate-limit family, kept to the wordings quoted in the header. `rate
- * limit or quota exceeded` stays here rather than in `BILLING_TEXTS`: it is
- * the relayed 429 the runtime classifies as `rate-limit`, and its remedy is
- * backing off or switching provider rather than topping up.
- */
-const QUOTA_TEXTS = [/rate limit or quota/i];
+// Core also files capacity and overloaded responses under `rate-limit`.
+// Its recovery hint mentions quota even when the provider never did. Inspect
+// the failure itself, never that hint or a line of quoted diagnostic output.
+const CAPACITY = /\b(?:overloaded(?:_error)?|capacity|HTTP (?:503|529))\b/i;
+const HTTP_429 = /\bHTTP 429\b/i;
+const LOCAL_QUOTA =
+	/\b(?:disk|storage|filesystem|file system|space|volume|memory|cpu|project|resource) quota\b|\b(?:EDQUOT|QuotaExceededError)\b/i;
+const RATE_LIMIT =
+	/\b(?:rate[-_ ]limit(?:ed|ing|[_ ](?:error|exceeded|reached)| or quota)|too many requests|HTTP 429)\b/i;
+const USAGE_LIMIT =
+	/\b(?:insufficient_quota|exceeded your (?:current )?quota|usage limit (?:has been |was )?(?:exceeded|reached|exhausted))\b/i;
+const QUOTA_VERDICT =
+	/\bquota (?:has been |was )?(?:exceeded|reached|exhausted)\b/i;
+const PROVIDER_CONTEXT = /\b(?:model|provider|API|tokens?)\b/i;
 
 /**
  * The markers that say a RADIENT failure is the balance. "insufficient
@@ -104,7 +111,7 @@ const QUOTA_TEXTS = [/rate limit or quota/i];
  */
 const RADIENT_BALANCE_TEXTS = [/insufficient credits/i, /\bHTTP 402\b/i];
 
-type FailureClass = "sign-in" | "billing" | "quota";
+type FailureClass = "sign-in" | "billing" | "quota" | "rate-limit";
 
 /** Whether the row's head names Radient as the provider that failed. */
 function namesRadient(provider: string | null | undefined): boolean {
@@ -172,16 +179,6 @@ export function radientOutOfCreditsWording(row: {
 	};
 }
 
-/** The classes the harness's own classification already names. */
-function structuredClass(
-	category: string | null | undefined,
-): FailureClass | null {
-	if (category === "auth") return "sign-in";
-	if (category === "billing") return "billing";
-	if (category === "rate-limit") return "quota";
-	return null;
-}
-
 /**
  * The action a row earns, or null when it earns none.
  *
@@ -191,30 +188,57 @@ function structuredClass(
  * is a different kind, and the words of some OTHER error quoted inside its
  * payload are not this row's own cause.
  */
-export function providerErrorGuidance(row: {
+export type ProviderFailure = {
 	/** The row's full text: its headline, and its detail when it has one. */
 	text: string;
+	/** The unwrapped failure, without the incident envelope or guidance. */
+	headline?: string;
 	/** The incident's classification, when the row is an incident. */
 	category?: string | null;
 	/** The `provider/model` an incident's head names, when it names one. */
 	provider?: string | null;
-}): ProviderErrorAction | null {
+};
+
+/** One classifier for the explanation, the settings link and in-chat recovery.
+ * Only call for failures, not ordinary conversation or quoted tool output. */
+export function providerFailureClass(
+	row: ProviderFailure,
+): FailureClass | null {
+	if (row.category === "auth") return "sign-in";
+	if (row.category === "billing" || radientOutOfCredits(row)) return "billing";
+	const typedLimit = row.category === "rate-limit";
+	if (row.category != null && row.category !== "unknown" && !typedLimit)
+		return null;
+
+	const cause = row.headline ?? row.text.split("\n", 1)[0];
+	if (!typedLimit) {
+		if (RADIENT_SIGN_IN.test(cause)) return "sign-in";
+		if (BILLING_TEXTS.some((pattern) => pattern.test(cause))) return "billing";
+	}
+	// A provider's HTTP 429 can itself name a project quota or capacity.
+	if (
+		!HTTP_429.test(cause) &&
+		(LOCAL_QUOTA.test(cause) || CAPACITY.test(cause))
+	)
+		return null;
+	if (USAGE_LIMIT.test(cause)) return "quota";
+	if (RATE_LIMIT.test(cause)) return "rate-limit";
+	// An unqualified quota verdict can be a local compaction or storage error.
+	if (
+		QUOTA_VERDICT.test(cause) &&
+		(typedLimit || row.provider || PROVIDER_CONTEXT.test(cause))
+	)
+		return "quota";
+	return typedLimit ? "rate-limit" : null;
+}
+
+export function providerErrorGuidance(
+	row: ProviderFailure,
+): ProviderErrorAction | null {
+	const failure = providerFailureClass(row);
+	if (failure === null) return null;
 	const radientNamed =
 		namesRadient(row.provider) || RADIENT_SIGN_IN.test(row.text);
-	let failure: FailureClass | null = structuredClass(row.category);
-	// The balance outranks a `rate-limit` category on a Radient row (header).
-	if (radientOutOfCredits(row)) failure = "billing";
-	if (
-		failure === null &&
-		(row.category == null || row.category === "unknown")
-	) {
-		if (RADIENT_SIGN_IN.test(row.text)) failure = "sign-in";
-		else if (BILLING_TEXTS.some((pattern) => pattern.test(row.text)))
-			failure = "billing";
-		else if (QUOTA_TEXTS.some((pattern) => pattern.test(row.text)))
-			failure = "quota";
-	}
-	if (failure === null) return null;
 	/*
 	 * "Sign in to Radient" is only true when the failure is Radient's; every
 	 * other sign-in failure (an OAuth provider that refused its refresh token,
@@ -238,6 +262,12 @@ export function providerErrorGuidance(row: {
 			label: t("ui.chat.provider_error.action.open_radient_account"),
 			to: RADIENT_ACCOUNT_SETTINGS,
 		};
+	return providerSettingsAction(radientNamed);
+}
+
+export function providerSettingsAction(
+	radientNamed = false,
+): ProviderErrorAction {
 	return {
 		label: t("ui.chat.provider_error.action.open_provider_settings"),
 		to: radientNamed ? RADIENT_PROVIDER_SETTINGS : PROVIDER_SETTINGS,

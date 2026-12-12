@@ -150,6 +150,9 @@ export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
 	// Pin both halves so a late answer remains in order with its preceding timeout.
 	if (record.kind === "ask_response" || record.kind === "ask_timeout")
 		return true;
+	// A disabled, stalled or blind watch needs attention even in a long tool
+	// run. It still triggers the same turn; pin its explanation, not a new turn.
+	if (record.kind === "custom" && record.monitorAlert) return true;
 	if (record.kind === "notice" && record.userAction !== undefined) return true;
 	/*
 	 * Apart from asks, pin TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
@@ -417,7 +420,12 @@ function isInternalEpisodeOrigin(record: TranscriptRecord): boolean {
 			record.id.length > "subagent:".length
 		);
 	}
-	if (record.kind !== "custom" || record.level === "error") return false;
+	if (
+		record.kind !== "custom" ||
+		record.level === "error" ||
+		record.monitorAlert
+	)
+		return false;
 	const trigger = triggerOf(record);
 	if (trigger === null || trigger === "user") return false;
 	if (trigger === "hub_message") {

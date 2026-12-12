@@ -5725,10 +5725,15 @@ export type MessageParams = {
 	"ui.chat.canonical.loading.revalidating": undefined;
 	"ui.chat.canonical.media.image_label": { count: number; position: number };
 	"ui.chat.canonical.media.sound_label": { count: number; position: number };
+	"ui.chat.canonical.notice.ask_failover": undefined;
 	"ui.chat.canonical.notice.compaction_not_run": { detail: string };
 	"ui.chat.canonical.notice.compaction_not_run_after_colon": { detail: string };
+	"ui.chat.canonical.notice.failover_draft": undefined;
 	"ui.chat.canonical.notice.interrupted": undefined;
+	"ui.chat.canonical.notice.monitor_attention": undefined;
+	"ui.chat.canonical.notice.quota": undefined;
 	"ui.chat.canonical.notice.stopped_with_error": undefined;
+	"ui.chat.canonical.notice.warning": undefined;
 	"ui.chat.canonical.older_history.conversation_start": undefined;
 	"ui.chat.canonical.older_history.failed.long": undefined;
 	"ui.chat.canonical.older_history.failed.short": undefined;
@@ -5752,6 +5757,7 @@ export type MessageParams = {
 	"ui.chat.canonical.segment.group.wake": undefined;
 	"ui.chat.canonical.segment.label.ask": undefined;
 	"ui.chat.canonical.segment.label.job": undefined;
+	"ui.chat.canonical.segment.label.monitor": undefined;
 	"ui.chat.canonical.segment.label.peer": undefined;
 	"ui.chat.canonical.segment.label.wake": undefined;
 	"ui.chat.canonical.send_failure.aside_not_answered": undefined;

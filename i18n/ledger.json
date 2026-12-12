@@ -3383,31 +3383,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "7383cb5b2f0c0e6659ee65987a10ee3555dc939e3b5cdc0a135951fc2770678c",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "7e9ae7d6d31ed5eabf32049ffbc6b92499ad9178a730ed4c36969377743d0e19",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-es",
+					"instance": "d96bcbd3329b-quiet-monitor-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-es.json",
-					"receipt_sha256": "0eb800a892534a52f7e6cbd79d6900d9b8c21f508a2c51dd6667d5900b496d03",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-es.json",
+					"receipt_sha256": "41bd8e494bf7cf25e57d11f7079fb24f9471f25b3a80445a7c96673a0e1f55a7",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -4533,6 +4533,30 @@
 							"receipt_sha256": "4e679c90c270203eff621b7b93efcc25774f0e615cdc724700048358e4a4e581",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "7383cb5b2f0c0e6659ee65987a10ee3555dc939e3b5cdc0a135951fc2770678c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-es.json",
+							"receipt_sha256": "0eb800a892534a52f7e6cbd79d6900d9b8c21f508a2c51dd6667d5900b496d03",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -18547,31 +18571,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "2c841d76190ecc0c7918f3c31b2776e807835ad75cacc0eb1170c19e7537820a",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "d1c48d8fce16b0fc9209687bba8cc937c64f1f286b2ef2349b9404238065f7ba",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-fr",
+					"instance": "d96bcbd3329b-quiet-monitor-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-fr.json",
-					"receipt_sha256": "d0a70d355eee774c99ec4f85c503a25ae71614020b387eee47c62c3808068396",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-fr.json",
+					"receipt_sha256": "7aacc4ecd37486b1d850f3c1910a38644ee30c7821aed3b572f3e892cf7f706e",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -19748,6 +19772,30 @@
 							"receipt_sha256": "657bb8dcfe66725b2435a0947cd43882e1db58ceab56a77ab3a7c48b11f63e55",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "2c841d76190ecc0c7918f3c31b2776e807835ad75cacc0eb1170c19e7537820a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-fr.json",
+							"receipt_sha256": "d0a70d355eee774c99ec4f85c503a25ae71614020b387eee47c62c3808068396",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -34226,31 +34274,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "10c7562b1530818189b3e870df247d8cff032f9e49dbf5ac56484595d796ca26",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "e0168ba1f405271c074325be55e2eabc9cf2f0cba345e02a7c3042de39480a07",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-hi",
+					"instance": "d96bcbd3329b-quiet-monitor-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-hi.json",
-					"receipt_sha256": "807cd1ad9e4f74a40679325f5e05e7ab583f7779970b2f05c083a300c4744a9d",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-hi.json",
+					"receipt_sha256": "402481b0eab27822119e442c4d897e824dc4fe7d37ff6492ad324969db3b89d8",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -35403,6 +35451,30 @@
 							"receipt_sha256": "e35fef6b4044afb4858c0c87c6fe9dc938044a5ad9659e9c56d89b833dee6ba0",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "10c7562b1530818189b3e870df247d8cff032f9e49dbf5ac56484595d796ca26",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-hi.json",
+							"receipt_sha256": "807cd1ad9e4f74a40679325f5e05e7ab583f7779970b2f05c083a300c4744a9d",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -49438,31 +49510,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "68f5052c398bb84b22f78993d2d5c3c22be551a5227882cd6df28c72ceb01618",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "4b43524ba6de46230d13c4a31e9dc716546f1013f40846c170e034bf3c7d3b3b",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-ru",
+					"instance": "d96bcbd3329b-quiet-monitor-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-ru.json",
-					"receipt_sha256": "5db8b800f62f4be208b22137e9d0ef28a2d4eb9324119cbeb94d540996440a1e",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-ru.json",
+					"receipt_sha256": "9e1c519670c52b0ccb7cfd5fb8cdfdec1f3b60b718c462238830a197f0e8aa64",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -50591,6 +50663,30 @@
 							"receipt_sha256": "6150bfc44de5c4257eb9c49c1646f07fe1cd65c79f9d339395f60a7a13676d71",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "68f5052c398bb84b22f78993d2d5c3c22be551a5227882cd6df28c72ceb01618",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-ru.json",
+							"receipt_sha256": "5db8b800f62f4be208b22137e9d0ef28a2d4eb9324119cbeb94d540996440a1e",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -64679,31 +64775,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "7312b447314c5aadac29568ff9a2787459b87084711d947c54984fbaf371a467",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "62758958a22b23ab1987252a3534c94634d12a50e0077ce3e7887c9b83a6c31e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-ur",
+					"instance": "d96bcbd3329b-quiet-monitor-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-ur.json",
-					"receipt_sha256": "9f82ffc6cdc8b32055cbd45cb408c8872a276a0abadc1542edb5e46e25857b04",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-ur.json",
+					"receipt_sha256": "fc0ba21e91a22c19e63640938cab68d628bba2d7896c67c8ab7599965b03f77c",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -65900,6 +65996,30 @@
 							"receipt_sha256": "1fa1606372780cf3afb1ff869240fff6fece949d7ad3f2bcc92e517f48354db4",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "7312b447314c5aadac29568ff9a2787459b87084711d947c54984fbaf371a467",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-ur.json",
+							"receipt_sha256": "9f82ffc6cdc8b32055cbd45cb408c8872a276a0abadc1542edb5e46e25857b04",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -79858,31 +79978,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "301c3e3d835fd12460ce6c70023adf8c1bfa81a6120ddf28aabd586528da4049",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "705f43d4eb8436bb5a022dd34b647cdc2d82416808402b4b4072a000c52ded7f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
-					"result": "clean-with-findings",
-					"instance": "42fad769d723-wake-group-vi",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "d96bcbd3329b-quiet-monitor-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-vi.json",
-					"receipt_sha256": "779574729469777c524e01a1eadc6c8fb61ee6ed65491a885144a0a8f83e40f1",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-vi.json",
+					"receipt_sha256": "3b569b265bf8239a0c21bfe488bc23260777312acc3320af6a3508945c3df90b",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -81047,6 +81167,30 @@
 							"receipt_sha256": "613c3d71e1b9edc551b625e2615f81cd8e76863bcafe2e6c265497c6e149dbc1",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "301c3e3d835fd12460ce6c70023adf8c1bfa81a6120ddf28aabd586528da4049",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean-with-findings",
+							"instance": "42fad769d723-wake-group-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-vi.json",
+							"receipt_sha256": "779574729469777c524e01a1eadc6c8fb61ee6ed65491a885144a0a8f83e40f1",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"
@@ -95796,31 +95940,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
-			"target_sha256": "77c266917dbf77d109688a1182fd1b4827cf04fe624c9f835515b251c7cbe63f",
+			"source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+			"target_sha256": "e31f293f9a241a794150c7dd32a4c3d1c4c89e86688f92e1b8eedb2ae07acbbc",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-13",
-				"note": "Mixed provenance: this branch's busy-delivery keys by i18n-translator (anthropic/claude-sonnet-5-5, self-reported); the remainder by origin/main d8ff920195's recorded translators (see superseded, which carries BOTH parents' audited states: origin/main's bytes and this branch's bytes at 0526fd6c2b). The merge union is not a translation audit; this row is pending until the merged bytes are re-audited."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "42fad769d723-wake-group-zh-CN",
+					"instance": "d96bcbd3329b-quiet-monitor-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/42fad769d723-wake-group-zh-CN.json",
-					"receipt_sha256": "a5e03423350fbd1f975add8ebd3934eab88e063f306d2688bcf7a32922bfbf58",
-					"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
-					"note": "delta audit for sequential wake grouping & UX polish"
+					"receipt": "i18n/receipts/d96bcbd3329b-quiet-monitor-zh-CN.json",
+					"receipt_sha256": "ddba4e37747825829bbac1b525dc1c67a292dcaa24a8615503112ccf5a4a0d42",
+					"scope": "Six additions only: monitor update and attention, quota, warning, ask about failover and editable draft. Uncommitted copy against f9bc4c8798; full namespace bytes bound, prior wording not re-audited.",
+					"note": "Independent six-key delta; exact desktop runtime lookups and RTL source checked. No visual-fit claim. See i18n/audits/evidence/desktop-quiet-monitor-d96bcbd3329b-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -96961,6 +97105,30 @@
 							"receipt_sha256": "89709ce6906980566ac41a270c67d88424c876109bab1efd74508fe35354ec88",
 							"scope": "delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7)",
 							"note": "Independent audit of 7 new tool_group.* keys (0 findings); prior 580 keys byte-identical to audited base."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5c6d9c7c1119a7c960f853a6cce80edea3629d1914eaebdd4bfc74a7cb50d773",
+					"target_sha256": "77c266917dbf77d109688a1182fd1b4827cf04fe624c9f835515b251c7cbe63f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "42fad769d723-wake-group-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/42fad769d723-wake-group-zh-CN.json",
+							"receipt_sha256": "a5e03423350fbd1f975add8ebd3934eab88e063f306d2688bcf7a32922bfbf58",
+							"scope": "delta audit of 5 sequential-wake keys in ui.chat.canonical (bd033ac13b..fd991134c1)",
+							"note": "delta audit for sequential wake grouping & UX polish"
 						}
 					],
 					"status": "audited"

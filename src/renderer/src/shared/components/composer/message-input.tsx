@@ -175,7 +175,7 @@ import {
 	setDictationActive,
 	useSpeechToTextManager,
 } from "@shared/hooks/use-speech-to-text-manager";
-import { type WithoutParams, isolateLtr, t } from "@shared/i18n";
+import { type WithoutParams, isolateLtr, t, translateRaw } from "@shared/i18n";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
@@ -1939,6 +1939,8 @@ export const composerHoldsFocusUntouched = (): boolean =>
  * door.
  */
 export type MessageInputHandle = {
+	/** Append only a trusted, editable draft to this pane's own composer. */
+	draftFailoverQuestion: (expectedConversationId: string) => void;
 	focusInput: (options?: { preventScroll?: boolean }) => void;
 	/**
 	 * Focus the working-directory chip and open its menu.
@@ -7277,6 +7279,25 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				submitMessage();
 			},
 			consumeApprovalAnswerDraft,
+			draftFailoverQuestion: (expectedConversationId) => {
+				// Recheck at press time: pane switches can reuse this ref and a masked
+				// input can have claimed the draft since the error was painted.
+				if (
+					!conversationId ||
+					conversationId !== expectedConversationId ||
+					isInputDisabled ||
+					secretAsk ||
+					isArmed(captureRef.current) ||
+					isTyping(captureRef.current)
+				)
+					return;
+				// The same writer as dictation preserves existing text, including during
+				// an outstanding send-clear. This action never submits or quotes the error.
+				appendTranscriptText(
+					translateRaw("ui.chat.canonical.notice.failover_draft"),
+				);
+				focusInput();
+			},
 		}));
 
 		/*

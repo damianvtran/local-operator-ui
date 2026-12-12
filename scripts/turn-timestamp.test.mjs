@@ -554,19 +554,21 @@ const allStamps = (container) => [...container.querySelectorAll("time")];
  * carried are asked of the record box instead, which is where they still hold and
  * is the box a reader's eye actually measures:
  *
- *   - the stamp is not inside the answer's words (`.lo-markdown`), so a selection
+ *   - the stamp is not inside the answer or its failure message, so a selection
  *     drag cannot sweep a clock into a quote;
  *   - it comes AFTER the content box in document order, i.e. under the message and
  *     not above it.
  */
 const footPlacement = (stamp) => {
 	const recordBox = stamp.closest("[data-record-id]");
-	const markdown = recordBox?.querySelector(".lo-markdown") ?? null;
+	// A failed answer now paints a selectable error statement instead of Markdown.
+	const selector = ".lo-markdown, [data-calm-receipt]";
+	const content = recordBox?.querySelector(selector) ?? null;
 	return {
 		recordBox,
-		inWords: stamp.closest(".lo-markdown") !== null,
+		inWords: stamp.closest(selector) !== null,
 		afterContent:
-			markdown !== null && (markdown.compareDocumentPosition(stamp) & 4) === 4, // DOCUMENT_POSITION_FOLLOWING
+			content !== null && (content.compareDocumentPosition(stamp) & 4) === 4, // DOCUMENT_POSITION_FOLLOWING
 	};
 };
 

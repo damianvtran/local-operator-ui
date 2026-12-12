@@ -2197,34 +2197,6 @@ test("an unchanged row keeps its object identity across a rebuild", () => {
 	assert.equal(second[1], first[1]);
 });
 
-test("the ledger row height is one number, not two that can drift", () => {
-	// `ToolRow` and a dense `TraceLine` sit in the SAME column of the canonical
-	// transcript, so a run that mixed them would read as ragged if their heights
-	// diverged. They cannot import from each other without pointing the
-	// dependency the wrong way (a generic trace primitive depending on one
-	// specific row type), so the constants are asserted equal here instead.
-	const source = (path) => readFileSync(path, "utf8");
-	const heightOf = (path, name) =>
-		source(path).match(new RegExp(`const ${name} = "([^"]+)"`))?.[1];
-	const toolRow = heightOf(
-		"src/renderer/src/features/chat/components/trace/tool-row.tsx",
-		"ROW_HEIGHT",
-	);
-	const traceLine = heightOf(
-		"src/renderer/src/features/chat/components/trace/trace-line.tsx",
-		"DENSE_ROW",
-	);
-	assert.ok(toolRow, "ToolRow declares a ROW_HEIGHT");
-	assert.equal(traceLine, toolRow, "the dense trace row matches the tool row");
-	// And it is genuinely an override of the shared idiom rather than a change
-	// to it: the app-wide disclosure default must still be the comfortable one.
-	assert.match(
-		source("src/renderer/src/shared/components/ui/disclosure.tsx"),
-		/const ROW = "flex min-h-6 w-full items-center gap-1\.5 py-0\.5 text-start"/,
-		"the shared disclosure keeps its comfortable default",
-	);
-});
-
 test("the name/summary stutter guard covers MCP rows too (R6)", () => {
 	// The guard's whole job: a summary that repeats the name beside it is
 	// dropped. For a builtin the wire name and the displayed name are the same
@@ -4878,31 +4850,6 @@ const inkOf = (tag) => {
 	return classes.split(/\s+/).filter((c) => INK_TOKEN.test(c));
 };
 
-/**
- * The row's TOOL GLYPH span and its NAME span.
- *
- * Found structurally rather than by a class name, because the outcome mark's
- * span carries the same box classes as the tool glyph's — one ink each, and a
- * matcher keyed on the box would compare the pair wrongly. The name is the
- * first span that titles itself; the tool glyph is the nearest span before it
- * inside the same cluster. That is also the ORDER the reader sees, so an
- * assertion over the pair is an assertion about what is on screen.
- */
-const glyphAndName = (markup) => {
-	const spans = markup.match(/<span[^>]*>/g) ?? [];
-	const nameIndex = spans.findIndex((tag) => / title="/.test(tag));
-	assert.ok(nameIndex > 0, `no titled name span in ${markup.slice(0, 200)}`);
-	let glyphIndex = -1;
-	for (let i = nameIndex - 1; i >= 0; i--) {
-		if (/size-3\.5/.test(spans[i])) {
-			glyphIndex = i;
-			break;
-		}
-	}
-	assert.ok(glyphIndex >= 0, `no tool glyph before the name in ${markup}`);
-	return { glyph: spans[glyphIndex], name: spans[nameIndex] };
-};
-
 test("a tool's category is the ledger's own map, looked up case-insensitively", () => {
 	// `_TOOL_CATEGORY` (tool_card.py:218-238) is the BASE of the map; the entries
 	// the trace-label change added for names the TUI does not carry (`web_read`,
@@ -5004,194 +4951,57 @@ test("a tool's category is the ledger's own map, looked up case-insensitively", 
 	}
 });
 
-test("the glyph takes identity ink, the name takes state ink, and they agree on state", () => {
-	// [tool name, outcome, the ink both spans must carry]. The first five are the
-	// categories; the rest are liveness outranking identity, which is the rule
-	// that must not be lost now that identity has colour again.
-	const CASES = [
-		["read", "success", "text-info"],
-		["grep", "success", "text-info"],
-		// The case-insensitive path, through the component and not only the table.
-		["Web_Fetch", "success", "text-info"],
-		["write", "success", "text-ink-muted"],
-		["edit", "success", "text-ink-muted"],
-		["bash", "success", "text-ink-muted"],
-		["eval", "success", "text-ink-muted"],
-		["task", "success", "text-accent-alt"],
-		["team", "success", "text-accent-alt"],
-		["hub", "success", "text-accent-alt"],
-		["secret", "success", "text-accent-alt"],
-		["console", "success", "text-ink-muted"],
-		["lsp", "success", "text-info"],
-		// Unclassified, and a receipt whose name is not a tool: the neutral.
-		["mcp__linear_create_issue", "success", "text-ink-muted"],
-		["peer", "receipt", "text-ink-muted"],
-		// A `wake` RECEIPT is the neutral too, and NOT the meta ink its name would
-		// earn as a tool card. A receipt is not a call: the TUI's receipt blocks
-		// (`WakeBlock`, `PeerMessageBlock`) paint icon `dim` / name `muted` and ask
-		// the category table nothing, and `_category_element` has exactly one
-		// caller, `ToolCard`. So both receipts read the same, which is the pair the
-		// docstring names.
-		["wake", "receipt", "text-ink-muted"],
-		// …while the same name as a CALL still takes the map's answer, which is what
-		// keeps this from being "`wake` is neutral":
-		["wake", "success", "text-accent-alt"],
-		// STATE OUTRANKS IDENTITY. A running `read` is not blue and a failed `task`
-		// is not violet.
-		["read", "running", "text-accent"],
-		["task", "running", "text-accent"],
-		["bash", "running", "text-accent"],
-		["read", "error", "text-danger"],
-		["write", "error", "text-danger"],
-		["hub", "not-run", "text-danger"],
-		// `interrupted` is settled, so it takes the identity its tool earned —
-		// which is the record a previous round left stale when it wrote that the
-		// interrupted outcome was the one with no colour at all. The MARK stays
-		// hueless; the row's identity does not.
-		["grep", "interrupted", "text-info"],
-		["bash", "interrupted", "text-ink-muted"],
-		["task", "interrupted", "text-accent-alt"],
-	];
-
-	/*
-	 * THE NAME'S INK IS THE ROW'S STATE AND NOTHING ELSE (§E1, D8).
-	 *
-	 * The pair used to share one expression, on the rule that identity and state
-	 * must not be painted differently inside one row. D8 is the counter-example
-	 * that rule could not survive: a settled `read` row drew its VERB in `info`,
-	 * so the loudest ink on a settled ledger was the tool's name - the part of the
-	 * row that says the least - while the result beside it was grey. The glyph
-	 * keeps identity (its SHAPE is what carries the tool anyway), the verb is
-	 * quiet, and the two still agree wherever the row has something to say about
-	 * what is HAPPENING: a running row is accent in both spans, a failed one
-	 * `danger` in both. That is the part of the old rule that was load-bearing.
-	 */
-	const stateOnly = {
-		running: "text-accent",
-		error: "text-danger",
-		"not-run": "text-danger",
-	};
-	for (const [toolName, outcome, expected] of CASES) {
-		const markup = renderRow(toolName, outcome);
-		const { glyph, name } = glyphAndName(markup);
-		const glyphInk = inkOf(glyph);
-		const nameInk = inkOf(name);
-		assert.deepEqual(
-			glyphInk,
-			[expected],
-			`${toolName}/${outcome}: the tool glyph's ink — got ${glyphInk.join(" ")} on ${glyph}`,
+test("tool and statement disclosures use the same muted 32px activity row, never the old leading glyph", () => {
+	for (const element of [
+		h(TraceLine, {
+			action: "READ",
+			filePath: "manual.txt",
+			details: h("pre", null, "body"),
+		}),
+		...["read", "edit", "bash", "task", "mcp__notes_search"].map((toolName) =>
+			h(ToolRow, {
+				toolName,
+				intent: "Validating copy and alternate entry points.",
+				summary: "raw payload",
+				outcome: "success",
+				durationS: 3.2,
+				details: h("pre", null, "body"),
+			}),
+		),
+	]) {
+		const markup = renderToStaticMarkup(element);
+		assert.match(markup, /data-calm-receipt/);
+		assert.match(markup, /aria-expanded="false"/);
+		assert.match(markup, /min-h-8/);
+		assert.match(markup, /font-sans font-normal text-body-sm text-ink-dim/);
+		assert.doesNotMatch(
+			markup,
+			/font-mono|text-mono-sm|raw payload|3\.2s|<pre/,
 		);
-		const expectedName = stateOnly[outcome] ?? "text-ink-muted";
-		assert.deepEqual(
-			nameInk,
-			[expectedName],
-			`${toolName}/${outcome}: the name reads state only — got ${nameInk.join(" ")} where ${expectedName} was expected`,
-		);
-		if (stateOnly[outcome]) {
-			assert.deepEqual(
-				nameInk,
-				glyphInk,
-				`${toolName}/${outcome}: state must read the same on both spans — glyph ${glyphInk.join(" ")} against name ${nameInk.join(" ")}`,
-			);
-		}
-	}
-	// And the case D8 is about, stated as itself: a settled read row's VERB is not
-	// the category ink its glyph carries.
-	const readRow = glyphAndName(renderRow("read", "success"));
-	assert.ok(
-		!inkOf(readRow.name).includes("text-info"),
-		"a settled read row must not draw its verb in the category ink (D8)",
-	);
-
-	// The command SUMMARY stays uncoloured, which is the operator's own wording
-	// from the report that started all of this ("the tool call preview does not
-	// need to be colored"): it is the machine voice beside the identity, never a
-	// second copy of it. Uncoloured means the neutral register — the summary has
-	// always taken one and that is not what this change moved — and specifically
-	// NOT a category hue, which is the part that would make the row say its
-	// category twice.
-	const HUE = [
-		"text-info",
-		"text-accent",
-		"text-accent-alt",
-		"text-danger",
-		"text-success",
-		"text-warning",
-	];
-	const NEUTRAL = ["text-ink", "text-ink-muted", "text-ink-dim"];
-	for (const outcome of ["success", "running", "error", "interrupted"]) {
-		const titled =
-			renderRow("read", outcome).match(/<span[^>]* title="[^"]*"/g) ?? [];
-		assert.equal(titled.length, 2, "the name and the summary tile themselves");
-		const summaryInk = inkOf(titled[1]);
-		assert.equal(
-			summaryInk.length,
-			1,
-			`the summary takes one ink — got ${summaryInk.join(" ")}`,
-		);
+		assert.equal(markup.match(/<svg/g)?.length, 1);
+		assert.match(markup, /lucide-chevron-right/);
+		const label =
+			element.type === ToolRow
+				? "Validating copy and alternate entry points"
+				: "manual.txt";
 		assert.ok(
-			NEUTRAL.includes(summaryInk[0]),
-			`the summary is uncoloured — got ${summaryInk[0]} on ${outcome}`,
+			markup.includes(label) && markup.indexOf(label) < markup.indexOf("<svg"),
 		);
-		for (const hue of HUE) {
-			assert.ok(
-				!summaryInk.includes(hue),
-				`the summary carries no category hue — got ${hue} on ${outcome}`,
-			);
-		}
 	}
 });
 
-test("the category-to-ink map is written once, and no second one shadows it", () => {
-	// Two maps that agree with each other are indistinguishable from two maps
-	// that are both correct, right up until one is edited. So the tokens the map
-	// spends are asserted to appear exactly once each in the component: a second
-	// table, or an inline expression per span, shows up here as a duplicate.
-	const source = readFileSync(
-		resolve("src/renderer/src/features/chat/components/trace/tool-row.tsx"),
-		"utf8",
-	);
-	for (const token of ["text-info", "text-accent-alt"]) {
-		const uses = source.split(`"${token}"`).length - 1;
-		assert.equal(
-			uses,
-			1,
-			`\`${token}\` is declared once, in the category map — got ${uses} uses`,
-		);
-	}
-	// And the ink the pair reads is derived, never written out: one call site per
-	// span, both naming the same function, so a future edit cannot colour one and
-	// leave the other. Matched with the call's own trailing comma, because the
-	// doc comments above name the expression too and prose is not a call site.
-	// ONE expression per span, and they are different expressions now: the glyph
-	// derives identity-from-state, the name derives state alone. Both are named
-	// functions called at exactly one site, so a future edit cannot colour one span
-	// inline and leave the other behind — which is what this matched before the two
-	// inks separated.
-	const glyphCalls = source.match(/rowInk\(outcome, toolName\),/g) ?? [];
-	assert.equal(
-		glyphCalls.length,
-		1,
-		`the glyph reads the one identity/state expression — got ${glyphCalls.length}`,
-	);
-	const nameCalls = source.match(/nameInk\(outcome\),/g) ?? [];
-	assert.equal(
-		nameCalls.length,
-		1,
-		`the name reads the one state expression — got ${nameCalls.length}`,
-	);
-	// The state-only function must not reach for the category map: that is the
-	// whole point of it, and a token appearing inside its body would restore D8's
-	// defect through a second call path.
-	const nameInkBody = source.slice(
-		source.indexOf("const nameInk"),
-		source.indexOf("const DiffCounters"),
-	);
-	for (const token of ["CATEGORY_INK", "text-info", "text-accent-alt"]) {
-		assert.ok(
-			!nameInkBody.includes(token),
-			`the state-only ink must not consult ${token}`,
-		);
+test("quiet rows retain a non-colour verdict without fabricating empty disclosure controls", () => {
+	for (const [outcome, word] of [
+		["not-run", "never ran"],
+		["interrupted", "interrupted"],
+		["error", "failed"],
+		["success", "succeeded"],
+	]) {
+		const html = renderRow("read", outcome);
+		assert.ok(html.includes(`>${word}<`), outcome);
+		assert.doesNotMatch(html, /<button|aria-expanded|lucide-chevron/);
+		if (outcome === "error" || outcome === "not-run")
+			assert.match(html, /text-danger/);
 	}
 });
 
@@ -5405,7 +5215,10 @@ test("the partial delivery pair paints an amber word and its own mark, and never
 		 * would leave the danger WASH (colour alone) saying that the call failed.
 		 */
 	);
-	assert.ok(failed.includes("bg-danger-wash"));
+	assert.ok(
+		!failed.includes("bg-danger-wash"),
+		"the verdict, not a full-row wash, carries danger",
+	);
 	assert.ok(!failed.includes("text-warning"));
 	assert.ok(!failed.includes("lucide-mailbox"));
 	/*
@@ -5485,18 +5298,17 @@ test("the partial delivery pair paints an amber word and its own mark, and never
 	 */
 	const DURATION_SLOT = [
 		"hidden",
-		"w-[5ch]",
-		"text-right",
-		"font-mono",
 		"text-ink-dim",
-		"text-mono-sm",
+		"text-meta",
 		"tabular-nums",
 		"@[19rem]/toolrow:inline",
 	];
 	const durationClasses = (markup) =>
-		[...markup.matchAll(/<span class="([^"]*w-\[5ch\][^"]*)"/g)].map((m) =>
-			m[1].split(/\s+/),
-		);
+		[
+			...markup.matchAll(
+				/<span class="([^"]*tabular-nums[^"]*)">0\.4s<\/span>/g,
+			),
+		].map((m) => m[1].split(/\s+/));
 	assert.deepEqual(
 		durationClasses(narrow),
 		[DURATION_SLOT],
@@ -5514,12 +5326,7 @@ test("the partial delivery pair paints an amber word and its own mark, and never
 	 * character (`Attempted w not delivered`). The slot itself stays: it holds the
 	 * sr-only sentence, which is absolutely positioned and cannot hold the box open.
 	 *
-	 * Counted rather than matched, because the row has TWO slots with this class
-	 * list - the leading tool icon, which always holds a glyph, and the status
-	 * cluster's - so a bare `!includes` would pass on either one. The filter is on
-	 * the class TOKENS and not on the variant: React escapes the `&` in
-	 * `[&_svg]:size-3.5` to `[&amp;_svg]:size-3.5` in the rendered attribute, so a
-	 * regex written against the source spelling matches nothing at all.
+	 * There is no longer a leading tool icon: only real outcome marks get a box.
 	 */
 	const sizedSlots = (markup) =>
 		[...markup.matchAll(/<span class="([^"]*)"/g)]
@@ -5527,13 +5334,13 @@ test("the partial delivery pair paints an amber word and its own mark, and never
 			.filter((list) => list.includes("shrink-0") && list.includes("size-3.5"));
 	assert.deepEqual(
 		sizedSlots(renderRow("send", "error", { deliveryState: "failed" })).length,
-		1,
-		"a row that draws no mark reserves no mark's box: only the tool icon is sized",
+		0,
+		"a row that draws no mark reserves no mark's box",
 	);
 	assert.deepEqual(
 		sizedSlots(renderRow("send", "partial", { deliveryState: "mailbox" }))
 			.length,
-		2,
+		1,
 		"...while a row that DOES draw one keeps its box",
 	);
 });

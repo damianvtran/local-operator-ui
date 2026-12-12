@@ -32,6 +32,7 @@ const bundle = await build({
 });
 const {
 	providerErrorGuidance,
+	providerFailureClass,
 	radientOutOfCredits,
 	radientOutOfCreditsWording,
 	t,
@@ -74,6 +75,29 @@ test("the harness's own classification decides when it can", () => {
 			to: PROVIDER_SETTINGS,
 		},
 	);
+});
+
+test("a transient limit, quota exhaustion and overload imply different remedies", () => {
+	for (const [category, text, expected] of [
+		["rate-limit", "HTTP 529: overloaded_error: Overloaded", null],
+		["rate-limit", "HTTP 503: service is at capacity.", null],
+		[null, "OSError: [Errno 122] Disk quota exceeded", null],
+		[null, "Storage quota exceeded for the provider cache", null],
+		[null, "Quota exceeded", null],
+		[null, "HTTP 429", "rate-limit"],
+		["rate-limit", "HTTP 429: service is at capacity", "rate-limit"],
+		["rate-limit", "HTTP 429: project quota exceeded", "rate-limit"],
+		["rate-limit", "HTTP 429: insufficient_quota", "quota"],
+		[null, "Provider quota exceeded", "quota"],
+		["auth", "HTTP 429: insufficient_quota", "sign-in"],
+		["billing", "HTTP 429: insufficient_quota", "billing"],
+	]) {
+		assert.equal(
+			providerFailureClass({ category, text }),
+			expected,
+			`${category}: ${text}`,
+		);
+	}
 });
 
 test("a Radient failure gets its own words, and the surface that can act on it", () => {
