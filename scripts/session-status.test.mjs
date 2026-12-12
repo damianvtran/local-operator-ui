@@ -1273,16 +1273,6 @@ test("the contract declares the published field, and the strip reads it", () => 
 	);
 	assert.match(
 		strip,
-		/ChannelTooltipBody cost=\{cost\} reading=\{cost\.channels\}/,
-		"the strip's tooltip must render the breakdown",
-	);
-	assert.match(
-		strip,
-		/channelBreakdown\(reading\)/,
-		"the tooltip body must compose the breakdown through the shared builder",
-	);
-	assert.match(
-		strip,
 		/costChannels = false,/,
 		"the strip must gate the branch on the capability prop",
 	);
@@ -1296,36 +1286,10 @@ test("the contract declares the published field, and the strip reads it", () => 
 	assert.match(contract, /export type CanonicalSpendVocabulary = \{/);
 	assert.match(contract, /breakdown\?: CanonicalSpendBreakdown;/);
 	assert.match(contract, /vocabulary\?: CanonicalSpendVocabulary;/);
-	assert.match(
-		strip,
-		/breakdown\.byAgent\.length > 0/,
-		"the strip must render the compact by-agent block",
-	);
-	assert.match(
-		strip,
-		/breakdown\.bySource\.map\(\(entry, index\)/,
-		"the strip must render the by-source entries",
-	);
-	assert.match(
-		strip,
-		/breakdown\.notes\.map\(/,
-		"the strip must render the explanatory note lines",
-	);
-	// The boundary between the two partitions (design round 1, D1): the rule
-	// renders only when BOTH lists are present, and it is the carrier of "two
-	// views, never added together". A removal would make the two lists read as
-	// one — the finding the round filed — so it is pinned like the blocks it
-	// separates.
-	assert.match(
-		strip,
-		/breakdown\.byAgent\.length > 0 && breakdown\.bySource\.length > 0/,
-		"the strip must separate the two partitions",
-	);
-	assert.match(
-		strip,
-		/border-t border-hairline/,
-		"the separation must be the decorative hairline",
-	);
+	// The popover's grouping, disclosure and localized payment explanation
+	// are exercised on the real rendered strip in approvals-slash-pick.test.mjs,
+	// rather than coupling the contract to a tooltip's source markup.
+	assert.ok(contract.includes("by_funding?: Record<string, number>"));
 });
 
 /* ---- 3c. cost: the additive breakdown and vocabulary -------------------- */

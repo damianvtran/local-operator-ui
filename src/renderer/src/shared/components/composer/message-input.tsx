@@ -11166,6 +11166,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										composerPickerHost={composerPickerHost}
 										frontend={sessionStatus.frontend}
 										onCommand={sessionStatus.onCommand}
+										// The control dispatcher also exists while commands are offline.
+										// Consult its locale-scoped registry, not the draft or the model.
+										usageAvailable={
+											slash.available &&
+											slash.commands.some(
+												({ name, destination }) =>
+													name === "usage" && destination === "usage",
+											)
+										}
 										effortEntities={sessionStatus.effortEntities}
 										draft={sessionStatus.draft}
 										onOpenDraftPicker={sessionStatus.onOpenDraftPicker}

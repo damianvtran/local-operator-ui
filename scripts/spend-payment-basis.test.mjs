@@ -43,6 +43,55 @@ const {
 	costNote,
 } = mod;
 
+test("the cost popover uses only a complete funding partition, never provider guesses", () => {
+	const by_funding = {
+		usage_based: 89_999,
+		api_key: 200_000,
+		extra_credits: 500_000,
+		subscription: 11_620_000,
+		billed: 0,
+		not_tracked: 1,
+	};
+	const funding = (split) =>
+		channelsReading({ ...mixedSpend, by_funding: split }).funding;
+	assert.deepEqual(funding(by_funding), [
+		{ source: "subscription", amount: "$11.62" },
+		{ source: "extra_credits", amount: "$0.500" },
+		{ source: "api_key", amount: "$0.200" },
+		{ source: "usage_based", amount: "$0.090" },
+		{ source: "not_tracked", amount: "$0.000001" },
+	]);
+	for (const split of [
+		undefined,
+		null,
+		[],
+		{ ...by_funding, not_tracked: 0 },
+		{ ...by_funding, extra_credits: -1, billed: 500_001 },
+		{ ...by_funding, billed: 0.5, not_tracked: 0.5 },
+		{ ...by_funding, api_key: "200000" },
+		{ ...by_funding, future_source: 1 },
+	]) {
+		assert.deepEqual(funding(split), [
+			{ source: "subscription", amount: "$11.62" },
+			{ source: "billed", amount: "$0.790" },
+		]);
+	}
+	assert.deepEqual(channelsReading(legacySpend).funding, [
+		{ source: "billed", amount: "$0.790" },
+		{ source: "not_tracked", amount: "$11.62" },
+	]);
+	assert.deepEqual(channelsReading(estimatedSpend).funding, [
+		{ source: "estimated", amount: "$12.41" },
+	]);
+	assert.deepEqual(
+		channelsReading({
+			...mixedSpend,
+			by_basis: { not_tracked_calls: 12_410_000 },
+		}).funding,
+		[],
+	);
+});
+
 test("published total and split lead all channel summaries without row arithmetic", () => {
 	for (const wire of [subscriptionSpend, mixedSpend]) {
 		const reading = channelsReading(wire);

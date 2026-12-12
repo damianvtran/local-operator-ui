@@ -8563,6 +8563,24 @@ export type MessageParams = {
 	"ui.chat.session_spend.duration_explanation": undefined;
 	"ui.chat.session_spend.included_api_equivalent": undefined;
 	"ui.chat.session_spend.plan_clause": { amount: string };
+	"ui.chat.session_spend.popup.activity": undefined;
+	"ui.chat.session_spend.popup.agents": undefined;
+	"ui.chat.session_spend.popup.billed": undefined;
+	"ui.chat.session_spend.popup.credits": undefined;
+	"ui.chat.session_spend.popup.details": undefined;
+	"ui.chat.session_spend.popup.estimated": undefined;
+	"ui.chat.session_spend.popup.included": undefined;
+	"ui.chat.session_spend.popup.key": undefined;
+	"ui.chat.session_spend.popup.metered": undefined;
+	"ui.chat.session_spend.popup.models": undefined;
+	"ui.chat.session_spend.popup.models_only": undefined;
+	"ui.chat.session_spend.popup.partial": undefined;
+	"ui.chat.session_spend.popup.subscription": undefined;
+	"ui.chat.session_spend.popup.title": undefined;
+	"ui.chat.session_spend.popup.trigger": { amount: string };
+	"ui.chat.session_spend.popup.unknown": undefined;
+	"ui.chat.session_spend.popup.unpriced": undefined;
+	"ui.chat.session_spend.popup.view": undefined;
 	"ui.chat.session_spend.price_unknown": undefined;
 	"ui.chat.session_spend.summary.basis_amount": {
 		label: string;
