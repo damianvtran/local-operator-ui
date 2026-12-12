@@ -1437,7 +1437,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  * Under reduced motion the global cap gives every element a 0.01 ms
  * `transition-duration`. An element that has not been scrolled yet carries no
  * `data-lo-scrollbar` and so keeps the initial `transition-property: all`. A new
- * chat's first send flips this scroller from `p-0 grow-0` to `p-4 grow`, and the
+ * chat's first send expands this scroller from zero padding to its reading inset, and the
  * transition painted the start value for one frame. Measured on the built app:
  * the echo sat at y 124 for two frames, then 140.
  *
@@ -3599,6 +3599,38 @@ html[data-glass~="sidebar"]
 
 [data-lo-cached-metadata] .animate-spin {
 	animation: none;
+}
+
+/* Keep the inline picture inside CanonicalImage from reserving text descent
+ * below its tile. Sent files already use flex; other image rows stay inline. */
+[data-user-media] > .inline-block {
+	display: flex;
+}
+
+/* A quieter version of the dock's top catchlight. Only the image layer:
+ * the bubble and expanded Overview (panel or overlay) keep their fills and glass.
+ * Keep the wash at the top even when a long prompt is expanded. */
+@media (forced-colors: none) {
+	[data-user-bubble],
+	[data-overview-card="expanded"] {
+		background-image: linear-gradient(
+				90deg,
+				transparent,
+				light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 10%)) 36% 60%,
+				transparent
+			),
+			linear-gradient(
+				180deg,
+				light-dark(
+					color-mix(in srgb, var(--lo-ink) 2%, transparent),
+					rgb(255 255 255 / 3%)
+				),
+				transparent 36px
+			);
+		background-position: 9% top, center top;
+		background-size: 61% 1px, 100% 100%;
+		background-repeat: no-repeat;
+	}
 }
 
 .composer-dock-editor {
