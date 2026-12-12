@@ -16,6 +16,7 @@ import {
 	PopoverAnchor,
 	PopoverContent,
 } from "@shared/components/ui";
+import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -227,6 +228,7 @@ export function ChatTagHeader({
 	disclosure,
 	headingId,
 	live = null,
+	attentionCount = 0,
 }: {
 	id: string;
 	name: string;
@@ -266,6 +268,7 @@ export function ChatTagHeader({
 	 * mode has no Running section to keep a folded live chat in sight.
 	 */
 	live?: { row: CanonicalSessionRow; count: number } | null;
+	attentionCount?: number;
 }) {
 	useI18nLocale();
 	const registry = useChatTagRegistry();
@@ -422,9 +425,13 @@ export function ChatTagHeader({
 			)
 		: "";
 	const NameTag = headingId ? "h3" : "span";
-	const liveLabel = live
+	const activity = live
 		? `${foldLabel}, ${t("ui.chat.tag_mode.live", { count: live.count })}`
 		: foldLabel;
+	const liveLabel =
+		attentionCount > 0
+			? `${activity}, ${t("ui.chat.sidebar.groups.attention", { count: attentionCount })}`
+			: activity;
 	const conversations =
 		useSessionTagsStore(
 			(state) => state.categories.find((tag) => tag.id === id)?.conversations,
@@ -535,7 +542,17 @@ export function ChatTagHeader({
 						<ChatSessionStatus row={live.row} variant="badge" />
 					</span>
 				)}
-				{count !== null && <span className="shrink-0">{count}</span>}
+				{attentionCount > 0 ? (
+					<AttentionBadge
+						count={attentionCount}
+						aria-hidden="true"
+						title={t("ui.chat.sidebar.groups.attention", {
+							count: attentionCount,
+						})}
+					/>
+				) : (
+					count !== null && <span className="shrink-0">{count}</span>
+				)}
 				{managed && !renaming && (
 					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 						<Popover open={confirming} onOpenChange={setConfirming}>

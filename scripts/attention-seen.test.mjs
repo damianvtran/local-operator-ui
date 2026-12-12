@@ -97,6 +97,33 @@ test("the batch is one POST, with the items in the order they were sent", () => 
 	assert.equal(desktopEndpoint(request).path.includes(SESSION), false);
 });
 
+test("only a retained item opts into the human receipt on either endpoint", () => {
+	const direct = { op: "sessions.seen", ...item(), human: true };
+	assert.deepEqual(desktopEndpoint(desktopRequestSchema.parse(direct)).body, {
+		completion_token: TOKEN,
+		human: true,
+	});
+	const batch = {
+		op: "attention.seen",
+		items: [{ ...item(), human: true }, item(FULL_HEX)],
+	};
+	assert.deepEqual(
+		desktopEndpoint(desktopRequestSchema.parse(batch)).body.items,
+		[
+			{ session_id: SESSION, completion_token: TOKEN, human: true },
+			{ session_id: FULL_HEX, completion_token: TOKEN },
+		],
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({ ...batch, human: true }).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({ ...direct, human: "true" }).success,
+		false,
+	);
+});
+
 test("the schema admits one item and 500, and refuses 0, 501 and anything malformed", () => {
 	const parse = (request) => desktopRequestSchema.safeParse(request);
 	const many = (count) =>
@@ -325,6 +352,65 @@ const seed = (rows) => {
 };
 const rowFor = (sessionId) =>
 	store.getState().sessions.find((row) => row.session_id === sessionId);
+
+test("bulk read addresses the retained token even while busy and leaves asks and automation alone", async () => {
+	const human = {
+		sequence: 4,
+		completion_token: TOKEN,
+		anchor_id: "reply",
+		kind: "complete",
+		at_ms: 100,
+	};
+	const latest = unread(SESSION, {
+		completion_token: "wake",
+		revision: [5, 3],
+		human_unread: human,
+	});
+	seed([
+		completeRow(SESSION, { status: BUSY, attention: latest, asks_open: 2 }),
+		completeRow(OTHER, { attention: unread(OTHER, { human_unread: null }) }),
+	]);
+	assert.equal(markAllReadCopy(store.getState().sessions).count, 1);
+	serve({
+		read: [{ ...latest, human_unread: null, revision: [5, 4] }],
+		superseded: [],
+		unknown: [],
+	});
+	const result = await store.getState().markAllRead();
+	assert.equal(result.cleared, 1);
+	assert.deepEqual(requests[0].items, [
+		{ sessionId: SESSION, completionToken: TOKEN, human: true },
+	]);
+	assert.equal(rowFor(SESSION).asks_open, 2);
+	assert.equal(rowFor(SESSION).attention.unseen, true);
+	assert.equal(markAllReadCopy(store.getState().sessions).count, 0);
+});
+
+test("a remote row uses the owner's single receipt for the retained token", async () => {
+	const latest = unread(SESSION, {
+		completion_token: "wake",
+		revision: [5, 3],
+		human_unread: {
+			sequence: 4,
+			completion_token: TOKEN,
+			anchor_id: "reply",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	seed([completeRow(SESSION, { locality: "remote", attention: latest })]);
+	serve({ ...latest, human_unread: null, revision: [5, 4] });
+	assert.equal(await store.getState().markSessionRead(SESSION), true);
+	assert.deepEqual(requests, [
+		{
+			op: "sessions.seen",
+			sessionId: SESSION,
+			completionToken: TOKEN,
+			human: true,
+		},
+	]);
+	assert.equal(rowFor(SESSION).attention.human_unread, null);
+});
 
 test("the batch is exactly the rows carrying an unseen completion with a token", async () => {
 	seed([

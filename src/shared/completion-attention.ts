@@ -1,3 +1,5 @@
+import type { CompletionAttention } from "./desktop-session-contract";
+
 /** Shared by the sidebar receipt set and the native app projection. A stored
  * unseen watermark alone is not an ackable completion: a running/gated status
  * takes precedence and a missing token cannot name a read. App-icon counts
@@ -20,6 +22,34 @@ export function unreadCompletionKind(
 	return code === "complete" || code === "error" || code === "interrupted"
 		? code
 		: null;
+}
+
+/** Narrow only the sidebar. The rail and native badge keep their shipped
+ * level and counts. Older owners do not separate the two heads. */
+export function sidebarUnreadKind(row: {
+	attention?: CompletionAttention;
+	status?: { code: string } | null;
+}): UnreadCompletionKind | null {
+	const attention = row.attention;
+	if (attention?.human_unread === undefined) return unreadCompletionKind(row);
+	return attention.unseen ? (attention.human_unread?.kind ?? null) : null;
+}
+
+/** Keep legacy and latest-head receipts byte-for-byte unchanged. Only
+ * the reader of a retained reply can opt into the older-token exception. */
+export function retainedReceipt(attention?: CompletionAttention): {
+	human?: true;
+} {
+	return attention?.human_unread &&
+		attention.human_unread.completion_token !== attention.completion_token
+		? { human: true }
+		: {};
+}
+
+export function sidebarReadToken(attention?: CompletionAttention) {
+	return attention?.human_unread === undefined
+		? attention?.completion_token
+		: attention.human_unread?.completion_token;
 }
 
 /** The Aida rail pill, shared with app-main: ordinary session unread marks

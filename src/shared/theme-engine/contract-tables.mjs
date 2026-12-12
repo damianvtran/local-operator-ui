@@ -3005,13 +3005,17 @@ export const GRAPHICS = [
 	},
 	{
 		/*
-		 * SIDEBAR UNREAD COMPLETION DOT (§6.2 & §8.5): 6px calm neutral `inkMuted`
-		 * dot replacing the neon green checkmark on unread completed rows. Owes
-		 * SC 1.4.11 >= 3:1 UI-graphic contrast against all three sidebar row grounds.
+		 * The row's fixed-size graphic and the queued question glyph both
+		 * follow the active accent. The count is text (separate 4.5:1 check).
 		 */
 		name: "sidebar unread dot",
+		on: ["surface", "rowSelected", "rowHover", "sunken"],
+		fg: "accent",
+	},
+	{
+		name: "sidebar open question glyph",
 		on: ["surface", "rowSelected", "rowHover"],
-		fg: "inkMuted",
+		fg: "accent",
 	},
 	{
 		/*

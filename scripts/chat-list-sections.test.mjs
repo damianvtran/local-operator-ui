@@ -97,8 +97,9 @@ const CREATED = "created";
 /** A row the reader must act on, whatever its last write was. */
 const BUSY = { status: { code: "busy", label: "Working" } };
 
-test("the sections are the five names, in the order they are drawn", () => {
+test("the sections are the six names, in the order they are drawn", () => {
 	assert.deepEqual(CHAT_LIST_SECTIONS, [
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -115,6 +116,7 @@ test("the sections are the five names, in the order they are drawn", () => {
 	assert.deepEqual(
 		CHAT_LIST_SECTIONS.map((key) => CHAT_LIST_SECTION_LABEL[key]),
 		[
+			"ui.chat.sidebar_view.section.unread",
 			"ui.chat.sidebar_view.section.running",
 			"ui.chat.sidebar_view.section.today",
 			"ui.chat.sidebar_view.section.yesterday",
@@ -122,6 +124,16 @@ test("the sections are the five names, in the order they are drawn", () => {
 			"ui.chat.sidebar_view.section.older",
 		],
 	);
+});
+
+test("legacy unseen keeps its date and never asserts focused provenance", () => {
+	const unknown = row({
+		...at(NOW),
+		status: { code: "complete" },
+		attention: { unseen: true, completion_token: "legacy" },
+	});
+	assert.equal(sectionOf(unknown, NOW, ACTIVE), "today");
+	assert.equal(sectionOf({ ...unknown, asks_open: 1 }, NOW, ACTIVE), "unread");
 });
 
 test("a running row is RUNNING wherever its last write sorted it", () => {
@@ -183,6 +195,7 @@ test("YESTERDAY is the calendar day before today, and WEEK starts at its midnigh
 	 */
 	// The bins keep their order, and `sectionRows` draws every one of them.
 	assert.deepEqual(Object.keys(sectionRows([], NOW, ACTIVE)), [
+		"unread",
 		"running",
 		"today",
 		"yesterday",
@@ -246,6 +259,7 @@ test("the sections keep their order and the running rule still wins over yesterd
 			sectioned[key].map((entry) => entry.session_id),
 		]),
 		[
+			["unread", []],
 			["running", ["run"]],
 			["today", ["today"]],
 			["yesterday", ["yesterday"]],
@@ -745,7 +759,7 @@ test("[M-section-idle-asks1] an idle conversation with a queued ask is not runni
 		ASK_COUNT,
 	);
 	assert.equal(isRunningRow(derived), false);
-	assert.equal(sectionOf(derived, NOW, ACTIVE), "today");
+	assert.equal(sectionOf(derived, NOW, ACTIVE), "unread");
 });
 
 test("[M-section-busy-asks1] a busy conversation with a queued ask stays Running, and is not stopped on the reader", () => {

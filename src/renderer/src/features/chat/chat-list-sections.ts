@@ -12,9 +12,10 @@
  * drew - `Active chats` and `Previous chats` - under an `All chats` toggle that
  * flattened them, so a reader had four list concepts, no time anywhere, and a
  * running chat drawn as the LAST row of `Active chats`. §C1 of the chat redesign
- * specifies one list, sectioned by what a reader asks of it: what is working
- * right now, then how recently each conversation moved.
+ * specifies one list. Pinned is partitioned before this pass. Membership
+ * gives work precedence even though Unread is drawn first.
  *
+ *   UNREAD     direct outcomes, unresolved questions and explicit callouts.
  *   RUNNING    a turn is live or waiting on the reader. Never collapsed, no time
  *              (a running row's time is "now", which says nothing).
  *   TODAY      last moved on this local calendar day.
@@ -56,6 +57,7 @@ import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store
 import { hasBackgroundWork } from "./chat-session-subagents";
 
 export type ChatListSection =
+	| "unread"
 	| "running"
 	| "today"
 	| "yesterday"
@@ -77,6 +79,7 @@ export const SIDEBAR_BASES: readonly SidebarBasis[] = ["active", "created"];
 
 /** The sections in the order they are drawn. */
 export const CHAT_LIST_SECTIONS: readonly ChatListSection[] = [
+	"unread",
 	"running",
 	"today",
 	"yesterday",
@@ -96,6 +99,7 @@ export const CHAT_LIST_SECTIONS: readonly ChatListSection[] = [
  * ways.
  */
 export const CHAT_LIST_SECTION_LABEL: Record<ChatListSection, WithoutParams> = {
+	unread: "ui.chat.sidebar_view.section.unread",
 	running: "ui.chat.sidebar_view.section.running",
 	today: "ui.chat.sidebar_view.section.today",
 	yesterday: "ui.chat.sidebar_view.section.yesterday",
@@ -274,12 +278,39 @@ export function runningOrderMs(row: CanonicalSessionRow): number | null {
 	return seconds * 1000;
 }
 
+/** One decision per chat, regardless of how many questions or notices it
+ * holds. Pinned and Running continue to own their rows, not duplicate them. */
+export function needsSidebarAttention(row: CanonicalSessionRow): boolean {
+	return (
+		// A legacy mark is still readable, but without provenance it cannot
+		// lift an arbitrary background completion into the focused section.
+		Boolean(
+			row.attention?.unseen && row.attention.human_unread?.completion_token,
+		) ||
+		(row.agent_unread_at_ms ?? 0) > 0 ||
+		(Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) ||
+		isStoppedOnReader(row)
+	);
+}
+
+/** An ambient transcript write must not bump a retained answer or question. */
+export function attentionOrderMs(row: CanonicalSessionRow): number | null {
+	const at = Math.max(
+		row.attention?.human_unread?.at_ms ?? 0,
+		row.ask_opened_at_ms ?? 0,
+		row.agent_unread_at_ms ?? 0,
+	);
+	if (at > 0) return at;
+	return runningOrderMs(row);
+}
+
 export function sectionOf(
 	row: CanonicalSessionRow,
 	now: number,
 	basis: SidebarBasis,
 ): ChatListSection {
 	if (isRunningRow(row)) return "running";
+	if (needsSidebarAttention(row)) return "unread";
 	const at = rowTimeMs(row, basis);
 	if (at === null) return "older";
 	const today = startOfDayOffset(now, 0);
@@ -304,6 +335,7 @@ export function sectionRows(
 	basis: SidebarBasis,
 ): Record<ChatListSection, CanonicalSessionRow[]> {
 	const out: Record<ChatListSection, CanonicalSessionRow[]> = {
+		unread: [],
 		running: [],
 		today: [],
 		yesterday: [],
@@ -331,7 +363,10 @@ function relativeTimeValue(
 	now: number,
 	basis: SidebarBasis,
 ) {
-	const at = rowTimeMs(row, basis);
+	const at =
+		basis === "active" && needsSidebarAttention(row) && !isRunningRow(row)
+			? attentionOrderMs(row)
+			: rowTimeMs(row, basis);
 	if (at === null) return null;
 	const minutes = Math.floor(Math.max(0, now - at) / 60_000);
 	if (minutes < 1) return { unit: "now", count: 0 };

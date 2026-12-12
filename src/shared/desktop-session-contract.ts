@@ -409,7 +409,17 @@ export type SessionSearchResult = {
 	query: string;
 	limit: number;
 };
+export type HumanUnread = {
+	sequence: number;
+	completion_token: string;
+	anchor_id: string;
+	kind: "complete" | "error";
+	at_ms: number;
+};
+
 export type CompletionAttention = {
+	/** Missing on legacy owners. Null is authoritative: no direct reply to read. */
+	human_unread?: HumanUnread | null;
 	conversation_id: string;
 	completion_token: string | null;
 	anchor_id: string | null;
@@ -545,23 +555,30 @@ export const SESSION_IS_REMOTE_CODE = "session_is_remote";
 export const SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND = "owner_build_behind";
 
 /**
- * Whether an acknowledgement may be taken as marking this conversation READ.
- *
- * `sessions.seen` answers with the resulting attention state, and `unseen` is the
- * whole verdict: a 2xx is NOT a read. A backend that had already moved past the
- * token answered with a 200 whose body still said `unseen: true`, and a client
- * that latched on the resolved call stopped retrying -- leaving the completion's
- * mark on forever, over a result the operator was looking at (the reported
- * defect). Identity is part of the test rather than assumed: only a state about
- * THIS conversation can settle this attempt.
+ * A 2xx alone is not a read. Legacy and latest-head answers must clear
+ * unseen for the exact token; retained replies can settle below a newer
+ * ambient completion only at their own observed sequence.
  */
 export function receiptSettled(
 	state: unknown,
 	sessionId: string,
 	token: string,
+	observed?: HumanUnread | null,
 ): boolean {
 	if (!state || typeof state !== "object") return false;
 	const attention = state as Partial<CompletionAttention>;
+	// A retained reply can sit below an unseen wake. Only the requested
+	// sequence settling (not a resolved request or a different token) counts.
+	if (observed && attention.completion_token !== token) {
+		return (
+			observed.completion_token === token &&
+			attention.conversation_id === `session/${sessionId}` &&
+			attention.human_unread === null &&
+			Array.isArray(attention.revision) &&
+			attention.revision[0] > observed.sequence &&
+			attention.revision[1] === observed.sequence
+		);
+	}
 	return (
 		attention.unseen === false &&
 		attention.conversation_id === `session/${sessionId}` &&
@@ -571,9 +588,10 @@ export function receiptSettled(
 
 export function mergeCompletionAttention(
 	current: CompletionAttention | undefined,
-	incoming: CompletionAttention | undefined,
+	update: CompletionAttention | undefined,
 	sessionId: string,
 ): CompletionAttention | undefined {
+	let incoming = update;
 	if (
 		!incoming ||
 		incoming.conversation_id !== `session/${sessionId}` ||
@@ -590,6 +608,22 @@ export function mergeCompletionAttention(
 			incoming.revision[1] < current.revision[1])
 	)
 		return current;
+	// A projection from an older intermediary must not replace positive
+	// evidence (including known-none) with a guessed legacy mark at the
+	// same publication. An explicit null, including a read, always wins.
+	if (
+		current?.human_unread !== undefined &&
+		incoming.human_unread === undefined &&
+		current.conversation_id === incoming.conversation_id &&
+		current.revision[0] === incoming.revision[0]
+	) {
+		const previous = current.human_unread;
+		incoming = {
+			...incoming,
+			human_unread:
+				previous && previous.sequence > incoming.revision[1] ? previous : null,
+		};
+	}
 	// `supported` is OPTIONAL and its ABSENCE is not a value.
 	//
 	// Two producers reach this merge with different attention payloads. A

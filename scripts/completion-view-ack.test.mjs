@@ -466,7 +466,9 @@ function mount(
 			// for is the one that token names.
 			querySelector: (selector) => {
 				queries.push(selector);
-				return anchor ? element : null;
+				return (typeof anchor === "function" ? anchor(selector) : anchor)
+					? element
+					: null;
 			},
 		},
 	};
@@ -826,6 +828,51 @@ test("only the backend's own superseded refusal is terminal", async () => {
 		3,
 		"a transport error carrying the code skipped the ladder",
 	);
+});
+
+test("a later wake cannot acknowledge the earlier reply or rearm itself after the read", async () => {
+	const hidden = attention({
+		completion_token: "wake",
+		anchor_id: "wake-anchor",
+		revision: [2, 0],
+		human_unread: {
+			sequence: 1,
+			completion_token: TOKEN,
+			anchor_id: "reply-anchor",
+			kind: "complete",
+			at_ms: 100,
+		},
+	});
+	const settled = { ...hidden, human_unread: null, revision: [2, 1] };
+	let visible = "wake-anchor";
+	const calls = [];
+	const harness = mount(
+		async (request) => {
+			calls.push(request);
+			return settled;
+		},
+		{ anchor: (selector) => selector.includes(visible) },
+	);
+	harness.seed([row(hidden)]);
+	harness.start(frontend({ attention: hidden }));
+	await harness.tick();
+	assert.equal(calls.length, 0, "only the automation is visible");
+	assert.ok(harness.queries().at(-1).includes("reply-anchor"));
+	visible = "reply-anchor";
+	await harness.tick();
+	assert.deepEqual(
+		calls.map((call) => call.completionToken),
+		[TOKEN],
+	);
+	assert.equal(calls[0].human, true);
+	assert.equal(rowAttention().human_unread, null);
+	assert.equal(rowAttention().unseen, true);
+	visible = "wake-anchor";
+	harness.start(frontend({ attention: hidden }));
+	await harness.tick();
+	assert.equal(calls.length, 1);
+	assert.deepEqual(harness.live(), []);
+	harness.unmount();
 });
 
 test("the feed's newer completion is the token an attempt carries", async () => {

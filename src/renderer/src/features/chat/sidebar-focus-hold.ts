@@ -335,7 +335,25 @@ export const refreshFocusedInside = (
  * a re-render that replaces every node, and the offset is measured against the
  * scroller's clip box (`clipBox`), the frame of reference the reader sees.
  */
-export type PageAnchor = { id: string; offset: number };
+export type PageAnchor = { id: string; offset: number; button?: boolean };
+
+/** Unread → date moves a button between different React parents. Remember
+ * the conversation, not the sibling index (or the now-detached element).
+ * Entity duplicates are intentionally outside the chats list's anchor. */
+export function chatAnchor(
+	target: EventTarget | null,
+	container: HTMLElement | null,
+): PageAnchor | null {
+	if (!container || !(target instanceof Element)) return null;
+	const row = target.closest<HTMLElement>("[data-session-row-button]");
+	const id = row?.dataset.sessionRowButton;
+	if (!row || !id || inEntity(row)) return null;
+	return {
+		id,
+		offset: row.getBoundingClientRect().top - clipBox(container).top,
+		button: true,
+	};
+}
 
 /*
  * ONE SCROLLER, TWO COPIES OF A ROW (PR #1747 R3): the entity panel shares the
@@ -378,10 +396,12 @@ export const holdPageAnchor = (
 	if (!container || !anchor) return;
 	const node = [
 		...container.querySelectorAll<HTMLElement>(
-			`[data-session-row="${CSS.escape(anchor.id)}"]`,
+			anchor.button
+				? `[data-session-row-button="${CSS.escape(anchor.id)}"]`
+				: `[data-session-row="${CSS.escape(anchor.id)}"]`,
 		),
 	].find((candidate) => !inEntity(candidate));
-	if (!node) return;
+	if (!node || node.closest("[hidden]")) return;
 	const drift =
 		node.getBoundingClientRect().top - clipBox(container).top - anchor.offset;
 	if (Math.abs(drift) >= 1) container.scrollTop += drift;

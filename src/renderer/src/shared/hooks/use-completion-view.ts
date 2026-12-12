@@ -6,6 +6,7 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { type RefObject, useEffect, useRef } from "react";
+import { retainedReceipt } from "../../../../shared/completion-attention";
 import {
 	type CanonicalFrontendState,
 	type CompletionAttention,
@@ -213,8 +214,26 @@ const completionSubject = (
 	stream: CompletionAttention | undefined,
 	feed: CompletionAttention | undefined,
 	sessionId: string | undefined,
-): CompletionAttention | undefined =>
-	sessionId ? mergeCompletionAttention(stream, feed, sessionId) : stream;
+): (CompletionAttention & { retained?: true }) | undefined =>
+	selectViewTarget(
+		sessionId ? mergeCompletionAttention(stream, feed, sessionId) : stream,
+	);
+
+// The whole view loop (including retry and re-arm identity) must track the
+// actual reply, not a newer ambient anchor. Null is a settled read, not a
+// request to fall through to the automation that followed it.
+function selectViewTarget(state: CompletionAttention | undefined) {
+	if (state?.human_unread === undefined) return state;
+	if (!state.human_unread || !state.unseen) return undefined;
+	const { completion_token, anchor_id, kind } = state.human_unread;
+	return {
+		...state,
+		completion_token,
+		anchor_id,
+		kind,
+		retained: retainedReceipt(state).human,
+	};
+}
 
 export function useCompletionView(
 	frontend: CanonicalFrontendState | null | undefined,
@@ -422,6 +441,9 @@ export function useCompletionView(
 			 */
 			const current = live.current.subject;
 			if (current?.supported !== true) return;
+			// The effect that observed the old head must not spend its retry
+			// or refusal budget on the newly retained variant of the same token.
+			if (current.retained !== subject.retained) return;
 			if (current.conversation_id !== `session/${sessionId}`) return;
 			const completionToken = current.completion_token;
 			const anchorId = current.anchor_id;
@@ -521,6 +543,7 @@ export function useCompletionView(
 				op: "sessions.seen",
 				sessionId,
 				completionToken,
+				...(current.retained ? { human: true } : {}),
 			})
 				.then((state) => {
 					/*
@@ -540,7 +563,14 @@ export function useCompletionView(
 					 * speaking for the live one.
 					 */
 					if (cancelled) return;
-					if (!receiptSettled(state, sessionId, completionToken)) {
+					if (
+						!receiptSettled(
+							state,
+							sessionId,
+							completionToken,
+							current.human_unread,
+						)
+					) {
 						unresolved("answer did not settle the rendered completion");
 						return;
 					}
@@ -730,5 +760,13 @@ export function useCompletionView(
 			 */
 			clearNotice(sessionId);
 		};
-	}, [sessionId, subject?.completion_token, subject?.unseen, root]);
+		// A reply that just became retained needs a fresh opted-in attempt
+		// even if its token is unchanged and the first attempt was refused.
+	}, [
+		sessionId,
+		subject?.completion_token,
+		subject?.retained,
+		subject?.unseen,
+		root,
+	]);
 }

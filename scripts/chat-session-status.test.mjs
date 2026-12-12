@@ -50,9 +50,9 @@ const render = (code, unseen, label = code, variant = "row") =>
 			variant,
 		}),
 	);
-test("read complete is iconless on row variant, unread complete renders calm neutral dot, badge variant keeps explicit glyph", () => {
+test("read complete is iconless on row variant, unread complete renders an accent dot, badge variant keeps explicit glyph", () => {
 	assert.match(render("complete", true), /data-unread-dot=""/);
-	assert.match(render("complete", true), /bg-ink-muted/);
+	assert.match(render("complete", true), /bg-accent/);
 	assert.doesNotMatch(render("complete", true), /lucide-check|text-success/);
 	assert.doesNotMatch(
 		render("complete", false),
@@ -399,7 +399,7 @@ test("a completion delivered by frames renders as an unread complete row", () =>
 		createElement(ChatSessionStatus, { row: fed }),
 	);
 	assert.match(markup, /data-unread-dot=""/);
-	assert.match(markup, /bg-ink-muted/);
+	assert.match(markup, /bg-accent/);
 	assert.doesNotMatch(markup, /lucide-check|text-success/);
 	// The label is the frame's own (`Complete`), so the name reads with it.
 	assert.match(markup, /sr-only">Complete, unread</);
@@ -450,14 +450,14 @@ const asksRow = (asks_open) => ({
 	asks_open,
 });
 
-test("the asks mark draws the caller's count in calm neutral ink", () => {
+test("the asks mark draws the caller's count with an accent glyph and readable count ink", () => {
 	const markup = asksMark({ row: asksRow(undefined), open: 2 });
 	assert.match(markup, /lucide-message-circle-question/);
 	assert.match(markup, /text-ink-muted/);
-	assert.doesNotMatch(markup, /text-accent/);
+	assert.match(markup, /text-accent/);
 	const numeral = markup.match(/<span class="([^"]*)">2<\/span>/);
 	assert.ok(numeral, "the count digits render in their own span");
-	assert.match(numeral[1], /text-ink-dim/);
+	assert.match(numeral[1], /text-ink-muted/);
 	assert.doesNotMatch(numeral[1], /text-accent/);
 	assert.match(
 		markup,
@@ -581,14 +581,14 @@ for (const [code, icon] of [
 	});
 }
 
-test("an unread completion keeps its calm neutral dot while children run without background_work", () => {
+test("an unread completion keeps its accent dot while children run without background_work", () => {
 	const html = renderRow({
 		status: { code: "complete", label: "complete, unread" },
 		attention: { unseen: true },
 		subagents_running: 2,
 	});
 	assert.match(html, /data-unread-dot=""/);
-	assert.match(html, /bg-ink-muted/);
+	assert.match(html, /bg-accent/);
 	assert.doesNotMatch(html, /lucide-check|text-success/);
 	assert.equal(
 		(html.match(/fill="currentColor"/g) ?? []).length,
@@ -833,6 +833,7 @@ test("[M-sidebar-approval-asks1] an approval with an open ask draws ONE bubble, 
 	assert.doesNotMatch(one, /not blocked on you/);
 	const two = cluster(APPROVAL(), 2);
 	assert.equal(questionGlyphs(two), 1);
+	assert.match(two, /tabular-nums[^>]*>2<\/span>/);
 	assert.match(two, /sr-only">Approval needed\. 2 asks</);
 	// The code keeps its own ink: this is a blocking gate, not a resting row.
 	assert.match(two, /text-warning/);
@@ -911,6 +912,50 @@ test("[M-sidebar-answer-nocount] a count the wire could not state leaves the blo
 		assert.equal(questionGlyphs(markup), 1);
 		assert.match(markup, /Answer needed/);
 	}
+});
+
+test("one accent dot for a reply, independent of a live ask, work and approval", () => {
+	const direct = {
+		sequence: 4,
+		at_ms: 123,
+		completion_token: "response",
+		anchor_id: "reply",
+		kind: "complete",
+	};
+	const latest = {
+		completion_token: "later",
+		unseen: true,
+		human_unread: direct,
+	};
+	for (const [code, glyph] of [
+		["busy", "lucide-loader-circle"],
+		["approval", "text-warning"],
+		["error", "text-danger"],
+	]) {
+		const row = askRow({ status: { code, label: code }, attention: latest });
+		const html = cluster(row, 2);
+		assert.ok(html.includes(glyph), `${code} still owns its glyph`);
+		assert.equal(html.match(/data-unread-dot/g)?.length, 1);
+		assert.equal(html.match(/, unread/g)?.length, 1);
+		assert.equal(questionGlyphs(html), 1);
+	}
+	const read = askRow({
+		status: { code: "complete", label: "Done" },
+		asks_open: 1,
+		attention: { ...latest, human_unread: null },
+	});
+	assert.doesNotMatch(cluster(read, 1), /data-unread-dot|, unread/);
+	assert.equal(questionGlyphs(cluster(read, 1)), 1);
+	const [settled] = withQueuedAskStatuses([read], new Map());
+	assert.equal(openAskCount(settled), null);
+	assert.equal(sectionOf(settled, Date.now(), "active"), "older");
+	const [unavailable] = withQueuedAskStatuses([read], null);
+	assert.equal(sectionOf(unavailable, Date.now(), "active"), "unread");
+	const [notice] = withQueuedAskStatuses([read], new Map(), undefined, {
+		[read.session_id]: 111,
+	});
+	assert.equal(sectionOf(notice, Date.now(), "active"), "unread");
+	assert.match(cluster(notice, 0), /data-unread-dot/);
 });
 
 test("other codes pass through untouched", () => {
@@ -992,7 +1037,7 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 	const source = readFileSync(SIDEBAR, "utf8").replace(/\s+/g, " ");
 	assert.match(
 		source,
-		/const matching = useMemo\( \(\) => withQueuedAskStatuses\(searchedRows, asksBySession\), \[searchedRows, asksBySession\], \);?/,
+		/const matching = useMemo\( \(\) => withQueuedAskStatuses\( *searchedRows, asksBySession, askOpenedAt, agentNotices,? *\), \[searchedRows, asksBySession, askOpenedAt, agentNotices\], \);?/,
 	);
 	// Accepts `useMemo` wrapping `pinnedRows` and `unpinnedRows` over `matching`.
 	assert.match(

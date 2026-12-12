@@ -6,6 +6,7 @@ import {
 	unreadMarkKind,
 } from "@shared/store/canonical-sessions-store";
 import { t } from "../../../../i18n";
+import { sidebarReadToken } from "../../../../shared/completion-attention";
 
 /*
  * The decisions behind the sidebar's bulk read receipt, kept out of the
@@ -92,7 +93,7 @@ export const markAllReadCopy = (
 	 * sentence exists for.
 	 */
 	const tokenless = rows.filter(
-		(row) => unreadMarkKind(row) !== null && !row.attention?.completion_token,
+		(row) => unreadMarkKind(row) !== null && !sidebarReadToken(row.attention),
 	).length;
 	/*
 	 * Each clause is a SENTENCE that carries its own full stop, and the two are joined

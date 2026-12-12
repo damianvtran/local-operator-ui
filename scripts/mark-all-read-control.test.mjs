@@ -76,6 +76,8 @@ for (const key of Object.getOwnPropertyNames(DOM.window)) {
 globalThis.window = DOM.window;
 globalThis.document = DOM.window.document;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom lacks CSS.escape; fixture conversation IDs are all hex.
+globalThis.CSS ??= { escape: String };
 /*
  * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
  *
@@ -213,6 +215,7 @@ globalThis.__ack = defaultAck;
  * allocation for no reason, which is why this file's other patterns are consts.
  */
 const STUB_PATHS = [
+	"@features/notifications/notifications-api",
 	"@shared/api/local-operator/desktop-hooks",
 	"@shared/api/local-operator/profile-hooks",
 	"@shared/api/local-operator/session-search",
@@ -301,7 +304,7 @@ export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-hooks.ts`,
 	)}
 export const useDesktopCapabilities = () => ({
-	data: { desktop_available: true, features: { completion_ack_bulk: 1, session_catalogue: 2 } },
+	data: { desktop_available: true, features: { completion_ack_bulk: 1, session_catalogue: 2, ...globalThis.__sidebarFeatures } },
 	error: null,
 	isLoading: false,
 	refetch: async () => undefined,
@@ -311,6 +314,8 @@ export const useDesktopCapabilities = () => ({
 export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
 	"@shared/api/local-operator/session-search":
 		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
+	"@features/notifications/notifications-api":
+		"export const useUnreadAgentNotices = () => globalThis.__agentNotices;",
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	/*
@@ -784,6 +789,152 @@ test("ordinary and held sidebar rows localize empty titles without writing them 
 	}
 });
 
+test("an inbox callout survives pinning and never invents a completion receipt", async () => {
+	globalThis.__sidebarFeatures = { session_pins: 1, notifications: 1 };
+	globalThis.__agentNotices = { [SESSION]: Date.now() };
+	const pinned = { ...PILE[0], pinned: true, attention: undefined };
+	const harness = await mount([
+		pinned,
+		{ ...PILE[1], attention: unread(OTHER, { human_unread: null }) },
+	]);
+	try {
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="pinned"] [data-unread-dot]',
+			),
+		);
+		assert.equal(harness.control(), null);
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="unread"]'),
+			null,
+		);
+		globalThis.__agentNotices = {};
+		await act(async () => store.setState({ sessions: [pinned] }));
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			0,
+		);
+	} finally {
+		globalThis.__sidebarFeatures = undefined;
+		globalThis.__agentNotices = undefined;
+		await harness.unmount();
+	}
+});
+
+test("a stationary pointer holds a live row across an incidental refile", async () => {
+	const harness = await mount([PILE[0], { ...PILE[1], status: BUSY }]);
+	try {
+		const list = harness.container.querySelector(
+			'[data-sidebar-region="scroller"]',
+		);
+		const button = harness.container.querySelector(
+			`[data-session-row-button="${OTHER}"]`,
+		);
+		let top = 140;
+		button.getBoundingClientRect = () => ({
+			top: top - list.scrollTop,
+			bottom: top - list.scrollTop + 32,
+			height: 32,
+		});
+		list.scrollTop = 70;
+		button.dispatchEvent(
+			new DOM.window.MouseEvent("pointermove", { bubbles: true }),
+		);
+		top -= 32;
+		await act(async () =>
+			store
+				.getState()
+				.applyAttention(
+					SESSION,
+					unread(SESSION, { unseen: false, revision: [4, 4] }),
+				),
+		);
+		assert.equal(button.getBoundingClientRect().top, 70);
+		assert.equal(list.scrollTop, 38);
+	} finally {
+		await harness.unmount();
+	}
+});
+
+test("Unread precedes Running and focus follows a direct reply into Today", async () => {
+	const now = Date.now();
+	const reply = {
+		sequence: 4,
+		at_ms: now,
+		completion_token: TOKEN,
+		anchor_id: "result-1",
+		kind: "complete",
+	};
+	const direct = {
+		...PILE[0],
+		updated_at: now / 1000,
+		attention: unread(SESSION, { human_unread: reply }),
+	};
+	const busy = {
+		...PILE[1],
+		status: BUSY,
+		attention: unread(OTHER, { human_unread: reply }),
+	};
+	const idle = {
+		...PILE[1],
+		session_id: "444444444444",
+		updated_at: now / 1000,
+		attention: unread("444444444444", { human_unread: null }),
+	};
+	const rows = [busy, idle, direct];
+	const harness = await mount(rows);
+	const sections = () =>
+		[...harness.container.querySelectorAll("[data-chat-section]")].map(
+			(el) => el.dataset.chatSection,
+		);
+	const button = () =>
+		harness.container.querySelector(`[data-session-row-button="${SESSION}"]`);
+	try {
+		assert.deepEqual(sections(), ["unread", "running", "today"]);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			2,
+		);
+		assert.equal(
+			harness.container.querySelectorAll("[data-session-row-button]").length,
+			3,
+		);
+		assert.ok(
+			harness.container.querySelector(
+				'[data-chat-section="running"] .lucide-loader-circle',
+			),
+		);
+		const previous = button();
+		previous.focus();
+		await act(async () =>
+			store.getState().applyAttention(
+				SESSION,
+				unread(SESSION, {
+					human_unread: null,
+					unseen: false,
+					revision: [4, 4],
+				}),
+			),
+		);
+		assert.deepEqual(sections(), ["running", "today"]);
+		assert.ok(
+			button() !== previous && document.activeElement === button(),
+			"the new row keeps keyboard focus",
+		);
+		assert.equal(button().tabIndex, 0);
+		assert.equal(
+			harness.container.querySelectorAll("[data-unread-dot]").length,
+			1,
+		);
+	} finally {
+		await harness.unmount();
+	}
+});
+
 test("the control is a stop in the ↑/↓ walk, before the section's first row", async () => {
 	/*
 	 * THE CONTRACT IS ABOUT THE WALK, NOT ABOUT A COUNT. The tight form this
@@ -930,12 +1081,8 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 			superseded: [],
 			unknown: [],
 		});
-		/*
-		 * The stop the control sat in front of - the section's own first conversation
-		 * row, read the way the walk case above reads it. The app's own hand-off
-		 * targets exactly this element: the first `[data-chat-row]` of the list
-		 * panel once the control has unmounted.
-		 */
+		// Clearing Unread can remove the entire section. Its first conversation
+		// remounts under a date; compare identities, not detached React nodes.
 		const firstRow = harness.sectionFirstRow();
 		assert.ok(firstRow, "the list's first conversation row is missing");
 		const control = harness.control();
@@ -948,15 +1095,20 @@ test("clearing the last mark hands focus to the list, not to <body>", async () =
 			null,
 			"the control is still rendered with nothing left to clear",
 		);
-		assert.equal(
-			document.activeElement,
-			firstRow,
-			"focus did not land on the list's first row",
+		const firstVisible = harness.container.querySelector(
+			'[data-sidebar-region="chats"] [data-session-row-button]',
 		);
-		assert.notEqual(
-			document.activeElement,
-			document.body,
-			"focus was left on <body>, so the next Tab leaves the list",
+		assert.ok(
+			firstVisible && document.activeElement === firstVisible,
+			"focus did not land on the list's first live row",
+		);
+		assert.equal(
+			firstVisible.dataset.sessionRowButton,
+			firstRow.dataset.sessionRowButton,
+		);
+		assert.equal(
+			harness.container.querySelector('[data-chat-section="unread"]'),
+			null,
 		);
 	} finally {
 		await harness.unmount();

@@ -34,6 +34,7 @@ import { tagHeaderAt, useChatTagDrag } from "@features/chat/use-chat-tag-drag";
  * device half rides the row itself (`chat-remote.ts`).
  */
 import { useMeshNetworks } from "@features/mesh/mesh-store";
+import { useUnreadAgentNotices } from "@features/notifications/notifications-api";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import { VoiceRowMarker } from "@features/voice/voice-indicator";
 import { useVoiceStore } from "@features/voice/voice-store";
@@ -83,6 +84,7 @@ import { useChatSearch } from "@shared/api/local-operator/session-search";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
 import { teamInitials } from "@shared/api/local-operator/team-initials";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
+import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { AgentAvatar, AvatarImage } from "@shared/components/ui/avatar";
 import { Button } from "@shared/components/ui/button";
 import { Checkbox } from "@shared/components/ui/checkbox";
@@ -178,6 +180,7 @@ import {
 	useState,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { sidebarReadToken } from "../../../../../shared/completion-attention";
 import { SESSION_SEARCH_MAX_CHARS } from "../../../../../shared/desktop-contract";
 import { AGENT_ROSTER_SEED } from "../../command-palette/palette-search";
 import {
@@ -208,6 +211,7 @@ import {
 	CHAT_LIST_SECTION_LABEL,
 	type ChatListSection,
 	isRunningRow,
+	needsSidebarAttention,
 	relativeTime,
 	relativeTimeSentence,
 	sectionRows,
@@ -815,6 +819,7 @@ export const rowDraggingMark =
 import {
 	type FocusedSlot,
 	type PageAnchor,
+	chatAnchor,
 	firstVisibleRow,
 	holdFocusedRow,
 	holdPageAnchor,
@@ -829,7 +834,9 @@ import {
 import {
 	ChatAsksOutstanding,
 	ChatSessionStatus,
+	UnreadDot,
 	approvalAsksSentence,
+	sessionStatusMark,
 	statusIndicatorReplacesMeta,
 	statusLabelText,
 	withQueuedAskStatuses,
@@ -1159,9 +1166,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * that is nothing at all, which is the honest answer.
 	 */
 	const fleetAsks = useFleetAsks();
-	const asksBySession = useMemo(
-		() => (fleetAsks.rows === null ? null : fleetAsksBySession(fleetAsks.rows)),
-		[fleetAsks.rows],
+	const { asksBySession, askOpenedAt } = useMemo(() => {
+		const askOpenedAt = new Map<string, number>();
+		return {
+			askOpenedAt,
+			asksBySession:
+				fleetAsks.rows === null
+					? null
+					: fleetAsksBySession(fleetAsks.rows, askOpenedAt),
+		};
+	}, [fleetAsks.rows]);
+	const agentNotices = useUnreadAgentNotices(
+		desktopFeatureEnabled(capabilities.data, "notifications", 1),
 	);
 	/*
 	 * The two store fields the gate reads are subscribed BEFORE it, which is the only
@@ -1885,6 +1901,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * none of this: its new rows land at the foot, below what the reader sees.
 	 */
 	const pageAnchorRef = useRef<PageAnchor | null>(null);
+	const hoveredChat = useRef<PageAnchor | null>(null);
+	const focusedChat = useRef<PageAnchor | null>(null);
 	/*
 	 * THE ARRANGEMENT THE ANCHOR BELONGS TO (PR #1747 R4). A mode switch from the
 	 * popover or a query typed in the header search happens OUTSIDE the scroller,
@@ -1908,6 +1926,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		footPointerRef.current = event.currentTarget;
 	};
 	const releasePageAnchor = () => {
+		hoveredChat.current = null;
 		pageAnchorRef.current = null;
 		footFollowRef.current = false;
 		footPressedRef.current = null;
@@ -2867,8 +2886,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * folded cue, `sessionRow`) therefore reads one row.
 	 */
 	const matching = useMemo(
-		() => withQueuedAskStatuses(searchedRows, asksBySession),
-		[searchedRows, asksBySession],
+		() =>
+			withQueuedAskStatuses(
+				searchedRows,
+				asksBySession,
+				askOpenedAt,
+				agentNotices,
+			),
+		[searchedRows, asksBySession, askOpenedAt, agentNotices],
 	);
 	/*
 	 * Whether that answer is a full page rather than the whole answer. The answer
@@ -2925,10 +2950,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * any group under a query - is the filter of the one list the panel holds:
 	 * today's render, unchanged.
 	 */
-	const matchingById = useMemo(
-		() => new Map(matching.map((row) => [row.session_id, row])),
-		[matching],
-	);
+	// Closed, pageable groups may not have a scope page yet. Count only
+	// known conversations in the already-loaded list, never the whole census
+	// and never a fetch per group. Build it on the existing identity pass.
+	const { matchingById, attentionByGroup } = useMemo(() => {
+		const matchingById = new Map<string, CanonicalSessionRow>();
+		const attentionByGroup = new Map<string, number>();
+		for (const row of matching) {
+			matchingById.set(row.session_id, row);
+			const name = row.binding?.team || row.binding?.agent;
+			if (!name || !needsSidebarAttention(row)) continue;
+			const key = catalogueScopeKey(row.binding?.team ? "team" : "agent", name);
+			attentionByGroup.set(key, (attentionByGroup.get(key) ?? 0) + 1);
+		}
+		return { matchingById, attentionByGroup };
+	}, [matching]);
 	const scopeRows = (kind: ChatTarget["kind"], name: string) => {
 		if (!groupPaging) return children(kind, name);
 		const ids = catalogueScopes[catalogueScopeKey(kind, name)]?.ids;
@@ -4188,10 +4224,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => withholdPastHorizon(rest, horizonMs, view.basis),
 		[rest, horizonMs, view.basis],
 	);
+	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
 	const arranged = useMemo(
 		() =>
-			searchActive ? rest : pageOrder(reachable.rows, view.orderBy, view.basis),
-		[searchActive, rest, reachable.rows, view.orderBy, view.basis],
+			searchActive
+				? rest
+				: pageOrder(reachable.rows, view.orderBy, view.basis, unreadFirst),
+		[searchActive, rest, reachable.rows, view.orderBy, view.basis, unreadFirst],
 	);
 	const page = useMemo(
 		() =>
@@ -4357,6 +4396,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const viewCounts: Partial<Record<SidebarSectionKey, number>> = {
 		pinned: pinned.length,
+		unread: sectioned.unread.length,
 		running: sectioned.running.length,
 		today: sectioned.today.length,
 		yesterday: sectioned.yesterday.length,
@@ -4918,6 +4958,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 						announce={announcePinMove}
 						headingId={headingId}
 						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
+						attentionCount={
+							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
+						}
 						disclosure={{
 							collapsed,
 							bodyId,
@@ -5213,8 +5256,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 */
 		const menuEnabled =
 			pinsEnabled || archiveEnabled || tagsAvailable || deleteEnabled;
-		const unseenCompletion = unreadMarkKind(row) === "complete";
 		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
+		const { unreadDot, unreadMark } = sessionStatusMark(row);
 		/*
 		 * WHETHER THE MENU OFFERS FORK ON THIS ROW - the one named predicate, read
 		 * once, for the item below. A fork copies a conversation's TRANSCRIPT, and the
@@ -5400,9 +5443,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{notSent.has(row.session_id)
 						? t("ui.chat.sidebar.row.not_sent_suffix")
 						: ""}
-					{unreadMarkKind(row) !== null
-						? t("ui.chat.sidebar.row.unread_suffix")
-						: ""}
+					{unreadMark !== null ? t("ui.chat.sidebar.row.unread_suffix") : ""}
 					{archived ? t("ui.chat.sidebar.row.archived_suffix") : ""}
 					{/*
 					 * THE BACKGROUND-WORK CLAUSE, from the SAME helper the row's `sr-only`
@@ -5444,7 +5485,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				/* When the box has no hover fill this button paints it. Keep that
 				   scope separate from launcher buttons, which also use data-chat-row. */
 				data-chat-row
-				data-session-row-button
+				data-session-row-button={row.session_id}
 				/* Named for the driver, which has to OPEN a conversation before the chat
 				   header - and so the right slot's three triggers - exists at all
 				   (`renderer-driver.mjs`'s `browser-pane` scene). A tour tag rather than a
@@ -5585,10 +5626,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<ChatSessionPicture row={row} />
-						<ChatRowTitle
-							text={conversationTitleForDisplay(row.title)}
-							className={unseenCompletion ? "font-medium text-ink" : undefined}
-						/>
+						<ChatRowTitle text={conversationTitleForDisplay(row.title)} />
 					</span>
 					{/*
 					 * TRAILING METADATA & RIGHT-SIDE STATUS SLOT (§8.4–§8.5):
@@ -5698,6 +5736,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									row={row}
 									nowSeconds={listNow / 1000}
 									variant="row"
+									separateDot
 								/>
 							</>
 						) : (
@@ -5722,6 +5761,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					</span>
 				</span>
 				{/* Accessible clauses kept outside the visual fade cluster so screen readers always announce full row metadata. */}
+				{/* Keep the dot clear of the trailing metadata fade and hover
+				    actions. Its sole accessible name remains on the status. */}
+				{unreadDot && <UnreadDot />}
 				{archiveEnabled && archived && (
 					<span className="sr-only">
 						{t("ui.chat.sidebar.row.archived_suffix")}
@@ -6092,6 +6134,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-session-hover-actions=""
 					className={cn(
 						"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
+						unreadDot && "end-3.5",
 						"group-hover:pointer-events-auto group-hover:opacity-100",
 						"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
 						"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
@@ -6388,6 +6431,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 		const shown = page.rows;
 		const badge = entityBadge(kind, name, rows);
+		const attentionCount = open ? 0 : (attentionByGroup.get(key) ?? 0);
+		const attentionLabel = attentionCount
+			? t("ui.chat.sidebar.groups.attention", { count: attentionCount })
+			: undefined;
 		const view = groupChatsView({
 			pageable: groupPaging,
 			scope: catalogueScopes[key],
@@ -6493,6 +6540,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 					aria-hidden="true"
 					className={cn(restCueFade, "size-3.5 text-ink-dim")}
 				/>
+			) : attentionCount > 0 ? (
+				<AttentionBadge
+					count={attentionCount}
+					data-entity-rest-cue=""
+					aria-hidden="true"
+					className={restCueFade}
+					title={attentionLabel}
+				/>
 			) : badge > 0 ? (
 				<span
 					data-entity-rest-cue=""
@@ -6594,15 +6649,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 								data-disclosure
 								data-entity-key={key}
 								tabIndex={-1}
-								aria-label={
+								aria-label={[
 									open
 										? t("ui.chat.sidebar.entity.collapse_chats", {
 												name: displayName,
 											})
 										: t("ui.chat.sidebar.entity.expand_chats", {
 												name: displayName,
-											})
-								}
+											}),
+									attentionLabel,
+								]
+									.filter(Boolean)
+									.join(listSeparator())}
 								aria-expanded={open}
 								className={cn(
 									"flex size-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:text-ink!",
@@ -7117,6 +7175,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 		}
 	};
 	useLayoutEffect(() => {
+		const list = listPanelRef.current;
+		const previous = rowStopRef.current;
+		const anchor = focusedChat.current;
+		// Only restore a detached conversation button. A deliberate move to
+		// the composer, a menu or another row always wins.
+		if (
+			list &&
+			anchor &&
+			previous &&
+			!previous.isConnected &&
+			document.activeElement === document.body
+		) {
+			const target = list.querySelector<HTMLElement>(
+				`[data-sidebar-region="chats"] [data-session-row-button="${CSS.escape(anchor.id)}"]`,
+			);
+			focusedChat.current = null;
+			if (target && !target.closest("[hidden]")) {
+				holdPageAnchor(list, anchor);
+				target.focus({ preventScroll: true });
+			}
+		}
 		applyRowStop(rowStopRef.current);
 	});
 	/*
@@ -7129,6 +7208,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * bubbles from the focused element, which is where the answer is.
 	 */
 	const onRowFocus = (event: ReactFocusEvent<HTMLElement>) => {
+		focusedChat.current = event.target.hasAttribute("data-session-row-button")
+			? chatAnchor(event.target, listPanelRef.current)
+			: null;
 		const row = (event.target as HTMLElement).closest?.(RING_STOPS);
 		/*
 		 * Only a row inside THIS panel moves the stop. Focus arriving on a control
@@ -7737,9 +7819,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 	useLayoutEffect(() => {
 		holdFocusedRow(entityPanelRef.current, entitySlotRef);
 		holdFocusedRow(listPanelRef.current, listSlotRef);
-		if (pageAnchorKeyRef.current !== `${groupBy}\u0000${query}`)
+		const layoutKey = `${groupBy}\u0000${query}`;
+		if (pageAnchorKeyRef.current !== layoutKey) {
 			releasePageAnchor();
-		holdPageAnchor(listPanelRef.current, pageAnchorRef.current);
+			pageAnchorKeyRef.current = layoutKey;
+		}
+		if (pageAnchorRef.current)
+			holdPageAnchor(listPanelRef.current, pageAnchorRef.current);
+		else holdPageAnchor(listPanelRef.current, hoveredChat.current);
 		const fallback = holdPageFoot(
 			listPanelRef.current,
 			footFollowRef.current,
@@ -8508,6 +8595,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * rather than as a second rule here.
 			 */
 			onPointerMove={(event) => {
+				// Track a physical pointer move, not synthetic enters caused by
+				// a refresh shifting a different row under a stationary pointer.
+				if (!event.buttons && event.pointerType !== "touch") {
+					const id = (event.target as Element).closest<HTMLElement>(
+						"[data-session-row-button]",
+					)?.dataset.sessionRowButton;
+					if (id !== hoveredChat.current?.id)
+						hoveredChat.current = chatAnchor(
+							event.target,
+							listPanelRef.current,
+						);
+				}
 				const from = lastPinPress.current;
 				if (
 					from !== null &&
@@ -8532,6 +8631,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				}
 			}}
 			onPointerLeave={() => {
+				hoveredChat.current = null;
 				lastPinPress.current = null;
 				lastArchivePress.current = null;
 			}}
@@ -9053,7 +9153,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 */
 					className="relative"
 				>
-					{sectionLabel(t(SIDEBAR_SECTION_LABEL.pinned))}
+					{sectionLabel(
+						t(SIDEBAR_SECTION_LABEL.pinned),
+						firstSection === null ? markAllReadControl : undefined,
+					)}
 					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
@@ -9314,6 +9417,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			data-chat-region="sidebar"
 			tabIndex={-1}
 			onFocus={onRowFocus}
+			onBlur={(event) => {
+				if (event.target.isConnected) focusedChat.current = null;
+			}}
 			/*
 			 * `relative` IS THE PANEL'S OWN ANCHOR for anything absolutely positioned inside it.
 			 * The archive lane that used to hang off it - a band at the column's foot, sized by the
@@ -9816,6 +9922,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 					/* The edge cues (issue #845): `index.css` masks on this hook. */
 					data-lo-sidebar-edge-cues
 					onScroll={() => {
+						if (focusedChat.current)
+							focusedChat.current = chatAnchor(
+								document.activeElement,
+								listPanelRef.current,
+							);
 						refreshFocusedInside(entityPanelRef.current, entitySlotRef);
 						refreshFocusedInside(listPanelRef.current, listSlotRef);
 						extendCatalogueTail();
@@ -9830,7 +9941,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 */
 					onWheel={releasePageAnchor}
 					onPointerDown={releasePageAnchor}
-					onKeyDown={claimDeadSpace}
+					onKeyDown={(event) => {
+						hoveredChat.current = null;
+						claimDeadSpace(event);
+					}}
 				>
 					{entityRegion}
 					{pinFailureLine}
@@ -9923,7 +10037,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					const menuUnread = activeMenuRow
 						? markReadEnabled &&
 							unreadMarkKind(activeMenuRow) !== null &&
-							Boolean(activeMenuRow.read_token)
+							Boolean(sidebarReadToken(activeMenuRow.attention))
 						: false;
 					const menuOffersMove =
 						activeMenuRow !== undefined && openSessionMenu !== null
@@ -10066,7 +10180,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 									{menuUnread && (
 										<DropdownMenuItem
 											onSelect={() => {
-												void markSessionRead(activeMenuRow.session_id);
+												void markSessionRead(activeMenuRow.session_id).catch(
+													(failure: unknown) => {
+														if (isRemoteReceiptDeferral(failure))
+															raiseBulkReadDeferral(1);
+														else
+															showWarningToast(
+																t("ui.notices.chat.unread_not_cleared", {
+																	reason: userFacingMessage(
+																		failure,
+																		t("ui.notices.chat.unread_backend_silent"),
+																	),
+																}),
+															);
+													},
+												);
 											}}
 										>
 											<CheckCheck aria-hidden="true" />
