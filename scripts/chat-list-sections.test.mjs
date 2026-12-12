@@ -237,6 +237,20 @@ test("the Created basis keeps every boundary rule, read at birth", () => {
 	);
 });
 
+test("hiding Unread returns priority rows to their dates without hiding work", () => {
+	const ordered = [
+		row({ session_id: "queued", ...at(NOW), asks_open: 2 }),
+		row({ session_id: "busy", ...BUSY, ...at(NOW), asks_open: 1 }),
+		row({ session_id: "notice", ...at(NOW - DAY), agent_unread_at_ms: NOW }),
+	];
+	const bins = sectionRows(ordered, NOW, ACTIVE, false);
+	assert.deepEqual(bins.unread, []);
+	assert.deepEqual(bins.today, [ordered[0]]);
+	assert.deepEqual(bins.running, [ordered[1]]);
+	assert.deepEqual(bins.yesterday, [ordered[2]]);
+	assert.equal(Object.values(bins).flat().length, 3);
+});
+
 test("the sections keep their order and the running rule still wins over yesterday", () => {
 	const yesterdayMidday = new Date(2026, 8, 23, 12, 0, 0).getTime();
 	// A running conversation does not file under the day it last moved.
@@ -722,7 +736,10 @@ test("the basis is threaded from the view to the call sites, never defaulted", (
 	 * call site would make the control half-wired while every unit test above
 	 * stayed green.
 	 */
-	assert.match(sidebar, /sectionRows\(pagedRows, listNow, view\.basis\)/);
+	assert.match(
+		sidebar,
+		/sectionRows\(pagedRows, listNow, view\.basis, unreadFirst\)/,
+	);
 	assert.match(sidebar, /view\.basis !== DEFAULT_SIDEBAR_VIEW\.basis/);
 });
 

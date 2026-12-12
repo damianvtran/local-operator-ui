@@ -83,6 +83,8 @@
 	"ui.chat.sidebar.drafts.row_label": "草稿：{title}",
 	"ui.chat.sidebar.drafts.discard_label": "放弃草稿“{title}”",
 	"ui.chat.sidebar.mark_all_read.label": "全部{count, number, ::group-off}个标为已读",
+	"ui.chat.sidebar.mark_all_read.results_label": "{count, plural, other {将#个结果标为已读}}",
+	"ui.chat.sidebar.notice_read_scope": "在“通知”中查看智能体发来的更新。",
 	"ui.chat.sidebar.mark_all_read.scope_chats": "{count, plural, other {将{count, number, ::group-off}个未读对话标为已读。}}",
 	"ui.chat.sidebar.mark_all_read.scope_chats_elsewhere": "{count, plural, other {将{count, number, ::group-off}个未读对话标为已读}}，其中包含{elsewhere, plural, other {{elsewhere, number, ::group-off}个非活跃对话}}。",
 	"ui.chat.sidebar.mark_all_read.scope_tokenless": "{count, plural, other {有{count, number, ::group-off}个未读标记没有完成回执，无法清除。}}",

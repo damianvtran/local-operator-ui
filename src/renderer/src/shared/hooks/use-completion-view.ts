@@ -563,13 +563,19 @@ export function useCompletionView(
 					 * speaking for the live one.
 					 */
 					if (cancelled) return;
+					// A newer ambient head can leave the human token (and this
+					// effect) unchanged while a request is in flight. Neither the
+					// live view nor an as-yet unrendered feed may be rolled back.
+					const feed = useCanonicalSessionsStore
+						.getState()
+						.sessions.find((row) => row.session_id === sessionId)?.attention;
+					const latest = mergeCompletionAttention(
+						live.current.subject,
+						feed,
+						sessionId,
+					);
 					if (
-						!receiptSettled(
-							state,
-							sessionId,
-							completionToken,
-							current.human_unread,
-						)
+						!receiptSettled(state, sessionId, completionToken, current, latest)
 					) {
 						unresolved("answer did not settle the rendered completion");
 						return;

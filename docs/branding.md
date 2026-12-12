@@ -2490,15 +2490,23 @@ unread answer nor replaces its read target. The Created basis still uses birth.
 The trailing **6px dot** uses the active theme’s `accent`, including for
 pinned and working rows. Keep it outside the hover fade. The status name says
 “unread” once. No title weight change, row tint, glow or motion. A queued
-question has its own accent question glyph and `ink-muted` count, even after
-reading. A question alone does not draw a dot. Blocking approval (`warning`),
-failure (`danger`) and work keep their status; the dot can coexist with them
-for an independent reply. In forced colours use system ink. Both graphic roles
-owe ≥3:1 and text ≥4.5:1 against rest, hover and selection.
+question uses an `ink-muted` question bubble and count, even after reading.
+A question alone does not draw a dot. A blocking approval uses a `warning`
+shield, so even identical theme colours cannot disguise a gate as a queued
+question. A failure owns the `danger` glyph until work or a gate displaces
+it; then the dot carries the unread state independently. In forced colours
+use system ink. Graphics owe ≥3:1 and text ≥4.5:1 at rest, hover and selection.
+
+An explicit notice stays unread until read in Notifications. Its row menu
+opens that conversation’s updates. Where notice dots coexist with results,
+the bulk action names and counts only results, keeps its count at compact
+widths, and explains where to read agent updates. Hiding **Unread** restores
+its rows to their calendar sections; it does not hide those chats.
 
 When a read moves a conversation between sections, retain its selection and
 keyboard focus by ID. Preserve the row under a stationary pointer through
-incidental refreshes; scrolling or a new gesture takes precedence.
+incidental refreshes, even if a new priority row displaces the last row on a
+full page. Count a held row only once. Scrolling or a new gesture takes precedence.
 
 **A conversation this machine does not have.** One sentence, its meaning, and
 the way out: `This conversation is no longer on this machine.` / `It was

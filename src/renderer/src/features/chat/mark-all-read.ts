@@ -71,6 +71,7 @@ export type MarkAllReadCopy = {
 
 export const markAllReadCopy = (
 	rows: CanonicalSessionRow[],
+	hasNotices = false,
 ): MarkAllReadCopy => {
 	const { ackable, unsupported } = classifyUnreadAckableRows(rows);
 	const count = ackable.length;
@@ -131,20 +132,28 @@ export const markAllReadCopy = (
 					}),
 				})
 			: chats;
+	// Reuse the locale's sentence spacing for both exclusions. An unsupported
+	// ID does carry a token; a notification is not a completion at all.
+	const receiptScope =
+		unsupported > 0
+			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+					chats: scope,
+					tokenless: staysUnread(unsupported),
+				})
+			: scope;
 	return {
 		count,
 		// Read at call time: the sidebar calls `markAllReadCopy` in its render and
 		// subscribes to the locale, so the label follows the language picker.
-		label: t("ui.chat.sidebar.mark_all_read.label", { count }),
-		// The existing joiner supplies the locale's sentence spacing. Don't call
-		// unsupported IDs tokenless: they do carry a completion token.
-		scope:
-			unsupported > 0
-				? t("ui.chat.sidebar.mark_all_read.scope_joined", {
-						chats: scope,
-						tokenless: staysUnread(unsupported),
-					})
-				: scope,
+		label: hasNotices
+			? t("ui.chat.sidebar.mark_all_read.results_label", { count })
+			: t("ui.chat.sidebar.mark_all_read.label", { count }),
+		scope: hasNotices
+			? t("ui.chat.sidebar.mark_all_read.scope_joined", {
+					chats: receiptScope,
+					tokenless: t("ui.chat.sidebar.notice_read_scope"),
+				})
+			: receiptScope,
 		nameSuffix:
 			elsewhere > 0
 				? t("ui.chat.sidebar.mark_all_read.name_suffix_elsewhere", {

@@ -109,7 +109,12 @@ import {
 	useServerUpdating,
 } from "@shared/hooks/use-connectivity-status";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
-import { type WithoutParams, listSeparator, t } from "@shared/i18n";
+import {
+	type WithoutParams,
+	formatNumber,
+	listSeparator,
+	t,
+} from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -134,6 +139,7 @@ import {
 	Archive,
 	ArchiveRestore,
 	AtSign,
+	Bell,
 	Bot,
 	CheckCheck,
 	ChevronDown,
@@ -488,6 +494,13 @@ const MARK_ALL_READ_LABEL_SHED: Record<MarkAllReadShedWidth, string> = {
 	245: "@max-[245px]/chatheading:sr-only",
 	268: "@max-[268px]/chatheading:sr-only",
 	291: "@max-[291px]/chatheading:sr-only",
+};
+const MARK_RESULTS_COUNT_SHED: Record<MarkAllReadShedWidth, string> = {
+	200: "@min-[200px]/chatheading:hidden",
+	223: "@min-[223px]/chatheading:hidden",
+	245: "@min-[245px]/chatheading:hidden",
+	268: "@min-[268px]/chatheading:hidden",
+	291: "@min-[291px]/chatheading:hidden",
 };
 
 /**
@@ -1925,8 +1938,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const notePagePointer = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		footPointerRef.current = event.currentTarget;
 	};
-	const releasePageAnchor = () => {
+	const releasePageAnchor = (keepFootSpace = false) => {
 		hoveredChat.current = null;
+		// Never collapse the foot under a pointer press before its click.
+		if (!keepFootSpace)
+			listPanelRef.current?.style.removeProperty("--chat-anchor-space");
 		pageAnchorRef.current = null;
 		footFollowRef.current = false;
 		footPressedRef.current = null;
@@ -2271,7 +2287,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * the tooltip and the accessible name. `markAllReadCopy` owns that copy, and it
 	 * derives the number from the same predicate `markAllRead` enumerates with.
 	 */
-	const unreadCopy = markAllReadCopy(sessions);
+	// Notifications have a separate read surface. Do not imply that the
+	// completion batch will clear their dots, even on a row with both.
+	const hasAgentNotice = (row: CanonicalSessionRow) =>
+		(agentNotices?.[row.session_id] ?? row.agent_unread_at_ms ?? 0) > 0;
+	// A pinned chat may be held outside the current catalogue page.
+	const noticeScope =
+		sessions.some(hasAgentNotice) ||
+		Object.entries(pinFacts).some(
+			([id, fact]) => fact.pinned && (agentNotices?.[id] ?? 0) > 0,
+		);
+	const unreadCopy = markAllReadCopy(sessions, noticeScope);
+	const shedWidth = markAllReadShedWidth(unreadCopy.label);
 	const raiseBulkReadDeferral = useCanonicalSessionsStore(
 		(s) => s.raiseBulkReadDeferral,
 	);
@@ -2406,6 +2433,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 */
 			aria-disabled={clearingUnread || undefined}
 			title={unreadCopy.scope}
+			aria-description={
+				noticeScope ? t("ui.chat.sidebar.notice_read_scope") : undefined
+			}
 			onClick={() => {
 				if (clearingUnread) return;
 				void clearUnread();
@@ -2426,7 +2456,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * with `sr-only` below the two-digit row width where it stops fitting (design
 			 * D1, D2-1).
 			 */
-			className="shrink-0 text-ink-dim hover:bg-row-hover"
+			className={cn(
+				"shrink-0 text-ink-dim hover:bg-row-hover",
+				// The ladder estimates average characters. Even wider scripts
+				// must leave the heading its measured 70px plus the 4px gap.
+				noticeScope && "max-w-[calc(100cqi-74px)]",
+			)}
 		>
 			{clearingUnread ? (
 				/*
@@ -2450,14 +2485,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * scope suffix are the whole name, and the tooltip is the description rather
 			 * than the name (review R2-1 / UX U2-1).
 			 */}
-			<span
-				className={cn(
-					"truncate",
-					MARK_ALL_READ_LABEL_SHED[markAllReadShedWidth(unreadCopy.label)],
-				)}
-			>
+			<span className={cn("truncate", MARK_ALL_READ_LABEL_SHED[shedWidth])}>
 				{unreadCopy.label}
 			</span>
+			{noticeScope && (
+				// The full label still names the action. At the compact step,
+				// keep its count next to the check, without announcing it twice.
+				<span aria-hidden="true" className={MARK_RESULTS_COUNT_SHED[shedWidth]}>
+					{formatNumber(unreadCopy.count)}
+				</span>
+			)}
 			{/*
 			 * The rows this control reaches outside its own section, in the accessible
 			 * name as well as the tooltip. APPENDED rather than replacing the label, so
@@ -4232,15 +4269,31 @@ export const ChatSidebar = memo(function ChatSidebar({
 				: pageOrder(reachable.rows, view.orderBy, view.basis, unreadFirst),
 		[searchActive, rest, reachable.rows, view.orderBy, view.basis, unreadFirst],
 	);
+	// Sample the two live targets on refresh, not by rendering on every
+	// pointer move. Only keep rows the arrangement itself still admits.
+	const holdChats =
+		groupBy === "section" &&
+		pageAnchorKeyRef.current === `${groupBy}\u0000${query}`;
+	const hoveredId = holdChats ? hoveredChat.current?.id : undefined;
+	const focusedId = holdChats ? focusedChat.current?.id : undefined;
+	const heldIds = useMemo(() => [hoveredId, focusedId], [hoveredId, focusedId]);
 	const page = useMemo(
 		() =>
 			pageRows(arranged, {
+				heldIds,
 				limit: pageLimit(loads),
 				currentId: selectedConversation,
 				searching: searchActive,
 				withheld: reachable.withheld,
 			}),
-		[arranged, loads, selectedConversation, searchActive, reachable.withheld],
+		[
+			arranged,
+			loads,
+			selectedConversation,
+			searchActive,
+			reachable.withheld,
+			heldIds,
+		],
 	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
 	const pagedRows = useMemo(() => {
@@ -4290,7 +4343,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const footLabel = pageMoreLabel(
 		loads,
 		page.remaining > 0 && !pressFetchesTail
-			? pageReveal(arranged, loads, page.remaining)
+			? pageReveal(arranged, loads, page.remaining, heldIds)
 			: ladderStep,
 	);
 	/*
@@ -4374,8 +4427,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * bins, the row labels and the popover's counts below all read one clock.
 	 */
 	const sectioned = useMemo(
-		() => sectionRows(pagedRows, listNow, view.basis),
-		[pagedRows, listNow, view.basis],
+		() => sectionRows(pagedRows, listNow, view.basis, unreadFirst),
+		[pagedRows, listNow, view.basis, unreadFirst],
 	);
 	const drawnSections = shownSections(view).filter(
 		(key): key is ChatListSection => key !== "pinned" && !isEntitySection(key),
@@ -5251,11 +5304,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * the same reason: three consumers hang off it - the button's
 		 * `aria-describedby` list, the clause that id names, and the trigger itself
 		 * - and three copies of the predicate would be three chances to disagree.
-		 * With neither capability the menu does not exist (the withdrawn path
-		 * returns before it), and this is what keeps its clause off that row.
+		 * With no row action the menu does not exist. An explicit notice can
+		 * still provide its own route even when editing is unavailable.
 		 */
+		const noticeHint = hasAgentNotice(row)
+			? t("ui.chat.sidebar.notice_read_scope")
+			: null;
 		const menuEnabled =
-			pinsEnabled || archiveEnabled || tagsAvailable || deleteEnabled;
+			pinsEnabled ||
+			archiveEnabled ||
+			tagsAvailable ||
+			deleteEnabled ||
+			Boolean(noticeHint);
 		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
 		const { unreadDot, unreadMark } = sessionStatusMark(row);
 		/*
@@ -5434,7 +5494,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								: t("ui.chat.sidebar.row.recent")))}
 					{/*
 					 * THE APPROVAL'S ASK COUNT, spoken here because its mark yields the glyph
-					 * to the status bubble (`ChatAsksOutstanding`): the same sentence the
+					 * to the status shield (`ChatAsksOutstanding`): the same sentence the
 					 * `sr-only` name appends, so pointer and screen reader hear one thing.
 					 */}
 					{approvalAsksSentence(row)}
@@ -5464,6 +5524,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					 * `silentRemedyClause` occupies one fact up.
 					 */}
 					{readAck ? ` · ${readAck.clause}` : ""}
+					{noticeHint ? ` · ${noticeHint}` : ""}
 				</span>
 				{/* THE REMOTE ROW'S OTHER CHANNEL (the shared convention): the SAME
 				    fragments the `sr-only` spans beside the title read, drawn as their
@@ -5513,6 +5574,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 					// the row's box with whatever the wrapper carries beside it, and a full-width
 					// button inside a flex wrapper with a sibling is a row that overflows.
 					"min-w-0 grow text-start",
+					// Borrow from the end inset only when the independent dot is
+					// present; ordinary rows should not pay for an empty slot.
+					unreadDot && "gap-0.5 pe-1",
 					// Only grouped rows participate; keep held feedback through pointer capture.
 					tagDraggable &&
 						(rowTagDrag.armedId === row.session_id
@@ -5899,6 +5963,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const menuRemedy = menuEnabled ? (
 			<span id={rowMenuClauseId(row.session_id)} className="sr-only">
 				{rowMenuClause(isMac)}
+				{noticeHint ? ` ${noticeHint}` : ""}
 			</span>
 		) : null;
 
@@ -6134,7 +6199,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					data-session-hover-actions=""
 					className={cn(
 						"pointer-events-none absolute inset-y-0 end-0 z-10 flex items-center gap-0.5 pe-1.5 opacity-0 transition-opacity duration-fast ease-out-quart",
-						unreadDot && "end-3.5",
+						unreadDot && "end-2",
 						"group-hover:pointer-events-auto group-hover:opacity-100",
 						"group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
 						"[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
@@ -7826,7 +7891,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 		}
 		if (pageAnchorRef.current)
 			holdPageAnchor(listPanelRef.current, pageAnchorRef.current);
-		else holdPageAnchor(listPanelRef.current, hoveredChat.current);
+		else {
+			const list = listPanelRef.current;
+			const focus = focusedChat.current;
+			// Leave a deliberately scrolled-away cursor alone. The latest
+			// physical pointer movement wins when the two targets differ.
+			const visibleFocus =
+				groupBy === "section" &&
+				list &&
+				focus &&
+				focus.offset >= 0 &&
+				focus.offset < list.clientHeight
+					? focus
+					: null;
+			holdPageAnchor(list, hoveredChat.current ?? visibleFocus);
+		}
 		const fallback = holdPageFoot(
 			listPanelRef.current,
 			footFollowRef.current,
@@ -8632,6 +8711,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}}
 			onPointerLeave={() => {
 				hoveredChat.current = null;
+				listPanelRef.current?.style.removeProperty("--chat-anchor-space");
 				lastPinPress.current = null;
 				lastArchivePress.current = null;
 			}}
@@ -9933,14 +10013,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 					}}
 					className={cn(
 						"relative min-h-0 flex-1 overflow-y-auto p-1 [overflow-anchor:none] [scrollbar-gutter:stable]",
-						"sidebar-section-stack",
+						"sidebar-section-stack pb-[calc(var(--spacing)+var(--chat-anchor-space,0px))]",
 					)}
 					/*
 					 * The reader's own gesture ends the Tag-mode foot's anchor hold
 					 * (`holdPageAnchor`): from here the scroll is theirs.
 					 */
-					onWheel={releasePageAnchor}
-					onPointerDown={releasePageAnchor}
+					onWheel={() => releasePageAnchor()}
+					onPointerDown={() => releasePageAnchor(true)}
 					onKeyDown={(event) => {
 						hoveredChat.current = null;
 						claimDeadSpace(event);
@@ -10174,6 +10254,21 @@ export const ChatSidebar = memo(function ChatSidebar({
 													shortcut={chatRowActCapJoined("pin", isMac)}
 													joined
 												/>
+											</span>
+										</DropdownMenuItem>
+									)}
+									{hasAgentNotice(activeMenuRow) && (
+										<DropdownMenuItem
+											onSelect={() => {
+												menuHandedOffFocusRef.current = true;
+												navigate(
+													`/notifications?from=${encodeURIComponent(activeMenuRow.session_id)}`,
+												);
+											}}
+										>
+											<Bell aria-hidden="true" />
+											<span>
+												{t("ui.notifications.drawer.open_in_notifications")}
 											</span>
 										</DropdownMenuItem>
 									)}

@@ -175,6 +175,7 @@ const {
 	pageLimit,
 	pageMoreLabel,
 	pageOrder,
+	pageReveal,
 	pageRows,
 	localHorizonMs,
 	pageFrontierMs,
@@ -1492,6 +1493,23 @@ test("unread clocks survive ambient activity; Created still sorts by birth", () 
 	assert.deepEqual(ids("created"), ["older", "newer"]);
 });
 
+test("promotions keep the pointer and keyboard targets beyond the cut, not the intervening rows", () => {
+	const rows = Array.from({ length: 15 }, (_, i) =>
+		row(`s${i}`, 20 - i, "recent"),
+	);
+	const heldIds = ["s8", "s9"];
+	for (const item of rows.slice(10, 13)) item.asks_open = 1;
+	const ordered = pageOrder(rows, "active-first", "active", true);
+	const page = pageRows(ordered, { limit: 10, currentId: "s9", heldIds });
+	assert.deepEqual(page.rows, [...ordered.slice(0, 10), rows[8], rows[9]]);
+	assert.equal(page.lifted, false);
+	assert.equal(page.remaining, 3);
+	assert.equal(pageReveal(ordered, 0, page.remaining, heldIds), 3);
+	const released = pageRows(ordered, { limit: 10 });
+	assert.deepEqual(released.rows, ordered.slice(0, 10));
+	assert.equal(released.remaining, 5);
+});
+
 test("a full page of live rows does not bury Unread, or duplicate a running reply", () => {
 	const live = Array.from({ length: 30 }, (_, i) =>
 		row(`live${i}`, i + 2, "busy"),
@@ -2567,7 +2585,10 @@ test("tag mode: the page starts on the held 50-row head without rewriting loads"
 	);
 	assert.match(source, /limit: pageLimit\(loads\),/);
 	assert.match(source, /const next = loads \+ 1;/);
-	assert.match(source, /pageReveal\(arranged, loads, page\.remaining\)/);
+	assert.match(
+		source,
+		/pageReveal\(arranged, loads, page\.remaining, heldIds\)/,
+	);
 	assert.equal(
 		pageLimit(effectiveLoads({ groupBy: "tag", loads: 0 }) + 1),
 		100,

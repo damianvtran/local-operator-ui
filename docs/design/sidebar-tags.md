@@ -46,7 +46,10 @@ the individual marks. An active job by itself is not an attention count.
 A read removes the reply mark only for the exact observed reply. It never
 answers a question, approves a gate or acknowledges an inbox revision.
 A retained reply uses `human: true` on its own receipt (per item in a batch);
-current and legacy tokens keep the original request shape. A legacy mark
+current and legacy tokens keep the original request shape. A newer legacy
+projection cannot displace a known reply above its acknowledgement clock.
+The answer must carry exactly two monotonic integer clocks and settle the
+requested sequence, not just return a successful status. A legacy mark
 remains visible and readable in its date section, but a broad unread watermark
 alone is not evidence of human input and cannot promote a row into Unread.
 

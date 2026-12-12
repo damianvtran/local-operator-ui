@@ -308,9 +308,11 @@ export function sectionOf(
 	row: CanonicalSessionRow,
 	now: number,
 	basis: SidebarBasis,
+	showUnread = true,
 ): ChatListSection {
 	if (isRunningRow(row)) return "running";
-	if (needsSidebarAttention(row)) return "unread";
+	// Unread is an optional promotion, not a filter on the calendar.
+	if (showUnread && needsSidebarAttention(row)) return "unread";
 	const at = rowTimeMs(row, basis);
 	if (at === null) return "older";
 	const today = startOfDayOffset(now, 0);
@@ -333,6 +335,7 @@ export function sectionRows(
 	rows: readonly CanonicalSessionRow[],
 	now: number,
 	basis: SidebarBasis,
+	showUnread = true,
 ): Record<ChatListSection, CanonicalSessionRow[]> {
 	const out: Record<ChatListSection, CanonicalSessionRow[]> = {
 		unread: [],
@@ -342,7 +345,7 @@ export function sectionRows(
 		week: [],
 		older: [],
 	};
-	for (const row of rows) out[sectionOf(row, now, basis)].push(row);
+	for (const row of rows) out[sectionOf(row, now, basis, showUnread)].push(row);
 	return out;
 }
 

@@ -754,15 +754,17 @@ export function pageReveal(
 	ordered: readonly CanonicalSessionRow[],
 	loads: number,
 	remaining: number,
+	heldIds?: readonly (string | undefined)[],
 ): number {
 	const step = pageLimit(loads + 1) - pageLimit(loads);
 	const from = pageLimit(loads);
 	const to = Math.min(from + step, ordered.length);
-	let live = 0;
+	let visible = 0;
 	for (let index = from; index < to; index += 1) {
-		if (isActiveRow(ordered[index] as CanonicalSessionRow)) live += 1;
+		if (visiblePastCut(ordered[index] as CanonicalSessionRow, heldIds))
+			visible += 1;
 	}
-	const add = Math.max(0, to - from - live);
+	const add = Math.max(0, to - from - visible);
 	if (add > 0) return add;
 	return Math.max(0, Math.min(step, remaining));
 }
@@ -1094,6 +1096,14 @@ export function withholdPastHorizon<T extends CanonicalSessionRow>(
 	return { rows: kept, withheld };
 }
 
+/** Rows drawn beyond the cut are never counted again by “Show more”. */
+function visiblePastCut(
+	row: CanonicalSessionRow,
+	heldIds?: readonly (string | undefined)[],
+) {
+	return isActiveRow(row) || heldIds?.includes(row.session_id);
+}
+
 export type PageResult = {
 	/** The rows to draw, in order. */
 	rows: CanonicalSessionRow[];
@@ -1133,6 +1143,9 @@ export function pageRows(
 	options: {
 		limit: number;
 		currentId?: string | null;
+		/** A promotion may displace the row under a stationary pointer or
+		 * keyboard cursor. Keep just those targets, in their sorted positions. */
+		heldIds?: readonly (string | undefined)[];
 		searching?: boolean;
 		/**
 		 * Rows `withholdPastHorizon` kept out of the arrangement. Read ONLY to find
@@ -1186,7 +1199,7 @@ export function pageRows(
 			quota -= 1;
 			continue;
 		}
-		if (isActiveRow(row)) head.push(row);
+		if (visiblePastCut(row, options.heldIds)) head.push(row);
 	}
 	const remaining = Math.max(0, ordered.length - head.length);
 	if (!currentId) return { rows: head, lifted: false, remaining };

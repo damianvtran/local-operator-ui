@@ -404,7 +404,19 @@ export const holdPageAnchor = (
 	if (!node || node.closest("[hidden]")) return;
 	const drift =
 		node.getBoundingClientRect().top - clipBox(container).top - anchor.offset;
-	if (Math.abs(drift) >= 1) container.scrollTop += drift;
+	if (Math.abs(drift) < 1) return;
+	const target = container.scrollTop + drift;
+	container.scrollTop = target;
+	// Losing the page foot or a section can clamp the scroll before the
+	// button reaches its old position. Borrow only the measured deficit,
+	// and only during the hold; the next user scroll drops that space.
+	const shortfall = target - container.scrollTop;
+	if (anchor.button && shortfall >= 1 && container.scrollTop > 0) {
+		const key = "--chat-anchor-space";
+		const held = Number.parseFloat(container.style.getPropertyValue(key)) || 0;
+		container.style.setProperty(key, `${held + shortfall}px`);
+		container.scrollTop = target;
+	}
 };
 
 /**

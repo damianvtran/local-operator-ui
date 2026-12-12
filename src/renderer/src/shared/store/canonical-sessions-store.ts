@@ -5887,11 +5887,9 @@ type CanonicalSessionsState = {
 	 * (`unreadMarkKind`) AND carries a `completion_token`, so the batch names
 	 * exactly the completions this client rendered — a completion published after
 	 * the render is not in it and stays unread, a mark with no token (which names
-	 * no completion) is neither sent nor counted, and a row whose live state has
-	 * taken it over (busy, wedged, a parked gate) is not in the batch at all:
-	 * acknowledging a completion the reader was never shown would clear a mark
-	 * that could then never appear, because an acknowledgement is the only thing
-	 * that clears `unseen`.
+	 * no completion) is neither sent nor counted. A legacy watermark hidden by
+	 * work or a gate is excluded. A direct reply alongside that same glyph has
+	 * its own visible mark and its own token, so reading it leaves the gate alone.
 	 *
 	 * NOTHING IS WRITTEN LOCALLY UNTIL THE ANSWER ARRIVES. There is no optimistic
 	 * clear at any point, which is what makes a failed request leave nothing to
@@ -9169,7 +9167,36 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					op: "attention.seen",
 					items,
 				});
-				get().applyAttentionMany(receipt.read);
+				// A malformed 2xx must not count as a successful read here any
+				// more than on the single-item path. Match by identity, never by
+				// response order, and accept at most one answer per observation.
+				const answers = new Map(
+					receipt.read.map((state) => [state?.conversation_id, state]),
+				);
+				const latest = new Map(
+					get().sessions.map((row) => [row.session_id, row.attention]),
+				);
+				const settled: CompletionAttention[] = [];
+				let rejected = 0;
+				for (const row of ackable) {
+					const state = answers.get(`session/${row.session_id}`);
+					if (!state) continue;
+					const token = sidebarReadToken(row.attention);
+					if (
+						row.attention &&
+						token &&
+						receiptSettled(
+							state,
+							row.session_id,
+							token,
+							row.attention,
+							latest.get(row.session_id),
+						)
+					) {
+						settled.push(state);
+					} else rejected += 1;
+				}
+				get().applyAttentionMany(settled);
 				/*
 				 * WHY THE UNKNOWN BUCKET IS SPLIT: see the action's own docblock above
 				 * (`deferred`) - the subset of `unknown` whose ids this client's state
@@ -9180,9 +9207,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const deferred = receipt.unknown.filter((id) => remote.has(id)).length;
 				return {
 					attempted: items.length,
-					cleared: receipt.read.length,
+					cleared: settled.length,
 					superseded: receipt.superseded.length,
-					unknown: receipt.unknown.length,
+					// Reject only purported successes; leave the owner's deferral
+					// and superseded buckets intact.
+					unknown: receipt.unknown.length + rejected,
 					deferred,
 					unsupported,
 				};
@@ -9192,42 +9221,50 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					(row) => row.session_id === sessionId,
 				);
 				const completionToken = sidebarReadToken(target?.attention);
-				if (!target || unreadMarkKind(target) === null || !completionToken) {
+				if (
+					!target?.attention ||
+					unreadMarkKind(target) === null ||
+					!completionToken
+				) {
 					return false;
 				}
 				// The batch route is local. Only sessions.seen routes a named
 				// remote reply to its owner, like an active view receipt.
-				if (remoteOwnedId(get().sessions, get().placementFacts, sessionId)) {
-					const state = await desktopResult<CompletionAttention>({
-						op: "sessions.seen",
+				const request = {
+					sessionId,
+					completionToken,
+					...retainedReceipt(target.attention),
+				};
+				const state = remoteOwnedId(
+					get().sessions,
+					get().placementFacts,
+					sessionId,
+				)
+					? await desktopResult<CompletionAttention>({
+							op: "sessions.seen",
+							...request,
+						})
+					: (
+							await desktopResult<CompletionAttentionAckReceipt>({
+								op: "attention.seen",
+								items: [request],
+							})
+						).read[0];
+				const latest = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				)?.attention;
+				if (
+					!receiptSettled(
+						state,
 						sessionId,
 						completionToken,
-						...retainedReceipt(target.attention),
-					});
-					if (
-						!receiptSettled(
-							state,
-							sessionId,
-							completionToken,
-							target.attention?.human_unread,
-						)
+						target.attention,
+						latest,
 					)
-						return false;
-					get().applyAttention(sessionId, state);
-					return true;
-				}
-				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
-					op: "attention.seen",
-					items: [
-						{
-							sessionId,
-							completionToken,
-							...retainedReceipt(target.attention),
-						},
-					],
-				});
-				get().applyAttentionMany(receipt.read);
-				return receipt.read.length > 0;
+				)
+					return false;
+				get().applyAttention(sessionId, state);
+				return true;
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
 				// Scan before calling `set()` or cloning `state.sessions` so no-op

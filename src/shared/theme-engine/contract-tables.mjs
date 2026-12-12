@@ -2137,39 +2137,8 @@ export const CONTROLS = [
 		ink: "onAccent",
 	},
 	{
-		/*
-		 * THE SESSION ROW'S OUTSTANDING-ASKS MARK (operator ask, 2026-10-04) — the
-		 * sidebar row's "a queued question is waiting" glyph and count
-		 * (`chat-session-status.tsx`'s `ChatAsksOutstanding`).
-		 *
-		 * THE NUMERAL IS READ TEXT, SO THE NUMERAL'S INK IS THE CLAIM, and the split
-		 * between the two halves of the mark is the finding (design round 1, D1). The
-		 * 14px `MessageCircleQuestion` glyph is a GRAPHIC and keeps the accent the
-		 * composer's ask item and the phone's ask chip spend on the same fact,
-		 * clearing its 3:1 non-text floor on every ground below (4.24:1 at worst — the
-		 * same tokyoNight-on-`rowSelected` figure the browser badge's row above
-		 * measures). The 12px count digits beside it cannot: `accent` measures 4.24:1
-		 * on `rowSelected` and 4.49:1 on `rowHover` at worst over the fifty-nine, under
-		 * SC 1.4.3's 4.5:1, which is the pair the mark was originally drawn in. The
-		 * numeral therefore takes `ink-muted` — the role the app's other count lines
-		 * wear — which clears the floor with room: 5.63 `rowSelected`, 5.91
-		 * `rowHover`, 6.56 `surface` at worst (measured from `scripts/palette-source.mjs`
-		 * with this file's own ratio, the way the rows above were). `inkDim` would
-		 * clear too (5.02 / 5.20 / 5.48), but this mark is an ATTENTION mark rather
-		 * than a quiet one, so it takes the stronger of the two quiet roles.
-		 *
-		 * THREE GROUNDS, and only the grounds the mark can be drawn on: its row is the
-		 * sidebar panel's `surface`, and it paints `rowSelected` on the current
-		 * conversation and `rowHover` under the pointer (`chat-sidebar.tsx`'s
-		 * `rowStyle`/`rowCurrent`) — the same pair the rail's badge rows list, for the
-		 * same reason. Nothing draws this mark on `canvas` or `elevated`.
-		 *
-		 * THE EDGE IS DECLARED AWAY: the mark draws no fill and no boundary — the glyph
-		 * and the digits ARE the mark — so there is nothing for the edge assertion to
-		 * measure. The rail's quiet count above takes the same opt-out for the same
-		 * reason, and it removes no coverage here either: the glyph's own 3:1 floor is
-		 * stated above against these same grounds.
-		 */
+		// The neutral queued-question glyph and its digits share ink. The
+		// numeral sets the higher text floor; there is no boundary or fill.
 		name: "session row ask mark",
 		on: ["surface", "rowSelected", "rowHover"],
 		fill: null,
@@ -3005,17 +2974,16 @@ export const GRAPHICS = [
 	},
 	{
 		/*
-		 * The row's fixed-size graphic and the queued question glyph both
-		 * follow the active accent. The count is text (separate 4.5:1 check).
+		 * Only unread uses the active accent. Gate and queue also differ by shape.
 		 */
 		name: "sidebar unread dot",
 		on: ["surface", "rowSelected", "rowHover", "sunken"],
 		fg: "accent",
 	},
 	{
-		name: "sidebar open question glyph",
+		name: "sidebar approval shield",
 		on: ["surface", "rowSelected", "rowHover"],
-		fg: "accent",
+		fg: "warning",
 	},
 	{
 		/*
