@@ -27,10 +27,12 @@ import { ContextPanel } from "./context-panel";
 
 const noop = () => {};
 
+const lastCall = { context_tokens: 199_400, cache_read_tokens: 193_900 };
 const frontend = {
-	context_tokens: 12_400,
-	context_window: 200_000,
+	context_tokens: lastCall.context_tokens,
+	context_window: 872_000,
 	context_is_estimate: false,
+	last_usage: lastCall,
 };
 
 const NUMBERS = {
@@ -39,10 +41,10 @@ const NUMBERS = {
 	tool_schemas: 21_800,
 	environment: 1_120,
 	knowledge_mcp_goal: 3_400,
-	messages: 8_400,
-	context_window: 200_000,
-	cache_read: 31_200,
-	total: 55_360,
+	messages: 158_740,
+	context_window: frontend.context_window,
+	cache_read: lastCall.cache_read_tokens,
+	total: 205_700,
 };
 
 const ITEMS: [string, string][] = [
@@ -51,9 +53,9 @@ const ITEMS: [string, string][] = [
 	["Tool schemas", "~21.8k"],
 	["Environment", "~1.1k"],
 	["Skills / MCP / goal", "~3.4k"],
-	["Messages", "~8.4k"],
-	["Total", "~55.4k / 200k (27.7%)"],
-	["Last cache read (exact)", "31.2k"],
+	["Messages", "~158.7k"],
+	["Total", "~205.7k / 872k (23.6%)"],
+	["Last cache read (exact)", "193.9k"],
 ];
 
 const block = (data: Record<string, unknown>): SlashOutcome => ({
@@ -92,8 +94,24 @@ const meta: Meta<typeof ContextPanel> = {
 export default meta;
 type Story = StoryObj<typeof ContextPanel>;
 
-/** The default state: the live gauge, the estimate, and the exact cache read. */
+/** 97% of the last call's 199.4k, not of the estimate or the window. */
 export const Populated: Story = { args: { ...base, outcome: populated } };
+
+/** The owner's zero has a matching receipt, so this really is a cache miss. */
+export const MeasuredMiss: Story = {
+	args: {
+		...base,
+		frontend: {
+			...frontend,
+			last_usage: { ...lastCall, cache_read_tokens: 0 },
+		},
+		outcome: block({
+			...populated.data,
+			items: ITEMS.slice(0, -1),
+			numbers: { ...NUMBERS, cache_read: 0 },
+		}),
+	},
+};
 
 /** The pre-`numbers` path: pairs as the owner spelled them, no bars, no parse. */
 export const NoNumbers: Story = { args: { ...base, outcome: noNumbers } };
@@ -146,20 +164,32 @@ export const FrontendUnmeasured: Story = {
 export const Estimated: Story = {
 	args: {
 		...base,
-		frontend: { ...frontend, context_is_estimate: true },
+		frontend: { ...frontend, last_usage: null, context_is_estimate: true },
 		outcome: populated,
 	},
 };
 
 /**
- * The largest legal payload: every row the owner sends, plus the cache card.
- *
- * `/context`'s body is bounded by the owner's own row set — six estimate rows, a
- * total and at most one cache row — so the whole panel fits the host's scroll
- * box at every shipped size. That is why this story is the full payload rather
- * than a body that overflows: there is no larger legal answer to draw.
+ * All six estimate rows plus both cache cards after a multi-call turn.
+ * The turn read 313.9k in total, but the last reply still read only 193.9k.
  */
-export const Dense: Story = { args: { ...base, outcome: populated } };
+export const Dense: Story = {
+	args: {
+		...base,
+		frontend: {
+			...frontend,
+			last_usage: {
+				context_tokens: lastCall.context_tokens,
+				cache_read_tokens: 120_000 + lastCall.cache_read_tokens,
+				cost_components: [
+					{ context_tokens: 125_000, cache_read_tokens: 120_000 },
+					lastCall,
+				],
+			},
+		},
+		outcome: populated,
+	},
+};
 
 /** 720px: the bars surrender width first; the labels and the total hold. */
 export const Narrow: Story = { args: { ...base, outcome: populated } };
