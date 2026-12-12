@@ -264,6 +264,7 @@ export function pluginDirectory<Row extends ConfiguredPlugin>(
 	items: readonly DesktopPlugin[],
 	servers: readonly Row[],
 	groupProviders = true,
+	keepStandalone?: (server: Row) => boolean,
 ): PluginDirectoryEntry<Row>[] {
 	// Group for display only. Neither a shelf installation nor a public endpoint
 	// proves ownership (auth header bindings are not projected). Keep the actual
@@ -277,25 +278,33 @@ export function pluginDirectory<Row extends ConfiguredPlugin>(
 	const byId = new Map(shelves.map((entry) => [entry.plugin.id, entry]));
 	const entries: PluginDirectoryEntry<Row>[] = [...shelves];
 	for (const server of servers) {
-		const id = groupProviders && mcpProvider(server);
+		const id =
+			groupProviders && !keepStandalone?.(server) && mcpProvider(server);
 		const entry = id && byId.get(id);
 		if (!entry) {
 			entries.push({ kind: "configured", server });
 			continue;
 		}
-		// Put one exact MCP name first in display order, not just in JSX:
-		// after removal, keyboard focus follows this same list. Keep aliases
-		// like minerva-qa visible and native setup separate from MCP status.
-		const name = server.name.toLowerCase();
-		if (
-			!entry.headerServer &&
-			entry.plugin.kind === "mcp" &&
-			(name === entry.plugin.id.toLowerCase() ||
-				name === entry.plugin.name.toLowerCase())
-		) {
-			entry.headerServer = server;
-			entry.servers.unshift(server);
-		} else entry.servers.push(server);
+		entry.servers.push(server);
+	}
+	// Pick after collecting all aliases: if both Slack and slack exist, the
+	// header must stand for Slack, not leave two visible labels reading Slack.
+	// Move only that account, in the order used for after-removal focus too.
+	for (const entry of shelves) {
+		const { plugin, servers } = entry;
+		if (plugin.kind !== "mcp" || !servers.length) continue;
+		const header =
+			servers.find((row) => row.name === plugin.name) ??
+			servers.find((row) => {
+				const name = row.name.toLowerCase();
+				return (
+					name === plugin.id.toLowerCase() || name === plugin.name.toLowerCase()
+				);
+			});
+		if (!header) continue;
+		entry.headerServer = header;
+		servers.splice(servers.indexOf(header), 1);
+		servers.unshift(header);
 	}
 	return entries;
 }

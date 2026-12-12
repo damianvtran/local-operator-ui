@@ -90,12 +90,14 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 
 export function usePluginDirectory({
 	servers,
+	keepStandalone,
 	catalogCwd: requestedCwd,
 	catalogManagementAvailable,
 	resolvingCwd,
 	setupController,
 }: {
 	servers: readonly IntegrationRow[];
+	keepStandalone: (row: IntegrationRow) => boolean;
 	catalogCwd: string | null;
 	catalogManagementAvailable: boolean;
 	resolvingCwd: boolean;
@@ -183,7 +185,12 @@ export function usePluginDirectory({
 	// A previous folder's shelf (placeholderData) and legacy session rows
 	// without endpoints cannot establish a provider grouping for this lens.
 	const currentCatalog = catalogManagementAvailable && !list.isPlaceholderData;
-	const entries = pluginDirectory(items, servers, currentCatalog);
+	const entries = pluginDirectory(
+		items,
+		servers,
+		currentCatalog,
+		keepStandalone,
+	);
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
@@ -291,7 +298,7 @@ export function usePluginDirectory({
 				key={`plugin:${plugin.id}`}
 				className={cn(
 					grouped && "max-w-full border-b-0 py-0",
-					configuredMcp ? "gap-2" : grouped && "w-full",
+					configuredMcp ? "gap-1" : grouped && "w-full",
 				)}
 			>
 				<div
@@ -449,7 +456,7 @@ export function usePluginDirectory({
 		renderServer: (
 			server: IntegrationRow,
 			grouped: boolean,
-			sameName?: boolean,
+			nameMode?: "header" | "transport",
 		) => ReactNode,
 	) => {
 		if (entry.kind === "configured") return renderServer(entry.server, false);
@@ -462,10 +469,18 @@ export function usePluginDirectory({
 				key={`group:${plugin.id}`}
 				className="min-w-0 border-hairline border-b pt-4 pb-3"
 			>
-				<ul className="flex flex-wrap items-start gap-x-2 gap-y-1">
+				<ul className="@container/provider flex flex-wrap items-start gap-1">
 					{renderRow(plugin, true)}
 					{servers.map((row) =>
-						renderServer(row, true, row === entry.headerServer),
+						renderServer(
+							row,
+							true,
+							row === entry.headerServer
+								? "header"
+								: plugin.kind === "builtin" && row.name === plugin.id
+									? "transport"
+									: undefined,
+						),
 					)}
 				</ul>
 			</li>

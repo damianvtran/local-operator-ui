@@ -98,7 +98,7 @@ export type IntegrationRowProps = {
 	/** The row a `/mcp <name>` deep link named. A colour step, never a ring. */
 	highlighted?: boolean;
 	grouped?: boolean;
-	sameName?: boolean;
+	nameMode?: "header" | "transport";
 	rowRef?: Ref<HTMLLIElement>;
 	/** Focus goes here after an action on this row settles (U5, Q3). */
 	primaryRef?: Ref<HTMLButtonElement>;
@@ -111,6 +111,7 @@ export type IntegrationRowProps = {
 	confirm: RowConfirm;
 	onPrimary: (action: PrimaryAction) => void;
 	onOverflow: (item: OverflowItem) => void;
+	onMenuInteraction?: (active: boolean) => void;
 	onConfirm: () => void;
 	onCancelConfirm: () => void;
 };
@@ -123,7 +124,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	projectScopeAvailable,
 	highlighted = false,
 	grouped = false,
-	sameName = false,
+	nameMode,
 	rowRef,
 	primaryRef,
 	overflowRef,
@@ -132,6 +133,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	confirm,
 	onPrimary,
 	onOverflow,
+	onMenuInteraction,
 	onConfirm,
 	onCancelConfirm,
 }) => {
@@ -154,7 +156,10 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	const parts = integrationMeta(row, projectScopeAvailable);
 	const menuTransport =
 		row.transport === "remote_url" ? parts[0]?.text : undefined;
-	const meta = menuTransport ? parts.slice(1) : parts;
+	// A native setup card is not the MCP account. When their ids coincide,
+	// name the separate MCP row by its transport, not by the same id again.
+	const transportName = nameMode === "transport" ? parts[0]?.text : undefined;
+	const meta = menuTransport || transportName ? parts.slice(1) : parts;
 	const metadata = meta.length > 0 && (
 		<p className="text-ink-dim text-meta [overflow-wrap:anywhere]">
 			{meta.map((part, index) => (
@@ -201,7 +206,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-status={row.status}
 			className={cn(
 				grouped && "max-w-full border-b-0 py-0",
-				grouped && (sameName ? "flex-auto" : "w-full"),
+				grouped && (nameMode === "header" ? "flex-auto" : "w-full"),
 				highlighted && "rounded-md bg-row-selected",
 			)}
 			/*
@@ -228,12 +233,17 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 						grouped ? "text-body-sm font-medium" : "text-body font-semibold",
 						// The visible header can stand in for a default name, but the
 						// actual account stays in the accessibility tree in every state.
-						sameName && "sr-only",
+						nameMode && "sr-only",
 					)}
 					dir="auto"
 				>
 					{name}
 				</h3>
+				{transportName && (
+					<span className="min-w-0 text-body-sm font-medium text-ink [overflow-wrap:anywhere]">
+						{transportName}
+					</span>
+				)}
 				{/* Wrap the status and menu as a unit rather than stranding the
 				    ellipsis below a long alias. A primary action may need another line. */}
 				<div
@@ -298,7 +308,11 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 								{primary.label}
 							</Button>
 						) : null}
-						<DropdownMenu>
+						<DropdownMenu
+							onOpenChange={(open) => {
+								if (open) onMenuInteraction?.(true);
+							}}
+						>
 							<DropdownMenuTrigger asChild>
 								<Button
 									ref={overflowRef}
@@ -315,9 +329,17 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 									<MoreHorizontal aria-hidden="true" />
 								</Button>
 							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end" className="min-w-48">
-								{menuTransport && (
-									<DropdownMenuLabel>{menuTransport}</DropdownMenuLabel>
+							<DropdownMenuContent
+								align="end"
+								className="min-w-48"
+								// Wait for Radix to hand focus back to the trigger before
+								// regrouping replaces it. onOpenChange(false) is too early.
+								onCloseAutoFocus={() => onMenuInteraction?.(false)}
+							>
+								{(transportName || menuTransport) && (
+									<DropdownMenuLabel>
+										{transportName ? name : menuTransport}
+									</DropdownMenuLabel>
 								)}
 								{items.map((item, index) => (
 									<OverflowEntry
@@ -357,60 +379,79 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				</p>
 			) : null}
 			{confirm ? (
-				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-surface px-2 py-1 [overflow-wrap:anywhere]">
-					<span
-						id={confirmId}
-						className="min-w-0 text-body-sm font-medium text-ink"
+				// A header account takes only the space after the provider. Anchor
+				// its question at that same end edge, but keep it out of intrinsic
+				// width calculations or the trigger jumps down when it opens.
+				<div
+					className={
+						nameMode === "header"
+							? "flex w-0 flex-col items-end self-end"
+							: "contents"
+					}
+				>
+					<div
+						className={cn(
+							"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-surface px-2 py-1 [overflow-wrap:anywhere]",
+							nameMode === "header" && "w-[100cqi]",
+						)}
 					>
-						{confirm.kind === "remove"
-							? t("ui.settings.integrations.integration_row.remove_name", {
-									name: String(row.name),
-								})
-							: t("ui.settings.integrations.integration_row.sign_out_of_name", {
-									name: String(row.name),
-								})}
-					</span>
-					<div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
-						<Button
-							variant="ghost"
-							size="sm"
-							className={wrapPluginAction}
-							onClick={onCancelConfirm}
-						>
-							{t("ui.settings.integrations.integration_row.keep")}
-						</Button>
-						<Button
-							variant="danger"
-							size="sm"
-							className={wrapPluginAction}
-							aria-describedby={`${confirmId} ${confirmId}-detail`}
-							onClick={onConfirm}
-							data-integration-confirm={confirm.kind}
+						<span
+							id={confirmId}
+							className="min-w-0 text-body-sm font-medium text-ink"
 						>
 							{confirm.kind === "remove"
-								? t("ui.settings.integrations.integration_row.remove")
-								: t("ui.settings.integrations.integration_row.sign_out")}
-						</Button>
-					</div>
-					{/* What the press actually does (U6): "Remove" alone does not say
-					    that every chat loses the server. */}
-					<span
-						id={`${confirmId}-detail`}
-						className="min-w-0 basis-full text-meta text-ink-muted"
-					>
-						{confirm.kind === "remove"
-							? t(
-									"ui.settings.integrations.integration_row.agents_in_every_chat_lose_access_to_name",
-									{ name: String(row.name) },
-								)
-							: row.auth.kind === "oauth"
-								? t(
-										"ui.settings.integrations.integration_row.the_saved_sign_in_is_removed_too",
-									)
+								? t("ui.settings.integrations.integration_row.remove_name", {
+										name: String(row.name),
+									})
 								: t(
-										"ui.settings.integrations.integration_row.its_saved_credential_is_removed_too",
+										"ui.settings.integrations.integration_row.sign_out_of_name",
+										{
+											name: String(row.name),
+										},
 									)}
-					</span>
+						</span>
+						<div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+							<Button
+								variant="ghost"
+								size="sm"
+								className={wrapPluginAction}
+								onClick={onCancelConfirm}
+							>
+								{t("ui.settings.integrations.integration_row.keep")}
+							</Button>
+							<Button
+								variant="danger"
+								size="sm"
+								className={wrapPluginAction}
+								aria-describedby={`${confirmId} ${confirmId}-detail`}
+								onClick={onConfirm}
+								data-integration-confirm={confirm.kind}
+							>
+								{confirm.kind === "remove"
+									? t("ui.settings.integrations.integration_row.remove")
+									: t("ui.settings.integrations.integration_row.sign_out")}
+							</Button>
+						</div>
+						{/* What the press actually does (U6): "Remove" alone does not say
+					    that every chat loses the server. */}
+						<span
+							id={`${confirmId}-detail`}
+							className="min-w-0 basis-full text-meta text-ink-muted"
+						>
+							{confirm.kind === "remove"
+								? t(
+										"ui.settings.integrations.integration_row.agents_in_every_chat_lose_access_to_name",
+										{ name: String(row.name) },
+									)
+								: row.auth.kind === "oauth"
+									? t(
+											"ui.settings.integrations.integration_row.the_saved_sign_in_is_removed_too",
+										)
+									: t(
+											"ui.settings.integrations.integration_row.its_saved_credential_is_removed_too",
+										)}
+						</span>
+					</div>
 				</div>
 			) : null}
 		</PluginTile>
