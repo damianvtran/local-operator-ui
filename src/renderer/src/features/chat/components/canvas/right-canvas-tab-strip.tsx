@@ -856,9 +856,6 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								data-right-canvas-tab={tab.id}
 								data-tab-kind={tab.kind}
 								data-active={isActive ? "true" : undefined}
-								data-glass-selected={
-									isHeaderSurface && isActive ? "" : undefined
-								}
 								onContextMenu={
 									useNativeBrowserMenu
 										? (event) => {
@@ -882,9 +879,7 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								className={cn(
 									"group relative flex h-7 min-w-[76px] max-w-[184px] shrink-0 select-none items-center rounded-full transition-colors",
 									isActive
-										? isHeaderSurface
-											? "bg-elevated font-medium text-ink"
-											: "bg-row-selected font-medium text-ink"
+										? "bg-(--browser-tab-fill) font-medium text-ink"
 										: "bg-transparent text-ink-muted hover:bg-row-hover hover:text-ink",
 									USER_CONTENT_CLASS,
 								)}
@@ -938,9 +933,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									{waitingCount > 0 && (
 										<span
 											className={cn(
-												"inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-accent-ink text-meta tabular-nums transition-opacity",
-												!isActive &&
-													"group-focus-within:opacity-0 group-hover:opacity-0",
+												"inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 font-medium text-meta tabular-nums transition-opacity",
+												isActive
+													? "text-on-accent"
+													: "group-focus-within:opacity-0 group-hover:opacity-0",
 											)}
 											aria-label={t(
 												"ui.canvas.right_strip.tab.browser_waiting",

@@ -3722,32 +3722,38 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 		);
 }
 
-/* Browser chrome is backdrop-relative rather than a role triple. Measure the
- * shipped CSS weights on the route, docked Side Canvas, and solid overlay,
- * including the actual per-palette Window glass floors at every contrast preset. */
+/* Browser and Right Canvas chrome are backdrop-relative rather than role
+ * triples. The dock's tabs share the route's outer surface, NOT the canvas
+ * under its address field. Only the narrow sheet puts both on elevated. */
 {
 	const css = readFileSync(
 		join(ROOT, "src/renderer/src/styles/index.css"),
 		"utf8",
 	);
-	const weights = (property, ground) =>
+	const weights = (property, ground, prefix = "browser") =>
 		Array.from(
 			css.matchAll(
 				new RegExp(
-					`--browser-${property}:\\s*${ground ? "color-mix\\(\\s*in srgb,\\s*var\\(--lo-ink\\) " : ""}(\\d+)%${ground ? `,\\s*${ground}\\s*\\)` : ""};`,
+					`--${prefix}-${property}:\\s*${ground ? "color-mix\\(\\s*in srgb,\\s*var\\(--lo-ink\\) " : ""}(\\d+)%${ground ? `,\\s*${ground}\\s*\\)` : ""};`,
 					"g",
 				),
 			),
 			([, weight]) => Number(weight) / 100,
 		);
+	const statusRoles = ["info", "warning", "danger"];
 	const inputs = [
 		[weights("tab-fill", "var\\(--lo-surface\\)"), 1],
 		[weights("tab-fill", "transparent"), 1],
+		[weights("tab-fill", "var\\(--lo-elevated\\)"), 1],
 		[weights("omnibox-rest-weight"), 1],
 		[weights("omnibox-aim-weight"), 2],
 		[weights("omnibox-secondary", "var\\(--lo-ink-dim\\)"), 2],
 		[weights("glass-accent", "var\\(--lo-accent\\)"), 1],
 		[weights("tab-ink-dim", "var\\(--lo-ink-dim\\)"), 1],
+		...statusRoles.map((role) => [
+			weights(role, `var\\(--lo-${role}\\)`, "color"),
+			1,
+		]),
 	];
 	run.assertions++;
 	if (inputs.some(([values, count]) => values.length !== count)) {
@@ -3758,15 +3764,18 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 		const [
 			[tab],
 			[glassTab],
+			[overlayTab],
 			[field],
 			[aim, glassAim],
 			[secondary, glassSecondary],
 			[glassAccent],
 			[glassDim],
+			...statusWeights
 		] = inputs.map(([values]) => values);
 		const stepMin = {
 			solidTab: Number.POSITIVE_INFINITY,
 			glassTab: Number.POSITIVE_INFINITY,
+			overlayTab: Number.POSITIVE_INFINITY,
 			field: Number.POSITIVE_INFINITY,
 		};
 		for (const { id, palette: p } of palettes) {
@@ -3776,7 +3785,7 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 			const towardsInk = (fill, ground) =>
 				polarity * (toLab(fill)[0] - toLab(ground)[0]);
 			const inkWash = (weight, ground) => glassComposite(p.ink, weight, ground);
-			const checkHost = (label, ground, isRoute, tier) => {
+			const checkHost = (label, ground, strip, tier) => {
 				const check = (value, floor, pair) => {
 					run.assertions++;
 					if (value < floor)
@@ -3809,52 +3818,76 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 					[focusInk, 3, "omnibox focus ring"],
 				])
 					check(glassRatio(ink, interaction), floor, pair);
-				if (!isRoute) return;
-				const active = inkWash(tier ? glassTab : tab, ground);
+				if (!strip) return;
+				const overlay = strip === "overlay";
+				const active = inkWash(
+					overlay ? overlayTab : tier ? glassTab : tab,
+					ground,
+				);
 				const hover = tier ? inkWash(stateAlpha.hover, ground) : p.rowHover;
 				const selectedStep = deltaE(active, ground);
-				const key = tier ? "glassTab" : "solidTab";
+				const key = overlay ? "overlayTab" : tier ? "glassTab" : "solidTab";
 				stepMin[key] = Math.min(stepMin[key], selectedStep);
 				check(selectedStep, tier ? 3.5 : 5.5, "selected tab ΔE00 off chrome");
 				check(deltaE(active, hover), 2, "selected vs inactive-hover tab ΔE00");
+				// Full glass changes the hover token inherited from canvas-content,
+				// but the narrow sheet and its selected pill stay solid.
+				if (overlay)
+					check(
+						deltaE(active, inkWash(stateAlpha.hover, ground)),
+						2,
+						"selected vs glass-hover overlay tab ΔE00",
+					);
+				check(
+					towardsInk(active, hover),
+					1,
+					"selected tab signed L* beyond hover",
+				);
 				check(
 					towardsInk(active, interaction),
 					1,
 					"selected tab signed L* beyond omnibox hover",
 				);
+				const accent = overlay ? inkWash(glassAccent, p.accent) : focusInk;
+				const dim = tier || overlay ? inkWash(glassDim, p.inkDim) : p.inkDim;
 				check(glassRatio(p.ink, active), 4.5, "selected tab text");
 				check(
-					glassRatio(focusInk, active),
+					glassRatio(accent, active),
 					3,
-					"selected tab focus ring and ownership glyph",
+					"selected tab focus, ownership and live dot",
 				);
-				const dim = tier ? inkWash(glassDim, p.inkDim) : p.inkDim;
-				check(glassRatio(dim, active), 3.5, "selected tab globe and spinner");
+				check(glassRatio(p.onAccent, accent), 4.5, "Canvas waiting count");
+				check(glassRatio(dim, active), 3.5, "selected tab icon and spinner");
 				check(glassRatio(p.inkMuted, active), 3, "selected tab action glyph");
+				for (const [i, role] of statusRoles.entries()) {
+					const mark =
+						tier || overlay ? inkWash(statusWeights[i][0], p[role]) : p[role];
+					check(glassRatio(mark, active), 3, `Canvas ${role} status`);
+				}
 			};
-			checkHost("solid route", p.surface, true);
-			checkHost("solid dock", p.canvas, false);
-			checkHost("solid overlay", p.elevated, false);
+			checkHost("solid route / Canvas header", p.surface, "header");
+			checkHost("solid dock", p.canvas, null);
+			checkHost("solid overlay", p.elevated, "overlay");
 			for (const [tier, backdrop] of Object.entries(BACKDROP_GRAY)) {
 				const { surface, canvas } = alphaFloor[tier][scheme];
 				const grey = glassGray(backdrop[scheme]);
 				checkHost(
-					`${tier} route`,
+					`${tier} route / Canvas header`,
 					glassComposite(p.surface, surface, grey),
-					true,
+					"header",
 					tier,
 				);
 				// Docked panes are transparent over canvas-content; only the narrow overlay is opaque elevated.
 				checkHost(
 					`${tier} dock`,
 					glassComposite(p.canvas, canvas, grey),
-					false,
+					null,
 					tier,
 				);
 			}
 		}
 		console.log(
-			`Browser chrome: minimum off-ground ΔE00 selected tab ${r2(stepMin.solidTab)} solid / ${r2(stepMin.glassTab)} glass, omnibox ${r2(stepMin.field)}.`,
+			`Browser chrome: minimum off-ground ΔE00 selected tab ${r2(stepMin.solidTab)} solid / ${r2(stepMin.glassTab)} glass / ${r2(stepMin.overlayTab)} Canvas overlay, omnibox ${r2(stepMin.field)}.`,
 		);
 	}
 }
