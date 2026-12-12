@@ -137,8 +137,10 @@ function liveTail(
 			if (
 				record.local ||
 				record.provisional ||
-				prior?.turns.has(record.id) ||
-				(appending && !record.sourcePrecedes)
+				// Before the snapshot only the pane's own echoes identify themselves.
+				(sessionId &&
+					(prior?.turns.has(record.id) ||
+						(appending && !record.sourcePrecedes)))
 			) {
 				current = { user: record };
 				turns.set(record.id, current);
@@ -187,11 +189,16 @@ function liveTail(
 function withLiveTurns(
 	entries: Checkpoint[],
 	turns: ReadonlyMap<string, LiveTurn>,
+	undeliveredId: string | undefined,
 ): Checkpoint[] {
 	if (!turns.size) return entries;
 	const indexed = new Set(entries.map((entry) => entry.id));
 	const tail: Checkpoint[] = [];
 	for (const { user, answer } of turns.values()) {
+		// A refused send keeps its row for retry. Hide only that local echo,
+		// not its admission: a same-id owner row proves delivery even if the
+		// failure line has not cleared yet. Indexed rows always win too.
+		if (user.local && user.id === undeliveredId) continue;
 		const last = tail.at(-1) ?? entries.at(-1);
 		if (!indexed.has(user.id)) {
 			tail.push({
@@ -223,13 +230,14 @@ function withLiveTurns(
 	return tail.length ? entries.concat(tail) : entries;
 }
 
-const NO_ROWS: readonly Row[] = [];
+const NO_TURNS: ReadonlyMap<string, LiveTurn> = new Map();
 
 export function useCheckpoints(
 	sessionId: string,
-	rows: readonly Row[] = NO_ROWS,
+	rows?: readonly Row[],
 	pureDelta = false,
 	oldestId: string | null = null,
+	undeliveredId?: string,
 ): UseCheckpointsResult {
 	/*
 	 * SEEDED DURING THE FIRST RENDER, not from an effect - and that is the whole
@@ -547,15 +555,14 @@ export function useCheckpoints(
 
 	const previousTail = useRef<LiveTail | null>(null);
 	const turns = useMemo(() => {
+		if (!rows) {
+			previousTail.current = null;
+			return NO_TURNS;
+		}
 		const prior = previousTail.current;
 		// A prose delta changes neither user membership nor answer settlement.
 		if (pureDelta && prior?.sessionId === sessionId) return prior.turns;
-		const next = liveTail(
-			prior,
-			sessionId,
-			sessionId ? rows : NO_ROWS,
-			oldestId,
-		);
+		const next = liveTail(prior, sessionId, rows, oldestId);
 		previousTail.current = next;
 		return next.turns;
 	}, [rows, sessionId, pureDelta, oldestId]);
@@ -565,13 +572,16 @@ export function useCheckpoints(
 		(!manifest || manifest.session_id === sessionId) &&
 		manifest?.index.state !== "unsupported";
 	const building = available && manifestIsBuilding(manifest);
-	const entries = useMemo(
-		() =>
-			available
-				? withLiveTurns(manifest?.checkpoints ?? NO_CHECKPOINTS, turns)
-				: NO_CHECKPOINTS,
-		[available, manifest, turns],
-	);
+	// Refusal and retry can change without a row delta. Project that one id
+	// here, so neither event needs a row walk or a manifest refresh.
+	const entries = useMemo(() => {
+		if (sessionId && !available) return NO_CHECKPOINTS;
+		return withLiveTurns(
+			available && manifest ? manifest.checkpoints : NO_CHECKPOINTS,
+			turns,
+			undeliveredId,
+		);
+	}, [sessionId, available, manifest, turns, undeliveredId]);
 
 	/*
 	 * Filter before handing the navigation list to `useActiveCheckpoint`: the

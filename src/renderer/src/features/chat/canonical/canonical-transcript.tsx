@@ -5965,20 +5965,22 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		previousRows.current = next;
 		return { rows: next, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
-	// A delayed frontend can still name the pane we just left. Never project
-	// its manifest over another conversation's rows, or over a peer journal.
-	const railSession =
+	// First Send paints before create, and create can name the pane before its
+	// snapshot. Those echoes belong to this pane but cannot authorize a read.
+	// A peer or a snapshot for a different selection owns neither input.
+	const railBlocked =
 		remote ||
 		conversationRemote ||
 		transcript.journalPeerSource ||
-		(pagingSessionId != null && pagingSessionId !== sessionId)
-			? ""
-			: (sessionId ?? "");
+		(sessionId !== null &&
+			pagingSessionId !== undefined &&
+			pagingSessionId !== sessionId);
 	const checkpoints = useCheckpoints(
-		railSession,
-		rows,
+		railBlocked ? "" : (sessionId ?? ""),
+		railBlocked ? undefined : rows,
 		rowsArePureAssistantDelta,
 		transcript.oldestId,
+		undelivered?.recordId,
 	);
 	/*
 	 * WHICH ROWS OPEN AN AGENT TURN, derived from the same list the render walk

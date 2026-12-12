@@ -316,7 +316,7 @@ test("a refused tick jump says the shipped sentence once, as info", async () => 
 	});
 });
 
-test("a send in an open empty chat gets a loaded tick and a failure retracts it", async () => {
+test("a send in an open empty chat gets a loaded tick and removing the echo retracts it", async () => {
 	await withTranscript([], async ({ render, window }) => {
 		await render(EMPTY_TRANSCRIPT);
 		const sent = appendPendingUser(
@@ -365,6 +365,81 @@ const page = (id) => ({
 	],
 	has_more: false,
 	cursor_missing: false,
+});
+
+test("a retained refusal hides only its local tick until retry or owner confirmation", async () => {
+	await withTranscript([], async ({ render, window, requests, ticks }) => {
+		const sent = appendPendingUser(
+			appendPendingUser(EMPTY_TRANSCRIPT, "first", "still pending", []),
+			"second",
+			"retry me",
+			[],
+		);
+		let retried = false;
+		const undelivered = {
+			recordId: "second",
+			onSendAgain: () => {
+				retried = true;
+			},
+			onEdit: () => {},
+		};
+		await render(sent);
+		assert.deepEqual(ticks(), ["first", "second"]);
+		// Refusal and retry change the line, NOT the transcript or its rows.
+		await render(sent, { undelivered });
+		const line = window.document.querySelector(
+			'[data-record-id="second"] [data-undelivered]',
+		);
+		assert.ok(line, "the refused echo stays in the transcript");
+		assert.deepEqual(ticks(), ["first"]);
+		const retry = [...line.querySelectorAll("button")].find(
+			(button) => button.textContent === "Send again",
+		);
+		await act(async () => retry.click());
+		assert.ok(retried);
+		await render(sent);
+		assert.deepEqual(ticks(), ["first", "second"]);
+		await render(sent, { undelivered });
+		assert.deepEqual(ticks(), ["first"]);
+		await render(confirm(sent, "second", "retry me"), { undelivered });
+		assert.deepEqual(ticks(), ["first", "second"], "owner proof wins");
+		assert.equal(
+			requests.filter(({ op }) => op === "sessions.checkpoints").length,
+			1,
+		);
+	});
+});
+
+test("first Send is navigable before create and stays one tick through snapshot and ack", async () => {
+	await withTranscript([], async ({ render, window, requests, ticks }) => {
+		const draft = { frontend: null, pagingSessionId: null, status: "idle" };
+		const reads = () =>
+			requests.filter(({ op }) => op === "sessions.checkpoints");
+		await render(EMPTY_TRANSCRIPT, draft);
+		const sent = appendPendingUser(EMPTY_TRANSCRIPT, "u-new", "first", []);
+		await render(sent, draft);
+		assert.deepEqual(ticks(), ["u-new"]);
+		const tick = window.document.querySelector('[data-checkpoint-id="u-new"]');
+		assert.equal(tick.dataset.markState, "active");
+		await act(async () => tick.click());
+		assert.ok(
+			window.document.querySelector(
+				'[data-record-id="u-new"][data-jump-highlight]',
+			),
+		);
+		const created = { pagingSessionId: "s1", pagingNewSession: true };
+		await render(sent, { ...created, frontend: null, status: "connecting" });
+		assert.deepEqual(ticks(), ["u-new"]);
+		assert.deepEqual(reads(), [], "neither draft nor selection is a snapshot");
+		await render(sent, created);
+		assert.deepEqual(ticks(), ["u-new"]);
+		await render(confirm(sent, "u-new", "first"), created);
+		assert.deepEqual(ticks(), ["u-new"]);
+		assert.deepEqual(
+			reads().map(({ sessionId }) => sessionId),
+			["s1"],
+		);
+	});
 });
 
 test("pending turns survive a late manifest, acknowledgements and a stale refresh without duplicating the index", async () => {
@@ -518,6 +593,19 @@ test("cold history, unsupported and peer conversations never invent ticks", asyn
 			assert.deepEqual(ticks(), []);
 			await render(sent, { session_id: "s1", pagingSessionId: "other" });
 			assert.deepEqual(ticks(), []);
+			await render(sent, { session_id: "s1", pagingSessionId: null });
+			assert.deepEqual(ticks(), [], "stale snapshot on a new draft");
+			const pending = { frontend: null, pagingSessionId: "other" };
+			await render(sent, { ...pending, remote: true });
+			assert.deepEqual(ticks(), []);
+			await render({ ...sent, journalPeerSource: true }, pending);
+			assert.deepEqual(ticks(), []);
+			await render(EMPTY_TRANSCRIPT, pending);
+			await render(
+				confirm(EMPTY_TRANSCRIPT, "foreign", "not an echo"),
+				pending,
+			);
+			assert.deepEqual(ticks(), [], "no append inference without a snapshot");
 		},
 	);
 });
