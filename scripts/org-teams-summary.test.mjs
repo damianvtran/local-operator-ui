@@ -469,6 +469,8 @@ const mountRoster = async (teams) => {
 		requests,
 		teardown: async () => {
 			await act(async () => root.unmount());
+			// Radix defers focus restoration; keep its CustomEvent in this DOM realm.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			queryClient.clear();
 			dom.window.close();
 			Date.now = previousNow;

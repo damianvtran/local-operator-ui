@@ -642,6 +642,8 @@ const mountLibrary = async ({
 		bridgeRequests,
 		teardown: async () => {
 			await act(async () => root.unmount());
+			// Radix defers focus restoration; keep its CustomEvent in this DOM realm.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			/*
 			 * DESTROY THE MUTATIONS. This is the handle that hung this lane
 			 * (reviewer round 3, R3-1), and it is not the queries' gc timer the

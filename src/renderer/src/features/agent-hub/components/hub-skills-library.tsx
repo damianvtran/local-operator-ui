@@ -435,6 +435,7 @@ export function HubSkillsLibrary({
 		if (
 			ready &&
 			detail.data?.revision === intent.row.revision &&
+			detail.data?.content_revision === intent.row.content_revision &&
 			detail.data?.name === intent.row.name
 		)
 			runPull(selectedLink);
@@ -599,6 +600,12 @@ export function HubSkillsLibrary({
 															: false,
 													);
 													const active = selected === row.id;
+													// A publish can race the list read. Label the files with
+													// their own version before a fresh Download decision.
+													const version =
+														active && scopeMatches && detail.data
+															? detail.data.content_revision
+															: row.content_revision;
 													const installed =
 														joined.link &&
 														hubLinkContentState(joined.link) === "present";
@@ -653,7 +660,7 @@ export function HubSkillsLibrary({
 															byline={[
 																skillPublisherLine(row, scope.organization),
 																t("ui.hub.skills.revision", {
-																	revision: String(row.content_revision),
+																	revision: String(version),
 																}),
 															].join(" · ")}
 															triggerData={{

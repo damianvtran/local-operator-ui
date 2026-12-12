@@ -507,6 +507,8 @@ const mountPage = async ({
 		teardown: async () => {
 			openAgentsGate();
 			await act(async () => root.unmount());
+			// Radix defers focus restoration; keep its CustomEvent in this DOM realm.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			for (const mutation of queryClient.getMutationCache().getAll()) {
 				mutation.destroy();
 			}
@@ -809,6 +811,10 @@ test("agent preview, full details and Back preserve search, page, scroll and foc
 		// The onboarding tour uses focus to select Agents through Radix's automatic activation.
 		await act(async () => tab(dom, "agents").focus());
 		await settle(() => search(), "focus follows the Agents tab");
+		assert.equal(
+			query('[data-testid="agent-hub-category"][role="combobox"]')?.textContent,
+			"All categories",
+		);
 		await type(dom, search(), "support");
 		await settle(
 			() => mounted.agentRequests.at(-1)?.name === "support",

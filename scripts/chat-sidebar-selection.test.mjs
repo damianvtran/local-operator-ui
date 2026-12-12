@@ -1389,10 +1389,6 @@ test("every selected row in the tree takes the role by import, not by copy", () 
 
 const APP_RAIL =
 	"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx";
-const CATEGORIES_RAIL =
-	"src/renderer/src/features/agent-hub/components/agent-categories-sidebar.tsx";
-const CATEGORIES_COLUMN =
-	"src/renderer/src/features/agent-hub/agent-hub-page.tsx";
 const AGENTS_SIDEBAR =
 	"src/renderer/src/features/agents/components/agents-sidebar.tsx";
 const AGENTS_PAGE =
@@ -1546,27 +1542,6 @@ const ROW_STATE_GROUNDS = [
 				"before",
 			),
 		groundFile: APP_RAIL,
-	},
-	{
-		/*
-		 * The ground is in ANOTHER FILE, and it is on the column rather than on this
-		 * component: `agent-hub-page.tsx`'s tour-tagged div. The design record this
-		 * change carries names `agent-hub-page.tsx:133` as the page's ground, and
-		 * that line is `AgentCardSkeleton`'s CARD — the page root carries no ground
-		 * at all, and the rows' painted ancestor is this column.
-		 */
-		what: "the agent-hub categories rail",
-		rowFile: CATEGORIES_RAIL,
-		expression: () =>
-			expressionAfter(CATEGORIES_RAIL, "aria-pressed={selected}"),
-		stubs: { selected: true, rowCurrent },
-		ground: () =>
-			literalClassAt(
-				CATEGORIES_COLUMN,
-				'data-tour-tag="agent-hub-sidebar-container"',
-				"before",
-			),
-		groundFile: CATEGORIES_COLUMN,
 	},
 	{
 		what: "the agents sidebar",

@@ -726,6 +726,16 @@ async function productionSubscribeScene({
 	};
 }
 
+function assertFreshPull(pull) {
+	assert.equal(pull.op, "hub.skillPull");
+	assert.equal(pull.hubId, source.remoteId);
+	assert.equal(pull.tenantId, source.scope.tenantId);
+	assert.equal(pull.localAlias, source.alias);
+	assert.equal(pull.subscribe, false);
+	assert.equal(pull.autoPush, false);
+	assert.equal(pull.confirmPublicEgress, false);
+}
+
 test("a direct Download checks detail and installs once without changing membership or sharing", async () => {
 	const s = await productionSubscribeScene({ directDownload: true });
 	try {
@@ -739,13 +749,7 @@ test("a direct Download checks detail and installs once without changing members
 			(r) => r.control?.operation === "org_skill.get",
 		);
 		assert.ok(detail >= 0 && detail < s.requests.indexOf(pull));
-		assert.equal(pull.op, "hub.skillPull");
-		assert.equal(pull.hubId, source.remoteId);
-		assert.equal(pull.tenantId, source.scope.tenantId);
-		assert.equal(pull.localAlias, source.alias);
-		assert.equal(pull.subscribe, false);
-		assert.equal(pull.autoPush, false);
-		assert.equal(pull.confirmPublicEgress, false);
+		assertFreshPull(pull);
 		assert.ok(
 			document.querySelector(
 				'[role="dialog"] [data-testid="hub-skill-installed"]',
@@ -761,7 +765,48 @@ test("a direct Download checks detail and installs once without changing members
 	}
 });
 
-for (const reason of ["closed", "changed revision", "different tenant"]) {
+for (const action of ["hub-skill-download-direct", "hub-skill-open"]) {
+	test(`${action} shows the newer detail before a fresh Download decision`, async () => {
+		const s = await productionSubscribeScene({
+			directDownload: true,
+			override: (input, row) => {
+				if (input.control?.operation !== "org_skill.get") return;
+				return ok({
+					data: {
+						result: {
+							...row,
+							revision: "updated-opaque-revision",
+							content_revision: 2,
+							files: [{ path: "VER2.md", content: "# Updated guidance" }],
+						},
+					},
+				});
+			},
+		});
+		try {
+			await s.clickTestId(action);
+			const dialog = document.querySelector('[role="dialog"]');
+			assert.equal(s.writes().length, 0);
+			assert.equal(dialog.querySelector("h2").textContent, "Release Checklist");
+			assert.ok(dialog.textContent.includes("Minerva · Version 2"));
+			assert.ok(!dialog.textContent.includes("Version 1"));
+			assert.ok(dialog.textContent.includes("VER2.md"));
+			await s.clickTestId("hub-skill-download");
+			assert.equal(s.writes().length, 1);
+			const [pull] = s.writes();
+			assertFreshPull(pull);
+		} finally {
+			await s.cleanup();
+		}
+	});
+}
+
+for (const reason of [
+	"closed",
+	"changed revision",
+	"changed version",
+	"different tenant",
+]) {
 	test(`pending direct Download makes no write after ${reason}`, async () => {
 		const delayed = deferredResponse();
 		let listing;
@@ -782,7 +827,11 @@ for (const reason of ["closed", "changed revision", "different tenant"]) {
 			}
 			const result = { ...listing };
 			if (reason === "changed revision") result.revision = "new-revision";
-			if (reason === "different tenant") result.tenant_id = "tenant-other";
+			if (reason === "changed version") result.content_revision = 2;
+			if (reason === "different tenant") {
+				result.tenant_id = "tenant-other";
+				result.content_revision = 99;
+			}
 			await act(async () => {
 				delayed.resolve(ok({ data: { result } }));
 				await pause();
@@ -792,6 +841,14 @@ for (const reason of ["closed", "changed revision", "different tenant"]) {
 			});
 			assert.equal(s.writes().length, 0);
 			assert.ok(!document.querySelector('[data-testid="hub-skill-installed"]'));
+			if (reason === "different tenant") {
+				const dialog = document.querySelector('[role="dialog"]');
+				assert.ok(!dialog.textContent.includes("Version 99"));
+				assert.ok(!dialog.textContent.includes("SKILL.md"));
+				assert.ok(
+					dialog.querySelector('[data-testid="hub-skill-download"]').disabled,
+				);
+			}
 		} finally {
 			delayed.resolve(occupiedResponse);
 			await s.cleanup();
