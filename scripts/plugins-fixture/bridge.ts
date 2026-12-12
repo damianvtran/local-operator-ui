@@ -249,6 +249,7 @@ export function makeBridge({
 	instanceId = "fixture-daemon-1",
 	paired = true,
 	refused = "",
+	installServer = managedRow,
 	listFailures = 0,
 	servers = [],
 	projectServers,
@@ -262,6 +263,8 @@ export function makeBridge({
 	instanceId?: string | null;
 	paired?: boolean;
 	refused?: string;
+	/** Exercise both a recognized install and a same-name, unrelated endpoint. */
+	installServer?: typeof managedRow;
 	listFailures?: number;
 	servers?: McpCatalogRow[];
 	projectServers?: McpCatalogRow[];
@@ -432,7 +435,7 @@ export function makeBridge({
 							return { status: 409, body: { detail: { code: "exists" } } };
 						global.set(
 							request.id,
-							managedRow(request.id, plugin?.setup_action === "token"),
+							installServer(request.id, plugin?.setup_action === "token"),
 						);
 						items = items.map((item) =>
 							item.id === request.id

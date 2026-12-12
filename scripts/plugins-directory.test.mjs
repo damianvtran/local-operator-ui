@@ -303,6 +303,633 @@ test("category metadata never invents rows, falls back for the old shelf, and ac
 	}
 });
 
+const endpoint = (url) => ({ command: null, url, endpoint_redacted: false });
+const remote = (name, url, patch = {}) =>
+	mcpRow(name, { endpoint: endpoint(url), ...patch });
+
+const grid = () => document.querySelector("[data-plugins-grid]");
+const card = (el) => el.closest("[data-plugins-grid] > li");
+const assertAccount = (tile, provider, sharedName = false) => {
+	const name = tile.dataset.integration;
+	assert.equal(tile.parentElement, row(provider).parentElement);
+	assert.equal(tile.closest("[data-plugin-id]"), null);
+	assert.equal(
+		tile.querySelector("img, a[href], [data-plugin-mark], .lucide-plug"),
+		null,
+	);
+	const heading = tile.querySelector("h3");
+	assert.equal(heading.textContent, name);
+	assert.equal(heading.classList.contains("sr-only"), sharedName);
+	const menu = tile.querySelector("button[data-integration-menu]");
+	assert.ok(menu.getAttribute("aria-label").includes(name));
+	assert.ok(!tile.textContent.includes("Remote URL"));
+};
+
+test("configured providers occupy their shelf position, including in Installed and combined search", () => {
+	const servers = [
+		remote("minerva-qa", "https://mcp.qa.gominerva.com/mcp"),
+		remote("delivery-team", "https://mcp.linear.app/mcp"),
+		remote("slack", "https://mcp.slack.com/mcp"),
+		remote("notion", "https://mcp.notion.com/mcp"),
+	];
+	const entries = pluginDirectory(catalogue, servers);
+	assert.equal(entries.length, catalogue.length);
+	const installed = (query = "", category = "all") =>
+		filterPluginDirectory(entries, { query, category, installedOnly: true });
+	assert.deepEqual(
+		installed().map(({ plugin }) => plugin.id),
+		["slack", "linear", "minerva", "notion"],
+	);
+	assert.deepEqual(installed("delivery roadmaps", "productivity")[0].servers, [
+		servers[1],
+	]);
+	assert.deepEqual(installed("qa compliance")[0].servers, [servers[0]]);
+	assert.equal(installed("qa", "communication").length, 0);
+	assert.equal(
+		installed()[0].plugin.installed,
+		false,
+		"not a shelf installation",
+	);
+});
+
+test("Slack is one card with live status and neutral, individually targeted server controls", async (t) => {
+	const servers = [
+		remote("slack", "https://mcp.slack.com/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count: 8,
+			tool_count_basis: "live",
+		}),
+		{
+			...managedRow("team-two"),
+			endpoint: endpoint("https://mcp.slack.com/mcp"),
+		},
+	];
+	const { client, replaceManaged, requests } = await mount(t, {
+		servers,
+		features: guidedFeatures,
+	});
+	await settle(
+		() =>
+			row("slack") &&
+			configured("team-two") &&
+			row("hubspot")?.querySelector("button"),
+	);
+	assert.equal(grid().children.length, catalogue.length);
+	assertDiscoveryOnly(row("slack"));
+	assert.equal(row("slack").querySelector("button"), null);
+	assert.ok(!row("slack").textContent.includes("Documentation only"));
+	for (const { name } of servers) {
+		assertAccount(configured(name), "slack", name === "slack");
+		assert.equal(card(configured(name)), card(row("slack")));
+	}
+	assert.equal(
+		card(row("slack")).querySelectorAll("[data-plugin-mark]").length,
+		1,
+	);
+	assert.ok(configured("slack").textContent.includes("Connected"));
+	assert.ok(configured("slack").textContent.includes("8 tools"));
+	await click(byText("Installed"));
+	assert.deepEqual(ids(), ["slack"]);
+	assert.equal(grid().children.length, 1);
+	await enterQuery("team-two");
+	assert.deepEqual(ids(), ["slack"]);
+	await click(
+		configured("team-two").querySelector('[data-integration-action="sign_in"]'),
+	);
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.ok(dialog.textContent.includes("team-two"));
+	assert.equal(dialog.querySelector("img, a[href], [data-plugin-mark]"), null);
+	// A same-name replacement must leave the card and dismiss the old prompt.
+	replaceManaged("team-two", managedRow("team-two"));
+	await act(async () =>
+		client.invalidateQueries({ queryKey: mcpCatalogKeys.all }),
+	);
+	await settle(() => !document.querySelector('[role="dialog"]'));
+	assertNeutral(configured("team-two"));
+	await enterQuery("");
+	assert.notEqual(card(configured("team-two")), card(row("slack")));
+	assert.equal(card(configured("slack")), card(row("slack")));
+	const heading = configured("slack").querySelector("h3");
+	assert.equal(heading.textContent, "slack");
+	assert.ok(heading.classList.contains("sr-only"));
+	assert.ok(configured("slack").textContent.includes("8 tools"));
+	assert.equal(
+		requests.some(({ op }) =>
+			[
+				"mcp.catalog.control",
+				"plugins.install",
+				"mcp.catalog.credentials",
+			].includes(op),
+		),
+		false,
+	);
+});
+
+const menuTrigger = (name) =>
+	configured(name)?.querySelector("button[data-integration-menu]");
+const openRemoveMenu = async (name) => {
+	const trigger = menuTrigger(name);
+	trigger.focus();
+	await keyDown(trigger, "ArrowDown");
+	const remove = () =>
+		document.querySelector('[role="menuitem"][data-integration-menu="remove"]');
+	await settle(remove);
+	return remove();
+};
+
+test("case-distinct connections use the brand's exact spelling first and keep separate removal targets", async (t) => {
+	const slack = (name, tool_count) =>
+		remote(name, "https://mcp.slack.com/mcp", {
+			status: "connected",
+			status_basis: "live",
+			tool_count_basis: "live",
+			tool_count,
+		});
+	const { requests } = await mount(t, {
+		servers: [
+			slack("team", 1),
+			slack("slack", 3),
+			slack("Slack", 9),
+			slack("next", 7),
+		],
+	});
+	await settle(() => row("slack") && configured("Slack"));
+	const provider = card(row("slack"));
+	assert.deepEqual(
+		Array.from(
+			provider.querySelectorAll("h2, h3:not(.sr-only)"),
+			(el) => el.textContent,
+		),
+		["Slack", "team", "slack", "next"],
+	);
+	assertAccount(configured("Slack"), "slack", true);
+	assertAccount(configured("slack"), "slack");
+	assert.ok(configured("Slack").textContent.includes("9 tools"));
+	assert.ok(configured("slack").textContent.includes("3 tools"));
+	await keyDown(await openRemoveMenu("slack"), "Enter");
+	await click(byText("Remove", configured("slack")));
+	await settle(
+		() =>
+			!configured("slack") &&
+			configured("next").contains(document.activeElement),
+	);
+	assert.deepEqual(
+		requests
+			.filter(({ op }) => op === "mcp.catalog.control")
+			.map(({ control }) => control),
+		[{ action: "remove", name: "slack", scope: "global", confirmed: true }],
+	);
+	assertAccount(configured("Slack"), "slack", true);
+});
+
+test("the default connection leads aliases and each confirmation retains its own consequences and target", async (t) => {
+	const url = "https://mcp.slack.com/mcp";
+	const connected = {
+		status: "connected",
+		status_basis: "live",
+		tool_count_basis: "live",
+	};
+	const { requests } = await mount(t, {
+		servers: [
+			remote("team-chat", url, { ...connected, tool_count: 7 }),
+			remote("SLACK", url, {
+				...connected,
+				tool_count: 18,
+				auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+				actions: ["test", "sign_out", "remove"],
+			}),
+			remote("next-chat", url, { ...connected, tool_count: 2 }),
+		],
+	});
+	await settle(
+		() => row("slack") && configured("team-chat") && configured("SLACK"),
+	);
+	const main = configured("SLACK");
+	const alias = configured("team-chat");
+	assert.equal(row("slack").nextElementSibling, main);
+	assert.equal(main.nextElementSibling, alias);
+	assertAccount(main, "slack", true);
+	assertAccount(alias, "slack");
+	assert.ok(main.textContent.includes("18 tools"));
+	assert.ok(alias.textContent.includes("7 tools"));
+	const controls = () =>
+		requests.filter(({ op }) => op === "mcp.catalog.control");
+	const confirm = async (target, kind) => {
+		const trigger = target.querySelector("button[data-integration-menu]");
+		assert.equal(trigger.getAttribute("aria-description"), "Remote URL");
+		await keyDown(trigger, "ArrowDown");
+		const item = () =>
+			document.querySelector(
+				`[role="menuitem"][data-integration-menu="${kind}"]`,
+			);
+		await settle(item);
+		assert.ok(
+			item().closest('[role="menu"]').textContent.includes("Remote URL"),
+		);
+		await keyDown(item(), "Enter");
+		const submit = () =>
+			target.querySelector(`[data-integration-confirm="${kind}"]`);
+		await settle(submit);
+		assert.equal(controls().length, 0);
+		const [question, consequence] = submit()
+			.getAttribute("aria-describedby")
+			.split(" ")
+			.map((id) => document.getElementById(id));
+		assert.equal(submit().closest("[data-settings-escape-owner]"), target);
+		assert.equal(trigger, menuTrigger(target.dataset.integration));
+		assert.ok(target.contains(question) && target.contains(consequence));
+		assert.ok(question.textContent.includes(target.dataset.integration));
+		return { trigger, submit: submit(), consequence: consequence.textContent };
+	};
+	const signOut = await confirm(main, "sign_out");
+	assert.ok(signOut.consequence.includes("saved sign-in"));
+	assertAccount(main, "slack", true);
+	await click(byText("Keep", main));
+	await settle(
+		() =>
+			!signOut.submit.isConnected && document.activeElement === signOut.trigger,
+	);
+	const headerRemoval = await confirm(main, "remove");
+	await settle(() => document.activeElement === headerRemoval.trigger);
+	headerRemoval.submit.focus();
+	await keyDown(document.activeElement, "Escape");
+	await settle(
+		() =>
+			!headerRemoval.submit.isConnected &&
+			document.activeElement === headerRemoval.trigger,
+	);
+	const remove = await confirm(alias, "remove");
+	assert.ok(remove.consequence.includes("every chat lose access to team-chat"));
+	await keyDown(remove.trigger, "Escape");
+	await settle(
+		() =>
+			!remove.submit.isConnected && document.activeElement === remove.trigger,
+	);
+	await click((await confirm(alias, "remove")).submit);
+	await settle(() => !configured("team-chat"));
+	// Focus follows the visual order, not the original server order.
+	await settle(() => configured("next-chat").contains(document.activeElement));
+	assert.deepEqual(
+		controls().map(({ control }) => control),
+		[{ action: "remove", name: "team-chat", scope: "global", confirmed: true }],
+	);
+	assertAccount(configured("SLACK"), "slack", true);
+});
+
+test("default MCP names stay compact through errors and pending states without hiding details", async (t) => {
+	const id = "google-developer-knowledge";
+	await mount(t, {
+		servers: [
+			remote(id, "https://developerknowledge.googleapis.com/mcp", {
+				status: "error",
+				status_reason: "fixture unavailable",
+				tool_count: 3,
+				tool_count_basis: "last_seen",
+			}),
+			remote("notion", "https://mcp.notion.com/mcp", { status: "connecting" }),
+		],
+	});
+	await settle(() => row(id) && configured(id) && configured("notion"));
+	assertAccount(configured(id), id, true);
+	assert.ok(configured(id).textContent.includes("fixture unavailable"));
+	assert.ok(configured(id).textContent.includes("3 tools when last checked"));
+	assertAccount(configured("notion"), "notion", true);
+	assert.ok(configured("notion").textContent.includes("Connecting"));
+});
+
+const local = (name) =>
+	mcpRow(name, {
+		transport: "local_command",
+		endpoint: { command: "uvx", url: null, endpoint_redacted: false },
+	});
+
+test("only explicit provider names and official endpoints group; ambiguous or unavailable targets stay neutral", () => {
+	const provider = (server) =>
+		pluginDirectory(catalogue, [server]).find((item) => item.servers?.length)
+			?.plugin.id;
+	for (const [host, id] of [
+		["mcp.slack.com/sse", "slack"],
+		["MCP.LINEAR.APP:443/sse", "linear"],
+		["mcp.notion.com", "notion"],
+		["mcp.posthog.com/sse", "posthog"],
+		["mcp.hubspot.com", "hubspot"],
+		["mcp.qa.gominerva.com/v2", "minerva"],
+		["mcp.gominerva.com/mcp", "minerva"],
+		["api.githubcopilot.com/mcp/", "github"],
+		["gitlab.com/api/v4/mcp", "gitlab"],
+		["mcp.atlassian.com/v2/mcp", "atlassian"],
+		["mcp.sentry.dev/mcp", "sentry"],
+		["mcp.stripe.com", "stripe"],
+		["mcp.supabase.com/mcp", "supabase"],
+		["mcp.vercel.com", "vercel"],
+		["mcp.figma.com/mcp", "figma"],
+		["developerknowledge.googleapis.com/mcp", "google-developer-knowledge"],
+		["drivemcp.googleapis.com/mcp", "google-workspace"],
+		["graph.microsoft.com/mcp", "microsoft-365"],
+	])
+		assert.equal(provider(remote("renamed", `https://${host}`)), id, host);
+	assert.equal(provider(local("Minerva_QA")), "minerva");
+	assert.equal(provider(local("SLACK-mcp")), "slack");
+	for (const server of [
+		local("slack-backup"),
+		local("notionish"),
+		local("git"),
+		local("minerva-private"),
+		local("gmail"),
+		remote("notion", "https://mcp.linear.app/mcp"),
+		remote("gitlab", "https://gitlab.com/user/project"),
+		remote("slack", "https://mcp.slack.com.invalid/"),
+		remote("slack", "https://example.invalid/mcp.slack.com"),
+		remote("slack", "https://user@mcp.slack.com"),
+		remote("slack", "https://mcp.slack.com:8888"),
+		remote("slack", "http://mcp.slack.com"),
+		remote("slack", "invalid"),
+		remote("slack", null),
+		mcpRow("slack", {
+			endpoint: { command: null, url: null, endpoint_redacted: true },
+		}),
+	])
+		assert.equal(
+			provider(server),
+			undefined,
+			server.endpoint.url ?? server.name,
+		);
+	const server = remote("slack", "https://mcp.slack.com");
+	assert.deepEqual(pluginDirectory([], [server]), [
+		{ kind: "configured", server },
+	]);
+	assert.equal(
+		pluginDirectory(catalogue, [server], false).at(-1).server,
+		server,
+	);
+});
+
+test("local Workspace and Microsoft MCP never imply native sign-in or swallow native setup", async (t) => {
+	const servers = [
+		{ ...local("google-workspace"), status: "connected", status_basis: "live" },
+		local("MS_365_MCP_SERVER"),
+	];
+	await mount(t, { servers });
+	await settle(
+		() => configured("google-workspace") && byText("Set up in chat"),
+	);
+	await click(byText("Installed"));
+	assert.deepEqual(ids(), ["google-workspace", "microsoft-365"]);
+	assert.equal(grid().children.length, 2);
+	for (const [i, id] of ids().entries()) {
+		const instance = configured(servers[i].name);
+		assert.equal(card(row(id)), card(instance));
+		assertAccount(instance, id, id === "google-workspace");
+		assert.ok(!row(id).textContent.includes("Installed"));
+		assert.ok(!row(id).textContent.includes("Connected"));
+		assert.ok(instance.textContent.includes("Local command"));
+	}
+	const workspace = configured("google-workspace");
+	assert.ok(workspace.textContent.includes("Connected"));
+	assert.equal(workspace.textContent.split("Local command").length, 2);
+	assert.equal(
+		workspace.querySelector("h3").nextElementSibling.textContent,
+		"Local command",
+	);
+	const remove = await openRemoveMenu("google-workspace");
+	assert.ok(
+		remove.closest('[role="menu"]').textContent.includes("google-workspace"),
+	);
+	await keyDown(remove, "Enter");
+	assert.ok(workspace.textContent.includes("Remove google-workspace?"));
+	await click(byText("Keep", workspace));
+	assert.ok(
+		row("google-workspace").textContent.includes(
+			"Public Gmail sign-in is unavailable",
+		),
+	);
+	assert.ok(byText("Set up gcloud in chat", row("google-workspace")));
+	assert.ok(byText("Set up in chat", row("microsoft-365")));
+	await enterQuery("outlook");
+	assert.deepEqual(ids(), ["microsoft-365"]);
+});
+
+async function mountBeforeDiscovery(t, server) {
+	let release;
+	const fixture = await mount(t, {
+		servers: [server],
+		settleShelf: (items) =>
+			new Promise((resolve) => {
+				release = () => resolve(items);
+			}),
+	});
+	t.after(() => release?.());
+	await settle(() => release && menuTrigger(server.name));
+	assertNeutral(configured(server.name));
+	return {
+		...fixture,
+		discover: async () => {
+			await act(async () => release());
+			await settle(() => row("linear"));
+		},
+	};
+}
+
+const lateSlack = remote("slack-team", "https://mcp.slack.com/mcp", {
+	status: "connected",
+	status_basis: "live",
+	tool_count_basis: "live",
+	tool_count: 4,
+});
+
+for (const choice of ["menu", "Keep", "Remove"]) {
+	test(`late discovery preserves ${choice} focus and Escape returns to the grouped trigger`, async (t) => {
+		const { name } = lateSlack;
+		const { discover, requests } = await mountBeforeDiscovery(t, lateSlack);
+		const item = await openRemoveMenu(name);
+		if (choice !== "menu") {
+			await keyDown(item, "Enter");
+			await settle(() => document.activeElement === menuTrigger(name));
+		}
+		const control = choice === "menu" ? item : byText(choice, configured(name));
+		await act(async () => control.focus());
+		await discover();
+		assert.ok(
+			document.activeElement === control,
+			"discovery must not reset the active interaction",
+		);
+		await keyDown(document.activeElement, "Escape");
+		await settle(
+			() =>
+				!document.querySelector('[role="menu"], [data-integration-confirm]') &&
+				document.activeElement === menuTrigger(name) &&
+				row("slack") &&
+				card(configured(name)) === card(row("slack")),
+		);
+		assert.equal(
+			requests.some(({ op }) => op === "mcp.catalog.control"),
+			false,
+		);
+	});
+}
+
+test("cancelling Add key after late discovery restores the grouped primary", async (t) => {
+	const name = "github-team";
+	const { discover, requests } = await mountBeforeDiscovery(t, {
+		...managedRow(name, true),
+		endpoint: endpoint("https://api.githubcopilot.com/mcp/"),
+	});
+	const primary = () =>
+		configured(name)?.querySelector('[data-integration-action="set_key"]');
+	await click(primary());
+	const dialog = document.querySelector('[role="dialog"]');
+	await discover();
+	await click(byText("Cancel", dialog));
+	await settle(
+		() =>
+			!dialog.isConnected &&
+			document.activeElement === primary() &&
+			row("github") &&
+			card(configured(name)) === card(row("github")),
+	);
+	assert.equal(
+		requests.some(({ op }) => op === "mcp.catalog.credentials"),
+		false,
+	);
+});
+
+test("late discovery never freezes live status or carries an open confirmation to a replacement", async (t) => {
+	const { name } = lateSlack;
+	const { discover, replaceManaged, client, requests } =
+		await mountBeforeDiscovery(t, lateSlack);
+	await keyDown(await openRemoveMenu(name), "Enter");
+	const submit = byText("Remove", configured(name));
+	await discover();
+	const refresh = async (changes) => {
+		replaceManaged(name, { ...lateSlack, ...changes });
+		await act(async () =>
+			client.invalidateQueries({ queryKey: mcpCatalogKeys.all }),
+		);
+	};
+	await refresh({ tool_count: 18 });
+	await settle(() => configured(name).textContent.includes("18 tools"));
+	assert.ok(submit.isConnected);
+	await refresh({ endpoint: endpoint("https://mcp.slack.com/other") });
+	await settle(
+		() => !submit.isConnected && card(configured(name)) === card(row("slack")),
+	);
+	await refresh({ tool_count: 9 });
+	await settle(() => configured(name).textContent.includes("9 tools"));
+	assert.equal(
+		configured(name).querySelector("[data-integration-confirm]"),
+		null,
+	);
+	assert.equal(
+		requests.some(({ op }) => op === "mcp.catalog.control"),
+		false,
+	);
+});
+
+test("late discovery preserves deep-link focus on the actual Minerva QA server; repeat links clear filters", async (t) => {
+	let release;
+	const name = "minerva-qa";
+	const server = remote(name, "https://mcp.qa.gominerva.com/mcp", {
+		status: "needs_sign_in",
+		actions: ["sign_in", "test"],
+	});
+	await mount(t, {
+		servers: [server],
+		path: `/plugins?mcp=reauth%20${name}`,
+		settleShelf: (items) =>
+			new Promise((resolve) => {
+				release = () => resolve(items);
+			}),
+	});
+	t.after(() => release?.());
+	const signIn = () =>
+		configured(name)?.querySelector('[data-integration-action="sign_in"]');
+	await settle(
+		() => release && signIn() && document.activeElement === signIn(),
+	);
+	assertNeutral(configured(name));
+	await act(async () => release());
+	await settle(() => row("minerva"));
+	assert.equal(card(configured(name)), card(row("minerva")));
+	assertAccount(configured(name), "minerva");
+	assert.equal(row("minerva").querySelector("button"), null);
+	assert.ok(configured(name).textContent.includes("Needs sign-in"));
+	assert.ok(
+		document.activeElement === signIn(),
+		"regrouping must not drop focus",
+	);
+	await enterQuery("unrelated");
+	assert.ok(!configured(name));
+	await act(async () => openSettings({ mcp: `reauth ${name}` }));
+	await settle(() => signIn() && document.activeElement === signIn());
+	assert.equal(search().value, "");
+});
+
+test("imported aliases retain source, category, and their own controls under the provider", async (t) => {
+	const name = "support-board";
+	const { requests } = await mount(t, {
+		servers: [
+			remote(name, "https://mcp.linear.app/sse", {
+				source: {
+					kind: "codex",
+					path: "/fixture/.codex/config.toml",
+					editable: false,
+					owned_scope: null,
+				},
+				actions: ["test"],
+			}),
+		],
+	});
+	await settle(() => row("linear") && configured(name));
+	await click(byText("Installed"));
+	await keyDown(categoryButton(), "ArrowDown");
+	const productivity = () =>
+		[...document.querySelectorAll('[role="menuitemradio"]')].find(
+			(item) => item.textContent === "Productivity",
+		);
+	await settle(productivity);
+	await keyDown(productivity(), "Enter");
+	await enterQuery("roadmaps support");
+	assert.equal(grid().children.length, 1);
+	const target = configured(name);
+	assert.equal(card(row("linear")), card(target));
+	assertDiscoveryOnly(row("linear"));
+	assert.equal(row("linear").querySelector("button"), null);
+	assertAccount(target, "linear");
+	assert.ok(target.textContent.includes("Imported from Codex CLI"));
+	await click(target.querySelector('[data-integration-action="test"]'));
+	const controls = () =>
+		requests.filter(({ op }) => op === "mcp.catalog.control");
+	await settle(() => controls().length);
+	assert.deepEqual(
+		controls().map(({ control }) => control),
+		[{ action: "test", name }],
+	);
+});
+
+test("an official install focuses its grouped neutral sign-in control inside a filtered card", async (t) => {
+	const { requests } = await mount(t, {
+		installServer: (id) => ({
+			...managedRow(id),
+			endpoint: endpoint("https://mcp.linear.app/mcp"),
+		}),
+	});
+	await settle(() => row("linear"));
+	await enterQuery("roadmaps");
+	await click(byText("Install", row("linear")));
+	const signIn = () =>
+		configured("linear")?.querySelector('[data-integration-action="sign_in"]');
+	await settle(() => signIn() && document.activeElement === signIn());
+	assert.equal(search().value, "roadmaps");
+	assert.equal(grid().children.length, 1);
+	assertDiscoveryOnly(row("linear"));
+	assertAccount(configured("linear"), "linear", true);
+	assert.equal(signIn().getAttribute("aria-label"), "Sign in linear");
+	assert.equal(row("linear").querySelector("button"), null);
+	assert.equal(requests.filter(({ op }) => op === "plugins.install").length, 1);
+	assert.ok(!requests.some(({ op }) => op === "mcp.catalog.control"));
+});
+
 test("the catalogue combines keyboard filters and resets without a visible title or intro", async (t) => {
 	await mount(t);
 	await settle(() => ids().length === 17);
@@ -664,7 +1291,10 @@ const installedLinear = {
 const selectedSearch = () => document.activeElement === search();
 
 test("legacy aliases reveal the actual workspace row, clearing filters and focusing repeat requests", async (t) => {
-	const global = managedRow("linear");
+	const global = {
+		...managedRow("linear"),
+		endpoint: endpoint("https://mcp.linear.app/mcp"),
+	};
 	const shadow = mcpRow("linear", {
 		...global,
 		scope: "project",
@@ -689,6 +1319,11 @@ test("legacy aliases reveal the actual workspace row, clearing filters and focus
 			configured("linear")?.contains(document.activeElement) && row("linear"),
 	);
 	assert.ok(configured("linear") !== row("linear"));
+	assert.notEqual(
+		card(configured("linear")),
+		card(row("linear")),
+		"a project shadow cannot inherit the global provider",
+	);
 	assert.equal(row("linear").querySelector("[data-integration-menu]"), null);
 	assert.equal(configured("linear").querySelector("img"), null);
 	assert.match(configured("linear").textContent, /This project/);
@@ -726,13 +1361,14 @@ test("legacy aliases reveal the actual workspace row, clearing filters and focus
 		() => configured("linear") && row("linear") && !configured("local-helper"),
 	);
 	assertDiscoveryOnly(row("linear"));
-	assertNeutral(configured("linear"));
+	assertAccount(configured("linear"), "linear", true);
 	assert.equal(configured("linear").querySelector("a[href]"), null);
 	assert.ok(
 		document.activeElement === globalToggle(),
 		"focus returns to the scope toggle",
 	);
 	assert.equal(globalToggle().getAttribute("aria-pressed"), "true");
+	assert.equal(card(configured("linear")), card(row("linear")));
 	assert.ok(!configured("local-helper"));
 	await click(globalToggle());
 	await settle(
