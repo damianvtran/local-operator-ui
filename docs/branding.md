@@ -193,7 +193,10 @@ own hover are actually read, and neither was measured before the legibility pass
 which is how `ink-dim` came to sit at 3.91:1 on a selected row in `cyberpunk` with
 every gate green.
 
-**The user message block's fill is a role of its own.** `message-surface` is the
+**The user message block's fill is a role of its own.** A static, softer version
+of the Nested dock's top sheen sits over the user text bubble only. It adds no
+shadow or border, leaves the glass veil intact and drops out in forced colours.
+`message-surface` is the
 block's own surface — not a fifth ground and not a state: the fill **is** the block's
 boundary (the border D10 retired was "the third and loudest mark on the quietest object
 in the transcript"), so it carries a findability floor of its own — **ΔE00 4.0 off the
@@ -973,6 +976,10 @@ route inventory and body boundary.
   RTL) separates passive quote chips from the two-line prompt, shows up to
   three lines of a verified closing answer when resident, and aligns turn and
   local date/time below. The rail hides below a 900px chat column.
+  Leave 24px above the first message inside the inset. On a local follow-up,
+  keep roughly a quarter of the viewport for context and let the new prompt,
+  answer and activity line fill the rest. A short answer stays in place; a
+  long one follows the native tail without carrying a blank page below it.
   Top and bottom scroll fades appear only while more
   content can scroll past that edge, clear at endpoints, and never cover the
   composer or controls.
@@ -2074,8 +2081,10 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   as an aside and the agent's answer read as the document. A cap on the answer
   puts a second left edge in the column, which reads as a mistake rather than as
   a decision. **The user card is an aside by its own width, not by a cap on its
-  text**: the prose inside the card fills it and follows it as a reply quote or
-  an attachment widens it. A measure on the text instead of on the box leaves
+  text**: the prose inside the card fills it and follows it as a reply quote
+  widens it. Sent files and picture thumbnails wrap above the card on the same
+  trailing edge, with an 8px gap. They never widen the card; attachment-only
+  turns have no empty card. A measure on the text instead of on the box leaves
   the words centre-constrained inside a wider card, with equal slack on each
   side — an operator report from 2026-09-16.
   **If a reading measure is ever wanted back on agent output, it must narrow

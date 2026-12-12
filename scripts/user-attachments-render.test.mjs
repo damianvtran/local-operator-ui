@@ -687,6 +687,7 @@ async function transcriptOffer({
 	 */
 	listing = "ready",
 	messageId = "u-key",
+	text = "",
 }) {
 	requests.length = 0;
 	const conversationId = "abcdef123456";
@@ -698,7 +699,7 @@ async function transcriptOffer({
 			kind: "user",
 			id: messageId,
 			ts: 1793117300000,
-			text: "",
+			text,
 			images: [
 				{
 					id: `${messageId}:0`,
@@ -794,6 +795,32 @@ async function transcriptOffer({
 		".file-actions-menu button[aria-haspopup]",
 	);
 	const pictureMenu = await openMenu(pictureTrigger);
+	const bubble = container.querySelector(
+		'[data-record-kind="user"] [data-glass-block]',
+	);
+	const precedesBubble = (node) =>
+		Boolean(
+			bubble &&
+				node &&
+				node.compareDocumentPosition(bubble) &
+					window.Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+	const layout = {
+		bubbleText: bubble?.textContent,
+		cardFirst: precedesBubble(card),
+		pictureFirst: precedesBubble(pictureTrigger),
+		bubbleSheen: bubble?.matches("[data-user-bubble].bg-message-surface"),
+		mediaSheen: Boolean(
+			card?.closest("[data-user-bubble]") ||
+				pictureTrigger?.closest("[data-user-bubble]"),
+		),
+		thumbnail: container
+			.querySelector("[data-record-kind=user] img")
+			?.classList.contains("w-[115px]"),
+		focus: card?.parentElement.classList.contains(
+			"group-focus-visible:outline-accent",
+		),
+	};
 	const named = Boolean(card?.textContent.includes("id_rsa"));
 	// Design R4: the pending card reserves the actions' space (no shift later).
 	const reserved = Boolean(card?.className.split(WHITESPACE).includes("pe-7"));
@@ -806,8 +833,24 @@ async function transcriptOffer({
 		cardMenu,
 		pictureMenu,
 		picture: Boolean(pictureTrigger),
+		layout,
 	};
 }
+
+test("sent files and pictures precede the text bubble and need no bubble of their own", async () => {
+	const media = await transcriptOffer({});
+	assert.ok(media.named && media.picture);
+	assert.equal(media.layout.bubbleText, undefined);
+	assert.ok(media.layout.focus, "the media inherits the row focus ring");
+	assert.equal(media.layout.mediaSheen, false);
+	const { layout } = await transcriptOffer({ text: "Compare these" });
+	assert.equal(layout.bubbleText, "Compare these");
+	assert.ok(layout.cardFirst && layout.pictureFirst);
+	assert.ok(layout.thumbnail);
+	assert.equal(layout.bubbleSheen, true);
+	assert.equal(layout.mediaSheen, false);
+	assert.equal(layout.focus, false, "the bubble alone draws the focus ring");
+});
 
 /** The inventory's rows for `transcriptOffer`'s message: the key file (content index 1) and the picture (0). */
 const transcriptInventory = (over = {}, { document = {}, image = {} } = {}) => [

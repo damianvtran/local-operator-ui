@@ -278,6 +278,82 @@ const tokensOf = (container) => {
 	return new Set(node.className.split(WHITESPACE));
 };
 
+test("only the latest local followup gets room, including across promotion and settlement", (t) => {
+	const { container, containerRef, confirm, unmount } = mount(SHORT);
+	t.after(unmount);
+	const scroller = containerRef.current;
+	const content = column(container);
+	assert.ok(scroller.classList.contains("pt-6"));
+	assert.ok(scroller.classList.contains("flex-col-reverse"));
+	assert.equal(content.style.minHeight, "", "opening history is not a send");
+
+	// jsdom has no layout. Give the prompt's slot a known offset within
+	// the column, independent of both its absolute position and the foot.
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: -300 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="mine"]')
+		) {
+			return { ...rect, top: 80 };
+		}
+		return rect;
+	});
+	const mine = userRecord("mine");
+	confirm({}, [...SHORT, { ...mine, local: true }]);
+	assert.ok(content.style.minHeight.includes("75%"));
+	assert.ok(content.style.minHeight.includes("380px"));
+	assert.ok(
+		content.classList.contains("shrink-0"),
+		"long answers can grow past the minimum",
+	);
+	const minimum = content.style.minHeight;
+	scroller.scrollTop = -120;
+	const answer = answerRecord("answer:mine");
+	confirm({ waiting: true }, [...SHORT, mine, { ...answer, streaming: true }]);
+	assert.equal(
+		content.style.minHeight,
+		minimum,
+		"promotion keeps the echo's geometry",
+	);
+	confirm({ waiting: false }, [...SHORT, mine, answer]);
+	assert.equal(
+		content.style.minHeight,
+		minimum,
+		"no late snap for a short answer",
+	);
+	assert.equal(scroller.scrollTop, -120, "the reader was not re-pinned");
+	confirm({}, [...SHORT, mine, answer, userRecord("elsewhere")]);
+	assert.equal(
+		content.style.minHeight,
+		"",
+		"a different client's turn has no local reserve",
+	);
+});
+
+test("send room is pane-local, not seeded by cached rows or retained on retraction or clear", (t) => {
+	const echo = { ...userRecord("echo"), local: true };
+	const cached = [...SHORT, echo];
+	const { container, confirm, unmount } = mount(cached, { stale: true });
+	t.after(unmount);
+	const room = () => column(container)?.style.minHeight;
+	assert.equal(room(), "");
+	confirm({ stale: false }, cached);
+	assert.equal(room(), "");
+	const sent = [...cached, { ...echo, id: "new" }];
+	confirm({}, sent);
+	assert.ok(room());
+	confirm({}, cached);
+	assert.equal(room(), "");
+	const next = [...cached, { ...echo, id: "newer" }];
+	confirm({}, next);
+	assert.ok(room());
+	confirm({ viewEpoch: 1 }, next);
+	assert.equal(room(), "");
+});
+
 test("a stale pane holding an incomplete paint does not top-anchor", () => {
 	const { container, unmount } = mount(SHORT, {
 		stale: true,
