@@ -27,6 +27,7 @@ import { t } from "@shared/i18n";
 import {
 	type InfiniteData,
 	type QueryClient,
+	infiniteQueryOptions,
 	keepPreviousData,
 	useInfiniteQuery,
 	useMutation,
@@ -122,6 +123,21 @@ function listRequest(filters: LibraryListFilters, cursor?: string) {
 }
 
 /**
+ * A stale sidebar prefetch refreshes as many pages as the user already loaded.
+ * It needs the same cursor from each new response as the mounted listing.
+ */
+function libraryListOptions(filters: LibraryListFilters) {
+	return infiniteQueryOptions({
+		queryKey: libraryKeys.list(filters),
+		initialPageParam: undefined as string | undefined,
+		queryFn: ({ pageParam }) =>
+			desktopResult<DesktopLibraryList>(listRequest(filters, pageParam)),
+		getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+		staleTime: LIBRARY_LIST_STALE_MS,
+	});
+}
+
+/**
  * The listing, cursor-paged.
  *
  * Uses `keepPreviousData` so switching category tabs, search, or filters keeps
@@ -134,12 +150,8 @@ export function useLibraryAssets(
 	enabled: boolean,
 ) {
 	return useInfiniteQuery({
-		queryKey: libraryKeys.list(filters),
+		...libraryListOptions(filters),
 		enabled,
-		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) =>
-			desktopResult<DesktopLibraryList>(listRequest(filters, pageParam)),
-		getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
 		placeholderData: keepPreviousData,
 		retry: retryDesktopQuery,
 		refetchOnWindowFocus: false,
@@ -149,7 +161,6 @@ export function useLibraryAssets(
 		 */
 		refetchInterval: (query) =>
 			query.state.data?.pages.at(-1)?.state === "building" ? 2000 : false,
-		staleTime: LIBRARY_LIST_STALE_MS,
 	});
 }
 
@@ -173,13 +184,7 @@ export function prefetchLibraryListing(
 	client: QueryClient,
 	filters: LibraryListFilters = readPersistedLibraryFilters(),
 ) {
-	return client.prefetchInfiniteQuery({
-		queryKey: libraryKeys.list(filters),
-		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) =>
-			desktopResult<DesktopLibraryList>(listRequest(filters, pageParam)),
-		staleTime: LIBRARY_LIST_STALE_MS,
-	});
+	return client.prefetchInfiniteQuery(libraryListOptions(filters));
 }
 
 /** Warm a single asset's detail record on card hover/focus. */
