@@ -564,6 +564,11 @@ test("openSession folds rearmReadAck into one store transition and one persist w
 	}
 });
 
+// `unreadFirst` changes which rows make the page cut. Keep the dependencies
+// exact: adding `selectedConversation` would re-sort on every session switch.
+const ARRANGED_MEMO =
+	/const arranged = useMemo\(\s*\(\) =>\s*searchActive\s*\?\s*rest\s*:\s*pageOrder\(reachable\.rows, view\.orderBy, view\.basis, unreadFirst\),\s*\[searchActive, rest, reachable\.rows, view\.orderBy, view\.basis, unreadFirst\],\s*\);/;
+
 test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stability guards stay wired", () => {
 	const sidebar = readFileSync(
 		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
@@ -587,9 +592,8 @@ test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stab
 	);
 	const css = readFileSync("src/renderer/src/styles/index.css", "utf8");
 
-	// ChatSidebar memoizes `arranged` independently of `selectedConversation`,
-	// passes `openAsks` through `MemoizedSessionRow` (M1), and settles pin drags
-	// via `settlePinDragRef.current` (m2).
+	// ChatSidebar passes `openAsks` through `MemoizedSessionRow` (M1) and
+	// settles pin drags via `settlePinDragRef.current` (m2).
 	assert.match(sidebar, /export const MemoizedSessionRow = memo\(/);
 	assert.match(sidebar, /openAsks=\{asksBySession\?\.get\(id\)\}/);
 	assert.match(
@@ -600,10 +604,7 @@ test("ChatSidebar, ChatPage, ChatContent, MessageInput, and CSS performance/stab
 	assert.match(sidebar, /settlePinDragRef\.current\(false\)/);
 	assert.doesNotMatch(sidebar, /onPointerUp=\{\(event\) =>\s*settlePinDrag\(/);
 	assert.doesNotMatch(sidebar, /onPointerCancel=\{\(\) => settlePinDrag\(/);
-	assert.match(
-		sidebar,
-		/const arranged = useMemo\(\s*\(\) =>\s*searchActive\s*\?\s*rest\s*:\s*pageOrder\(reachable\.rows, view\.orderBy, view\.basis\),\s*\[searchActive, rest, reachable\.rows, view\.orderBy, view\.basis\],/,
-	);
+	assert.match(sidebar, ARRANGED_MEMO);
 	assert.match(nav, /const handleSelectConversation = useCallback\(/);
 	assert.match(nav, /const handleStageDraft = useCallback\(/);
 
