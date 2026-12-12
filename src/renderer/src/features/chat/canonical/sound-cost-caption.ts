@@ -29,7 +29,8 @@ export function soundCostCaption(
 	if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
 		return legacy;
 	if (basis !== "billed" && basis !== "estimated") return null;
-	return `Cost ${mediaCostAmount(amount)} (${basis}).`;
+	const printed = mediaCostAmount(amount);
+	return `Cost ${printed} (${basis}).`;
 }
 
 export function mediaCostAmount(amount: number): string {
