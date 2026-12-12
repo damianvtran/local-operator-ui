@@ -12,11 +12,13 @@ import {
 } from "../use-picker-backend";
 import {
 	type ContextBlock,
+	type ContextFrontend,
 	contextBlockOf,
 	estimateRows,
 	headline,
 	isBreakdownUnavailable,
 	itemRows,
+	lastCacheRead,
 	ownerTotalText,
 	windowShare,
 } from "./context-model";
@@ -25,7 +27,9 @@ import { PanelSection, PanelStack } from "./panel-frame";
 import { PanelNotice } from "./panel-states";
 import { type Column, DataTable } from "./primitives/data-table";
 import { ProportionBar } from "./primitives/proportion-bar";
-import { StatCard } from "./primitives/stat-card";
+import { StatCard, StatGrid } from "./primitives/stat-card";
+
+export type { ContextFrontend } from "./context-model";
 
 /**
  * `/context` as a panel.
@@ -39,12 +43,6 @@ import { StatCard } from "./primitives/stat-card";
  * the six rows are the owner's — same labels, same order, same strings — so
  * this panel and the terminal cannot disagree about the same breakdown.
  */
-
-export type ContextFrontend = {
-	context_tokens: number | null;
-	context_window: number | null;
-	context_is_estimate: boolean | null;
-};
 
 export type ContextPanelProps = {
 	frontend: ContextFrontend | null;
@@ -185,7 +183,7 @@ export const ContextPanel: FC<ContextPanelProps> = ({
 	const unavailable = isBreakdownUnavailable(outcome);
 	const measured = headline(frontend);
 	const numbers = block?.numbers;
-	const cacheRead = numbers?.cache_read ?? 0;
+	const cache = lastCacheRead(numbers?.cache_read, frontend);
 	const errorText = result?.tone === "error" ? result.text : null;
 	return (
 		<PickerHost
@@ -302,17 +300,34 @@ export const ContextPanel: FC<ContextPanelProps> = ({
 								)}
 							</PanelSection>
 						)}
-						{cacheRead > 0 ? (
+						{cache ? (
 							<PanelSection
 								title={t("ui.chat.pickers.context_panel.last_cache_read")}
 								meta={t(
 									"ui.chat.pickers.context_panel.exact_from_the_last_provider_reply",
 								)}
 							>
-								<StatCard
-									label={t("ui.chat.pickers.context_panel.tokens_read")}
-									value={formatContextTokens(cacheRead)}
-								/>
+								{cache.total === null ? (
+									<StatCard
+										label={t("ui.chat.pickers.context_panel.tokens_read")}
+										value={formatContextTokens(cache.read)}
+									/>
+								) : (
+									<StatGrid>
+										<StatCard
+											label={t("ui.chat.pickers.session_panel.cache_hit_rate")}
+											value={formatPercent(cache.fraction)}
+											fraction={cache.fraction}
+											note={t(
+												"ui.chat.pickers.session_panel.of_context_from_cache",
+											)}
+										/>
+										<StatCard
+											label={t("ui.chat.pickers.context_panel.tokens_read")}
+											value={`${formatContextTokens(cache.read)} / ${formatContextTokens(cache.total)}`}
+										/>
+									</StatGrid>
+								)}
 							</PanelSection>
 						) : null}
 					</PanelStack>
