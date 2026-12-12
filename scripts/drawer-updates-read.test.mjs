@@ -261,7 +261,7 @@ async function mount(options = {}) {
 	const fixture = DRAWER.createNotificationFixture(items, []);
 	let held = null;
 	let factsHeld = null;
-	let refuseNext = false;
+	const refusals = [];
 	const writes = [];
 	window.api = {
 		desktop: {
@@ -292,11 +292,11 @@ async function mount(options = {}) {
 				) {
 					writes.push(request);
 					if (held) await held.promise;
-					/* A refusal on its merits (4xx) is not retried, so it is what a rollback sees. */
-					if (refuseNext) {
-						refuseNext = false;
-						return { status: 409, body: { detail: "test bridge: refused" } };
-					}
+					if (refusals.length)
+						return {
+							status: refusals.shift(),
+							body: { detail: "test bridge: refused" },
+						};
 				}
 				return (
 					fixture.request(request) ?? {
@@ -401,9 +401,8 @@ async function mount(options = {}) {
 		container.remove();
 	};
 	return {
-		refuseNextWrite: () => {
-			refuseNext = true;
-		},
+		// A 409 rolls back immediately; a transport failure gets one automatic retry.
+		refuseNextWrite: (status = 409) => refusals.push(status),
 		client,
 		fixture,
 		writes,
@@ -881,6 +880,82 @@ for (const pending of [false, true]) {
 					"no prior-chat Undo in the new conversation",
 				);
 				assert.deepEqual(page.rowIds(), [otherChat.id]);
+			} finally {
+				if (release) await release();
+				await page.unmount();
+				page.client.clear();
+			}
+		},
+	);
+}
+
+for (const failures of [[409], [503, 503]]) {
+	test(
+		`fleet: late Undo failure (${failures.join(", ")}) keeps Try again for the original chat`,
+		BOUNDED,
+		async (t) => {
+			// Click the actual error action, not just its captured callback.
+			t.mock.method(DRAWER.sonnerToast, "error", originalErrorToast);
+			const first = row(1);
+			const second = { ...otherChat };
+			const page = await mount({
+				fleet: true,
+				toaster: true,
+				items: [first, second],
+			});
+			const undo = "[data-notifications-undo]";
+			const retry = '[data-sonner-toast][data-type="error"] [data-action]';
+			const before = infoToasts.length;
+			let release;
+			try {
+				assert.ok(await page.settle(() => page.rowIds().join() === first.id));
+				await page.click('[data-row-action="dismiss"]');
+				assert.ok(await page.settle(() => first.dismissed && page.q(undo)));
+				release = page.hold();
+				for (const status of failures) page.refuseNextWrite(status);
+				await page.click(undo);
+				assert.ok(
+					await page.settle(
+						() => page.writes.length === 2 && page.rowIds().includes(first.id),
+					),
+				);
+				await switchChat(page);
+				assert.equal(page.q(undo), null);
+				await act(async () =>
+					DRAWER.sessions.getState().setActiveSession(SESSION),
+				);
+				assert.ok(await page.settle(() => page.rowIds().join() === first.id));
+				await release();
+				release = null;
+				assert.ok(
+					await page.settle(
+						() => !page.client.isMutating() && !page.rowIds().length,
+					),
+				);
+				assert.equal(page.writes.length, 1 + failures.length);
+				assert.equal(page.q(undo), null);
+				assert.ok(
+					await page.settle(() => page.q(retry)),
+					"rollback must offer recovery after remount",
+				);
+				await page.click(retry);
+				assert.ok(
+					await page.settle(
+						() =>
+							!first.dismissed &&
+							page.rowIds().join() === first.id &&
+							!page.q(retry),
+					),
+				);
+				assert.equal(page.writes.length, 2 + failures.length);
+				for (const attempt of page.writes.slice(1)) {
+					assert.equal(attempt.verb, "undismiss");
+					assert.deepEqual(attempt.target.items, [
+						{ id: first.id, revision: 1 },
+					]);
+				}
+				assert.equal(second.dismissed, false);
+				assert.equal(infoToasts.length, before, "no success toast");
 			} finally {
 				if (release) await release();
 				await page.unmount();
