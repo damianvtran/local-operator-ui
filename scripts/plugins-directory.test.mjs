@@ -309,6 +309,21 @@ const remote = (name, url, patch = {}) =>
 
 const grid = () => document.querySelector("[data-plugins-grid]");
 const card = (el) => el.closest("[data-plugins-grid] > li");
+const assertAccount = (tile, provider, sharedName = false) => {
+	const name = tile.dataset.integration;
+	assert.equal(tile.parentElement, row(provider).parentElement);
+	assert.equal(tile.closest("[data-plugin-id]"), null);
+	assert.equal(
+		tile.querySelector("img, a[href], [data-plugin-mark], .lucide-plug"),
+		null,
+	);
+	const heading = tile.querySelector("h3");
+	assert.equal(heading.textContent, name);
+	assert.equal(heading.classList.contains("sr-only"), sharedName);
+	const menu = tile.querySelector("button[data-integration-menu]");
+	assert.ok(menu.getAttribute("aria-label").includes(name));
+	assert.ok(!tile.textContent.includes("Remote URL"));
+};
 
 test("configured providers occupy their shelf position, including in Installed and combined search", () => {
 	const servers = [
@@ -365,13 +380,14 @@ test("Slack is one card with live status and neutral, individually targeted serv
 	assert.equal(row("slack").querySelector("button"), null);
 	assert.ok(!row("slack").textContent.includes("Documentation only"));
 	for (const { name } of servers) {
-		assertNeutral(configured(name));
+		assertAccount(configured(name), "slack", name === "slack");
 		assert.equal(card(configured(name)), card(row("slack")));
 	}
-	assert.ok(configured("slack").textContent.includes("Connected"));
-	assert.ok(
-		!configured("slack").querySelector("h3").classList.contains("sr-only"),
+	assert.equal(
+		card(row("slack")).querySelectorAll("[data-plugin-mark]").length,
+		1,
 	);
+	assert.ok(configured("slack").textContent.includes("Connected"));
 	assert.ok(configured("slack").textContent.includes("8 tools"));
 	await click(byText("Installed"));
 	assert.deepEqual(ids(), ["slack"]);
@@ -408,6 +424,110 @@ test("Slack is one card with live status and neutral, individually targeted serv
 		),
 		false,
 	);
+});
+
+test("the default connection leads aliases and each confirmation retains its own consequences and target", async (t) => {
+	const url = "https://mcp.slack.com/mcp";
+	const connected = {
+		status: "connected",
+		status_basis: "live",
+		tool_count_basis: "live",
+	};
+	const { requests } = await mount(t, {
+		servers: [
+			remote("team-chat", url, { ...connected, tool_count: 7 }),
+			remote("SLACK", url, {
+				...connected,
+				tool_count: 18,
+				auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+				actions: ["test", "sign_out", "remove"],
+			}),
+			remote("next-chat", url, { ...connected, tool_count: 2 }),
+		],
+	});
+	await settle(
+		() => row("slack") && configured("team-chat") && configured("SLACK"),
+	);
+	const main = configured("SLACK");
+	const alias = configured("team-chat");
+	assert.equal(row("slack").nextElementSibling, main);
+	assert.equal(main.nextElementSibling, alias);
+	assertAccount(main, "slack", true);
+	assertAccount(alias, "slack");
+	assert.ok(main.textContent.includes("18 tools"));
+	assert.ok(alias.textContent.includes("7 tools"));
+	const controls = () =>
+		requests.filter(({ op }) => op === "mcp.catalog.control");
+	const confirm = async (target, kind) => {
+		const trigger = target.querySelector("button[data-integration-menu]");
+		assert.equal(trigger.getAttribute("aria-description"), "Remote URL");
+		await keyDown(trigger, "ArrowDown");
+		const item = () =>
+			document.querySelector(
+				`[role="menuitem"][data-integration-menu="${kind}"]`,
+			);
+		await settle(item);
+		assert.ok(
+			item().closest('[role="menu"]').textContent.includes("Remote URL"),
+		);
+		await keyDown(item(), "Enter");
+		const submit = () =>
+			target.querySelector(`[data-integration-confirm="${kind}"]`);
+		await settle(submit);
+		assert.equal(controls().length, 0);
+		const [question, consequence] = submit()
+			.getAttribute("aria-describedby")
+			.split(" ")
+			.map((id) => document.getElementById(id));
+		assert.ok(target.contains(question) && target.contains(consequence));
+		assert.ok(question.textContent.includes(target.dataset.integration));
+		return { trigger, submit: submit(), consequence: consequence.textContent };
+	};
+	const signOut = await confirm(main, "sign_out");
+	assert.ok(signOut.consequence.includes("saved sign-in"));
+	assertAccount(main, "slack", true);
+	await click(byText("Keep", main));
+	await settle(
+		() =>
+			!signOut.submit.isConnected && document.activeElement === signOut.trigger,
+	);
+	const remove = await confirm(alias, "remove");
+	assert.ok(remove.consequence.includes("every chat lose access to team-chat"));
+	await keyDown(remove.trigger, "Escape");
+	await settle(
+		() =>
+			!remove.submit.isConnected && document.activeElement === remove.trigger,
+	);
+	await click((await confirm(alias, "remove")).submit);
+	await settle(() => !configured("team-chat"));
+	// Focus follows the visual order, not the original server order.
+	await settle(() => configured("next-chat").contains(document.activeElement));
+	assert.deepEqual(
+		controls().map(({ control }) => control),
+		[{ action: "remove", name: "team-chat", scope: "global", confirmed: true }],
+	);
+	assertAccount(configured("SLACK"), "slack", true);
+});
+
+test("default MCP names stay compact through errors and pending states without hiding details", async (t) => {
+	const id = "google-developer-knowledge";
+	await mount(t, {
+		servers: [
+			remote(id, "https://developerknowledge.googleapis.com/mcp", {
+				status: "error",
+				status_reason: "fixture unavailable",
+				tool_count: 3,
+				tool_count_basis: "last_seen",
+			}),
+			remote("notion", "https://mcp.notion.com/mcp", { status: "connecting" }),
+		],
+	});
+	await settle(() => row(id) && configured(id) && configured("notion"));
+	assertAccount(configured(id), id, true);
+	assert.ok(configured(id).textContent.includes("fixture unavailable"));
+	assert.ok(configured(id).textContent.includes("3 tools when last checked"));
+	assertAccount(configured("notion"), "notion", true);
+	assert.ok(configured("notion").textContent.includes("Connecting"));
 });
 
 const local = (name) =>
@@ -492,7 +612,7 @@ test("local Workspace and Microsoft MCP never imply native sign-in or swallow na
 	for (const [i, id] of ids().entries()) {
 		const instance = configured(servers[i].name);
 		assert.equal(card(row(id)), card(instance));
-		assertNeutral(instance);
+		assertAccount(instance, id);
 		assert.ok(!row(id).textContent.includes("Installed"));
 		assert.ok(!row(id).textContent.includes("Connected"));
 		assert.ok(instance.textContent.includes("Local command"));
@@ -534,6 +654,7 @@ test("late discovery preserves deep-link focus on the actual Minerva QA server; 
 	await act(async () => release());
 	await settle(() => row("minerva"));
 	assert.equal(card(configured(name)), card(row("minerva")));
+	assertAccount(configured(name), "minerva");
 	assert.equal(row("minerva").querySelector("button"), null);
 	assert.ok(configured(name).textContent.includes("Needs sign-in"));
 	assert.ok(
@@ -577,7 +698,7 @@ test("imported aliases retain source, category, and their own controls under the
 	assert.equal(card(row("linear")), card(target));
 	assertDiscoveryOnly(row("linear"));
 	assert.equal(row("linear").querySelector("button"), null);
-	assertNeutral(target);
+	assertAccount(target, "linear");
 	assert.ok(target.textContent.includes("Imported from Codex CLI"));
 	await click(target.querySelector('[data-integration-action="test"]'));
 	const controls = () =>
@@ -605,7 +726,8 @@ test("an official install focuses its grouped neutral sign-in control inside a f
 	assert.equal(search().value, "roadmaps");
 	assert.equal(grid().children.length, 1);
 	assertDiscoveryOnly(row("linear"));
-	assertNeutral(configured("linear"));
+	assertAccount(configured("linear"), "linear", true);
+	assert.equal(signIn().getAttribute("aria-label"), "Sign in linear");
 	assert.equal(row("linear").querySelector("button"), null);
 	assert.equal(requests.filter(({ op }) => op === "plugins.install").length, 1);
 	assert.ok(!requests.some(({ op }) => op === "mcp.catalog.control"));
@@ -1042,7 +1164,7 @@ test("legacy aliases reveal the actual workspace row, clearing filters and focus
 		() => configured("linear") && row("linear") && !configured("local-helper"),
 	);
 	assertDiscoveryOnly(row("linear"));
-	assertNeutral(configured("linear"));
+	assertAccount(configured("linear"), "linear", true);
 	assert.equal(configured("linear").querySelector("a[href]"), null);
 	assert.ok(
 		document.activeElement === globalToggle(),

@@ -252,7 +252,12 @@ function mcpProvider(server: ConfiguredPlugin): string | undefined {
 }
 
 export type PluginDirectoryEntry<Row extends ConfiguredPlugin> =
-	| { kind: "discovery"; plugin: DesktopPlugin; servers: Row[] }
+	| {
+			kind: "discovery";
+			plugin: DesktopPlugin;
+			servers: Row[];
+			headerServer: Row | null;
+	  }
 	| { kind: "configured"; server: Row };
 
 export function pluginDirectory<Row extends ConfiguredPlugin>(
@@ -267,14 +272,30 @@ export function pluginDirectory<Row extends ConfiguredPlugin>(
 		kind: "discovery" as const,
 		plugin,
 		servers: [] as Row[],
+		headerServer: null as Row | null,
 	}));
 	const byId = new Map(shelves.map((entry) => [entry.plugin.id, entry]));
 	const entries: PluginDirectoryEntry<Row>[] = [...shelves];
 	for (const server of servers) {
 		const id = groupProviders && mcpProvider(server);
 		const entry = id && byId.get(id);
-		if (entry) entry.servers.push(server);
-		else entries.push({ kind: "configured", server });
+		if (!entry) {
+			entries.push({ kind: "configured", server });
+			continue;
+		}
+		// Put one exact MCP name first in display order, not just in JSX:
+		// after removal, keyboard focus follows this same list. Keep aliases
+		// like minerva-qa visible and native setup separate from MCP status.
+		const name = server.name.toLowerCase();
+		if (
+			!entry.headerServer &&
+			entry.plugin.kind === "mcp" &&
+			(name === entry.plugin.id.toLowerCase() ||
+				name === entry.plugin.name.toLowerCase())
+		) {
+			entry.headerServer = server;
+			entry.servers.unshift(server);
+		} else entry.servers.push(server);
 	}
 	return entries;
 }

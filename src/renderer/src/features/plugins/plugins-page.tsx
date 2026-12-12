@@ -289,12 +289,15 @@ export function usePluginDirectory({
 			<PluginTile
 				plugin={plugin}
 				key={`plugin:${plugin.id}`}
-				className={grouped ? "border-b-0 py-0" : undefined}
+				className={cn(
+					grouped && "max-w-full border-b-0 py-0",
+					configuredMcp ? "gap-2" : grouped && "w-full",
+				)}
 			>
 				<div
 					className={cn(
-						"flex flex-wrap justify-between gap-x-2 gap-y-0.5",
-						configuredMcp ? "items-center" : "items-baseline",
+						"flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5",
+						configuredMcp && "min-h-7 items-center gap-x-1",
 					)}
 				>
 					<h2
@@ -321,7 +324,7 @@ export function usePluginDirectory({
 						</span>
 					) : null}
 				</div>
-				{description && !(configuredMcp && providerManaged) && (
+				{description && !configuredMcp && (
 					<p
 						className={cn(
 							USER_TEXT_ALIGN,
@@ -452,23 +455,17 @@ export function usePluginDirectory({
 		if (entry.kind === "configured") return renderServer(entry.server, false);
 		const { plugin, servers } = entry;
 		if (!servers.length) return renderRow(plugin, false);
-		// One grid cell, but sibling identities. Discovery never wraps (or
-		// supplies a label, action or credential target for) the neutral rows.
+		// Keep discovery and management siblings, even when they fit side by
+		// side. The overflow and credential targets belong to the server alone.
 		return (
 			<li
 				key={`group:${plugin.id}`}
-				className="min-w-0 border-hairline border-b py-4"
+				className="min-w-0 border-hairline border-b pt-4 pb-3"
 			>
-				<ul className="flex flex-col gap-2">
+				<ul className="flex flex-wrap items-start gap-x-2 gap-y-1">
 					{renderRow(plugin, true)}
 					{servers.map((row) =>
-						renderServer(
-							row,
-							true,
-							servers.length === 1 &&
-								plugin.kind === "mcp" &&
-								row.name.toLowerCase() === plugin.name.toLowerCase(),
-						),
+						renderServer(row, true, row === entry.headerServer),
 					)}
 				</ul>
 			</li>

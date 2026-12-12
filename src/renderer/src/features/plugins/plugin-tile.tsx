@@ -75,12 +75,15 @@ function PluginMark({ plugin }: { plugin?: DesktopPlugin }) {
 
 export function PluginTile({
 	plugin,
+	showMark = true,
 	tileRef,
 	children,
 	className,
 	...props
 }: ComponentPropsWithoutRef<"li"> & {
 	plugin?: DesktopPlugin;
+	/** Grouped accounts share the header visually, never its provider identity. */
+	showMark?: boolean;
 	tileRef?: Ref<HTMLLIElement>;
 }) {
 	return (
@@ -94,7 +97,7 @@ export function PluginTile({
 			)}
 			{...props}
 		>
-			<PluginMark plugin={plugin} />
+			{showMark && <PluginMark plugin={plugin} />}
 			<div className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
 				{children}
 			</div>

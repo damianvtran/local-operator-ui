@@ -3,9 +3,9 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
  * One integration, as one line a person can act on.
  *
- * Left to right: a status dot, the name over quiet meta (how it runs, where it
- * applies, where it came from), then the status in words, the ONE action this
- * state calls for, and an overflow holding everything else. That is the shape
+ * Left to right: the name, a status dot with the status in words, the ONE
+ * action this state calls for, and an overflow holding everything else. Quiet
+ * details (scope, origin, last count) follow below. That is the shape
  * the design audit's § 4 table specifies, and the reason each part is where it
  * is:
  *
@@ -30,6 +30,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	Tooltip,
@@ -37,7 +38,7 @@ import {
 import { USER_TEXT_ALIGN } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { MoreHorizontal } from "lucide-react";
-import type { FC, KeyboardEvent, Ref } from "react";
+import { type FC, type KeyboardEvent, type Ref, useId } from "react";
 import type { McpCatalogOperation } from "../../../../../../shared/desktop-control-contract";
 import {
 	type IntegrationRow as IntegrationRowData,
@@ -147,17 +148,15 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			: STATUS_INK[status.tone];
 	const primary = primaryAction(row, operations, memories);
 	const items = overflowItems(row, operations, memories);
-	const meta = integrationMeta(row, projectScopeAvailable);
-	// Only collapse a redundant heading on an ordinary connected row. Aliases,
-	// project shadows, confirmations and credential prompts keep their name.
-	const compact =
-		sameName &&
-		row.scope === "global" &&
-		row.status === "connected" &&
-		!confirm &&
-		!primary;
-	const metadata = (
-		<p className="break-words text-ink-dim text-meta">
+	const confirmId = useId();
+	// Transport leads the model's metadata. Keep local execution visible, but
+	// don't give every remote account a line just to repeat the transport.
+	const parts = integrationMeta(row, projectScopeAvailable);
+	const menuTransport =
+		row.transport === "remote_url" ? parts[0]?.text : undefined;
+	const meta = menuTransport ? parts.slice(1) : parts;
+	const metadata = meta.length > 0 && (
+		<p className="text-ink-dim text-meta [overflow-wrap:anywhere]">
 			{meta.map((part, index) => (
 				<span key={part.text}>
 					{index > 0 ? " · " : null}
@@ -186,6 +185,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	return (
 		<PluginTile
 			tileRef={rowRef}
+			showMark={!grouped}
 			data-integration={row.name}
 			/* While the row asks a question, Escape dismisses it rather than
 			   closing the settings dialog (`settings-escape.ts`). */
@@ -200,8 +200,8 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-search-control
 			data-status={row.status}
 			className={cn(
-				grouped && "border-b-0 py-0",
-				compact && "[&>[data-plugin-mark]]:invisible",
+				grouped && "max-w-full border-b-0 py-0",
+				grouped && (sameName ? "flex-auto" : "w-full"),
 				highlighted && "rounded-md bg-row-selected",
 			)}
 			/*
@@ -220,107 +220,119 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				onCancelConfirm();
 			}}
 		>
-			<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
 				<h3
 					className={cn(
 						USER_TEXT_ALIGN,
-						"min-w-0 break-words text-ink",
+						"min-w-0 text-ink [overflow-wrap:anywhere]",
 						grouped ? "text-body-sm font-medium" : "text-body font-semibold",
-						compact && "sr-only",
+						// The visible header can stand in for a default name, but the
+						// actual account stays in the accessibility tree in every state.
+						sameName && "sr-only",
 					)}
 					dir="auto"
 				>
 					{name}
 				</h3>
-				<span
+				{/* Wrap the status and menu as a unit rather than stranding the
+				    ellipsis below a long alias. A primary action may need another line. */}
+				<div
 					className={cn(
-						"flex min-w-0 items-center gap-1.5 break-words text-meta",
-						statusInk,
+						"ms-auto flex min-w-0 max-w-full items-center justify-end gap-1",
+						primary && "flex-wrap",
 					)}
 				>
-					<span className="flex size-3 shrink-0 items-center justify-center">
-						{status.busy ? (
-							<Spinner size="xs" />
+					<span
+						className={cn(
+							"flex min-w-0 items-center gap-1 text-meta [overflow-wrap:anywhere]",
+							statusInk,
+						)}
+					>
+						<span className="flex size-3 shrink-0 items-center justify-center">
+							{status.busy ? (
+								<Spinner size="xs" />
+							) : (
+								<span
+									aria-hidden="true"
+									data-tone={status.tone}
+									className={cn("size-2 rounded-full", DOT_FILL[status.tone])}
+								/>
+							)}
+						</span>
+						{status.explanation ? (
+							<Tooltip content={status.explanation}>
+								<span className="min-w-0">{status.label}</span>
+							</Tooltip>
 						) : (
-							<span
-								aria-hidden="true"
-								data-tone={status.tone}
-								className={cn("size-2 rounded-full", DOT_FILL[status.tone])}
-							/>
+							<span className="min-w-0">{status.label}</span>
 						)}
 					</span>
-					{status.explanation ? (
-						<Tooltip content={status.explanation}>
-							<span className="min-w-0">{status.label}</span>
-						</Tooltip>
-					) : (
-						<span className="min-w-0">{status.label}</span>
-					)}
-				</span>
-				{compact && metadata}
+					<div className="flex max-w-full shrink-0 items-center gap-1">
+						{primary ? (
+							<Button
+								ref={primaryRef}
+								/*
+								 * A ghost only for the first, unprobed Test (D1): the
+								 * outlined weight belongs to the rows that are actually
+								 * asking for something, or the list reads as a column of
+								 * identical buttons again (audit D8).
+								 */
+								variant={primary.variant ?? "tonal"}
+								size="sm"
+								className={cn(
+									wrapPluginAction,
+									"min-w-0 shrink [overflow-wrap:anywhere]",
+								)}
+								/**
+								 * The accessible name carries the ROW, because six rows all
+								 * offering "Test" are six identical buttons to a screen
+								 * reader or to voice control (Q3). The visible label leads
+								 * the name, so "Test" still matches by voice.
+								 */
+								aria-label={`${primary.label} ${name}`}
+								disabled={pending}
+								data-integration-action={primary.kind}
+								onClick={() => onPrimary(primary)}
+							>
+								{pending ? <Spinner size="xs" /> : null}
+								{primary.label}
+							</Button>
+						) : null}
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									ref={overflowRef}
+									variant="ghost"
+									size="icon-sm"
+									aria-label={t(
+										"ui.settings.integrations.integration_row.more_actions_for_name",
+										{ name: String(name) },
+									)}
+									aria-description={menuTransport}
+									data-integration-menu=""
+									disabled={pending}
+								>
+									<MoreHorizontal aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end" className="min-w-48">
+								{menuTransport && (
+									<DropdownMenuLabel>{menuTransport}</DropdownMenuLabel>
+								)}
+								{items.map((item, index) => (
+									<OverflowEntry
+										key={item.kind}
+										item={item}
+										separated={index === destructiveAt && index > 0}
+										onSelect={() => onOverflow(item)}
+									/>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</div>
+				</div>
 			</div>
-			{!compact && metadata}
-			<div
-				className={cn(
-					"mt-auto flex min-w-0 flex-wrap items-center gap-1",
-					!grouped && "pt-2",
-				)}
-			>
-				{primary ? (
-					<Button
-						ref={primaryRef}
-						/*
-						 * A ghost only for the first, unprobed Test (D1): the
-						 * outlined weight belongs to the rows that are actually
-						 * asking for something, or the list reads as a column of
-						 * identical buttons again (audit D8).
-						 */
-						variant={primary.variant ?? "tonal"}
-						size="sm"
-						className={wrapPluginAction}
-						/**
-						 * The accessible name carries the ROW, because six rows all
-						 * offering "Test" are six identical buttons to a screen
-						 * reader or to voice control (Q3). The visible label leads
-						 * the name, so "Test" still matches by voice.
-						 */
-						aria-label={`${primary.label} ${name}`}
-						disabled={pending}
-						data-integration-action={primary.kind}
-						onClick={() => onPrimary(primary)}
-					>
-						{pending ? <Spinner size="xs" /> : null}
-						{primary.label}
-					</Button>
-				) : null}
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<Button
-							ref={overflowRef}
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t(
-								"ui.settings.integrations.integration_row.more_actions_for_name",
-								{ name: String(name) },
-							)}
-							data-integration-menu=""
-							disabled={pending}
-						>
-							<MoreHorizontal aria-hidden="true" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end" className="min-w-48">
-						{items.map((item, index) => (
-							<OverflowEntry
-								key={item.kind}
-								item={item}
-								separated={index === destructiveAt && index > 0}
-								onSelect={() => onOverflow(item)}
-							/>
-						))}
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
+			{metadata}
 			{status.detail ? (
 				<p
 					className={cn(
@@ -345,8 +357,11 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				</p>
 			) : null}
 			{confirm ? (
-				<div className="flex min-w-0 flex-wrap items-center gap-2 break-words">
-					<span className="text-body-sm text-ink">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-surface px-2 py-1 [overflow-wrap:anywhere]">
+					<span
+						id={confirmId}
+						className="min-w-0 text-body-sm font-medium text-ink"
+					>
 						{confirm.kind === "remove"
 							? t("ui.settings.integrations.integration_row.remove_name", {
 									name: String(row.name),
@@ -355,9 +370,34 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 									name: String(row.name),
 								})}
 					</span>
+					<div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
+						<Button
+							variant="ghost"
+							size="sm"
+							className={wrapPluginAction}
+							onClick={onCancelConfirm}
+						>
+							{t("ui.settings.integrations.integration_row.keep")}
+						</Button>
+						<Button
+							variant="danger"
+							size="sm"
+							className={wrapPluginAction}
+							aria-describedby={`${confirmId} ${confirmId}-detail`}
+							onClick={onConfirm}
+							data-integration-confirm={confirm.kind}
+						>
+							{confirm.kind === "remove"
+								? t("ui.settings.integrations.integration_row.remove")
+								: t("ui.settings.integrations.integration_row.sign_out")}
+						</Button>
+					</div>
 					{/* What the press actually does (U6): "Remove" alone does not say
 					    that every chat loses the server. */}
-					<span className="text-body-sm text-ink-muted">
+					<span
+						id={`${confirmId}-detail`}
+						className="min-w-0 basis-full text-meta text-ink-muted"
+					>
 						{confirm.kind === "remove"
 							? t(
 									"ui.settings.integrations.integration_row.agents_in_every_chat_lose_access_to_name",
@@ -371,19 +411,6 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 										"ui.settings.integrations.integration_row.its_saved_credential_is_removed_too",
 									)}
 					</span>
-					<Button
-						variant="danger"
-						size="sm"
-						onClick={onConfirm}
-						data-integration-confirm={confirm.kind}
-					>
-						{confirm.kind === "remove"
-							? t("ui.settings.integrations.integration_row.remove")
-							: t("ui.settings.integrations.integration_row.sign_out")}
-					</Button>
-					<Button variant="ghost" size="sm" onClick={onCancelConfirm}>
-						{t("ui.settings.integrations.integration_row.keep")}
-					</Button>
 				</div>
 			) : null}
 		</PluginTile>
