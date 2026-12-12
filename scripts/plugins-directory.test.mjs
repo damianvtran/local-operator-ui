@@ -491,6 +491,7 @@ test("the default connection leads aliases and each confirmation retains its own
 		tool_count_basis: "live",
 	};
 	const { requests } = await mount(t, {
+		path: "/plugins?mcp=SLACK",
 		servers: [
 			remote("team-chat", url, { ...connected, tool_count: 7 }),
 			remote("SLACK", url, {
@@ -540,6 +541,12 @@ test("the default connection leads aliases and each confirmation retains its own
 		assert.equal(trigger, menuTrigger(target.dataset.integration));
 		assert.ok(target.contains(question) && target.contains(consequence));
 		assert.ok(question.textContent.includes(target.dataset.integration));
+		assert.ok(!target.contains(question.closest(".bg-surface")));
+		if (target === main) {
+			// The question extends past the narrower highlighted header account.
+			assert.ok(main.contains(trigger.closest(".bg-row-selected")));
+			assert.ok(!main.contains(question.closest(".bg-row-selected")));
+		}
 		return { trigger, submit: submit(), consequence: consequence.textContent };
 	};
 	const signOut = await confirm(main, "sign_out");
