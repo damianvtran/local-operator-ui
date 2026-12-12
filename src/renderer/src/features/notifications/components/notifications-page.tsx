@@ -72,6 +72,7 @@ import {
 	type FC,
 	type KeyboardEvent,
 	type ReactNode,
+	type Ref,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -356,8 +357,8 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const [operationProgress, setOperationProgress] =
 		useState<OperationProgress | null>(null);
 	const [operationBusy, setOperationBusy] = useState(false);
-	const { clearUndo, offerUndo, undoLatest, undoControl } =
-		useNotificationUndo(operationBusy);
+	const { clearUndo, offerUndo, undoLatest, undoControl, undoFocusTarget } =
+		useNotificationUndo(operationBusy, { reserveSpace: true });
 	const operationLock = useRef(false);
 	/*
 	 * ROWS MARKED READ STAY ON THE UNREAD FILTER until the next navigation or
@@ -1970,6 +1971,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 					title={t("ui.notifications.page.title")}
 				/>
 				<Toolbar
+					undoFocusTarget={undoFocusTarget}
 					trailing={
 						<>
 							{undoControl}
@@ -2696,6 +2698,7 @@ type ToolbarProps = {
 	 * Refresh stays reachable while selecting, exactly as it was in the header.
 	 */
 	trailing?: ReactNode;
+	undoFocusTarget: Ref<HTMLButtonElement>;
 	bulkEnabled: boolean;
 	loaded: DesktopNotificationsList | undefined;
 	/** Watermark-resolved `low_unread_count` shared across list facts and count feed. */
@@ -2747,6 +2750,7 @@ type ToolbarProps = {
  */
 const Toolbar: FC<ToolbarProps> = ({
 	trailing,
+	undoFocusTarget,
 	loaded,
 	serverLowUnreadCount,
 	bulkEnabled,
@@ -2919,6 +2923,7 @@ const Toolbar: FC<ToolbarProps> = ({
 						variant="ghost"
 						size="sm"
 						className="font-normal text-ink-muted hover:bg-row-hover hover:text-ink"
+						ref={undoFocusTarget}
 						onClick={onClearSelection}
 					>
 						{t("ui.notifications.select.clear")}
@@ -2973,6 +2978,7 @@ const Toolbar: FC<ToolbarProps> = ({
 								// biome-ignore lint/a11y/useSemanticElements: a two-option segmented control; native radios cannot carry the count numeral inside the segment
 								role="radio"
 								aria-checked={readState === value}
+								ref={readState === value ? undoFocusTarget : undefined}
 								onClick={() => onReadState(value)}
 								className={cn(
 									"flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-meta",

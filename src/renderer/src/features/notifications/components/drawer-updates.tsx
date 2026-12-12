@@ -367,7 +367,8 @@ export const DrawerUpdates: FC<{
 	const [isAtTop, setIsAtTop] = useState(true);
 	const list = useSessionNotifications(sessionId, true, { atTop: isAtTop });
 	const write = useNotificationsWrite();
-	const { offerUndo, undoControl } = useNotificationUndo(write.isPending);
+	const { clearUndo, offerUndo, undoControl, undoFocusTarget } =
+		useNotificationUndo(write.isPending);
 	const nowMs = pinnedNow ?? Date.now();
 	/*
 	 * THE DRAWER GETS THE SAME BACK-TO-TOP AS THE REEL (QA round 4, R6-2). Its list
@@ -709,6 +710,9 @@ export const DrawerUpdates: FC<{
 		item: DesktopNotificationItem,
 		verb: "read" | "unread" | "dismiss",
 	) => {
+		// As on the reel, retire the previous inverse before a new write can
+		// race it, including an Undo still present in a held partial receipt.
+		clearUndo();
 		/* The handoff control in the next row is the one this press used (U5). */
 		handoffAction.current = verb === "dismiss" ? "dismiss" : "read";
 		const inverse =
@@ -756,6 +760,7 @@ export const DrawerUpdates: FC<{
 	 * out of the Undo, as the reel's ledger does.
 	 */
 	const markAllRead = () => {
+		clearUndo();
 		if (document.activeElement?.hasAttribute("data-drawer-mark-all-read"))
 			focusedRow.current = { id: "bulk-action", index: 0 };
 		const tokens = tokensOf(unread);
@@ -788,6 +793,7 @@ export const DrawerUpdates: FC<{
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<DrawerReadViews
+				undoFocusTarget={undoFocusTarget}
 				view={view}
 				onView={(next) => {
 					/* A view is a list: choosing one while a detail is open shows it. */
@@ -1062,11 +1068,12 @@ export const DrawerUpdates: FC<{
  * Unread count beside its label so the inbox's size is visible from either view.
  */
 const DrawerReadViews: FC<{
+	undoFocusTarget: React.Ref<HTMLButtonElement>;
 	view: DrawerReadView;
 	onView: (view: DrawerReadView) => void;
 	unreadCount: number;
 	action: React.ReactNode;
-}> = ({ view, onView, unreadCount, action }) => (
+}> = ({ view, onView, unreadCount, action, undoFocusTarget }) => (
 	<div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 pt-2">
 		<div
 			role="radiogroup"
@@ -1085,6 +1092,7 @@ const DrawerReadViews: FC<{
 					// biome-ignore lint/a11y/useSemanticElements: the reel's segmented control; native radios cannot carry the count badge inside the segment
 					role="radio"
 					aria-checked={view === value}
+					ref={view === value ? undoFocusTarget : undefined}
 					tabIndex={view === value ? 0 : -1}
 					onKeyDown={(event) => {
 						if (

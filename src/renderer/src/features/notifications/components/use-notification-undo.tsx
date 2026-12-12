@@ -1,10 +1,22 @@
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
-import { showInfoToast } from "@shared/utils/toast-manager";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { dismissToast, showInfoToast } from "@shared/utils/toast-manager";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { UNDO_WINDOW_MS, receiptDuration } from "../notifications-model";
 
-type Offer = { message: string; at: number; apply: () => void };
+type Offer = {
+	message: string;
+	at: number;
+	apply: () => void;
+	toastId?: string | number;
+};
 
 /**
  * One inverse for the most recent write, whether it came from the reel or the
@@ -12,14 +24,38 @@ type Offer = { message: string; at: number; apply: () => void };
  * to assistive technology and keep Undo in the toolbar, even on an empty list.
  * Only exceptions need a floating receipt; its action lasts as long as it does.
  */
-export function useNotificationUndo(busy: boolean) {
+export function useNotificationUndo(
+	busy: boolean,
+	{ reserveSpace = false } = {},
+) {
 	const description = useId();
+	const button = useRef<HTMLButtonElement>(null);
+	const undoFocusTarget = useRef<HTMLButtonElement>(null);
+	const mounted = useRef(false);
 	const current = useRef<Offer | null>(null);
 	const [inline, setInline] = useState<Offer | null>(null);
-	const clearUndo = useCallback(() => {
+	const retire = useCallback(() => {
+		const previous = current.current;
 		current.current = null;
-		setInline(null);
+		// Only a receipt carrying this inverse belongs to its lifetime. A
+		// refusal without an action stays visible until the user dismisses it.
+		if (previous?.toastId != null) dismissToast(previous.toastId);
 	}, []);
+	useLayoutEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			retire();
+		};
+	}, [retire]);
+	const clearUndo = useCallback(() => {
+		retire();
+		// Hand focus back before removal, but leave a list shortcut (or a
+		// user who has already tabbed away when the timer fires) alone.
+		if (button.current && button.current === document.activeElement)
+			undoFocusTarget.current?.focus({ preventScroll: true });
+		setInline(null);
+	}, [retire]);
 	const take = useCallback(
 		(offer: Offer, duration: number) => {
 			// A superseded button, a delayed timer or a double click must never
@@ -32,12 +68,16 @@ export function useNotificationUndo(busy: boolean) {
 	);
 	const offerUndo = useCallback(
 		(message: string, apply: (() => void) | null, partial: boolean) => {
-			const offer = apply && { message, at: Date.now(), apply };
+			retire();
+			// A late page response can still report a skip, but must not publish
+			// a new global action after its owner has left.
+			const offer: Offer | null =
+				mounted.current && apply ? { message, at: Date.now(), apply } : null;
 			current.current = offer;
-			setInline(partial ? null : offer);
+			if (mounted.current) setInline(partial ? null : offer);
 			if (!partial) return;
 			const duration = receiptDuration(partial);
-			showInfoToast(message, {
+			const id = showInfoToast(message, {
 				duration,
 				action: offer
 					? {
@@ -46,8 +86,9 @@ export function useNotificationUndo(busy: boolean) {
 						}
 					: undefined,
 			});
+			if (offer) offer.toastId = id;
 		},
-		[take],
+		[retire, take],
 	);
 	useEffect(() => {
 		if (!inline) return;
@@ -63,6 +104,7 @@ export function useNotificationUndo(busy: boolean) {
 	return {
 		clearUndo,
 		offerUndo,
+		undoFocusTarget,
 		undoLatest() {
 			const offer = current.current;
 			if (busy || !offer || Date.now() - offer.at > UNDO_WINDOW_MS)
@@ -75,14 +117,19 @@ export function useNotificationUndo(busy: boolean) {
 				<span id={description} aria-live="polite" className="sr-only">
 					{inline?.message}
 				</span>
-				{inline && (
+				{/* Reserve the localized button's exact footprint on the page:
+				    otherwise Dismiss all can move under a second Mark all read click. */}
+				{(inline || reserveSpace) && (
 					<Button
+						ref={button}
 						variant="tonal"
 						size="sm"
-						data-notifications-undo=""
+						className={inline ? undefined : "invisible"}
+						data-notifications-undo={inline ? "" : undefined}
+						aria-hidden={!inline || undefined}
 						aria-describedby={description}
-						disabled={busy}
-						onClick={() => take(inline, UNDO_WINDOW_MS)}
+						disabled={!inline || busy}
+						onClick={inline ? () => take(inline, UNDO_WINDOW_MS) : undefined}
 					>
 						{t("ui.notifications.toast.undo")}
 					</Button>
