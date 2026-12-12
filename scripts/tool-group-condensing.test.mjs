@@ -130,7 +130,7 @@ const bundle = await build({
 			'export { TurnSummary, ACTIVE_ELAPSED_REVEAL_S } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { buildToolGroupHeader, dedupeIntents, normalizeIntent } from "./src/renderer/src/features/chat/components/trace/tool-group-header-model";',
 			'export { IntentShimmer, SHIMMER_PERIOD_MS, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
-			'export { setLocale } from "@shared/i18n";',
+			'export { setLocale, t as translate } from "@shared/i18n";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export { __resetWatchedRuns } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 		].join("\n"),
@@ -192,6 +192,7 @@ const {
 	THINKING_GAP_GRACE_MS,
 	EXIT_FADE_MS,
 	setLocale,
+	translate,
 	__resetTurnCollapseOpen,
 	__resetWatchedRuns,
 } = await import(bundlePath.href);
@@ -4680,6 +4681,71 @@ async function mountReceiptTranscript(t, initial, waiting = false) {
 	const { container, render } = await mountComponent(t, scene(initial));
 	return { container, renderTranscript: (next) => render(scene(next)) };
 }
+
+test("Urdu tool rows isolate paths, localized queued copy and Ask questions independently", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const path = "/src/config.ts";
+	const question = "Deploy to staging?";
+	const records = [
+		makeUser("rtl-tools"),
+		makeTool("path", { args: { path } }),
+		makeTool("question", {
+			toolName: "ask",
+			args: { questions: [{ question }] },
+		}),
+		// A queued Ask has status copy, not a question yet. It must not take
+		// the auto branch merely because its tool name is already known.
+		makeTool("queued", {
+			toolName: "ask",
+			phase: "queued",
+			args: null,
+			argumentBytes: 0,
+			startedAt: null,
+			endedAt: null,
+			durationS: null,
+			output: null,
+		}),
+	];
+	const { container } = await mountReceiptTranscript(
+		t,
+		{
+			...EMPTY_TRANSCRIPT,
+			records,
+			index: new Map(records.map((r, i) => [r.id, i])),
+		},
+		true,
+	);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	const summary = (id) =>
+		group.querySelector(
+			`[data-record-id="tool:${id}"] [data-calm-receipt] bdi`,
+		);
+	const english = summary("queued").textContent;
+	assert.equal(summary("queued").dir, "ltr");
+	try {
+		await act(async () => {
+			setLocale("ur");
+		});
+		assert.equal(summary("path").textContent, path);
+		assert.equal(summary("path").dir, "ltr");
+		assert.notEqual(summary("queued").textContent, english);
+		assert.equal(
+			summary("queued").textContent,
+			translate("ui.chat.canonical.tool.queued_empty"),
+		);
+		assert.equal(summary("queued").dir, "rtl");
+		assert.equal(summary("question").textContent, question);
+		assert.equal(summary("question").dir, "auto");
+	} finally {
+		await act(async () => {
+			setLocale("en");
+		});
+	}
+});
 
 test("no-intent MCP calls retain distinct actions without disclosing stdout", async (t) => {
 	__resetTurnCollapseOpen();
