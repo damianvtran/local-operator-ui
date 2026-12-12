@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "Không tính được giá cho một phần lượng sử dụng.",
 	"ui.chat.session_spend.popup.subscription": "Đã bao gồm trong gói đăng ký",
 	"ui.chat.session_spend.popup.title": "Giá trị ước tính của lượng sử dụng",
+	"ui.chat.session_spend.popup.tools": "Trong đó có {amount} cho công cụ và dịch vụ",
+	"ui.chat.session_spend.popup.tools_unpriced": "Công cụ và dịch vụ: chưa có giá",
 	"ui.chat.session_spend.popup.trigger": "Giá trị ước tính của lượng sử dụng: {amount}",
 	"ui.chat.session_spend.popup.unknown": "Chưa rõ nguồn thanh toán",
 	"ui.chat.session_spend.popup.unpriced": "Chưa có giá",

@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "استعمال کے ایک حصے کی قیمت نہیں لگائی جا سکی۔",
 	"ui.chat.session_spend.popup.subscription": "سبسکرپشن میں شامل",
 	"ui.chat.session_spend.popup.title": "استعمال کی تخمینی مالیت",
+	"ui.chat.session_spend.popup.tools": "اس میں ٹولز اور سروسز کا حصہ {amount} ہے",
+	"ui.chat.session_spend.popup.tools_unpriced": "ٹولز اور سروسز: قیمت دستیاب نہیں",
 	"ui.chat.session_spend.popup.trigger": "استعمال کی تخمینی مالیت: {amount}",
 	"ui.chat.session_spend.popup.unknown": "ادائیگی کا طریقہ معلوم نہیں",
 	"ui.chat.session_spend.popup.unpriced": "قیمت دستیاب نہیں",

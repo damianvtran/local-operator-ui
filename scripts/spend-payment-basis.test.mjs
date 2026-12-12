@@ -55,11 +55,11 @@ test("the cost popover uses only a complete funding partition, never provider gu
 	const funding = (split) =>
 		channelsReading({ ...mixedSpend, by_funding: split }).funding;
 	assert.deepEqual(funding(by_funding), [
-		{ source: "subscription", amount: "$11.62" },
-		{ source: "extra_credits", amount: "$0.500" },
-		{ source: "api_key", amount: "$0.200" },
-		{ source: "usage_based", amount: "$0.090" },
-		{ source: "not_tracked", amount: "$0.000001" },
+		{ source: "subscription", micro: 11_620_000, amount: "$11.62" },
+		{ source: "extra_credits", micro: 500_000, amount: "$0.500" },
+		{ source: "api_key", micro: 200_000, amount: "$0.200" },
+		{ source: "usage_based", micro: 89_999, amount: "$0.090" },
+		{ source: "not_tracked", micro: 1, amount: "$0.000001" },
 	]);
 	for (const split of [
 		undefined,
@@ -72,16 +72,16 @@ test("the cost popover uses only a complete funding partition, never provider gu
 		{ ...by_funding, future_source: 1 },
 	]) {
 		assert.deepEqual(funding(split), [
-			{ source: "subscription", amount: "$11.62" },
-			{ source: "billed", amount: "$0.790" },
+			{ source: "subscription", micro: 11_620_000, amount: "$11.62" },
+			{ source: "billed", micro: 790_000, amount: "$0.790" },
 		]);
 	}
 	assert.deepEqual(channelsReading(legacySpend).funding, [
-		{ source: "billed", amount: "$0.790" },
-		{ source: "not_tracked", amount: "$11.62" },
+		{ source: "billed", micro: 790_000, amount: "$0.790" },
+		{ source: "not_tracked", micro: 11_620_000, amount: "$11.62" },
 	]);
 	assert.deepEqual(channelsReading(estimatedSpend).funding, [
-		{ source: "estimated", amount: "$12.41" },
+		{ source: "estimated", micro: 12_410_000, amount: "$12.41" },
 	]);
 	assert.deepEqual(
 		channelsReading({
@@ -90,6 +90,38 @@ test("the cost popover uses only a complete funding partition, never provider gu
 		}).funding,
 		[],
 	);
+});
+
+test("only the published tools subtotal counts, even with incomplete service rows", () => {
+	const read = (tools) => {
+		const reading = channelsReading({ ...mixedSpend, tools });
+		assert.equal(reading.totalMicro, mixedSpend.total_micro);
+		return reading.toolsAmount;
+	};
+	const priced = { amount_micro: 610_000, knowledge: "exact" };
+	assert.equal(read(priced), "$0.610");
+	assert.equal(read({ ...priced, amount_micro: 1 }), "$0.000001");
+	for (const knowledge of ["partial", "floor"]) {
+		assert.equal(read({ ...priced, knowledge }), "≥$0.610");
+		assert.equal(read({ amount_micro: 0, knowledge }), null);
+	}
+	assert.equal(read({ amount_micro: null, knowledge: "unknown" }), null);
+	for (const tools of [
+		undefined,
+		null,
+		[],
+		{},
+		"bad",
+		{ ...priced, amount_micro: 0 },
+		{ ...priced, amount_micro: null },
+		{ ...priced, amount_micro: -1 },
+		{ ...priced, amount_micro: 0.25 },
+		{ ...priced, amount_micro: "610000" },
+		{ ...priced, amount_micro: mixedSpend.total_micro + 1 },
+		{ ...priced, knowledge: "unknown" },
+		{ ...priced, knowledge: "future" },
+	])
+		assert.equal(read(tools), undefined);
 });
 
 test("published total and split lead all channel summaries without row arithmetic", () => {

@@ -194,6 +194,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { subscriptionSpend } from "./src/renderer/src/features/chat/session-status/spend-basis-fixtures";
+			export { TOOLTIP_DELAY_MS } from "./src/renderer/src/shared/components/ui/tooltip";
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
 			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { useSlashDispatch } from "./src/renderer/src/features/chat/components/slash-dispatch";
@@ -235,6 +236,7 @@ const bundlePath = new URL(
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	subscriptionSpend,
+	TOOLTIP_DELAY_MS,
 	MessageInput,
 	ChatHeader,
 	useSlashDispatch,
@@ -517,24 +519,77 @@ const pointer = async (target, type, relatedTarget = null) => {
 	await settle();
 };
 
-test("cost hover → breakdown → View usage opens the real machine panel without sending or changing the draft", async () => {
+// The DOM harness forwards window timers to Node. Keep the pointer dwell on
+// a deterministic clock; React's settle() still uses the original scheduler.
+function hoverClock({ mock }) {
+	mock.timers.enable({ apis: ["setTimeout"] });
+	mock.method(window, "setTimeout", globalThis.setTimeout);
+	mock.method(window, "clearTimeout", globalThis.clearTimeout);
+	return async (ms = TOOLTIP_DELAY_MS) => {
+		await act(async () => mock.timers.tick(ms));
+		await settle();
+	};
+}
+
+test("sweeping over cost never opens it; an explicit click bypasses and cancels the wait", async (ctx) => {
+	await mount({
+		frontend: { cumulative_parent_cost: 3, cost_knowledge: "exact" },
+	});
+	const advance = hoverClock(ctx);
+	const button = costTrigger();
+	// A sweep can leave before React commits the enter event's state change.
+	await act(async () => {
+		button.dispatchEvent(
+			new window.MouseEvent("pointerover", { bubbles: true }),
+		);
+		button.dispatchEvent(
+			new window.MouseEvent("pointerout", {
+				bubbles: true,
+				relatedTarget: field(),
+			}),
+		);
+	});
+	await advance();
+	assert.equal(
+		Boolean(costPanel()),
+		false,
+		"no delayed fly-by after a batched enter and leave",
+	);
+	await pointer(button, "pointerover");
+	assert.equal(costPanel(), null);
+	await advance(TOOLTIP_DELAY_MS - 1);
+	assert.equal(costPanel(), null);
+	await pointer(button, "pointerout", field());
+	await advance();
+	assert.equal(costPanel(), null);
+	await pointer(button, "pointerover");
+	await click(button);
+	assert.ok(costPanel());
+	await click(button);
+	await advance();
+	assert.equal(costPanel(), null);
+});
+
+test("cost hover → breakdown → View usage opens the real machine panel without sending or changing the draft", async (ctx) => {
 	const { requests, sent } = await mountRename(ownerRename, {
 		spendChannels: {
 			...subscriptionSpend,
 			knowledge: "partial",
 			by_funding: {
 				subscription: 11_620_000,
-				extra_credits: 500_000,
+				extra_credits: 499_999,
 				api_key: 200_000,
-				usage_based: 90_000,
+				usage_based: 90_001,
 			},
+			tools: { amount_micro: 790_000, knowledge: "partial" },
 			breakdown: {
 				by_agent: [
 					{ id: "parent", label: "Parent", amount_micro: 790_000 },
 					{ id: "subagents", label: "Subagents", amount_micro: 11_620_000 },
 				],
 				by_source: [
-					{ id: "image", label: "Images", amount_micro: 790_000 },
+					{ id: "image", label: "Images", amount_micro: 590_000 },
+					{ id: "search", label: "Search", amount_micro: 200_000 },
 					{ id: "inference", label: "Inference", amount_micro: 11_620_000 },
 				],
 			},
@@ -543,11 +598,30 @@ test("cost hover → breakdown → View usage opens the real machine panel witho
 	await writeDraft("Keep this unsent draft");
 	const button = costTrigger();
 	assert.equal(button.textContent, "≥$12.41");
+	const advance = hoverClock(ctx);
 	await pointer(button, "pointerover");
+	await advance();
 	assert.equal(document.activeElement, field(), "hover does not take focus");
 	const panel = costPanel();
 	assert.ok(panel && !panel.classList.contains("pointer-events-none"));
 	assert.ok(panel.classList.contains("overscroll-contain"));
+	const segments = [...panel.querySelectorAll("span[style*='flex-grow']")];
+	assert.deepEqual(
+		segments.map((segment) => Number(segment.style.flexGrow)),
+		[11_620_000, 499_999, 200_000, 90_001],
+	);
+	assert.equal(
+		new Set(segments.map((segment) => segment.parentElement)).size,
+		1,
+	);
+	assert.equal(segments[0].parentElement.getAttribute("aria-hidden"), "true");
+	assert.equal(
+		panel.textContent.split("Includes ≥$0.790 in tools and services").length -
+			1,
+		1,
+	);
+	for (const detail of ["Search", "Images"])
+		assert.ok(!panel.textContent.includes(detail));
 	for (const text of [
 		"Covered by subscriptionNo extra charge$11.62",
 		"Extra credits used$0.500",
@@ -566,7 +640,9 @@ test("cost hover → breakdown → View usage opens the real machine panel witho
 		["By agent", "By activity", "By model and service"],
 	);
 	assert.ok(groups[0].textContent.includes("Parent$0.790Subagents$11.62"));
-	assert.ok(groups[1].textContent.includes("Images$0.790Inference$11.62"));
+	assert.ok(
+		groups[1].textContent.includes("Images$0.590Search$0.200Inference$11.62"),
+	);
 	assert.ok(groups[2].textContent.includes("$0.790"));
 	assert.ok(!panel.textContent.includes("API-equivalent"));
 	const action = panel.querySelector("button:not([aria-expanded])");
@@ -580,7 +656,73 @@ test("cost hover → breakdown → View usage opens the real machine panel witho
 	assert.deepEqual(requests, [], "no sessions.command POST");
 });
 
-test("legacy cost works without commands; keyboard activation, Escape and pointer exit dismiss locally", async () => {
+test("a single funding source keeps the estimate and coverage without repeating the total or inventing tools", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				by_funding: { subscription: subscriptionSpend.total_micro },
+				tools: { amount_micro: 0, knowledge: "exact" },
+				rows: [],
+			},
+		},
+		costChannels: true,
+	});
+	await click(costTrigger());
+	const panel = costPanel();
+	assert.ok(
+		panel.textContent.includes(
+			"Estimated usage value$12.41Covered by subscriptionNo extra charge",
+		),
+	);
+	assert.equal(panel.textContent.split("$12.41").length - 1, 1);
+	assert.ok(!panel.textContent.toLowerCase().includes("tools and services"));
+	assert.equal(panel.querySelector("span[style*='flex-grow']"), null);
+});
+
+test("a recovered tool subtotal is not model-only, even before the tracking marker", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				tracked: false,
+				knowledge: "partial",
+				tools: { amount_micro: 790_000, knowledge: "exact" },
+			},
+		},
+		costChannels: true,
+	});
+	await click(costTrigger());
+	const text = costPanel().textContent;
+	assert.ok(text.includes("Includes $0.790 in tools and services"));
+	assert.ok(!text.includes("Model usage only"));
+	assert.ok(text.includes("Some usage couldn’t be priced"));
+});
+
+test("unpriced tool use alone is not an empty session or free usage", async () => {
+	await mount({
+		frontend: {
+			spend_channels: {
+				...subscriptionSpend,
+				total_micro: 0,
+				knowledge: "unknown",
+				by_basis: {},
+				children: { total_micro: 0, knowledge: "exact" },
+				rows: [],
+				tools: { amount_micro: null, knowledge: "unknown" },
+			},
+		},
+		costChannels: true,
+	});
+	assert.equal(costTrigger().textContent, "$—");
+	await click(costTrigger());
+	const text = costPanel().textContent;
+	assert.ok(text.includes("Tools and services: price unavailable"));
+	assert.equal(text.toLowerCase().split("price unavailable").length - 1, 1);
+	assert.ok(!text.includes("$0") && !text.includes("No extra charge"));
+});
+
+test("legacy cost works without commands; keyboard activation, Escape and pointer exit dismiss locally", async (ctx) => {
 	await mount({
 		frontend: { cumulative_parent_cost: 3, cost_knowledge: "exact" },
 	});
@@ -600,7 +742,9 @@ test("legacy cost works without commands; keyboard activation, Escape and pointe
 	await settle();
 	assert.equal(costPanel(), null);
 	assert.equal(document.activeElement, button);
+	const advance = hoverClock(ctx);
 	await pointer(button, "pointerover");
+	await advance();
 	assert.ok(costPanel());
 	await pointer(button, "pointerout", field());
 	assert.equal(costPanel(), null);
@@ -611,8 +755,9 @@ test("a channel producer with no funding split keeps unqualified billing and chi
 		frontend: { spend_channels: subscriptionSpend },
 		costChannels: true,
 	});
-	await pointer(costTrigger(), "pointerover");
+	await click(costTrigger());
 	const panel = costPanel();
+	assert.ok(!panel.textContent.toLowerCase().includes("tools and services"));
 	assert.ok(panel.textContent.includes("Billed$0.790"));
 	assert.ok(!panel.textContent.includes("API key"));
 	await click(panel.querySelector("button[aria-expanded]"));
@@ -620,14 +765,16 @@ test("a channel producer with no funding split keeps unqualified billing and chi
 	assert.ok(!panel.textContent.includes("API-equivalent"));
 });
 
-test("a diagonal off a short cost can enter the panel without leaking wheel input", async () => {
+test("a diagonal off a short cost can enter the panel without leaking wheel input", async (ctx) => {
 	const commands = [];
 	await mount({
 		frontend: { cumulative_parent_cost: 1.2, cost_knowledge: "exact" },
 		onCommand: (command) => commands.push(command),
 	});
 	const button = costTrigger();
+	const advance = hoverClock(ctx);
 	await pointer(button, "pointerover");
+	await advance();
 	const panel = costPanel();
 	// jsdom has no layout. These are the Electron short-value repro rects:
 	// aimed straight at View usage, the pointer exited the right edge one

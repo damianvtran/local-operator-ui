@@ -8577,6 +8577,8 @@ export type MessageParams = {
 	"ui.chat.session_spend.popup.partial": undefined;
 	"ui.chat.session_spend.popup.subscription": undefined;
 	"ui.chat.session_spend.popup.title": undefined;
+	"ui.chat.session_spend.popup.tools": { amount: string };
+	"ui.chat.session_spend.popup.tools_unpriced": undefined;
 	"ui.chat.session_spend.popup.trigger": { amount: string };
 	"ui.chat.session_spend.popup.unknown": undefined;
 	"ui.chat.session_spend.popup.unpriced": undefined;

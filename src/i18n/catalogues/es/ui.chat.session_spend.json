@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "No se pudo valorar parte del uso.",
 	"ui.chat.session_spend.popup.subscription": "Incluido en la suscripción",
 	"ui.chat.session_spend.popup.title": "Valor estimado del uso",
+	"ui.chat.session_spend.popup.tools": "Incluye {amount} en herramientas y servicios",
+	"ui.chat.session_spend.popup.tools_unpriced": "Herramientas y servicios: precio no disponible",
 	"ui.chat.session_spend.popup.trigger": "Valor estimado del uso: {amount}",
 	"ui.chat.session_spend.popup.unknown": "Forma de pago desconocida",
 	"ui.chat.session_spend.popup.unpriced": "Precio no disponible",

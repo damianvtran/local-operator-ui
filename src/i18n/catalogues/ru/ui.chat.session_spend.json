@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "Стоимость рассчитана не для всех операций.",
 	"ui.chat.session_spend.popup.subscription": "Входит в подписку",
 	"ui.chat.session_spend.popup.title": "Примерная стоимость использования",
+	"ui.chat.session_spend.popup.tools": "В том числе {amount} на инструменты и сервисы",
+	"ui.chat.session_spend.popup.tools_unpriced": "Инструменты и сервисы: цена недоступна",
 	"ui.chat.session_spend.popup.trigger": "Примерная стоимость использования: {amount}",
 	"ui.chat.session_spend.popup.unknown": "Способ оплаты неизвестен",
 	"ui.chat.session_spend.popup.unpriced": "Цена недоступна",

@@ -5,7 +5,9 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
+import { TOOLTIP_DELAY_MS } from "@shared/components/ui/tooltip";
 import { isolateLtr, t } from "@shared/i18n";
+import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { cn } from "@shared/lib/utils";
 import {
 	ChartNoAxesColumn,
@@ -36,16 +38,24 @@ import {
 // The dollar values describe usage, including the value of work that was
 // covered. Only the subscription row can promise there was no extra charge.
 const funding = {
-	subscription: [CircleCheck, "ui.chat.session_spend.popup.subscription"],
-	extra_credits: [Coins, "ui.chat.session_spend.popup.credits"],
-	api_key: [KeyRound, "ui.chat.session_spend.popup.key"],
-	usage_based: [Cloud, "ui.chat.session_spend.popup.metered"],
-	billed: [Receipt, "ui.chat.session_spend.popup.billed"],
-	estimated: [Sigma, "ui.chat.session_spend.popup.estimated"],
-	not_tracked: [CircleHelp, "ui.chat.session_spend.popup.unknown"],
+	subscription: [
+		CircleCheck,
+		"ui.chat.session_spend.popup.subscription",
+		"text-chart-1",
+	],
+	extra_credits: [Coins, "ui.chat.session_spend.popup.credits", "text-chart-2"],
+	api_key: [KeyRound, "ui.chat.session_spend.popup.key", "text-chart-3"],
+	usage_based: [Cloud, "ui.chat.session_spend.popup.metered", "text-chart-4"],
+	billed: [Receipt, "ui.chat.session_spend.popup.billed", "text-chart-5"],
+	estimated: [Sigma, "ui.chat.session_spend.popup.estimated", "text-chart-6"],
+	not_tracked: [
+		CircleHelp,
+		"ui.chat.session_spend.popup.unknown",
+		"text-chart-7",
+	],
 } as const satisfies Record<
 	FundingSource,
-	readonly [typeof CircleCheck, string]
+	readonly [typeof CircleCheck, string, string]
 >;
 
 const row = "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3";
@@ -71,14 +81,44 @@ function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 function CostSummary({ cost }: { cost: SessionCost }) {
 	const { channels } = cost;
 	const unpriced = cost.text.startsWith(UNPRICEABLE_TEXT);
+	const { funding: sources = [], toolsAmount } = channels ?? {};
+	const mixed = sources.length > 1;
 	return (
 		<>
 			<div className={cn(row, "font-medium")}>
 				<span>{t("ui.chat.session_spend.popup.title")}</span>
-				<bdi className="font-mono tabular-nums">{cost.text}</bdi>
+				<bdi dir="ltr" className="font-mono tabular-nums">
+					{cost.text}
+				</bdi>
 			</div>
-			{channels?.funding.map(({ source, amount }) => {
-				const [Icon, label] = funding[source];
+			{toolsAmount !== undefined && (
+				<p className="text-meta text-ink-muted">
+					{toolsAmount === null ? (
+						t("ui.chat.session_spend.popup.tools_unpriced")
+					) : (
+						<ShortcutText
+							text={t("ui.chat.session_spend.popup.tools", {
+								amount: isolateLtr(toolsAmount),
+							})}
+						/>
+					)}
+				</p>
+			)}
+			{mixed && (
+				// Weight the same validated rows as the legend by exact micro-USD,
+				// not rounded strings. No minimum width that exaggerates tiny shares.
+				<div aria-hidden="true" className="flex h-1 shrink-0">
+					{sources.map(({ source, micro }) => (
+						<span
+							key={source}
+							className={cn("basis-0 bg-current", funding[source][2])}
+							style={{ flexGrow: micro }}
+						/>
+					))}
+				</div>
+			)}
+			{sources.map(({ source, amount }) => {
+				const [Icon, label, tone] = funding[source];
 				const included = source === "subscription";
 				return (
 					<div key={source} className={row}>
@@ -87,7 +127,7 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 								aria-hidden="true"
 								className={cn(
 									"mt-0.5 size-3.5 shrink-0",
-									included ? "text-success" : "text-ink-muted",
+									mixed ? tone : included ? "text-success" : "text-ink-muted",
 								)}
 							/>
 							<div>
@@ -99,21 +139,29 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 								)}
 							</div>
 						</div>
-						<bdi className={money}>{amount}</bdi>
+						{mixed && (
+							<bdi dir="ltr" className={money}>
+								{amount}
+							</bdi>
+						)}
 					</div>
 				);
 			})}
-			{!channels?.funding.length && !unpriced && cost.total !== 0 && (
+			{!sources.length && !unpriced && cost.total !== 0 && (
 				<p className="text-ink-muted">
 					{t("ui.chat.session_spend.popup.unknown")}
 				</p>
 			)}
-			{!channels?.tracked && (
+			{/* A recovered tool record can predate the tracking marker. Never
+			    call a reading with that subtotal model-only. */}
+			{!channels?.tracked && toolsAmount === undefined && (
 				<p className="text-meta text-ink-muted">
 					{t("ui.chat.session_spend.popup.models_only")}
 				</p>
 			)}
-			{(unpriced || cost.isFloor || cost.knowledge === "unknown") && (
+			{(unpriced
+				? toolsAmount !== null
+				: cost.isFloor || cost.knowledge === "unknown") && (
 				<p className="text-meta text-ink-muted">
 					{unpriced
 						? t("ui.chat.session_spend.popup.unpriced")
@@ -199,7 +247,7 @@ function CostContents({
 					className="shrink-0 text-meta"
 					triggerClassName="min-w-0 flex-1 text-ink-muted hover:text-ink"
 					summary={t("ui.chat.session_spend.popup.details")}
-					chevron="inline"
+					chevronClassName="text-ink-muted"
 					trailing={action}
 				/>
 			) : (
@@ -215,12 +263,22 @@ export function SessionCostPopover({
 	heldNote,
 	onViewUsage,
 }: Props) {
-	const [mode, setMode] = useState<"hover" | "crossing" | "active" | null>(
-		null,
-	);
+	const [mode, setMode] = useState<
+		"waiting" | "hover" | "crossing" | "active" | null
+	>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
 	const usage = useRef<HTMLButtonElement>(null);
+	// Only a pointer preview waits for intent. Leaving or activating the
+	// trigger cancels the wait; crossing back from the panel never restarts it.
+	useEffect(() => {
+		if (mode !== "waiting") return;
+		const timer = window.setTimeout(
+			() => setMode((current) => (current === "waiting" ? "hover" : current)),
+			TOOLTIP_DELAY_MS,
+		);
+		return () => window.clearTimeout(timer);
+	}, [mode]);
 	// Even at zero offset a diagonal to the footer can leave the side of a
 	// short readout before reaching the panel. Match HoverCard's 180 ms grace
 	// (native 1px steps, n=9: median 31 ms, max 100 ms). Only bridge the
@@ -231,9 +289,19 @@ export function SessionCostPopover({
 		return () => window.clearTimeout(timer);
 	}, [mode]);
 	const enter = ({ pointerType }: PointerEvent) => {
-		if (pointerType !== "touch" && mode !== "active") setMode("hover");
+		if (pointerType === "touch") return;
+		setMode((current) => {
+			if (current === null) return "waiting";
+			return current === "crossing" ? "hover" : current;
+		});
 	};
 	const leave = ({ relatedTarget, clientX, clientY }: PointerEvent) => {
+		// React can batch both ends of a sweep before the first render. Cancel
+		// the queued wait as well, without undoing a click that has pinned it.
+		if (mode === null || mode === "waiting") {
+			setMode((current) => (current === "waiting" ? null : current));
+			return;
+		}
 		if (mode !== "hover") return;
 		if (
 			relatedTarget instanceof Node &&
@@ -257,7 +325,7 @@ export function SessionCostPopover({
 			ref={usage}
 			variant="ghost"
 			size="sm"
-			className="ms-auto h-auto min-h-7 shrink-0 max-w-[60%] whitespace-normal text-accent"
+			className="ms-auto h-auto min-h-7 shrink-0 max-w-[60%] whitespace-normal text-start text-accent"
 			onClick={() => {
 				// The dispatcher remembers the focused invoker. Give it the durable
 				// trigger, not a button that disappears when the dialog opens.
@@ -272,7 +340,7 @@ export function SessionCostPopover({
 	);
 	return (
 		<Popover
-			open={mode !== null}
+			open={mode !== null && mode !== "waiting"}
 			onOpenChange={(open) => setMode(open ? "active" : null)}
 		>
 			<PopoverTrigger

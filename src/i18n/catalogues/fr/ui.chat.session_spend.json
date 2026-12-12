@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "Une partie de l’utilisation n’a pas pu être chiffrée.",
 	"ui.chat.session_spend.popup.subscription": "Inclus dans l’abonnement",
 	"ui.chat.session_spend.popup.title": "Valeur estimée de l’utilisation",
+	"ui.chat.session_spend.popup.tools": "Dont {amount} pour les outils et services",
+	"ui.chat.session_spend.popup.tools_unpriced": "Outils et services : tarif indisponible",
 	"ui.chat.session_spend.popup.trigger": "Valeur estimée de l’utilisation : {amount}",
 	"ui.chat.session_spend.popup.unknown": "Mode de paiement inconnu",
 	"ui.chat.session_spend.popup.unpriced": "Tarif indisponible",

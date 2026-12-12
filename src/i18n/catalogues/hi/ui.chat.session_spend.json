@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "उपयोग के एक हिस्से की कीमत नहीं निकाली जा सकी।",
 	"ui.chat.session_spend.popup.subscription": "सब्सक्रिप्शन में शामिल",
 	"ui.chat.session_spend.popup.title": "उपयोग का अनुमानित मूल्य",
+	"ui.chat.session_spend.popup.tools": "इसमें टूल और सेवाओं का हिस्सा {amount} है",
+	"ui.chat.session_spend.popup.tools_unpriced": "टूल और सेवाएँ: कीमत उपलब्ध नहीं",
 	"ui.chat.session_spend.popup.trigger": "उपयोग का अनुमानित मूल्य: {amount}",
 	"ui.chat.session_spend.popup.unknown": "भुगतान का तरीका अज्ञात",
 	"ui.chat.session_spend.popup.unpriced": "कीमत उपलब्ध नहीं",

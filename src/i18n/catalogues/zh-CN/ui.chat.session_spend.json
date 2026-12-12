@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "部分用量无法估价。",
 	"ui.chat.session_spend.popup.subscription": "订阅已包含",
 	"ui.chat.session_spend.popup.title": "用量折合金额（估算）",
+	"ui.chat.session_spend.popup.tools": "其中工具和服务合计{amount}",
+	"ui.chat.session_spend.popup.tools_unpriced": "工具和服务：暂无价格",
 	"ui.chat.session_spend.popup.trigger": "用量折合金额（估算）：{amount}",
 	"ui.chat.session_spend.popup.unknown": "付款方式未知",
 	"ui.chat.session_spend.popup.unpriced": "暂无价格",

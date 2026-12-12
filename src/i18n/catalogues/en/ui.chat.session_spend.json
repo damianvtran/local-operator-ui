@@ -29,6 +29,8 @@
 	"ui.chat.session_spend.popup.partial": "Some usage couldn’t be priced.",
 	"ui.chat.session_spend.popup.subscription": "Covered by subscription",
 	"ui.chat.session_spend.popup.title": "Estimated usage value",
+	"ui.chat.session_spend.popup.tools": "Includes {amount} in tools and services",
+	"ui.chat.session_spend.popup.tools_unpriced": "Tools and services: price unavailable",
 	"ui.chat.session_spend.popup.trigger": "Estimated usage value: {amount}",
 	"ui.chat.session_spend.popup.unknown": "Payment source unknown",
 	"ui.chat.session_spend.popup.unpriced": "Price unavailable",

@@ -210,6 +210,20 @@
 		"role": "Session usage popover",
 		"tone": "Short and plain"
 	},
+	"ui.chat.session_spend.popup.tools": {
+		"note": "One subtotal for search, images and other tools and services. Already part of the estimated usage value, not an extra charge or a credit deduction. Breakdown shows individual categories.",
+		"placeholders": {
+			"amount": "Preformatted, directionally isolated USD value, possibly prefixed with ≥. Keep intact."
+		},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
+	"ui.chat.session_spend.popup.tools_unpriced": {
+		"note": "Shown instead of the tools and services subtotal when none of that usage could be priced. Other session usage may still have a price.",
+		"placeholders": {},
+		"role": "Session usage popover",
+		"tone": "Short and plain"
+	},
 	"ui.chat.session_spend.popup.trigger": {
 		"note": "Accessible name of the session cost button; amount can include a lower-bound sign or be unavailable.",
 		"placeholders": {
