@@ -1,12 +1,16 @@
+import { useFileBlobUrl } from "@shared/hooks/use-file-blob-url";
 import { cn } from "@shared/lib/utils";
-import type { FC } from "react";
+import { type FC, useState } from "react";
+import type { ExtraProps } from "react-markdown";
 import { useCanvasPane } from "../utils/canvas-pane";
+import { mimeTypeForPath } from "../utils/file-kind";
 import {
 	barePath,
 	classifyImageSource,
 	hasImageActions,
 } from "../utils/image-actions";
 import { openLocalTarget } from "../utils/link-open";
+import { localImagePathFor } from "../utils/markdown-image-path";
 import { ImageActionsMenu } from "./image-actions-menu";
 
 /**
@@ -15,7 +19,7 @@ import { ImageActionsMenu } from "./image-actions-menu";
  *
  * WHY A COMPONENT RATHER THAN THE LIBRARY'S OWN `<img>`: the operator's ask is
  * that hovering an image offers its actions, and markdown images were the one
- * surface react-markdown owned outright — `MARKDOWN_COMPONENTS` has no `img`
+ * surface react-markdown owned outright — `MARKDOWN_COMPONENTS` had no `img`
  * entry, so an agent that wrote `![shot](/tmp/a.png)` produced a bare `<img>`
  * with no way to open, copy or reveal what it names (the sibling gap the
  * linkifier closed for paths in prose).
@@ -48,18 +52,68 @@ import { ImageActionsMenu } from "./image-actions-menu";
  * the pointer and the painter at rest, back on hover or keyboard focus, and kept
  * while the menu is open (the `has-[[aria-expanded=true]]` pair).
  */
-export const MarkdownImage: FC<{
-	src?: string;
+type ImageProps = {
 	alt?: string;
 	title?: string;
 	className?: string;
-}> = ({ src, alt, title, className }) => {
+};
+
+const FILE_SCHEME = /^file:/i;
+
+export const MarkdownImage: FC<ImageProps & ExtraProps & { src?: string }> = ({
+	node,
+	src,
+	alt,
+	title,
+	className,
+}) => {
+	const props = { alt, title, className };
+	const path = localImagePathFor(node);
+	if (path) {
+		// A replacement must never inherit an earlier path's blob or decode verdict.
+		return <LocalImage key={path} path={path} {...props} />;
+	}
+	if (!src || FILE_SCHEME.test(src)) return alt ?? null;
+	return <ImageWithActions source={src} src={src} {...props} />;
+};
+
+const LocalImage: FC<ImageProps & { path: string }> = ({ path, ...props }) => {
+	const { url } = useFileBlobUrl(path, {
+		mimeType: mimeTypeForPath(path),
+		heifPreview: "viewer",
+	});
+	const [decoded, setDecoded] = useState<boolean | null>(null);
+	if (!url || decoded === false) return props.alt ?? null;
+	// A successful read can still be a corrupt image. Keep the alt text until
+	// Chromium can paint the blob; never offer actions for a failed decode.
+	return (
+		<>
+			{!decoded && props.alt}
+			<ImageWithActions
+				{...props}
+				source={path}
+				src={url}
+				pending={!decoded}
+				onLoad={() => setDecoded(true)}
+				onError={() => setDecoded(false)}
+			/>
+		</>
+	);
+};
+
+const ImageWithActions: FC<
+	ImageProps & {
+		source: string;
+		src: string;
+		pending?: boolean;
+		onLoad?: () => void;
+		onError?: () => void;
+	}
+> = ({ source, src, alt, title, className, pending, onLoad, onError }) => {
 	const pane = useCanvasPane();
-	const source = src ?? "";
 	const kind = classifyImageSource(source);
 
-	// A relative source, or an empty one: untouched, exactly as the library
-	// rendered it before this component existed.
+	// Relative sources retain the library's normal browser resolution.
 	if (kind === "other") {
 		return <img src={src} alt={alt} title={title} className={className} />;
 	}
@@ -68,9 +122,19 @@ export const MarkdownImage: FC<{
 	const showMenu = hasImageActions(kind, { canShowInCanvas, source });
 
 	return (
-		<span className={cn("group/mdimg relative inline-block max-w-full")}>
-			<img src={src} alt={alt} title={title} className={className} />
-			{showMenu && (
+		<span
+			hidden={pending}
+			className={cn("group/mdimg relative inline-block max-w-full")}
+		>
+			<img
+				src={src}
+				alt={alt}
+				title={title}
+				className={className}
+				onLoad={onLoad}
+				onError={onError}
+			/>
+			{!pending && showMenu && (
 				<span
 					// Named for the rigs and tests the way `data-fold-media` is: what is
 					// asserted is the STATE (a markdown image with actions), not the
