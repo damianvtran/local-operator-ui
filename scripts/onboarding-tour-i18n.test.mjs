@@ -1726,6 +1726,49 @@ test("the hook reports a missing target only as skipped and a late target once s
 	}
 });
 
+test("both Hub hops select Agents even when Teams mounts after the hop", async () => {
+	for (const [from, direction, to] of [
+		["navigate-agent-hub", "next", "agent-hub-view"],
+		["upload-agent-hub", "back", "download-agent"],
+	]) {
+		const skipped = [];
+		const steps = mod.createTourSteps((id) => skipped.push(id));
+		const target = document.querySelector(
+			steps.find((step) => step.id === to).attachTo.element,
+		);
+		target.remove();
+		const tab = document.createElement("button");
+		tab.dataset.testid = "agent-hub-view-agents";
+		tab.setAttribute("aria-selected", "false");
+		// As in Radix automatic tabs, the panel only mounts on focus.
+		tab.onfocus = () => {
+			tab.setAttribute("aria-selected", "true");
+			document.body.appendChild(target);
+		};
+		const tour = new mod.Shepherd.Tour({ useModalOverlay: true });
+		tour.addSteps(steps);
+		try {
+			tour.start();
+			await tick();
+			tour.show(from);
+			await tick();
+			tour[direction]();
+			assert.equal(tour.getCurrentStep()?.id, to);
+			document.body.appendChild(tab);
+			assert.ok(
+				await waitFor(() => shownStepElement()?.dataset.shepherdStepId === to),
+				to,
+			);
+			assert.equal(tab.getAttribute("aria-selected"), "true");
+			assert.deepEqual(skipped, []);
+		} finally {
+			tour.cancel();
+			tab.remove();
+			if (!target.isConnected) document.body.appendChild(target);
+		}
+	}
+});
+
 /*
  * UX round 1, U7: a target that paints AFTER the hop's fixed 500 ms wait is
  * waited for (up to TOUR_TARGET_WAIT_MS), not skipped for good.

@@ -10838,6 +10838,8 @@ export type MessageParams = {
 	"ui.hub.subscriptions.subscribe_description_blocked_unsourced": undefined;
 	"ui.hub.subscriptions.subscribe_description_unsourced": undefined;
 	"ui.hub.subscriptions.unsupported": undefined;
+	"ui.hub.pages.agent.details": undefined;
+	"ui.hub.pages.agent.preview": { name: string };
 	"ui.hub.pages.browse_aria": undefined;
 	"ui.hub.pages.card.get": undefined;
 	"ui.hub.pages.card.updated": { when: string };
@@ -10895,6 +10897,17 @@ export type MessageParams = {
 	"ui.hub.pages.status.teams_scope": { scope: string };
 	"ui.hub.pages.tab.agents": undefined;
 	"ui.hub.pages.tab.teams": undefined;
+	"ui.hub.pages.teams.add": undefined;
+	"ui.hub.pages.teams.add_failed": undefined;
+	"ui.hub.pages.teams.add_named": { name: string };
+	"ui.hub.pages.teams.add_sign_in": undefined;
+	"ui.hub.pages.teams.added": { name: string };
+	"ui.hub.pages.teams.adding": undefined;
+	"ui.hub.pages.teams.more": undefined;
+	"ui.hub.pages.teams.page_only": undefined;
+	"ui.hub.pages.teams.recommended": undefined;
+	"ui.hub.pages.teams.search": undefined;
+	"ui.hub.pages.teams.sign_in": undefined;
 	"ui.hub.pages.updating": undefined;
 	"ui.hub.pages.viewer_unknown": undefined;
 	"ui.hub.taxonomy.all": undefined;

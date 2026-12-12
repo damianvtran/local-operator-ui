@@ -6,13 +6,11 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import type { Agent } from "@shared/api/radient/types";
-import { PageHeader } from "@shared/components/common/page-header";
 import {
 	Alert,
 	AlertDescription,
 	AlertTitle,
 	Button,
-	Input,
 	Select,
 	SelectContent,
 	SelectItem,
@@ -34,11 +32,12 @@ import { openConsolePage } from "@shared/utils/radient-account-copy";
 import { Building2, Globe } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { openSettings } from "../settings/settings-dialog-store";
 import { AgentCardContainer } from "./components/agent-card-container";
-import { AgentCategoriesSidebar } from "./components/agent-categories-sidebar";
+import { AgentCategorySelect } from "./components/agent-categories-sidebar";
 import { categoryEntry } from "./components/agent-tags-and-categories";
+import { DirectorySearch, galleryGrid } from "./components/hub-directory";
 import { HubPager } from "./components/hub-pager";
 import { HubSkillsLibrary } from "./components/hub-skills-library";
 import { OrgTeamSubscription } from "./components/org-team-subscription";
@@ -174,89 +173,53 @@ const VIEW_TAB_IDS: Record<HubView, string> = {
 };
 const VIEW_PANEL_ID = "agent-hub-view-panel";
 
-/**
- * The placeholder card, at the SETTLED card's own geometry.
- *
- * It is a placeholder of the shape that is coming, which only works if the
- * shape is the one that arrives: an earlier version drew a title and three
- * text lines and then jumped to the footer, omitting the tag row and the author
- * line that make a settled card 37px taller, so every first paint moved the
- * grid twice — the first row down, then each row growing (design round 1, D1:
- * placeholder box 220px against the settled card's 257px, row pitch 248 against
- * 283). The blocks below mirror `AgentCard`'s own: same `p-4`, same `gap-2`,
- * title, three clamped description lines, the tag group and author line where
- * the card's `mt-auto` group puts them, then the same divider above the same
- * footer with the counters and the action in their real sizes.
- *
- * THE TAG GROUP IS TWO ROWS, because the settled card's is. `AgentCard`'s
- * `flex-wrap` group wraps on every record this hub serves and at both widths
- * the grid gives it — 306px cards in the four-column grid and 292px under
- * `narrow-columns` — so the placeholder was drawing a 20px group where the card
- * draws 50px (two 22px pill rows and the group's own `gap-1.5`), measured as a
- * 225-228px box against the settled 259-263px and a 249-250px pitch against
- * 282-285 in all twelve themes (design round 2, D1). Two explicit rows of
- * `min-h-5.5` — the pill's own floor — are that 50px in every theme, and unlike
- * three chips long enough to wrap in a `flex-wrap` group they do not depend on
- * the column width the grid happens to hand them, so the box holds whatever the
- * window is. The title takes `h-5.5` for the same reason: `text-heading`'s line
- * box is 22.4px, not the 20px an `h-5` block stands in with.
- *
- * Six of them, which is what a grid at the hub's narrowest supported column
- * shows; the count is a deliberate choice of its own and not this comment's
- * subject.
- */
-const AgentCardSkeleton: React.FC = () => (
-	<div className="flex h-full flex-col overflow-hidden rounded-md bg-surface">
-		<div className="flex min-h-0 flex-1 flex-col gap-2 p-4">
-			<Skeleton className="h-5.5 w-2/3" />
-			<Skeleton className="h-3.5 w-full" />
-			<Skeleton className="h-3.5 w-full" />
-			<Skeleton className="h-3.5 w-1/2" />
-			{/* The `mt-auto` group: tag rows, then the author line. */}
-			<div className="mt-auto flex flex-col gap-2 pt-2">
-				<div className="flex flex-col gap-1.5">
-					<div className="flex items-center gap-1.5">
-						<Skeleton className="h-5.5 w-24" />
-						<Skeleton className="h-5.5 w-20" />
-					</div>
-					<div className="flex items-center gap-1.5">
-						<Skeleton className="h-5.5 w-24" />
-					</div>
-				</div>
-				{/*
-				 * `h-4.5` rather than `h-4`: the author line stands in for a
-				 * `text-meta` line box, which is 17.4px, and this is the step that
-				 * keeps the whole card on the settled height rather than 2.3px under
-				 * it (`h-4`) or 2.7px over (`h-5`).
-				 */}
-				<Skeleton className="h-4.5 w-32" />
-			</div>
-		</div>
-		{/* The settled card's own footer: same divider, same padding, same sizes. */}
-		<div className="flex items-center gap-2 border-t border-hairline px-3 py-2">
-			<Skeleton className="size-4" />
-			<Skeleton className="h-4 w-6" />
-			<Skeleton className="size-4" />
-			<Skeleton className="h-4 w-6" />
-			<Skeleton className="ms-auto h-7 w-16" />
-		</div>
+const AgentRowSkeleton = () => (
+	<div className="flex flex-col gap-1 py-3 ps-7 pe-2">
+		<Skeleton className="h-5 w-1/3" />
+		<Skeleton className="h-5 w-3/4" />
+		<Skeleton className="h-4 w-1/2" />
 	</div>
 );
 
-/**
- * Renders the Agent Hub page, displaying a marketplace of public agents.
- */
-export const AgentHubPage: React.FC = () => {
+// Only the history entry that opened a detail should remember a search. In
+// particular, don't put private query text in a URL or a global preference.
+type BrowseSnapshot = {
+	accountId: string | undefined;
+	scope: string;
+	page: number;
+	selectedCategory: string | null;
+	searchText: string;
+	searchScope: (typeof SEARCH_SCOPES)[number]["value"];
+	sortValue: string;
+	seenCategories: string[];
+	agentId: string;
+	expanded: boolean;
+	scrollTop: number;
+};
+
+export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
+	initialView = "teams",
+}) => {
 	const navigate = useNavigate();
 	const { isAuthenticated } = useRadientAuth();
 	const { accountId, token: authorityToken } = useObservedRadientAuthority();
-	const [page, setPage] = useState(1);
-	const [perPage] = useState(12); // Adjust items per page as needed
-	const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-	const [searchText, setSearchText] = useState("");
-	const [searchScope, setSearchScope] =
-		useState<(typeof SEARCH_SCOPES)[number]["value"]>("name");
-	const [sortValue, setSortValue] = useState(SORT_OPTIONS[0].value);
+	const location = useLocation();
+	const [saved] = useState<BrowseSnapshot | undefined>(() => {
+		const entry: BrowseSnapshot | undefined = location.state?.hubBrowse;
+		return entry && entry.accountId === accountId ? entry : undefined;
+	});
+	const [page, setPage] = useState(saved?.page ?? 1);
+	const perPage = 12;
+	const [selectedCategory, setSelectedCategory] = useState<string | null>(
+		saved?.selectedCategory ?? null,
+	);
+	const [searchText, setSearchText] = useState(saved?.searchText ?? "");
+	const [searchScope, setSearchScope] = useState<BrowseSnapshot["searchScope"]>(
+		saved?.searchScope ?? "name",
+	);
+	const [sortValue, setSortValue] = useState(
+		saved?.sortValue ?? SORT_OPTIONS[0].value,
+	);
 	/*
 	 * WHICH NAMESPACE THE HUB IS SHOWING: the public hub, or one organization's
 	 * private workspace (design §8.4). The value is a tenant id, or the sentinel
@@ -264,22 +227,44 @@ export const AgentHubPage: React.FC = () => {
 	 * the list registers under and the route it is read from, so a second copy of
 	 * "which org" anywhere on this page is a second place for them to disagree.
 	 */
-	const [scope, setScope] = useState<string>(PUBLIC_SCOPE);
-	const [requestedView, setView] = useState<HubView>("agents");
+	const [scope, setScope] = useState<string>(saved?.scope ?? PUBLIC_SCOPE);
+	const [requestedView, setView] = useState<HubView>(
+		saved || location.state?.hubView === "agents" ? "agents" : initialView,
+	);
 	useI18nLocale();
-	/*
-	 * Categories seen on the hub, so the rail does not empty itself.
-	 *
-	 * The rail lists what the records carry, and a filtered result only carries
-	 * the category that was selected — so a rail rebuilt from each response
-	 * would leave one row and no way back. Everything the hub has shown stays on
-	 * the rail; nothing it has never carried ever appears on it.
-	 */
-	const [seenCategories, setSeenCategories] = useState<string[]>([]);
+	// Retain the categories seen across pages, even when filtering narrows the result.
+	const [seenCategories, setSeenCategories] = useState<string[]>(
+		saved?.seenCategories ?? [],
+	);
+	const scroller = useRef<HTMLDivElement>(null);
+	const restore = useRef(saved);
+	const openDetails = (agentId: string, expanded: boolean) => {
+		const hubBrowse: BrowseSnapshot = {
+			accountId,
+			scope,
+			page,
+			selectedCategory,
+			searchText,
+			searchScope,
+			sortValue,
+			seenCategories,
+			agentId,
+			expanded,
+			scrollTop: scroller.current?.scrollTop ?? 0,
+		};
+		// Both the app Back button and native history now revisit the same list entry.
+		navigate(location.pathname, { replace: true, state: { hubBrowse } });
+		navigate(`/agent-hub/${agentId}`, { state: { fromHub: true } });
+	};
 
 	// The box stays bound to `searchText` so typing never lags; only the request
 	// waits for the caret to settle.
-	const debouncedSearch = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
+	// Bind the debounced term to its source: an in-flight private search must
+	// not become the first public request when switching scopes.
+	const search = useMemo(() => ({ scope, searchText }), [scope, searchText]);
+	const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
+	const debouncedSearch =
+		settledSearch.scope === scope ? settledSearch.searchText : "";
 
 	const sort =
 		SORT_OPTIONS.find((option) => option.value === sortValue) ??
@@ -351,8 +336,14 @@ export const AgentHubPage: React.FC = () => {
 	useEffect(() => {
 		// A skill draft may contain private-source intent. Loss of access is
 		// never permission to change its destination to Public or erase typing.
-		if (!scopeIsAvailable && view !== "skills") setScope(PUBLIC_SCOPE);
-	}, [scopeIsAvailable, view]);
+		if (!scopeIsAvailable && view !== "skills" && !membershipsQuery.isLoading) {
+			setScope(PUBLIC_SCOPE);
+			setPage(1);
+			setSelectedCategory(null);
+			setSeenCategories([]);
+			setSearchText("");
+		}
+	}, [scopeIsAvailable, view, membershipsQuery.isLoading]);
 
 	const activeOrg =
 		scope === PUBLIC_SCOPE
@@ -511,6 +502,8 @@ export const AgentHubPage: React.FC = () => {
 		refetch,
 		pagination,
 	} = usePublicAgentsQuery({
+		// Never replay a private search against Public during a cold membership read.
+		enabled: scopeIsAvailable,
 		page,
 		perPage,
 		categories: selectedCategory ? [selectedCategory] : undefined,
@@ -547,7 +540,21 @@ export const AgentHubPage: React.FC = () => {
 	 */
 	const agents: Agent[] = listedAgents ?? [];
 	const isRefreshing = isFetching && agentsData !== undefined;
-
+	useEffect(() => {
+		const previous = restore.current;
+		const list = scroller.current;
+		if (!previous || !list || view !== "agents" || !agentsData) return;
+		restore.current = undefined;
+		list.scrollTop = previous.scrollTop;
+		const row = Array.from(
+			list.querySelectorAll<HTMLElement>("[data-agent-id]"),
+		).find((node) => node.dataset.agentId === previous.agentId);
+		row
+			?.querySelector<HTMLButtonElement>(
+				'[data-testid="agent-hub-full-details"]',
+			)
+			?.focus({ preventScroll: true });
+	}, [agentsData, view]);
 	/*
 	 * ONE status read for the page.
 	 *
@@ -713,8 +720,12 @@ export const AgentHubPage: React.FC = () => {
 	 * not the agents they had left.
 	 */
 	const handleHubScopeChange = (value: string) => {
+		if (value === scope) return;
 		setScope(value);
 		setPage(1);
+		setSearchText("");
+		setSelectedCategory(null);
+		setSeenCategories([]);
 	};
 
 	const scopeChips = useRef(new Map<string, HTMLButtonElement>());
@@ -763,17 +774,10 @@ export const AgentHubPage: React.FC = () => {
 			? t("ui.hub.pages.status.count.teams", { count, scope: scopePhrase })
 			: t("ui.hub.pages.status.count.agents", { count, scope: scopePhrase });
 	let statusSentence: string;
-	if (view === "skills") {
-		statusSentence = "\u00a0"; // The sibling owns its source/count/loading line.
+	if (view === "skills" || (view === "teams" && !orgScopeId)) {
+		statusSentence = ""; // These directories announce their own loading and result states.
 	} else if (view === "teams") {
-		/*
-		 * The PUBLIC Teams view says nothing here: the catalogue's own line names
-		 * what it loaded and how much of it the search covers, and a second count
-		 * over the same rows restated it (design round 1, D4, on the panel this
-		 * replaced). A non-breaking space, not "", so the line keeps its box (D1).
-		 */
-		if (!orgScopeId) statusSentence = "\u00a0";
-		else if (teamsQuery.isLoading)
+		if (teamsQuery.isLoading)
 			statusSentence = t("ui.hub.pages.status.loading_teams");
 		else if (teamsTabCount !== null)
 			statusSentence = countPhrase(teamsTabCount, "team");
@@ -794,11 +798,10 @@ export const AgentHubPage: React.FC = () => {
 			scope: scopePhrase,
 		});
 	}
-
 	return (
-		<div className="flex h-full flex-col p-6">
-			<PageHeader variant="compact" title={t("ui.hub.pages.header.title")} />
-			<div className="flex min-h-0 flex-1 flex-col gap-4">
+		<div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-4 sm:px-6">
+			<h1 className="sr-only">{t("ui.hub.pages.header.title")}</h1>
+			<div className="flex min-h-0 flex-1 flex-col gap-3">
 				{/*
 				 * The CAPABILITY notice, in the scope row's own place: without
 				 * `radient_org` there is no scope to offer, and the reader is owed the
@@ -833,32 +836,7 @@ export const AgentHubPage: React.FC = () => {
 						<AlertDescription>{orgNotice}</AlertDescription>
 					</Alert>
 				)}
-				{/*
-				 * THE BROWSE BAR: what the hub is showing OF (Agents | Teams) and WHOSE (the
-				 * public hub or one organization), above the fold and outside every gate.
-				 *
-				 * It replaces a "Showing [select]" row that hid the scope behind a click and
-				 * a roster that hid the teams behind a scroll. Both are now controls on
-				 * screen from the first paint, each with the count that says what is behind
-				 * it (operator report, 2026-09-29).
-				 *
-				 * It spans the page rather than the content column, so it does not move
-				 * sideways when the category rail comes and goes with the view - a control
-				 * that shifts under the pointer as you press it is the failure the D1
-				 * reflow rounds were about.
-				 *
-				 * THE SCOPE GROUP IS PINNED TO THE FAR EDGE (`ms-auto`, the inline end), not set after the
-				 * tabs. Sitting beside them, it moved 6px whenever a tab count changed width
-				 * ("Agents 30" to "Agents 6", "Teams" gaining a count) - under the pointer
-				 * that had just pressed the chip (design round 1, D2; agent review m1). At
-				 * the edge nothing to its left can push it, and each count also holds a
-				 * two-digit slot so the tab itself does not breathe.
-				 *
-				 * Outside `browseControlsAreInert` for the old scope row's reason: that gate
-				 * hides the search row when an org has no agents, and a scope control that
-				 * disappeared with the records it scopes would strand the user in an empty
-				 * organization with no way back to the hub.
-				 */}
+				{/* Keep both axes outside empty and error gates, so scope changes never strand a reader. */}
 				<div
 					className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2"
 					data-testid="agent-hub-browse-bar"
@@ -867,8 +845,8 @@ export const AgentHubPage: React.FC = () => {
 						<TabsList aria-label={t("ui.hub.pages.browse_aria")}>
 							{(
 								[
-									"agents",
 									"teams",
+									"agents",
 									...(skillsAvailable ? ["skills" as const] : []),
 								] as HubView[]
 							).map((value) => {
@@ -937,7 +915,10 @@ export const AgentHubPage: React.FC = () => {
 								<legend className="sr-only">
 									{t("ui.hub.pages.scope_legend")}
 								</legend>
-								<div className="flex flex-wrap gap-0.5 rounded-md bg-sunken p-0.5">
+								<div
+									data-glass-well=""
+									className="flex flex-wrap gap-0.5 rounded-md bg-sunken p-0.5"
+								>
 									{[
 										{
 											value: PUBLIC_SCOPE,
@@ -989,697 +970,585 @@ export const AgentHubPage: React.FC = () => {
 					/>
 				)}
 				<TabPanel id={VIEW_PANEL_ID} labelledBy={VIEW_TAB_IDS[view]}>
-					<div className="flex min-h-0 flex-1 flex-row overflow-hidden">
-						{view === "agents" && (
-							<>
-								{/* The category rail is hidden below the first grid breakpoint,
-				    where the cards are already full-width. */}
-								{/*
-								 * A RAIL, NOT A CARD — and it is a PANEL now, because it paints row states.
-								 *
-								 * The selected category carries `rowCurrent` and its neighbours take
-								 * `hover:bg-row-hover`, and both roles are steps of the palette's own
-								 * `surface` (docs/design/row-states-refinement.md § 4). Painted on the
-								 * page's `canvas` — which is what this column left them on — the current
-								 * row's fill measured ΔE00 0.83 on `kanagawaLotus`, and 7 of the 59
-								 * palettes sat under the file's own 2.0 field floor.
-								 *
-								 * That is a REVISION of the reasoning this element carried, and the
-								 * revision is the ground rather than the border: a ninth bordered box
-								 * around the filter list was refused because it carried no information,
-								 * and this is not that — it IS the information the row state is drawn
-								 * against. No border (the cards beside it own those), and `p-2` insets the
-								 * rows the way the app rail's own list does, so the two rails read as the
-								 * same construction.
-								 */}
-								<div
-									className="me-6 hidden w-60 shrink-0 rounded-md bg-surface p-2 md:block"
-									data-glass-region="panel"
-									data-tour-tag="agent-hub-sidebar-container"
+					<div
+						key={`${view}:${scope}`}
+						ref={scroller}
+						data-lo-pane-edge-cues=""
+						className="@container/hub min-h-0 min-w-0 flex-1 overflow-y-auto px-1 pt-1"
+					>
+						{view === "agents" && !browseControlsAreInert && (
+							<div className="mb-3 flex flex-wrap items-center gap-2">
+								<DirectorySearch
+									inputRef={searchRef}
+									value={searchText}
+									onChange={(event) => handleSearchChange(event.target.value)}
+									/*
+									 * ONE placeholder, and it does not name the scope: the segment to its
+									 * right already says which field is searched, and a placeholder
+									 * derived from it was the same sentence twice.
+									 */
+									placeholder={t("ui.hub.pages.search.placeholder")}
+									aria-label={t("ui.hub.pages.search.aria")}
+									data-testid="agent-hub-search"
 								>
-									{/*
-									 * The rail's rows go with `browseControlsAreInert`, but the 240px
-									 * column stays: it is the grid's gutter, so the content column keeps
-									 * the centre it is measured against and the cards do not reflow when
-									 * records land. The heading goes too — a rail labelled "Categories"
-									 * over nothing is the same inert affordance in a different shape.
-									 */}
-									{!browseControlsAreInert && (
-										<AgentCategoriesSidebar
-											selectedCategory={selectedCategory}
-											onSelectCategory={handleSelectCategory}
-											categories={seenCategories}
-										/>
-									)}
-								</div>
-							</>
-						)}
-						<div
-							data-lo-pane-edge-cues=""
-							className="flex min-w-0 flex-1 flex-col overflow-y-auto"
-						>
-							{/*
-							 * The controls row, and its hierarchy.
-							 *
-							 * The scope is a SEGMENT INSIDE the search box's own edge rather than a peer
-							 * trigger beside it. As a separate 32px select at the same 8px gap and the
-							 * same trigger weight as the sort, the row read as three controls of equal
-							 * authority with nothing to say which one qualified the box — and the box's
-							 * scope-derived placeholder restated the scope's own label immediately
-							 * beside it ("Search by agent name" next to "Search name"), so one concept
-							 * appeared twice and only clicking resolved it (design round 1, D4). One
-							 * bordered group with one placeholder, and the sort left as the only
-							 * free-standing control on the right.
-							 *
-							 * The group draws the focus ring for both of its controls, and that is
-							 * deliberate rather than the composer's scoped form: the composer frames a
-							 * toolbar of independent controls, where a box-wide ring points at the wrong
-							 * thing, while these two are the two halves of one field.
-							 */}
-							{view === "agents" && !browseControlsAreInert && (
-								<div className="mb-4 flex flex-wrap items-center gap-2">
-									<div
-										className={cn(
-											"flex min-w-56 flex-1 items-center rounded-sm border border-control bg-surface",
-											"transition-colors duration-fast ease-out-quart",
-											"has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2",
-											"has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2",
-										)}
-									>
-										<Input
-											ref={searchRef}
-											type="search"
-											value={searchText}
-											onChange={(event) =>
-												handleSearchChange(event.target.value)
-											}
-											/*
-											 * ONE placeholder, and it does not name the scope: the segment to its
-											 * right already says which field is searched, and a placeholder
-											 * derived from it was the same sentence twice.
-											 */
-											placeholder={t("ui.hub.pages.search.placeholder")}
-											aria-label={t("ui.hub.pages.search.aria")}
-											className="h-8 min-w-0 flex-1 border-0 bg-transparent outline-none"
-											data-testid="agent-hub-search"
-										/>
-										<Select
-											value={searchScope}
-											onValueChange={handleScopeChange}
-										>
-											<SelectTrigger
-												/*
-												 * Borderless except for the hairline that separates the segment
-												 * from the text: a decorative divider inside one control, not a
-												 * control's own boundary — the group's `border-control` edge is
-												 * that. `w-auto` because the trigger's own variant is full-width.
-												 */
-												className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
-												aria-label={t("ui.hub.pages.search.scope_aria")}
-												data-testid="agent-hub-search-scope"
-											>
-												<SelectValue />
-											</SelectTrigger>
-											<SelectContent>
-												{SEARCH_SCOPES.map((scope) => (
-													<SelectItem key={scope.value} value={scope.value}>
-														{t(scope.label)}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-									<Select value={sortValue} onValueChange={setSortValue}>
+									<Select value={searchScope} onValueChange={handleScopeChange}>
 										<SelectTrigger
-											className="w-48"
-											aria-label={t("ui.hub.pages.sort.aria")}
-											data-testid="agent-hub-sort"
+											/*
+											 * Borderless except for the hairline that separates the segment
+											 * from the text: a decorative divider inside one control, not a
+											 * control's own boundary — the group's `border-control` edge is
+											 * that. `w-auto` because the trigger's own variant is full-width.
+											 */
+											className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
+											aria-label={t("ui.hub.pages.search.scope_aria")}
+											data-testid="agent-hub-search-scope"
 										>
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
-											{SORT_OPTIONS.map((option) => (
-												<SelectItem key={option.value} value={option.value}>
-													{t(option.label)}
+											{SEARCH_SCOPES.map((scope) => (
+												<SelectItem key={scope.value} value={scope.value}>
+													{t(scope.label)}
 												</SelectItem>
 											))}
 										</SelectContent>
 									</Select>
-								</div>
-							)}
-							{/*
-							 * One line for "how many" and "still loading", announced rather
-							 * than animated: a page change that keeps the previous records on
-							 * screen needs something that says they are about to be replaced,
-							 * and `aria-live` is the half a screen reader can hear.
-							 *
-							 * SCOPE-AWARE, and one sentence for both views: it says what is on
-							 * screen AND whose it is ("30 agents in the public hub", "6 agents
-							 * shared with Minerva", "2 teams shared with Minerva"), which is the
-							 * public-versus-organization distinction the card badges only make row
-							 * by row. The Teams roster used to print its own count line; this is
-							 * that line, promoted, so the sentence is said once.
-							 */}
-							<p
-								ref={statusRef}
-								aria-live="polite"
-								className="mb-3 text-meta text-ink-dim"
-								data-testid="agent-hub-status"
-							>
-								{/*
-								 * The line holds its own height from the first paint. It rendered empty
-								 * while loading, which is a line box less of layout - measured as the
-								 * first row of cards landing 17px higher than settled (design round 1,
-								 * D1) - and "Loading agents…" is also the honest thing for a reader
-								 * waiting on the read.
-								 */}
-								{statusSentence}
-								{/*
-								 * `{" "}` rather than `ml-2` alone: the gap is a layout decision, but
-								 * the SPACE is what stops the live region announcing
-								 * "30 agentsUpdating" - the two spans are one sentence. The word sits in a
-								 * span of its own so it is addressable (the page-change story waits on
-								 * it) without becoming a second live region.
-								 */}
-								{view === "agents" && isRefreshing ? (
-									<>
-										{" "}
-										<span data-testid="agent-hub-updating">
-											{t("ui.hub.pages.updating")}
-										</span>
-									</>
-								) : null}
-							</p>
-							{view === "agents" && (
-								<>
-									{/*
-									 * The viewer's own state failed to load, and it is one read for the
-									 * whole page: without this line every card would be the only evidence,
-									 * and twelve cards showing "not liked" is exactly what a failed read
-									 * must not look like. The cards say "unavailable" per control
-									 * (`AgentCard`); this says why, once, and offers the retry the hook
-									 * deliberately does not run on its own.
-									 */}
-									{isAuthenticated && viewerStateFailed && (
-										/*
-										 * `<output>` rather than a `div` with `role="status"`: the element
-										 * carries that role itself, which is the same reason the card's own
-										 * action failure uses it — and the reason a reader measuring the
-										 * `role` ATTRIBUTE sees nothing while the region is still announced.
-										 */
-										<output
-											className="mb-3 flex flex-wrap items-center gap-2 text-meta text-warning"
-											data-testid="agent-hub-status-unknown"
-										>
-											<span>{t("ui.hub.pages.viewer_unknown")}</span>
-											<Button
-												variant="ghost"
-												size="sm"
-												onClick={() => void refetchViewerState()}
-												disabled={viewerStateIsFetching}
-												aria-busy={viewerStateIsFetching}
-											>
-												{viewerStateIsFetching
-													? t("ui.common.actions.retrying")
-													: t("ui.common.actions.retry_again")}
-											</Button>
-										</output>
-									)}
-									{isColdLoading && (
-										<div
-											data-testid="agent-hub-loading"
-											className="grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-6"
-										>
-											{Array.from({ length: 6 }, (_, index) => (
-												// biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity.
-												<AgentCardSkeleton key={index} />
-											))}
-										</div>
-									)}
-									{/*
-									 * The pager's own height, reserved while the page count is unknown.
-									 *
-									 * `HubPager` is 52px tall (`min-h-13`) and absent at one page, so without
-									 * this the settled grid is a bar taller than the placeholder that
-									 * preceded it and the first paint moves a second time (design round 1,
-									 * D1: "no pagination bar once the list lands"). Decorative here, so it
-									 * is hidden from assistive tech rather than announced as a pager.
-									 */}
-									{isColdLoading && pagination === undefined && (
-										<div
-											aria-hidden="true"
-											className="mt-6 flex min-h-13 items-center justify-center"
-											data-testid="agent-hub-pager-placeholder"
-										>
-											<Skeleton className="h-4 w-24" />
-										</div>
-									)}
-									{/*
-									 * A failed read is a sentence and the control that retries it, in
-									 * the surface, in the same voice the card's failed action uses.
-									 * The description is the SHARED backend sentence rather than
-									 * `error.message`, which for a transport failure is the internal
-									 * "Desktop controls could not reach the backend process." — a
-									 * sentence about the app's own plumbing, and the reason this
-									 * component's user-facing fallback was unreachable (UX round 1, U5).
-									 * `backendLoadErrorMessage` is the app's own answer and names the
-									 * server in the user's words.
-									 *
-									 * The LEAD names this surface's scope and no culprit of its own. It
-									 * used to read "The Radient agent catalogue did not answer.", which
-									 * blamed the remote catalogue while the shared diagnosis beside it
-									 * blamed the local server — two causes for one failure the app cannot
-									 * tell apart, and the reader had no way to choose between them
-									 * (design round 2, D2). Every other surface pairs its own scope with
-									 * this same diagnosis, which is what the helper is for; for `unknown`
-									 * the lead is the whole sentence, which is why it must stand alone.
-									 *
-									 * The region is ALWAYS MOUNTED and written into, rather than the
-									 * alert being inserted already carrying its text: a live region that
-									 * is present and empty either side of the press is what makes a retry
-									 * that fails AGAIN announce its outcome, and `sr-only` costs no line
-									 * and no gap while there is nothing to report (UX round 2, U9).
-									 */}
-									<output
-										aria-live="polite"
-										data-testid="agent-hub-outage"
-										className={cn(
-											!isColdLoading && error && !orgRefusal
-												? "block"
-												: "sr-only",
-										)}
+								</DirectorySearch>
+								<AgentCategorySelect
+									selectedCategory={selectedCategory}
+									onSelectCategory={handleSelectCategory}
+									categories={seenCategories}
+								/>
+								<Select
+									value={sortValue}
+									onValueChange={(value) => {
+										setSortValue(value);
+										setPage(1);
+									}}
+								>
+									<SelectTrigger
+										className="w-auto max-w-full"
+										aria-label={t("ui.hub.pages.sort.aria")}
+										data-testid="agent-hub-sort"
 									>
-										{!isColdLoading && error && !orgRefusal && (
-											<Alert
-												variant="danger"
-												className="max-w-2xl"
-												aria-busy={isFetching}
-												data-testid="agent-hub-error"
-											>
-												<AlertTitle>
-													{isAuthenticated
-														? t("ui.hub.pages.load_failed.title")
-														: t("ui.hub.pages.signed_out.title")}
-												</AlertTitle>
-												<AlertDescription>
-													{/*
-													 * A signed-out viewer's failure is NOT an outage, and this surface used
-													 * to paint it as one: `agents.list` answers 409 with no credential, so
-													 * the page said "The hub could not be loaded / The agent list could not
-													 * be loaded" over a retry that re-issues the same unauthenticated read
-													 * and cannot help. Main painted nothing there, so the report was an
-													 * improvement that could not be told apart from a real outage (QA round
-													 * 1, Q2). The diagnosis helper is right for every failure the credential
-													 * is not the story of, which is why it keeps this arm alone.
-													 *
-													 * The retry stays, because here it is not empty: signing in happens on
-													 * another surface, and the read does not necessarily re-run when the user
-													 * comes back to a page whose query is still cached, so this is the control
-													 * that gets them out of the state they signed in to fix.
-													 */}
-													{isAuthenticated
-														? backendLoadErrorMessage(
-																t("ui.hub.pages.list_unreadable"),
-																error,
-															)
-														: t("ui.hub.pages.signed_out.body")}
-												</AlertDescription>
-												{/*
-												 * The retry is a SIBLING of the description, not a child of it:
-												 * `AlertDescription` renders a `<p>`, and a button inside it is a
-												 * block inside a paragraph — invalid nesting React reports and the
-												 * browser silently re-parents. Both of this surface's error
-												 * treatments had it.
-												 *
-												 * It reports its own in-flight state. Measured before this: the
-												 * alert and the button were byte-identical 150ms after the press and
-												 * still identical at 4.5s, while the ledger grew by one request —
-												 * the hub's only recovery control looked dead (UX round 1, U1).
-												 *
-												 * It takes focus back when the press fails again (UX round 2, U9).
-												 */}
-												<div className="mt-2">
-													<Button
-														ref={retryRef}
-														variant="outline"
-														size="sm"
-														onClick={() => {
-															retryPressedRef.current = true;
-															void refetch();
-														}}
-														disabled={isFetching}
-														aria-busy={isFetching}
-													>
-														{isFetching
-															? t("ui.hub.detail.trying")
-															: t("ui.common.actions.retry_again")}
-													</Button>
-												</div>
-											</Alert>
-										)}
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{SORT_OPTIONS.map((option) => (
+											<SelectItem key={option.value} value={option.value}>
+												{t(option.label)}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						)}
+						{/*
+						 * One line for "how many" and "still loading", announced rather
+						 * than animated: a page change that keeps the previous records on
+						 * screen needs something that says they are about to be replaced,
+						 * and `aria-live` is the half a screen reader can hear.
+						 *
+						 * SCOPE-AWARE, and one sentence for both views: it says what is on
+						 * screen AND whose it is ("30 agents in the public hub", "6 agents
+						 * shared with Minerva", "2 teams shared with Minerva"), which is the
+						 * public-versus-organization distinction the card badges only make row
+						 * by row. The Teams roster used to print its own count line; this is
+						 * that line, promoted, so the sentence is said once.
+						 */}
+						<p
+							ref={statusRef}
+							aria-live="polite"
+							className={
+								view === "agents" && (hasFilters || isRefreshing)
+									? "mb-3 text-ink-dim text-meta"
+									: "sr-only"
+							}
+							data-testid="agent-hub-status"
+						>
+							{statusSentence}
+							{/*
+							 * `{" "}` rather than `ml-2` alone: the gap is a layout decision, but
+							 * the SPACE is what stops the live region announcing
+							 * "30 agentsUpdating" - the two spans are one sentence. The word sits in a
+							 * span of its own so it is addressable (the page-change story waits on
+							 * it) without becoming a second live region.
+							 */}
+							{view === "agents" && isRefreshing ? (
+								<>
+									{" "}
+									<span data-testid="agent-hub-updating">
+										{t("ui.hub.pages.updating")}
+									</span>
+								</>
+							) : null}
+						</p>
+						{view === "agents" && (
+							<>
+								{/*
+								 * The viewer's own state failed to load, and it is one read for the
+								 * whole page: without this line every card would be the only evidence,
+								 * and twelve cards showing "not liked" is exactly what a failed read
+								 * must not look like. The cards say "unavailable" per control
+								 * (`AgentCard`); this says why, once, and offers the retry the hook
+								 * deliberately does not run on its own.
+								 */}
+								{isAuthenticated && viewerStateFailed && (
+									/*
+									 * `<output>` rather than a `div` with `role="status"`: the element
+									 * carries that role itself, which is the same reason the card's own
+									 * action failure uses it — and the reason a reader measuring the
+									 * `role` ATTRIBUTE sees nothing while the region is still announced.
+									 */
+									<output
+										className="mb-3 flex flex-wrap items-center gap-2 text-meta text-warning"
+										data-testid="agent-hub-status-unknown"
+									>
+										<span>{t("ui.hub.pages.viewer_unknown")}</span>
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={() => void refetchViewerState()}
+											disabled={viewerStateIsFetching}
+											aria-busy={viewerStateIsFetching}
+										>
+											{viewerStateIsFetching
+												? t("ui.common.actions.retrying")
+												: t("ui.common.actions.retry_again")}
+										</Button>
 									</output>
-									{/*
-									 * THE ORG'S OWN REFUSAL, which is a state of this surface rather than a
-									 * failure of it (design §8.4: "empty/revoked states render as 'no access'
-									 * per plan status, not as errors").
-									 *
-									 * The three frozen codes (§2.2) are what separates it from the outage arm
-									 * above, and the distinction is not cosmetic: a lapsed plan is retried into
-									 * the same answer, and rendering it as "The hub could not be loaded" over a
-									 * Try again sends the user to do the one thing that cannot work.
-									 *
-									 * A `warning` rather than `danger`: nothing about the user's own agent or
-									 * account is broken — an authority or a subscription outside this window is
-									 * what has to change — and the accent budget has no call for an alarm here.
-									 * The retry is kept for the plan arm only, where it is not empty: an owner
-									 * can activate the plan on the console and come back to a page whose query is
-									 * still cached, so this is the control that gets them out of the state they
-									 * went to fix (the outage arm's own reasoning).
-									 */}
-									{!isColdLoading && orgRefusal && activeOrg && (
+								)}
+								{isColdLoading && (
+									<div data-testid="agent-hub-loading" aria-hidden="true">
+										{Array.from({ length: 6 }, (_, index) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity.
+											<AgentRowSkeleton key={index} />
+										))}
+									</div>
+								)}
+								{/*
+								 * The pager's own height, reserved while the page count is unknown.
+								 *
+								 * `HubPager` is 52px tall (`min-h-13`) and absent at one page, so without
+								 * this the settled grid is a bar taller than the placeholder that
+								 * preceded it and the first paint moves a second time (design round 1,
+								 * D1: "no pagination bar once the list lands"). Decorative here, so it
+								 * is hidden from assistive tech rather than announced as a pager.
+								 */}
+								{isColdLoading && pagination === undefined && (
+									<div
+										aria-hidden="true"
+										className="mt-6 flex min-h-13 items-center justify-center"
+										data-testid="agent-hub-pager-placeholder"
+									>
+										<Skeleton className="h-4 w-24" />
+									</div>
+								)}
+								{/*
+								 * A failed read is a sentence and the control that retries it, in
+								 * the surface, in the same voice the card's failed action uses.
+								 * The description is the SHARED backend sentence rather than
+								 * `error.message`, which for a transport failure is the internal
+								 * "Desktop controls could not reach the backend process." — a
+								 * sentence about the app's own plumbing, and the reason this
+								 * component's user-facing fallback was unreachable (UX round 1, U5).
+								 * `backendLoadErrorMessage` is the app's own answer and names the
+								 * server in the user's words.
+								 *
+								 * The LEAD names this surface's scope and no culprit of its own. It
+								 * used to read "The Radient agent catalogue did not answer.", which
+								 * blamed the remote catalogue while the shared diagnosis beside it
+								 * blamed the local server — two causes for one failure the app cannot
+								 * tell apart, and the reader had no way to choose between them
+								 * (design round 2, D2). Every other surface pairs its own scope with
+								 * this same diagnosis, which is what the helper is for; for `unknown`
+								 * the lead is the whole sentence, which is why it must stand alone.
+								 *
+								 * The region is ALWAYS MOUNTED and written into, rather than the
+								 * alert being inserted already carrying its text: a live region that
+								 * is present and empty either side of the press is what makes a retry
+								 * that fails AGAIN announce its outcome, and `sr-only` costs no line
+								 * and no gap while there is nothing to report (UX round 2, U9).
+								 */}
+								<output
+									aria-live="polite"
+									data-testid="agent-hub-outage"
+									className={cn(
+										!isColdLoading && error && !orgRefusal
+											? "block"
+											: "sr-only",
+									)}
+								>
+									{!isColdLoading && error && !orgRefusal && (
 										<Alert
-											variant="warning"
+											variant="danger"
 											className="max-w-2xl"
-											data-testid="agent-hub-org-no-access"
+											aria-busy={isFetching}
+											data-testid="agent-hub-error"
 										>
 											<AlertTitle>
-												{orgRefusal === "plan"
-													? t("ui.hub.pages.org.plan_headline")
-													: t("ui.hub.pages.org.no_access_headline")}
+												{isAuthenticated
+													? t("ui.hub.pages.load_failed.title")
+													: t("ui.hub.pages.signed_out.title")}
 											</AlertTitle>
 											<AlertDescription>
-												{orgRefusal === "plan"
-													? t("ui.hub.pages.org.plan_body", {
-															org:
-																orgName ?? t("ui.hub.pages.scope.org_unnamed"),
-														})
-													: t("ui.hub.pages.org.no_access_body", {
-															org:
-																orgName ??
-																t("ui.hub.pages.org.that_organization"),
-														})}
+												{/*
+												 * A signed-out viewer's failure is NOT an outage, and this surface used
+												 * to paint it as one: `agents.list` answers 409 with no credential, so
+												 * the page said "The hub could not be loaded / The agent list could not
+												 * be loaded" over a retry that re-issues the same unauthenticated read
+												 * and cannot help. Main painted nothing there, so the report was an
+												 * improvement that could not be told apart from a real outage (QA round
+												 * 1, Q2). The diagnosis helper is right for every failure the credential
+												 * is not the story of, which is why it keeps this arm alone.
+												 *
+												 * The retry stays, because here it is not empty: signing in happens on
+												 * another surface, and the read does not necessarily re-run when the user
+												 * comes back to a page whose query is still cached, so this is the control
+												 * that gets them out of the state they signed in to fix.
+												 */}
+												{isAuthenticated
+													? backendLoadErrorMessage(
+															t("ui.hub.pages.list_unreadable"),
+															error,
+														)
+													: t("ui.hub.pages.signed_out.body")}
 											</AlertDescription>
-											{orgRefusal === "plan" && (
-												<div className="mt-2 flex flex-wrap items-center gap-2">
-													{/*
-													 * `primary`, not `outline` (design round 1, D1): an outlined
-													 * control's only boundary is its own edge against the alert's wash,
-													 * and `borderControl` against `warningWash`/`dangerWash` is below
-													 * the repo's own 3:1 non-text floor in 7 and 2 of the 59 palettes
-													 * respectively — the same measurement that moved
-													 * `update-error-alert`'s retry onto `primary`
-													 * (`contrast-contract.mjs`, "THE FAILURE ALERT'S OWN CONTROL").
-													 */}
-													<Button
-														variant="primary"
-														size="sm"
-														onClick={() => void refetch()}
-														disabled={isFetching}
-														aria-busy={isFetching}
-													>
-														{isFetching
-															? t("ui.hub.detail.trying")
-															: t("ui.common.actions.retry_again")}
-													</Button>
-													{/*
-													 * The body says an owner can activate the plan "in the
-													 * Radient console"; this is the way there, for the
-													 * organization being read (onboarding audit U4).
-													 * `secondary`, not `outline`: the D1 note above is about a
-													 * control whose only boundary is its edge against the wash,
-													 * and `secondary` brings its own `surface` fill, so the
-													 * control is separated from the alert by a ground step
-													 * rather than by `borderControl` alone. Retry keeps the
-													 * accent: it is still the step that resolves the alert.
-													 */}
-													<Button
-														variant="secondary"
-														size="sm"
-														data-testid="agent-hub-org-plan-console"
-														onClick={() =>
-															openConsolePage(subscribeUrlFor(orgScopeId))
-														}
-													>
-														{t("ui.chat.radient_session.action.open_console")}
-													</Button>
-												</div>
-											)}
+											{/*
+											 * The retry is a SIBLING of the description, not a child of it:
+											 * `AlertDescription` renders a `<p>`, and a button inside it is a
+											 * block inside a paragraph — invalid nesting React reports and the
+											 * browser silently re-parents. Both of this surface's error
+											 * treatments had it.
+											 *
+											 * It reports its own in-flight state. Measured before this: the
+											 * alert and the button were byte-identical 150ms after the press and
+											 * still identical at 4.5s, while the ledger grew by one request —
+											 * the hub's only recovery control looked dead (UX round 1, U1).
+											 *
+											 * It takes focus back when the press fails again (UX round 2, U9).
+											 */}
+											<div className="mt-2">
+												<Button
+													ref={retryRef}
+													variant="outline"
+													size="sm"
+													onClick={() => {
+														retryPressedRef.current = true;
+														void refetch();
+													}}
+													disabled={isFetching}
+													aria-busy={isFetching}
+												>
+													{isFetching
+														? t("ui.hub.detail.trying")
+														: t("ui.common.actions.retry_again")}
+												</Button>
+											</div>
 										</Alert>
 									)}
-									{!isColdLoading && !error && (
-										/*
-										 * The column count comes from the room the grid actually has,
-										 * not from the window. Viewport breakpoints asked for four
-										 * columns at 1280 after the sidebar had already taken 264px
-										 * of that 1280, which left 224px cards — narrower than the
-										 * card footer needs, so the Get button was clipped off every
-										 * one of them.
-										 *
-										 * `minmax(17.5rem,1fr)`: 17.5rem is the narrowest COLUMN, and
-										 * what sets it is the footer at the count widths this hub
-										 * actually serves — three five-figure counters and a labelled
-										 * action on one line at 306px, with around 50px to spare.
-										 *
-										 * It is NOT a claim that they always fit on one line, and an
-										 * earlier version of this comment said exactly that until a
-										 * frame disproved it: measured on
-										 * `agent-hub-page--narrow-columns` (920x900, the narrowest
-										 * supported viewport, cards 292px wide, counts 1,204,583 /
-										 * 121,408 / 84,903) the footer WRAPS — the card goes from
-										 * 257px to 290px tall and the row pitch from 283px to 315px.
-										 *
-										 * That wrap is the intended degradation rather than a defect
-										 * to rule out: `flex-wrap` with `ms-auto` keeps the counters
-										 * whole and lands the action on the end edge beneath them.
-										 * The one-line alternatives all lose information this surface
-										 * exists to compare — truncating a count states a wrong
-										 * number, and hiding the numbers or the action's label drops
-										 * one altogether (design round 1, D5).
-										 */
-										<div
-											className="grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-6"
-											aria-busy={isRefreshing}
-										>
-											{agents.length === 0 ? (
-												/*
-												 * `max-w-2xl`, and centred, because the OTHER "nothing here" panel —
-												 * the load-failure alert that can occupy this same slot — is capped at
-												 * the same width. Two panels for the same moment, 295px apart, one of
-												 * which was a full-bleed 967px slab holding two centred sentences
-												 * (design round 1, D6).
-												 *
-												 * AN ORGANIZATION'S SCOPE KEEPS THE ROSTER'S WIDTH INSTEAD: there
-												 * this panel is the grid's only child, and its company is not the
-												 * load-failure alert but the Teams roster below — which spans the
-												 * content column. A 672px island centred in a 968px column, with a
-												 * full-width card flush beneath it, read as a panel that had lost its
-												 * width (the operator's report of 2026-09-27), so here the panel takes
-												 * the roster's own width. The public shapes — the ones D6 is about —
-												 * keep the capped, centred form.
-												 */
-												<div
-													data-testid="agent-hub-empty"
-													className={cn(
-														"col-span-full w-full flex flex-col items-center gap-2 rounded-md bg-surface px-6 py-10 text-center",
-														!orgScopeId && "max-w-2xl justify-self-center",
-													)}
+								</output>
+								{/*
+								 * THE ORG'S OWN REFUSAL, which is a state of this surface rather than a
+								 * failure of it (design §8.4: "empty/revoked states render as 'no access'
+								 * per plan status, not as errors").
+								 *
+								 * The three frozen codes (§2.2) are what separates it from the outage arm
+								 * above, and the distinction is not cosmetic: a lapsed plan is retried into
+								 * the same answer, and rendering it as "The hub could not be loaded" over a
+								 * Try again sends the user to do the one thing that cannot work.
+								 *
+								 * A `warning` rather than `danger`: nothing about the user's own agent or
+								 * account is broken — an authority or a subscription outside this window is
+								 * what has to change — and the accent budget has no call for an alarm here.
+								 * The retry is kept for the plan arm only, where it is not empty: an owner
+								 * can activate the plan on the console and come back to a page whose query is
+								 * still cached, so this is the control that gets them out of the state they
+								 * went to fix (the outage arm's own reasoning).
+								 */}
+								{!isColdLoading && orgRefusal && activeOrg && (
+									<Alert
+										variant="warning"
+										className="max-w-2xl"
+										data-testid="agent-hub-org-no-access"
+									>
+										<AlertTitle>
+											{orgRefusal === "plan"
+												? t("ui.hub.pages.org.plan_headline")
+												: t("ui.hub.pages.org.no_access_headline")}
+										</AlertTitle>
+										<AlertDescription>
+											{orgRefusal === "plan"
+												? t("ui.hub.pages.org.plan_body", {
+														org: orgName ?? t("ui.hub.pages.scope.org_unnamed"),
+													})
+												: t("ui.hub.pages.org.no_access_body", {
+														org:
+															orgName ??
+															t("ui.hub.pages.org.that_organization"),
+													})}
+										</AlertDescription>
+										{orgRefusal === "plan" && (
+											<div className="mt-2 flex flex-wrap items-center gap-2">
+												{/*
+												 * `primary`, not `outline` (design round 1, D1): an outlined
+												 * control's only boundary is its own edge against the alert's wash,
+												 * and `borderControl` against `warningWash`/`dangerWash` is below
+												 * the repo's own 3:1 non-text floor in 7 and 2 of the 59 palettes
+												 * respectively — the same measurement that moved
+												 * `update-error-alert`'s retry onto `primary`
+												 * (`contrast-contract.mjs`, "THE FAILURE ALERT'S OWN CONTROL").
+												 */}
+												<Button
+													variant="primary"
+													size="sm"
+													onClick={() => void refetch()}
+													disabled={isFetching}
+													aria-busy={isFetching}
 												>
-													<p className="text-heading text-ink">
-														{orgScopeId
-															? t("ui.hub.pages.empty.org.title")
-															: selectedCategory
-																? t("ui.hub.pages.empty.category.title", {
-																		category:
-																			categoryEntry(selectedCategory).label,
-																	})
-																: hasFilters
-																	? t("ui.hub.pages.empty.search.title")
-																	: t("ui.hub.pages.empty.public.title")}
-													</p>
-													<p className="max-w-md text-body-sm text-ink-muted">
-														{/*
-														 * Three sentences, not two. The category miss and the text miss
-														 * shared one — "Nothing here carries that filter yet" — which is
-														 * written for a category a user switched to and reads wrong for a
-														 * query they TYPED: nothing "carries" what they searched for
-														 * (design round 1, D8a).
-														 *
-														 * The ORG sentence is its own because the public hub's is about
-														 * publishing to the world: "Yours could be the first" invites a public
-														 * publication on a surface whose rows are visible to one organization
-														 * (design §8.4 keeps the two namespaces distinct).
-														 */}
-														{orgScopeId
-															? t("ui.hub.pages.empty.org.body", {
-																	org:
-																		orgName ??
-																		t("ui.hub.pages.scope.org_unnamed"),
-																})
-															: selectedCategory
-																? t("ui.hub.pages.empty.category.body")
-																: hasFilters
-																	? t("ui.hub.pages.empty.search.body")
-																	: t("ui.hub.pages.empty.public.body")}
-													</p>
-													<div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-														{hasFilters ? (
-															/*
-															 * Focus is moved deliberately rather than left to the browser:
-															 * the panel this button lives in is unmounted by the press, and
-															 * the browser drops the user on `document.body`, restarting
-															 * their Tab from the top of the window (UX round 1, U2).
-															 *
-															 * The LABEL uses the word of the control the user actually used.
-															 * Both misses clear the same two fields, but the query miss is
-															 * answered by the search box — whose own clear affordance sits in
-															 * its edge a few pixels away — while the category miss is a
-															 * filter, which is what "Clear filter" was written for (design
-															 * round 2, D5).
-															 */
-															<Button
-																variant="secondary"
-																onClick={handleClearFilters}
-															>
-																{selectedCategory
-																	? t("ui.hub.pages.clear.filter")
-																	: t("ui.hub.pages.clear.search")}
-															</Button>
-														) : orgScopeId && !canPublishToOrg ? /*
-														 * A MEMBER WHO CANNOT PUBLISH GETS NO CONTROL, rather than one the hub
-														 * would refuse: publishing into an org needs admin+ (§4.4), and the
-														 * sentence above already says whose job it is. `null` renders no action
-														 * row at all, which is the honest shape of "there is nothing you can do
-														 * here".
-														 */
-														null : (
-															<Button
-																ref={publishRef}
-																variant="secondary"
-																onClick={() => navigate("/agents")}
-															>
-																{t("ui.hub.pages.publish")}
-															</Button>
-														)}
-													</div>
-												</div>
-											) : (
-												agents.map((agent) => (
-													<AgentCardContainer
-														key={agent.id}
-														agent={agent}
-														/*
-														 * Signed out, the viewer has no state to show and the batched
-														 * read does not run: passing the map through unchanged would
-														 * render a false "not liked" for a signed-out look at
-														 * someone else's hub.
-														 */
-														status={
-															isAuthenticated ? statuses[agent.id] : undefined
-														}
-														/*
-														 * And signed IN, the card only claims a state the read actually
-														 * answered — for this id, not just for the page: a 200 that
-														 * carries fewer entries than ids leaves the ids it omits with
-														 * no answer, which `isAgentStatusKnown` states as the one
-														 * thing they are, `liked: false` does not.
-														 */
-														viewerStateKnown={
-															isAuthenticated &&
-															isAgentStatusKnown(
-																viewerStateIsKnown,
-																statuses,
-																agent.id,
-															)
-														}
-														/*
-														 * The organization an org row came from, resolved through the memberships
-														 * this page already read — and `null` for a public row, which has no
-														 * organization to name and gets no badge.
-														 */
-														orgName={
-															agent.visibility === "org"
-																? (membershipNames.get(agent.tenant_id) ?? null)
-																: null
-														}
-													/>
-												))
-											)}
-										</div>
-									)}
-									{/*
-									 * The pager, and it is absent while the list is cold: the placeholder
-									 * above already holds its height, and a bar over placeholder cards would
-									 * be a real control for a page count nobody knows yet. `HubPager` is the
-									 * hub's own footer - see its docstring for why it is not the sidebar's
-									 * `CompactPagination`.
-									 */}
-									{!isColdLoading &&
-										pagination &&
-										pagination.totalPages > 1 && (
-											<HubPager
-												count={pagination.totalPages}
-												page={pagination.page}
-												onChange={handlePageChange}
-											/>
+													{isFetching
+														? t("ui.hub.detail.trying")
+														: t("ui.common.actions.retry_again")}
+												</Button>
+												{/*
+												 * The body says an owner can activate the plan "in the
+												 * Radient console"; this is the way there, for the
+												 * organization being read (onboarding audit U4).
+												 * `secondary`, not `outline`: the D1 note above is about a
+												 * control whose only boundary is its edge against the wash,
+												 * and `secondary` brings its own `surface` fill, so the
+												 * control is separated from the alert by a ground step
+												 * rather than by `borderControl` alone. Retry keeps the
+												 * accent: it is still the step that resolves the alert.
+												 */}
+												<Button
+													variant="secondary"
+													size="sm"
+													data-testid="agent-hub-org-plan-console"
+													onClick={() =>
+														openConsolePage(subscribeUrlFor(orgScopeId))
+													}
+												>
+													{t("ui.chat.radient_session.action.open_console")}
+												</Button>
+											</div>
 										)}
-								</>
-							)}
-							{/*
-							 * THE TEAMS VIEW (design §8.4: v1's whole team surface is a list on this
-							 * page with a pull action, and no new top-level navigation).
-							 *
-							 * It used to be a roster BELOW the agent grid and its pager, so a reader
-							 * learned teams existed by scrolling past twelve cards. It is a view of
-							 * the hub now, one press from the top.
-							 *
-							 * ONE MOUNT, and it serves BOTH scopes: an organization's published
-							 * teams read `org_teams.list` (whose refusals are the membership and plan
-							 * codes, so the roster stays mounted on its own refusal arms rather than
-							 * this page pretending the org has no teams), and the public catalogue
-							 * reads the hub's anonymous public listing, which the old explanatory
-							 * notice said did not exist (§11 O-7's premise).
-							 */}
-							{view === "skills" &&
-								(skillsAvailable ? (
-									<HubSkillsLibrary
-										key={`skills:${scope}`}
-										scope={
-											scope === PUBLIC_SCOPE
-												? {
-														visibility: "public",
-														tenantId: null,
-														organization: null,
+									</Alert>
+								)}
+								{!isColdLoading && !error && (
+									<div
+										className={agents.length ? galleryGrid : "min-w-0"}
+										aria-busy={isRefreshing}
+									>
+										{agents.length === 0 ? (
+											/*
+											 * `max-w-2xl`, and centred, because the OTHER "nothing here" panel —
+											 * the load-failure alert that can occupy this same slot — is capped at
+											 * the same width. Two panels for the same moment, 295px apart, one of
+											 * which was a full-bleed 967px slab holding two centred sentences
+											 * (design round 1, D6).
+											 *
+											 * AN ORGANIZATION'S SCOPE KEEPS THE ROSTER'S WIDTH INSTEAD: there
+											 * this panel is the grid's only child, and its company is not the
+											 * load-failure alert but the Teams roster below — which spans the
+											 * content column. A 672px island centred in a 968px column, with a
+											 * full-width card flush beneath it, read as a panel that had lost its
+											 * width (the operator's report of 2026-09-27), so here the panel takes
+											 * the roster's own width. The public shapes — the ones D6 is about —
+											 * keep the capped, centred form.
+											 */
+											<div
+												data-testid="agent-hub-empty"
+												className={cn(
+													"col-span-full w-full flex flex-col items-center gap-2 rounded-md bg-surface px-6 py-10 text-center",
+													!orgScopeId && "max-w-2xl justify-self-center",
+												)}
+											>
+												<p className="text-heading text-ink">
+													{orgScopeId
+														? t("ui.hub.pages.empty.org.title")
+														: selectedCategory
+															? t("ui.hub.pages.empty.category.title", {
+																	category:
+																		categoryEntry(selectedCategory).label,
+																})
+															: hasFilters
+																? t("ui.hub.pages.empty.search.title")
+																: t("ui.hub.pages.empty.public.title")}
+												</p>
+												<p className="max-w-md text-body-sm text-ink-muted">
+													{/*
+													 * Three sentences, not two. The category miss and the text miss
+													 * shared one — "Nothing here carries that filter yet" — which is
+													 * written for a category a user switched to and reads wrong for a
+													 * query they TYPED: nothing "carries" what they searched for
+													 * (design round 1, D8a).
+													 *
+													 * The ORG sentence is its own because the public hub's is about
+													 * publishing to the world: "Yours could be the first" invites a public
+													 * publication on a surface whose rows are visible to one organization
+													 * (design §8.4 keeps the two namespaces distinct).
+													 */}
+													{orgScopeId
+														? t("ui.hub.pages.empty.org.body", {
+																org:
+																	orgName ??
+																	t("ui.hub.pages.scope.org_unnamed"),
+															})
+														: selectedCategory
+															? t("ui.hub.pages.empty.category.body")
+															: hasFilters
+																? t("ui.hub.pages.empty.search.body")
+																: t("ui.hub.pages.empty.public.body")}
+												</p>
+												<div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+													{hasFilters ? (
+														/*
+														 * Focus is moved deliberately rather than left to the browser:
+														 * the panel this button lives in is unmounted by the press, and
+														 * the browser drops the user on `document.body`, restarting
+														 * their Tab from the top of the window (UX round 1, U2).
+														 *
+														 * The LABEL uses the word of the control the user actually used.
+														 * Both misses clear the same two fields, but the query miss is
+														 * answered by the search box — whose own clear affordance sits in
+														 * its edge a few pixels away — while the category miss is a
+														 * filter, which is what "Clear filter" was written for (design
+														 * round 2, D5).
+														 */
+														<Button
+															variant="secondary"
+															onClick={handleClearFilters}
+														>
+															{selectedCategory
+																? t("ui.hub.pages.clear.filter")
+																: t("ui.hub.pages.clear.search")}
+														</Button>
+													) : orgScopeId && !canPublishToOrg ? /*
+													 * A MEMBER WHO CANNOT PUBLISH GETS NO CONTROL, rather than one the hub
+													 * would refuse: publishing into an org needs admin+ (§4.4), and the
+													 * sentence above already says whose job it is. `null` renders no action
+													 * row at all, which is the honest shape of "there is nothing you can do
+													 * here".
+													 */
+													null : (
+														<Button
+															ref={publishRef}
+															variant="secondary"
+															onClick={() => navigate("/agents")}
+														>
+															{t("ui.hub.pages.publish")}
+														</Button>
+													)}
+												</div>
+											</div>
+										) : (
+											agents.map((agent) => (
+												<AgentCardContainer
+													key={agent.id}
+													agent={agent}
+													onDetails={(expanded) =>
+														openDetails(agent.id, expanded)
 													}
-												: {
-														visibility: "org",
-														tenantId: scope,
-														organization: orgName,
+													restorePreview={
+														restore.current?.agentId === agent.id &&
+														restore.current.expanded
 													}
-										}
-										signedIn={isAuthenticated}
-										accessible={
-											scopeIsAvailable &&
-											(scope === PUBLIC_SCOPE || orgSurfaceReady(orgState))
-										}
+													/* Signed out, the viewer has no state to show and the batched
+													 * read does not run: passing the map through unchanged would
+													 * render a false "not liked" for a signed-out look at
+													 * someone else's hub.
+													 */
+													status={
+														isAuthenticated ? statuses[agent.id] : undefined
+													}
+													/*
+													 * And signed IN, the card only claims a state the read actually
+													 * answered — for this id, not just for the page: a 200 that
+													 * carries fewer entries than ids leaves the ids it omits with
+													 * no answer, which `isAgentStatusKnown` states as the one
+													 * thing they are, `liked: false` does not.
+													 */
+													viewerStateKnown={
+														isAuthenticated &&
+														isAgentStatusKnown(
+															viewerStateIsKnown,
+															statuses,
+															agent.id,
+														)
+													}
+													/*
+													 * The organization an org row came from, resolved through the memberships
+													 * this page already read — and `null` for a public row, which has no
+													 * organization to name and gets no badge.
+													 */
+													orgName={
+														agent.visibility === "org"
+															? (membershipNames.get(agent.tenant_id) ?? null)
+															: null
+													}
+												/>
+											))
+										)}
+									</div>
+								)}
+								{/*
+								 * The pager, and it is absent while the list is cold: the placeholder
+								 * above already holds its height, and a bar over placeholder cards would
+								 * be a real control for a page count nobody knows yet. `HubPager` is the
+								 * hub's own footer - see its docstring for why it is not the sidebar's
+								 * `CompactPagination`.
+								 */}
+								{!isColdLoading && pagination && pagination.totalPages > 1 && (
+									<HubPager
+										count={pagination.totalPages}
+										page={pagination.page}
+										onChange={handlePageChange}
 									/>
-								) : (
-									<p className="text-body-sm text-warning">
-										{t("ui.hub.skills.unavailable")}
-									</p>
-								))}
-							{view === "teams" &&
-								(activeOrg ? (
-									<OrgTeamsList
-										tenantId={activeOrg.tenant_id}
-										orgName={orgName}
-									/>
-								) : (
-									<PublicTeamsLibrary
-										signedIn={isAuthenticated}
-										onOpenSettings={() => openSettings({ panel: "account" })}
-									/>
-								))}
-						</div>
+								)}
+							</>
+						)}
+						{view === "skills" &&
+							(skillsAvailable ? (
+								<HubSkillsLibrary
+									key={`skills:${scope}`}
+									scope={
+										scope === PUBLIC_SCOPE
+											? {
+													visibility: "public",
+													tenantId: null,
+													organization: null,
+												}
+											: {
+													visibility: "org",
+													tenantId: scope,
+													organization: orgName,
+												}
+									}
+									signedIn={isAuthenticated}
+									accessible={
+										scopeIsAvailable &&
+										(scope === PUBLIC_SCOPE || orgSurfaceReady(orgState))
+									}
+								/>
+							) : (
+								<p className="text-body-sm text-warning">
+									{t("ui.hub.skills.unavailable")}
+								</p>
+							))}
+						{view === "teams" &&
+							(activeOrg ? (
+								<OrgTeamsList
+									key={activeOrg.tenant_id}
+									tenantId={activeOrg.tenant_id}
+									orgName={orgName}
+								/>
+							) : (
+								<PublicTeamsLibrary
+									signedIn={isAuthenticated}
+									onOpenSettings={() => openSettings({ panel: "account" })}
+								/>
+							))}
 					</div>
 				</TabPanel>
 			</div>

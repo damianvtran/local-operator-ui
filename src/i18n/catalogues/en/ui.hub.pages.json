@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "Agents",
 	"ui.hub.pages.tab.teams": "Teams",
 	"ui.hub.pages.updating": "Updating…",
-	"ui.hub.pages.viewer_unknown": "Your likes and favourites could not be read, so no card shows a viewer state.",
+	"ui.hub.pages.viewer_unknown": "Your likes and favourites could not be loaded.",
 	"ui.hub.pages.signed_out.title": "Sign in to use the hub",
 	"ui.hub.pages.signed_out.body": "You are not signed in to Radient, so the hub has no credential to read the agent list with. Sign in on the settings page, then try again.",
 	"ui.hub.pages.load_failed.title": "The hub could not be loaded",
@@ -57,5 +57,18 @@
 	"ui.hub.pages.empty.public.title": "The hub is empty.",
 	"ui.hub.pages.empty.public.body": "Nobody has published an agent yet. Yours could be the first.",
 	"ui.hub.pages.clear.filter": "Clear filter",
-	"ui.hub.pages.clear.search": "Clear search"
+	"ui.hub.pages.clear.search": "Clear search",
+	"ui.hub.pages.teams.recommended": "Recommended teams",
+	"ui.hub.pages.teams.more": "More teams",
+	"ui.hub.pages.teams.search": "Search teams by name, role or task",
+	"ui.hub.pages.teams.add": "Add team",
+	"ui.hub.pages.teams.add_named": "Add team {name}",
+	"ui.hub.pages.teams.sign_in": "Sign in on this device to add a team.",
+	"ui.hub.pages.teams.add_sign_in": "This device isn’t signed in. Sign in, then add the team again.",
+	"ui.hub.pages.teams.add_failed": "The team couldn’t be added.",
+	"ui.hub.pages.teams.adding": "Adding…",
+	"ui.hub.pages.teams.added": "Added {name}.",
+	"ui.hub.pages.teams.page_only": "Search covers teams on this page.",
+	"ui.hub.pages.agent.preview": "Preview agent {name}",
+	"ui.hub.pages.agent.details": "Full details"
 }

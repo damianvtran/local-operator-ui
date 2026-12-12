@@ -53,7 +53,7 @@ export const useDelistAgentMutation = () => {
 			invalidatePublicAgentLists(queryClient);
 
 			// Navigate back to the agent hub page after successful deletion
-			navigate("/agent-hub");
+			navigate("/agent-hub", { state: { hubView: "agents" } });
 		},
 		onError: (error) => {
 			/*

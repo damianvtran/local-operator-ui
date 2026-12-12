@@ -185,9 +185,9 @@
 		"note": "Says a refresh is in flight while the previous result stays on screen. U+2026, not three periods; sits mid-sentence after a count."
 	},
 	"ui.hub.pages.viewer_unknown": {
-		"role": "status sentence in an output element",
-		"tone": "plain, explains an absence",
-		"note": "One failed batched read means no card can show like/favourite state, so this says why once rather than letting every card read as 'not liked'. Full sentence; wraps."
+		"role": "status message",
+		"tone": "plain, concise",
+		"note": "On the agents tab, the signed-in viewer state is unavailable for all rows."
 	},
 	"ui.hub.pages.pager.nav_aria": {
 		"role": "landmark name",
@@ -344,5 +344,79 @@
 		"length": "Two words in English.",
 		"note": "Names the SEARCH because the reader typed a query. Must use the same noun as empty.search.body.",
 		"placeholders": {}
+	},
+	"ui.hub.pages.teams.recommended": {
+		"role": "heading",
+		"tone": "plain, concise",
+		"note": "Public directory only. Introduces curated teams available on the current page."
+	},
+	"ui.hub.pages.teams.more": {
+		"role": "heading",
+		"tone": "plain, concise",
+		"note": "Other public teams after the recommendations. Not an action to load a page."
+	},
+	"ui.hub.pages.teams.search": {
+		"role": "search placeholder",
+		"tone": "plain, concise",
+		"note": "Searches team names, roles and descriptions in the current public or organization directory."
+	},
+	"ui.hub.pages.teams.add": {
+		"role": "button label",
+		"tone": "plain, concise",
+		"note": "Pull a local copy of a published team onto this machine. Keep short."
+	},
+	"ui.hub.pages.teams.add_named": {
+		"role": "accessible name",
+		"tone": "plain, concise",
+		"note": "Names the Add team button with its team name. Keep the visible label in the accessible name.",
+		"placeholders": {
+			"name": "Display name of the published team."
+		}
+	},
+	"ui.hub.pages.teams.sign_in": {
+		"role": "sign-in hint",
+		"tone": "plain, concise",
+		"note": "Shown before an attempt to add a team. The user must sign in on this device, not on another one."
+	},
+	"ui.hub.pages.teams.add_sign_in": {
+		"role": "inline error",
+		"tone": "plain, concise",
+		"note": "Adding a team failed because this device is signed out. Give both steps in order: sign in, then retry Add team."
+	},
+	"ui.hub.pages.teams.add_failed": {
+		"role": "inline error",
+		"tone": "plain, concise",
+		"note": "Fallback when Add team fails without a more specific reason. Do not assume a sign-in issue."
+	},
+	"ui.hub.pages.teams.adding": {
+		"role": "button label",
+		"tone": "plain, concise",
+		"note": "Replaces Add team while the local copy is being added. Keep short and retain the ellipsis."
+	},
+	"ui.hub.pages.teams.added": {
+		"role": "success toast",
+		"tone": "plain, concise",
+		"note": "Confirms that a local copy of the named team was added. Use the same verb as Add team.",
+		"placeholders": {
+			"name": "Display name of the team just added, not its slug. Keep the name unchanged."
+		}
+	},
+	"ui.hub.pages.teams.page_only": {
+		"role": "search hint",
+		"tone": "plain, concise",
+		"note": "In the paginated team directory, search only covers the teams on the current page, not other pages or other item types."
+	},
+	"ui.hub.pages.agent.preview": {
+		"role": "accessible name",
+		"tone": "plain, concise",
+		"note": "Expand or collapse a published agent in the directory without leaving the list.",
+		"placeholders": {
+			"name": "Display name of the agent."
+		}
+	},
+	"ui.hub.pages.agent.details": {
+		"role": "button label",
+		"tone": "plain, concise",
+		"note": "Open the dedicated page for the agent, including comments."
 	}
 }

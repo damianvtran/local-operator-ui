@@ -3080,7 +3080,7 @@ export const AgentHub: Story = {
 const AgentHubScene = () => (
 	<PageFrame>
 		<HubHold />
-		<AgentHubPage />
+		<AgentHubPage initialView="agents" />
 	</PageFrame>
 );
 

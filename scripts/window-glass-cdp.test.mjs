@@ -169,6 +169,8 @@ const AUDIT = `(() => {
   const outlet = document.querySelector('main[data-workspace-outlet]');
   const frames = [...(outlet?.querySelectorAll('[data-workspace-frame]') ?? [])].filter((el) => el.getClientRects().length > 0);
   const frame = frames[0];
+  // The shared canvas can paint before the lazy Hub gallery mounts.
+  out.hubReady = frame?.querySelector('[data-testid="agent-hub-browse-bar"]')?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ?? false;
   const splitRoot = frame?.closest('[data-glass-split]') ?? null;
   out.frameCount = frames.length;
   out.frame = !frame ? null : {
@@ -537,7 +539,7 @@ const ROUTES = [
 	 * keeps its elevated ground around the safe edges of the native view. */
 	{ hash: "#/browser", frameRole: "pane", must: ["sidebar", "chrome"] },
 	{ hash: "#/schedules", must: ["sidebar", "panel"] },
-	{ hash: "#/agent-hub", must: ["sidebar", "panel"] },
+	{ hash: "#/agent-hub", must: ["sidebar", "canvas"] },
 	/* Notifications: the page's own canvas region (it has no page-sidebar), whose
 	 * group header and read-state switch are asserted by the targeted test below.
 	 * It was absent from this list while the whole surface was opaque. */
@@ -552,6 +554,9 @@ const ROUTES = [
 function assertFrameGround(route, audit, coverage, tag) {
 	assert.equal(audit.frameCount, 1, `${tag}: exactly one visible body frame`);
 	assert.ok(audit.frame, `${tag}: frame missing`);
+	if (route.hash === "#/agent-hub") {
+		assert.ok(audit.hubReady, `${tag}: Hub browse bar is not visible`);
+	}
 	assert.equal(
 		audit.frame.split,
 		route.split === true,
@@ -663,7 +668,12 @@ for (const [themeName, label] of [
 				await wait(900);
 				for (let i = 0; i < 20; i++) {
 					const a = await cdp.ev(AUDIT);
-					if (route.must.every((name) => a[name])) break;
+					if (
+						route.must.every((name) => a[name]) &&
+						(route.hash !== "#/agent-hub" || a.hubReady)
+					) {
+						break;
+					}
 					await wait(500);
 				}
 				await wait(300);

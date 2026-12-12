@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "智能体",
 	"ui.hub.pages.tab.teams": "团队",
 	"ui.hub.pages.updating": "正在更新……",
-	"ui.hub.pages.viewer_unknown": "无法读取你的点赞和收藏，因此卡片上不会显示你是否已点赞或收藏。",
+	"ui.hub.pages.viewer_unknown": "无法加载你的点赞和收藏。",
 	"ui.hub.pages.signed_out.title": "登录后才能使用中心",
 	"ui.hub.pages.signed_out.body": "你尚未登录Radient，中心没有可用来读取智能体列表的凭据。请在设置页登录，然后重试。",
 	"ui.hub.pages.load_failed.title": "无法加载中心",
@@ -57,5 +57,18 @@
 	"ui.hub.pages.empty.public.title": "中心暂无内容。",
 	"ui.hub.pages.empty.public.body": "还没有人发布智能体。你的智能体可以成为第一个。",
 	"ui.hub.pages.clear.filter": "清除筛选",
-	"ui.hub.pages.clear.search": "清除搜索"
+	"ui.hub.pages.clear.search": "清除搜索",
+	"ui.hub.pages.teams.recommended": "推荐团队",
+	"ui.hub.pages.teams.more": "其他团队",
+	"ui.hub.pages.teams.search": "按名称、角色或任务搜索团队",
+	"ui.hub.pages.teams.add": "添加团队",
+	"ui.hub.pages.teams.add_named": "添加团队“{name}”",
+	"ui.hub.pages.teams.sign_in": "在此设备上登录后即可添加团队。",
+	"ui.hub.pages.teams.add_sign_in": "此设备尚未登录。登录后再添加该团队。",
+	"ui.hub.pages.teams.add_failed": "无法添加该团队。",
+	"ui.hub.pages.teams.adding": "正在添加……",
+	"ui.hub.pages.teams.added": "已添加团队“{name}”。",
+	"ui.hub.pages.teams.page_only": "仅搜索本页的团队。",
+	"ui.hub.pages.agent.preview": "预览智能体“{name}”",
+	"ui.hub.pages.agent.details": "查看全部详情"
 }

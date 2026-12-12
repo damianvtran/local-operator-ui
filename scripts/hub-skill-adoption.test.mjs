@@ -523,6 +523,7 @@ test("adoption fixtures mirror shipping document direction and restore prior att
 
 async function productionSubscribeScene({
 	override,
+	directDownload = false,
 	secondCandidate = false,
 } = {}) {
 	const requests = [];
@@ -569,7 +570,7 @@ async function productionSubscribeScene({
 		tenant_id: source.scope.tenantId,
 		tenant_name: "Minerva",
 		policy: {
-			subscribe: true,
+			subscribe: !directDownload,
 			auto_push: false,
 			revision: "policy-after-adoption",
 		},
@@ -594,7 +595,7 @@ async function productionSubscribeScene({
 		desktop: {
 			request: async (input) => {
 				requests.push(input);
-				const overridden = override?.(input);
+				const overridden = override?.(input, row);
 				if (overridden !== undefined) return overridden;
 				if (input.op === "capabilities") return ok(caps);
 				if (input.op === "hub.links") return ok(inventory());
@@ -626,6 +627,26 @@ async function productionSubscribeScene({
 							},
 						},
 					};
+				if (
+					directDownload &&
+					input.op === "hub.skillPull" &&
+					!input.dryRun &&
+					!input.confirm
+				) {
+					installed = true;
+					return ok({
+						reports: [
+							{
+								link_id: link.link_id,
+								direction: "pull",
+								outcome: "merged",
+								applied: true,
+							},
+						],
+						link,
+						links: inventory(),
+					});
+				}
 				if (input.op === "hub.skillPull" && !input.dryRun && !input.confirm)
 					return {
 						status: 409,
@@ -677,7 +698,9 @@ async function productionSubscribeScene({
 		await pause();
 	});
 	const clickTestId = async (id) => {
-		const node = document.querySelector(`[data-testid="${id}"]`);
+		// When a preview is open, exercise its controls, not the inert grid underneath.
+		const scope = document.querySelector('[role="dialog"]') ?? document;
+		const node = scope.querySelector(`[data-testid="${id}"]`);
 		assert.ok(node, `missing ${id}: ${text()}`);
 		assert.notEqual(node.disabled, true, `disabled ${id}`);
 		await act(async () => {
@@ -701,6 +724,149 @@ async function productionSubscribeScene({
 			client.clear();
 		},
 	};
+}
+
+function assertFreshPull(pull) {
+	assert.equal(pull.op, "hub.skillPull");
+	assert.equal(pull.hubId, source.remoteId);
+	assert.equal(pull.tenantId, source.scope.tenantId);
+	assert.equal(pull.localAlias, source.alias);
+	assert.equal(pull.subscribe, false);
+	assert.equal(pull.autoPush, false);
+	assert.equal(pull.confirmPublicEgress, false);
+}
+
+test("a direct Download checks detail and installs once without changing membership or sharing", async () => {
+	const s = await productionSubscribeScene({ directDownload: true });
+	try {
+		await s.clickTestId("hub-skill-download-direct");
+		await act(async () => {
+			await pause();
+		});
+		assert.equal(s.writes().length, 1);
+		const [pull] = s.writes();
+		const detail = s.requests.findIndex(
+			(r) => r.control?.operation === "org_skill.get",
+		);
+		assert.ok(detail >= 0 && detail < s.requests.indexOf(pull));
+		assertFreshPull(pull);
+		assert.ok(
+			document.querySelector(
+				'[role="dialog"] [data-testid="hub-skill-installed"]',
+			),
+		);
+		assert.ok(!document.querySelector('[data-testid="hub-skill-download"]'));
+		assert.equal(
+			s.client.getQueryData(["desktop", "hub-links"]).links[0].content_state,
+			"present",
+		);
+	} finally {
+		await s.cleanup();
+	}
+});
+
+for (const action of ["hub-skill-download-direct", "hub-skill-open"]) {
+	test(`${action} shows the newer detail before a fresh Download decision`, async () => {
+		const s = await productionSubscribeScene({
+			directDownload: true,
+			override: (input, row) => {
+				if (input.control?.operation !== "org_skill.get") return;
+				return ok({
+					data: {
+						result: {
+							...row,
+							revision: "updated-opaque-revision",
+							content_revision: 2,
+							files: [{ path: "VER2.md", content: "# Updated guidance" }],
+						},
+					},
+				});
+			},
+		});
+		try {
+			await s.clickTestId(action);
+			const dialog = document.querySelector('[role="dialog"]');
+			assert.equal(s.writes().length, 0);
+			assert.equal(dialog.querySelector("h2").textContent, "Release Checklist");
+			assert.ok(dialog.textContent.includes("Minerva · Version 2"));
+			assert.ok(!dialog.textContent.includes("Version 1"));
+			assert.ok(dialog.textContent.includes("VER2.md"));
+			await s.clickTestId("hub-skill-download");
+			assert.equal(s.writes().length, 1);
+			const [pull] = s.writes();
+			assertFreshPull(pull);
+		} finally {
+			await s.cleanup();
+		}
+	});
+}
+
+for (const reason of [
+	"closed",
+	"changed revision",
+	"changed version",
+	"different tenant",
+]) {
+	test(`pending direct Download makes no write after ${reason}`, async () => {
+		const delayed = deferredResponse();
+		let listing;
+		const s = await productionSubscribeScene({
+			override: (input, row) => {
+				if (input.control?.operation !== "org_skill.get") return;
+				listing = row;
+				return delayed.promise;
+			},
+		});
+		try {
+			await s.clickTestId("hub-skill-download-direct");
+			assert.ok(listing);
+			assert.equal(s.writes().length, 0);
+			if (reason === "closed") {
+				await pressEscape();
+				assert.ok(!document.querySelector('[role="dialog"]'));
+			}
+			const result = { ...listing };
+			if (reason === "changed revision") result.revision = "new-revision";
+			if (reason === "changed version") result.content_revision = 2;
+			if (reason === "different tenant") {
+				result.tenant_id = "tenant-other";
+				result.content_revision = 99;
+			}
+			await act(async () => {
+				delayed.resolve(ok({ data: { result } }));
+				await pause();
+			});
+			await act(async () => {
+				await pause();
+			});
+			assert.equal(s.writes().length, 0);
+			assert.ok(!document.querySelector('[data-testid="hub-skill-installed"]'));
+			if (reason === "different tenant") {
+				const dialog = document.querySelector('[role="dialog"]');
+				assert.ok(!dialog.textContent.includes("Version 99"));
+				assert.ok(!dialog.textContent.includes("SKILL.md"));
+				assert.ok(
+					dialog.querySelector('[data-testid="hub-skill-download"]').disabled,
+				);
+			}
+		} finally {
+			delayed.resolve(occupiedResponse);
+			await s.cleanup();
+		}
+	});
+}
+
+async function pressEscape() {
+	await act(async () => {
+		document.activeElement.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await pause();
+	});
 }
 
 test("production direct Subscribe collision retains membership intent through reviewed adoption", async () => {
@@ -952,17 +1118,15 @@ test("closing an old pending preview then opening a different candidate cannot r
 		await s.clickTestId("hub-skill-subscribe");
 		await press("Review and merge");
 		await press("Create preview");
-		const close = document.querySelector(
-			'[role="dialog"] button[aria-label="Close"]',
+		const trigger = document.querySelector(
+			'[data-testid="hub-skill-open"][aria-expanded="true"]',
 		);
+		assert.ok(trigger, "the pending non-mutating preview remains open");
+		await pressEscape();
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
 		assert.ok(
-			close,
-			"shipping dialog must permit closing a pending non-mutating preview",
+			!document.querySelector('[role="dialog"], [data-hub-skill-detail]'),
 		);
-		await act(async () => {
-			close.click();
-			await pause();
-		});
 		const second = document.querySelector(
 			'[data-skill-id="skill-second-candidate"]',
 		);

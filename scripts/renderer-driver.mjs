@@ -50589,8 +50589,8 @@ async function sceneHubSkills(cdp, app) {
 		const fallback = await waitForCondition(
 			cdp,
 			`(() => {
-			const agents = document.querySelector('[data-testid="agent-hub-view-agents"]');
-			return agents && agents.getAttribute('aria-selected') === 'true' ? {
+			const teams = document.querySelector('[data-testid="agent-hub-view-teams"]');
+			return teams && teams.getAttribute('aria-selected') === 'true' ? {
 				skillsEntry: !!document.querySelector('[data-testid="agent-hub-view-skills"]'),
 				library: !!document.querySelector('[data-hub-skills-library]'),
 				publication: !!document.querySelector('[data-hub-skill-publication]')
@@ -50599,7 +50599,7 @@ async function sceneHubSkills(cdp, app) {
 			20_000,
 		);
 		check(
-			"released-core fallback retains selected Agents and hides Skills entry/actions",
+			"released-core fallback retains selected Teams and hides Skills entry/actions",
 			fallback.ok &&
 				!fallback.last.skillsEntry &&
 				!fallback.last.library &&
@@ -50608,7 +50608,7 @@ async function sceneHubSkills(cdp, app) {
 		);
 		await captureSettled(
 			cdp,
-			`hub-skills-${size}-${theme}-adapter-absent-agents`,
+			`hub-skills-${size}-${theme}-adapter-absent-teams`,
 		);
 		const listFetches = await verb(cdp, "queryFetches", {
 			key: '"hub-skills"',
@@ -50976,7 +50976,7 @@ async function sceneHubSkills(cdp, app) {
 		`(() => {
 			const d = document.querySelector('[data-hub-skill-detail]');
 			if (!d) return null;
-			const files = d.querySelectorAll('details').length;
+			const files = d.querySelectorAll('button[data-lo-uncontrolled-disclosure]').length;
 			const name = d.querySelector('[data-testid="hub-skill-detail-name"]');
 			return files > 0 && name ? { files, name: name.textContent } : null;
 		})()`,
@@ -50993,7 +50993,7 @@ async function sceneHubSkills(cdp, app) {
 	const gate = await cdp.evaluate(`(() => {
 		const d = document.querySelector('[data-hub-skill-detail]');
 		if (!d) return null;
-		const create = d.querySelector('[data-testid="hub-skill-download"]');
+		const create = d.closest('[role="dialog"]')?.querySelector('[data-testid="hub-skill-download"]');
 		return { disabled: create ? create.disabled === true : null, noCredential: /credential|sign in/i.test(d.textContent || '') };
 	})()`);
 	if (gate && gate.disabled === true) {
@@ -51024,7 +51024,7 @@ async function sceneHubSkills(cdp, app) {
 	}
 
 	/* THE PULL: alias is pre-filled; the press is the real hub.skillPull write. */
-	const createSelector = '[data-testid="hub-skill-download"]';
+	const createSelector = '[role="dialog"] [data-testid="hub-skill-download"]';
 	const prePull = await cdp.evaluate(
 		`(() => { const el = document.querySelector(${JSON.stringify(createSelector)}); return el ? { disabled: el.disabled === true } : null; })()`,
 	);

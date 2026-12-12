@@ -50,11 +50,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
+// Use the same accessible-name computation as Storybook's role queries.
+const require = createRequire(import.meta.url);
+const { computeAccessibleDescription, computeAccessibleName } = createRequire(
+	require.resolve("@storybook/test"),
+)("dom-accessibility-api");
 const read = (path) => readFileSync(path, "utf8");
 
 const FEATURE = "src/renderer/src/features/agent-hub";
@@ -515,6 +521,22 @@ const mountLibrary = async ({
 	globalThis.window = dom.window;
 	globalThis.document = dom.window.document;
 	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+	// Radix's portal and focus scope use the document's native constructors.
+	const globals = new Map();
+	for (const key of [
+		"Node",
+		"NodeFilter",
+		"HTMLElement",
+		"Element",
+		"DocumentFragment",
+		"CustomEvent",
+		"HTMLInputElement",
+		"MutationObserver",
+		"getComputedStyle",
+	]) {
+		globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		globalThis[key] = dom.window[key];
+	}
 
 	const hubRequests = [];
 	const hubFetch = async (input) => {
@@ -620,6 +642,8 @@ const mountLibrary = async ({
 		bridgeRequests,
 		teardown: async () => {
 			await act(async () => root.unmount());
+			// Radix defers focus restoration; keep its CustomEvent in this DOM realm.
+			await new Promise((resolve) => setTimeout(resolve, 0));
 			/*
 			 * DESTROY THE MUTATIONS. This is the handle that hung this lane
 			 * (reviewer round 3, R3-1), and it is not the queries' gc timer the
@@ -641,6 +665,10 @@ const mountLibrary = async ({
 			// process lives ten more minutes and `node --test` waits it out.
 			queryClient.clear();
 			dom.window.close();
+			for (const [key, descriptor] of globals) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else delete globalThis[key];
+			}
 			globalThis.window = previous.window;
 			globalThis.document = previous.document;
 			globalThis.fetch = previous.fetch;
@@ -711,6 +739,141 @@ test("the library paints the display names and the rows' own facts", async () =>
 	}
 });
 
+const previewSelector = '[data-hub-item] button[aria-haspopup="dialog"]';
+const escapePreview = async ({ dom }) => {
+	const { document, KeyboardEvent } = dom.window;
+	await act(async () => {
+		document.activeElement.dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	await settle(
+		() => !document.querySelector('[role="dialog"]'),
+		"one Escape closes the preview",
+	);
+};
+
+function assertIllustration(control, size) {
+	const illustration = control.querySelector('span[aria-hidden="true"]');
+	assert.ok(illustration.classList.contains(size));
+	const masks = Array.from(illustration.children);
+	assert.equal(masks.length, 2);
+	assert.deepEqual(
+		masks.map((mask) =>
+			[...mask.classList].filter((item) => item.startsWith("bg-")),
+		),
+		[["bg-ink-muted"], ["bg-accent"]],
+	);
+	assert.deepEqual(
+		masks.map((mask) => mask.style.maskPosition),
+		["center top", "center bottom"],
+	);
+	assert.match(masks[0].style.maskImage, /^url\(/);
+	assert.equal(masks[1].style.maskImage, masks[0].style.maskImage);
+	for (const mask of masks) {
+		assert.equal(mask.style.maskSize, "100% 200%");
+		assert.equal(mask.style.maskRepeat, "no-repeat");
+	}
+}
+
+test("recommendations follow listing ids only, keep the curated order and preview one team at a time", async () => {
+	const ids = [
+		"01d2117f-7b78-4687-bcca-249ff10c18ea",
+		"0e24b36d-4520-428d-8840-64e3d031942d",
+		"4aa70138-52f0-4ea2-baac-21fe75e85011",
+		"c4997b8f-2110-4efd-a200-e33c1285b56d",
+	];
+	const pins = ids.map((id, index) => ({
+		...TEAM_ROWS[0],
+		id,
+		name: `renamed-${index}`,
+		members: [{ role: `evidence-reviewer-${index}`, kind: "agent", count: 1 }],
+	}));
+	const namesake = { ...TEAM_ROWS[1], name: "software-development" };
+	const mounted = await mountLibrary({
+		rows: [namesake, pins[3], pins[0], pins[2], pins[1], pins[0]],
+	});
+	try {
+		const { document } = mounted.dom.window;
+		const listed = () =>
+			Array.from(
+				document.querySelectorAll('[data-testid="agent-hub-public-team"]'),
+				(el) => el.dataset.teamName,
+			);
+		assert.deepEqual(listed(), [
+			"renamed-0",
+			"renamed-1",
+			"renamed-2",
+			"renamed-3",
+			"software-development",
+		]);
+		assert.deepEqual(
+			Array.from(document.querySelectorAll("h3"), (h) => h.textContent),
+			["Recommended teams", "More teams"],
+		);
+		assert.deepEqual(mounted.hubRequests, ["list"]);
+		const [first, second] = document.querySelectorAll(previewSelector);
+		assertIllustration(first, "@min-[30rem]/hub:size-20");
+		for (const [index, trigger] of [first, second].entries()) {
+			await act(async () => trigger.click());
+			await settle(
+				() =>
+					document.querySelector(
+						'[role="dialog"] [data-testid="agent-hub-public-team-brief"]',
+					),
+				"the requested brief opened",
+			);
+			assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+			const dialog = document.getElementById(
+				trigger.getAttribute("aria-controls"),
+			);
+			assert.equal(dialog.getAttribute("role"), "dialog");
+			assert.equal(
+				computeAccessibleName(dialog),
+				computeAccessibleName(trigger),
+			);
+			assert.ok(dialog.textContent.includes(`evidence-reviewer-${index}`));
+			assert.ok(document.activeElement === dialog.querySelector("h2"));
+			assertIllustration(dialog, "size-13");
+			await escapePreview(mounted);
+			assert.equal(trigger.getAttribute("aria-expanded"), "false");
+			await settle(
+				() => document.activeElement === trigger,
+				"focus returned to the originating tile",
+			);
+		}
+		assert.deepEqual(mounted.hubRequests, ["list", "get", "get"]);
+		const search = document.querySelector('input[type="search"]');
+		for (const [query, expected] of [
+			["evidence reviewer 2", ["renamed-2"]],
+			["software development", ["software-development"]],
+			["guardrails", ["software-development"]],
+		]) {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(
+					mounted.dom.window.HTMLInputElement.prototype,
+					"value",
+				).set.call(search, query);
+				search.dispatchEvent(
+					new mounted.dom.window.Event("input", { bubbles: true }),
+				);
+			});
+			assert.deepEqual(listed(), expected);
+		}
+		assert.equal(
+			document.querySelector("h3"),
+			null,
+			"an exact namesake never becomes a recommendation",
+		);
+		assert.equal(mounted.hubRequests.length, 3);
+	} finally {
+		await mounted.teardown();
+	}
+});
 test("the search narrows the rendered rows without a second request", async () => {
 	const mounted = await mountLibrary();
 	try {
@@ -789,14 +952,16 @@ test("opening a row is the ONE brief read the list form omits", async () => {
 			0,
 			"nothing is fetched until a row is opened",
 		);
-		const trigger = Array.from(
-			mounted.dom.window.document.querySelectorAll("button"),
-		).find((button) =>
-			(button.getAttribute("aria-label") ?? "").startsWith(
-				"View the brief for",
-			),
-		);
+		const trigger = mounted.dom.window.document.querySelector(previewSelector);
 		assert.ok(trigger, "the first row carries a brief trigger");
+		assert.equal(computeAccessibleName(trigger), "Support Desk");
+		const description = computeAccessibleDescription(trigger);
+		assert.match(description, /Damian Tran/);
+		assert.match(description, /v1\.0\.0/);
+		assert.equal(description.match(/Triage and response crew\./g)?.length, 1);
+		assert.match(description, /2 members/);
+		assert.match(description, /researcher ×2/);
+		assertIllustration(trigger, "size-11");
 		await act(async () => {
 			trigger.dispatchEvent(
 				new mounted.dom.window.MouseEvent("click", {
@@ -875,16 +1040,11 @@ test("clearing the search returns the caret to the box", async () => {
 	}
 });
 
-test("a refused pull renders its sentence beside the control, not under the brief", async () => {
+test("a failed Add stays with the requesting dialog above its brief, then follows the tile", async () => {
 	const mounted = await mountLibrary({ refusePull: true });
 	try {
-		const briefTrigger = Array.from(
-			mounted.dom.window.document.querySelectorAll("button"),
-		).find((button) =>
-			(button.getAttribute("aria-label") ?? "").startsWith(
-				"View the brief for",
-			),
-		);
+		const { document } = mounted.dom.window;
+		const briefTrigger = document.querySelector(previewSelector);
 		await act(async () => {
 			briefTrigger.dispatchEvent(
 				new mounted.dom.window.MouseEvent("click", {
@@ -897,9 +1057,9 @@ test("a refused pull renders its sentence beside the control, not under the brie
 			() => text(mounted.dom).includes("Collaboration brief"),
 			"the brief opened",
 		);
-		const pull = mounted.dom.window.document.querySelector(
-			'[data-testid="agent-hub-public-team"] button[aria-label^="Pull team"]',
-		);
+		const dialog = document.querySelector('[role="dialog"]');
+		const pull = dialog.querySelector('button[aria-label^="Add"]');
+		assert.match(computeAccessibleName(pull), /Support Desk/);
 		await act(async () => {
 			pull.dispatchEvent(
 				new mounted.dom.window.MouseEvent("click", {
@@ -909,7 +1069,10 @@ test("a refused pull renders its sentence beside the control, not under the brie
 			);
 		});
 		await settle(
-			() => text(mounted.dom).includes("could not be pulled"),
+			() =>
+				dialog.querySelector(
+					'[data-testid="agent-hub-public-team-pull-error"]',
+				),
 			"the refusal rendered",
 		);
 		const failure = mounted.dom.window.document.querySelector(
@@ -922,19 +1085,14 @@ test("a refused pull renders its sentence beside the control, not under the brie
 		 */
 		assert.match(
 			failure.textContent,
-			/this machine has no Radient sign-in for the hub/,
+			/This device isn’t signed in\. Sign in, then add the team again\./,
 		);
-		assert.match(failure.textContent, /Sign in on the settings page/);
-		/*
-		 * AND IT LANDS IN THE HEADER (design round 1, D2 = agent round 1, M1): the
-		 * failure shares a column with the button that produced it and precedes the
-		 * open brief, which is the arrangement that used to hide it.
-		 */
 		assert.equal(
-			failure.parentElement?.contains(pull),
-			true,
-			"the refusal is in the same column as its control",
+			computeAccessibleName(failure.querySelector("button")),
+			"Open settings to sign in",
 		);
+		assert.ok(dialog.contains(failure) && dialog.contains(pull));
+		assert.deepEqual(mounted.bridgeRequests, ["team.pull"]);
 		const brief = mounted.dom.window.document.querySelector(
 			'[data-testid="agent-hub-public-team-brief"]',
 		);
@@ -943,6 +1101,18 @@ test("a refused pull renders its sentence beside the control, not under the brie
 			failure.compareDocumentPosition(brief) &
 				mounted.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
 			"the refusal precedes the brief in document order",
+		);
+		await escapePreview(mounted);
+		const failures = document.querySelectorAll(
+			'[data-testid="agent-hub-public-team-pull-error"]',
+		);
+		assert.equal(failures.length, 1);
+		assert.ok(briefTrigger.closest("[data-hub-item]").contains(failures[0]));
+		assert.match(failures[0].textContent, /Open settings to sign in/);
+		assert.deepEqual(
+			mounted.bridgeRequests,
+			["team.pull"],
+			"closing must not retry the failed Add",
 		);
 	} finally {
 		await mounted.teardown();
@@ -1039,7 +1209,7 @@ test("the prose about a name paints the derived form too", async () => {
 	 */
 	assert.match(
 		roster,
-		/t\(\s*"ui\.hub\.teams\.pull_target",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
+		/t\(\s*"ui\.hub\.pages\.teams\.add_named",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
 		"the accessible name is composed from the derived name",
 	);
 	assert.match(

@@ -615,7 +615,7 @@ export const UploadAgentDialog: FC<UploadAgentDialogProps> = ({
 				break;
 			case "refresh-hub":
 				onClose();
-				navigate("/agent-hub");
+				navigate("/agent-hub", { state: { hubView: "agents" } });
 				break;
 			case "retry":
 				void submit();
