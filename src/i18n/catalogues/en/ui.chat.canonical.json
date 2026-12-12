@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "Message from {name}",
 	"ui.chat.canonical.tool_group.worked_clause": "worked {duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {{count, number, ::group-off}+ wakes} other {{count, number, ::group-off}+ wakes}}",
-	"ui.chat.canonical.wake.fired_at": "Wake at {date}"
+	"ui.chat.canonical.wake.fired_at": "Wake at {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "Couldn’t update this checklist. Try again."
 }

@@ -80,6 +80,7 @@ mkdirSync(CACHE, { recursive: true });
 const bundle = await build({
 	stdin: {
 		contents: `
+			export { ChecklistContext, createChecklist } from "./src/renderer/src/features/chat/components/checklist";
 			export { MarkdownRenderer, StreamingMarkdown } from "./src/renderer/src/features/chat/components/markdown-renderer";
 			export { ProjectMarkdown } from "./src/renderer/src/features/projects/project-markdown";
 			export { TeamBridgeMarkdown } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
@@ -121,6 +122,8 @@ const bundle = await build({
 const bundlePath = resolve(CACHE, "streaming-markdown-parity.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const {
+	ChecklistContext,
+	createChecklist,
 	MarkdownRenderer,
 	StreamingMarkdown,
 	ProjectMarkdown,
@@ -1130,6 +1133,87 @@ test("a closed block asks once per spelling; the open tail and every delta ask n
 			"when the tail's own block closes it is scanned once, like any closed block",
 		);
 	} finally {
+		dom.restore();
+	}
+});
+
+test("assistant checklist: repeated rows stay independent across the Markdown cache", async () => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	const content =
+		"# Packing list\n- [ ] Tea\n- [x] Coffee\n- [X] Coffee\n  - [ ] **Cup** [link](https://example.test)\n- bullet\n\n```md\n- [ ] Code\n```\n- [ ] 🍵";
+	const changes = [];
+	let state = { revision: 0, items: {} };
+	const store = createChecklist(async (change) => {
+		if (change) {
+			changes.push(change);
+			state = {
+				revision: 1,
+				items: { second: { 3: { ...change, revision: 1 } } },
+			};
+		}
+		return state;
+	});
+	try {
+		await act(async () =>
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					...["first", "second"].map((checklistMessageId) =>
+						createElement(MarkdownRenderer, {
+							content,
+							checklistMessageId,
+							key: checklistMessageId,
+						}),
+					),
+				),
+			),
+		);
+		const controls = [...container.querySelectorAll('[role="checkbox"]')];
+		assert.equal(controls.length, 10);
+		const states = () =>
+			controls.map((node) => node.getAttribute("aria-checked") === "true");
+		assert.deepEqual(states(), [
+			false,
+			true,
+			true,
+			false,
+			false,
+			false,
+			true,
+			true,
+			false,
+			false,
+		]);
+		assert.equal(container.querySelectorAll("label a").length, 2);
+		await act(async () =>
+			container.querySelectorAll("label strong")[1].click(),
+		);
+		assert.deepEqual(changes, [
+			{
+				message_id: "second",
+				index: 3,
+				source: "1a9c9c70",
+				checked: true,
+				expected_revision: 0,
+			},
+		]);
+		assert.deepEqual(states(), [
+			false,
+			true,
+			true,
+			false,
+			false,
+			false,
+			true,
+			true,
+			true,
+			false,
+		]);
+	} finally {
+		await act(async () => root.unmount());
 		dom.restore();
 	}
 });

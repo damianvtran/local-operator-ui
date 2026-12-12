@@ -3371,6 +3371,22 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			),
 		})
 		.strict(),
+	z.object({ op: z.literal("sessions.checklist"), sessionId }).strict(),
+	z
+		.object({
+			op: z.literal("sessions.checklist.set"),
+			sessionId,
+			change: z
+				.object({
+					message_id: z.string().min(1),
+					source: z.string().regex(/^[0-9a-f]{8}$/),
+					index: z.number().int().nonnegative(),
+					checked: z.boolean(),
+					expected_revision: z.number().int().nonnegative(),
+				})
+				.strict(),
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("sessions.tags"),
@@ -12602,6 +12618,17 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: "/v1/desktop/tags",
 				method: "PUT",
 				body: { tags: request.tags },
+			};
+		case "sessions.checklist":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/checklist`,
+				method: "GET",
+			};
+		case "sessions.checklist.set":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/checklist`,
+				method: "PUT",
+				body: request.change,
 			};
 		case "sessions.tags":
 			return {

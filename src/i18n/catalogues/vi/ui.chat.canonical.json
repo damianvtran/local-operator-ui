@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "Tin nhắn từ {name}",
 	"ui.chat.canonical.tool_group.worked_clause": "đã làm việc {duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, other {{count, number, ::group-off}+ lần thức dậy}}",
-	"ui.chat.canonical.wake.fired_at": "Thức dậy {date}"
+	"ui.chat.canonical.wake.fired_at": "Thức dậy {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "Không thể cập nhật danh sách kiểm tra này. Hãy thử lại."
 }

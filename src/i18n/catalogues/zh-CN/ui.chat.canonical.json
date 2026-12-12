@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "来自{name}的消息",
 	"ui.chat.canonical.tool_group.worked_clause": "工作耗时{duration}",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, other {{count, number, ::group-off}+次唤醒}}",
-	"ui.chat.canonical.wake.fired_at": "唤醒于{date}"
+	"ui.chat.canonical.wake.fired_at": "唤醒于{date}",
+	"ui.chat.canonical.transcript.checklist_failed": "无法更新此任务列表。请重试。"
 }

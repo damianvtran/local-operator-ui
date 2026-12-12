@@ -595,5 +595,6 @@
 	"ui.chat.canonical.tool_group.message_from": "{name} کی طرف سے پیغام",
 	"ui.chat.canonical.tool_group.worked_clause": "{duration} تک کام کیا",
 	"ui.chat.canonical.tool_group.wakes_partial": "{count, plural, one {+{count, number, ::group-off} بیداریاں} other {+{count, number, ::group-off} بیداریاں}}",
-	"ui.chat.canonical.wake.fired_at": "بیداری: {date}"
+	"ui.chat.canonical.wake.fired_at": "بیداری: {date}",
+	"ui.chat.canonical.transcript.checklist_failed": "یہ چیک لسٹ اپ ڈیٹ نہیں ہو سکی۔ دوبارہ کوشش کریں۔"
 }

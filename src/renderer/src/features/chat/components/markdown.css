@@ -274,6 +274,45 @@
 	padding-inline-start: 0;
 }
 
+/* Keep hanging lines in the label column. Only that label, never the whole
+   li, receives completion ink: child items and their links stay independent. */
+.lo-markdown li:has(> .lo-checklist-row, > p > .lo-checklist-row) {
+	list-style: none;
+}
+.lo-markdown ul.contains-task-list > li:not(.task-list-item) {
+	margin-inline-start: 1.5rem;
+	list-style: disc;
+}
+.lo-markdown
+	li:has(> .lo-checklist-row, > p > .lo-checklist-row)
+	> ul.contains-task-list {
+	padding-inline-start: 1.5rem;
+}
+.lo-markdown .lo-checklist-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.55rem;
+	min-height: 1.5rem;
+}
+.lo-checklist-row > button {
+	margin-block-start: calc((1lh - 1rem) / 2);
+}
+.lo-checklist-row:hover > button {
+	border-color: var(--color-accent);
+}
+.lo-checklist-row > label {
+	min-width: 0;
+	flex: 1;
+	cursor: pointer;
+	user-select: text;
+}
+.lo-checklist-row[data-checked="true"] > label {
+	color: var(--color-ink-muted);
+	text-decoration: line-through;
+	text-decoration-thickness: 1px;
+	text-decoration-color: var(--color-ink-dim);
+}
+
 .lo-markdown ol {
 	list-style: decimal;
 }

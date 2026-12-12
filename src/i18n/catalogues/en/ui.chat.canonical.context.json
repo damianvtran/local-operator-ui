@@ -4335,5 +4335,10 @@
 		"placeholders": {
 			"date": "localized full calendar date and time when the wake fired"
 		}
+	},
+	"ui.chat.canonical.transcript.checklist_failed": {
+		"role": "Transcript checklist update error",
+		"tone": "Concise, helpful, not blaming the reader.",
+		"note": "Shown when checking or unchecking a task in an assistant message fails. Keep it brief and calm, with an invitation to retry. No placeholders."
 	}
 }

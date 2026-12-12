@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "a9e5b711fb6e",
+  "instance": "a9e5b711fb6e-checklist-vi",
+  "model": "openai/gpt-6.3-astra",
+  "model_source": "Session runtime; no fallback indicated. One independent audit of changed copy only.",
+  "date": "2026-12-12",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "06a61cd4b5f3de4eba523b52f9d27636013d2d4f",
+  "locale": "vi",
+  "namespace": "ui.chat.canonical",
+  "source_sha256": "63ae65f6de89e290316bf4097faeaa3855ccff2747aca0dcb79f459f4046fabf",
+  "context_sha256": "1f4365207a86e71edd509916a32b24e153c72dd973cf6ce4734bc48de16ec0e0",
+  "target_sha256": "574d5e33eb82927ae685726d8d82b5f2764724cb15afa9e3927b2507e62cd040",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "0221b4360d42",
+    "job": "427b78c30ca5",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-12",
+    "provenance": "Translator identity and actual model from the assignment; no fallback reported."
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "ui.chat.canonical.transcript.checklist_failed only, added against 06a61cd4b5f3. Whole namespace files hashed; previous copy unchanged and not re-audited.",
+  "audited_keys": [
+    "ui.chat.canonical.transcript.checklist_failed"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.canonical.json",
+    "context": "src/i18n/catalogues/en/ui.chat.canonical.context.json",
+    "vi": "src/i18n/catalogues/vi/ui.chat.canonical.json"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "e40c277b8b80026369773656fd7c77a453f5f120",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+    },
+    "style": {
+      "path": "i18n/style-guides/vi.md",
+      "sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+    }
+  },
+  "linguistic_review": "Danh sách kiểm tra denotes a checklist. Không thể cập nhật reports failure, and Hãy thử lại prompts a retry without a formal salutation.",
+  "meaning": "The checklist update failed, whether checking or unchecking a task. The reader is invited to retry without blame or a promise of success.",
+  "direction": "ltr",
+  "namespace_keys": 598,
+  "format": "NFC; literal with no ICU arguments, plural/select arms, markup, code or manual bidi controls. No explicit width cap.",
+  "limits": "Catalogue audit only. Not an app layout, shaping, accessibility or interaction test.",
+  "prior_translator_provenance": {
+    "source_sha256": "ccd5e755e4b984f2ec96145291e8e29622f627e149af2fdeb1e02bc0d9bec19a",
+    "target_sha256": "705f43d4eb8436bb5a022dd34b647cdc2d82416808402b4b4072a000c52ded7f",
+    "translator": {
+      "agent": "i18n-translator",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-12",
+      "note": "Only the six monitor, warning and provider-limit additions by session a56a2390dd5d; older translator provenance retained in the receipt and base ledger."
+    }
+  },
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "verification": "FormatJS single literal. Exact t() and translateRaw() on the desktop i18n bundle, English fallback, unknown-key and expanded en-XA controls. Fresh generation; duplicate, context and coverage checks passed."
+}

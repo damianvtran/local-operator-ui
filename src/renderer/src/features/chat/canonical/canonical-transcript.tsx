@@ -56,6 +56,7 @@ import {
 } from "@features/providers/connect-provider-store";
 import { useProviderStatus } from "@features/providers/use-provider-status";
 import type { AvatarMark } from "@shared/agent-avatar/avatar-presence";
+import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -144,6 +145,11 @@ import {
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
 import { AskQuestionMarkdown } from "../components/asks/ask-question-markdown";
+import {
+	ChecklistContext,
+	type ChecklistState,
+	createChecklist,
+} from "../components/checklist";
 import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
@@ -2468,6 +2474,11 @@ const AssistantRow = memo(function AssistantRow({
 				) : (
 					<MarkdownRenderer
 						content={bodyContent}
+						checklistMessageId={
+							record.streaming || record.truncated
+								? undefined
+								: (record.sourceEntryId ?? record.id)
+						}
 						className={cn(refused && "[--md-ink:var(--lo-danger)]")}
 						styleProps={isSmallView ? ROW_BODY_STYLE_SMALL : ROW_BODY_STYLE}
 						// A figure can already own focus and a horizontal scroll position
@@ -5587,6 +5598,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			? remoteOwnedId(state.sessions, state.placementFacts, bridgeSessionId)
 			: false,
 	);
+	const checklist = useMemo(() => {
+		if (!sessionId || mediaScope?.childId || conversationRemote || bridgeRemote)
+			return null;
+		return createChecklist((change) =>
+			desktopResult<ChecklistState>(
+				change
+					? { op: "sessions.checklist.set", sessionId, change }
+					: { op: "sessions.checklist", sessionId },
+			),
+		);
+	}, [sessionId, mediaScope?.childId, conversationRemote, bridgeRemote]);
 	if (recovered.current.session !== conversation) {
 		recovered.current = { session: conversation, anchors: new Set() };
 	}
@@ -11168,7 +11190,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	return (
 		<BusyWaitLabels.Provider value={busyWaitByRecord}>
 			<FlagLinesProvider sessionId={sessionId}>
-				{transcriptColumn}
+				<ChecklistContext.Provider value={checklist}>
+					{transcriptColumn}
+				</ChecklistContext.Provider>
 			</FlagLinesProvider>
 		</BusyWaitLabels.Provider>
 	);
