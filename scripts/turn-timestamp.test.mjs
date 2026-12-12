@@ -47,6 +47,8 @@ const bootstrapDOM = new JSDOM("<!doctype html>", {
 const { window } = bootstrapDOM;
 const originals = new Map();
 const shims = {
+	// The active tick queries by record id. These fixture ids are selector-safe.
+	CSS: globalThis.CSS?.escape ? globalThis.CSS : { escape: (v) => String(v) },
 	window,
 	document: window.document,
 	HTMLElement: window.HTMLElement,
