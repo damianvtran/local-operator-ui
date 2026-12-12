@@ -29,6 +29,7 @@ import ReactMarkdown, {
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
+import { fileKind } from "../utils/file-kind";
 import {
 	LINK_TARGET_ATTR,
 	LINK_TARGET_PATH_ATTR,
@@ -48,6 +49,7 @@ import {
 	scanMarkdownBlocks,
 	trimmedEndLength,
 } from "../utils/markdown-blocks";
+import { rememberLocalImagePath } from "../utils/markdown-image-path";
 import { closeOpenMarkdown, openFenceOf } from "../utils/markdown-remend";
 import { opensInCanvas } from "../utils/open-in-canvas";
 import { rehypeBlockDirection } from "../utils/rehype-block-direction";
@@ -120,6 +122,8 @@ export type MarkdownStyleProps = {
 export type MarkdownInsert = { offset: number; node: ReactNode };
 
 type MarkdownRendererProps = {
+	/** Only settled assistant prose with positive local placement can read images. */
+	localImages?: boolean;
 	inserts?: readonly MarkdownInsert[];
 	streaming?: boolean;
 	content: string;
@@ -421,9 +425,8 @@ const handleFileAnchorClick = (
  * shapes `classifyHref` does not classify - still blank out exactly as the
  * library intends (asserted in `scripts/chat-link-affordances.test.mjs`).
  *
- * Only `href` is transformed. An `<img src="file://…">` in a transcript is not a
- * link and nothing here needs it to load - leaving images to the library keeps
- * this change's reach to the surface it is about.
+ * Only `href` is exempted. Even local assistant images never receive a `file:`
+ * src: their path travels separately from the browser URL (see below).
  *
  * Exported so the scheme matrix can be asserted directly, on the function rather
  * than on the handful of shapes a markdown destination can carry: `[x](…)` cannot
@@ -439,6 +442,29 @@ export const LINK_URL_TRANSFORM: UrlTransform = (url, key) => {
 	if (key === "href" && isClassifiedFile(url)) return url;
 	return defaultUrlTransform(url);
 };
+
+// Associate the decoded path with the parser node, never a DOM attribute. Even
+// ordinary absolute paths must not become page requests or local actions in
+// peer/unknown replies. `//host/...` is a network reference, not a local path.
+function replyUrlTransform(local: boolean): UrlTransform {
+	return (url, key, node) => {
+		const link =
+			key === "src" && node.tagName === "img" ? classifyHref(url) : null;
+		if (link?.kind !== "file") return LINK_URL_TRANSFORM(url, key, node);
+		const path = link.target;
+		if (
+			local &&
+			!path.startsWith("//") &&
+			!path.includes("\\") &&
+			fileKind(path) === "image"
+		) {
+			rememberLocalImagePath(node, path);
+		}
+		return "";
+	};
+}
+const LOCAL_REPLY_URL_TRANSFORM = replyUrlTransform(true);
+const OTHER_REPLY_URL_TRANSFORM = replyUrlTransform(false);
 
 /**
  * Hoisted, and that matters more than it looks - though not for the reason this
@@ -853,13 +879,14 @@ function renderCachedMarkdown(
 		remarkPlugins: ComponentProps<typeof ReactMarkdown>["remarkPlugins"];
 		rehypePlugins: ComponentProps<typeof ReactMarkdown>["rehypePlugins"];
 		components: Components;
+		urlTransform?: UrlTransform;
 	},
 ): ReactNode {
 	if (source.length > MARKDOWN_RENDER_LRU_MAX_CHARS) {
 		return ReactMarkdown({
 			remarkPlugins: options.remarkPlugins,
 			rehypePlugins: options.rehypePlugins,
-			urlTransform: LINK_URL_TRANSFORM,
+			urlTransform: options.urlTransform ?? LINK_URL_TRANSFORM,
 			components: options.components,
 			children: source,
 		});
@@ -874,7 +901,7 @@ function renderCachedMarkdown(
 	const rendered = ReactMarkdown({
 		remarkPlugins: options.remarkPlugins,
 		rehypePlugins: options.rehypePlugins,
-		urlTransform: LINK_URL_TRANSFORM,
+		urlTransform: options.urlTransform ?? LINK_URL_TRANSFORM,
 		components: options.components,
 		children: source,
 	});
@@ -1167,6 +1194,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		content,
 		styleProps,
 		className,
+		localImages,
 		linkify = true,
 		credentialCitations = false,
 		skillNames,
@@ -1235,14 +1263,23 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 			[inserts, openStart],
 		);
 
+		// Identical prose may also appear on a peer or outside the transcript.
+		// A cached element carrying a local target must never cross that boundary.
+		const urlTransform =
+			localImages === undefined
+				? LINK_URL_TRANSFORM
+				: localImages
+					? LOCAL_REPLY_URL_TRANSFORM
+					: OTHER_REPLY_URL_TRANSFORM;
 		const body =
 			!hasWidgets && !streaming ? (
 				renderCachedMarkdown(
-					`${pipelineKey}\u0000${linkify ? 1 : 0}${credentialCitations ? 1 : 0}\u0000${evidenceKey}\u0000${trimmed}`,
+					`${pipelineKey}\u0000${linkify ? 1 : 0}${credentialCitations ? 1 : 0}${localImages ?? ""}\u0000${evidenceKey}\u0000${trimmed}`,
 					trimmed,
 					{
 						remarkPlugins,
 						rehypePlugins,
+						urlTransform,
 						components: baseComponents,
 					},
 				)
@@ -1250,7 +1287,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				<ReactMarkdown
 					remarkPlugins={remarkPlugins}
 					rehypePlugins={inline}
-					urlTransform={LINK_URL_TRANSFORM}
+					urlTransform={urlTransform}
 					components={baseComponents}
 				>
 					{trimmed}

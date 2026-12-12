@@ -952,10 +952,10 @@ route inventory and body boundary.
   column ([`RightCanvasTabStrip`](../src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip.tsx)
   with `surface="header"`). Tabs render as floating pills separated from close
   by a flexible window-drag spacer; inactive pills rest clear and the active
-  pill marks itself with a quiet `row-selected` tint (on glass, the translucent
-  selected-row ink veil rather than an opaque plate) with no bottom rail or
-  accent underline. When narrow, Right Canvas opens as a solid `bg-elevated`
-  overlay sheet carrying its own inline pill strip (`surface="overlay"`). Native
+  pill shares the Browser route's ink step off `surface` (a translucent ink
+  veil on glass), without a bottom rail or accent underline. When narrow,
+  Right Canvas opens as a solid `bg-elevated` overlay sheet. Its inline pills
+  (`surface="overlay"`) step toward ink from `elevated` instead. Native
   Browser owns its separate outer tab/address chrome (`[data-browser-route-chrome]`)
   and native rounded `WebContentsView` clipping.
 - **Centered conversation inset, left checkpoint ticks, and far-right scrollbar.**
@@ -1629,7 +1629,7 @@ never bleed past rounded corners or tear against macOS vibrancy.
 On `main`, Notifications paints `data-glass-region="canvas"` directly, docked
 Right Canvas blends on `bg-canvas` when opaque and `data-glass-region="pane"`
 when glass is active (with its outer-bar active tab pill using the translucent
-selected-row ink veil rather than an opaque slab, and narrow Right Canvas
+Browser tab ink veil rather than an opaque slab, and narrow Right Canvas
 overlays rendering solid `bg-elevated`), and the shared Markdown WYSIWYG gates
 `data-glass-plane="clear"` strictly on active glass
 (`data-glass-plane={glassSurface ? "clear" : undefined}`). On `main`, Library
@@ -1779,7 +1779,8 @@ opaque root behind opaque descendants.
 | Well behind blocks | `data-glass-well="clear"` paints nothing | a well-as-ink never sits under a veil |
 | Lane (the Projects board's well and column strip) | `data-glass-lane`: the derived scheme role (`sunken` dark / `surface` light) at a scale of the page alpha, over the page glass | the card's veil is the only ink under its text; a wash that tracks the slider keeps its step at every frosted/clear position instead of one |
 | Segmented-control tracks, bands | ink overlay at 0.05 (`data-glass-well` or `role=tablist`) | a track is a well, not a block |
-| Row hover / selected (nav, list rows, rail, tabs, the active browser tab) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
+| Selected Browser and docked Right Canvas tabs | palette `ink` at 0.11 over the glass | shared stronger step off the outer band, distinct from hover |
+| Row hover / selected (nav, list rows, rail, other tabs) | palette `ink` at 0.05 / 0.08 over the glass | an opaque pill is a hole; a faint tint vanishes over a bright desktop. An ink overlay is a step relative to whatever the ground is |
 | Text fields, outlined controls, segmented-control tracks | ink overlay at 0.05; `border-control` mixed toward `ink` by `controlMix` | the BORDER carries the 3:1 edge, the fill only lifts it |
 | Focus | `outline`, never a fill; `accent` held 3:1 against the glass ground | unchanged from section 6 |
 | Pressed (`active:bg-sunken`) | stays opaque `sunken` | a sub-200 ms state of the control, not a surface |
@@ -1949,7 +1950,7 @@ equally important**, and the interface must not present them as though they are.
    only thing on screen that needs a decision, and it must be unmissable —
    its own affordance, not a paragraph that happens to end in a question mark.
 2. **The answer.** Prose addressed to the user, at full reading weight.
-3. **What the agent did.** One line per action. Quiet, monospace, subdued ink.
+3. **What the agent did.** One line per action. Quiet, sans-serif, subdued ink.
    Enough to answer "what is it doing?" at a glance and to audit afterwards.
 4. **How it did it** — code, stdout, logs, diffs. Behind a disclosure. Available
    in one click, never shown by default.
@@ -1986,11 +1987,15 @@ equally important**, and the interface must not present them as though they are.
   `· N failed` tally), while preserving the full chronological intent list, step
   count, and duration in the hover tooltip. Receipt-only bars keep their noun
   labels (`Message from <name>`, `Peer messages · 3`, `Wake`, `Job result`).
+  Individual monitors use `Monitor update` and the watch name when known.
   Consecutive tool-group bars use at most 8px of slot padding; prose and
   notices keep their usual block spacing. A wake clock belongs to the actual
   receipt in the expanded details, not a standalone transcript row.
-  Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed body
-  (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
+  Expanding a bar reveals flat activities inside a quiet left-railed body
+  (`ms-1 border-s border-hairline ps-3`), not a second layer of groups.
+  Each action or receipt uses the same muted sans label and inline trailing
+  chevron inside and outside that body. One click opens its own details;
+  an activity with nothing more to show is a static line without a chevron. Streaming
   assistant prose always pins visibly outside collapsed bars, and a lone opening
   receipt with no preceding user row, no closing answer, and no older rows stays
   uncondensed inline so its verdict or request remains readable while any
@@ -2038,8 +2043,14 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   **360**, so a flat 320 would take 89% of the reader's window for one detail.
   The `vh` half is what honours both. The block's own scroll and the `N more
   lines` footer stay, so nothing is unreachable at the short end.
-- A trace line names the action in the **user's** terms and the object in
-  monospace: "Read `invoices/march.csv`", not "Executing Code".
+- Prefer the activity’s actual intent over a raw command or output. Without an
+  intent, use a localized verb and identifying object. Keep monospace for actual
+  machine payloads in the expansion, not the activity label.
+- Warnings and errors explain the problem without a category slug. Show the
+  actionable sentence or a precise summary; keep full diagnostics one click
+  away. Put remedies outside the disclosure. On a writable local chat, quota
+  recovery opens the existing model picker or prepares an editable failover
+  question. It never sends a message or changes settings on its own.
 - Prefer one disclosure idiom app-wide. Two competing expand/collapse patterns
   is a bug, not a style choice.
 - Never show a spinner and a trace line for the same action; the line's own

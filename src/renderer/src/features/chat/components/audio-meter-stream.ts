@@ -1,10 +1,10 @@
 /*
- * THE WAVEFORM INDICATOR'S MICROPHONE SESSION, as a framework-free lifecycle.
+ * THE WAVEFORM INDICATOR'S ANALYSER SESSION, as a framework-free lifecycle.
  *
- * WHY THIS LIVES APART FROM THE COMPONENT. The indicator opens its own
- * microphone stream for the level meter (the recorder's stream belongs to the
- * composer and the canvas inline edit; this component is not its owner -
- * handing one across surfaces is its own change). The acquisition is
+ * The live recorder lends its stream to the indicator. That path creates ONLY
+ * an AudioContext: a second acquisition can race capture of the first syllable,
+ * and an effect cleanup must never stop the recorder. A standalone acquisition
+ * (the other arm of the API) still owns its tracks. That acquisition is
  * asynchronous, and the recording can end INSIDE it: Escape, a push-to-talk
  * release shorter than `MIN_DICTATION_CLIP_MS`, or a conversation switch all
  * clean up the effect before `getUserMedia` settles. That used to strand the
@@ -44,15 +44,16 @@ export type AudioMeterStreamHandle = {
 };
 
 export type AudioMeterStreamOptions = {
-	/** The mic acquisition, injected so the lifecycle is testable without a device. */
-	getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
-	/** The context factory, injected for the same reason (the webkit fallback stays in the component). */
+	/** Injected for device-free tests; the webkit fallback stays in the component. */
 	createAudioContext(): AudioContext;
 	/** Called once the analyser is wired - only while the session is still owed. */
 	onAnalyser(analyser: AnalyserNode): void;
 	/** Called when the acquisition or the wiring fails - only while the session is still owed. */
 	onError(error: unknown): void;
-};
+} & (
+	| { stream: MediaStream }
+	| { getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream> }
+);
 
 export const acquireAudioMeterStream = (
 	options: AudioMeterStreamOptions,
@@ -92,8 +93,11 @@ export const acquireAudioMeterStream = (
 
 	void (async () => {
 		let acquired: MediaStream;
+		const borrowed = "stream" in options;
 		try {
-			acquired = await options.getUserMedia({ audio: true });
+			acquired = borrowed
+				? options.stream
+				: await options.getUserMedia({ audio: true });
 		} catch (error) {
 			/*
 			 * A refusal (or a `mediaDevices` that is not there) on an abandoned
@@ -112,10 +116,11 @@ export const acquireAudioMeterStream = (
 			 * before any `AudioContext` exists, so nothing is created that
 			 * would have to be closed later.
 			 */
-			stopTracks(acquired);
+			if (!borrowed) stopTracks(acquired);
 			return;
 		}
-		stream = acquired;
+		// Only an owned stream belongs on the release list, even on wiring failure.
+		if (!borrowed) stream = acquired;
 		try {
 			const audioCtx = options.createAudioContext();
 			context = audioCtx;

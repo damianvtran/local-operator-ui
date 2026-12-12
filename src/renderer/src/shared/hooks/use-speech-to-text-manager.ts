@@ -607,6 +607,46 @@ export class SpeechToTextManager {
 // Global singleton instance
 const speechToTextManager = new SpeechToTextManager();
 
+// Chromium starts its media service lazily. Let an eligible desktop surface pay
+// discovery cost before the first press, without requesting access, opening an
+// input, retaining device information, or making a press wait on this promise.
+// All three dictation hosts register here, including the mini window. The
+// MediaDevices object is stable per renderer; StrictMode and remounts share it.
+const discovered = new WeakSet<MediaDevices>();
+
+function discoverDictationDevices(isActive: () => boolean) {
+	if (
+		typeof window === "undefined" ||
+		typeof window.api?.desktop?.media !== "function" ||
+		typeof MediaRecorder === "undefined"
+	)
+		return;
+	const devices = navigator.mediaDevices;
+	if (
+		!devices ||
+		discovered.has(devices) ||
+		typeof devices.getUserMedia !== "function" ||
+		typeof devices.enumerateDevices !== "function" ||
+		!isActive()
+	)
+		return;
+
+	const discover = () => {
+		if (document.visibilityState !== "visible") return;
+		document.removeEventListener("visibilitychange", discover);
+		if (discovered.has(devices) || !isActive()) return;
+		discovered.add(devices);
+		try {
+			void devices.enumerateDevices().catch(() => undefined);
+		} catch {
+			// Discovery is optional. The real press still owns any refusal.
+		}
+	};
+	if (document.visibilityState === "visible") return discover();
+	document.addEventListener("visibilitychange", discover);
+	return () => document.removeEventListener("visibilitychange", discover);
+}
+
 /**
  * Hook for registering a speech-to-text handler with priority-based dispatch
  *
@@ -649,6 +689,10 @@ export const useSpeechToTextManager = (
 	const stableIsActive = useCallback(() => {
 		return isActiveRef.current();
 	}, []);
+
+	// Reconsider a surface whose capability arrived after mount. The handler's
+	// own gate, not an account read elsewhere in the app, decides eligibility.
+	useEffect(() => discoverDictationDevices(isActive), [isActive]);
 
 	useEffect(() => {
 		speechToTextManager.register(

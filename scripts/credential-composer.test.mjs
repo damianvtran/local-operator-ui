@@ -317,6 +317,7 @@ globalThis.fetch = async (url, init) => {
 const bundle = await build({
 	stdin: {
 		contents: `
+			export { providerRecoveryForPane, ProviderRecoveryContext, ProviderActions } from "./src/renderer/src/features/chat/canonical/provider-recovery.tsx";
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
 			export { useRadientCredentialProbe } from "./src/renderer/src/shared/hooks/use-credentials";
 			export { CredentialChipLayer } from "./src/renderer/src/features/chat/components/credential-chip-layer.tsx";
@@ -366,6 +367,9 @@ const {
 	CHAT_MEASURE,
 	CredentialChipLayer,
 	MessageInput,
+	providerRecoveryForPane,
+	ProviderRecoveryContext,
+	ProviderActions,
 	QueryClient,
 	QueryClientProvider,
 	useConversationInputStore,
@@ -559,6 +563,7 @@ async function mount({
 	 * that does not ask for it mounts exactly what the page mounts.
 	 */
 	composerRef = null,
+	providerRecovery = null,
 } = {}) {
 	const sent = [];
 	/*
@@ -679,6 +684,13 @@ async function mount({
 			h(
 				QueryClientProvider,
 				{ client },
+				providerRecovery
+					? h(
+							ProviderRecoveryContext.Provider,
+							{ value: providerRecovery },
+							h(ProviderActions, { quota: true }),
+						)
+					: null,
 				withRecordingProbe
 					? h(MicProbeHost, { baseProps: composerProps })
 					: h(MessageInput, { ...composerProps, ref: composerRef }),
@@ -5701,6 +5713,75 @@ test("the count is one phrase, keeps its place while sending, and does not split
 		release("sent");
 	});
 	await settle();
+});
+
+test("quota recovery uses this pane's model command and appends an editable draft only to its writable, unmasked composer", async () => {
+	const input = React.createRef();
+	const commands = [];
+	const options = {
+		writable: true,
+		sessionId: "local-a",
+		frontendId: "local-a",
+		conversationId: "composer-a",
+		servingLocality: "local",
+		onCommand: (...args) => commands.push(args),
+		input,
+	};
+	for (const refused of [
+		{ writable: false },
+		{ servingLocality: "remote" },
+		{ servingLocality: undefined },
+		{ frontendId: "local-b" },
+		{ onCommand: undefined },
+	]) {
+		assert.equal(providerRecoveryForPane({ ...options, ...refused }), null);
+	}
+	const providerRecovery = providerRecoveryForPane(options);
+	const frame = await mount({
+		conversationId: "composer-a",
+		composerRef: input,
+		providerRecovery,
+	});
+	await type(frame, "Keep me.");
+	const [switchModel, ask] = window.document.querySelectorAll(
+		"[data-provider-actions] button",
+	);
+	await act(async () => switchModel.click());
+	assert.equal(commands.length, 1);
+	assert.deepEqual(commands[0][0], { name: "model", args: "" });
+	assert.ok(
+		commands[0][1] === switchModel,
+		"the picker returns focus to its own button",
+	);
+	await act(async () => ask.click());
+	await settle();
+	const expected = `Keep me. ${t("ui.chat.canonical.notice.failover_draft")}`;
+	assert.equal(frame.value(), expected);
+	assert.equal(frame.draft(), expected);
+	assert.ok(window.document.activeElement === frame.textarea());
+	assert.equal(frame.sent.length, 0);
+	// A stale action must not follow a reused ref into another chat.
+	const other = await mount({
+		conversationId: "composer-b",
+		composerRef: input,
+		keepWorld: true,
+	});
+	await type(other, "Untouched");
+	await act(async () => providerRecovery.askFailover());
+	assert.equal(other.value(), "Untouched");
+	assert.equal(other.sent.length, 0);
+	const masked = await mount({
+		conversationId: "composer-a",
+		composerRef: input,
+		remount: true,
+	});
+	await openCapture(masked);
+	await type(masked, DUMMY_SECRET);
+	assert.equal(masked.notice(), credentialTypingNotice());
+	const before = masked.value();
+	await act(async () => providerRecovery.askFailover());
+	assert.equal(masked.value(), before);
+	assert.equal(masked.sent.length, 0);
 });
 
 test("the Retry door answers to the same guard", async () => {
