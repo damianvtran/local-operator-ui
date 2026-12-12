@@ -1,0 +1,113 @@
+{
+	"schema": 1,
+	"namespace": "ui.hub.pages",
+	"status": "translated",
+	"scope": "Seven new messages and one revised status in each supported target locale. Translation only, not an independent audit or a rendered fit verdict.",
+	"recorded_utc": "2026-12-12T19:09:27+00:00",
+	"worktree_base": "f9bc4c87983990df02e4fcf28f336334acdade93",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "11447919fc8b",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.hub.pages.json",
+		"sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.hub.pages.context.json",
+		"sha256": "c1697886ad9c166f571d08147ad3b1883265a6f9cd21e895388b22ff8838b7cf"
+	},
+	"reference": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		}
+	},
+	"new_keys": [
+		"ui.hub.pages.teams.recommended",
+		"ui.hub.pages.teams.more",
+		"ui.hub.pages.teams.search",
+		"ui.hub.pages.teams.add",
+		"ui.hub.pages.teams.add_named",
+		"ui.hub.pages.agent.preview",
+		"ui.hub.pages.agent.details"
+	],
+	"revised_keys": [
+		"ui.hub.pages.viewer_unknown"
+	],
+	"unchanged_values_per_locale": 58,
+	"targets": {
+		"es": {
+			"path": "src/i18n/catalogues/es/ui.hub.pages.json",
+			"sha256": "3c66610b88f8a453e3b4b8148ca348bd91b52a85043e8c29c4367eebe4b29d52",
+			"style_guide": {
+				"path": "i18n/style-guides/es.md",
+				"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+			},
+			"key_count": 66
+		},
+		"fr": {
+			"path": "src/i18n/catalogues/fr/ui.hub.pages.json",
+			"sha256": "d782d35c65a8717f3b27bbafb8c90c5aa6bb74f7034d01f46a3734572f560d9d",
+			"style_guide": {
+				"path": "i18n/style-guides/fr.md",
+				"sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+			},
+			"key_count": 66
+		},
+		"hi": {
+			"path": "src/i18n/catalogues/hi/ui.hub.pages.json",
+			"sha256": "e65c65cccf695470842daf7dc902e70991a3def0e40190dc181e91d3b805f062",
+			"style_guide": {
+				"path": "i18n/style-guides/hi.md",
+				"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+			},
+			"key_count": 66
+		},
+		"ru": {
+			"path": "src/i18n/catalogues/ru/ui.hub.pages.json",
+			"sha256": "c08cd60be4edc4ce9b958e45d421a9d384686cae50e57ba3f17f533e97249714",
+			"style_guide": {
+				"path": "i18n/style-guides/ru.md",
+				"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+			},
+			"key_count": 66
+		},
+		"ur": {
+			"path": "src/i18n/catalogues/ur/ui.hub.pages.json",
+			"sha256": "b5519cd0b217155da9d951ad192da1d5d4ee91682d66b6820a09db377c84026f",
+			"style_guide": {
+				"path": "i18n/style-guides/ur.md",
+				"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+			},
+			"key_count": 66
+		},
+		"vi": {
+			"path": "src/i18n/catalogues/vi/ui.hub.pages.json",
+			"sha256": "ab95aab1a604358d89c5335a7da383068dd0fa6f45e7ed9d6d3e90c351b3786d",
+			"style_guide": {
+				"path": "i18n/style-guides/vi.md",
+				"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+			},
+			"key_count": 66
+		},
+		"zh-CN": {
+			"path": "src/i18n/catalogues/zh-CN/ui.hub.pages.json",
+			"sha256": "99562a0ad1962b55c39da4bb53586124f6cbba66f7f4adac93d4cfdfc8b8eb10",
+			"style_guide": {
+				"path": "i18n/style-guides/zh-CN.md",
+				"sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+			},
+			"key_count": 66
+		}
+	},
+	"translator_notes": [
+		"The visible Add team label starts the accessible name in every locale. The inline agent preview is distinct from the full details action.",
+		"The English sidecar sets no numeric width limit. Check the search placeholder at narrow widths, particularly in French and Urdu.",
+		"Bundled desktop t() returned the expected strings in 96 cases across eight locales, including Latin, mixed-script and Urdu display names. The runtime, not the catalogue, isolates Latin names in Urdu."
+	]
+}

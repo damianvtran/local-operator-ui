@@ -122,7 +122,7 @@ test("coded public-team-pull refusal changes language after parent locale repain
 	const root = createRoot(host);
 	try {
 		await React.act(async () => root.render(React.createElement(Parent)));
-		const pull = host.querySelector("button[aria-label]");
+		const pull = host.querySelector('button[aria-label^="Add team"]');
 		assert.ok(pull, "fixture reaches Pull");
 		await React.act(async () => pull.click());
 		const output = () =>

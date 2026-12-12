@@ -1137,11 +1137,7 @@ test("both refusal sections agree on severity, and both retries are filled contr
 	 * the region that then reports the count.
 	 */
 	assert.doesNotMatch(roster, /sr-only">Loading teams…/);
-	// The skeleton is three rows of the settled row's own box (`org-teams-summary.test.mjs`).
-	assert.match(
-		roster,
-		/aria-hidden="true"\s+className="flex flex-col divide-y divide-hairline"\s+data-testid="org-teams-loading"/,
-	);
+	// org-teams-summary.test.mjs checks aria-hidden and all three skeletons at runtime.
 	// The loading line is catalogue copy: the key the page renders, and the English
 	// that key carries.
 	assert.match(
@@ -1782,16 +1778,8 @@ test("no surface still says the public hub lists agents only", async () => {
 	const page = read(`${feature}/agent-hub-page.tsx`);
 	assert.match(page, /<PublicTeamsLibrary/);
 	assert.doesNotMatch(page, /PublicTeamsNotice/);
-	// The library STATES what the catalogue is and that pulling is the act this
-	// surface owns, which is the copy the notice's premise had replaced.
+	// The public library's actual entry point is its search field, not a repeated introduction.
 	const library = read(`${feature}/components/public-teams-library.tsx`);
-	// The statement is catalogue copy: the key the library renders, and the English
-	// the key carries.
-	assert.match(library, /t\("ui\.hub\.teams\.public\.intro"\)/);
-	assert.match(
-		read("src/i18n/catalogues/en/ui.hub.teams.json"),
-		/Public teams are published to the hub/,
-	);
 	assert.match(library, /agent-hub-public-teams-search/);
 });
 

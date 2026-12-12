@@ -16,24 +16,17 @@ import {
 	Skeleton,
 	Tooltip,
 } from "@shared/components/ui";
-import { Disclosure } from "@shared/components/ui/disclosure";
 import { TEXT_SURFACE_PROPS } from "@shared/components/ui/text-surface";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
-import {
-	type KeyboardEvent as ReactKeyboardEvent,
-	type ReactNode,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { hubDisplayName } from "../display-name";
 import { useOrgTeamsQuery } from "../hooks/use-org-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { orgRefusalFromError } from "../org-access";
+import { DirectoryRow, DirectorySearch } from "./hub-directory";
 import {
 	type TeamRecency,
 	announcedDescription,
@@ -46,6 +39,7 @@ import {
 	teamRecency,
 	teamVersion,
 } from "./org-team-summary";
+import { matchingTeams } from "./team-directory";
 
 /**
  * The treatment actions this surface can HONOUR, and nothing else.
@@ -147,26 +141,8 @@ export const OrgTeamsList: React.FC<{
 			else next.delete(teamId);
 			return next;
 		});
-	/**
-	 * Escape closes an open row and leaves focus ON ITS TRIGGER, wherever inside
-	 * the row it was pressed (the trigger or Pull). Focus never moves into the
-	 * revealed region on open either, so the trigger is the one stable place a
-	 * keyboard user is in. A key that came from the pull-failure block (its retry
-	 * and the re-sign-in panel) is not the row's to take.
-	 */
-	const closeOnEscape = (
-		event: ReactKeyboardEvent<HTMLLIElement>,
-		teamId: string,
-	) => {
-		if (event.key !== "Escape" || !expandedIds.has(teamId)) return;
-		const target = event.target instanceof Element ? event.target : null;
-		if (target?.closest('[data-testid="org-team-pull-error"]')) return;
-		setExpanded(teamId, false);
-		event.currentTarget
-			.querySelector<HTMLButtonElement>("button[aria-expanded]")
-			?.focus();
-		event.preventDefault();
-	};
+	const [search, setSearch] = useState("");
+	const visibleTeams = matchingTeams(teams, search);
 
 	/*
 	 * A CODED pull refusal renders through the same treatment table the publish
@@ -240,28 +216,21 @@ export const OrgTeamsList: React.FC<{
 
 	return (
 		<section
-			/*
-			 * `max-w-4xl` (design round 1, D3): the roster used to span the whole
-			 * column, 1232px at 1280, which put "Pull" a thousand pixels from the name
-			 * it acts on - a two-row list read as two cells of a table. 56rem keeps
-			 * the name-to-action distance scannable and is still wider than the public
-			 * notice's 42rem, because a row carries a summary line as well as a name.
-			 */
-			className="mb-6 max-w-4xl rounded-md bg-surface"
+			className="flex min-w-0 flex-col"
 			aria-label={t("ui.hub.teams.org.aria", {
 				org: orgName ?? t("ui.hub.pages.scope.org_unnamed"),
 			})}
 			data-testid="org-teams"
 		>
-			{/*
-			 * NO HEADING OR COUNT LINE OF ITS OWN. Both belonged to the roster when it
-			 * sat under the agent grid and had to introduce itself; it is the Teams
-			 * view now, under a tab that says "Teams" and a status sentence that says
-			 * "2 teams shared with Minerva" (`agent-hub-page.tsx`), so a second heading
-			 * and a second count over the same rows would say one thing twice. The
-			 * section keeps its landmark name for assistive tech.
-			 */}
-
+			<div className="mb-3 flex">
+				<DirectorySearch
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+					placeholder={t("ui.hub.pages.teams.search")}
+					aria-label={t("ui.hub.teams.public.search_aria")}
+					data-testid="agent-hub-org-teams-search"
+				/>
+			</div>
 			{isLoading && (
 				/*
 				 * The skeletons are `aria-hidden`, and there is NO `sr-only` sentence
@@ -274,7 +243,7 @@ export const OrgTeamsList: React.FC<{
 				 */
 				<div
 					aria-hidden="true"
-					className="flex flex-col divide-y divide-hairline"
+					className="flex flex-col"
 					data-testid="org-teams-loading"
 				>
 					<TeamRowSkeleton />
@@ -398,101 +367,54 @@ export const OrgTeamsList: React.FC<{
 				</p>
 			)}
 
-			{!isLoading && !isError && teams.length > 0 && (
-				<ul className="flex flex-col divide-y divide-hairline">
-					{teams.map((team) => (
-						<li
-							key={team.id}
-							className={cn(
-								ROW_BOX,
-								/*
-								 * Hover is a colour step, the agent card's own (nothing lifts). The
-								 * radii follow the section's 10px corner on the first and last row so
-								 * the ground does not square off the panel - and that is why the
-								 * section carries no `overflow-hidden`: it would clip the trigger's
-								 * focus outline, which is `outline`, not `box-shadow`, for exactly
-								 * this reason.
-								 */
-								"transition-colors duration-fast ease-out-quart hover:bg-elevated first:rounded-t-md last:rounded-b-md",
-							)}
-							onKeyDown={(event) => closeOnEscape(event, team.id)}
-						>
-							<Disclosure
-								className="min-w-0"
+			{!isLoading &&
+				!isError &&
+				teams.length > 0 &&
+				visibleTeams.length === 0 && (
+					<output className="text-body-sm text-ink-muted">
+						{t("ui.hub.teams.public.search_miss", { query: search.trim() })}
+					</output>
+				)}
+			{!isLoading && !isError && visibleTeams.length > 0 && (
+				<ul>
+					{visibleTeams.map((team) => (
+						<li key={team.id}>
+							<DirectoryRow
 								open={expandedIds.has(team.id)}
 								onOpenChange={(open) => setExpanded(team.id, open)}
-								summaryAlign="firstLine"
-								/*
-								 * `min-w-0`: the trigger is a flex item beside Pull, and a button's
-								 * automatic minimum width is its content, so without it a long
-								 * unbroken description would widen the row instead of truncating.
-								 */
-								triggerClassName="min-w-0"
-								/*
-								 * The chevron is the row's only expand affordance, so it is painted
-								 * `ink-dim` (the primitive's `ink-disabled` is exempt from every
-								 * contrast floor). It is never `disabled`: the body always adds the
-								 * member kinds and exact dates, so the list has no mixed
-								 * expandable/static rows and no height alternation.
-								 */
-								/*
-								 * `mt-1`, not the primitive's `FIRST_LINE_MARK` `mt-0.5`: a 14px
-								 * chevron beside a 21.7px name line sat 1.8px above the name's
-								 * centre with 2px of lead, and 4px puts it +0.2px. Passed through
-								 * `chevronClassName` - the prop the primitive exists for - so no
-								 * other caller's mark moves.
-								 */
-								chevronClassName="text-ink-dim mt-1"
-								/* The li owns the padding; the primitive's row is `min-h-6 py-0.5`. */
-								rowClassName="py-0"
-								/*
-								 * NO `triggerLabel`: the trigger's accessible name is the row's own
-								 * text, so a screen reader hears the description. (The agent card's
-								 * "View details for X" label silences it.)
-								 */
 								summary={
 									<TeamSummary
 										team={team}
 										expanded={expandedIds.has(team.id)}
 									/>
 								}
-								/*
-								 * Pull is the disclosure's `trailing`, a SIBLING of the trigger: a
-								 * button nested in the trigger's `<button>` is invalid, and the
-								 * primitive exists to make that unnecessary. `self-start -mt-1`
-								 * lines the 28px button's centre up with the 21.7px name line
-								 * (measured delta in the PR) instead of floating it to the middle of
-								 * a four-line row.
-								 */
 								trailing={
-									<div className="-mt-1 ms-3 shrink-0 self-start">
-										<Button
-											ref={(node) => {
-												if (node) pullButtons.current.set(team.id, node);
-												else pullButtons.current.delete(team.id);
-											}}
-											variant="secondary"
-											size="sm"
-											onClick={() => handlePull(team)}
-											disabled={pull.isPending}
-											/*
-											 * The accessible name is a sentence this surface writes about the team, so
-											 * it paints the derived form like every other one (agent review round 1,
-											 * m4); the node's IDENTITY stays the hub's id.
-											 */
-											aria-label={t("ui.hub.teams.pull_target", {
-												name: hubDisplayName(team.name),
-											})}
-										>
-											{pullingTeamId === team.id
-												? t("ui.hub.teams.pulling")
-												: t("ui.hub.teams.pull")}
-										</Button>
-									</div>
+									<Button
+										ref={(node) => {
+											if (node) pullButtons.current.set(team.id, node);
+											else pullButtons.current.delete(team.id);
+										}}
+										variant="tonal"
+										size="sm"
+										onClick={() => handlePull(team)}
+										disabled={pull.isPending}
+										/*
+										 * The accessible name is a sentence this surface writes about the team, so
+										 * it paints the derived form like every other one (agent review round 1,
+										 * m4); the node's IDENTITY stays the hub's id.
+										 */
+										aria-label={t("ui.hub.pages.teams.add_named", {
+											name: hubDisplayName(team.name),
+										})}
+									>
+										{pullingTeamId === team.id
+											? t("ui.hub.teams.pulling")
+											: t("ui.hub.pages.teams.add")}
+									</Button>
 								}
 							>
 								<TeamDetails team={team} />
-							</Disclosure>
+							</DirectoryRow>
 							{failedTeamId === team.id && (
 								/*
 								 * `<output>` rather than a `div` with `role="status"`: the element carries
@@ -553,17 +475,6 @@ export const OrgTeamsList: React.FC<{
 		</section>
 	);
 };
-
-/**
- * The row box, shared by the settled row and its skeleton.
- *
- * `py-3` is the between-component step of the spacing ramp (12); the row used to
- * be `py-2.5`, which is off it. It is a constant because the skeleton has to be
- * the same box as the row it stands in for or the first paint moves a second time
- * when the list lands - the `agent-hub-pager-placeholder` / `min-h-13` rule, and
- * `scripts/org-teams-summary.test.mjs` pins the pair. Change one, change both.
- */
-const ROW_BOX = "px-4 py-3";
 
 /**
  * One provenance / composition separator.
@@ -671,29 +582,7 @@ export const TeamProvenance = ({ team }: { team: HubTeam }) => {
 	);
 };
 
-/**
- * The always-visible summary: identity, what it does, who leads it, who made it.
- *
- * It lives inside the disclosure's `<button>`, so it is phrasing content only
- * (spans) and nothing focusable: a scroll region in here would be an interactive
- * element nested in a button, which is why the expanded description is bounded by
- * a line clamp rather than a scroller.
- *
- * The description is the one thing that grows. At rest it is clamped to two lines
- * (about 220 characters at the roster's measure); open, the SAME element loses the
- * two-line clamp and takes `line-clamp-[12]` + `whitespace-pre-line`, so the name
- * does not move and L3/L4 keep their order. A description past the ceiling still
- * ends in an ellipsis: the pull decision does not need more, and the hub has no
- * detail surface to send it to. `break-words` holds in both states so an unbroken
- * token (a URL, a hash) wraps inside the column instead of widening the row. It is
- * rendered as plain text: it is untrusted author text, no markdown, no links.
- *
- * The description is also the row's one SELECTABLE text (`TEXT_SURFACE_PROPS` +
- * `select-text`, the marker the primitive's drag guard reads): without it a drag
- * across a sentence to copy it toggled the row instead, because the trigger owns
- * the press (UX round 1, U5). The rest of the summary stays chrome, so a press on
- * the name is still a row action.
- */
+/** Keep the whole description selectable on expansion, even for unbroken tokens. */
 const TeamSummary = ({
 	team,
 	expanded,
@@ -705,7 +594,7 @@ const TeamSummary = ({
 	return (
 		<span className="flex min-w-0 flex-col">
 			<span className="flex min-w-0 items-baseline">
-				<span className="truncate font-medium text-body text-ink">
+				<span className="font-medium text-body text-ink">
 					{/*
 					 * The display name rule, shared with the public catalogue and the agent
 					 * cards: a published team's `name` is a lowercase KEY, and painting the
@@ -735,7 +624,7 @@ const TeamSummary = ({
 						aria-hidden="true"
 						className={cn(
 							"mt-1 select-text break-words text-body-sm text-ink-muted",
-							expanded ? "line-clamp-[12] whitespace-pre-line" : "line-clamp-2",
+							expanded ? "whitespace-pre-line" : "line-clamp-2",
 						)}
 					>
 						{description}
@@ -855,14 +744,14 @@ const TeamDetails = ({ team }: { team: HubTeam }) => {
 };
 
 /**
- * One skeleton row, the row above box for box: the same `ROW_BOX`, the chevron
+ * One skeleton row: align the inset with DirectoryRow, plus the chevron
  * gutter (`ps-5`, 14px glyph + 6px gap) and lines whose heights are the settled
  * lines' own (`h-[1lh]` on the same type-size token, so the line box is the real
  * one and not a number kept in step by hand). Description is two bars, the meta
  * line one; the provenance line the settled row also has is the second meta bar.
  */
 const TeamRowSkeleton = () => (
-	<div className={cn(ROW_BOX, "ps-9")} data-testid="org-team-skeleton-row">
+	<div className="py-3 ps-7 pe-2" data-testid="org-team-skeleton-row">
 		<div className="flex h-[1lh] items-center text-body">
 			<Skeleton className="h-4.5 w-40" />
 		</div>

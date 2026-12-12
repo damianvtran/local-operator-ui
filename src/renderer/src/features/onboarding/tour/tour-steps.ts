@@ -1265,10 +1265,17 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "agent-hub-view",
-		// Targets the SidebarContainer in AgentHubPage that wraps AgentCategoriesSidebar
+		// Unlike ordinary entry into the Hub, this tour teaches the agent filter and download.
+		beforeShowPromise: async () => {
+			document
+				.querySelector<HTMLButtonElement>(
+					'[data-testid="agent-hub-view-agents"]',
+				)
+				?.focus();
+		},
 		attachTo: {
-			element: '[data-tour-tag="agent-hub-sidebar-container"]',
-			on: attachSide("right"),
+			element: '[data-tour-tag="agent-hub-category"]',
+			on: "bottom",
 		},
 		title: tourLabel("ui.onboarding.tour.agent_hub_view.title"),
 		text: renderTourBody(TOUR_BODIES.agent_hub_view),

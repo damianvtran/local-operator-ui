@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "ایجنٹس",
 	"ui.hub.pages.tab.teams": "ٹیمیں",
 	"ui.hub.pages.updating": "اپ ڈیٹ ہو رہا ہے…",
-	"ui.hub.pages.viewer_unknown": "آپ کے لائکس اور پسندیدہ پڑھے نہیں جا سکے، اس لیے کسی کارڈ پر یہ نہیں دکھایا گیا کہ آپ نے اسے لائک کیا ہے یا پسندیدہ بنایا ہے۔",
+	"ui.hub.pages.viewer_unknown": "آپ کے لائکس اور پسندیدہ کی معلومات لوڈ نہیں ہو سکیں۔",
 	"ui.hub.pages.signed_out.title": "ہب استعمال کرنے کے لیے سائن ان کریں",
 	"ui.hub.pages.signed_out.body": "آپ Radient میں سائن ان نہیں ہیں، اس لیے ہب کے پاس ایجنٹس کی فہرست پڑھنے کے لیے کوئی اسناد نہیں ہیں۔ ترتیبات کے صفحے پر سائن ان کریں، پھر دوبارہ کوشش کریں۔",
 	"ui.hub.pages.load_failed.title": "ہب لوڈ نہیں ہو سکا",
@@ -57,5 +57,12 @@
 	"ui.hub.pages.empty.public.title": "ہب خالی ہے۔",
 	"ui.hub.pages.empty.public.body": "ابھی کسی نے کوئی ایجنٹ شائع نہیں کیا۔ آپ کا ایجنٹ پہلا ہو سکتا ہے۔",
 	"ui.hub.pages.clear.filter": "فلٹر صاف کریں",
-	"ui.hub.pages.clear.search": "تلاش صاف کریں"
+	"ui.hub.pages.clear.search": "تلاش صاف کریں",
+	"ui.hub.pages.teams.recommended": "تجویز کردہ ٹیمیں",
+	"ui.hub.pages.teams.more": "دیگر ٹیمیں",
+	"ui.hub.pages.teams.search": "نام، کردار یا کام کے لحاظ سے ٹیمیں تلاش کریں",
+	"ui.hub.pages.teams.add": "ٹیم شامل کریں",
+	"ui.hub.pages.teams.add_named": "ٹیم شامل کریں: {name}",
+	"ui.hub.pages.agent.preview": "ایجنٹ “{name}” کا پیش منظر دیکھیں",
+	"ui.hub.pages.agent.details": "مکمل تفصیلات"
 }

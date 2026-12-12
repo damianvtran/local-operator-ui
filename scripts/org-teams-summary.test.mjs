@@ -368,11 +368,15 @@ const stubTransport = (window, teams) => {
 			request: async (request) => {
 				requests.push(request.control?.operation ?? request.op);
 				if (request.control?.operation === "org_teams.list") {
+					const loaded = await teams;
 					return {
 						status: 200,
 						body: {
 							result: {
-								data: { msg: "Teams listed successfully", result: { teams } },
+								data: {
+									msg: "Teams listed successfully",
+									result: { teams: loaded },
+								},
 							},
 						},
 					};
@@ -536,12 +540,12 @@ test("the roster's pull control paints the derived name", async () => {
 	const mounted = await mountRoster([team({ id: "k", name: "data-quality" })]);
 	try {
 		const pull = mounted.document.querySelector(
-			'button[aria-label^="Pull team"]',
+			'button[aria-label^="Add team"]',
 		);
 		assert.ok(pull, "the roster's pull control is rendered");
 		assert.equal(
 			pull.getAttribute("aria-label"),
-			"Pull team Data Quality",
+			"Add team Data Quality",
 			"the derived form, not the hub's key",
 		);
 		/*
@@ -608,7 +612,7 @@ test("each row is one disclosure, Pull is its sibling, and the name carries the 
 				0,
 				"no button nested in the trigger",
 			);
-			const pull = row.querySelector('button[aria-label^="Pull team"]');
+			const pull = row.querySelector('button[aria-label^="Add team"]');
 			assert.ok(pull, "Pull is present");
 			assert.equal(triggers[0].contains(pull), false, "Pull is a sibling");
 		}
@@ -719,7 +723,11 @@ test("opening a row is client-only, keeps focus on the trigger, and Escape close
 		);
 		// The description un-clamps in place.
 		const description = first.querySelector(".break-words");
-		assert.match(description.className, /line-clamp-\[12\]/);
+		assert.doesNotMatch(
+			description.className,
+			/line-clamp-/,
+			"the expanded outcome has no upper line limit",
+		);
 		assert.match(description.className, /whitespace-pre-line/);
 		assert.doesNotMatch(description.className, /line-clamp-2/);
 
@@ -837,7 +845,7 @@ test("opening a row is client-only, keeps focus on the trigger, and Escape close
 		assert.equal(first.getAttribute("aria-expanded"), "false");
 		assert.equal(document.activeElement, first);
 
-		const pull = rows[1].querySelector('button[aria-label^="Pull team"]');
+		const pull = rows[1].querySelector('button[aria-label^="Add team"]');
 		pull.focus();
 		await fire(dom, pull, "keydown", { key: "Escape" });
 		assert.equal(second.getAttribute("aria-expanded"), "false");
@@ -946,57 +954,41 @@ test("a language switch repaints the open body's dates", async () => {
 	}
 });
 
-test("the skeleton is painted from the row's own box (change one, change both)", () => {
-	const list = read(`${FEATURE}/components/org-teams-list.tsx`);
-	assert.equal(
-		(list.match(/const ROW_BOX = "px-4 py-3";/g) ?? []).length,
-		1,
-		"the box is one constant",
-	);
-	const skeleton = list.slice(list.indexOf("const TeamRowSkeleton"));
-	const settledRow = list.slice(
-		list.indexOf("{teams.map((team) => ("),
-		list.indexOf("<Disclosure"),
-	);
-	assert.match(settledRow, /ROW_BOX/, "the settled row uses the constant");
-	assert.match(
-		skeleton,
-		// Logical `ps-9`, not `pl-9`: the gutter sits on the chevron's side,
-		// which is the right in an RTL locale (rtl-layout.test.mjs).
-		/cn\(ROW_BOX, "ps-9"\)/,
-		"the skeleton uses it too, plus the chevron gutter",
-	);
-	/*
-	 * The skeleton's line boxes are the settled lines' own: name at `text-body`,
-	 * two description lines at `text-body-sm`, then two `text-meta` lines, with the
-	 * same `mt-1` gaps the summary uses. `1lh` reads the real token, so the two
-	 * cannot drift by a hand-kept number.
-	 */
-	assert.match(skeleton, /h-\[1lh\][^"]*text-body"/);
-	assert.match(skeleton, /mt-1 flex h-\[2lh\][^"]*text-body-sm"/);
-	assert.equal((skeleton.match(/h-\[1lh\][^"]*text-meta"/g) ?? []).length, 2);
-	// Three rows, hidden from assistive tech (the page's own status line says "Loading teams…").
-	assert.equal((list.match(/<TeamRowSkeleton \/>/g) ?? []).length, 3);
-	assert.match(
-		list,
-		/aria-hidden="true"\s+className="flex flex-col divide-y divide-hairline"\s+data-testid="org-teams-loading"/,
-	);
-});
-
-test("the section carries no overflow-hidden and the row keeps its hover and radii", () => {
-	const list = read(`${FEATURE}/components/org-teams-list.tsx`);
-	const section = list.slice(
-		list.indexOf("<section"),
-		list.indexOf('data-testid="org-teams"'),
-	);
-	assert.doesNotMatch(
-		section,
-		/overflow-hidden/,
-		"it would clip the focus outline",
-	);
-	assert.match(list, /hover:bg-elevated first:rounded-t-md last:rounded-b-md/);
-	assert.match(list, /className="mb-6 max-w-4xl rounded-md bg-surface"/);
-	assert.doesNotMatch(list, /flex-wrap/, "Pull never wraps under the text");
+test("the loading roster is quiet and an organization with a pinned id has ordinary searchable rows", async () => {
+	const pending = Promise.withResolvers();
+	const cold = await mountRoster(pending.promise);
+	try {
+		const loading = cold.document.querySelector(
+			'[data-testid="org-teams-loading"]',
+		);
+		assert.equal(loading?.getAttribute("aria-hidden"), "true");
+		assert.equal(
+			loading.querySelectorAll('[data-testid="org-team-skeleton-row"]').length,
+			3,
+		);
+	} finally {
+		await act(async () => pending.resolve([]));
+		await cold.teardown();
+	}
+	const mounted = await mountRoster([
+		ROSTER[0],
+		team({
+			id: "01d2117f-7b78-4687-bcca-249ff10c18ea",
+			name: "software-development",
+			manager: "night-shift",
+		}),
+	]);
+	try {
+		const { document } = mounted;
+		const section = document.querySelector('[data-testid="org-teams"]');
+		assert.doesNotMatch(section.textContent, /Recommended teams/);
+		assert.doesNotMatch(section.className, /overflow-hidden|bg-surface/);
+		assert.equal(section.querySelectorAll("[data-hub-row]").length, 2);
+		assert.match(section.textContent, /Software Development/);
+		assert.equal(section.querySelectorAll('input[type="search"]').length, 1);
+	} finally {
+		await mounted.teardown();
+	}
 });
 
 /* ------------------------------------------------------ the evidence table */

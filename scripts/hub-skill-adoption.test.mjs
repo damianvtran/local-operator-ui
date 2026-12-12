@@ -953,16 +953,18 @@ test("closing an old pending preview then opening a different candidate cannot r
 		await press("Review and merge");
 		await press("Create preview");
 		const close = document.querySelector(
-			'[role="dialog"] button[aria-label="Close"]',
+			'[data-testid="hub-skill-open"][aria-expanded="true"]',
 		);
 		assert.ok(
 			close,
-			"shipping dialog must permit closing a pending non-mutating preview",
+			"the selected row can close a pending non-mutating preview",
 		);
 		await act(async () => {
 			close.click();
 			await pause();
 		});
+		assert.equal(close.getAttribute("aria-expanded"), "false");
+		assert.equal(document.querySelector("[data-hub-skill-detail]"), null);
 		const second = document.querySelector(
 			'[data-skill-id="skill-second-candidate"]',
 		);

@@ -711,6 +711,95 @@ test("the library paints the display names and the rows' own facts", async () =>
 	}
 });
 
+test("recommendations follow listing ids only, keep the curated order, and can be compared in place", async () => {
+	const ids = [
+		"01d2117f-7b78-4687-bcca-249ff10c18ea",
+		"0e24b36d-4520-428d-8840-64e3d031942d",
+		"4aa70138-52f0-4ea2-baac-21fe75e85011",
+		"c4997b8f-2110-4efd-a200-e33c1285b56d",
+	];
+	const pins = ids.map((id, index) => ({
+		...TEAM_ROWS[0],
+		id,
+		name: `renamed-${index}`,
+		members: [{ role: `evidence-reviewer-${index}`, kind: "agent", count: 1 }],
+	}));
+	const namesake = { ...TEAM_ROWS[1], name: "software-development" };
+	const mounted = await mountLibrary({
+		rows: [namesake, pins[3], pins[0], pins[2], pins[1], pins[0]],
+	});
+	try {
+		const { document } = mounted.dom.window;
+		const listed = () =>
+			Array.from(
+				document.querySelectorAll('[data-testid="agent-hub-public-team"]'),
+				(el) => el.dataset.teamName,
+			);
+		assert.deepEqual(listed(), [
+			"renamed-0",
+			"renamed-1",
+			"renamed-2",
+			"renamed-3",
+			"software-development",
+		]);
+		assert.deepEqual(
+			Array.from(document.querySelectorAll("h3"), (h) => h.textContent),
+			["Recommended teams", "More teams"],
+		);
+		assert.deepEqual(mounted.hubRequests, ["list"]);
+		const [first, second] = document.querySelectorAll(
+			"[data-hub-row] button[aria-expanded]",
+		);
+		await act(async () => {
+			first.click();
+			second.click();
+		});
+		await settle(
+			() =>
+				document.querySelectorAll('[data-testid="agent-hub-public-team-brief"]')
+					.length === 2,
+			"two briefs stay available without navigating",
+		);
+		assert.deepEqual(mounted.hubRequests, ["list", "get", "get"]);
+		assert.ok(document.getElementById(first.getAttribute("aria-controls")));
+		await act(async () => {
+			first.dispatchEvent(
+				new mounted.dom.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+				}),
+			);
+		});
+		assert.equal(first.getAttribute("aria-expanded"), "false");
+		assert.equal(second.getAttribute("aria-expanded"), "true");
+		assert.equal(document.activeElement, first);
+		const search = document.querySelector('input[type="search"]');
+		for (const [query, expected] of [
+			["evidence reviewer 2", ["renamed-2"]],
+			["software development", ["software-development"]],
+			["guardrails", ["software-development"]],
+		]) {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(
+					mounted.dom.window.HTMLInputElement.prototype,
+					"value",
+				).set.call(search, query);
+				search.dispatchEvent(
+					new mounted.dom.window.Event("input", { bubbles: true }),
+				);
+			});
+			assert.deepEqual(listed(), expected);
+		}
+		assert.equal(
+			document.querySelector("h3"),
+			null,
+			"an exact namesake never becomes a recommendation",
+		);
+		assert.equal(mounted.hubRequests.length, 3);
+	} finally {
+		await mounted.teardown();
+	}
+});
 test("the search narrows the rendered rows without a second request", async () => {
 	const mounted = await mountLibrary();
 	try {
@@ -898,7 +987,7 @@ test("a refused pull renders its sentence beside the control, not under the brie
 			"the brief opened",
 		);
 		const pull = mounted.dom.window.document.querySelector(
-			'[data-testid="agent-hub-public-team"] button[aria-label^="Pull team"]',
+			'[data-testid="agent-hub-public-team"] button[aria-label^="Add team"]',
 		);
 		await act(async () => {
 			pull.dispatchEvent(
@@ -1039,7 +1128,7 @@ test("the prose about a name paints the derived form too", async () => {
 	 */
 	assert.match(
 		roster,
-		/t\(\s*"ui\.hub\.teams\.pull_target",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
+		/t\(\s*"ui\.hub\.pages\.teams\.add_named",\s*\{\s*name: hubDisplayName\(team\.name\),?\s*\}\s*\)/,
 		"the accessible name is composed from the derived name",
 	);
 	assert.match(

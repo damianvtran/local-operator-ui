@@ -26,7 +26,7 @@ import { formatDistanceToNowStrict } from "date-fns";
 import { ArrowLeft, Bot, Download, Heart, Star, Trash2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AgentTagsAndCategories } from "./components/agent-tags-and-categories";
 import { CommentsSection } from "./components/comments-section";
 import { OrgOriginBadge } from "./components/org-origin-badge";
@@ -91,6 +91,7 @@ export const AgentDetailsPage: React.FC = () => {
 	useI18nLocale();
 	const { agentId } = useParams<{ agentId: string }>();
 	const navigate = useNavigate();
+	const location = useLocation();
 	const { isAuthenticated, user } = useRadientAuth();
 
 	const {
@@ -271,12 +272,24 @@ export const AgentDetailsPage: React.FC = () => {
 						};
 
 	const handleBack = () => {
-		navigate("/agent-hub");
+		if (location.state?.fromHub) navigate(-1);
+		else navigate("/agent-hub", { state: { hubView: "agents" } });
 	};
 
+	const backButton = (
+		<Button
+			variant="ghost"
+			size="icon"
+			onClick={handleBack}
+			aria-label={t("ui.hub.detail.back_aria")}
+		>
+			<ArrowLeft className="rtl:-scale-x-100" />
+		</Button>
+	);
 	if (isLoading) {
 		return (
 			<div className="flex h-full items-center justify-center">
+				{backButton}
 				<Spinner label={t("ui.hub.detail.loading")} />
 			</div>
 		);
@@ -293,7 +306,8 @@ export const AgentDetailsPage: React.FC = () => {
 							error,
 						)}
 					</AlertDescription>
-					<div className="mt-2">
+					<div className="mt-2 flex items-center gap-2">
+						{backButton}
 						<Button
 							variant="outline"
 							size="sm"
@@ -314,6 +328,7 @@ export const AgentDetailsPage: React.FC = () => {
 	if (!agent) {
 		return (
 			<div className="flex h-full items-center justify-center">
+				{backButton}
 				<p className="text-body text-ink">{t("ui.hub.detail.not_found")}</p>
 			</div>
 		);
@@ -326,14 +341,7 @@ export const AgentDetailsPage: React.FC = () => {
 		>
 			<div className="mb-6 flex items-center justify-between gap-4">
 				<div className="flex min-w-0 items-center gap-4">
-					<Button
-						variant="ghost"
-						size="icon"
-						onClick={handleBack}
-						aria-label={t("ui.hub.detail.back_aria")}
-					>
-						<ArrowLeft className="rtl:-scale-x-100" />
-					</Button>
+					{backButton}
 					<Avatar className="size-11 shrink-0">
 						<AvatarFallback>
 							<Bot size={22} aria-hidden="true" />

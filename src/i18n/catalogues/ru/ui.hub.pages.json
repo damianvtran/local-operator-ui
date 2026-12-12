@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "Агенты",
 	"ui.hub.pages.tab.teams": "Команды",
 	"ui.hub.pages.updating": "Обновление…",
-	"ui.hub.pages.viewer_unknown": "Не удалось прочитать ваши лайки и избранное, поэтому ни одна карточка не показывает ваши отметки.",
+	"ui.hub.pages.viewer_unknown": "Не удалось загрузить ваши лайки и избранное.",
 	"ui.hub.pages.signed_out.title": "Войдите, чтобы пользоваться хабом",
 	"ui.hub.pages.signed_out.body": "Вы не вошли в Radient, поэтому у хаба нет учётных данных, чтобы получить список агентов. Войдите на странице настроек и повторите попытку.",
 	"ui.hub.pages.load_failed.title": "Не удалось загрузить хаб",
@@ -57,5 +57,12 @@
 	"ui.hub.pages.empty.public.title": "Хаб пуст.",
 	"ui.hub.pages.empty.public.body": "Никто пока не опубликовал агента. Ваш может стать первым.",
 	"ui.hub.pages.clear.filter": "Сбросить фильтр",
-	"ui.hub.pages.clear.search": "Сбросить поиск"
+	"ui.hub.pages.clear.search": "Сбросить поиск",
+	"ui.hub.pages.teams.recommended": "Рекомендуемые команды",
+	"ui.hub.pages.teams.more": "Другие команды",
+	"ui.hub.pages.teams.search": "Поиск команд по названию, роли или задаче",
+	"ui.hub.pages.teams.add": "Добавить команду",
+	"ui.hub.pages.teams.add_named": "Добавить команду «{name}»",
+	"ui.hub.pages.agent.preview": "Предпросмотр агента «{name}»",
+	"ui.hub.pages.agent.details": "Подробнее"
 }

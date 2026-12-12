@@ -1,0 +1,67 @@
+{
+	"schema": 1,
+	"audit_id": "teams-first-hub-a5cf022e177e",
+	"audit_kind": "independent-namespace-delta-translation-audit",
+	"date": "2026-12-12",
+	"locale": "vi",
+	"namespace": "ui.hub.pages",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "a5cf022e177e",
+		"instance": "teams-first-hub-a5cf022e177e-vi",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"independent_from_translator_session": true
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "11447919fc8b",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null
+	},
+	"worktree_base": "f9bc4c87983990df02e4fcf28f336334acdade93",
+	"scope": "Teams-first Hub delta from f9bc4c879839: seven additions and one revised status. The other 58 values are unchanged and not re-audited.",
+	"keys_audited": [
+		"ui.hub.pages.teams.recommended",
+		"ui.hub.pages.teams.more",
+		"ui.hub.pages.teams.search",
+		"ui.hub.pages.teams.add",
+		"ui.hub.pages.teams.add_named",
+		"ui.hub.pages.agent.preview",
+		"ui.hub.pages.agent.details",
+		"ui.hub.pages.viewer_unknown"
+	],
+	"input_hashes": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.hub.pages.json",
+			"sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.hub.pages.context.json",
+			"sha256": "c1697886ad9c166f571d08147ad3b1883265a6f9cd21e895388b22ff8838b7cf"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/vi/ui.hub.pages.json",
+			"sha256": "ab95aab1a604358d89c5335a7da383068dd0fa6f45e7ed9d6d3e90c351b3786d"
+		}
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"artifacts": [
+		{
+			"path": "i18n/receipts/teams-first-hub-a5cf022e177e-vi.json",
+			"sha256": "861c488c5176079a41a305c6c05b0376e01a486cdb56d5554a8fc3ff4e914e25"
+		},
+		{
+			"path": "i18n/audits/evidence/desktop-teams-first-hub-f9bc4c879839-translation.json",
+			"sha256": "0d983ceb956799120721814719f7c4ac111d762dd862295265289a7b19a94101"
+		}
+	],
+	"note": "Independent language audit only. See receipt for style references, review notes and non-rendered width checks."
+}

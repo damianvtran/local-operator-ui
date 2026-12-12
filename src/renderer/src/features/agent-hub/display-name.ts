@@ -67,7 +67,7 @@ const INITIALISMS = new Set(["qa", "ai", "api", "tui", "ux", "ui"]);
  * rather than papered over because this module's whole value is being the SAME
  * rule as the runtime's (agent review round 1, n1).
  */
-const TOKEN_SEPARATORS = /[._-]+/;
+const TOKEN_SEPARATORS = /[._-]+/g;
 
 /**
  * A key or a query folded to the shape {@link hubDisplayName} produces.

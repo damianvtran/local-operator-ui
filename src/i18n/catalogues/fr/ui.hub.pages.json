@@ -38,7 +38,7 @@
 	"ui.hub.pages.tab.agents": "Agents",
 	"ui.hub.pages.tab.teams": "Équipes",
 	"ui.hub.pages.updating": "Actualisation…",
-	"ui.hub.pages.viewer_unknown": "Vos j’aime et vos favoris n’ont pas pu être lus ; aucune carte n’affiche donc d’état vous concernant.",
+	"ui.hub.pages.viewer_unknown": "Impossible de charger vos mentions « J’aime » et vos favoris.",
 	"ui.hub.pages.signed_out.title": "Connectez-vous pour utiliser le hub",
 	"ui.hub.pages.signed_out.body": "Vous n’êtes pas connecté à Radient : le hub n’a donc aucun identifiant pour lire la liste des agents. Connectez-vous depuis la page des paramètres, puis réessayez.",
 	"ui.hub.pages.load_failed.title": "Le hub n’a pas pu être chargé",
@@ -57,5 +57,12 @@
 	"ui.hub.pages.empty.public.title": "Le hub est vide.",
 	"ui.hub.pages.empty.public.body": "Personne n’a encore publié d’agent. Le vôtre pourrait être le premier.",
 	"ui.hub.pages.clear.filter": "Effacer le filtre",
-	"ui.hub.pages.clear.search": "Effacer la recherche"
+	"ui.hub.pages.clear.search": "Effacer la recherche",
+	"ui.hub.pages.teams.recommended": "Équipes recommandées",
+	"ui.hub.pages.teams.more": "Autres équipes",
+	"ui.hub.pages.teams.search": "Rechercher des équipes par nom, rôle ou tâche",
+	"ui.hub.pages.teams.add": "Ajouter l’équipe",
+	"ui.hub.pages.teams.add_named": "Ajouter l’équipe « {name} »",
+	"ui.hub.pages.agent.preview": "Aperçu de l’agent « {name} »",
+	"ui.hub.pages.agent.details": "Tous les détails"
 }

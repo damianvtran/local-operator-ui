@@ -97,7 +97,8 @@ const mountBundle = await build({
 		contents: `
 			export { AgentHubPage } from "./${FEATURE}/agent-hub-page";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-			export { MemoryRouter } from "react-router-dom";
+export { MemoryRouter,Routes,Route } from "react-router-dom";
+export {AgentDetailsPage} from "./${FEATURE}/agent-details-page";
 			export { defaultQueryOptions } from "@shared/api/query-client";
 		`,
 		resolveDir: process.cwd(),
@@ -268,6 +269,7 @@ const mountPage = async ({
 	 * screen, to type into. That is the state a reader's first paint has anyway.
 	 */
 	holdAgents = false,
+	agentJourney = false,
 } = {}) => {
 	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
 		pretendToBeVisual: true,
@@ -283,6 +285,22 @@ const mountPage = async ({
 	globalThis.document = dom.window.document;
 	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+	const agentRequests = [];
+	const agent = {
+		id: "agent-1",
+		name: "support-writer",
+		description: "Compose a reply.",
+		categories: ["research"],
+		tags: ["desk"],
+		created_at: "2026-04-13T12:00:00Z",
+		updated_at: "2026-04-13T12:00:00Z",
+		download_count: 0,
+		like_count: 0,
+		favourite_count: 0,
+		account_metadata: { name: "Publisher" },
+	};
+	// jsdom supplies no geometry for scrollIntoView, so exercise scrollTop on the directory itself.
+	dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 	const publicTeamReads = [];
 	const orgTeamReads = [];
 	const bridgeReads = [];
@@ -390,11 +408,25 @@ const mountPage = async ({
 				case "org_team_subscription.set":
 					subscriptionCalls.push(request.control);
 					return subscriptionReply?.(request.control) ?? { status: 422 };
+				case "agents.get":
+					return proxy({ msg: "Agent retrieved successfully", result: agent });
 				case "agents.list":
 				case "org_agents.list":
 					if (holdAgents) {
 						await agentsGate;
 					}
+					agentRequests.push(request.control.query);
+					if (agentJourney)
+						return proxy({
+							msg: "Agents listed successfully",
+							result: {
+								page: Number(request.control.query?.page ?? 1),
+								per_page: 12,
+								total_pages: 2,
+								total_records: 13,
+								records: [agent],
+							},
+						});
 					return proxy({
 						msg: "Agents listed successfully",
 						result: {
@@ -445,8 +477,19 @@ const mountPage = async ({
 				{ client: queryClient },
 				React.createElement(
 					mod.MemoryRouter,
-					null,
-					React.createElement(mod.AgentHubPage),
+					{ initialEntries: ["/agent-hub"] },
+					React.createElement(
+						mod.Routes,
+						null,
+						React.createElement(mod.Route, {
+							path: "/agent-hub",
+							element: React.createElement(mod.AgentHubPage),
+						}),
+						React.createElement(mod.Route, {
+							path: "/agent-hub/:agentId",
+							element: React.createElement(mod.AgentDetailsPage),
+						}),
+					),
 				),
 			),
 		);
@@ -457,6 +500,7 @@ const mountPage = async ({
 		queryClient,
 		publicTeamReads,
 		orgTeamReads,
+		agentRequests,
 		bridgeReads,
 		subscriptionCalls,
 		teardown: async () => {
@@ -562,6 +606,14 @@ test("the public Teams tab counts total_records, not the page's rows", async () 
 			tab(mounted.dom, "teams")?.textContent?.startsWith("Teams"),
 			true,
 			"the count sits on the Teams tab, whose label it follows",
+		);
+		assert.equal(
+			tab(mounted.dom, "teams").getAttribute("aria-selected"),
+			"true",
+		);
+		assert.equal(
+			mounted.dom.window.document.querySelector('[role="tab"]'),
+			tab(mounted.dom, "teams"),
 		);
 		assert.equal(
 			mounted.publicTeamReads.length,
@@ -671,6 +723,16 @@ test("the count follows the scope chip, and each scope is one read", async () =>
 			() => tabCount(mounted.dom, "teams") === "2",
 			"the tab follows the scope chip to the organization's roster length",
 		);
+		const directory = mounted.dom.window.document.querySelector(
+			'[data-testid="org-teams"]',
+		);
+		await type(
+			mounted.dom,
+			directory.querySelector('input[type="search"]'),
+			"support desk",
+		);
+		assert.equal(directory.querySelectorAll("[data-hub-row]").length, 1);
+		assert.ok(directory.textContent.includes("Support Desk"));
 		assert.deepEqual(
 			mounted.orgTeamReads,
 			["org-1"],
@@ -708,6 +770,7 @@ test("an active search clears the count, and clearing it restores the number", a
 			() => tabCount(mounted.dom, "teams") === "9",
 			"the unfiltered tab carries its number",
 		);
+		await click(mounted.dom, tab(mounted.dom, "agents"));
 		const search = mounted.dom.window.document.querySelector(
 			'[data-testid="agent-hub-search"]',
 		);
@@ -732,6 +795,68 @@ test("an active search clears the count, and clearing it restores the number", a
 	}
 });
 
+test("agent preview, full details and Back preserve search, page, scroll and focus", async () => {
+	const mounted = await mountPage({ agentJourney: true });
+	try {
+		const { dom } = mounted;
+		const { document } = dom.window;
+		const query = (selector) => document.querySelector(selector);
+		const search = () => query('[data-testid="agent-hub-search"]');
+		const trigger = () =>
+			query('[data-agent-id="agent-1"] button[aria-expanded]');
+		await settle(() => tabCount(dom, "agents") === "13", "agents load");
+		// The onboarding tour uses focus to select Agents through Radix's automatic activation.
+		await act(async () => tab(dom, "agents").focus());
+		await settle(() => search(), "focus follows the Agents tab");
+		await type(dom, search(), "support");
+		await settle(
+			() => mounted.agentRequests.at(-1)?.name === "support",
+			"real query submitted",
+		);
+		await click(dom, query('[aria-label="Next page"]'));
+		await settle(() => text(dom).includes("Page 2 of 2"), "agent page changed");
+		const details = () => query('[data-testid="agent-hub-full-details"]');
+		assert.equal(trigger().getAttribute("aria-expanded"), "false");
+		await click(dom, details());
+		await settle(
+			() => query('[aria-label="Back to Agent Hub"]') && !trigger(),
+			"collapsed agent has a direct full details action",
+		);
+		await click(dom, query('[aria-label="Back to Agent Hub"]'));
+		await settle(
+			() => trigger() && text(dom).includes("Page 2 of 2"),
+			"returned to second page",
+		);
+		assert.equal(trigger().getAttribute("aria-expanded"), "false");
+		await click(dom, trigger());
+		assert.ok(query('[data-testid="agent-like-heart"]'));
+		assert.equal(query('[data-testid="agent-like-count"]'), null);
+		assert.equal(query('[data-testid="agent-favourite-count"]'), null);
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+		assert.ok(document.getElementById(trigger().getAttribute("aria-controls")));
+		trigger().closest("[data-lo-pane-edge-cues]").scrollTop = 64;
+		await click(dom, query('[data-testid="agent-hub-full-details"]'));
+		await settle(
+			() => query('[aria-label="Back to Agent Hub"]') && !trigger(),
+			"agent detail route",
+		);
+		await click(dom, query('[aria-label="Back to Agent Hub"]'));
+		await settle(
+			() => trigger() && text(dom).includes("Page 2 of 2"),
+			"returned to second page",
+		);
+		assert.equal(search().value, "support");
+		assert.equal(trigger().getAttribute("aria-expanded"), "true");
+		assert.equal(
+			document.activeElement,
+			query('[data-testid="agent-hub-full-details"]'),
+		);
+		assert.equal(trigger().closest("[data-lo-pane-edge-cues]").scrollTop, 64);
+		assert.equal(tab(dom, "agents").getAttribute("aria-selected"), "true");
+	} finally {
+		await mounted.teardown();
+	}
+});
 test("a failed catalogue read leaves the tab blank, not zero", async () => {
 	const mounted = await mountPage({ failPublicTeams: true });
 	try {
