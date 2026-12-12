@@ -106,8 +106,8 @@ const bundle = await build({
 	 * `browser-chrome.test.mjs` and `composer-tabs.test.mjs` record the same),
 	 * React kept external so the bundle shares ONE copy with the server
 	 * renderer, `import.meta.env` defined because the app's config loader reads
-	 * it at import time, and `.css`/`.png` loaded empty because a stylesheet and
-	 * the rail's logo carry no assertion here - the full recipe
+	 * it at import time, and `.css`/`.png` loaded empty because stylesheets
+	 * and image assets carry no assertion here - the full recipe
 	 * `browser-chrome.test.mjs` states.
 	 */
 	alias: {
@@ -498,6 +498,7 @@ const mountRail = async ({
 	// errors with `retry: false`) land inside `act` rather than after it.
 	await act(async () => {});
 	return {
+		document: dom.window.document,
 		markup: dom.window.document.body.innerHTML,
 		feedSubscribes: () => feedSubscribes,
 		teardown: async () => {
@@ -756,6 +757,35 @@ test("expanded, working: the busy mark is drawn, the name states it, and no badg
 		await teardown();
 	}
 });
+
+// Check the mounted tree, not just the first *button*: an empty brand-row
+// wrapper would still spend 40px before the action at either width.
+for (const collapsed of [false, true]) {
+	const rail = collapsed ? "strip" : "shell";
+	test(`${rail}: New chat is first below the titlebar inset`, async () => {
+		const { document, teardown } = await mountRail({
+			collapsed,
+			row: herRow(unseen()),
+		});
+		try {
+			const panel = document.querySelector(
+				`[data-sidebar-${rail}].panel-top-pad`,
+			);
+			const chat = panel?.querySelector(
+				'button[data-tour-tag="nav-item-chat"]',
+			);
+			assert.ok(chat, "New chat is in the padded sidebar");
+			for (let node = chat; node !== panel; node = node.parentElement) {
+				assert.ok(
+					!node.previousElementSibling,
+					"no row or spacer before New chat",
+				);
+			}
+		} finally {
+			await teardown();
+		}
+	});
+}
 
 test("the strip keeps the desktop feed alive (her marks are store-sourced)", async () => {
 	const { feedSubscribes, teardown } = await mountRail({
