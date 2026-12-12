@@ -503,6 +503,11 @@ test("one ordinary job result in a user's active Thinking phase belongs to that 
 			.closest("[data-turn-summary]")
 			.contains(container.querySelector(jobRow)),
 	);
+	const jobToggle = container.querySelector(
+		`${jobRow} [data-calm-receipt] button[aria-expanded="false"]`,
+	);
+	assert.equal(jobToggle?.textContent, "Message from worker-live-thinking");
+	await click(jobToggle);
 	assert.match(
 		container.querySelector(jobRow).textContent,
 		/background job 'worker-live-thinking' completed/,
@@ -1748,11 +1753,16 @@ test("expanding a unified bar reveals every hidden job result and receipt flat w
 		"expanding mounts all 4 job-result rows directly",
 	);
 	for (const id of revealedJobs) {
-		assert.match(
-			mounted.container.querySelector(`[data-record-id="${id}"]`)
-				?.textContent ?? "",
-			/background job/,
+		const row = mounted.container.querySelector(
+			`[data-record-kind="custom"][data-record-id="${id}"]`,
 		);
+		const disclosure = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.ok(disclosure, "each job is a directly expandable activity");
+		assert.doesNotMatch(row.textContent, /background job/);
+		await click(disclosure);
+		assert.match(row.textContent, /background job/);
 	}
 	const revealedReceipts = page.receiptIds.filter((id) => mountedIds.has(id));
 	assert.equal(
@@ -1809,11 +1819,16 @@ test("the real journal slice (8c2ff1914f44) has no standalone job-result rows", 
 		"expanding the bars reveals the hidden job-result rows",
 	);
 	for (const record of revealed) {
-		assert.match(
-			mounted.container.querySelector(`[data-record-id="${record.id}"]`)
-				?.textContent ?? "",
-			/background job/,
+		const row = mounted.container.querySelector(
+			`[data-record-kind="custom"][data-record-id="${record.id}"]`,
 		);
+		const disclosure = row?.querySelector(
+			'[data-calm-receipt] button[aria-expanded="false"]',
+		);
+		assert.ok(disclosure, "each job is a directly expandable activity");
+		assert.doesNotMatch(row.textContent, /background job/);
+		await click(disclosure);
+		assert.match(row.textContent, /background job/);
 	}
 });
 

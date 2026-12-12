@@ -87,13 +87,13 @@ const RADIENT_SIGN_IN = /sign in to radient/i;
 /** The out-of-credit family: failures whose remedy is the account's balance. */
 const BILLING_TEXTS = [/insufficient credits/i, /credit balance is too low/i];
 
-/**
- * The rate-limit family, kept to the wordings quoted in the header. `rate
- * limit or quota exceeded` stays here rather than in `BILLING_TEXTS`: it is
- * the relayed 429 the runtime classifies as `rate-limit`, and its remedy is
- * backing off or switching provider rather than topping up.
- */
-const QUOTA_TEXTS = [/rate limit or quota/i];
+/** Unclassified provider diagnostics can carry only an HTTP status, an API
+ * error code, or a limit verdict. A bare mention of quota is not a failure. */
+const QUOTA_TEXTS = [
+	/\brate[-_ ]limit(?:ed|ing|[_ ](?:error|exceeded|reached)| or quota)\b/i,
+	/\b(?:quota|usage limit) (?:has been |was )?(?:exceeded|reached|exhausted)\b/i,
+	/\b(?:exceeded (?:your |the )?(?:current )?quota|insufficient_quota|too many requests|HTTP 429)\b/i,
+];
 
 /**
  * The markers that say a RADIENT failure is the balance. "insufficient
@@ -191,16 +191,20 @@ function structuredClass(
  * is a different kind, and the words of some OTHER error quoted inside its
  * payload are not this row's own cause.
  */
-export function providerErrorGuidance(row: {
+export type ProviderFailure = {
 	/** The row's full text: its headline, and its detail when it has one. */
 	text: string;
 	/** The incident's classification, when the row is an incident. */
 	category?: string | null;
 	/** The `provider/model` an incident's head names, when it names one. */
 	provider?: string | null;
-}): ProviderErrorAction | null {
-	const radientNamed =
-		namesRadient(row.provider) || RADIENT_SIGN_IN.test(row.text);
+};
+
+/** One classifier for the explanation, the settings link and in-chat recovery.
+ * Only call for failures, not ordinary conversation or quoted tool output. */
+export function providerFailureClass(
+	row: ProviderFailure,
+): FailureClass | null {
 	let failure: FailureClass | null = structuredClass(row.category);
 	// The balance outranks a `rate-limit` category on a Radient row (header).
 	if (radientOutOfCredits(row)) failure = "billing";
@@ -214,7 +218,16 @@ export function providerErrorGuidance(row: {
 		else if (QUOTA_TEXTS.some((pattern) => pattern.test(row.text)))
 			failure = "quota";
 	}
+	return failure;
+}
+
+export function providerErrorGuidance(
+	row: ProviderFailure,
+): ProviderErrorAction | null {
+	const failure = providerFailureClass(row);
 	if (failure === null) return null;
+	const radientNamed =
+		namesRadient(row.provider) || RADIENT_SIGN_IN.test(row.text);
 	/*
 	 * "Sign in to Radient" is only true when the failure is Radient's; every
 	 * other sign-in failure (an OAuth provider that refused its refresh token,

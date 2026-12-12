@@ -4675,7 +4675,12 @@ test("Bridge incoming reducer rows condense across quiet cycles without hiding t
 	await click(barTrigger(mounted));
 	assert.ok(rowBox(mounted, "bridge-receipt-1"));
 	assert.ok(rowBox(mounted, "bridge-receipt-2"));
-	assert.match(rowBox(mounted, "bridge-receipt-1").textContent, /Received/);
+	const receipt = rowBox(mounted, "bridge-receipt-1");
+	assert.equal(receipt.textContent, "Message from Example member");
+	await click(
+		receipt.querySelector('[data-calm-receipt] button[aria-expanded="false"]'),
+	);
+	assert.match(receipt.textContent, /Received/);
 	assert.doesNotMatch(
 		rowBox(mounted, "bridge-receipt-1").textContent,
 		/team bridge message:/,
@@ -6198,7 +6203,9 @@ test("sequential wakes keep clocks on their rows through grouping, paging, and r
 	const firstWakeEl = bars[0].querySelector('[data-record-id="sw-w1"]');
 	const secondWakeEl = bars[0].querySelector('[data-record-id="sw-w2"]');
 	assert.ok(firstWakeEl && secondWakeEl, "expanded group mounts WakeRows");
-	const verbEl = firstWakeEl.querySelector("[data-trace-verb]");
+	const verbEl = firstWakeEl.querySelector(
+		'[data-calm-receipt] button[aria-expanded="false"]',
+	);
 	assert.equal(
 		verbEl?.textContent?.trim(),
 		"Wake",
@@ -6214,10 +6221,9 @@ test("sequential wakes keep clocks on their rows through grouping, paging, and r
 		false,
 		"WakeRow never displays 'Called'",
 	);
-	assert.ok(
-		(firstWakeEl.textContent ?? "").includes("w1 (201, every 30m)"),
-		"WakeRow displays wake headline directly",
-	);
+	assert.ok(!firstWakeEl.querySelector("time"));
+	await act(async () => verbEl.click());
+	await flushFrames();
 	const bdi = firstWakeEl.querySelector('bdi[dir="ltr"]');
 	assert.ok(
 		bdi?.textContent?.includes("w1 (201, every 30m)"),
@@ -6409,6 +6415,11 @@ test("close live wake lumps without accordion bounce; 3h-later live wake separat
 
 	// D4: Expanded WakeRow uses logical text-end on local clock and <bdi dir="auto"> on prompt.
 	await click(farBars[0].querySelector("button[aria-expanded]"));
+	await click(
+		mountedFar.container.querySelector(
+			'[data-record-id="w1-3h"] [data-calm-receipt] button[aria-expanded="false"]',
+		),
+	);
 	const expandedWakeTime = mountedFar.container.querySelector(
 		'[data-record-id="w1-3h"] time',
 	);

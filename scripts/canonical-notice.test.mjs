@@ -691,7 +691,8 @@ const RADIENT_402 = {
 test("a Radient 402 filed as a rate limit reads as out of credits", () => {
 	const markup = renderRecord(incident(RADIENT_402));
 	const text = markup.replace(/<[^>]*>/g, "");
-	assert.ok(text.includes("billing"), text);
+	assert.ok(text.includes("Error"), text);
+	assert.ok(!text.includes("billing:"), text);
 	assert.ok(
 		text.includes("Out of credits (HTTP 402): insufficient credits"),
 		text,
@@ -708,7 +709,7 @@ test("a Radient 402 filed as a rate limit reads as out of credits", () => {
 	);
 });
 
-test("a non-Radient rate limit renders exactly as before", () => {
+test("a quota error explains the limit instead of printing a category slug", () => {
 	const markup = renderRecord(
 		incident({
 			category: "rate-limit",
@@ -718,8 +719,15 @@ test("a non-Radient rate limit renders exactly as before", () => {
 		}),
 	);
 	const text = markup.replace(/<[^>]*>/g, "");
-	assert.ok(text.includes("rate-limit"), text);
-	assert.ok(text.includes("rate limit or quota exceeded (HTTP 429)"), text);
+	assert.ok(text.includes("The provider’s usage limit was reached."), text);
+	assert.ok(!text.includes("rate-limit:"), text);
+	assert.ok(!text.includes("HTTP 429"), text);
+	assert.ok(text.includes("anthropic/claude-opus-5"), text);
+	assert.ok(markup.includes('aria-expanded="false"'));
+	assert.ok(
+		!text.includes("Ask agent about failover"),
+		"no writable composer in this reader",
+	);
 	assert.ok(text.includes("Open provider settings"));
 	assert.ok(!text.includes("Out of credits"));
 	assert.ok(!text.includes("Top up"));

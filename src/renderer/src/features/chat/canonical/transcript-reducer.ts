@@ -735,6 +735,10 @@ type TranscriptPayloadRecord =
 			/** Display-only Bridge facts; never a model-context admission grant. */
 			bridgeReceipt?: BridgeReceipt;
 			music?: MusicReceipt;
+			/** A watch unable to report changes is a warning, not a routine delivery. */
+			monitorAlert?: true;
+			/** Advisory display name only; never infer it from monitor output. */
+			monitorName?: string;
 			/**
 			 * The detached job a `job_result` row settles (`details.job_id`), so an
 			 * in-chat music generating card can find its own settlement by identity
@@ -4468,6 +4472,17 @@ function durableRecordBody(
 				? { jobId: details.job_id }
 				: {}),
 			...(relayAskId ? { relayAskId } : {}),
+			...(customType === "monitor_prompt" && typeof details.name === "string"
+				? { monitorName: senderField(details.name) || undefined }
+				: {}),
+			// Lifecycle notices and deltas share the custom type. Use the producer's
+			// kind, not words from a watched diff (or notify, which is opt-in on deltas).
+			...(customType === "monitor_prompt" &&
+			(details.kind === "disabled" ||
+				details.kind === "stalled" ||
+				details.kind === "blind")
+				? { monitorAlert: true as const }
+				: {}),
 			...(customType === "team_bridge_message"
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),

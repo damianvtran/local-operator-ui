@@ -134,6 +134,7 @@ import {
 	musicJobsLiveRowsOf,
 } from "../canonical/music-generating-model";
 import { openFrameFacts } from "../canonical/open-frame";
+import { providerRecoveryForPane } from "../canonical/provider-recovery";
 import { type SessionFile, indexedDocument } from "../canonical/session-files";
 import {
 	canonicalTranscriptSpeaks,
@@ -163,6 +164,7 @@ import {
 } from "../chat-sidebar-layout";
 import { temporaryDraftPlaceholderKey, temporaryInfo } from "../chat-temporary";
 import type { DeliveryMode as ComposerDeliveryMode } from "../composer-send-key";
+import { useChatDeviceStore } from "../device/chat-device-store";
 import type {
 	DraftPickerDestination,
 	DraftResolution,
@@ -2044,6 +2046,49 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => sessionAsksView.rows.filter((row) => row.canAnswer),
 			[sessionAsksView.rows],
 		);
+		// `deviceHold` is an element even when it renders nothing; read the same
+		// move state as ChatDeviceHold instead of inferring availability from JSX.
+		const moving = useChatDeviceStore((state) =>
+			sessionId ? state.moves[sessionId]?.kind === "moving" : false,
+		);
+		const writable =
+			showComposer &&
+			!conversationUnavailable &&
+			!serverOffline &&
+			!remoteFiles &&
+			!moving &&
+			!gate &&
+			openAskRows.length === 0 &&
+			canonical.view.status === "live" &&
+			!canonical.view.stale &&
+			!canonical.view.liveUpdatesPaused &&
+			!sessionStatus?.held &&
+			!sessionStatus?.cached &&
+			!sessionStatus?.draft;
+		const onCommand = sessionStatus?.onCommand;
+		const servingLocality = sessionStatus?.servingLocality;
+		const frontendId = sessionStatus?.frontend?.session_id;
+		const providerRecovery = useMemo(
+			() =>
+				providerRecoveryForPane({
+					writable,
+					sessionId,
+					conversationId,
+					servingLocality,
+					frontendId,
+					onCommand,
+					input: messageInputRef,
+				}),
+			[
+				writable,
+				sessionId,
+				conversationId,
+				servingLocality,
+				frontendId,
+				onCommand,
+				messageInputRef,
+			],
+		);
 		const openAskStepsCount = useMemo(
 			() => buildAskSteps(openAskRows).length,
 			[openAskRows],
@@ -2907,6 +2952,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										 * through the socket transport, and the transport is gone. */
 										<MusicJobsLiveContext.Provider value={musicJobsLive}>
 											<CanonicalTranscript
+												providerRecovery={providerRecovery}
 												pagingSessionId={sessionId ?? null}
 												pagingNewSession={createdHere}
 												frontend={canonical.view.frontend}

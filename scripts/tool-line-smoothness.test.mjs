@@ -434,10 +434,10 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		"interactive ToolRow button uses w-[calc(100%+1rem)] symmetrical bleed matching disabled wrapper",
 	);
 	const chevronWrapper = live.container.querySelector(
-		"button[aria-expanded] > span",
+		"button[aria-expanded] .lucide-chevron-right",
 	);
 	assert.ok(
-		chevronWrapper.classList.contains("lo-tool-state-fade"),
+		chevronWrapper.parentElement.classList.contains("lo-tool-state-fade"),
 		"newly available chevron fades in when Disclosure transitions disabled -> enabled",
 	);
 
