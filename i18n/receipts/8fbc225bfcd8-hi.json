@@ -1,0 +1,108 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-12",
+	"locale": "hi",
+	"namespace": "ui.chat.session_spend",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "8fbc225bfcd8",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator_session": true
+	},
+	"instance": "8fbc225bfcd8-hi",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "2a4cd2bc9a70",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Delegating manager’s translation handoff; no fallback reported."
+	},
+	"base": "f9bc4c87983990df02e4fcf28f336334acdade93",
+	"target_commit": "06e06eaae2f5b551b2789fbe5ffe25f896dc5960",
+	"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+	"keys_audited": [
+		"ui.chat.session_spend.popup.activity",
+		"ui.chat.session_spend.popup.agents",
+		"ui.chat.session_spend.popup.billed",
+		"ui.chat.session_spend.popup.credits",
+		"ui.chat.session_spend.popup.details",
+		"ui.chat.session_spend.popup.estimated",
+		"ui.chat.session_spend.popup.included",
+		"ui.chat.session_spend.popup.key",
+		"ui.chat.session_spend.popup.metered",
+		"ui.chat.session_spend.popup.models",
+		"ui.chat.session_spend.popup.models_only",
+		"ui.chat.session_spend.popup.partial",
+		"ui.chat.session_spend.popup.subscription",
+		"ui.chat.session_spend.popup.title",
+		"ui.chat.session_spend.popup.trigger",
+		"ui.chat.session_spend.popup.unknown",
+		"ui.chat.session_spend.popup.unpriced",
+		"ui.chat.session_spend.popup.view"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.session_spend.json",
+		"context": "src/i18n/catalogues/en/ui.chat.session_spend.context.json",
+		"hi": "src/i18n/catalogues/hi/ui.chat.session_spend.json"
+	},
+	"sha256": {
+		"en": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+		"context": "040cfa6af057bff95214f19eafa13942f35a433e01788c13aaa031f747b3ffd7",
+		"hi": "ced0152fd13f8694d8a2c0e318c9e4bf5e94c5ecc1030ef5a57965120c0bca66"
+	},
+	"references": [
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		{
+			"repository": "damianvtran/local-operator",
+			"path": "i18n/style-guides/hi.md",
+			"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+		}
+	],
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"audit_notes": [
+		"उपयोग का अनुमानित मूल्य is an estimate of value. शुल्क is waived for the subscription row only. API stays Latin, the action is polite, and partial pricing ends with a danda.",
+		"The summary and accessible name describe estimated usage value. Funding rows carry USD values, not credit counts; no blanket no-charge or billing claim. The usage action names the /usage destination."
+	],
+	"checks": {
+		"catalogue": {
+			"namespace": 50,
+			"unchanged": 32,
+			"added": 18,
+			"rendered": 20,
+			"negativeMissingAmount": 1
+		},
+		"format": "ICU AST: 17 literal messages and one plain amount argument on trigger. No select/plural, markup or bidi controls. Runtime t() and translateRaw() checked against target; missing amount returns key.",
+		"trigger_values": [
+			"$1.54",
+			"≥$0.0021",
+			"$—"
+		],
+		"pseudo": {
+			"locale": "en-XA",
+			"keys": 18,
+			"method": "Bracket and duplicate accented vowels in English except API and ICU arguments"
+		},
+		"text_fit": {
+			"method": "CoreText system text at 12/13 px, 320 px panel, ≥$0.0021 in bundled Geist Mono; text-width preflight only, not an Electron frame. No sidecar hard limits.",
+			"may_wrap": [],
+			"oversize_tokens": [],
+			"view_label_rounded_px": 53,
+			"view_label_budget_px": 143.6,
+			"fonts": [
+				".AppleSystemUIFont",
+				".AppleSystemUIFontMedium",
+				".SFDevanagari-Medium",
+				".SFDevanagari-Regular"
+			]
+		}
+	},
+	"manifest": "i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+}

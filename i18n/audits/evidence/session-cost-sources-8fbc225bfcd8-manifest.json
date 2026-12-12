@@ -1,0 +1,147 @@
+{
+	"schema": 1,
+	"date": "2026-12-12",
+	"namespace": "ui.chat.session_spend",
+	"scope": "18 added popup keys per supported target; semantic and catalogue runtime audit, not native app QA. The 32 older keys were verified unchanged, not re-audited.",
+	"base": "f9bc4c87983990df02e4fcf28f336334acdade93",
+	"target_commit": "06e06eaae2f5b551b2789fbe5ffe25f896dc5960",
+	"source_state": "English and context are working-tree files; exact bytes bound below.",
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.session_spend/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.chat.session_spend.json",
+		"sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.chat.session_spend.context.json",
+		"sha256": "040cfa6af057bff95214f19eafa13942f35a433e01788c13aaa031f747b3ffd7"
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "2a4cd2bc9a70",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-12",
+		"provenance": "Delegating manager’s translation handoff; no fallback reported."
+	},
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "8fbc225bfcd8",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "none",
+		"independent_from_translator_session": true
+	},
+	"records": [
+		{
+			"locale": "es",
+			"instance": "8fbc225bfcd8-es",
+			"record_equivalent_of": "i18n/audits/evidence/es/ui.chat.session_spend/8fbc225bfcd8-es/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-es.json",
+			"receipt_sha256": "5df2d1090c7f7b7e9aca4ff2c90b01db6b2a8789f7fab4012ba127061368aa87",
+			"target": "src/i18n/catalogues/es/ui.chat.session_spend.json",
+			"target_sha256": "a4399525b0046b1989cf75761592cd85fadd4288a56f03965084983aed69a21a",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"instance": "8fbc225bfcd8-fr",
+			"record_equivalent_of": "i18n/audits/evidence/fr/ui.chat.session_spend/8fbc225bfcd8-fr/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-fr.json",
+			"receipt_sha256": "898137ed61e79b3a44a127054ed8d823429f7186d27fa79620b36223974e84a5",
+			"target": "src/i18n/catalogues/fr/ui.chat.session_spend.json",
+			"target_sha256": "bc8ca363fa74c519572bff9adc21c2476f0c061bb2a2fe2b168c124f1a100992",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"instance": "8fbc225bfcd8-hi",
+			"record_equivalent_of": "i18n/audits/evidence/hi/ui.chat.session_spend/8fbc225bfcd8-hi/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-hi.json",
+			"receipt_sha256": "5b0979dd46a452e8ea130011ceb498d652f608c3d82a97528ec6af2e5288399b",
+			"target": "src/i18n/catalogues/hi/ui.chat.session_spend.json",
+			"target_sha256": "ced0152fd13f8694d8a2c0e318c9e4bf5e94c5ecc1030ef5a57965120c0bca66",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"instance": "8fbc225bfcd8-ru",
+			"record_equivalent_of": "i18n/audits/evidence/ru/ui.chat.session_spend/8fbc225bfcd8-ru/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-ru.json",
+			"receipt_sha256": "e6914275ae7b07822c90e3dd0d2181e13da872d3451ea6bf7fd75002122d9b38",
+			"target": "src/i18n/catalogues/ru/ui.chat.session_spend.json",
+			"target_sha256": "15ecf55a087108daab064e0f51fd2206809f010846dc93d1807bd4ac866810b7",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"instance": "8fbc225bfcd8-ur",
+			"record_equivalent_of": "i18n/audits/evidence/ur/ui.chat.session_spend/8fbc225bfcd8-ur/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-ur.json",
+			"receipt_sha256": "a63210bc84d0eae459618cf3e0e1237723a6daa31a2438a33e269c73ad8239fa",
+			"target": "src/i18n/catalogues/ur/ui.chat.session_spend.json",
+			"target_sha256": "34cf4a7523f44c0edc5fb9d292783ec210368c38071c02ea9372460ba17b8292",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"instance": "8fbc225bfcd8-vi",
+			"record_equivalent_of": "i18n/audits/evidence/vi/ui.chat.session_spend/8fbc225bfcd8-vi/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-vi.json",
+			"receipt_sha256": "cc9d682af1e514bcc19fb764819e313b5affa7f8c318f09f77131892d22c6bb0",
+			"target": "src/i18n/catalogues/vi/ui.chat.session_spend.json",
+			"target_sha256": "3c36b5edd036210e7a788f43ff7f3ad607108a0e9fcc354a8c71bc697ae9b778",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "8fbc225bfcd8-zh-CN",
+			"record_equivalent_of": "i18n/audits/evidence/zh-CN/ui.chat.session_spend/8fbc225bfcd8-zh-CN/record.json",
+			"receipt": "i18n/receipts/8fbc225bfcd8-zh-CN.json",
+			"receipt_sha256": "f696e1e58404210d40067339c22439cf80e49fd692c556b0ecc03961fc807858",
+			"target": "src/i18n/catalogues/zh-CN/ui.chat.session_spend.json",
+			"target_sha256": "5f4fbb6c897cfa7430478f9d794d5e3b8415ebda0e8b06fa874549960908d339",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		}
+	]
+}

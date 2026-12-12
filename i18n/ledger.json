@@ -118578,33 +118578,84 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "4d827d858763896a90a6259b670227cacfbff29755fa4e227aa17b2f0a6961f5",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "f02f09cb097cf49e2f915829a5e8588d895baa5de257bcf2fc7864c4a113cf79",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "aeba270e-s3b-es",
+					"instance": "8fbc225bfcd8-tools-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/aeba270e-s3b-es.json",
-					"receipt_sha256": "dbc831c244994d6ee937b6ac1e49de279ead8294b157c446e4b5699e5bd4d8eb",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt aeba270e-s3b-es).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-es.json",
+					"receipt_sha256": "2df82fb1b37a9396cba47168ca0bbf5547c9b360e9ed75f86d6fb7d80f8b1fdf",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "4d827d858763896a90a6259b670227cacfbff29755fa4e227aa17b2f0a6961f5",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "aeba270e-s3b-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/aeba270e-s3b-es.json",
+							"receipt_sha256": "dbc831c244994d6ee937b6ac1e49de279ead8294b157c446e4b5699e5bd4d8eb",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt aeba270e-s3b-es).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "a4399525b0046b1989cf75761592cd85fadd4288a56f03965084983aed69a21a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-es.json",
+							"receipt_sha256": "5df2d1090c7f7b7e9aca4ff2c90b01db6b2a8789f7fab4012ba127061368aa87",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -119651,33 +119702,84 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "629feef23fcd9da9128d47b892ba6c3d91d931a31713106110d00cdcc74dbadc",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "c11c4765eb06ac9ec3c39ff6119a137c360f538ab939543f324e06eb9de0fe51",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "c072f24e-s3d-fr",
+					"instance": "8fbc225bfcd8-tools-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c072f24e-s3d-fr.json",
-					"receipt_sha256": "cd1eddf419ada0a8792476568570bf94387fab7e901f773254057b7e1da2e161",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3d, receipt c072f24e-s3d-fr).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-fr.json",
+					"receipt_sha256": "a4d76958484541e49fd7040a46542d2830c29bf9b540dac7f113096dd33974c2",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "629feef23fcd9da9128d47b892ba6c3d91d931a31713106110d00cdcc74dbadc",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "c072f24e-s3d-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c072f24e-s3d-fr.json",
+							"receipt_sha256": "cd1eddf419ada0a8792476568570bf94387fab7e901f773254057b7e1da2e161",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3d, receipt c072f24e-s3d-fr).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "bc8ca363fa74c519572bff9adc21c2476f0c061bb2a2fe2b168c124f1a100992",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-fr.json",
+							"receipt_sha256": "898137ed61e79b3a44a127054ed8d823429f7186d27fa79620b36223974e84a5",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -120677,33 +120779,84 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "b5a376a6d08f815c8449a919f5645ca50ab573fe2e684acd83ae22e6c15b7eba",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "4df023aa1e5e1d4457e100f57ed7700e61dcb6024d5b309dce80a6fa92c211a1",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "cbb5be6a-s3c-hi",
+					"instance": "8fbc225bfcd8-tools-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cbb5be6a-s3c-hi.json",
-					"receipt_sha256": "95be7ae4db4b5a60c1ef828f838550086abc8ef27531140c26c07f10e603b3c9",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt cbb5be6a-s3c-hi).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-hi.json",
+					"receipt_sha256": "3186a4fd5af27b712b5f23c45cd819f39bc45341aecafd8b38ad374138996542",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "b5a376a6d08f815c8449a919f5645ca50ab573fe2e684acd83ae22e6c15b7eba",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "cbb5be6a-s3c-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cbb5be6a-s3c-hi.json",
+							"receipt_sha256": "95be7ae4db4b5a60c1ef828f838550086abc8ef27531140c26c07f10e603b3c9",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt cbb5be6a-s3c-hi).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "ced0152fd13f8694d8a2c0e318c9e4bf5e94c5ecc1030ef5a57965120c0bca66",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-hi.json",
+							"receipt_sha256": "5b0979dd46a452e8ea130011ceb498d652f608c3d82a97528ec6af2e5288399b",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -121750,33 +121903,84 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "eb3a05cbf557d1446bbcdc36e4c6176922d48056428202184ec95cffda833930",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "9d3faf29a8372d2dfbcc73efdbb94ffc9361fb125f572bf2d733dc90cc8ab450",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "3a7aab10-s3c-ru",
+					"instance": "8fbc225bfcd8-tools-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3a7aab10-s3c-ru.json",
-					"receipt_sha256": "ebfc41257421db543a85918c287a0324fe70c864e62ad532bec5ab2787e870c7",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt 3a7aab10-s3c-ru).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-ru.json",
+					"receipt_sha256": "1c7a84dff2fb4c3001bdd78cc688f112f42a8636a6827c0dbb95d9fb239f0ed3",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "eb3a05cbf557d1446bbcdc36e4c6176922d48056428202184ec95cffda833930",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "3a7aab10-s3c-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3a7aab10-s3c-ru.json",
+							"receipt_sha256": "ebfc41257421db543a85918c287a0324fe70c864e62ad532bec5ab2787e870c7",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt 3a7aab10-s3c-ru).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "15ecf55a087108daab064e0f51fd2206809f010846dc93d1807bd4ac866810b7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-ru.json",
+							"receipt_sha256": "e6914275ae7b07822c90e3dd0d2181e13da872d3451ea6bf7fd75002122d9b38",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -122776,33 +122980,84 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "2f3679741c81e054c183a183b9e23ffd813299fca3e2777baa1942a70b7e79d3",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "bed71944452bbf362cdc64d0f4125fa878b94a447aad2f28306271a60a47819a",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "c4e7a91d-s3b-ur",
+					"instance": "8fbc225bfcd8-tools-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c4e7a91d-s3b-ur.json",
-					"receipt_sha256": "3d04d4bf102b27837c99465b6826f8e8a29b01df556192829f105383345e0e26",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt c4e7a91d-s3b-ur).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-ur.json",
+					"receipt_sha256": "6664960ed705e3609be24a7e8a81180453200ae82ec6e942c8489aa19aa0ea75",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "2f3679741c81e054c183a183b9e23ffd813299fca3e2777baa1942a70b7e79d3",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "c4e7a91d-s3b-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c4e7a91d-s3b-ur.json",
+							"receipt_sha256": "3d04d4bf102b27837c99465b6826f8e8a29b01df556192829f105383345e0e26",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt c4e7a91d-s3b-ur).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "34cf4a7523f44c0edc5fb9d292783ec210368c38071c02ea9372460ba17b8292",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-ur.json",
+							"receipt_sha256": "a63210bc84d0eae459618cf3e0e1237723a6daa31a2438a33e269c73ad8239fa",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -123825,33 +124080,84 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "9c94ce6af36fd8f190eeb16bdf6b635267048e7acf6852c4921032ede6323d48",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "debd124d84d40c76d4c3267d27992c580f10ffe3cecef0a25b91a556f979ae9e",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "97ea8fa7-s3c-vi",
+					"instance": "8fbc225bfcd8-tools-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/97ea8fa7-s3c-vi.json",
-					"receipt_sha256": "98021d954d23a4eb9b3519134418efdc8ffca5f160690384883daebc2992e87f",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt 97ea8fa7-s3c-vi).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-vi.json",
+					"receipt_sha256": "01f2fab586412d290bd3c0721aeea6d11e461970104357e5705d356806e6aca1",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "9c94ce6af36fd8f190eeb16bdf6b635267048e7acf6852c4921032ede6323d48",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "97ea8fa7-s3c-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/97ea8fa7-s3c-vi.json",
+							"receipt_sha256": "98021d954d23a4eb9b3519134418efdc8ffca5f160690384883daebc2992e87f",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3c, receipt 97ea8fa7-s3c-vi).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "3c36b5edd036210e7a788f43ff7f3ad607108a0e9fcc354a8c71bc697ae9b778",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-vi.json",
+							"receipt_sha256": "cc9d682af1e514bcc19fb764819e313b5affa7f8c318f09f77131892d22c6bb0",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -124851,33 +125157,84 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.session_spend",
-			"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
-			"target_sha256": "18e91bd06548b70cf5b2a6fa59f1b9d6258c81b310f4015599562a173285ab20",
+			"source_sha256": "bac8b42682f79949ecbf42d1c871ff2d9c4fa3fedc62a47a4376f8428c00ef1f",
+			"target_sha256": "ada0042739e4669154366e3deb2af22071f1113fdefbc456b287a094e3573477",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12",
+				"note": "Session 2a4cd2bc9a70 translated tools and tools_unpriced in addition to the 18 previously audited popup keys."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "950edccf-s3b-zh-cn",
+					"instance": "8fbc225bfcd8-tools-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/950edccf-s3b-zh-cn.json",
-					"receipt_sha256": "3a6f627e7b3514848781666f85a00ef3b079cd1b4dca0e430fdd9ae9b92f7b09",
-					"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt 950edccf-s3b-zh-cn).",
-					"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+					"receipt": "i18n/receipts/8fbc225bfcd8-tools-zh-CN.json",
+					"receipt_sha256": "991aaca6db795d6b81a1a8a089ca0bd6a3c8b356e71c47ed51845e9bbdc15913",
+					"scope": "ui.chat.session_spend.popup.tools and tools_unpriced only; 50 earlier keys unchanged, including 18 previously audited popup keys.",
+					"note": "Independent tool subtotal delta; receipt map: i18n/audits/evidence/session-cost-sources-tools-8fbc225bfcd8-manifest.json"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "4de17b68d20c7a8ea35b16bdaf466290075029806aa2c95d2c72dc8a225c31dd",
+					"target_sha256": "18e91bd06548b70cf5b2a6fa59f1b9d6258c81b310f4015599562a173285ab20",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "950edccf-s3b-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/950edccf-s3b-zh-cn.json",
+							"receipt_sha256": "3a6f627e7b3514848781666f85a00ef3b079cd1b4dca0e430fdd9ae9b92f7b09",
+							"scope": "ui.chat.session_spend: 32 keys read against English before release (wave s3b, receipt 950edccf-s3b-zh-cn).",
+							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "759efd6f70602a43e2bb4e8d804d23551c08e6bed27b28cc0cc36cef9b2d16a0",
+					"target_sha256": "5f4fbb6c897cfa7430478f9d794d5e3b8415ebda0e8b06fa874549960908d339",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "8fbc225bfcd8-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8fbc225bfcd8-zh-CN.json",
+							"receipt_sha256": "f696e1e58404210d40067339c22439cf80e49fd692c556b0ecc03961fc807858",
+							"scope": "ui.chat.session_spend.popup.*: 18 new keys against English and context; 32 existing keys unchanged.",
+							"note": "Independent popup delta; receipt map: i18n/audits/evidence/session-cost-sources-8fbc225bfcd8-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
