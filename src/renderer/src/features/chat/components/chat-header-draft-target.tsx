@@ -43,7 +43,7 @@ import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { Bot, Check, ChevronDown, Search, Users } from "lucide-react";
-import { type FC, type ReactNode, useMemo, useState } from "react";
+import { type FC, type ReactNode, useMemo, useRef, useState } from "react";
 import { errorText } from "../pickers/use-picker-backend";
 import {
 	type DraftTargetRow,
@@ -71,6 +71,7 @@ export type ChatHeaderDraftTargetProps = {
 	 * admission is finishing under, so the chip stands down instead.
 	 */
 	busy?: boolean;
+	onComposerFocus?: () => void;
 };
 
 /** One section's state rows: loading, a load failure, or an empty roster. */
@@ -125,8 +126,10 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 	target,
 	capabilities,
 	busy = false,
+	onComposerFocus,
 }) => {
 	useI18nLocale();
+	const handedOff = useRef(false);
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const agentsOffered = desktopFeatureEnabled(
@@ -198,11 +201,18 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 	const Glyph = target?.kind === "team" ? Users : Bot;
 
 	const pick = (row: DraftTargetRow | null) => {
+		if (busy) return;
 		const next = draftTargetPick(target, row);
 		if (!next) return;
 		const key = useCanonicalSessionsStore.getState().restageDraft(next.target);
-		if (row && key) {
+		if (!key) return;
+		if (row)
 			useUiPreferencesStore.getState().rememberProfile(row.kind, row.name);
+		// Give the first keystroke to the composer now. The animated menu's
+		// later focus return must not undo this or a newer explicit focus.
+		if (onComposerFocus) {
+			handedOff.current = true;
+			onComposerFocus();
 		}
 	};
 
@@ -293,7 +303,8 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 			onOpenChange={(next) => {
 				const resolved = busy ? false : next;
 				setOpen(resolved);
-				if (!resolved) setQuery("");
+				if (resolved) handedOff.current = false;
+				else setQuery("");
 			}}
 		>
 			<DropdownMenuTrigger asChild>
@@ -317,6 +328,10 @@ export const ChatHeaderDraftTarget: FC<ChatHeaderDraftTargetProps> = ({
 				align="center"
 				side="bottom"
 				data-draft-target-menu=""
+				onCloseAutoFocus={(event) => {
+					if (handedOff.current) event.preventDefault();
+					handedOff.current = false;
+				}}
 				// Capped at the design's 26rem when there is room and at the room
 				// Radix found when there is not (the composer directory menu's idiom),
 				// so a short window scrolls the list instead of pushing rows off-screen.
@@ -390,7 +405,7 @@ export const ChatSplashTarget: FC<
 	ChatHeaderDraftTargetProps & {
 		deviceSlot?: ReactNode;
 	}
-> = ({ target, capabilities, busy = false, deviceSlot }) => {
+> = ({ target, capabilities, busy = false, deviceSlot, onComposerFocus }) => {
 	useI18nLocale();
 	const teamsOffered = desktopFeatureEnabled(capabilities, "team_catalogue");
 	const agentsOffered = desktopFeatureEnabled(
@@ -418,14 +433,14 @@ export const ChatSplashTarget: FC<
 
 	const toggleQuickTeam = (row: DraftTargetRow) => {
 		if (busy) return;
-		if (draftTargetIsCurrent(target, row)) {
-			useCanonicalSessionsStore.getState().restageDraft(undefined);
-			return;
-		}
+		const clear = draftTargetIsCurrent(target, row);
 		const key = useCanonicalSessionsStore
 			.getState()
-			.restageDraft({ kind: "team", name: row.name });
-		if (key) useUiPreferencesStore.getState().rememberProfile("team", row.name);
+			.restageDraft(clear ? undefined : { kind: "team", name: row.name });
+		if (!key) return;
+		if (!clear)
+			useUiPreferencesStore.getState().rememberProfile("team", row.name);
+		onComposerFocus?.();
 	};
 
 	return (
@@ -438,6 +453,7 @@ export const ChatSplashTarget: FC<
 					target={target}
 					capabilities={capabilities}
 					busy={busy}
+					onComposerFocus={onComposerFocus}
 				/>
 				{deviceSlot ? (
 					<span

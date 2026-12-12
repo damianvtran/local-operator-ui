@@ -319,6 +319,10 @@ const PickerRow = ({
 	);
 };
 
+// A draft hands typing back immediately; a dialog must wait for the menu
+// to relinquish its focus scope. Neither wants a late return to the chip.
+type PickerHandOff = "composer" | (() => void) | null;
+
 /**
  * The picker: this device, then one section per network BY NAME, then the rows.
  *
@@ -362,7 +366,7 @@ const DevicePicker = ({
 	 * the row's read answers has to close this menu to spend its hand-off (UX round 4,
 	 * U14).
 	 */
-	handOffTo: MutableRefObject<(() => void) | null>;
+	handOffTo: MutableRefObject<PickerHandOff>;
 	/**
 	 * THE SECOND GROUP: rented capacity, drawn below a rule.
 	 *
@@ -403,7 +407,16 @@ const DevicePicker = ({
 	);
 	return (
 		<MenuHandOffProvider value={handOff}>
-			<DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
+			<DropdownMenu
+				modal={false}
+				open={open}
+				onOpenChange={(next) => {
+					// Reopening during the exit animation cancels the prior close.
+					if (next && handOffTo.current === "composer")
+						handOffTo.current = null;
+					onOpenChange(next);
+				}}
+			>
 				<DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
 				<DropdownMenuContent
 					align="start"
@@ -419,15 +432,15 @@ const DevicePicker = ({
 					 * dialog opened from the same press had focused its own panel - so the caret
 					 * landed on the chip with the page already `aria-hidden` and the first Tab
 					 * walked it. A row that handed its opener over refuses the restore and opens
-					 * one frame later, once this content's focus scope has unmounted; a menu closed
-					 * any other way keeps Radix's own behaviour.
+					 * one frame later, once this content's focus scope has unmounted. A draft
+					 * has already focused its composer, so only suppress the late return.
 					 */
 					onCloseAutoFocus={(event) => {
 						const handOff = handOffTo.current;
 						if (!handOff) return;
 						event.preventDefault();
 						handOffTo.current = null;
-						requestAnimationFrame(handOff);
+						if (handOff !== "composer") requestAnimationFrame(handOff);
 					}}
 				>
 					<div
@@ -583,7 +596,7 @@ export const ChatHeaderDevice = ({
 		deviceId: string | null,
 		keep: boolean,
 		consent?: WorkingSetConsent,
-	) => void;
+	) => "composer" | undefined;
 	onCheckAgain: () => void;
 	/** The rented-capacity group below the rule; see `DevicePicker`. */
 	remoteGroup?: ReactNode;
@@ -679,7 +692,7 @@ export const ChatHeaderDevice = ({
 	 * here because the picker's content outlives no state of its own - see
 	 * `menu-handoff.ts` for why the open cannot happen at the press.
 	 */
-	const handOffTo = useRef<(() => void) | null>(null);
+	const handOffTo = useRef<PickerHandOff>(null);
 	useEffect(() => {
 		if (!ownsExternalRequests) return;
 		if (
@@ -695,10 +708,12 @@ export const ChatHeaderDevice = ({
 		const recall = row.deviceId === model.self.deviceId;
 		/*
 		 * A NEW CHAT'S PICK IS A SETTING, answered on the first send: there is nothing
-		 * to confirm and nothing is deleted.
+		 * to confirm and nothing is deleted. Only an accepted change can hand
+		 * focus to the composer; the transfer path below still owns its dialog.
 		 */
 		if (!sessionId) {
-			onPick(recall ? null : row.deviceId, false);
+			if (onPick(recall ? null : row.deviceId, false) === "composer")
+				handOffTo.current = "composer";
 			return;
 		}
 		const pair = movePair({
