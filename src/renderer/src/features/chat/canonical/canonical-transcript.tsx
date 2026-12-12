@@ -5948,16 +5948,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// scrolling back through history would leave a completion unacknowledged that
 	// they had been looking at the whole time.
 	useCompletionView(frontend, status === "live" && !waiting, containerRef);
-	/*
-	 * The checkpoint rail's manifest (design §D5/D10). Keyed on the pane's own
-	 * conversation identity, so a session switch is a fresh read and nothing
-	 * from the previous manifest survives (the hook owns that reset).
-	 *
-	 * The rail is met with the hook's policy rather than a second one: one
-	 * read per conversation, a follow while the index builds, and a backend
-	 * without the op degrading to a hidden rail (`use-checkpoints.ts`).
-	 */
-	const checkpoints = useCheckpoints(sessionId ?? "");
 	const previousRows = useRef<Row[]>([]);
 	const { rows, rowsArePureAssistantDelta } = useMemo(() => {
 		const prev = previousRows.current;
@@ -5975,6 +5965,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		previousRows.current = next;
 		return { rows: next, rowsArePureAssistantDelta: pureDelta };
 	}, [shownRecords]);
+	// A delayed frontend can still name the pane we just left. Never project
+	// its manifest over another conversation's rows, or over a peer journal.
+	const railSession =
+		remote ||
+		conversationRemote ||
+		transcript.journalPeerSource ||
+		(pagingSessionId != null && pagingSessionId !== sessionId)
+			? ""
+			: (sessionId ?? "");
+	const checkpoints = useCheckpoints(
+		railSession,
+		rows,
+		rowsArePureAssistantDelta,
+		transcript.oldestId,
+	);
 	/*
 	 * WHICH ROWS OPEN AN AGENT TURN, derived from the same list the render walk
 	 * consumes (`agentTurnHeads`, whose header carries the operator request and

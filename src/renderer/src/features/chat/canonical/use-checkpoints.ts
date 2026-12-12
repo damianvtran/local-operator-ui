@@ -9,6 +9,7 @@ import {
 	readCachedCheckpointManifest,
 	subscribeCheckpointManifest,
 } from "./checkpoint-manifest-cache";
+import type { Row } from "./transcript-rows";
 
 /**
  * The checkpoint rail's data half: one manifest read per conversation, a
@@ -85,9 +86,9 @@ export type UseCheckpointsResult = {
 	state: CheckpointsState;
 	/** The index is being (re)built from a previous answer. */
 	building: boolean;
-	/** User-message checkpoints only, ordered as the manifest returned them. */
+	/** Indexed user messages followed by the resident sends not indexed yet. */
 	checkpoints: Checkpoint[];
-	/** Original manifest order, including non-navigable completion targets. */
+	/** Same order, including non-navigable completion targets. */
 	railEntries: Checkpoint[];
 	/** Re-read the manifest now. */
 	refresh: () => void;
@@ -103,7 +104,133 @@ const NO_CHECKPOINTS: Checkpoint[] = [];
  */
 type LoadMode = "initial" | "refresh" | "served";
 
-export function useCheckpoints(sessionId: string): UseCheckpointsResult {
+type LiveTurn = {
+	user: Extract<Row["record"], { kind: "user" }>;
+	answer?: Extract<Row["record"], { kind: "assistant" }>;
+};
+
+type LiveTail = {
+	sessionId: string;
+	oldestId: string | null;
+	lastId: string | undefined;
+	turns: Map<string, LiveTurn>;
+};
+
+// Only extend the journal with sends, not an arbitrary resident history window.
+// The echo identifies itself even on a pane's first paint. For messages from
+// other clients require an append beyond the previous tail, not a cold page,
+// prepend or window replacement. Keep admission by id through reconciliation,
+// but rebuild from painted rows so a retracted echo disappears immediately.
+function liveTail(
+	previous: LiveTail | null,
+	sessionId: string,
+	rows: readonly Row[],
+	oldestId: string | null,
+): LiveTail {
+	const prior = previous?.sessionId === sessionId ? previous : null;
+	const turns = new Map<string, LiveTurn>();
+	let appending = prior?.oldestId === oldestId && !prior.lastId;
+	let current: LiveTurn | undefined;
+	for (const { record, closesTurn } of rows) {
+		if (record.kind === "user") {
+			current = undefined;
+			if (
+				record.local ||
+				record.provisional ||
+				prior?.turns.has(record.id) ||
+				(appending && !record.sourcePrecedes)
+			) {
+				current = { user: record };
+				turns.set(record.id, current);
+			}
+		} else if (
+			current &&
+			!current.user.local &&
+			closesTurn &&
+			record.kind === "assistant" &&
+			record.complete &&
+			!record.error &&
+			!record.inferredTurnEnd &&
+			(record.stopReason === "stop" || record.stopReason === null)
+		) {
+			// The transcript elects a closing answer; the preview additionally
+			// validates its role, integrity and finality. Never cross a steer.
+			current.answer = record;
+		}
+		if (record.id === prior?.lastId && prior.oldestId === oldestId) {
+			appending = true;
+		}
+	}
+	// Tools and other structural changes can move the tail without changing a
+	// single tick. Keep the rail's memo inputs, including order, in that case.
+	let unchanged = prior?.turns.size === turns.size;
+	if (prior && unchanged) {
+		const before = prior.turns.values();
+		for (const turn of turns.values()) {
+			const old = before.next().value;
+			if (old?.user !== turn.user || old.answer !== turn.answer) {
+				unchanged = false;
+				break;
+			}
+		}
+	}
+	return {
+		sessionId,
+		oldestId,
+		lastId: rows.at(-1)?.record.id,
+		turns: prior && unchanged ? prior.turns : turns,
+	};
+}
+
+// Supplement, never mutate, the shared manifest. The server wins each id and
+// ordinal as soon as it catches up, even if its read raced several sends.
+function withLiveTurns(
+	entries: Checkpoint[],
+	turns: ReadonlyMap<string, LiveTurn>,
+): Checkpoint[] {
+	if (!turns.size) return entries;
+	const indexed = new Set(entries.map((entry) => entry.id));
+	const tail: Checkpoint[] = [];
+	for (const { user, answer } of turns.values()) {
+		const last = tail.at(-1) ?? entries.at(-1);
+		if (!indexed.has(user.id)) {
+			tail.push({
+				kind: "user",
+				id: user.id,
+				ts: user.ts / 1000,
+				text: user.text,
+				turn: (last?.turn ?? 0) + 1,
+				seq: (last?.seq ?? 0) + 1,
+			});
+		}
+		const opener = tail.at(-1) ?? last;
+		if (
+			answer &&
+			opener?.kind === "user" &&
+			opener.id === user.id &&
+			!indexed.has(answer.id)
+		) {
+			tail.push({
+				kind: "completion",
+				id: answer.id,
+				ts: answer.ts / 1000,
+				text: answer.text,
+				turn: opener.turn,
+				seq: opener.seq + 1,
+			});
+		}
+	}
+	return tail.length ? entries.concat(tail) : entries;
+}
+
+const NO_ROWS: readonly Row[] = [];
+
+export function useCheckpoints(
+	sessionId: string,
+	rows: readonly Row[] = NO_ROWS,
+	pureDelta = false,
+	oldestId: string | null = null,
+): UseCheckpointsResult {
 	/*
 	 * SEEDED DURING THE FIRST RENDER, not from an effect - and that is the whole
 	 * point of the memory (first-paint audit, F10's sibling). An effect runs after
@@ -418,7 +545,33 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 		};
 	}, [sessionId, load, stopBuildPoll, followBuild]);
 
-	const building = manifestIsBuilding(manifest);
+	const previousTail = useRef<LiveTail | null>(null);
+	const turns = useMemo(() => {
+		const prior = previousTail.current;
+		// A prose delta changes neither user membership nor answer settlement.
+		if (pureDelta && prior?.sessionId === sessionId) return prior.turns;
+		const next = liveTail(
+			prior,
+			sessionId,
+			sessionId ? rows : NO_ROWS,
+			oldestId,
+		);
+		previousTail.current = next;
+		return next.turns;
+	}, [rows, sessionId, pureDelta, oldestId]);
+	const available =
+		!!sessionId &&
+		state !== "error" &&
+		(!manifest || manifest.session_id === sessionId) &&
+		manifest?.index.state !== "unsupported";
+	const building = available && manifestIsBuilding(manifest);
+	const entries = useMemo(
+		() =>
+			available
+				? withLiveTurns(manifest?.checkpoints ?? NO_CHECKPOINTS, turns)
+				: NO_CHECKPOINTS,
+		[available, manifest, turns],
+	);
 
 	/*
 	 * Filter before handing the navigation list to `useActiveCheckpoint`: the
@@ -427,19 +580,16 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 	 * building answers for the memoised rail.
 	 */
 	const checkpoints = useMemo(() => {
-		if (!manifest || manifest.checkpoints.length === 0) return NO_CHECKPOINTS;
-		const userOnly = manifest.checkpoints.filter(
-			(entry) => entry.kind === "user",
-		);
+		if (entries.length === 0) return NO_CHECKPOINTS;
+		const userOnly = entries.filter((entry) => entry.kind === "user");
 		return userOnly.length > 0 ? userOnly : NO_CHECKPOINTS;
-	}, [manifest]);
+	}, [entries]);
 
 	return {
 		state,
 		building,
 		checkpoints,
-		railEntries:
-			checkpoints.length && manifest ? manifest.checkpoints : NO_CHECKPOINTS,
+		railEntries: checkpoints.length ? entries : NO_CHECKPOINTS,
 		refresh,
 	};
 }
