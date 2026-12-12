@@ -201,6 +201,7 @@ const TS = 1_760_000_000_000;
 const MULTI_BUCKET_SOUP_RE = /\d+\s+reads?\s*·\s*\d+\s+shell/i;
 const FAILED_RE = /\bfailed\b/i;
 const PHASE_DELAY_RE = /^(?:0ms|-\d+ms)$/;
+const RUNNING_SECONDS_RE = /^\d+s$/;
 
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -3228,7 +3229,7 @@ test("21. Monitor, peer, hub, bridge and job rows use calm summaries without hid
 		"(monitor) 'guard-701-main' m37 (via bash): 2 changes at 12:58 — check 18.";
 	for (const [id, text] of [
 		["short", opening],
-		["joined", "Watch results:\nTwo changes."],
+		["joined", `Watch results:\n${opening}`],
 		[
 			"long",
 			`${opening}\nDiff vs the previous check:\n${"+ passed\n".repeat(28)}- pending`,
@@ -3260,7 +3261,9 @@ test("21. Monitor, peer, hub, bridge and job rows use calm summaries without hid
 			'[data-calm-receipt] button[aria-expanded="false"]',
 		);
 		const label =
-			id === "joined" ? "Monitor update" : "Monitor update · guard-701-main";
+			id === "joined"
+				? "Monitor update"
+				: "Monitor update · guard-701-main · 2 changes";
 		assert.equal(button?.textContent, label, id);
 		assert.ok(button.querySelector(".lucide-chevron-right"));
 		assert.equal(row.textContent, button.textContent);
@@ -3562,11 +3565,48 @@ test("21. Monitor, peer, hub, bridge and job rows use calm summaries without hid
 		const button = row?.querySelector(
 			"[data-calm-receipt] button[aria-expanded]",
 		);
-		assert.equal(button?.textContent?.trim(), "Message from nightly-verify");
+		assert.equal(button?.textContent?.trim(), "nightly-verify · completed");
 		assert.ok(!row?.textContent?.includes("All checks green."));
 		await clickButton(button);
 		assert.ok(row?.textContent?.includes("All checks green."));
 		assert.ok(row?.textContent?.includes("42/42 assertions passed."));
+	}
+
+	// A positive legacy fallback must never overwrite a negative verdict.
+	for (const [job_status, header, expected] of [
+		["failed", "completed", "failed"],
+		["cancelled", "completed", "cancelled"],
+		["completed", "failed", "failed"],
+		["paused", null, "paused"],
+		["invalid", "cancelled", "cancelled"],
+	]) {
+		const text = header
+			? `background job 'checks' ${header}:\nPrivate log`
+			: "Private log";
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "outcome",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "job_result",
+						details: { job_status, label: "local checks", text },
+					},
+				},
+			],
+			true,
+		);
+		const button = container.querySelector(
+			'[data-record-id="outcome"] button[aria-expanded="false"]',
+		);
+		assert.equal(
+			button?.textContent,
+			`${job_status === "invalid" ? "checks" : "local checks"} · ${expected}`,
+		);
+		await clickButton(button);
+		assert.ok(container.textContent.includes("Private log"));
 	}
 
 	// Music stays visible alongside the quiet status row.
@@ -3776,9 +3816,9 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 		const trigger = row?.querySelector(
 			'[data-calm-receipt] button[aria-expanded="false"]',
 		);
-		assert.ok(
-			trigger?.textContent.includes("The provider’s usage limit was reached."),
-		);
+		assert.ok(trigger?.textContent.includes("provider limit reached"));
+		assert.ok(!trigger.textContent.includes("usage limit"));
+		assert.ok(row.textContent.includes("Retry in 10 minutes."));
 		assert.ok(!row.textContent.includes("HTTP 429"));
 		const actions = row.querySelector("[data-provider-actions]");
 		assert.equal(
@@ -3807,6 +3847,88 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 	}
 	await render(scene(assistant(false)));
 	assert.ok(container.textContent.includes("HTTP 429"));
+	assert.ok(!container.querySelector("[data-provider-actions]"));
+
+	// Core categorizes overload as a rate limit too, and may mention quota
+	// in the recovery hint. Neither that hint nor disk exhaustion is evidence
+	// for switching the chat model. Keep the actual cause visible instead.
+	const failure = (category, raw, hint) =>
+		entry(`incident-${category}`, {
+			kind: "custom",
+			custom_type: "session_incident",
+			details: {
+				raw,
+				text: `[session incident (demo/model-a)] ${category}: ${raw}\n${hint}`,
+			},
+		});
+	for (const cause of [
+		"HTTP 529: overloaded_error: Overloaded",
+		"HTTP 503: service is at capacity. Try again shortly.",
+		"compaction failed: OSError: [Errno 122] Disk quota exceeded",
+	]) {
+		const row = cause.startsWith("compaction")
+			? entry("compaction", {
+					kind: "custom",
+					custom_type: "compaction_refused",
+					details: { detail: cause },
+				})
+			: failure("rate-limit", cause, "Check the provider quota.");
+		await render(scene(row));
+		assert.ok(container.textContent.includes(cause), container.textContent);
+		assert.ok(!container.textContent.includes("usage limit"));
+		assert.ok(!container.textContent.includes("provider limit reached"));
+		assert.ok(!container.querySelector("[data-provider-actions]"));
+	}
+	await render(
+		scene(
+			failure(
+				"rate-limit",
+				"Rate limit exceeded (HTTP 429). Please try again in 10 minutes.",
+				"Keep this diagnostic private.",
+			),
+		),
+	);
+	assert.ok(container.textContent.includes("Please try again in 10 minutes."));
+	assert.ok(!container.textContent.includes("Keep this diagnostic private."));
+	await render(
+		scene(
+			failure(
+				"rate-limit",
+				"You exceeded your current quota.",
+				"Check billing.",
+			),
+		),
+	);
+	assert.ok(
+		container.textContent.includes("The provider’s usage limit was reached."),
+	);
+	assert.equal(
+		container.querySelectorAll("[data-provider-actions] button").length,
+		2,
+	);
+	await render(
+		scene(
+			failure(
+				"network",
+				"The connection closed.",
+				"Try sending the message again.",
+			),
+		),
+	);
+	const notice = container.querySelector(
+		'[data-calm-receipt] button[aria-expanded="false"]',
+	);
+	assert.ok(notice?.textContent.includes("The connection closed."));
+	// The separator travels with the model, and the chevron flows immediately
+	// after the sentence rather than sitting beside the whole paragraph.
+	const provider = notice.querySelector(".inline-block");
+	assert.equal(provider?.textContent, "· demo/model-a");
+	assert.ok(
+		provider.parentElement.nextElementSibling?.querySelector(
+			".lucide-chevron-right",
+		),
+	);
+	assert.ok(container.textContent.includes("Try sending the message again."));
 	assert.ok(!container.querySelector("[data-provider-actions]"));
 });
 
@@ -3905,7 +4027,11 @@ test("22. Expanding a TurnSummary keeps every receipt quiet and provides its det
 				payload: {
 					kind: "custom",
 					custom_type: "monitor_prompt",
-					details: { name: "review", text: "Watcher found changes." },
+					details: {
+						name: "review",
+						checks: 9,
+						text: "(monitor) 'review' m1: 1 change at 12:58 — check 9.\nWatcher found changes.",
+					},
 				},
 			},
 			{
@@ -3958,8 +4084,12 @@ test("22. Expanding a TurnSummary keeps every receipt quiet and provides its det
 		["g-peer", "Message from sibling-session", "Sibling verified."],
 		["g-hub", "Message from qa-agent", "Reply requested"],
 		["g-bridge", "Message from Amina Patel", "Received from Amina Patel"],
-		["g-job", "Message from lint-pass", "Clean lint."],
-		["g-monitor", "Monitor update · review", "Watcher found changes."],
+		["g-job", "lint-pass · completed", "Clean lint."],
+		[
+			"g-monitor",
+			"Monitor update · review · 1 change",
+			"Watcher found changes.",
+		],
 	]) {
 		const row = summaryBar.querySelector(`[data-record-id="${id}"]`);
 		const button = row?.querySelector(
@@ -4523,36 +4653,163 @@ test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expa
 	}
 });
 
+async function mountReceiptTranscript(t, initial, waiting = false) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	const scene = (transcript) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
+				transcript,
+				gate: null,
+				waiting,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+	const { container, render } = await mountComponent(t, scene(initial));
+	return { container, renderTranscript: (next) => render(scene(next)) };
+}
+
+test("no-intent MCP calls retain distinct actions without disclosing stdout", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const calls = [
+		{ id: "github", name: "mcp__github_get_me", arguments: {} },
+		{ id: "slack", name: "mcp__slack_list_users", arguments: {} },
+	];
+	const message = (id, seconds, role, payload) => ({
+		id,
+		ts: TS / 1000 + seconds,
+		type: "message",
+		payload: { kind: "message", role, ...payload },
+	});
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			message("request", 0, "user", {
+				content: [{ text: "Check the directory." }],
+			}),
+			message("calls", 1, "assistant", {
+				content: [],
+				tool_calls: calls,
+				stop_reason: "toolUse",
+			}),
+			...calls.map(({ id, name }, index) =>
+				message(`result-${id}`, index + 2, "tool", {
+					tool_call_id: id,
+					tool_name: name,
+					content: [{ text: `Private result from ${id}` }],
+				}),
+			),
+			message("answer", 4, "assistant", {
+				content: [{ text: "Done." }],
+				stop_reason: "stop",
+			}),
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const { container } = await mountReceiptTranscript(t, page);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	assert.ok(!group.textContent.includes("Private result"));
+	for (const [id, action] of [
+		["github", "get me"],
+		["slack", "list users"],
+	]) {
+		const row = group.querySelector(`[data-record-id="tool:${id}"]`);
+		const trigger = row.querySelector('button[aria-expanded="false"]');
+		assert.equal(trigger.title, `Called ${action}`);
+		assert.equal(trigger.querySelector("bdi").textContent, action);
+		await act(async () => trigger.click());
+		assert.ok(row.textContent.includes(`Private result from ${id}`));
+	}
+});
+
+test("an open ask group keeps compose bytes, queue, running time and expanded final duration", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const start = Date.now() - 5000;
+	let state = {
+		...EMPTY_TRANSCRIPT,
+		records: [makeUser("ask-user", "Review the options.", start)],
+		index: new Map([["ask-user", 0]]),
+	};
+	const event = (ms, frame) => {
+		state = applyEvent(
+			state,
+			{ tool_name: "ask", tool_call_id: "review", ...frame },
+			start + ms,
+		);
+	};
+	event(100, {
+		type: "tool_call_compose",
+		tool_call_id: "compose:0",
+		intent: "Reviewing options",
+		argument_bytes: 20,
+	});
+	const { container, renderTranscript } = await mountReceiptTranscript(
+		t,
+		state,
+		true,
+	);
+	const group = container.querySelector("[data-turn-summary]");
+	await act(async () =>
+		group.querySelector('button[aria-expanded="false"]').click(),
+	);
+	const row = () => group.querySelector("[data-calm-receipt]");
+	assert.ok(row().textContent.includes("composing · 20 B"));
+	event(200, {
+		type: "tool_call_compose",
+		supersedes_tool_call_id: "compose:0",
+		argument_bytes: 48,
+		dictation_complete: true,
+	});
+	await renderTranscript(state);
+	assert.ok(row().textContent.includes("queued · 48 B"));
+	event(300, {
+		type: "tool_execution_start",
+		args: { questions: [{ question: "Approve staging?" }] },
+		started_at_epoch: (start + 300) / 1000,
+	});
+	await renderTranscript(state);
+	assert.ok(row().textContent.includes("Asking · Approve staging?"));
+	assert.match(
+		row().querySelector(".tabular-nums").textContent,
+		RUNNING_SECONDS_RE,
+	);
+	event(7700, {
+		type: "tool_execution_end",
+		result: { content: [{ type: "text", text: "Approved." }] },
+		is_error: false,
+		duration_s: 7.4,
+	});
+	await renderTranscript(state);
+	const trigger = row().querySelector('button[aria-expanded="false"]');
+	assert.equal(trigger.title, "Asked · Approve staging?");
+	assert.ok(!trigger.textContent.includes("7.4s"));
+	assert.ok(!trigger.textContent.includes("Approved."));
+	await act(async () => trigger.click());
+	assert.equal(row().querySelector(".tabular-nums").textContent, "7.4s");
+	assert.ok(row().textContent.includes("Approved."));
+});
+
 test("26. Ask and wake use the same quiet disclosure inside and outside groups", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
-	const mountTranscript = async (transcript) => {
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false, gcTime: 0 } },
-		});
-		t.after(() => client.clear());
-		return mountComponent(
-			t,
-			h(
-				QueryClientProvider,
-				{ client },
-				h(CanonicalTranscript, {
-					frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
-					transcript,
-					gate: null,
-					waiting: false,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: null },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					awaitingHydration: false,
-					onReconnect: () => {},
-				}),
-			),
-		);
-	};
+	const mountTranscript = (transcript) => mountReceiptTranscript(t, transcript);
 
 	const clickButton = async (button) => {
 		assert.ok(button, "expected interactive disclosure button");
@@ -4753,7 +5010,9 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 		const button = calm.querySelector("button[aria-expanded]");
 		assert.equal(button?.getAttribute("aria-expanded"), "false");
 		assert.equal(
-			button?.textContent?.trim(),
+			button
+				?.querySelector("[data-trace-verb]")
+				?.parentElement.textContent.trim(),
 			"Asked · Should we proceed with the staging deploy?",
 		);
 		assert.equal(
@@ -4878,7 +5137,9 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 						'[data-record-id="ask-timeout-only"] [data-calm-receipt] button[aria-expanded]',
 					);
 					assert.equal(
-						onlyBtn?.textContent?.trim(),
+						onlyBtn
+							?.querySelector("[data-trace-verb]")
+							?.parentElement.textContent.trim(),
 						"Asked",
 						"timeout-only standalone ask renders calm 'Asked' with zero '45m' leak",
 					);
@@ -4891,7 +5152,9 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 						'[data-record-id="ask-running"] [data-calm-receipt] button[aria-expanded]',
 					);
 					assert.equal(
-						runningBtn?.textContent?.trim(),
+						runningBtn
+							?.querySelector("[data-trace-verb]")
+							?.parentElement.textContent.trim(),
 						"Asking · Approve rollback?",
 						"in-flight standalone ask uses running verb 'Asking'",
 					);
@@ -4920,6 +5183,8 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 		}
 	}
 
+	const wakeLabel = (ts) =>
+		`Wake at ${new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(ts)}`;
 	// C. Standalone WakeRow: expandable with prompt, expandable with headline-only, and static when empty.
 	{
 		const wakeWithPrompt = {
@@ -4957,9 +5222,9 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 			const btn = calm.querySelector("button[aria-expanded]");
 			if (rec.id === "standalone-wake-empty") {
 				assert.equal(btn, null, "empty wake renders static dimmed line");
-				assert.equal(calm.textContent?.trim(), "Wake");
+				assert.equal(calm.textContent?.trim(), wakeLabel(rec.ts));
 			} else {
-				assert.equal(btn?.textContent?.trim(), "Wake");
+				assert.equal(btn?.textContent?.trim(), wakeLabel(rec.ts));
 				assert.equal(btn?.querySelector("svg.lucide-clock"), null);
 				await clickButton(btn);
 				assert.equal(btn?.getAttribute("aria-expanded"), "true");
@@ -5075,7 +5340,7 @@ test("26. Ask and wake use the same quiet disclosure inside and outside groups",
 		const wakeButton = groupedWake?.querySelector(
 			'button[aria-expanded="false"]',
 		);
-		assert.equal(wakeButton?.textContent, "Wake");
+		assert.equal(wakeButton?.textContent, wakeLabel(TS + 3000));
 		await clickButton(wakeButton);
 		assert.ok(groupedWake.textContent.includes("w-3 (1, every 2h)"));
 		assert.ok(groupedWake.textContent.includes("Re-check staging."));

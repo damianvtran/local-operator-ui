@@ -648,7 +648,9 @@ export const ToolRow = memo(function ToolRow({
 	const { verb: verbText, object } = toolRowLabel(
 		toolName,
 		summary,
-		summaryFallback,
+		// Exclude stdout before composing the label, not the entire object:
+		// an argument-less MCP call still has a useful action name.
+		details ? null : summaryFallback,
 		running,
 		op,
 		/*
@@ -663,8 +665,14 @@ export const ToolRow = memo(function ToolRow({
 
 	// Status copy (queued, never sent, etc.) and a delivery's confirmed failure
 	// must not be overwritten by the intent to perform an action that never ran.
+	// The question outranks an ask's intent, but never its pre-start phase.
+	// Keep it in this row so an open group retains the clock and final timing.
+	const ask =
+		toolName.trim().toLowerCase() === "ask" &&
+		!summaryIsCopy &&
+		(running || outcome === "success");
 	const activity =
-		summaryIsCopy || settledVerb || deliverySettledVerb(deliveryState)
+		ask || summaryIsCopy || settledVerb || deliverySettledVerb(deliveryState)
 			? null
 			: normalizeIntent(intent);
 	const omitPayload =
@@ -679,14 +687,18 @@ export const ToolRow = memo(function ToolRow({
 				? t("ui.chat.trace.action.code.running")
 				: t("ui.chat.trace.action.code.settled")
 			: verbText;
-	// A missing argument should never make raw stdout look like an activity.
-	const summaryText =
-		omitPayload || (details && summaryFallback != null) ? "" : object;
+	const summaryText = omitPayload
+		? ""
+		: ask
+			? object || normalizeIntent(intent) || ""
+			: object === name && toolName.toLowerCase().startsWith("mcp__")
+				? name.split("_").join(" ")
+				: object;
 	const title =
 		activity ??
 		[verbless ? null : verb, summaryHold ? null : summaryText]
 			.filter(Boolean)
-			.join(" ");
+			.join(ask ? " · " : " ");
 	const line = (
 		<span
 			className="inline-flex min-w-0 max-w-full items-center gap-1.5"
@@ -705,6 +717,7 @@ export const ToolRow = memo(function ToolRow({
 							title={outcome === "receipt" ? verb : `${verb} (${name})`}
 						>
 							{verb}
+							{ask && summaryText ? " · " : null}
 						</span>
 					)}
 					{summaryHold || summaryText ? (
@@ -730,7 +743,9 @@ export const ToolRow = memo(function ToolRow({
 									</span>
 								</>
 							) : (
-								<bdi dir={summaryIsCopy ? direction : "ltr"}>{summaryText}</bdi>
+								<bdi dir={ask ? "auto" : summaryIsCopy ? direction : "ltr"}>
+									{summaryText}
+								</bdi>
 							)}
 						</span>
 					) : null}

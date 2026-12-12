@@ -89,10 +89,17 @@ export const TraceLine = ({
 					) : null}
 					{subject ? (
 						<>
-							{verbOverride ? " · " : " "}
-							<bdi dir="auto" className="text-ink-dim">
-								{subject}
-							</bdi>
+							{" "}
+							<span
+								className={
+									wrap ? "inline-block max-w-full align-bottom" : undefined
+								}
+							>
+								{verbOverride ? "· " : null}
+								<bdi dir="auto" className="text-ink-dim">
+									{subject}
+								</bdi>
+							</span>
 						</>
 					) : null}
 				</span>

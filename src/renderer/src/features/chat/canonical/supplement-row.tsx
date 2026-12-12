@@ -80,6 +80,7 @@ import { CalmReceiptDisclosure } from "../components/trace/calm-receipt-disclosu
 import type { CanvasPane } from "../utils/canvas-pane";
 import { useCanvasPane } from "../utils/canvas-pane";
 import { fileKind } from "../utils/file-kind";
+import { providerSettingsAction } from "./provider-error-guidance";
 import { ProviderActions } from "./provider-recovery";
 import { SoundPlayer } from "./sound-player";
 import {
@@ -1027,9 +1028,15 @@ export const SupplementRow = memo(function SupplementRow({
 					>
 						<p>{failureExplanation(record)}</p>
 						{record.cause === "provider_quota" ? (
-							<ProviderActions quota />
+							// Highlights can use a pinned model or their own fallback ladder.
+							// Changing the chat's session model cannot repair that selection.
+							<ProviderActions
+								action={providerSettingsAction()}
+								quota={false}
+							/>
 						) : null}
-						{((record.attempts?.length ?? 0) > 0 ||
+						{(record.model ||
+							(record.attempts?.length ?? 0) > 0 ||
 							(record.detail?.length ?? 0) > 0) && (
 							<CalmReceiptDisclosure
 								open={detailsOpen}

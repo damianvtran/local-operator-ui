@@ -58,6 +58,9 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 	// Keep the same Disclosure mounted while a running tool gains its result:
 	// the disabled branch has no button and reveals the chevron only on arrival.
 	const hasDetail = children != null && children !== false && children !== "";
+	// A flex sibling sits beside the whole paragraph, not its final word.
+	// Keep the mark in the same inline formatting context for wrapping notices.
+	const inlineMark = wrap && !status;
 	return (
 		<div
 			data-calm-receipt=""
@@ -84,6 +87,7 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 				)}
 				chevronClassName={cn(
 					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+					inlineMark && "ms-1.5 inline-flex align-middle",
 				)}
 				summary={(mark) => (
 					<span
@@ -100,9 +104,10 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 							title={hasDetail ? undefined : tooltip}
 						>
 							{label}
+							{inlineMark ? mark : null}
 						</span>
 						{status}
-						{mark}
+						{inlineMark ? null : mark}
 					</span>
 				)}
 			>

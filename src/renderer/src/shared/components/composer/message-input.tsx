@@ -7265,6 +7265,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 
 		useImperativeHandle(ref, () => ({
 			focusInput,
+			openWorkingDirectoryMenu: () => {
+				cwdChipRef.current?.openMenu();
+			},
+			submitNow: () => {
+				/*
+				 * THE RETRY DOOR ANSWERS TO THE SAME GUARD AS ENTER. Retry replays this
+				 * box's text without the user typing it again, so a password left in the
+				 * box by a failed send would otherwise leave through the one door the
+				 * written word did not open.
+				 */
+				if (guardSecretSend(newMessage)) return;
+				submitMessage();
+			},
+			consumeApprovalAnswerDraft,
 			draftFailoverQuestion: (expectedConversationId) => {
 				// Recheck at press time: pane switches can reuse this ref and a masked
 				// input can have claimed the draft since the error was painted.
@@ -7284,20 +7298,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				);
 				focusInput();
 			},
-			openWorkingDirectoryMenu: () => {
-				cwdChipRef.current?.openMenu();
-			},
-			submitNow: () => {
-				/*
-				 * THE RETRY DOOR ANSWERS TO THE SAME GUARD AS ENTER. Retry replays this
-				 * box's text without the user typing it again, so a password left in the
-				 * box by a failed send would otherwise leave through the one door the
-				 * written word did not open.
-				 */
-				if (guardSecretSend(newMessage)) return;
-				submitMessage();
-			},
-			consumeApprovalAnswerDraft,
 		}));
 
 		/*

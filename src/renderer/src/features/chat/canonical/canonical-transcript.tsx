@@ -71,6 +71,7 @@ import {
 	type WithoutParams,
 	formatDateTime,
 	formatList,
+	formatTime,
 	t,
 } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -593,6 +594,7 @@ function quietGroupSpanS(group: {
 const canFoldLiveJobResult = (
 	record: Extract<TranscriptRecord, { kind: "custom" }>,
 ) =>
+	(!record.jobStatus || record.jobStatus === "completed") &&
 	jobResultStatus(record.text) === "completed" &&
 	!jobResultMentionsOutput(record.text);
 
@@ -2721,8 +2723,6 @@ function BridgeDetail({
 	);
 }
 
-const ASK_INTENT_WHITESPACE = /\s+/g;
-
 const ToolRow = memo(function ToolRow({
 	record,
 	isSmallView,
@@ -3076,43 +3076,6 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
-	// The question identifies a successful ask more precisely than an intent.
-	const isCalmAsk =
-		record.toolName.trim().toLowerCase() === "ask" &&
-		!notRun &&
-		!outcomeUnconfirmed &&
-		!record.isError &&
-		!record.stopped;
-	if (isCalmAsk) {
-		const verb = running
-			? t("ui.chat.canonical.tool_row.verb.asked.running")
-			: t("ui.chat.canonical.tool_row.verb.asked.settled");
-		const questionSummary =
-			(record.args ? summaryFromArgs("ask", record.args) : "") ||
-			(record.intent?.replace(ASK_INTENT_WHITESPACE, " ").trim() ?? "");
-		const fullTitle = questionSummary ? `${verb} · ${questionSummary}` : verb;
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure
-					label={
-						questionSummary ? (
-							<>
-								{verb}
-								{" · "}
-								<bdi dir="auto">{questionSummary}</bdi>
-							</>
-						) : (
-							verb
-						)
-					}
-					title={fullTitle}
-				>
-					{details}
-				</CalmReceiptDisclosure>
-				{media}
-			</MessageContainer>
-		);
-	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3184,6 +3147,12 @@ const ToolRow = memo(function ToolRow({
 	);
 });
 
+// Echo only an actual retry instruction, not adjacent diagnostic prose. The
+// full text (including any provider-specific conditions) stays in the details.
+const RETRY_DELAY =
+	/\b(?:please )?(?:try again|retry) in \d+(?:\.\d+)?\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b\.?/i;
+const NETWORK_RETRY = /^(?:please )?try sending the message again\.?$/i;
+
 /** Present the entire first line of an error in prose. Only additional lines
  * are a disclosure, unless a specific, actionable summary (quota or a broken
  * watch) already explains the problem. Then the entire diagnostic is detail. */
@@ -3212,13 +3181,21 @@ function TranscriptNotice({
 	// only classifies actual failures and explicitly flagged warnings.
 	const action =
 		level === "info" || label ? null : providerErrorGuidance(incident);
-	const quota = !!action && providerFailureClass(incident) === "quota";
+	const failure = action && providerFailureClass(incident);
+	const quota = failure === "quota" || failure === "rate-limit";
+	const instruction = (rest ?? detail)?.split("\n", 1)[0].trim();
+	const advice = quota
+		? (RETRY_DELAY.exec(headline)?.[0] ??
+			RETRY_DELAY.exec(instruction ?? "")?.[0])
+		: category === "network" && instruction && NETWORK_RETRY.test(instruction)
+			? instruction
+			: null;
 	const wording = action && radientOutOfCreditsWording(incident);
 	const summarized = quota || !!label;
 	const tail = [summarized ? text : rest, detail].filter(Boolean).join("\n");
 	const heading =
 		label ??
-		(quota
+		(failure === "quota"
 			? t("ui.chat.canonical.notice.quota")
 			: level === "warning"
 				? t("ui.chat.canonical.notice.warning")
@@ -3231,7 +3208,11 @@ function TranscriptNotice({
 				verbOverride={heading ?? headline}
 				object={provider ?? undefined}
 				narration={
-					heading && !summarized ? (wording?.headline ?? headline) : undefined
+					failure === "rate-limit"
+						? t("ui.chat.canonical.supplement.cause.provider_quota")
+						: heading && !summarized
+							? (wording?.headline ?? headline)
+							: undefined
 				}
 				failed={level === "error"}
 				warning={level === "warning"}
@@ -3244,6 +3225,11 @@ function TranscriptNotice({
 					) : undefined
 				}
 			/>
+			{advice ? (
+				<p className="text-body-sm text-ink-muted">
+					<bdi dir="auto">{advice}</bdi>
+				</p>
+			) : null}
 			{connect ? (
 				<div className="mt-1">
 					<Button
@@ -3264,6 +3250,42 @@ function TranscriptNotice({
 			) : null}
 		</>
 	);
+}
+
+// This is Core's first delivery header, not a search through a watched diff.
+// `checks` counts polls, not changes; an unfamiliar header earns no count.
+const MONITOR_DELTA =
+	/^\(monitor\) '[^\r\n]+' m\d+(?: \(via [^()\r\n]+\))?: (\d+) changes? at \d\d:\d\d — check \d+\b/;
+
+function receiptOutcome(
+	record: Extract<TranscriptRecord, { kind: "custom" }>,
+): string | null {
+	if (record.customType === "monitor_prompt") {
+		const count = Number(MONITOR_DELTA.exec(record.text)?.[1]);
+		return Number.isSafeInteger(count)
+			? t("ui.shared.unified_diff.changes", { count })
+			: null;
+	}
+	if (record.customType !== "job_result") return null;
+	// Legacy journals only have the frozen header. Never let a positive
+	// fallback mask a failed or cancelled result in either representation.
+	const header = jobResultStatus(record.text);
+	const status =
+		record.jobStatus && record.jobStatus !== "completed"
+			? record.jobStatus
+			: (header ?? record.jobStatus);
+	switch (status) {
+		case "completed":
+			return t("ui.chat.canonical.turn_summary.completed");
+		case "failed":
+			return t("ui.chat.run_details.state.failed", { kind: "job" });
+		case "cancelled":
+			return t("ui.chat.run_details.state.cancelled", { kind: "job" });
+		case "paused":
+			return t("ui.chat.run_details.state.paused", { kind: "job" });
+		default:
+			return null;
+	}
 }
 
 const NoticeRow = memo(function NoticeRow({
@@ -3288,12 +3310,15 @@ const NoticeRow = memo(function NoticeRow({
 			!record.monitorAlert &&
 			!record.music
 		) {
+			const outcome = receiptOutcome(record);
 			const jobLabel =
 				record.customType === "job_result"
-					? jobResultSenderLabel(record)
+					? (record.jobLabel ?? jobResultSenderLabel(record))
 					: null;
 			const label = jobLabel
-				? t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
+				? outcome
+					? jobLabel
+					: t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
 				: record.customType === "monitor_prompt"
 					? t("ui.chat.canonical.segment.label.monitor")
 					: record.customType === "job_result"
@@ -3311,19 +3336,24 @@ const NoticeRow = memo(function NoticeRow({
 				<MessageContainer isUser={false} isSmallView={isSmallView}>
 					<CalmReceiptDisclosure
 						label={
-							record.monitorName ? (
-								<>
-									{label}
-									{" · "}
-									<bdi dir="auto">{record.monitorName}</bdi>
-								</>
-							) : (
-								label
-							)
+							<>
+								{jobLabel && outcome ? <bdi dir="auto">{label}</bdi> : label}
+								{record.monitorName ? (
+									<>
+										{" · "}
+										<bdi dir="auto">{record.monitorName}</bdi>
+									</>
+								) : null}
+							</>
 						}
-						title={
-							record.monitorName ? `${label} · ${record.monitorName}` : label
+						status={
+							outcome ? (
+								<span className="shrink-0">{` · ${outcome}`}</span>
+							) : undefined
 						}
+						title={[label, record.monitorName, outcome]
+							.filter(Boolean)
+							.join(" · ")}
 					>
 						{body || separateDetail ? (
 							<>
@@ -3924,7 +3954,18 @@ const WakeRow = memo(function WakeRow({
 	const hasDetail = Boolean(headline || prompt);
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<CalmReceiptDisclosure label={t("ui.chat.canonical.segment.label.wake")}>
+			<CalmReceiptDisclosure
+				label={
+					validWakeDate
+						? t("ui.chat.canonical.wake.fired_at", {
+								date: formatTime(validWakeDate, {
+									hour: "numeric",
+									minute: "2-digit",
+								}),
+							})
+						: t("ui.chat.canonical.segment.label.wake")
+				}
+			>
 				{hasDetail ? (
 					<>
 						{headline || validWakeDate ? (

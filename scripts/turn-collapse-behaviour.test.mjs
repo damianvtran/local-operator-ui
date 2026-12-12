@@ -6206,14 +6206,14 @@ test("sequential wakes keep clocks on their rows through grouping, paging, and r
 	const verbEl = firstWakeEl.querySelector(
 		'[data-calm-receipt] button[aria-expanded="false"]',
 	);
-	assert.equal(
-		verbEl?.textContent?.trim(),
-		"Wake",
-		"verb reads 'Wake', not 'Called'",
-	);
+	const shortTime = new Intl.DateTimeFormat("en", {
+		hour: "numeric",
+		minute: "2-digit",
+	}).format(BASE + HALF_HOUR);
+	assert.equal(verbEl?.textContent?.trim(), `Wake at ${shortTime}`);
 	assert.equal(
 		verbEl?.getAttribute("title"),
-		"Wake",
+		`Wake at ${shortTime}`,
 		"receipt verb tooltip omits redundant '(wake)' suffix",
 	);
 	assert.equal(

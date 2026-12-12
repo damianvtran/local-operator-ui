@@ -506,7 +506,7 @@ test("one ordinary job result in a user's active Thinking phase belongs to that 
 	const jobToggle = container.querySelector(
 		`${jobRow} [data-calm-receipt] button[aria-expanded="false"]`,
 	);
-	assert.equal(jobToggle?.textContent, "Message from worker-live-thinking");
+	assert.equal(jobToggle?.textContent, "worker-live-thinking · completed");
 	await click(jobToggle);
 	assert.match(
 		container.querySelector(jobRow).textContent,
@@ -547,6 +547,10 @@ test("a lone opening, settled, failed or material job verdict is not hidden by t
 	const failed = shape(
 		"background job 'worker-verdict' failed:\nMissing required report.",
 	);
+	// The structured verdict can contradict the older text header. A positive
+	// header alone must not fold a failed job into live Thinking.
+	const typedFailure = shape(job.payload.details.text);
+	typedFailure.payload.details.job_status = "failed";
 	const video = shape(
 		"background job 'worker-verdict' completed:\nVideo ready — job fixture attached: digest abcdefabcdefabcdefabcdefabcdefab",
 	);
@@ -565,6 +569,7 @@ test("a lone opening, settled, failed or material job verdict is not hidden by t
 		["opening", [job], active],
 		["settled", [user, job], {}],
 		["failed", [user, failed], active],
+		["typed failure", [user, typedFailure], active],
 		["video", [user, video], active],
 		["file", [user, file], active],
 		["relative deliverable", [user, deliverable], active],

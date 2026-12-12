@@ -745,6 +745,9 @@ type TranscriptPayloadRecord =
 			 * rather than by order (`music-generating-model.ts`).
 			 */
 			jobId?: string;
+			/** Newer producers separate the verdict from a free-form job label. */
+			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
+			jobLabel?: string;
 			/** Relayed ask id carried by an `ask_relay` settlement note (`details.ask_id`). */
 			relayAskId?: string;
 			images?: TranscriptImage[];
@@ -4470,6 +4473,19 @@ function durableRecordBody(
 			typeof details.job_id === "string" &&
 			details.job_id.length > 0
 				? { jobId: details.job_id }
+				: {}),
+			...(customType === "job_result" &&
+			(details.job_status === "completed" ||
+				details.job_status === "failed" ||
+				details.job_status === "cancelled" ||
+				details.job_status === "paused")
+				? {
+						jobStatus: details.job_status,
+						jobLabel:
+							typeof details.label === "string"
+								? senderField(details.label) || undefined
+								: undefined,
+					}
 				: {}),
 			...(relayAskId ? { relayAskId } : {}),
 			...(customType === "monitor_prompt" && typeof details.name === "string"
