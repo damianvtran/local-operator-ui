@@ -207,7 +207,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			className={cn(
 				grouped && "max-w-full border-b-0 py-0",
 				grouped && (nameMode === "header" ? "flex-auto" : "w-full"),
-				highlighted && "rounded-md bg-row-selected",
+				highlighted && nameMode !== "header" && "rounded-md bg-row-selected",
 			)}
 			/*
 			 * ESCAPE DISMISSES A QUESTION THIS ROW IS ASKING (U5, Q3), and it is
@@ -250,6 +250,11 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 					className={cn(
 						"ms-auto flex min-w-0 max-w-full items-center justify-end gap-1",
 						primary && "flex-wrap",
+						// The header question spans more than its account. Highlight only
+						// the status and actions so the fill never splits the question.
+						highlighted &&
+							nameMode === "header" &&
+							"rounded-md bg-row-selected",
 					)}
 				>
 					<span
@@ -391,7 +396,7 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				>
 					<div
 						className={cn(
-							"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-surface px-2 py-1 [overflow-wrap:anywhere]",
+							"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 [overflow-wrap:anywhere]",
 							nameMode === "header" && "w-[100cqi]",
 						)}
 					>
