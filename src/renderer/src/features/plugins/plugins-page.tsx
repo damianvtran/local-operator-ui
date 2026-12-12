@@ -180,7 +180,10 @@ export function usePluginDirectory({
 			items.some((plugin) => providerSetupDraft(plugin) !== null),
 		setupController,
 	);
-	const entries = pluginDirectory(items, servers);
+	// A previous folder's shelf (placeholderData) and legacy session rows
+	// without endpoints cannot establish a provider grouping for this lens.
+	const currentCatalog = catalogManagementAvailable && !list.isPlaceholderData;
+	const entries = pluginDirectory(items, servers, currentCatalog);
 	const categories = pluginCategories(items);
 	const category =
 		categories.find((item) => item === selectedCategory) ?? "all";
@@ -189,16 +192,13 @@ export function usePluginDirectory({
 		{ query, installedOnly, category },
 		localizedPluginSummary,
 	);
-	// All still represents the curated catalogue after installation. Installed
-	// can suppress redundant shelf status, but controls always use a separate,
-	// neutral MCP tile supplied by the management controller.
-	const visible =
-		catalogManagementAvailable && !list.isPlaceholderData
-			? hideDuplicateInstalledDiscovery(
-					filtered,
-					installedOnly ? undefined : hasPluginArtwork,
-				)
-			: filtered;
+	// Unmatched standalone rows still need the old duplicate-status fallback.
+	const visible = currentCatalog
+		? hideDuplicateInstalledDiscovery(
+				filtered,
+				installedOnly ? undefined : hasPluginArtwork,
+			)
+		: filtered;
 	useLayoutEffect(() => {
 		if (!installFocus) return;
 		if (
@@ -213,8 +213,10 @@ export function usePluginDirectory({
 							row.name === installFocus.serverName && row.scope === "global",
 					)
 				: undefined;
-			const tiles = Array.from(grid.current?.children ?? []).filter(
-				(child): child is HTMLElement => child instanceof HTMLElement,
+			const tiles = Array.from(
+				grid.current?.querySelectorAll<HTMLElement>(
+					"[data-integration], [data-plugin-id]",
+				) ?? [],
 			);
 			const managed =
 				server &&
@@ -256,14 +258,20 @@ export function usePluginDirectory({
 		search.current?.focus();
 	};
 
-	const renderRow = (plugin: DesktopPlugin) => {
-		const canInstall = !list.isPlaceholderData && canInstallPlugin(plugin);
-		const docsUrl = pluginDocsUrl(plugin.docs_url);
-		const error = install.variables === plugin.id && install.error;
+	const renderRow = (plugin: DesktopPlugin, grouped: boolean) => {
+		// MCP and native sign-in are distinct, even on the same provider card.
+		const configuredMcp = grouped && plugin.kind === "mcp";
+		const canInstall =
+			!configuredMcp && !list.isPlaceholderData && canInstallPlugin(plugin);
+		const docsUrl = !configuredMcp && pluginDocsUrl(plugin.docs_url);
+		const error =
+			!configuredMcp && install.variables === plugin.id && install.error;
 		const installing = install.variables === plugin.id && install.isPending;
 		const draft = pluginChatDraft(plugin, setupAvailable);
 		const canSetUpWithAida =
-			providerSetup.available && providerSetupDraft(plugin) !== null;
+			!configuredMcp &&
+			providerSetup.available &&
+			providerSetupDraft(plugin) !== null;
 		const setupLabel = `${setupLabelPrefix}-${plugin.id}`;
 		const isGoogle = plugin.setup_action === "native_google";
 		const providerManaged = plugin.setup_action === "provider_setup";
@@ -278,8 +286,17 @@ export function usePluginDirectory({
 				: localizedPluginSummary(plugin.id);
 
 		return (
-			<PluginTile plugin={plugin} key={`plugin:${plugin.id}`}>
-				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+			<PluginTile
+				plugin={plugin}
+				key={`plugin:${plugin.id}`}
+				className={grouped ? "border-b-0 py-0" : undefined}
+			>
+				<div
+					className={cn(
+						"flex flex-wrap justify-between gap-x-2 gap-y-0.5",
+						configuredMcp ? "items-center" : "items-baseline",
+					)}
+				>
 					<h2
 						id={canSetUpWithAida ? `${setupLabel}-provider` : undefined}
 						className={cn(
@@ -290,7 +307,9 @@ export function usePluginDirectory({
 					>
 						{plugin.name}
 					</h2>
-					{plugin.installed ? (
+					{configuredMcp ? (
+						<PluginDocsLink plugin={plugin} compact />
+					) : plugin.installed ? (
 						<span className="text-meta text-ink-dim">
 							{t(
 								plugin.enabled ? "ui.plugins.installed" : "ui.plugins.disabled",
@@ -302,7 +321,7 @@ export function usePluginDirectory({
 						</span>
 					) : null}
 				</div>
-				{description && (
+				{description && !(configuredMcp && providerManaged) && (
 					<p
 						className={cn(
 							USER_TEXT_ALIGN,
@@ -314,6 +333,7 @@ export function usePluginDirectory({
 					</p>
 				)}
 				{providerManaged &&
+					!configuredMcp &&
 					(plugin.id === "slack" || plugin.id === "hubspot") && (
 						<p className="text-body-sm text-ink-muted">
 							{t("ui.plugins.provider_setup_note")}
@@ -336,7 +356,7 @@ export function usePluginDirectory({
 							: t("ui.plugins.install_error", { name: plugin.name })}
 					</p>
 				)}
-				{providerSetup.error?.id === plugin.id && (
+				{!configuredMcp && providerSetup.error?.id === plugin.id && (
 					<p role="alert" className="text-body-sm text-danger">
 						{providerSetup.error.text}
 					</p>
@@ -418,6 +438,40 @@ export function usePluginDirectory({
 					</div>
 				)}
 			</PluginTile>
+		);
+	};
+
+	const renderEntry = (
+		entry: (typeof visible)[number],
+		renderServer: (
+			server: IntegrationRow,
+			grouped: boolean,
+			sameName?: boolean,
+		) => ReactNode,
+	) => {
+		if (entry.kind === "configured") return renderServer(entry.server, false);
+		const { plugin, servers } = entry;
+		if (!servers.length) return renderRow(plugin, false);
+		// One grid cell, but sibling identities. Discovery never wraps (or
+		// supplies a label, action or credential target for) the neutral rows.
+		return (
+			<li
+				key={`group:${plugin.id}`}
+				className="min-w-0 border-hairline border-b py-4"
+			>
+				<ul className="flex flex-col gap-2">
+					{renderRow(plugin, true)}
+					{servers.map((row) =>
+						renderServer(
+							row,
+							true,
+							servers.length === 1 &&
+								plugin.kind === "mcp" &&
+								row.name.toLowerCase() === plugin.name.toLowerCase(),
+						),
+					)}
+				</ul>
+			</li>
 		);
 	};
 
@@ -575,7 +629,7 @@ export function usePluginDirectory({
 		clearFilters,
 		shelfFeedback,
 		empty,
-		renderRow,
+		renderEntry,
 		grid,
 		visible,
 	};

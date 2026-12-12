@@ -96,6 +96,8 @@ export type IntegrationRowProps = {
 	projectScopeAvailable: boolean;
 	/** The row a `/mcp <name>` deep link named. A colour step, never a ring. */
 	highlighted?: boolean;
+	grouped?: boolean;
+	sameName?: boolean;
 	rowRef?: Ref<HTMLLIElement>;
 	/** Focus goes here after an action on this row settles (U5, Q3). */
 	primaryRef?: Ref<HTMLButtonElement>;
@@ -119,6 +121,8 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	now,
 	projectScopeAvailable,
 	highlighted = false,
+	grouped = false,
+	sameName = false,
 	rowRef,
 	primaryRef,
 	overflowRef,
@@ -144,6 +148,36 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 	const primary = primaryAction(row, operations, memories);
 	const items = overflowItems(row, operations, memories);
 	const meta = integrationMeta(row, projectScopeAvailable);
+	// Only collapse a redundant heading on an ordinary connected row. Aliases,
+	// project shadows, confirmations and credential prompts keep their name.
+	const compact =
+		sameName &&
+		row.scope === "global" &&
+		row.status === "connected" &&
+		!confirm &&
+		!primary;
+	const metadata = (
+		<p className="break-words text-ink-dim text-meta">
+			{meta.map((part, index) => (
+				<span key={part.text}>
+					{index > 0 ? " · " : null}
+					{/* The source file is the tooltip of the "Imported from" part:
+								    the path is where it is fixed, and quiet until asked for.
+								    `importSource` is the model's structural flag, not a match on
+								    the rendered sentence: the sentence is catalogue copy. */}
+					{part.importSource && row.source.path ? (
+						<Tooltip content={compactPath(row.source.path)}>
+							<span className="underline decoration-dotted underline-offset-2">
+								{part.text}
+							</span>
+						</Tooltip>
+					) : (
+						part.text
+					)}
+				</span>
+			))}
+		</p>
+	);
 	const name = row.name;
 	const destructiveAt = items.findIndex(
 		(item) => item.kind === "remove" || item.kind === "remove_elsewhere",
@@ -165,7 +199,11 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 			data-search-row={`integration.${row.id}`}
 			data-search-control
 			data-status={row.status}
-			className={highlighted ? "rounded-md bg-row-selected" : undefined}
+			className={cn(
+				grouped && "border-b-0 py-0",
+				compact && "[&>[data-plugin-mark]]:invisible",
+				highlighted && "rounded-md bg-row-selected",
+			)}
 			/*
 			 * ESCAPE DISMISSES A QUESTION THIS ROW IS ASKING (U5, Q3), and it is
 			 * caught HERE rather than on the confirm itself: dismissing the menu
@@ -186,7 +224,9 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 				<h3
 					className={cn(
 						USER_TEXT_ALIGN,
-						"min-w-0 break-words text-body font-semibold text-ink",
+						"min-w-0 break-words text-ink",
+						grouped ? "text-body-sm font-medium" : "text-body font-semibold",
+						compact && "sr-only",
 					)}
 					dir="auto"
 				>
@@ -217,28 +257,15 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 						<span className="min-w-0">{status.label}</span>
 					)}
 				</span>
+				{compact && metadata}
 			</div>
-			<p className="break-words text-ink-dim text-meta">
-				{meta.map((part, index) => (
-					<span key={part.text}>
-						{index > 0 ? " · " : null}
-						{/* The source file is the tooltip of the "Imported from" part:
-								    the path is where it is fixed, and quiet until asked for.
-								    `importSource` is the model's structural flag, not a match on
-								    the rendered sentence: the sentence is catalogue copy. */}
-						{part.importSource && row.source.path ? (
-							<Tooltip content={compactPath(row.source.path)}>
-								<span className="underline decoration-dotted underline-offset-2">
-									{part.text}
-								</span>
-							</Tooltip>
-						) : (
-							part.text
-						)}
-					</span>
-				))}
-			</p>
-			<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
+			{!compact && metadata}
+			<div
+				className={cn(
+					"mt-auto flex min-w-0 flex-wrap items-center gap-1",
+					!grouped && "pt-2",
+				)}
+			>
 				{primary ? (
 					<Button
 						ref={primaryRef}

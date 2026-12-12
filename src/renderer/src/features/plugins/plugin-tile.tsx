@@ -18,14 +18,29 @@ export function localizedPluginSummary(id: string) {
 	return key ? t(key) : undefined;
 }
 
-export function PluginDocsLink({ plugin }: { plugin: DesktopPlugin }) {
+export function PluginDocsLink({
+	plugin,
+	compact = false,
+}: { plugin: DesktopPlugin; compact?: boolean }) {
 	const docsUrl = pluginDocsUrl(plugin.docs_url);
 	if (!docsUrl) return null;
+	const label = t("ui.plugins.setup_instructions");
 	return (
-		<Button asChild variant="ghost" size="sm" className={wrapPluginAction}>
-			<a href={docsUrl} target="_blank" rel="noopener noreferrer">
+		<Button
+			asChild
+			variant="ghost"
+			size={compact ? "icon-sm" : "sm"}
+			className={compact ? undefined : wrapPluginAction}
+		>
+			<a
+				href={docsUrl}
+				target="_blank"
+				rel="noopener noreferrer"
+				title={compact ? label : undefined}
+				aria-label={compact ? `${label} ${plugin.name}` : undefined}
+			>
 				<ExternalLink aria-hidden="true" />
-				{t("ui.plugins.setup_instructions")}
+				{compact ? null : label}
 			</a>
 		</Button>
 	);

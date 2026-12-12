@@ -164,22 +164,119 @@ function searchable(value: string): string {
 		.trim();
 }
 
-type ConfiguredPlugin = Pick<McpCatalogRow, "name" | "scope">;
+type ConfiguredPlugin = Pick<
+	McpCatalogRow,
+	"name" | "scope" | "transport" | "endpoint"
+>;
+
+// Display hints for the desktop shelf, from the packaged catalogue's match_hosts
+// and MCP URLs. Dedicated MCP hosts have multiple paths (including legacy SSE);
+// a shared site such as gitlab.com is NOT itself evidence of an MCP server.
+const MCP_HOSTS = new Map([
+	["gmailmcp.googleapis.com", "google-workspace"],
+	["calendarmcp.googleapis.com", "google-workspace"],
+	["drivemcp.googleapis.com", "google-workspace"],
+	["mcp.slack.com", "slack"],
+	["mcp.linear.app", "linear"],
+	["mcp.posthog.com", "posthog"],
+	["mcp.hubspot.com", "hubspot"],
+	["mcp.gominerva.com", "minerva"],
+	["mcp.qa.gominerva.com", "minerva"],
+	["minerva-qa.gominerva.com", "minerva"],
+	["mcp.notion.com", "notion"],
+	["mcp.atlassian.com", "atlassian"],
+	["mcp.sentry.dev", "sentry"],
+	["mcp.stripe.com", "stripe"],
+	["mcp.supabase.com", "supabase"],
+	["mcp.vercel.com", "vercel"],
+	["mcp.figma.com", "figma"],
+	["developerknowledge.googleapis.com", "google-developer-knowledge"],
+]);
+
+// Only exact provider spellings and explicit aliases, not the search terms
+// above: a server called "git" or "drive-backup" doesn't belong on a brand.
+const MCP_NAMES = new Map([
+	...[...MCP_HOSTS.values(), "github", "gitlab", "microsoft-365"].map(
+		(id) => [id, id] as const,
+	),
+	["minerva-qa", "minerva"],
+	["googleworkspace", "google-workspace"],
+	["workspace-mcp", "google-workspace"],
+	["microsoft365", "microsoft-365"],
+	["ms-365", "microsoft-365"],
+	["m365", "microsoft-365"],
+	["ms365", "microsoft-365"],
+	["office365", "microsoft-365"],
+	["office-365", "microsoft-365"],
+]);
+
+// Require a literal HTTPS authority: no credentials, encoded/lookalike hosts,
+// non-standard ports or backslashes silently corrected by the URL parser.
+const MCP_URL = /^https:\/\/[a-z0-9.-]+(?::443)?(?:[/?#]|$)/i;
+const GITLAB_MCP = /^\/api\/v4\/mcp\/?$/;
+const GRAPH_MCP = /^\/(?:v1\.0\/|beta\/)?mcp(?:\/|$)/;
+
+function remoteProvider(url: string): string | undefined {
+	if (!MCP_URL.test(url)) return;
+	try {
+		const { hostname, pathname } = new URL(url);
+		if (hostname === "gitlab.com" && GITLAB_MCP.test(pathname)) return "gitlab";
+		if (hostname === "graph.microsoft.com" && GRAPH_MCP.test(pathname))
+			return "microsoft-365";
+		if (
+			hostname === "api.githubcopilot.com" &&
+			(pathname === "/mcp" || pathname.startsWith("/mcp/"))
+		)
+			return "github";
+		return MCP_HOSTS.get(hostname);
+	} catch {
+		return;
+	}
+}
+
+function mcpProvider(server: ConfiguredPlugin): string | undefined {
+	const name = server.name.toLowerCase().replace(/[_. -]+/g, "-");
+	const named =
+		MCP_NAMES.get(name) ??
+		MCP_NAMES.get(name.replace(/^mcp-|-mcp(?:-server)?$/g, ""));
+	// Local launchers such as uvx expose no URL or package arguments. A remote
+	// endpoint, on the other hand, must corroborate the name or stand alone.
+	const { url, endpoint_redacted } = server.endpoint;
+	if (endpoint_redacted) return;
+	if (server.transport === "local_command") return url ? undefined : named;
+	if (!url) return;
+	const id = remoteProvider(url);
+	// A renamed server is fine. A server named for a *different* provider
+	// remains a standalone configuration rather than picking either brand.
+	return named && named !== id ? undefined : id;
+}
 
 export type PluginDirectoryEntry<Row extends ConfiguredPlugin> =
-	| { kind: "discovery"; plugin: DesktopPlugin }
+	| { kind: "discovery"; plugin: DesktopPlugin; servers: Row[] }
 	| { kind: "configured"; server: Row };
 
 export function pluginDirectory<Row extends ConfiguredPlugin>(
 	items: readonly DesktopPlugin[],
 	servers: readonly Row[],
+	groupProviders = true,
 ): PluginDirectoryEntry<Row>[] {
-	// The public MCP row does not identify its complete declaration (e.g. its
-	// auth header binding). No catalogue read can vouch for a configured row.
-	return [
-		...items.map((plugin) => ({ kind: "discovery" as const, plugin })),
-		...servers.map((server) => ({ kind: "configured" as const, server })),
-	];
+	// Group for display only. Neither a shelf installation nor a public endpoint
+	// proves ownership (auth header bindings are not projected). Keep the actual
+	// server objects, including scope, identity and controls, entirely separate.
+	const shelves = items.map((plugin) => ({
+		kind: "discovery" as const,
+		plugin,
+		servers: [] as Row[],
+	}));
+	const byId = new Map(shelves.map((entry) => [entry.plugin.id, entry]));
+	const entries: PluginDirectoryEntry<Row>[] = [...shelves];
+	for (const server of servers) {
+		const id = groupProviders && mcpProvider(server);
+		const entry = id && byId.get(id);
+		if (entry) entry.servers.push(server);
+		else entries.push({ kind: "configured", server });
+	}
+	return entries;
 }
 
 /** A shelf-reported name for display/focus only, never a credential target. */
@@ -204,7 +301,11 @@ export function hideDuplicateInstalledDiscovery<Row extends ConfiguredPlugin>(
 	// searches and curated entries in All can show discovery on its own terms.
 	// Configured entries are never changed or filtered by the shelf.
 	return visible.filter((entry) => {
-		if (entry.kind === "configured" || keepDiscovery?.(entry.plugin.id))
+		if (
+			entry.kind === "configured" ||
+			entry.servers.length ||
+			keepDiscovery?.(entry.plugin.id)
+		)
 			return true;
 		const name = installedShelfServer(entry.plugin);
 		return name === null || !configuredNames.has(name);
@@ -226,7 +327,8 @@ export function filterPluginDirectory<Row extends ConfiguredPlugin>(
 			);
 		}
 		const { plugin } = entry;
-		if (filters.installedOnly && !plugin.installed) return false;
+		if (filters.installedOnly && !plugin.installed && !entry.servers.length)
+			return false;
 		if (
 			filters.category !== "all" &&
 			pluginCategory(plugin) !== filters.category
@@ -240,6 +342,7 @@ export function filterPluginDirectory<Row extends ConfiguredPlugin>(
 				plugin.name,
 				plugin.description,
 				ALIASES.get(plugin.id),
+				...entry.servers.map((server) => server.name),
 				localizedSummary?.(plugin.id),
 			].join(" "),
 		);

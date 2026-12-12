@@ -58,6 +58,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -239,7 +240,7 @@ const PluginsManagement: FC<
 	});
 	const { clearFilters } = directory;
 	const visible = directory.visible.flatMap((entry) =>
-		entry.kind === "configured" ? [entry.server] : [],
+		entry.kind === "configured" ? [entry.server] : entry.servers,
 	);
 	const [showAdd, setShowAdd] = useState(false);
 	const [pending, setPending] = useState<string | null>(null);
@@ -269,6 +270,45 @@ const PluginsManagement: FC<
 	 */
 	const rowPrimaryRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 	const rowOverflowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+	// A late shelf can move a focused server into a provider card. React then
+	// replaces the DOM node despite its key. Carry focus across that commit
+	// only, and only between the same action on the same visible declaration.
+	const movingControl = useRef<{
+		identity: string;
+		grouped: boolean;
+		action?: string;
+	} | null>(null);
+	useLayoutEffect(() => {
+		movingControl.current = null;
+	});
+	const buttonRef =
+		(
+			refs: typeof rowPrimaryRefs,
+			name: string,
+			identity: string,
+			grouped: boolean,
+		) =>
+		(element: HTMLButtonElement | null) => {
+			const previous = refs.current[name];
+			const { activeElement, body } = window.document;
+			if (!element && previous && previous === activeElement) {
+				movingControl.current = {
+					identity,
+					grouped,
+					action: previous.dataset.integrationAction,
+				};
+			}
+			refs.current[name] = element;
+			const moving = movingControl.current;
+			if (
+				element &&
+				moving?.identity === identity &&
+				moving.grouped !== grouped &&
+				moving.action === element.dataset.integrationAction &&
+				activeElement === body
+			)
+				element.focus();
+		};
 	/*
 	 * The row's own `<li>`, by row name: what says whether a pointer press landed
 	 * INSIDE the row whose move is armed (UX round 4, U33; QA round 4, Q-1). The two
@@ -1164,6 +1204,51 @@ const PluginsManagement: FC<
 		};
 	}, [focusRow]);
 
+	const renderServer = (
+		row: IntegrationRowData,
+		grouped: boolean,
+		sameName = false,
+	) => {
+		const identity = visibleIntegrationIdentity(row);
+		return (
+			<IntegrationRow
+				key={`config:${identity}`}
+				grouped={grouped}
+				sameName={sameName}
+				row={row}
+				operations={operations}
+				memories={integrations.memories}
+				projectScopeAvailable={projectScopeAvailable}
+				highlighted={row.name === named}
+				rowRef={(element) => {
+					// The row's own element, for the pointer rule, and the deep
+					// link's scroll target when this is the named row.
+					rowRefs.current[row.name] = element;
+				}}
+				primaryRef={buttonRef(rowPrimaryRefs, row.name, identity, grouped)}
+				overflowRef={buttonRef(rowOverflowRefs, row.name, identity, grouped)}
+				pending={pending === row.name}
+				failure={failures[row.name] ?? null}
+				confirm={
+					confirm?.name === row.name && confirm.identity === identity
+						? ({ kind: confirm.kind } satisfies RowConfirm)
+						: null
+				}
+				onPrimary={(action) => onPrimary(row, action)}
+				onOverflow={(item) => onOverflow(row, item)}
+				onConfirm={() => confirm && onConfirmed(row, confirm.kind)}
+				onCancelConfirm={() => {
+					// Keep puts focus back on the control that asked,
+					// so the next Tab continues from where the reader was.
+					setConfirm(null);
+					window.setTimeout(() => {
+						rowOverflowRefs.current[row.name]?.focus();
+					}, 0);
+				}}
+			/>
+		);
+	};
+
 	return (
 		<section
 			aria-labelledby={heading}
@@ -1345,51 +1430,9 @@ const PluginsManagement: FC<
 						className={pluginGridClass}
 						data-plugins-grid=""
 					>
-						{directory.visible.map((entry) => {
-							if (entry.kind === "discovery")
-								return directory.renderRow(entry.plugin);
-							const row = entry.server;
-							const identity = visibleIntegrationIdentity(row);
-							return (
-								<IntegrationRow
-									key={`config:${identity}`}
-									row={row}
-									operations={operations}
-									memories={integrations.memories}
-									projectScopeAvailable={projectScopeAvailable}
-									highlighted={row.name === named}
-									rowRef={(element) => {
-										// The row's own element, for the pointer rule, and the deep
-										// link's scroll target when this is the named row.
-										rowRefs.current[row.name] = element;
-									}}
-									primaryRef={(element) => {
-										rowPrimaryRefs.current[row.name] = element;
-									}}
-									overflowRef={(element) => {
-										rowOverflowRefs.current[row.name] = element;
-									}}
-									pending={pending === row.name}
-									failure={failures[row.name] ?? null}
-									confirm={
-										confirm?.name === row.name && confirm.identity === identity
-											? ({ kind: confirm.kind } satisfies RowConfirm)
-											: null
-									}
-									onPrimary={(action) => onPrimary(row, action)}
-									onOverflow={(item) => onOverflow(row, item)}
-									onConfirm={() => confirm && onConfirmed(row, confirm.kind)}
-									onCancelConfirm={() => {
-										// Keep puts focus back on the control that asked,
-										// so the next Tab continues from where the reader was.
-										setConfirm(null);
-										window.setTimeout(() => {
-											rowOverflowRefs.current[row.name]?.focus();
-										}, 0);
-									}}
-								/>
-							);
-						})}
+						{directory.visible.map((entry) =>
+							directory.renderEntry(entry, renderServer),
+						)}
 					</ul>
 				) : !showAdd &&
 					!integrations.isLoading &&
