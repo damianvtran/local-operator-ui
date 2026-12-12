@@ -102,6 +102,15 @@
 		"note": "Screen-reader name of the drafts block's trash control, which also carries a visible 'Clear all'. The longer form names the object so the two controls in the column cannot be confused.",
 		"placeholders": {}
 	},
+	"ui.chat.sidebar.groups.attention": {
+		"role": "accessible count of chats needing attention in a collapsed sidebar group",
+		"tone": "plain statement, no trailing punctuation",
+		"length": "One number plus a short phrase.",
+		"note": "Counts distinct chats with unread activity or an outstanding question. A chat counts once even if both apply. This is not the total number of chats in the group or the number of questions or messages.",
+		"placeholders": {
+			"count": "Number of distinct chats needing attention. Use # in each plural arm."
+		}
+	},
 	"ui.chat.sidebar.groups.badge": {
 		"role": "what a collaboration group's chat-count badge means, for its title and screen-reader name",
 		"tone": "plain statement, sentence case, no trailing punctuation",

@@ -8668,6 +8668,7 @@ export type MessageParams = {
 	"ui.chat.sidebar.entity.pin": { name: string };
 	"ui.chat.sidebar.entity.show_chats": { count: number };
 	"ui.chat.sidebar.entity.unpin": { name: string };
+	"ui.chat.sidebar.groups.attention": { count: number };
 	"ui.chat.sidebar.groups.badge": { badge: number };
 	"ui.chat.sidebar.groups.empty": undefined;
 	"ui.chat.sidebar.groups.loading": undefined;
@@ -8790,6 +8791,7 @@ export type MessageParams = {
 	"ui.chat.sidebar_view.section.teams": undefined;
 	"ui.chat.sidebar_view.section.temporary": { count: number };
 	"ui.chat.sidebar_view.section.today": undefined;
+	"ui.chat.sidebar_view.section.unread": undefined;
 	"ui.chat.sidebar_view.section.week": undefined;
 	"ui.chat.sidebar_view.section.yesterday": undefined;
 	"ui.chat.sidebar_view.sections": undefined;

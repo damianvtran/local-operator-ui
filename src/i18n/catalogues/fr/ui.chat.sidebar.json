@@ -12,6 +12,7 @@
 	"ui.chat.sidebar.catalogue.total_search_clipped": "{shown, number, ::group-off}+ {shown, plural, one {correspondance} many {de correspondances} other {correspondances}} sur {total, plural, one {{total, number, ::group-off} conversation} many {{total, number, ::group-off} de conversations} other {{total, number, ::group-off} conversations}}",
 	"ui.chat.sidebar.drafts.clear_all": "Tout effacer",
 	"ui.chat.sidebar.drafts.clear_all_label": "Effacer tous les brouillons",
+	"ui.chat.sidebar.groups.attention": "{count, plural, one {# conversation requiert votre attention} many {# de conversations requièrent votre attention} other {# conversations requièrent votre attention}}",
 	"ui.chat.sidebar.groups.badge": "{badge, plural, one {{badge, number, ::group-off} conversation dans ce groupe} many {{badge, number, ::group-off} de conversations dans ce groupe} other {{badge, number, ::group-off} conversations dans ce groupe}}",
 	"ui.chat.sidebar.header.create": "Nouvel agent ou nouvelle équipe",
 	"ui.chat.sidebar.header.create_agent": "Nouvel agent",

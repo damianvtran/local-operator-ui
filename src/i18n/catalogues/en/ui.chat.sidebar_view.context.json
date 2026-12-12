@@ -103,6 +103,12 @@
 		"maxCells": 20,
 		"note": "Same section name is interpolated into reorder accessible names. Stable section IDs never change with locale. maxCells is advisory, not measured fit."
 	},
+	"ui.chat.sidebar_view.section.unread": {
+		"role": "chat sidebar section heading",
+		"tone": "short section label, sentence case",
+		"maxCells": 20,
+		"note": "Between Pinned and Running by default. Includes chats with unread activity or an outstanding question, even if the question has already been seen. Use the short label for unread chats, not a count of questions."
+	},
 	"ui.chat.sidebar_view.section.today": {
 		"role": "section visibility switch label",
 		"tone": "short section/category noun",

@@ -17,6 +17,7 @@
 	"ui.chat.sidebar.entity.manage": "{name} کا انتظام کریں",
 	"ui.chat.sidebar.entity.pin": "“{name}” پن کریں",
 	"ui.chat.sidebar.entity.unpin": "“{name}” کی پن ہٹائیں",
+	"ui.chat.sidebar.groups.attention": "{count, plural, one {# چیٹ پر توجہ درکار ہے} other {# چیٹس پر توجہ درکار ہے}}",
 	"ui.chat.sidebar.groups.badge": "{badge, plural, one {اس گروہ میں {badge, number, ::group-off} چیٹ} other {اس گروہ میں {badge, number, ::group-off} چیٹس}}",
 	"ui.chat.sidebar.header.create": "نیا ایجنٹ یا نئی ٹیم",
 	"ui.chat.sidebar.header.create_agent": "نیا ایجنٹ",
