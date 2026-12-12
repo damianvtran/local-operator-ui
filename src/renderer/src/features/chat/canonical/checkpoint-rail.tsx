@@ -253,12 +253,13 @@ function CheckpointPreview({
 	}, [user, checkpoint.text]);
 	// A completion can point to a tool or injected message when no answer
 	// exists. Its manifest text has no role, so require the transcript's own
-	// final-response signal. Assistant prose only treats a leading run as a
-	// reply; an explanation of the format in the middle is literal text.
+	// final-response signal AND intact text: even a settled row can have a
+	// missing prefix or a gap. Only a leading run is a reply in assistant prose.
 	const answer = useMemo(
 		() =>
 			closing?.kind === "assistant" &&
 			!closing.clipped &&
+			!closing.truncated &&
 			isFinalResponse(closing)
 				? excerpt(splitReplyPrefix(closing.text).rest)
 				: "",

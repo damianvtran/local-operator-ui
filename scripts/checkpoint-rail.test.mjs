@@ -735,6 +735,72 @@ test("a capped quote stays a chip while cold; a resident row recovers the prompt
 	}
 });
 
+test("cold stacked replies never promote a cut delimiter to prompt or chip text", async () => {
+	const rail = await mountRail({ checkpoints: [] });
+	try {
+		// Move the 600-code-point cut across every character of the second
+		// block. Astral characters make a UTF-16 cap fail this test.
+		const budget = 600 - "<reply-to></reply-to> ".length;
+		const next = "Next chunk";
+		const second = `<reply-to>${next}</reply-to>`;
+		for (let cut = 1; cut <= second.length; cut++) {
+			const first = "\u{20000}".repeat(budget - cut);
+			const full = `<reply-to>${first}</reply-to>\n${second}\nUseful question.`;
+			const text = Array.from(full.replace(/\s+/g, " ")).slice(0, 600).join("");
+			await rail.render({ checkpoints: [checkpoint({ text })] });
+			if (cut === 1) await rail.focusTick("u1");
+			const card = rail.dialog();
+			assert.equal(
+				card.querySelector("[data-checkpoint-card-text]")?.textContent,
+				undefined,
+				`cut ${cut}`,
+			);
+			const chips = card.querySelectorAll("[data-lo-quote-chip] [dir=auto]");
+			const recovered = next
+				.slice(0, Math.max(0, cut - "<reply-to>".length))
+				.trimEnd();
+			assert.equal(chips.length, recovered ? 2 : 1, `cut ${cut}`);
+			assert.equal(chips[1]?.textContent, recovered || undefined, `cut ${cut}`);
+		}
+	} finally {
+		await rail.close();
+	}
+});
+
+test("a cut first opener disappears only at the cold boundary outside code", async () => {
+	const partial = "<reply-to";
+	const prompt = "a".repeat(600 - partial.length - 1);
+	const text = `${prompt} ${partial}`;
+	const checkpoints = [checkpoint({ text })];
+	const rail = await mountRail({ checkpoints });
+	try {
+		await rail.focusTick("u1");
+		const card = rail.dialog();
+		const body = () =>
+			card.querySelector("[data-checkpoint-card-text]").textContent;
+		assert.equal(body(), prompt);
+		assert.equal(card.querySelector("[data-lo-quote-chip]"), null);
+		await rail.render({
+			checkpoints,
+			getResidentRecord: () => ({ kind: "user", text }),
+		});
+		assert.equal(body(), text, "the same text in a complete row is literal");
+		for (const start of ["```xml ", "Example: `"]) {
+			const code = `${start.padEnd(600 - partial.length, "x")}${partial}`;
+			await rail.render({ checkpoints: [checkpoint({ text: code })] });
+			assert.equal(body(), code, start);
+		}
+		const beforeBlankQuote = "a".repeat(600 - " <reply-to> ".length);
+		await rail.render({
+			checkpoints: [checkpoint({ text: `${beforeBlankQuote} <reply-to> ` })],
+		});
+		assert.equal(body(), beforeBlankQuote);
+		assert.equal(card.querySelector("[data-lo-quote-chip]"), null);
+	} finally {
+		await rail.close();
+	}
+});
+
 test("quote-only, clipped inline, literal and code examples keep their distinct meanings", async () => {
 	const code =
 		"`<reply-to>code</reply-to>`\n```xml\n<reply-to>sample</reply-to>\n```";
@@ -790,6 +856,9 @@ test("unverified completion fallbacks and in-flight narration never masquerade a
 		[{ kind: "tool", text }],
 		[{ ...settled, streaming: true }],
 		[{ ...settled, callsTools: true }],
+		[{ ...settled, clipped: { entryId: "c1" } }],
+		[{ ...settled, truncated: "prefix", text: "middle of the answer" }],
+		[{ ...settled, truncated: "interrupted", text: "<reply-to>Partial echo" }],
 		[settled, { turn: 2 }],
 		[settled, { outcome: "open" }],
 		[settled, { outcome: "interrupted" }],
@@ -807,8 +876,9 @@ test("unverified completion fallbacks and in-flight narration never masquerade a
 			});
 			await rail.focusTick("u1");
 			assert.equal(
-				rail.dialog().querySelector("[data-checkpoint-card-answer]"),
-				null,
+				rail.dialog().querySelector("[data-checkpoint-card-answer]")
+					?.textContent,
+				undefined,
 			);
 			assert.ok(!rail.dialog().textContent.includes(text));
 		}

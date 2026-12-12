@@ -8569,13 +8569,13 @@ export type Checkpoint = {
 	turn: number;
 	/**
 	 * Epoch SECONDS — the journal's own unit, not milliseconds. Converted once,
-	 * where a date is formatted (`checkpointDate`), the same way the
+	 * where a label is formatted (`checkpointClockLabel`), the same way the
 	 * transcript reducer converts a durable `entry.ts`.
 	 */
 	ts: number;
 	/** The journal ordinal the tick's position is proportional to. */
 	seq: number;
-	/** Flattened, capped text. A completion may fall back to a non-answer row. */
+	/** User text, or the turn's closing answer text (flattened, capped). */
 	text: string;
 	outcome?: CheckpointOutcome;
 	naming?: CheckpointNaming;

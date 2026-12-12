@@ -241,9 +241,14 @@ function scanFencedCodeBlock(content: string, lineStart: number): number {
 /**
  * Scan an inline code span starting at a backtick run at `pos`. Returns the
  * index immediately after the matching closing backtick run, or `-1` if no
- * matching closer exists before a blank-line paragraph break.
+ * matching closer exists before a blank-line paragraph break. A clipped
+ * excerpt can run out before the closing ticks, just like a fenced block.
  */
-function scanInlineCodeSpan(content: string, pos: number): number {
+function scanInlineCodeSpan(
+	content: string,
+	pos: number,
+	truncated: boolean,
+): number {
 	let ticks = 0;
 	while (pos + ticks < content.length && content[pos + ticks] === "`") {
 		ticks += 1;
@@ -263,7 +268,7 @@ function scanInlineCodeSpan(content: string, pos: number): number {
 		}
 		cursor += 1;
 	}
-	return -1;
+	return truncated ? content.length : -1;
 }
 
 /**
@@ -279,7 +284,7 @@ export function parseInlineReplies(
 	{ truncated = false }: { truncated?: boolean } = {},
 ): InlineReplySegment[] {
 	if (!content) return [];
-	if (!content.includes(REPLY_OPEN)) {
+	if (!content.includes(truncated ? "<" : REPLY_OPEN)) {
 		return [{ kind: "text", text: content }];
 	}
 
@@ -307,7 +312,7 @@ export function parseInlineReplies(
 			}
 		}
 		if (content[pos] === "`") {
-			const codeEnd = scanInlineCodeSpan(content, pos);
+			const codeEnd = scanInlineCodeSpan(content, pos, truncated);
 			if (codeEnd !== -1) {
 				pos = codeEnd;
 				continue;
@@ -316,6 +321,16 @@ export function parseInlineReplies(
 			// shorter prefixes of the same run.
 			while (pos < content.length && content[pos] === "`") pos += 1;
 			continue;
+		}
+		// A cut can leave just the start of the next opener, even a lone
+		// `<`. Only drop a matching suffix outside protected code spans.
+		if (
+			truncated &&
+			content[pos] === "<" &&
+			REPLY_OPEN.startsWith(content.slice(pos))
+		) {
+			flushPlain(pos);
+			return segments;
 		}
 		if (content.startsWith(REPLY_OPEN, pos)) {
 			const bodyStart = pos + REPLY_OPEN.length;
@@ -335,12 +350,13 @@ export function parseInlineReplies(
 			// a complete message is still literal text.
 			if (truncated) {
 				flushPlain(pos);
-				const tail = content.lastIndexOf("</");
+				const tail = content.lastIndexOf("<");
 				const end =
 					tail >= bodyStart && REPLY_CLOSE.startsWith(content.slice(tail))
 						? tail
 						: content.length;
-				segments.push({ kind: "quote", text: content.slice(bodyStart, end) });
+				const text = content.slice(bodyStart, end);
+				if (text.trim()) segments.push({ kind: "quote", text });
 				return segments;
 			}
 		}
@@ -411,10 +427,13 @@ export function extractInlineQuotes(
 	const segments = parseInlineReplies(content, options);
 	const hasQuote = segments.some((segment) => segment.kind === "quote");
 	if (!hasQuote) {
+		// A cut first opener can leave only plain text. Use the scanned
+		// segment, not the original input, or the fragment comes back.
+		const markdown = segments[0]?.text ?? "";
 		return {
-			markdown: content,
+			markdown,
 			quotes: [],
-			plainBody: content.trim(),
+			plainBody: markdown.trim(),
 			sentinelPrefix: "",
 		};
 	}
