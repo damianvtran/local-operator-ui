@@ -1650,6 +1650,7 @@ const UserRow = memo(function UserRow({
 				    prose selection. The stamp stays one small gap below either. */}
 			{(pictures.length > 0 || Boolean(record.documents?.length)) && (
 				<div
+					data-user-media=""
 					className={cn(
 						"flex max-w-full flex-wrap items-end justify-end gap-2 rounded-sm",
 						hasBubble ? "mb-1" : turnFocus,

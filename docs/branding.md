@@ -194,10 +194,11 @@ which is how `ink-dim` came to sit at 3.91:1 on a selected row in `cyberpunk` wi
 every gate green.
 
 **The user message block's fill is a role of its own.** A static, softer version
-of the Nested dock's top sheen sits over the user text bubble only. It adds no
-shadow or border, leaves the glass veil intact and drops out in forced colours.
-`message-surface` is the
-block's own surface — not a fifth ground and not a state: the fill **is** the block's
+of the Nested dock's top sheen sits over the user text bubble and the expanded
+Overview panel (including its overlay), not sent media or the minimized control.
+It adds no shadow or border, leaves each fill and glass veil intact and drops
+out in forced colours. `message-surface` is the block's own surface — not a
+fifth ground and not a state: the fill **is** the block's
 boundary (the border D10 retired was "the third and loudest mark on the quietest object
 in the transcript"), so it carries a findability floor of its own — **ΔE00 4.0 off the
 canvas** it is drawn on, with a **≥ 2.5 `L*`** step — authored as the first clearing step along

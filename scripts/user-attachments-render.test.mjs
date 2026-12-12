@@ -16,7 +16,7 @@
  * request log, not an inference from the menu.
  */
 import assert from "node:assert/strict";
-import { unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -795,6 +795,7 @@ async function transcriptOffer({
 		".file-actions-menu button[aria-haspopup]",
 	);
 	const pictureMenu = await openMenu(pictureTrigger);
+	const pictureSlot = pictureTrigger?.closest("[data-user-media] > *");
 	const bubble = container.querySelector(
 		'[data-record-kind="user"] [data-glass-block]',
 	);
@@ -809,6 +810,7 @@ async function transcriptOffer({
 		bubbleText: bubble?.textContent,
 		cardFirst: precedesBubble(card),
 		pictureFirst: precedesBubble(pictureTrigger),
+		pictureDisplay: pictureSlot && window.getComputedStyle(pictureSlot).display,
 		bubbleSheen: bubble?.matches("[data-user-bubble].bg-message-surface"),
 		mediaSheen: Boolean(
 			card?.closest("[data-user-bubble]") ||
@@ -837,19 +839,47 @@ async function transcriptOffer({
 	};
 }
 
-test("sent files and pictures precede the text bubble and need no bubble of their own", async () => {
+test("sent files and pictures precede the text bubble and need no bubble of their own", async (t) => {
+	// jsdom cannot parse Tailwind directives or measure line boxes. Apply the
+	// shipped rules to the real row and check the formatting context instead:
+	// inline layout added text descent below the 78px picture, but not the file.
+	const css = await readFile("src/renderer/src/styles/index.css", "utf8");
+	const style = document.createElement("style");
+	style.textContent = css.slice(
+		css.indexOf("[data-user-media]"),
+		css.indexOf(".composer-dock-editor {"),
+	);
+	document.head.append(style);
+	t.after(() => style.remove());
 	const media = await transcriptOffer({});
 	assert.ok(media.named && media.picture);
 	assert.equal(media.layout.bubbleText, undefined);
 	assert.ok(media.layout.focus, "the media inherits the row focus ring");
 	assert.equal(media.layout.mediaSheen, false);
+	assert.equal(media.layout.pictureDisplay, "flex");
 	const { layout } = await transcriptOffer({ text: "Compare these" });
 	assert.equal(layout.bubbleText, "Compare these");
 	assert.ok(layout.cardFirst && layout.pictureFirst);
 	assert.ok(layout.thumbnail);
+	assert.equal(layout.pictureDisplay, "flex");
 	assert.equal(layout.bubbleSheen, true);
 	assert.equal(layout.mediaSheen, false);
 	assert.equal(layout.focus, false, "the bubble alone draws the focus ring");
+
+	const normal = [...style.sheet.cssRules].find(
+		(rule) => rule.conditionText === "(forced-colors: none)",
+	);
+	const sheen = [...normal.cssRules].find((rule) =>
+		rule.selectorText.includes("[data-user-bubble]"),
+	);
+	const layers = sheen.style.getPropertyValue("background-image");
+	assert.equal(layers.split("linear-gradient(").length - 1, 2);
+	assert.equal(sheen.style.getPropertyValue("background-color"), "");
+	const overview = document.createElement("aside");
+	overview.dataset.overviewCard = "expanded";
+	assert.ok(overview.matches(sheen.selectorText));
+	overview.dataset.overviewCard = "minimized";
+	assert.ok(!overview.matches(sheen.selectorText));
 });
 
 /** The inventory's rows for `transcriptOffer`'s message: the key file (content index 1) and the picture (0). */

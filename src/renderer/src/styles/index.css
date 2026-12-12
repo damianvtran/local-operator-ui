@@ -3597,11 +3597,18 @@ html[data-glass~="sidebar"]
 	animation: none;
 }
 
+/* Keep the inline picture inside CanonicalImage from reserving text descent
+ * below its tile. Sent files already use flex; other image rows stay inline. */
+[data-user-media] > .inline-block {
+	display: flex;
+}
+
 /* A quieter version of the dock's top catchlight. Only the image layer:
- * message-surface (or the canvas glass veil) still owns the entire fill.
+ * the bubble and expanded Overview (panel or overlay) keep their fills and glass.
  * Keep the wash at the top even when a long prompt is expanded. */
 @media (forced-colors: none) {
-	[data-user-bubble] {
+	[data-user-bubble],
+	[data-overview-card="expanded"] {
 		background-image: linear-gradient(
 				90deg,
 				transparent,
