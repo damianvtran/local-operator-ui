@@ -111,6 +111,27 @@
 	}
 }
 
+/* The bars breathe about their own centres, never the SVG's origin. Matching
+ * eased ends make the travelling crest loop without a reset or blank frame. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-music-motif][data-active] rect {
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: lo-music-crest 2.7s ease-in-out infinite;
+	}
+}
+@keyframes lo-music-crest {
+	0%,
+	100% {
+		transform: scaleY(1);
+		opacity: 1;
+	}
+	50% {
+		transform: scaleY(0.48);
+		opacity: 0.62;
+	}
+}
+
 /* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
  * Two grid-stacked layers share one persistent element so active->settled
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and

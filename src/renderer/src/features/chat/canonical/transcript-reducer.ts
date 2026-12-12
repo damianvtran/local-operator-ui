@@ -172,6 +172,61 @@ export type TranscriptImage = {
 	sourceUrl?: string | null;
 };
 
+/** The receipt names the original request even when an observer delivered it.
+ * Never mine a display sentence, URL, or an unrelated attachment for a digest.
+ * Core's `digest` aliases the first item of `digests`, not a second purchase. */
+export type VideoReceipt = {
+	job: string;
+	clip: TranscriptImage | null;
+	cost: string | null;
+};
+
+const VIDEO_CONTENT_TYPE = /^video\/[a-z0-9.+-]+$/i;
+const VIDEO_DIGEST = /^[a-f0-9]{32}$/;
+function videoReceiptOf(
+	details: Record<string, unknown>,
+): VideoReceipt | undefined {
+	if (
+		typeof details.job_id !== "string" ||
+		!details.job_id.trim() ||
+		typeof details.content_type !== "string" ||
+		!VIDEO_CONTENT_TYPE.test(details.content_type) ||
+		(details.media_result !== true &&
+			(typeof details.job !== "string" || !details.job.trim())) ||
+		(details.material !== undefined && details.material !== "video")
+	)
+		return undefined;
+	const job =
+		typeof details.job === "string" && details.job.trim()
+			? details.job
+			: details.job_id;
+	const digest = [
+		details.digest,
+		...(Array.isArray(details.digests) ? details.digests : []),
+	].find(
+		(value): value is string =>
+			typeof value === "string" && VIDEO_DIGEST.test(value),
+	);
+	return {
+		job,
+		cost: soundCostCaption(details),
+		clip: digest
+			? {
+					id: `video:${job}:${digest}`,
+					attachment: digest,
+					data: null,
+					kind: "video",
+					mimeType: details.content_type,
+					...(typeof details.duration_s === "number" &&
+					Number.isFinite(details.duration_s) &&
+					details.duration_s > 0
+						? { durationS: details.duration_s }
+						: {}),
+				}
+			: null,
+	};
+}
+
 /**
  * One document block of a user message (attachment contract v1 §5).
  *
@@ -735,9 +790,12 @@ type TranscriptPayloadRecord =
 			/** Display-only Bridge facts; never a model-context admission grant. */
 			bridgeReceipt?: BridgeReceipt;
 			music?: MusicReceipt;
+			video?: VideoReceipt;
+			/** Validated Core verdict, preferred over the legacy display sentence. */
+			jobStatus?: "completed" | "failed" | "cancelled" | "paused";
 			/**
 			 * The detached job a `job_result` row settles (`details.job_id`), so an
-			 * in-chat music generating card can find its own settlement by identity
+			 * in-chat media card can find its own settlement by identity
 			 * rather than by order (`music-generating-model.ts`).
 			 */
 			jobId?: string;
@@ -4435,14 +4493,23 @@ function durableRecordBody(
 				? soundCostCaption(details)
 				: null;
 		const text = settlement ?? String(details.text ?? details.detail ?? "");
-		// A row with nothing to say paints nothing. `trim()` rather than a falsy
-		// test, because a whitespace-only body would otherwise reach `headlineOf`
-		// and produce an empty headline — which is the shape the operator reported
-		// (a row that states nothing but its type name). No producer emits one
-		// today; the gate is here so none can.
-		if (!text.trim()) return null;
 		const music =
 			customType === "job_result" ? musicReceiptOf(details) : undefined;
+		const video =
+			customType === "job_result" && !music
+				? videoReceiptOf(details)
+				: undefined;
+		const status = details.job_status;
+		const jobStatus =
+			customType === "job_result" &&
+			(status === "completed" ||
+				status === "failed" ||
+				status === "cancelled" ||
+				status === "paused")
+				? status
+				: undefined;
+		// Media receipts carry their own visible body even without a sentence.
+		if (!text.trim() && !music && !video) return null;
 		const prevRelayAskId =
 			customType === ASK_RELAY_CUSTOM_TYPE && previous?.kind === "custom"
 				? previous.relayAskId
@@ -4462,6 +4529,8 @@ function durableRecordBody(
 			...(music
 				? { music, images: music.tracks.flatMap((track) => track.images) }
 				: {}),
+			...(video ? { video, images: video.clip ? [video.clip] : [] } : {}),
+			...(jobStatus ? { jobStatus } : {}),
 			...(customType === "job_result" &&
 			typeof details.job_id === "string" &&
 			details.job_id.length > 0

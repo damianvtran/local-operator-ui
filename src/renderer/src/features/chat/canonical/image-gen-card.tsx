@@ -107,6 +107,7 @@ import {
 import { SoundBatch } from "./sound-batch";
 import { SoundStopConfirmation } from "./sound-stop-confirmation";
 import type { AttachmentScope } from "./use-attachment-url";
+import { VideoJobCard } from "./video-job-card";
 import { BAR_BASE, BAR_WIDTH, waveformBars } from "./waveform-model";
 
 export type ImageGenCardProps = {
@@ -457,6 +458,13 @@ function StateLine({
 			detail = elapsed === null ? null : formatDuration(elapsed);
 			break;
 		case "cancelling":
+			if (view.material === "video" || view.material === "image") {
+				text =
+					view.material === "video"
+						? t("ui.media_jobs.video.stop_requested")
+						: t("ui.media_jobs.stop_requested");
+				break;
+			}
 			/*
 			 * THE SECURITY ROUND'S SPLIT (2026-10-17), now keyed: a stop pressed
 			 * before the provider was called is the one case that may claim no
@@ -514,6 +522,17 @@ function StateLine({
 			emphasis = true;
 			break;
 		case "cancelled": {
+			// The no-endpoint and queued no-charge promises belong to audio only.
+			if (
+				!view.batch &&
+				(view.material === "video" || view.material === "image")
+			) {
+				text =
+					view.material === "video"
+						? t("ui.media_jobs.video.stop_requested")
+						: t("ui.media_jobs.stop_requested");
+				break;
+			}
 			/*
 			 * THE STRUCTURED FACT OUTRANKS THE WIRE'S SENTENCE (S16e policy ruling):
 			 * when the payload carries `stage: "cancelled"` with `settling` and a
@@ -640,7 +659,14 @@ function controlLabel(
 	return t("ui.chat.canonical.image_gen.control.edit_and_restart");
 }
 
-export const ImageGenCard = ({ view, scope, actions }: ImageGenCardProps) => {
+export const ImageGenCard = (props: ImageGenCardProps) =>
+	props.view.state === "queued" && props.view.videoJob ? (
+		<VideoJobCard job={props.view.videoJob} />
+	) : (
+		<InTurnGenerationCard {...props} />
+	);
+
+const InTurnGenerationCard = ({ view, scope, actions }: ImageGenCardProps) => {
 	useI18nLocale();
 	const [confirmStop, setConfirmStop] = useState(false);
 	const keepWaiting = useCallback(() => setConfirmStop(false), []);

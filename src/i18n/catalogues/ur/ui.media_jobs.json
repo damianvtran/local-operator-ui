@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "ویڈیو قطار میں ہے",
+	"ui.media_jobs.video.unavailable": "ویڈیو کی حیثیت دستیاب نہیں",
+	"ui.media_jobs.video.stop_requested": "ویڈیو کی تیاری روکنے کی درخواست کی گئی ہے۔ ویڈیو پھر بھی مکمل ہو سکتی ہے اور اس کی فیس لی جا سکتی ہے۔",
+	"ui.media_jobs.music.partial": "{total, plural, one {تیار ٹریک: {ready, number}/#} other {تیار ٹریک: {ready, number}/#}}",
+	"ui.media_jobs.music.save_failed": "آڈیو محفوظ نہیں ہو سکا۔ دوبارہ ادائیگی کیے بغیر آڈیو حاصل کرنے کے لیے موسیقی کی تیاری کی حیثیت دیکھیں۔",
+	"ui.media_jobs.stop_requested": "روکنے کی درخواست کی گئی ہے۔ فراہم کنندہ پھر بھی کام مکمل کر کے اس کی فیس لے سکتا ہے۔"
+}

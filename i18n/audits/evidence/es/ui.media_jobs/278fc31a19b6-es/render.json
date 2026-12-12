@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "Vídeo en cola",
+    "ui.media_jobs.video.unavailable": "Estado del vídeo no disponible",
+    "ui.media_jobs.video.stop_requested": "Se solicitó detener la generación del vídeo. Aún podría completarse y cobrarse.",
+    "ui.media_jobs.music.save_failed": "No se pudo guardar el audio. Consulta el estado de la generación de música para recuperarlo sin volver a pagar.",
+    "ui.media_jobs.stop_requested": "Se solicitó detener el trabajo. El proveedor aún puede completarlo y cobrártelo."
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "other",
+      "text": "Pistas listas: 0 de 0"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "one",
+      "text": "Pista lista: 0 de 1"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "Pistas listas: 1 de 2"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "Pistas listas: 2 de 3"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "Pistas listas: 3 de 5"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "Pistas listas: 4 de 21"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "Pistas listas: 5 de 22"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "Pistas listas: 1 de 1,5"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "many",
+      "text": "Pistas listas: 2 de 1.000.000"
+    }
+  ]
+}

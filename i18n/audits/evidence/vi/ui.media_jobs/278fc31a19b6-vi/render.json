@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "Video đang chờ xử lý",
+    "ui.media_jobs.video.unavailable": "Không đọc được trạng thái video",
+    "ui.media_jobs.video.stop_requested": "Đã yêu cầu dừng tạo video. Video vẫn có thể được tạo xong và bạn có thể bị tính phí.",
+    "ui.media_jobs.music.save_failed": "Không lưu được âm thanh. Kiểm tra trạng thái tạo nhạc để lấy lại âm thanh mà không phải trả tiền lần nữa.",
+    "ui.media_jobs.stop_requested": "Đã yêu cầu dừng. Nhà cung cấp vẫn có thể hoàn tất yêu cầu và tính phí."
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "other",
+      "text": "0/0 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "other",
+      "text": "0/1 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "1/2 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "2/3 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "3/5 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "4/21 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "5/22 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "1/1,5 bản nhạc đã sẵn sàng"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "other",
+      "text": "2/1.000.000 bản nhạc đã sẵn sàng"
+    }
+  ]
+}

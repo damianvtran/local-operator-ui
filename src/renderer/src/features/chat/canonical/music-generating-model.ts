@@ -1,17 +1,12 @@
-import { createContext } from "react";
-import {
-	type JobCancelSection,
-	MUSIC_JOB_TYPE,
-	jobRowCanCancel,
-} from "../components/run-details/job-controls-model";
+import { jobRowCanCancel } from "../components/run-details/job-controls-model";
 import {
 	type SubagentRow,
 	isOpenRow,
 } from "../components/run-details/run-detail-model";
+import type { MediaJobSettlement } from "./media-job-model";
 import { isMusicGenTool, musicJobIdOf } from "./music-gen-tool";
 import type { MusicReceipt } from "./music-receipt-model";
 import { soundCostCaption } from "./sound-cost-caption";
-import type { TranscriptRecord } from "./transcript-reducer";
 
 /*
  * THE IN-CHAT MUSIC GENERATING CARD'S STATE, derived from facts the chat
@@ -56,139 +51,13 @@ export {
 	musicJobIdOf,
 } from "./music-gen-tool";
 
-/**
- * The status word Core's frozen job_result sentence carries
- * (`background job '<label>' <status>[ (pinned …)][:\n…|.| — …]`). The label
- * is quoted and may itself contain quotes, so the match is anchored on the
- * LAST `' ` before the status word rather than the first — but only on the
- * HEADER line. The summary after `:\n` is free text (a provider error can say
- * "track 'Dawn' completed early"), so a match allowed to cross the newline
- * would read the summary's last quoted word as the job's status (R15-1).
- */
-export function jobResultStatus(text: string): string | null {
-	const match =
-		/^background job '[^\n]*' (completed|failed|cancelled|paused)\b/.exec(text);
-	return match ? match[1] : null;
-}
-
-export type MusicJobSettlement = {
-	status: string | null;
-	receipt: MusicReceipt | null;
-	/**
-	 * The settlement of the SUCCESSOR observer job that carried this music job
-	 * on after a cancel, when one has landed (see `musicJobSettlementsOf`).
-	 */
-	successor?: { status: string | null; receipt: MusicReceipt | null };
-};
-
-/*
- * WHY A MUSIC JOB CAN SETTLE TWICE. Core's music runner (`music/jobs.py`,
- * `runner`'s `CancelledError` arm, Core 859729bd) treats a cancel as a REQUEST:
- * it asks the provider to stop, then registers a NEW observer `AsyncJob` (the
- * record's `watcher`) because a running provider can still finish and bill. So
- * the job the call registered settles `cancelled` - true of that task - while
- * the paid outcome, if any, settles later on a different job id whose receipt
- * still names the original music job (`music_receipt.job`, and
- * `latest_details.music.job` on the live row). Native run 42779240064 showed
- * exactly this: job 8b1723b0f326 cancelled, its observer 5d2b5eecaee0 finished
- * track aud_serving_8, billed. Keying the card by the call's job id alone told
- * the operator "cancelled" for music they were charged for. The successor is
- * found through that receipt/live `job` field, never guessed from timing.
- */
-
-/**
- * Settled detached jobs by the music job they belong to, from the transcript's
- * `job_result` rows. A row whose receipt names a different music job than its
- * own `job_id` is that job's successor observer and is attached as
- * `successor` (in either arrival order), so it never overwrites the call's own
- * settlement nor masquerades as a separate job.
- */
-const EMPTY_SETTLEMENTS: ReadonlyMap<string, MusicJobSettlement> = new Map();
-
-export function musicJobSettlementsOf(
-	records: readonly TranscriptRecord[],
-): ReadonlyMap<string, MusicJobSettlement> {
-	let own: Map<string, MusicJobSettlement> | null = null;
-	let successors: Map<
-		string,
-		NonNullable<MusicJobSettlement["successor"]>
-	> | null = null;
-	for (const record of records) {
-		if (record.kind !== "custom" || !record.jobId) continue;
-		const settled = {
-			status: jobResultStatus(record.text),
-			receipt: record.music ?? null,
-		};
-		const musicJob = record.music?.job;
-		if (musicJob && musicJob !== record.jobId) {
-			successors ??= new Map();
-			successors.set(musicJob, settled);
-		} else {
-			own ??= new Map();
-			own.set(record.jobId, settled);
-		}
-	}
-	if (own === null && successors === null) return EMPTY_SETTLEMENTS;
-	const result = own ?? new Map<string, MusicJobSettlement>();
-	if (successors !== null) {
-		for (const [musicJob, successor] of successors) {
-			// A successor with no own settlement yet (the cancelled row has not been
-			// delivered) still settles its job: status unknown, receipt absent.
-			result.set(musicJob, {
-				...(result.get(musicJob) ?? { status: null, receipt: null }),
-				successor,
-			});
-		}
-	}
-	return result;
-}
-
-/**
- * The Jobs rows a chat's music cards read: by job id, plus successor observer
- * rows by the music job they carry (`music.job` differs from the row's id).
- */
-export function musicJobsLiveRowsOf(rows: readonly SubagentRow[]): {
-	rows: Map<string, SubagentRow>;
-	successors: Map<string, SubagentRow>;
-} {
-	const byId = new Map<string, SubagentRow>();
-	const successors = new Map<string, SubagentRow>();
-	for (const row of rows) {
-		if (row.jobType !== MUSIC_JOB_TYPE) continue;
-		const musicJob = row.music?.job;
-		if (musicJob && musicJob !== row.id) successors.set(musicJob, row);
-		else byId.set(row.id, row);
-	}
-	return { rows: byId, successors };
-}
-
-/** What a chat mount knows live about music jobs; null = no run details here. */
-export type MusicJobsLive = {
-	rows: ReadonlyMap<string, SubagentRow>;
-	/** Successor observer rows by the music job they carry (`musicJobsLiveRowsOf`). */
-	successors?: ReadonlyMap<string, SubagentRow>;
-	/** The chat's own confirm flow (`useJobCancel`); absent = no control. */
-	request: JobCancelSection["request"] | null;
-	/**
-	 * Whether the chat holds a run-details snapshot at all. With one, a job id
-	 * that has neither a live row nor a settlement is a job this runtime no
-	 * longer knows (e.g. lost across a restart): the card says its status is
-	 * unavailable instead of repeating "queued" forever (R15-4). Without one
-	 * there is nothing to contradict the call's own queued receipt.
-	 */
-	loaded: boolean;
-};
-
-export const MusicJobsLiveContext = createContext<MusicJobsLive | null>(null);
-export const MusicJobSettlementsContext = createContext<
-	ReadonlyMap<string, MusicJobSettlement>
->(new Map());
-
 export type MusicGeneratingState =
 	| "queued"
 	| "generating"
 	| "cancel_requested"
 	| "done"
+	| "partial"
+	| "save_failed"
 	| "failed"
 	| "cancelled"
 	/**
@@ -197,12 +66,14 @@ export type MusicGeneratingState =
 	 * from `cancelled` so the card never says "cancelled" over a paid track.
 	 */
 	| "finished_after_cancel"
-	/** Nothing current states this job's status (see `MusicJobsLive.loaded`). */
+	/** Nothing current states this job's status (see `MediaJobsLive.loaded`). */
 	| "unavailable";
 
 export type MusicGeneratingView = {
 	jobId: string;
 	state: MusicGeneratingState;
+	/** Playable tracks, not the count settled. Only a partial outcome needs it. */
+	ready?: number;
 	/** `modify_music` names its act differently; nothing else changes. */
 	modify: boolean;
 	/**
@@ -259,7 +130,7 @@ function successorOutcome(
 		row,
 		successorRow,
 	}: {
-		settlement: MusicJobSettlement | undefined;
+		settlement: MediaJobSettlement | undefined;
 		row: SubagentRow | undefined;
 		successorRow: SubagentRow | undefined;
 	},
@@ -314,7 +185,7 @@ export function musicGeneratingView({
 	toolName: string;
 	details: unknown;
 	row: SubagentRow | undefined;
-	settlement: MusicJobSettlement | undefined;
+	settlement: MediaJobSettlement | undefined;
 	/** The live successor observer row carrying this music job, if any. */
 	successorRow?: SubagentRow;
 	/**
@@ -329,6 +200,31 @@ export function musicGeneratingView({
 	if (jobId === null) return null;
 	const modify = toolName === "modify_music";
 	const base = { jobId, modify, cost: null, cancelRow: null };
+	const receipt = (settlement?.successor ?? settlement)?.receipt;
+	if (receipt) {
+		// Core can complete a batch with one playable sibling, or mark the job
+		// failed after the provider delivered but registration failed. Count
+		// tracks (not stems) and keep every track's own bill on the result row.
+		const total = receipt.tracks.length;
+		const ready = receipt.tracks.filter(
+			(track) => track.images.length > 0,
+		).length;
+		if (ready > 0 && ready < total) {
+			return { ...base, state: "partial", ready, completed: total, total };
+		}
+		if (
+			ready === 0 &&
+			receipt.tracks.some((track) => track.registrationError)
+		) {
+			return {
+				...base,
+				state: "save_failed",
+				completed: total,
+				total,
+				cost: receiptCost(receipt),
+			};
+		}
+	}
 	const afterCancel = successorOutcome(base, {
 		settlement,
 		row,
@@ -387,7 +283,9 @@ export function musicGeneratingView({
 					? "cancelled"
 					: row.status === "failed"
 						? "failed"
-						: "done";
+						: row.status === "done"
+							? "done"
+							: "unavailable";
 			return { ...base, state, completed: total, total };
 		}
 		const stage = row.music?.stage;

@@ -129,10 +129,10 @@ import {
 } from "../canonical/inline-asks";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
-	type MusicJobsLive,
-	MusicJobsLiveContext,
-	musicJobsLiveRowsOf,
-} from "../canonical/music-generating-model";
+	type MediaJobsLive,
+	MediaJobsLiveContext,
+	mediaJobsLiveRowsOf,
+} from "../canonical/media-job-model";
 import { openFrameFacts } from "../canonical/open-frame";
 import { type SessionFile, indexedDocument } from "../canonical/session-files";
 import {
@@ -1189,7 +1189,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			frontend: sessionStatus?.frontend ?? canonical?.view.frontend,
 		});
 		/*
-		 * The in-chat music generating card's live half (operator decision
+		 * The in-chat media cards' live half (operator decision
 		 * a-69e7): the SAME job rows the Jobs panel paints, keyed by job id, and
 		 * the chat's own instance of the panel's confirm flow. A second
 		 * `useJobCancel` rather than a reach into the panel's: the panel may be
@@ -1197,23 +1197,23 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * instance confirms exactly the row it was handed, so a press on one
 		 * card can only ever cancel that card's job.
 		 */
-		const musicJobCancel = useJobCancel({
+		const mediaJobCancel = useJobCancel({
 			sessionId: sessionId ?? null,
 			controls: jobControls,
 			// Escape after a card's Cancel returns to that card's control (R15-3).
-			controlAttribute: "data-music-cancel",
+			controlAttribute: "data-media-cancel",
 		});
-		const musicJobCancelRequest = musicJobCancel.section.request;
+		const mediaJobCancelRequest = mediaJobCancel.section.request;
 		const runDetailJobs = runDetails?.jobs;
-		const musicJobsLive = useMemo<MusicJobsLive>(
+		const mediaJobsLive = useMemo<MediaJobsLive>(
 			() => ({
 				// Successor observer rows (a cancel Core carried on) are indexed by
-				// the music job they carry, so a card follows its paid outcome.
-				...musicJobsLiveRowsOf(runDetailJobs ?? []),
-				request: musicJobCancelRequest,
+				// the original media job they carry, so a card follows its paid outcome.
+				...mediaJobsLiveRowsOf(runDetailJobs ?? []),
+				request: mediaJobCancelRequest,
 				loaded: runDetailJobs !== undefined,
 			}),
-			[runDetailJobs, musicJobCancelRequest],
+			[runDetailJobs, mediaJobCancelRequest],
 		);
 		/*
 		 * THE COMPOSER'S TWO HOST SEAMS (the shared-composer lift). The credential
@@ -2905,7 +2905,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										/* Messages container: the canonical transcript is the only
 										 * one there is. The legacy job/message list was reachable only
 										 * through the socket transport, and the transport is gone. */
-										<MusicJobsLiveContext.Provider value={musicJobsLive}>
+										<MediaJobsLiveContext.Provider value={mediaJobsLive}>
 											<CanonicalTranscript
 												pagingSessionId={sessionId ?? null}
 												pagingNewSession={createdHere}
@@ -3075,8 +3075,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												 */
 												paintComplete={canonical.view.paintComplete}
 											/>
-											<JobCancelPopover {...musicJobCancel.popover} />
-										</MusicJobsLiveContext.Provider>,
+											<JobCancelPopover {...mediaJobCancel.popover} />
+										</MediaJobsLiveContext.Provider>,
 									)
 								: asTabPanel(
 										"raw",

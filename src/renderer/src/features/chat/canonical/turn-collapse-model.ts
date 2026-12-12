@@ -66,7 +66,11 @@ import {
 	toolOp,
 } from "../components/trace/tool-row-model";
 import type { TranscriptDisplayMode } from "../transcript-display-mode";
-import { isImageGenTool } from "./image-gen-card-model";
+import {
+	isImageGenTool,
+	isVideoGenTool,
+	videoJobIdOf,
+} from "./image-gen-card-model";
 import { isMusicGenTool, musicJobIdOf } from "./music-gen-tool";
 import { freezeRecordDeep } from "./record-immutability";
 import {
@@ -390,7 +394,12 @@ function groupSplitterOf(record: TranscriptRecord): boolean {
 	if (staysVisibleWhileCollapsed(record)) return true;
 	// Kept in step with `collapsePlan`'s `pinned` seam: a row the plan never
 	// hides must not sit inside a quiet group either.
-	if (ownsDetachedMusicJob(record) || isPinnedNotifyCall(record)) return true;
+	if (
+		ownsDetachedMediaJob(record) ||
+		isPinnedNotifyCall(record) ||
+		(record.kind === "custom" && record.video)
+	)
+		return true;
 	return record.kind === "assistant" && paintsSomething(record);
 }
 
@@ -449,12 +458,12 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
 	 * track inside a partially successful job (whose row has audio) did. The
 	 * receipt is the outcome and the bill; it stays inline like the audio does.
 	 */
-	if (record.kind === "custom" && record.music !== undefined) return true;
+	if (record.kind === "custom" && (record.music || record.video)) return true;
 	// Before output bytes exist, the generating card already owns loading/error
 	// and cancellation UI; keep ALL phases, not only successful picture rows.
 	if (record.kind !== "tool") return false;
 	if (isImageGenTool(record.toolName)) return true;
-	if (ownsDetachedMusicJob(record)) return true;
+	if (ownsDetachedMediaJob(record)) return true;
 	// Picture-only `read` (and other non-generator picture-bearing tool) calls
 	// roll cleanly into their tool group with `<FoldMedia>` rendering the
 	// preview collage beneath the collapsed bar. Only non-picture tool
@@ -464,8 +473,8 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
 }
 
 /**
- * A music call that registered a detached job: it owns the in-chat generating
- * card (`data-music-generating=<job>`, and its Cancel) for minutes after the
+ * A media call that registered a detached job: it owns the in-chat generating
+ * card and its Cancel for minutes after the
  * call itself settled.
  *
  * WHY IT IS PINNED IN EVERY RUN, NOT ONLY INSIDE A RECEIPT EPISODE (desktop-app
@@ -482,11 +491,12 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
  * this does not consult the Jobs panel: a settled job keeps its row inline and
  * the card states the outcome there.
  */
-export function ownsDetachedMusicJob(record: TranscriptRecord): boolean {
+export function ownsDetachedMediaJob(record: TranscriptRecord): boolean {
 	return (
 		record.kind === "tool" &&
-		isMusicGenTool(record.toolName) &&
-		musicJobIdOf(record.details) !== null
+		((isMusicGenTool(record.toolName) &&
+			musicJobIdOf(record.details) !== null) ||
+			videoJobIdOf(record) !== null)
 	);
 }
 
@@ -535,9 +545,9 @@ export function isPinnedNotifyCall(record: TranscriptRecord): boolean {
  * and the card paints as its own row between them. Pictures stay foldable: the
  * fold's media strip substitutes for their rows, a pending job has no strip.
  *
- * AN UNFINISHED MUSIC CALL IS EXCLUDED TOO (agent review round 1, R1 on #1893).
+ * AN UNFINISHED MUSIC OR VIDEO CALL IS EXCLUDED TOO (agent review round 1, R1 on #1893).
  * While `generate_music` executes, `details` carries no `job_id` yet, so
- * `ownsDetachedMusicJob` is false: the live fold formed as
+ * `ownsDetachedMediaJob` is false: the live fold formed as
  * "3 files · 1 generate_music" and then SHRANK when the result landed and the
  * row left the run - the motion the live latch exists to prevent. Breaking the
  * run from the call's first frame keeps the fold's membership stable. A call
@@ -553,10 +563,14 @@ export function isTraceFoldable(record: TranscriptRecord): boolean {
 	if (record.kind !== "tool") return false;
 	// Checked before `isQuietTurnCall`, whose negated type guard narrows the
 	// record to `never` for the compiler.
-	if (isMusicGenTool(record.toolName) && record.phase !== "done") return false;
+	if (
+		(isMusicGenTool(record.toolName) || isVideoGenTool(record.toolName)) &&
+		record.phase !== "done"
+	)
+		return false;
 	return (
 		!isQuietTurnCall(record) &&
-		!ownsDetachedMusicJob(record) &&
+		!ownsDetachedMediaJob(record) &&
 		!isPinnedNotifyCall(record)
 	);
 }
@@ -4726,7 +4740,7 @@ function planRun(
 		 * still folds its pictures under its own bar with the strip, which is the
 		 * base behaviour six ruled design/UX tests pin. Pinning them globally
 		 * stopped those runs collapsing at all. The one exception is a detached
-		 * music job (`ownsDetachedMusicJob`) and an in-flight music generation
+		 * media job (`ownsDetachedMediaJob`), its video result and an in-flight generation
 		 * call before its `job_id` arrives: neither has a strip to fall back on.
 		 */
 		pinned: (record) =>
@@ -4735,12 +4749,13 @@ function planRun(
 			isOperatorInstructionRow(record) ||
 			internalContext.pins.has(record) ||
 			openingReceiptPin === record ||
-			ownsDetachedMusicJob(record) ||
+			ownsDetachedMediaJob(record) ||
+			(record.kind === "custom" && Boolean(record.video)) ||
 			// Keep non-error `notify` rows inline so `<FlagLine>` stays mounted for
 			// in-view auto-read even when surrounding tool calls condense.
 			isPinnedNotifyCall(record) ||
 			(record.kind === "tool" &&
-				isMusicGenTool(record.toolName) &&
+				(isMusicGenTool(record.toolName) || isVideoGenTool(record.toolName)) &&
 				record.phase !== "done"),
 		mode,
 		inlineBoundaryAfter,

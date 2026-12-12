@@ -147130,6 +147130,328 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "7c9b0b952fc934d57ccd8b3016ad017c2c61160a48fb88144b0d3edcb35274ad",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-es.json",
+					"receipt_sha256": "a2846219ea9d65115bb09368021f8704a1087978400443b3c70938975ee0b050",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-es.json",
+					"receipt_sha256": "0b360c68d8b3f3a10446476019a126ec27db86f51192a4b447aee089db3b62ff",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "879e17e96249758d851b5569e2d21f8e92ba4c211f16950c45e1b1652a658310",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-fr.json",
+					"receipt_sha256": "842bcd677e4f74c3ea8a21dd1ef16926495860eaad669c001b1509d04fe15a64",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-fr.json",
+					"receipt_sha256": "77e9ea9dcc3713f3933779211535e0d47ed3f4f0f0d9f6c411a9a526a32153a6",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "ce7c6a308310c81a75f9b196d0e34282fcf343878c3f1bcfb1a99f3f4c2874eb",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-hi.json",
+					"receipt_sha256": "9418b9087af13da585c4a4b513a1c9ace3f5557ddeafea1c75a3b3f3e7ae5484",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-hi.json",
+					"receipt_sha256": "0382685ec93498c066f7f594d15106715e08df84025cdd415330c4d5a6b9e2c5",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "0ea2563f2a4359f065f4325cb7d9b01c797d8941a8f1fcf8e3b193a5efb2faaf",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-ru.json",
+					"receipt_sha256": "cc839fb0b28f6101b98cb36324648c4d848f8713bf6e804307e8ea762c8f0633",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-ru.json",
+					"receipt_sha256": "2ea1f4bc633ef5b3c0a74642b211ae229443b7a26a04ee5dc54d8027ebb6a392",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "45c97e5d277a1252ddb1ca5feb3f2e4ab454cde9c6049f7820931e4bd71d543f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-ur.json",
+					"receipt_sha256": "6cd514cfb18aecdef073d7517acd48afa353a84b479b01e53a9a7c9336d46f12",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-ur.json",
+					"receipt_sha256": "706b381960c86e18a888f49577eb2a9ec53bba055ad37cb1efcb0a6c54d0920d",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "d7bff3005ef4e1aaf85c8cf15035b6b9c39deca57993ecd763958502deaaec33",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-vi.json",
+					"receipt_sha256": "d7bd2377f8ba72eddf05d25b33ccdaa9400ce54b9fd399c5b3df6ac5f79a6462",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-vi.json",
+					"receipt_sha256": "459cbb248e276aece434f56b427567ccd6d1ede805a9f73c9a2952f358cce24e",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.media_jobs",
+			"source_sha256": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+			"target_sha256": "a2f73e61653c7372f3fd22f3807aadcf54de84291ef368019dcc82942bdde4a2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-12"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "278fc31a19b6-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/278fc31a19b6-zh-CN.json",
+					"receipt_sha256": "e1933b2c0bbd51a76fd866184cfe72e9f49905990c3188921d1019963cd272e5",
+					"scope": "All six statuses: queue vs unavailable; stop requested, not confirmed, and possible completion and billing; ready vs requested tracks; recover a failed save without another purchase."
+				},
+				{
+					"agent": "reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-12",
+					"result": "clean",
+					"instance": "6730b9e15aff-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6730b9e15aff-zh-CN.json",
+					"receipt_sha256": "6e46dd6d4e8378973717c4724f89798b24e1f3bc1b3e5cb03782f39f84c07e6e",
+					"scope": "Independent second review: all six media job states, charge uncertainty, save recovery, plural counts and RTL."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }
