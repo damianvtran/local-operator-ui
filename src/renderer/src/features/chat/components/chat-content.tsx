@@ -2831,9 +2831,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 */}
 						{deviceNotice}
 						{remoteRuns}
-						<ChatStatusStrip />
-						<BackendCompatibilityBanner />
-						<DelegatedCleanupNoticeBand />
+						{/* Each band contributes 4px per side; add 8px only at the
+						    stack edges, and nothing when all three render null. */}
+						<div className="shrink-0 py-2 empty:hidden">
+							<ChatStatusStrip />
+							<BackendCompatibilityBanner />
+							<DelegatedCleanupNoticeBand />
+						</div>
 						<div
 							ref={overviewHostRef}
 							data-overview-balanced={
