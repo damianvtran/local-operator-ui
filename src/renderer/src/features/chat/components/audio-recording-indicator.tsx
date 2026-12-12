@@ -18,6 +18,8 @@ import {
  */
 type AudioRecordingIndicatorProps = {
 	isRecording: boolean;
+	/** Borrowed from the recorder; absent while a press is preparing. */
+	stream: MediaStream | null;
 	/**
 	 * The host draws a "Send recording" control beside Confirm, so the hint line
 	 * names it. The one irreversible action of the three (it transcribes AND
@@ -100,6 +102,7 @@ const PULSE_KEYFRAMES = `
  */
 export const AudioRecordingIndicator = ({
 	isRecording,
+	stream,
 	sendsNow = false,
 	preparingLabel = null,
 }: AudioRecordingIndicatorProps): JSX.Element | null => {
@@ -127,7 +130,7 @@ export const AudioRecordingIndicator = ({
 	const frameCountRef = useRef(0);
 
 	useEffect(() => {
-		if (!isRecording) {
+		if (!isRecording || !stream) {
 			return;
 		}
 		const canvas = canvasRef.current;
@@ -243,17 +246,10 @@ export const AudioRecordingIndicator = ({
 			animationFrameRef.current = requestAnimationFrame(updateLoop);
 		};
 
-		/*
-		 * THE ACQUISITION'S OWN RELEASE. The session owns everything the async
-		 * block acquires and releases it WHENEVER it arrives - including a
-		 * stream that resolves after this cleanup has run, which is the
-		 * arrangement that keeps the microphone from being stranded open when
-		 * a take ends inside the `getUserMedia` window (issue #930; the
-		 * lifecycle and its orderings live in `audio-meter-stream.ts`).
-		 */
+		// The take already owns the microphone. Meter those exact samples without
+		// opening a second stream, even if the effect remounts mid-take.
 		const session = acquireAudioMeterStream({
-			getUserMedia: (constraints) =>
-				navigator.mediaDevices.getUserMedia(constraints),
+			stream,
 			createAudioContext: () =>
 				new (
 					window.AudioContext ||
@@ -296,7 +292,7 @@ export const AudioRecordingIndicator = ({
 			}
 			session.stop();
 		};
-	}, [isRecording]);
+	}, [isRecording, stream]);
 
 	const preparing = !isRecording && preparingLabel !== null;
 	if (!isRecording && !preparing) {
