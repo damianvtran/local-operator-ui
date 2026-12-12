@@ -1,5 +1,5 @@
 import type { Agent } from "@shared/api/radient/types";
-import { Button, Skeleton, Tooltip } from "@shared/components/ui";
+import { Button, Tooltip } from "@shared/components/ui";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
 import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -10,7 +10,8 @@ import { useState } from "react";
 import { commentAge } from "../comment-age";
 import { hubDisplayName } from "../display-name";
 import { categoryEntry } from "./agent-tags-and-categories";
-import { DirectoryRow, DirectorySummary } from "./hub-directory";
+import { hubArt } from "./hub-art";
+import { GalleryItem } from "./hub-directory";
 import { OrgOriginBadge } from "./org-origin-badge";
 
 type AgentCardProps = {
@@ -138,6 +139,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 
 	return (
 		<div
+			className="min-w-0"
 			data-agent-id={agent.id}
 			data-viewer-state={
 				isOrgRow
@@ -149,30 +151,57 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 							: "unknown"
 			}
 		>
-			<DirectoryRow
+			<GalleryItem
 				open={open}
 				onOpenChange={setOpen}
-				triggerLabel={t("ui.hub.pages.agent.preview", { name: displayName })}
-				summary={
-					<DirectorySummary
-						name={displayName}
-						description={agent.description ?? ""}
-						open={open}
-						byline={
-							agent.account_metadata?.name ?? t("ui.hub.card.unknown_author")
-						}
-					>
+				name={displayName}
+				art={hubArt("agent", agent.name, agent.categories?.[0])}
+				description={agent.description ?? ""}
+				byline={agent.account_metadata?.name ?? t("ui.hub.card.unknown_author")}
+				meta={
+					<span className="flex flex-wrap items-center gap-2 text-meta text-ink-dim">
 						{isOrgRow && <OrgOriginBadge orgName={orgName} />}
-						{(agent.categories?.length ?? 0) > 0 && (
-							<span className="text-meta text-ink-dim">
-								{agent.categories
-									?.map((category) => categoryEntry(category).label)
-									.join(" · ")}
+						{agent.download_count != null && (
+							<span className="inline-flex items-center gap-1 tabular-nums">
+								<Download aria-hidden="true" className="size-3.5" />
+								<span className="sr-only">
+									{t("ui.hub.card.downloads_tooltip")}
+								</span>
+								{formatNumber(agent.download_count)}
 							</span>
 						)}
-					</DirectorySummary>
+						{agent.categories
+							?.map((category) => categoryEntry(category).label)
+							.join(" · ")}
+					</span>
 				}
-				trailing={
+				feedback={
+					actionError && (
+						/*
+						 * `<output>` rather than a `div` with `role="status"`: the element
+						 * carries that role itself (see `conversation-loading-indicator.tsx` and
+						 * `canonical-transcript.tsx`, which say the same for the trace's own
+						 * live regions), for the same reason the role is `status` rather than
+						 * `alert` — the failure is already the answer to something the user
+						 * just pressed, so it is read as the outcome of that action rather
+						 * than interrupting with a second announcement. Sentence case, and the
+						 * retry is a control rather than a phrase, so the way out is reachable
+						 * by keyboard.
+						 */
+						<output
+							data-testid="agent-card-error"
+							className="flex flex-wrap items-center gap-2 px-7 text-body-sm text-danger"
+						>
+							<span className="min-w-0 flex-1">{actionError}</span>
+							{onRetryAction && (
+								<Button variant="ghost" size="sm" onClick={onRetryAction}>
+									{t("ui.common.actions.retry_again")}
+								</Button>
+							)}
+						</output>
+					)
+				}
+				actions={
 					<>
 						<Button
 							size="sm"
@@ -290,47 +319,9 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 								</Tooltip>
 							</>
 						)}
-						{(isDownloading || !!agent.download_count) && (
-							<Tooltip content={t("ui.hub.card.downloads_tooltip")}>
-								<span className="ms-1 inline-flex items-center gap-1 pe-1 text-ink-dim">
-									<Download aria-hidden="true" className="size-3.5" />
-									<span className="text-meta tabular-nums">
-										{isDownloading ? (
-											<Skeleton className="h-3 w-6" />
-										) : (
-											formatNumber(agent.download_count ?? 0)
-										)}
-									</span>
-								</span>
-							</Tooltip>
-						)}
 					</div>
 				</div>
-			</DirectoryRow>
-			{actionError && (
-				/*
-				 * `<output>` rather than a `div` with `role="status"`: the element
-				 * carries that role itself (see `conversation-loading-indicator.tsx` and
-				 * `canonical-transcript.tsx`, which say the same for the trace's own
-				 * live regions), for the same reason the role is `status` rather than
-				 * `alert` — the failure is already the answer to something the user
-				 * just pressed, so it is read as the outcome of that action rather
-				 * than interrupting with a second announcement. Sentence case, and the
-				 * retry is a control rather than a phrase, so the way out is reachable
-				 * by keyboard.
-				 */
-				<output
-					data-testid="agent-card-error"
-					className="flex flex-wrap items-center gap-2 px-7 text-body-sm text-danger"
-				>
-					<span className="min-w-0 flex-1">{actionError}</span>
-					{onRetryAction && (
-						<Button variant="ghost" size="sm" onClick={onRetryAction}>
-							{t("ui.common.actions.retry_again")}
-						</Button>
-					)}
-				</output>
-			)}
+			</GalleryItem>
 		</div>
 	);
 };

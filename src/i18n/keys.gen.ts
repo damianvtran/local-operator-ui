@@ -10856,10 +10856,16 @@ export type MessageParams = {
 	"ui.hub.pages.tab.agents": undefined;
 	"ui.hub.pages.tab.teams": undefined;
 	"ui.hub.pages.teams.add": undefined;
+	"ui.hub.pages.teams.add_failed": undefined;
 	"ui.hub.pages.teams.add_named": { name: string };
+	"ui.hub.pages.teams.add_sign_in": undefined;
+	"ui.hub.pages.teams.added": { name: string };
+	"ui.hub.pages.teams.adding": undefined;
 	"ui.hub.pages.teams.more": undefined;
+	"ui.hub.pages.teams.page_only": undefined;
 	"ui.hub.pages.teams.recommended": undefined;
 	"ui.hub.pages.teams.search": undefined;
+	"ui.hub.pages.teams.sign_in": undefined;
 	"ui.hub.pages.updating": undefined;
 	"ui.hub.pages.viewer_unknown": undefined;
 	"ui.hub.taxonomy.all": undefined;

@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "नाम, भूमिका या काम के आधार पर टीमें खोजें",
 	"ui.hub.pages.teams.add": "टीम जोड़ें",
 	"ui.hub.pages.teams.add_named": "टीम जोड़ें: {name}",
+	"ui.hub.pages.teams.sign_in": "टीम जोड़ने के लिए इस डिवाइस पर साइन इन करें।",
+	"ui.hub.pages.teams.add_sign_in": "आपने इस डिवाइस पर साइन इन नहीं किया है। साइन इन करें, फिर टीम दोबारा जोड़ें।",
+	"ui.hub.pages.teams.add_failed": "टीम नहीं जोड़ी जा सकी।",
+	"ui.hub.pages.teams.adding": "जोड़ रहे हैं…",
+	"ui.hub.pages.teams.added": "“{name}” टीम जोड़ दी गई।",
+	"ui.hub.pages.teams.page_only": "खोज सिर्फ़ इस पेज पर मौजूद टीमों तक सीमित है।",
 	"ui.hub.pages.agent.preview": "एजेंट “{name}” का पूर्वावलोकन देखें",
 	"ui.hub.pages.agent.details": "पूरा विवरण"
 }

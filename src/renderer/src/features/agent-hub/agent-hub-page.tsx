@@ -37,7 +37,7 @@ import { openSettings } from "../settings/settings-dialog-store";
 import { AgentCardContainer } from "./components/agent-card-container";
 import { AgentCategorySelect } from "./components/agent-categories-sidebar";
 import { categoryEntry } from "./components/agent-tags-and-categories";
-import { DirectorySearch } from "./components/hub-directory";
+import { DirectorySearch, galleryGrid } from "./components/hub-directory";
 import { HubPager } from "./components/hub-pager";
 import { HubSkillsLibrary } from "./components/hub-skills-library";
 import { OrgTeamSubscription } from "./components/org-team-subscription";
@@ -971,7 +971,7 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 						key={`${view}:${scope}`}
 						ref={scroller}
 						data-lo-pane-edge-cues=""
-						className="min-h-0 min-w-0 flex-1 overflow-y-auto px-1 pt-1"
+						className="@container/hub min-h-0 min-w-0 flex-1 overflow-y-auto px-1 pt-1"
 					>
 						{view === "agents" && !browseControlsAreInert && (
 							<div className="mb-3 flex flex-wrap items-center gap-2">
@@ -1333,7 +1333,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 									</Alert>
 								)}
 								{!isColdLoading && !error && (
-									<div className="min-w-0" aria-busy={isRefreshing}>
+									<div
+										className={agents.length ? galleryGrid : "min-w-0"}
+										aria-busy={isRefreshing}
+									>
 										{agents.length === 0 ? (
 											/*
 											 * `max-w-2xl`, and centred, because the OTHER "nothing here" panel —

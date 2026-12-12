@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "Search teams by name, role or task",
 	"ui.hub.pages.teams.add": "Add team",
 	"ui.hub.pages.teams.add_named": "Add team {name}",
+	"ui.hub.pages.teams.sign_in": "Sign in on this device to add a team.",
+	"ui.hub.pages.teams.add_sign_in": "This device isn’t signed in. Sign in, then add the team again.",
+	"ui.hub.pages.teams.add_failed": "The team couldn’t be added.",
+	"ui.hub.pages.teams.adding": "Adding…",
+	"ui.hub.pages.teams.added": "Added {name}.",
+	"ui.hub.pages.teams.page_only": "Search covers teams on this page.",
 	"ui.hub.pages.agent.preview": "Preview agent {name}",
 	"ui.hub.pages.agent.details": "Full details"
 }

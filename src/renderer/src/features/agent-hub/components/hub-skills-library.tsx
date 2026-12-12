@@ -34,11 +34,20 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@shared/components/ui/dialog";
+import { Disclosure } from "@shared/components/ui/disclosure";
 import { Textarea } from "@shared/components/ui/textarea";
 import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { type ReactNode, useId, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { hubDisplayName } from "../display-name";
 import {
 	type HubSkillScope,
 	type PullHubSkillInput,
@@ -56,11 +65,8 @@ import {
 	skillRowInScope,
 	skillSubscribeAct,
 } from "../hub-skill-state";
-import {
-	DirectoryRow,
-	DirectorySearch,
-	DirectorySummary,
-} from "./hub-directory";
+import { hubArt } from "./hub-art";
+import { DirectorySearch, GalleryItem, galleryGrid } from "./hub-directory";
 import { HubPager } from "./hub-pager";
 import { HubSkillAdoption } from "./hub-skill-adoption";
 import { SkillMarkChip, skillMark, stateSentence } from "./hub-skill-mark";
@@ -107,8 +113,8 @@ function skillPublisherLine(
  * explicit and keys the child mount, so private data cannot survive a public
  * scope switch.
  *
- * Preview the selected skill beside its trigger. Only destructive confirmation
- * and publication need a dedicated dialog.
+ * The preview and remove confirmation share a focus scope. A preview alone
+ * never authorizes a download.
  */
 export function HubSkillsLibrary({
 	scope,
@@ -191,17 +197,25 @@ export function HubSkillsLibrary({
 	 * The inventory is a fact of its own: while it loads or after its own
 	 * refusal, "no link row" is NOT "no link" (review round 1, minor 5).
 	 */
-	const inventoryReady = !links.isLoading && !links.error;
+	const inventoryReady =
+		desktopFeatureEnabled(capabilities.data, "hub_links") &&
+		links.isSuccess &&
+		!links.error;
 	const inventoryUnknown = links.error
 		? t("ui.hub.skills.inventory_unknown")
 		: t("ui.hub.links.loading");
 	const scopeMatches =
-		detail.data?.visibility === scope.visibility &&
+		detail.data?.id === selected &&
+		detail.data.visibility === scope.visibility &&
 		(scope.visibility === "public"
 			? !detail.data.tenant_id
 			: detail.data.tenant_id === scope.tenantId);
 	const ready =
+		supported &&
+		!capabilities.isError &&
+		desktopFeatureEnabled(capabilities.data, "hub_skills") &&
 		accessible &&
+		!detail.isFetching &&
 		!detail.error &&
 		!catalogue.error &&
 		scopeMatches &&
@@ -221,7 +235,7 @@ export function HubSkillsLibrary({
 			.toLocaleLowerCase()
 			.includes(filter.toLocaleLowerCase()),
 	);
-	const selectedRow = scopedRows.find((row) => row.id === selected);
+	const selectedRow = rows.find((row) => row.id === selected);
 	const selectedLink = selectedRow
 		? linkIndex.get(
 				hubSkillKey({
@@ -261,7 +275,17 @@ export function HubSkillsLibrary({
 		return request.current.id;
 	};
 	const runPull = (forLink?: HubLink) => {
-		if (!selected || !ready || !signedIn) return;
+		if (
+			!selected ||
+			!selectedRow ||
+			!ready ||
+			!signedIn ||
+			!inventoryReady ||
+			hasCopy ||
+			pull.isPending ||
+			adoptionInput
+		)
+			return;
 		const localAlias = forLink?.name ?? selectedRow?.name ?? "";
 		if (!localAlias) return;
 		// Reset detaches the old mutation observer, including late responses:
@@ -365,7 +389,15 @@ export function HubSkillsLibrary({
 	const canPublish = signedIn && supported && accessible && !catalogue.error;
 	// Don't carry a pending adoption decision or the result of an old mutation
 	// to a different listing. The remote detail is keyed on the selected id.
+	const downloadIntent = useRef<{
+		row: HubSkillRow;
+		link?: HubLink;
+		origin: string;
+		tenant: HubSkillScope["tenantId"];
+		visibility: HubSkillScope["visibility"];
+	} | null>(null);
 	const selectSkill = (next: string | null) => {
+		downloadIntent.current = null;
 		setSelected(next);
 		setAdoptionInput(null);
 		setConfirmUnpull(false);
@@ -374,6 +406,40 @@ export function HubSkillsLibrary({
 		unpull.reset();
 		policy.reset();
 	};
+	// A direct press may have to wait for detail. Consume that intent once,
+	// only while the exact listing and local policy the reader saw survive.
+	// Closing, previewing or retrying a refusal never starts another write.
+	useEffect(() => {
+		const intent = downloadIntent.current;
+		if (!intent) return;
+		downloadIntent.current = null;
+		if (
+			intent.row !== selectedRow ||
+			intent.link !== selectedLink ||
+			intent.origin !== apiConfig.radientBaseUrl ||
+			intent.tenant !== scope.tenantId ||
+			intent.visibility !== scope.visibility ||
+			!accessible ||
+			!signedIn ||
+			!supported ||
+			!inventoryReady ||
+			catalogue.error ||
+			detail.error ||
+			capabilities.isError
+		)
+			return;
+		if (detail.isFetching) {
+			downloadIntent.current = intent;
+			return;
+		}
+		if (
+			ready &&
+			detail.data?.revision === intent.row.revision &&
+			detail.data?.name === intent.row.name
+		)
+			runPull(selectedLink);
+	});
+
 	/*
 	 * The count line is TRANSLATED copy, not a template: a surface whose first
 	 * sentence is half English (`2 skills in Hub público`) is the defect the
@@ -510,7 +576,7 @@ export function HubSkillsLibrary({
 									)}
 								</p>
 							)}
-							<ul>
+							<ul className={galleryGrid}>
 								{rows.map((row) => (
 									/*
 									 * Each card is its own failure domain, so one row the card
@@ -532,60 +598,119 @@ export function HubSkillsLibrary({
 															? hubLinkContentState(joined.link) === "present"
 															: false,
 													);
+													const active = selected === row.id;
+													const installed =
+														joined.link &&
+														hubLinkContentState(joined.link) === "present";
+													const download = !installed &&
+														!(active && adoptionInput) && (
+															<Button
+																variant="tonal"
+																size="sm"
+																data-testid={
+																	active
+																		? "hub-skill-download"
+																		: "hub-skill-download-direct"
+																}
+																disabled={
+																	!signedIn ||
+																	!accessible ||
+																	!inventoryReady ||
+																	!!catalogue.error ||
+																	capabilities.isError ||
+																	!row.revision ||
+																	pull.isPending ||
+																	(active && !ready)
+																}
+																aria-label={t("ui.hub.skills.pull_title", {
+																	item: hubDisplayName(row.name),
+																	source,
+																})}
+																onClick={() => {
+																	if (active) return runPull(joined.link);
+																	selectSkill(row.id);
+																	downloadIntent.current = {
+																		row,
+																		link: joined.link,
+																		origin: apiConfig.radientBaseUrl,
+																		tenant: scope.tenantId,
+																		visibility: scope.visibility,
+																	};
+																}}
+															>
+																{t("ui.hub.skills.download")}
+															</Button>
+														);
 													return (
-														<DirectoryRow
-															open={selected === row.id}
+														<GalleryItem
+															open={active}
 															onOpenChange={(open) =>
 																selectSkill(open ? row.id : null)
 															}
-															triggerLabel={t("ui.hub.skills.open_detail", {
-																item: row.name,
-															})}
+															name={hubDisplayName(row.name)}
+															art={hubArt("skill", row.name)}
+															description={row.description}
+															byline={[
+																skillPublisherLine(row, scope.organization),
+																t("ui.hub.skills.revision", {
+																	revision: String(row.content_revision),
+																}),
+															].join(" · ")}
 															triggerData={{
 																"data-testid": "hub-skill-open",
 																"data-skill-id": row.id,
 																"data-skill-state": joined.state.kind,
 															}}
-															summary={
-																<DirectorySummary
-																	name={row.name}
-																	byline={skillPublisherLine(
-																		row,
-																		scope.organization,
+															meta={
+																<span className="flex flex-wrap items-center gap-2 text-meta text-ink-dim">
+																	{stateSentence(
+																		joined.state,
+																		inventoryUnknown,
 																	)}
-																	description={
-																		selected === row.id &&
-																		scopeMatches &&
-																		detail.data
-																			? undefined
-																			: row.description
-																	}
-																	open={selected === row.id}
-																>
-																	<span className="flex flex-wrap items-center gap-2 text-meta text-ink-dim">
-																		{stateSentence(
-																			joined.state,
-																			inventoryUnknown,
-																		)}
-																		<SkillMarkChip mark={mark} />
-																		{selected === row.id &&
-																			detail.data &&
-																			scopeMatches && (
-																				<>
-																					<span aria-hidden="true">·</span>
-																					{t("ui.hub.skills.revision", {
-																						revision: String(
-																							detail.data.content_revision,
-																						),
-																					})}
-																				</>
-																			)}
-																	</span>
-																</DirectorySummary>
+																	<SkillMarkChip mark={mark} />
+																</span>
+															}
+															actions={download}
+															confirmation={
+																active && confirmUnpull ? (
+																	<>
+																		<DialogHeader>
+																			<DialogTitle>
+																				{t("ui.hub.skills.unpull_title", {
+																					item:
+																						detail.data?.name ??
+																						selectedLink?.name ??
+																						"",
+																				})}
+																			</DialogTitle>
+																			<DialogDescription>
+																				{t("ui.hub.skills.unpull_body")}
+																			</DialogDescription>
+																		</DialogHeader>
+																		<DialogFooter>
+																			<Button
+																				variant="outline"
+																				onClick={() => setConfirmUnpull(false)}
+																			>
+																				{t("ui.hub.subscriptions.cancel")}
+																			</Button>
+																			<Button
+																				data-testid="hub-skill-unpull-confirm"
+																				disabled={unpull.isPending}
+																				onClick={() => {
+																					runUnpull();
+																					setConfirmUnpull(false);
+																				}}
+																			>
+																				{t("ui.hub.skills.unpull")}
+																			</Button>
+																		</DialogFooter>
+																	</>
+																) : undefined
 															}
 														>
-															{selected === row.id && renderDetail()}
-														</DirectoryRow>
+															{active && renderDetail()}
+														</GalleryItem>
 													);
 												}}
 											/>
@@ -611,40 +736,6 @@ export function HubSkillsLibrary({
 					{t("ui.hub.status.access_lost")}
 				</p>
 			)}
-			<Dialog
-				open={confirmUnpull}
-				onOpenChange={(open) => {
-					if (!open) setConfirmUnpull(false);
-				}}
-			>
-				<DialogContent className="sm:max-w-md">
-					<DialogHeader>
-						<DialogTitle>
-							{t("ui.hub.skills.unpull_title", {
-								item: detail.data?.name ?? selectedLink?.name ?? "",
-							})}
-						</DialogTitle>
-						<DialogDescription>
-							{t("ui.hub.skills.unpull_body")}
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setConfirmUnpull(false)}>
-							{t("ui.hub.subscriptions.cancel")}
-						</Button>
-						<Button
-							data-testid="hub-skill-unpull-confirm"
-							disabled={unpull.isPending}
-							onClick={() => {
-								runUnpull();
-								setConfirmUnpull(false);
-							}}
-						>
-							{t("ui.hub.skills.unpull")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
 			<Dialog open={publishOpen} onOpenChange={setPublishOpen}>
 				<DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
 					<DialogHeader>
@@ -711,12 +802,14 @@ export function HubSkillsLibrary({
 								<>
 									{/* Keep untrusted detail text inside its own boundary: a malformed
  response must never take away the selected row's close control. */}
-									<p
-										data-testid="hub-skill-description"
-										className="max-w-3xl select-text whitespace-pre-wrap break-words text-body-sm text-ink-muted"
-									>
-										{detail.data.description}
-									</p>
+									{detail.data.description !== selectedRow?.description && (
+										<p
+											data-testid="hub-skill-description"
+											className="max-w-3xl select-text whitespace-pre-wrap break-words text-body-sm text-ink-muted"
+										>
+											{detail.data.description}
+										</p>
+									)}
 									{selectedLink && hasCopy && selectedLink.local_path && (
 										<p
 											data-testid="hub-skill-local-path"
@@ -752,10 +845,14 @@ export function HubSkillsLibrary({
 										})}
 									</p>
 									{detail.data.files.map((file) => (
-										<details key={file.path} className="min-w-0">
-											<summary className="break-words text-mono-sm text-ink">
-												{file.path}
-											</summary>
+										<Disclosure
+											key={file.path}
+											summary={
+												<span className="break-words text-mono-sm text-ink">
+													{file.path}
+												</span>
+											}
+										>
 											<Textarea
 												readOnly
 												rows={12}
@@ -765,7 +862,7 @@ export function HubSkillsLibrary({
 												dir="auto"
 												className="max-h-96 bg-sunken text-mono-sm"
 											/>
-										</details>
+										</Disclosure>
 									))}
 									{/*
 									 * Membership and content are independent, and both controls say so.
@@ -910,43 +1007,14 @@ export function HubSkillsLibrary({
 											{t("ui.hub.status.no_credential")}
 										</p>
 									)}
-									{/*
-									 * ONE PRIMARY, ONE SECONDARY. Download is the copy act (with
-									 * Subscribe beside it only when there is no subscription yet);
-									 * Remove local copy is the only secondary and is plainly distinct
-									 * from Unsubscribe above. There is no third copy-creating path and
-									 * no policy checkbox applying to one of two buttons (design D4,
-									 * UX U1).
-									 */}
-									{/*
-									 * ONE UPDATE ACTION (design round 2, D4). The update panel
-									 * owns "Update from the hub" — it carries the state, the
-									 * retry and the preview — so the footer no longer offers a
-									 * second "Update now" for the same intent. Download appears
-									 * only when there is nothing to update: an unlinked skill or
-									 * one whose copy is absent.
-									 */}
+									{/* The gallery owns Download. Keep Subscribe and its caveat
+										 together in the focused preview, never in the grid. */}
 									{!adoptionInput && (!selectedLink || !hasCopy) && (
 										<div className="flex flex-wrap items-center gap-2">
-											<Button
-												data-testid="hub-skill-download"
-												disabled={
-													!signedIn ||
-													!ready ||
-													pull.isPending ||
-													!inventoryReady
-												}
-												aria-label={t("ui.hub.skills.pull_title", {
-													item: detail.data.name,
-													source,
-												})}
-												onClick={() => runPull(selectedLink)}
-											>
-												{t("ui.hub.skills.download")}
-											</Button>
 											{!selectedLink?.policy.subscribe && (
 												<Button
-													variant="outline"
+													variant="tonal"
+													size="sm"
 													data-testid="hub-skill-subscribe"
 													disabled={
 														!signedIn ||

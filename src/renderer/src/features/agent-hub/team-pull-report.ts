@@ -1,4 +1,5 @@
 import { t } from "../../../../i18n";
+import { hubDisplayName } from "./display-name";
 
 /**
  * What one team pull reports, from the WIRE's own fields.
@@ -71,6 +72,8 @@ export const describePulledTeam = (
 	}
 	return {
 		level: "success",
-		message: t("ui.notices.hub.team_pulled", { name: storedName }),
+		message: t("ui.hub.pages.teams.added", {
+			name: hubDisplayName(storedName),
+		}),
 	};
 };

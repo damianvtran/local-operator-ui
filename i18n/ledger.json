@@ -125042,13 +125042,13 @@
 		{
 			"locale": "es",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "3c66610b88f8a453e3b4b8148ca348bd91b52a85043e8c29c4367eebe4b29d52",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "9d5558e1ddc6317f3ad54caebc56c7d347a0802c52ab20a06ed0b74508e62199",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -125056,16 +125056,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-es",
+					"instance": "teams-first-hub-be029d638a74-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-es.json",
-					"receipt_sha256": "5c803b29b27f24f3ba3a5a05ee1e2cce43b6190a2b82a7392871b0adbb957c0f",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-es.json",
+					"receipt_sha256": "34795390e44f0604d39d18f2af2681de9d9401584912ffc210f921bc5d85c2bd",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -125226,6 +125226,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "3c66610b88f8a453e3b4b8148ca348bd91b52a85043e8c29c4367eebe4b29d52",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-es.json",
+							"receipt_sha256": "5c803b29b27f24f3ba3a5a05ee1e2cce43b6190a2b82a7392871b0adbb957c0f",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -125372,13 +125395,13 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "d782d35c65a8717f3b27bbafb8c90c5aa6bb74f7034d01f46a3734572f560d9d",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "49f02af8679339b6da466ed3cb70d7c23abc0a1988c69d838a40a6656d6ed069",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -125386,16 +125409,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-fr",
+					"instance": "teams-first-hub-be029d638a74-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-fr.json",
-					"receipt_sha256": "10ae3900e5bc09d79668e8df8f86ea441b9cce140e6b1c4431dab7a362d75b4f",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-fr.json",
+					"receipt_sha256": "ba16dd60b850850a281dfccc4b2b48983780ac8d9d98e2792535f6470d624e58",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -125556,6 +125579,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "d782d35c65a8717f3b27bbafb8c90c5aa6bb74f7034d01f46a3734572f560d9d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-fr.json",
+							"receipt_sha256": "10ae3900e5bc09d79668e8df8f86ea441b9cce140e6b1c4431dab7a362d75b4f",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -125703,13 +125749,13 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "e65c65cccf695470842daf7dc902e70991a3def0e40190dc181e91d3b805f062",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "c9e58f6be50bda0982af4bc3d000d8999b6fb3835c09ec833b45c14905a26933",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -125717,16 +125763,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-hi",
+					"instance": "teams-first-hub-be029d638a74-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-hi.json",
-					"receipt_sha256": "bf957ac67bcc3bb607e39ba590a2dc4caf526cf62fc224c4d7b60a74ea9280d4",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-hi.json",
+					"receipt_sha256": "093b3ef202ebdf0e9527768c4ca5ca5b2cccc1fc86dcf9fa0da5b9a91a1c216d",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -125887,6 +125933,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "e65c65cccf695470842daf7dc902e70991a3def0e40190dc181e91d3b805f062",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-hi.json",
+							"receipt_sha256": "bf957ac67bcc3bb607e39ba590a2dc4caf526cf62fc224c4d7b60a74ea9280d4",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -126033,13 +126102,13 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "c08cd60be4edc4ce9b958e45d421a9d384686cae50e57ba3f17f533e97249714",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "8ee32f10cc18c3d3900476ff2970a007a44745c63204522676dce148a4639f33",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -126047,16 +126116,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-ru",
+					"instance": "teams-first-hub-be029d638a74-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-ru.json",
-					"receipt_sha256": "14c423fba2cb6e2b2a32c53b92f044dac59ae9788a61de58a1da1a9617b7ea0c",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-ru.json",
+					"receipt_sha256": "5cdbcde9529b3023e7cc51be9669f9f66ed118d0cf203f95baa712ec83aaec53",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -126217,6 +126286,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "c08cd60be4edc4ce9b958e45d421a9d384686cae50e57ba3f17f533e97249714",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-ru.json",
+							"receipt_sha256": "14c423fba2cb6e2b2a32c53b92f044dac59ae9788a61de58a1da1a9617b7ea0c",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -126363,13 +126455,13 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "b5519cd0b217155da9d951ad192da1d5d4ee91682d66b6820a09db377c84026f",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "5d317da1c492609ed7ee10b66de79f6df3f2293cff5d1cf7f95dcf3dc5f3934e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -126377,16 +126469,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-ur",
+					"instance": "teams-first-hub-be029d638a74-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-ur.json",
-					"receipt_sha256": "276c57afa1f716e7cf1e53090db95f569a4705e4fb91141f9557b2df93f1fb8f",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-ur.json",
+					"receipt_sha256": "107cb05c5c59f750506593e86a89b03232283f58b8644e203db7013538095d09",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -126547,6 +126639,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "b5519cd0b217155da9d951ad192da1d5d4ee91682d66b6820a09db377c84026f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-ur.json",
+							"receipt_sha256": "276c57afa1f716e7cf1e53090db95f569a4705e4fb91141f9557b2df93f1fb8f",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -126694,13 +126809,13 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "ab95aab1a604358d89c5335a7da383068dd0fa6f45e7ed9d6d3e90c351b3786d",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "a983b37201041f3f32e54c0954de393969119d6a3aab38e9b7f9db6fc262b886",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -126708,16 +126823,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-vi",
+					"instance": "teams-first-hub-be029d638a74-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-vi.json",
-					"receipt_sha256": "861c488c5176079a41a305c6c05b0376e01a486cdb56d5554a8fc3ff4e914e25",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-vi.json",
+					"receipt_sha256": "1ff8b930a0501ecd2fa23489cf52ec933d7f0c206d6fc73029df01bb4928258c",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -126895,6 +127010,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "ab95aab1a604358d89c5335a7da383068dd0fa6f45e7ed9d6d3e90c351b3786d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-vi.json",
+							"receipt_sha256": "861c488c5176079a41a305c6c05b0376e01a486cdb56d5554a8fc3ff4e914e25",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -127042,13 +127180,13 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.hub.pages",
-			"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
-			"target_sha256": "99562a0ad1962b55c39da4bb53586124f6cbba66f7f4adac93d4cfdfc8b8eb10",
+			"source_sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d",
+			"target_sha256": "422d409525dbb2abd9b4111a5b0becd729e8db4f2c3f93411e78add525616742",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-12",
-				"note": "Teams-first Hub delta: 8 keys. Translator 11447919fc8b; earlier work retained in superseded entries."
+				"note": "Six new Hub messages by translator 5b603816655a. Prior eight by 11447919fc8b, audited separately."
 			},
 			"auditors": [
 				{
@@ -127056,16 +127194,16 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-12",
 					"result": "clean",
-					"instance": "teams-first-hub-a5cf022e177e-zh-CN",
+					"instance": "teams-first-hub-be029d638a74-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-zh-CN.json",
-					"receipt_sha256": "eea9a5f22a20e30bcc3eab6ee65f75040decd6e3feb38038f7475177f0d71d99",
-					"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
+					"receipt": "i18n/receipts/teams-first-hub-be029d638a74-zh-CN.json",
+					"receipt_sha256": "79f19a99244ea137abf6048f01a9519355ca2532dceb8153f36d90ad7c27d899",
+					"scope": "Agent Hub add and recovery messages, six keys. Prior unchanged keys covered by superseded evidence."
 				}
 			],
 			"status": "audited",
@@ -127240,6 +127378,29 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
 							"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4a9f18400ea387509e4a95973a9cf545ff977d2845293abd4de0a16ad9c50ca4",
+					"target_sha256": "99562a0ad1962b55c39da4bb53586124f6cbba66f7f4adac93d4cfdfc8b8eb10",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-12",
+							"result": "clean",
+							"instance": "teams-first-hub-a5cf022e177e-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/teams-first-hub-a5cf022e177e-zh-CN.json",
+							"receipt_sha256": "eea9a5f22a20e30bcc3eab6ee65f75040decd6e3feb38038f7475177f0d71d99",
+							"scope": "Agent Hub: seven new controls and one revised status, 8 keys."
 						}
 					],
 					"status": "audited"

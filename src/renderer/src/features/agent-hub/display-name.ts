@@ -31,7 +31,7 @@
  * for a reader to have chosen instead. This surface therefore paints the derived
  * form for EVERY published key — teams and agents alike, which is why one helper
  * serves both — and keeps the KEY where the surface addresses it by name (the
- * pull's own reporting and the brief's header name the document the hub holds).
+ * rename notices quote the exact identifiers a reader may need to look up).
  *
  * ## What "by name" means, because it is narrower than it looks
  *
@@ -42,11 +42,9 @@
  * convention the catalogue does not have. It does NOT survive in the prose about
  * a NAME — an alert, a confirmation or a button's accessible name paints the
  * derived form, or one row reads two ways on one screen (design round 1 asked
- * for this explicitly; agent review round 1, m4). What is NOT such a site is the
- * PULL's own reporting: `team-pull-report.ts` and the download mutation quote the
- * name the local registry STORED, which is the hub's own spelling and the thing a
- * reader may need to match against `lop teams list` (agent review round 2, m2
- * added the boundary, after this paragraph claimed the toasts too).
+ * for this explicitly; agent review round 1, m4). An ordinary Add confirms the
+ * display name of the team the registry stored. A rename or collision still
+ * quotes both exact spellings for comparison with `lop teams list`.
  */
 
 /**

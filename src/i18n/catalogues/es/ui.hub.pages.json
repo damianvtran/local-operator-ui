@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "Buscar equipos por nombre, rol o tarea",
 	"ui.hub.pages.teams.add": "Añadir equipo",
 	"ui.hub.pages.teams.add_named": "Añadir equipo: {name}",
+	"ui.hub.pages.teams.sign_in": "Inicia sesión en este dispositivo para añadir un equipo.",
+	"ui.hub.pages.teams.add_sign_in": "No has iniciado sesión en este dispositivo. Inicia sesión y vuelve a añadir el equipo.",
+	"ui.hub.pages.teams.add_failed": "No se pudo añadir el equipo.",
+	"ui.hub.pages.teams.adding": "Añadiendo…",
+	"ui.hub.pages.teams.added": "Se añadió el equipo “{name}”.",
+	"ui.hub.pages.teams.page_only": "La búsqueda se limita a los equipos de esta página.",
 	"ui.hub.pages.agent.preview": "Vista previa del agente “{name}”",
 	"ui.hub.pages.agent.details": "Todos los detalles"
 }

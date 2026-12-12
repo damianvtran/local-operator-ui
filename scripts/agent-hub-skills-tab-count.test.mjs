@@ -606,6 +606,11 @@ test("without the hub_skills capability there is no tab and no catalogue read", 
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		});
 		assert.equal(
+			tab(mounted.dom, "teams").getAttribute("aria-selected"),
+			"true",
+			"a cold start without Skills still opens Teams",
+		);
+		assert.equal(
 			tab(mounted.dom, "skills"),
 			null,
 			"a backend without the capability gets no Skills tab",

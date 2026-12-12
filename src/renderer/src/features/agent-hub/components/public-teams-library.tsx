@@ -26,19 +26,10 @@ import {
 } from "../hooks/use-public-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { publicHubFailureMessage } from "../public-hub-failure";
-import {
-	DirectoryRow,
-	DirectorySearch,
-	DirectorySummary,
-} from "./hub-directory";
+import { DirectorySearch, featuredGrid, galleryGrid } from "./hub-directory";
 import { HubPager } from "./hub-pager";
-import {
-	memberCount,
-	slotList,
-	teamAuthor,
-	teamVersion,
-} from "./org-team-summary";
 import { matchingTeams, publicTeamGroups } from "./team-directory";
+import { TeamGalleryItem } from "./team-gallery-item";
 
 /**
  * The treatment actions a PULL can honour, and nothing else.
@@ -160,38 +151,15 @@ export const PublicTeamsLibrary: FC<{
 		);
 	}, [pull.error, failedTeamId, teams, locale]);
 
-	/*
-	 * WHAT A FAILED PULL SAYS.
-	 *
-	 * The coded treatment comes first: it names the step and carries the control
-	 * that repairs it. A CREDENTIAL REFUSAL has no coded treatment on this route —
-	 * the local server answers a prose 401 when it holds no Radient credential, so
-	 * `isPublicationError` is false and the surface used to render a dead-end
-	 * sentence with no remedy at all, while this component's own docstring claimed
-	 * it named the sign-in (QA round 1, Q2). The act belongs to the surface, which
-	 * is why the shared remedy table leaves `unauthorized` empty; the sentence here
-	 * supplies it, and the page's own "Sign in to Radient" line above is the
-	 * affordance it points at. The bare sentence is the last resort, for a failure
-	 * this surface cannot classify.
-	 */
+	// A prose 401 is the local device's credential check, not a hub refusal.
+	// Give it a real Settings action here even if the banner is no longer shown.
+	const needsSignIn =
+		!pullTreatment && backendErrorKind(pull.error) === "unauthorized";
 	const pullFailureBody =
 		pullTreatment?.body ??
-		(backendErrorKind(pull.error) === "unauthorized"
-			? /*
-				 * THE ACTOR IS THIS MACHINE, not the hub (QA round 2, Q1). The 401 comes
-				 * from the LOCAL server: `_org_radient_credentials` refuses before any hub
-				 * call is made (its own docstring: "a refusal that never touches the hub
-				 * never constructs one"), so a sentence blaming the hub would attribute a
-				 * decision to a machine that was never asked.
-				 *
-				 * The remedy points at the page's own sign-in affordance rather than at the
-				 * backend's canonical `lop login radient` line, which the sibling roster
-				 * renders verbatim from `pull.error.message` — a deliberate divergence,
-				 * because a reader of this window can act on the settings page and not on a
-				 * CLI.
-				 */
-				t("ui.hub.teams.public.pull_no_signin")
-			: t("ui.hub.teams.public.pull_failed"));
+		(needsSignIn
+			? t("ui.hub.pages.teams.add_sign_in")
+			: t("ui.hub.pages.teams.add_failed"));
 
 	const [reauthenticating, setReauthenticating] = useState(false);
 	const runTreatmentAction = (action: PublicationAction, team: HubTeamRow) => {
@@ -253,7 +221,7 @@ export const PublicTeamsLibrary: FC<{
 				/>
 				{pagination && pagination.totalPages > 1 && (
 					<span className="text-meta text-ink-dim">
-						{t("ui.hub.skills.search_loaded")}
+						{t("ui.hub.pages.teams.page_only")}
 					</span>
 				)}
 			</div>
@@ -263,7 +231,7 @@ export const PublicTeamsLibrary: FC<{
 					data-testid="agent-hub-public-teams-signed-out"
 				>
 					<span className="text-meta text-ink-dim">
-						{t("ui.hub.teams.public.sign_in_hint")}
+						{t("ui.hub.pages.teams.sign_in")}
 					</span>
 					<Button variant="tonal" size="sm" onClick={onOpenSettings}>
 						{t("ui.hub.teams.public.open_settings")}
@@ -326,44 +294,65 @@ export const PublicTeamsLibrary: FC<{
 					{visibleCount > 0 && (
 						<p
 							aria-live="polite"
-							className={query ? "mb-3 text-meta text-ink-dim" : "sr-only"}
+							className="min-h-[1lh] text-meta text-ink-dim"
 							data-testid="agent-hub-public-teams-status"
 						>
-							{query
-								? t("ui.hub.teams.public.match_line", {
-										visible: String(visibleCount),
-										total: teams.length,
-										query,
-									})
-								: t("ui.hub.pages.status.count.teams", {
-										count: totalRecords,
-										scope: t("ui.hub.pages.status.scope.public"),
-									})}
+							<span className={query ? undefined : "sr-only"}>
+								{query
+									? t("ui.hub.teams.public.match_line", {
+											visible: String(visibleCount),
+											total: teams.length,
+											query,
+										})
+									: t("ui.hub.pages.status.count.teams", {
+											count: totalRecords,
+											scope: t("ui.hub.pages.status.scope.public"),
+										})}
+							</span>
 						</p>
 					)}
 					{visibleCount === 0 ? (
 						<output
-							className="max-w-2xl text-body-sm text-ink-muted"
+							className="flex max-w-2xl flex-wrap items-center gap-2 text-body-sm text-ink-muted"
 							data-testid="agent-hub-public-teams-search-miss"
 						>
 							{t("ui.hub.teams.public.search_miss", {
 								query: searchText.trim(),
 							})}
+							<Button
+								size="sm"
+								variant="tonal"
+								onClick={() => handleSearchChange("")}
+							>
+								{t("ui.hub.pages.clear.search")}
+							</Button>
 						</output>
 					) : (
 						groups.map(
 							({ heading, rows }) =>
 								rows.length > 0 && (
-									<div className="[&+div]:mt-5" key={heading}>
+									<div className="[&+div]:mt-6" key={heading}>
 										{groups[0].rows.length > 0 && (
-											<h3 className="px-2 py-1 font-medium text-heading text-ink">
+											<h3 className="pb-2 font-semibold text-title text-ink">
 												{t(heading)}
 											</h3>
 										)}
-										<ul>
+										<ul
+											className={
+												heading === "ui.hub.pages.teams.recommended"
+													? featuredGrid
+													: galleryGrid
+											}
+										>
 											{rows.map((team) => (
 												<PublicTeamRow
 													key={team.id}
+													featured={
+														heading === "ui.hub.pages.teams.recommended"
+													}
+													openSettings={
+														needsSignIn ? onOpenSettings : undefined
+													}
 													team={team}
 													pulling={pullingTeamId === team.id}
 													pullPending={pull.isPending}
@@ -408,6 +397,8 @@ export const PublicTeamsLibrary: FC<{
 
 const PublicTeamRow: FC<{
 	team: HubTeamRow;
+	featured: boolean;
+	openSettings?: () => void;
 	pulling: boolean;
 	pullPending: boolean;
 	onPull: (team: HubTeamRow) => void;
@@ -422,6 +413,8 @@ const PublicTeamRow: FC<{
 	pullButtonRef: (element: HTMLButtonElement | null) => void;
 }> = ({
 	team,
+	featured,
+	openSettings,
 	pulling,
 	pullPending,
 	onPull,
@@ -437,110 +430,74 @@ const PublicTeamRow: FC<{
 	const [open, setOpen] = useState(false);
 	const detail = usePublicTeamQuery({ teamId: open ? team.id : undefined });
 	const displayName = hubDisplayName(team.name);
-	const version = teamVersion(team);
-	const author = teamAuthor(team);
-	const manager = team.manager?.trim();
-	const count = memberCount(team);
-	const description = (team.description ?? "").trim();
-
 	return (
-		<li data-testid="agent-hub-public-team" data-team-name={team.name}>
-			<DirectoryRow
-				open={open}
-				onOpenChange={setOpen}
-				triggerLabel={t("ui.hub.teams.brief.trigger_aria", {
-					name: displayName,
-				})}
-				summary={
-					<DirectorySummary
-						name={displayName}
-						byline={author}
-						open={open}
-						description={description || t("ui.hub.teams.no_description")}
+		<li
+			data-testid="agent-hub-public-team"
+			data-team-name={team.name}
+			className="min-w-0"
+		>
+			<TeamGalleryItem
+				team={team}
+				featured={featured}
+				onPreview={setOpen}
+				actions={
+					<Button
+						ref={pullButtonRef}
+						variant="tonal"
+						size="sm"
+						onClick={() => onPull(team)}
+						disabled={pullPending}
+						aria-busy={pulling}
+						aria-label={t("ui.hub.pages.teams.add_named", {
+							name: displayName,
+						})}
 					>
-						<span className="text-meta text-ink-dim">
-							{manager && (
-								<>
-									{manager === "manager" ? (
-										t("ui.hub.teams.manager")
-									) : (
-										<>
-											{t("ui.hub.teams.manager_label")} <bdi>{manager}</bdi>
-										</>
-									)}
-									<span aria-hidden="true" className="mx-1.5">
-										·
-									</span>
-								</>
-							)}
-							{team.members.length === 0 ? (
-								t("ui.hub.teams.no_members")
-							) : (
-								<>
-									{t("ui.hub.teams.member_count", { count })} {slotList(team)}
-								</>
-							)}
-						</span>
-					</DirectorySummary>
+						{pulling
+							? t("ui.hub.pages.teams.adding")
+							: t("ui.hub.pages.teams.add")}
+					</Button>
 				}
-				trailing={
-					<div className="flex min-w-0 flex-col items-end gap-2">
-						<Button
-							ref={pullButtonRef}
-							variant="tonal"
-							size="sm"
-							onClick={() => onPull(team)}
-							disabled={pullPending}
-							aria-label={t("ui.hub.pages.teams.add_named", {
-								name: displayName,
-							})}
+				feedback={
+					failed && (
+						<div
+							className="flex w-full flex-col items-start gap-1 text-start"
+							data-testid="agent-hub-public-team-pull-error"
 						>
-							{pulling
-								? t("ui.hub.teams.pulling")
-								: t("ui.hub.pages.teams.add")}
-						</Button>
-						{failed && (
-							<div
-								className="flex max-w-56 flex-col items-end gap-1"
-								data-testid="agent-hub-public-team-pull-error"
-							>
-								<output className="text-end text-meta text-danger">
-									{failureBody}
-								</output>
-								{treatment?.actions
-									.filter((action) => PULL_ACTIONS.includes(action))
-									.map((action) => (
-										<Button
-											key={action}
-											variant="primary"
-											size="sm"
-											onClick={() => onTreatmentAction(action, team)}
-										>
-											{PUBLICATION_ACTION_LABEL[action]}
-										</Button>
-									))}
-								{reauthenticating && (
-									<div data-testid="agent-hub-public-team-pull-reauth">
-										<RadientAuthButtons
-											titleText={PUBLICATION_ACTION_LABEL["sign-in"]}
-											descriptionText=""
-											onSignInSuccess={onReauthenticated}
-										/>
-									</div>
-								)}
-							</div>
-						)}
-					</div>
+							<output className="text-body-sm text-danger">
+								{failureBody}
+							</output>
+							{openSettings && (
+								<Button size="sm" variant="tonal" onClick={openSettings}>
+									{t("ui.hub.teams.public.open_settings")}
+								</Button>
+							)}
+							{treatment?.actions
+								.filter((action) => PULL_ACTIONS.includes(action))
+								.map((action) => (
+									<Button
+										key={action}
+										variant="primary"
+										size="sm"
+										onClick={() => onTreatmentAction(action, team)}
+									>
+										{PUBLICATION_ACTION_LABEL[action]}
+									</Button>
+								))}
+							{reauthenticating && (
+								<div data-testid="agent-hub-public-team-pull-reauth">
+									<RadientAuthButtons
+										titleText={PUBLICATION_ACTION_LABEL["sign-in"]}
+										descriptionText=""
+										onSignInSuccess={onReauthenticated}
+									/>
+								</div>
+							)}
+						</div>
+					)
 				}
 			>
-				{version && (
-					<span className="text-ink-dim text-meta">
-						{/* i18n: ignore version prefix - "v" + a version number is a technical token, not copy */}
-						v{version}
-					</span>
-				)}
 				<TeamBrief detail={detail} />
-			</DirectoryRow>
+			</TeamGalleryItem>
 		</li>
 	);
 };
@@ -597,38 +554,6 @@ const TeamBrief: FC<{
 			className="flex max-w-3xl flex-col gap-3 text-body-sm"
 			data-testid="agent-hub-public-team-brief"
 		>
-			<div className="flex flex-col gap-1">
-				<p className="text-ink-dim text-meta">
-					{t("ui.hub.teams.brief.roster")}
-				</p>
-				<ul className="flex flex-wrap gap-x-4 gap-y-1">
-					{team.manager?.trim() ? (
-						<li className="flex items-baseline gap-1.5">
-							<span className="text-body-sm text-ink-muted">
-								{team.manager.trim()}
-							</span>
-							<span className="text-ink-dim text-meta">
-								{t("ui.hub.teams.manager")}
-							</span>
-						</li>
-					) : null}
-					{team.members.length === 0 ? (
-						<li className="text-ink-dim">{t("ui.hub.teams.no_members")}</li>
-					) : (
-						team.members.map((slot) => (
-							<li
-								key={`${slot.kind}:${slot.role}`}
-								className="flex items-baseline gap-1.5"
-							>
-								<span className="text-body-sm text-ink-muted">
-									{slot.count > 1 ? `${slot.role} ×${slot.count}` : slot.role}
-								</span>
-								<span className="text-ink-dim text-meta">{slot.kind}</span>
-							</li>
-						))
-					)}
-				</ul>
-			</div>
 			<div className="flex flex-col gap-1">
 				<p className="text-ink-dim text-meta">
 					{t("ui.hub.teams.brief.collaboration")}

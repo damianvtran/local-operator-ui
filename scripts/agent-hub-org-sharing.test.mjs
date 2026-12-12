@@ -1014,7 +1014,12 @@ test("a pulled team's report reads `invalid_name` as the boolean the wire sends"
 		invalid_name: false,
 	});
 	assert.equal(plain.level, "success");
-	assert.match(plain.message, /Pulled team "Incident response"\./);
+	assert.equal(plain.message, "Added Incident response.");
+	assert.equal(
+		describePulledTeam({ name: "software-development" }, "requested").message,
+		"Added Software Development.",
+		"display the stored name, not the requested key",
+	);
 
 	// `true` with the published name on `renamed_from`: the spelling was adjusted,
 	// and the name to quote is the published one because the flag carries none.
@@ -1055,7 +1060,7 @@ test("a pulled team's report reads `invalid_name` as the boolean the wire sends"
 	assert.doesNotThrow(() => describePulledTeam(undefined, "Requested"));
 	assert.equal(
 		describePulledTeam(undefined, "Requested").message,
-		'Pulled team "Requested".',
+		"Added Requested.",
 	);
 });
 
@@ -1459,7 +1464,7 @@ test("the shipped pull hook toasts the real responses and crashes on neither", a
 					"success",
 					`${label}: an unchanged name is a success`,
 				);
-				assert.match(message, /Inbox-Triage/);
+				assert.equal(message, "Added Inbox Triage.");
 			}
 		} finally {
 			await mounted.teardown();

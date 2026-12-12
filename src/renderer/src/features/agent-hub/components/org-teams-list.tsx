@@ -14,32 +14,18 @@ import {
 	AlertTitle,
 	Button,
 	Skeleton,
-	Tooltip,
 } from "@shared/components/ui";
-import { TEXT_SURFACE_PROPS } from "@shared/components/ui/text-surface";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { cn } from "@shared/lib/utils";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { hubDisplayName } from "../display-name";
 import { useOrgTeamsQuery } from "../hooks/use-org-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { orgRefusalFromError } from "../org-access";
-import { DirectoryRow, DirectorySearch } from "./hub-directory";
-import {
-	type TeamRecency,
-	announcedDescription,
-	kindLabel,
-	memberCount,
-	slotList,
-	teamAuthor,
-	teamDates,
-	teamDescription,
-	teamRecency,
-	teamVersion,
-} from "./org-team-summary";
+import { DirectorySearch, galleryGrid } from "./hub-directory";
 import { matchingTeams } from "./team-directory";
+import { TeamGalleryItem } from "./team-gallery-item";
 
 /**
  * The treatment actions this surface can HONOUR, and nothing else.
@@ -124,23 +110,7 @@ export const OrgTeamsList: React.FC<{
 	}, [pull.isPending]);
 	/** Whether the shared re-sign-in panel is open in place of the action row. */
 	const [reauthenticating, setReauthenticating] = useState(false);
-	/**
-	 * The rows that are open, by team id. A SET, not one id: comparing two rosters
-	 * is a real use of this list, so opening a row never closes another. Expanding
-	 * is client-only - it reveals fields `org_teams.list` already returned - so it
-	 * costs no read; the brief (`instructions`) is detail-only and deliberately NOT
-	 * fetched here.
-	 */
-	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
-		() => new Set(),
-	);
-	const setExpanded = (teamId: string, open: boolean) =>
-		setExpandedIds((current) => {
-			const next = new Set(current);
-			if (open) next.add(teamId);
-			else next.delete(teamId);
-			return next;
-		});
+	const searchRef = useRef<HTMLInputElement>(null);
 	const [search, setSearch] = useState("");
 	const visibleTeams = matchingTeams(teams, search);
 
@@ -224,6 +194,7 @@ export const OrgTeamsList: React.FC<{
 		>
 			<div className="mb-3 flex">
 				<DirectorySearch
+					inputRef={searchRef}
 					value={search}
 					onChange={(event) => setSearch(event.target.value)}
 					placeholder={t("ui.hub.pages.teams.search")}
@@ -373,22 +344,25 @@ export const OrgTeamsList: React.FC<{
 				visibleTeams.length === 0 && (
 					<output className="text-body-sm text-ink-muted">
 						{t("ui.hub.teams.public.search_miss", { query: search.trim() })}
+						<Button
+							variant="tonal"
+							size="sm"
+							onClick={() => {
+								setSearch("");
+								searchRef.current?.focus();
+							}}
+						>
+							{t("ui.hub.pages.clear.search")}
+						</Button>
 					</output>
 				)}
 			{!isLoading && !isError && visibleTeams.length > 0 && (
-				<ul>
+				<ul className={galleryGrid}>
 					{visibleTeams.map((team) => (
-						<li key={team.id}>
-							<DirectoryRow
-								open={expandedIds.has(team.id)}
-								onOpenChange={(open) => setExpanded(team.id, open)}
-								summary={
-									<TeamSummary
-										team={team}
-										expanded={expandedIds.has(team.id)}
-									/>
-								}
-								trailing={
+						<li key={team.id} className="min-w-0">
+							<TeamGalleryItem
+								team={team}
+								actions={
 									<Button
 										ref={(node) => {
 											if (node) pullButtons.current.set(team.id, node);
@@ -398,6 +372,7 @@ export const OrgTeamsList: React.FC<{
 										size="sm"
 										onClick={() => handlePull(team)}
 										disabled={pull.isPending}
+										aria-busy={pullingTeamId === team.id}
 										/*
 										 * The accessible name is a sentence this surface writes about the team, so
 										 * it paints the derived form like every other one (agent review round 1,
@@ -408,66 +383,71 @@ export const OrgTeamsList: React.FC<{
 										})}
 									>
 										{pullingTeamId === team.id
-											? t("ui.hub.teams.pulling")
+											? t("ui.hub.pages.teams.adding")
 											: t("ui.hub.pages.teams.add")}
 									</Button>
 								}
-							>
-								<TeamDetails team={team} />
-							</DirectoryRow>
-							{failedTeamId === team.id && (
-								/*
-								 * `<output>` rather than a `div` with `role="status"`: the element carries
-								 * the role itself. The sentence is the treatment's when the refusal was
-								 * CODED — which is what gives `team_not_found` its body and its refresh
-								 * control — and the transport's own otherwise.
-								 */
-								<div
-									className="mt-1 flex flex-col items-start gap-1 ps-5"
-									data-testid="org-team-pull-error"
-								>
-									<output className="text-meta text-danger">
-										{pullTreatment?.body ??
-											pull.error?.message ??
-											t("ui.hub.teams.pull_failed", {
-												name: hubDisplayName(team.name),
-											})}
-									</output>
-									{pullTreatment?.actions
-										.filter((action) => ROSTER_ACTIONS.includes(action))
-										.map((action) => (
-											<Button
-												key={action}
-												variant={
-													action === "open-console" ? "secondary" : "primary"
-												}
-												size="sm"
-												onClick={() => runTreatmentAction(action, team)}
-											>
-												{PUBLICATION_ACTION_LABEL[action]}
-											</Button>
-										))}
-									{reauthenticating && (
+								feedback={
+									failedTeamId === team.id && (
 										/*
-										 * The `hub_unauthorized` remedy, and the same control the publish
-										 * dialog reveals for it: the credential the hub refused is replaced
-										 * by re-running the Radient sign-in, and the roster has no other
-										 * surface that can do it.
+										 * `<output>` rather than a `div` with `role="status"`: the element carries
+										 * the role itself. The sentence is the treatment's when the refusal was
+										 * CODED — which is what gives `team_not_found` its body and its refresh
+										 * control — and the transport's own otherwise.
 										 */
-										<div className="mt-1" data-testid="org-team-pull-reauth">
-											<RadientAuthButtons
-												titleText={PUBLICATION_ACTION_LABEL["sign-in"]}
-												descriptionText=""
-												onSignInSuccess={() => {
-													setReauthenticating(false);
-													setFailedTeamId(null);
-													void refetch();
-												}}
-											/>
+										<div
+											className="flex w-full flex-col items-start gap-1 text-start"
+											data-testid="org-team-pull-error"
+										>
+											<output className="text-meta text-danger">
+												{pullTreatment?.body ??
+													pull.error?.message ??
+													t("ui.hub.teams.pull_failed", {
+														name: hubDisplayName(team.name),
+													})}
+											</output>
+											{pullTreatment?.actions
+												.filter((action) => ROSTER_ACTIONS.includes(action))
+												.map((action) => (
+													<Button
+														key={action}
+														variant={
+															action === "open-console"
+																? "secondary"
+																: "primary"
+														}
+														size="sm"
+														onClick={() => runTreatmentAction(action, team)}
+													>
+														{PUBLICATION_ACTION_LABEL[action]}
+													</Button>
+												))}
+											{reauthenticating && (
+												/*
+												 * The `hub_unauthorized` remedy, and the same control the publish
+												 * dialog reveals for it: the credential the hub refused is replaced
+												 * by re-running the Radient sign-in, and the roster has no other
+												 * surface that can do it.
+												 */
+												<div
+													className="mt-1"
+													data-testid="org-team-pull-reauth"
+												>
+													<RadientAuthButtons
+														titleText={PUBLICATION_ACTION_LABEL["sign-in"]}
+														descriptionText=""
+														onSignInSuccess={() => {
+															setReauthenticating(false);
+															setFailedTeamId(null);
+															void refetch();
+														}}
+													/>
+												</div>
+											)}
 										</div>
-									)}
-								</div>
-							)}
+									)
+								}
+							/>
 						</li>
 					))}
 				</ul>
@@ -476,280 +456,7 @@ export const OrgTeamsList: React.FC<{
 	);
 };
 
-/**
- * One provenance / composition separator.
- *
- * The dot is decorative, so it is hidden from the accessible name - and the
- * name then ran the segments together ("lead-screener4 members", "Ana
- * Perezupdated"), which a screen reader speaks as one word. The sr-only comma is
- * the pause the dot stood for; it is taken out of flow, so it cannot change the
- * line's width or its truncation.
- */
-const Dot = () => (
-	<>
-		<span aria-hidden="true" className="mx-1.5">
-			·
-		</span>
-		<span className="sr-only">, </span>
-	</>
-);
-
-/**
- * The composition line: `Manager: {manager} · {N} member(s): {slots}`.
- *
- * The manager and the count come first so they survive the ellipsis; the slot
- * list is the elastic tail, and the whole list is one click away. The manager is
- * NOT counted in N and a member whose role equals the manager string is NOT
- * deduplicated: the hub does not validate references (design §11 O-6), and
- * guessing is worse than showing. Labels are `ink-dim`, values `ink-muted`.
- */
-const TeamComposition = ({ team }: { team: HubTeam }) => {
-	// `t()` reads the active locale per call; this is what repaints the line.
-	useI18nLocale();
-	const manager = team.manager?.trim();
-	const count = memberCount(team);
-	return (
-		<span className="block truncate text-meta">
-			{manager ? (
-				<>
-					<span className="text-ink-dim">
-						{t("ui.hub.teams.manager_label")}
-					</span>{" "}
-					<span className="text-ink-muted">{manager}</span>
-				</>
-			) : null}
-			{manager ? <Dot /> : null}
-			{team.members.length === 0 ? (
-				<span className="text-ink-dim">{t("ui.hub.teams.no_members")}</span>
-			) : (
-				<>
-					<span className="text-ink-dim">
-						{t("ui.hub.teams.member_count", { count })}
-					</span>{" "}
-					<span className="text-ink-muted">{slotList(team)}</span>
-				</>
-			)}
-		</span>
-	);
-};
-
-/**
- * `{project} · {author} · updated {relative}`, the quietest line: context, not
- * content. Every segment is omitted when it is missing (never a placeholder, never
- * an email), and a line with nothing left is not rendered at all.
- */
-export const TeamProvenance = ({ team }: { team: HubTeam }) => {
-	useI18nLocale();
-	const project = team.project?.trim();
-	const author = teamAuthor(team);
-	const recency: TeamRecency | null = teamRecency(team);
-	const segments: { key: string; node: ReactNode }[] = [];
-	if (project) segments.push({ key: "project", node: project });
-	if (author) segments.push({ key: "author", node: author });
-	if (recency) {
-		segments.push({
-			key: "recency",
-			node: (
-				/*
-				 * ONE SENTENCE, so a language that puts its verb after the time can. The
-				 * prefix used to be concatenated (`{label} {when}`), which pinned English
-				 * order and shipped `updated il y a 2 jours` / `updated 2 دن پہلے` in seven
-				 * locales. The element is still `<time>`: `dateTime` carries the machine
-				 * value for assistive tech and for a copy, while the visible text is the
-				 * catalogue's whole phrase (there is no way to keep the verb outside the
-				 * element and still let the target language reorder it).
-				 */
-				<Tooltip content={recency.exact}>
-					<time dateTime={recency.iso}>
-						{recency.label === "updated"
-							? t("ui.hub.teams.recency.updated", { when: recency.when })
-							: t("ui.hub.teams.recency.created", { when: recency.when })}
-					</time>
-				</Tooltip>
-			),
-		});
-	}
-	if (segments.length === 0) return null;
-	return (
-		<span className="block truncate text-ink-dim text-meta">
-			{segments.map((segment, index) => (
-				<span key={segment.key}>
-					{index > 0 ? <Dot /> : null}
-					{segment.node}
-				</span>
-			))}
-		</span>
-	);
-};
-
-/** Keep the whole description selectable on expansion, even for unbroken tokens. */
-const TeamSummary = ({
-	team,
-	expanded,
-}: { team: HubTeam; expanded: boolean }) => {
-	// `t()` is read per render; the subscription repaints on a locale change.
-	useI18nLocale();
-	const description = teamDescription(team);
-	const version = teamVersion(team);
-	return (
-		<span className="flex min-w-0 flex-col">
-			<span className="flex min-w-0 items-baseline">
-				<span className="font-medium text-body text-ink">
-					{/*
-					 * The display name rule, shared with the public catalogue and the agent
-					 * cards: a published team's `name` is a lowercase KEY, and painting the
-					 * raw key here while the public view paints its display form would let
-					 * one team read two ways a tab apart.
-					 */}
-					{hubDisplayName(team.name)}
-				</span>
-				{version ? (
-					<span className="ms-2 shrink-0 text-ink-dim text-meta">
-						{/* i18n: ignore version prefix - "v" + a version number is a technical token, not copy */}
-						v{version}
-					</span>
-				) : null}
-			</span>
-			{description ? (
-				<>
-					{/*
-					 * The visible description is `aria-hidden` and its text is announced
-					 * from the bounded copy below: the element carries the WHOLE string
-					 * even when two clamped lines are what is on screen, so the trigger's
-					 * name ran to 3,095 characters on the long row (UX round 1, U6). The
-					 * copy is sr-only, so it changes no pixel and no truncation.
-					 */}
-					<span
-						{...TEXT_SURFACE_PROPS}
-						aria-hidden="true"
-						className={cn(
-							"mt-1 select-text break-words text-body-sm text-ink-muted",
-							expanded ? "whitespace-pre-line" : "line-clamp-2",
-						)}
-					>
-						{description}
-					</span>
-					{/*
-					 * Q2 (QA round 2): `innerText` for this row now carries the description
-					 * TWICE - once from the visible `aria-hidden` element and once from this
-					 * copy - so an assertion written against `innerText` measures the
-					 * duplication rather than the announcement. Target the accessible name
-					 * (the text with `aria-hidden` subtrees removed, as
-					 * `scripts/org-teams-summary.test.mjs` does) or this element itself.
-					 */}
-					<span className="sr-only">
-						{announcedDescription(description, expanded)}
-					</span>
-				</>
-			) : (
-				<span className="mt-1 text-body-sm text-ink-dim">
-					{t("ui.hub.teams.no_description")}
-				</span>
-			)}
-			<span className="mt-1 flex min-w-0 flex-col">
-				<TeamComposition team={team} />
-				<TeamProvenance team={team} />
-			</span>
-		</span>
-	);
-};
-
-/**
- * What opening a row adds: the whole roster with each slot's kind, and the exact
- * dates the relative time was rounded from. Nothing else - in particular NOT the
- * `instructions` brief, which is detail-only (one `org_team.get` per team), the
- * wrong thing to skim before a pull, and would give every row a loading and an
- * error state of its own.
- *
- * ## Why it carries a label and its own air
- *
- * Without them the block read as a fifth summary line: the slot list repeated L3
- * in the same grammar, 8px under it (UX round 1, U8/U9). The `Members` label makes
- * it a block with a statement of its own, and the two `mt-1` steps - this block's
- * and the primitive's content wrapper's - open the gap: MEASURED 8.0px box-to-box
- * from L4, 9.4px text-to-text (an earlier draft of this comment said "12px", the
- * ramp step that was intended rather than the number on screen, and a later one
- * credited the primitive's `gap-2`, which is not in that distance at all: `gap-2`
- * sits BETWEEN the blocks this body renders, the roster and the dates line, and
- * there is no gap between the trigger box and the roster block; design round 2,
- * D6, corrected in the scoped confirm). No rule was added: § 2's boundary test
- * says one would earn nothing here.
- *
- * ## The one repeat, and why it survives
- *
- * `No members` is stated by L3 already, so the body omits it whenever it has
- * something else to carry (the dates line, or a manager to list). It is kept only
- * for the row that has no manager, no members AND no dates: there the disclosure
- * would otherwise open onto nothing at all, and a chevron that reveals an empty
- * box is worse than the repetition. The label makes it the block's own statement
- * rather than a fifth summary line.
- */
-const TeamDetails = ({ team }: { team: HubTeam }) => {
-	useI18nLocale();
-	const manager = team.manager?.trim();
-	const dates = teamDates(team);
-	const dateParts = [
-		dates.created
-			? t("ui.hub.teams.detail.created", { date: dates.created })
-			: null,
-		dates.updated
-			? t("ui.hub.teams.detail.updated", { date: dates.updated })
-			: null,
-	].filter((part) => part !== null);
-	const hasRoster = Boolean(manager) || team.members.length > 0;
-	return (
-		<div className="mt-1 flex flex-col gap-2">
-			{hasRoster || dateParts.length === 0 ? (
-				<div className="flex flex-col gap-1">
-					<p className="text-ink-dim text-meta">{t("ui.hub.teams.members")}</p>
-					<ul className="flex flex-col gap-0.5">
-						{manager ? (
-							<li className="flex items-baseline gap-1.5">
-								{/* `ink-muted`, not `ink`: a member outshouted the description it belongs to (design round 1, D1). */}
-								<span className="text-body-sm text-ink-muted">{manager}</span>
-								<span className="text-ink-dim text-meta">
-									{t("ui.hub.teams.manager")}
-								</span>
-							</li>
-						) : null}
-						{team.members.map((slot) => (
-							<li
-								key={`${slot.kind}:${slot.role}`}
-								className="flex items-baseline gap-1.5"
-							>
-								<span className="text-body-sm text-ink-muted">{slot.role}</span>
-								<span className="text-ink-dim text-meta">
-									{kindLabel(slot.kind)}
-								</span>
-								{slot.count > 1 ? (
-									<span className="text-ink-dim text-meta tabular-nums">
-										×{slot.count}
-									</span>
-								) : null}
-							</li>
-						))}
-						{!hasRoster ? (
-							<li className="text-ink-dim text-meta">
-								{t("ui.hub.teams.no_members")}
-							</li>
-						) : null}
-					</ul>
-				</div>
-			) : null}
-			{dateParts.length > 0 ? (
-				<p className="text-ink-dim text-meta">{dateParts.join(" · ")}</p>
-			) : null}
-		</div>
-	);
-};
-
-/**
- * One skeleton row: align the inset with DirectoryRow, plus the chevron
- * gutter (`ps-5`, 14px glyph + 6px gap) and lines whose heights are the settled
- * lines' own (`h-[1lh]` on the same type-size token, so the line box is the real
- * one and not a number kept in step by hand). Description is two bars, the meta
- * line one; the provenance line the settled row also has is the second meta bar.
- */
+/** Match the gallery columns while the organization catalogue loads. */
 const TeamRowSkeleton = () => (
 	<div className="py-3 ps-7 pe-2" data-testid="org-team-skeleton-row">
 		<div className="flex h-[1lh] items-center text-body">

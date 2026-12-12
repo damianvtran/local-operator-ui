@@ -1,0 +1,65 @@
+{
+	"schema": 1,
+	"audit_id": "teams-first-hub-be029d638a74",
+	"audit_kind": "independent-namespace-delta-translation-audit",
+	"date": "2026-12-12",
+	"locale": "zh-CN",
+	"namespace": "ui.hub.pages",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "be029d638a74",
+		"instance": "teams-first-hub-be029d638a74-zh-CN",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"independent_from_translator_session": true
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "5b603816655a",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null
+	},
+	"worktree_base": "3ade472bd5f12549b26163fe723e9b3b6a46def4",
+	"scope": "Teams-first Hub delta from 3ade472bd5f1: six new team addition and page-search messages. The other 66 values are unchanged and not re-audited.",
+	"keys_audited": [
+		"ui.hub.pages.teams.sign_in",
+		"ui.hub.pages.teams.add_sign_in",
+		"ui.hub.pages.teams.add_failed",
+		"ui.hub.pages.teams.adding",
+		"ui.hub.pages.teams.added",
+		"ui.hub.pages.teams.page_only"
+	],
+	"input_hashes": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.hub.pages.json",
+			"sha256": "a216a2d8891c876bbcd3f68770ef0fa9f4a73d6c2779d6900b406dced8c3f43d"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.hub.pages.context.json",
+			"sha256": "17deff86215f9035ed5f5ea6b8692362b32bf0cee600a03b6d79e9d57b38c105"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/zh-CN/ui.hub.pages.json",
+			"sha256": "422d409525dbb2abd9b4111a5b0becd729e8db4f2c3f93411e78add525616742"
+		}
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"artifacts": [
+		{
+			"path": "i18n/receipts/teams-first-hub-be029d638a74-zh-CN.json",
+			"sha256": "79f19a99244ea137abf6048f01a9519355ca2532dceb8153f36d90ad7c27d899"
+		},
+		{
+			"path": "i18n/audits/evidence/desktop-teams-first-hub-3ade472bd5f1-translation.json",
+			"sha256": "d6ad6244f422ecaac1cebe826abbb27ca056b7a3def3c32f2d059f9645c96a77"
+		}
+	],
+	"note": "Independent language audit only. See receipt for style references, review notes and non-rendered width checks."
+}

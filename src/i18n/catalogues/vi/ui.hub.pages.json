@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "Tìm nhóm theo tên, vai trò hoặc nhiệm vụ",
 	"ui.hub.pages.teams.add": "Thêm nhóm",
 	"ui.hub.pages.teams.add_named": "Thêm nhóm “{name}”",
+	"ui.hub.pages.teams.sign_in": "Đăng nhập trên thiết bị này để thêm nhóm.",
+	"ui.hub.pages.teams.add_sign_in": "Bạn chưa đăng nhập trên thiết bị này. Đăng nhập rồi thử thêm nhóm lần nữa.",
+	"ui.hub.pages.teams.add_failed": "Không thêm được nhóm.",
+	"ui.hub.pages.teams.adding": "Đang thêm…",
+	"ui.hub.pages.teams.added": "Đã thêm nhóm “{name}”.",
+	"ui.hub.pages.teams.page_only": "Chỉ tìm trong các nhóm trên trang này.",
 	"ui.hub.pages.agent.preview": "Xem trước tác nhân “{name}”",
 	"ui.hub.pages.agent.details": "Xem chi tiết"
 }

@@ -45,6 +45,11 @@
  * The fixtures are the wire's SHAPE, verified against the live public endpoint;
  * the values in them are invented.
  */
+import type {
+	HubDirectionStatus,
+	HubLink,
+} from "@shared/api/local-operator/hub-links";
+import type { SkillPullResult } from "@shared/api/local-operator/hub-skill-adoption";
 import type { HubSkillRow } from "@shared/api/radient/skills-api";
 import type { HubTeamRow } from "@shared/api/radient/types";
 import { t } from "@shared/i18n";
@@ -59,6 +64,12 @@ import { AgentHubPage } from "./agent-hub-page";
 type BridgeRequest = {
 	op: string;
 	teamId?: string;
+	hubId?: string;
+	hubSource?: string;
+	localAlias?: string;
+	visibility?: string;
+	dryRun?: boolean;
+	confirm?: boolean;
 	tenantId?: string;
 	control?: {
 		operation?: string;
@@ -332,6 +343,13 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 	} = behaviour;
 	ledger.length = 0;
 
+	// Keep the read-back consistent with the write: the pull hook invalidates
+	// the inventory immediately after seeding it with the returned links.
+	const installedSkills = new Map<string, HubLink>();
+	const inventory = () => ({
+		links: [...installedSkills.values()],
+		unresolved: [],
+	});
 	let listCalls = 0;
 	let membershipCalls = 0;
 	const subscriptions = new Map(
@@ -357,6 +375,87 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 		const operation = request.control?.operation;
 		ledger.push(operation ?? request.op);
 
+		if (request.op === "hub.links") return ok(inventory());
+		if (request.op === "hub.skillPull") {
+			if (!signedIn || refusePull)
+				return { status: 401, body: { detail: "Unauthorized" } };
+			const row = publicSkills.find((skill) => skill.id === request.hubId);
+			if (
+				!row ||
+				request.visibility !== "public" ||
+				request.tenantId ||
+				!request.hubSource ||
+				request.localAlias !== row.name ||
+				request.dryRun ||
+				request.confirm
+			) {
+				return {
+					status: 400,
+					body: { detail: "Expected a direct public skill download." },
+				};
+			}
+			const direction: HubDirectionStatus = {
+				state: "up-to-date",
+				enabled: false,
+				classification: null,
+				last_checked_at: null,
+				last_success_at: null,
+				attempts: 0,
+				next_retry_at: null,
+				error_class: null,
+				error_subclass: null,
+				safe_message: null,
+				operation_id: null,
+				model_used: null,
+				summary: null,
+				backup_receipt: null,
+			};
+			const link: HubLink = {
+				link_id: `fixture-skill-${row.id}`,
+				kind: "skill",
+				local_id: row.name,
+				name: row.name,
+				hub_id: row.id,
+				hub_source: request.hubSource,
+				visibility: "public",
+				tenant_id: null,
+				tenant_name: null,
+				policy: {
+					subscribe: false,
+					auto_push: false,
+					revision: "fixture-policy",
+				},
+				eligibility: { can_auto_push: false, reason: null },
+				baseline_state: "pull",
+				remote_revision: row.revision,
+				content_state: "present",
+				local_path: `/fixture/skills/${row.name}`,
+				auto_will_apply: false,
+				auto_will_push: false,
+				pull: { ...direction, enabled: true },
+				push: direction,
+			};
+			installedSkills.set(row.id, link);
+			return ok({
+				reports: [
+					{
+						link_id: link.link_id,
+						direction: "pull",
+						kind: link.kind,
+						name: link.name,
+						local_id: link.local_id,
+						hub_id: link.hub_id,
+						operation_id: `fixture-pull-${row.id}`,
+						remote_revision: link.remote_revision,
+						model_used: null,
+						outcome: "merged",
+						applied: true,
+					},
+				],
+				link,
+				links: inventory(),
+			} satisfies SkillPullResult);
+		}
 		if (request.op === "capabilities") {
 			return ok({
 				desktop_contract: 1,
@@ -364,7 +463,7 @@ const installBridge = (behaviour: BridgeBehaviour = {}) => {
 				desktop_auth: "bearer",
 				features: {
 					radient: 1,
-					...(skillsCapability ? { hub_skills: 1 } : {}),
+					...(skillsCapability ? { hub_skills: 1, hub_links: 1 } : {}),
 					profile_catalogue: 1,
 					team_catalogue: 1,
 					// Absent means a backend that predates the org operations (M2): the
@@ -843,8 +942,6 @@ type Story = StoryObj;
  * to fail.
  */
 configure({ asyncUtilTimeout: 10_000 });
-
-const CARD_DETAILS_NAME = /^Preview agent /;
 
 /**
  * Switch the scope the way a person does: press the organization's chip.
@@ -1774,9 +1871,9 @@ export const OrgScopeSelected: Story = {
 				ORG_AGENT_COUNT,
 			),
 		);
-		expect(
-			screen.getAllByRole("button", { name: CARD_DETAILS_NAME }),
-		).toHaveLength(ORG_AGENT_COUNT);
+		expect(screen.getAllByTestId("agent-hub-full-details")).toHaveLength(
+			ORG_AGENT_COUNT,
+		);
 		/* The Teams tab already carries its count: the split is legible unopened. */
 		await waitFor(() =>
 			expect(screen.getByTestId("agent-hub-view-teams")).toHaveTextContent(
@@ -1937,9 +2034,7 @@ export const OrgTeamsVariedNarrow: Story = { ...OrgTeamsVaried };
 
 /**
  * Rows (b), (c) and (f) of the nine-row fixture, opened by pressing their triggers
- * the way a person does: the un-clamped description, the 12-line ceiling and its
- * ellipsis, the slot list with kinds - and the `Members` label over them - and the
- * exact dates, with more than one row open at once.
+ * with the roster, role kinds and exact dates in a focused preview.
  */
 export const OrgTeamsExpanded: Story = {
 	...OrgTeamsVaried,
@@ -1951,36 +2046,17 @@ export const OrgTeamsExpanded: Story = {
 			orgAgents: ORG_AGENT_COUNT,
 			teams: VARIED_TEAMS,
 		});
-		/*
-		 * The LAST row the play opens, by its own position in the fixture
-		 * (`VARIED_TEAMS[5]` is the sixth `<li>`): by the time IT is expanded the
-		 * other two are, so the shutter cannot open on a half-played frame. A
-		 * `querySelector` for any expanded trigger would match row (b) first and the
-		 * latch would never see the third row open.
-		 */
-		holdShutter(
-			'[data-testid="org-teams"] > ul > li:nth-child(6) button[aria-expanded="true"]',
-		);
+		holdShutter('[role="dialog"]');
 		return <AgentHubPage />;
 	},
 	play: async () => {
 		await chooseScope("Minerva");
 		await openTeamsTab();
 		await screen.findByTestId("org-teams");
-		for (const name of [VARIED_TEAMS[1], VARIED_TEAMS[2], VARIED_TEAMS[5]]) {
-			const row = (await screen.findByText(name.name)).closest("li");
-			if (!row) throw new Error(`no row for ${name.name}`);
-			await userEvent.click(
-				row.querySelector("button[aria-expanded]") as HTMLElement,
-			);
-		}
-		await waitFor(() =>
-			expect(
-				document.querySelectorAll(
-					'[data-testid="org-teams"] button[aria-expanded="true"]',
-				),
-			).toHaveLength(3),
+		await userEvent.click(
+			await screen.findByRole("button", { name: VARIED_TEAMS[5].name }),
 		);
+		await screen.findByRole("dialog");
 		releaseFocus();
 	},
 };
@@ -2190,7 +2266,7 @@ export const TeamsSignedOut: Story = {
 		installBridge({ records: 12, publicTeams: PUBLIC_HUB_TEAMS });
 		holdShutter(
 			'[data-testid="agent-hub-public-teams-signed-out"]',
-			"Sign in to Radient to pull",
+			t("ui.hub.pages.teams.sign_in"),
 		);
 		return <AgentHubPage />;
 	},
@@ -2345,9 +2421,7 @@ export const TeamsPublicBrief: Story = {
 		await openTeamsTab();
 		await userEvent.click(
 			await screen.findByRole("button", {
-				name: t("ui.hub.teams.brief.trigger_aria", {
-					name: "Software Development",
-				}),
+				name: "Software Development",
 			}),
 		);
 		await screen.findByTestId("agent-hub-public-team-brief");
@@ -2392,9 +2466,7 @@ export const TeamsPublicPullFailed: Story = {
 		 */
 		await userEvent.click(
 			await screen.findByRole("button", {
-				name: t("ui.hub.teams.brief.trigger_aria", {
-					name: "Software Development",
-				}),
+				name: "Software Development",
 			}),
 		);
 		await screen.findByTestId("agent-hub-public-team-brief");
@@ -2514,18 +2586,94 @@ export const OrgUnavailable: Story = {
 	},
 };
 
-/** Six public skills, in `GET /v1/skills`'s list-row shape. */
+/** Public catalogue snapshot. Real descriptions exercise different lengths and domains. */
 const PUBLIC_HUB_SKILLS: HubSkillRow[] = [
-	"release-notes",
-	"inbox-triage",
-	"meeting-notes",
-	"contract-reader",
-	"data-quality",
-	"weekly-digest",
-].map((name, index) => ({
-	id: `public-skill-${index + 1}`,
-	name,
-	description: "A skill published to the public hub.",
+	{
+		id: "8d6c7696-e73e-46ef-8684-8493440abbfe",
+		name: "browser-qa",
+		description:
+			"Testing web apps through a real browser: reconnaissance before acting, selector discovery, state capture, console errors and screenshot evidence. Use on a web surface end to end, or to reproduce a front-end bug.",
+	},
+	{
+		id: "1ffba82c-7f26-4c37-b63a-d060ddf9a2b2",
+		name: "design-qa",
+		description:
+			"Deterministic design review for UI/UX on web and terminal screens: measure contrast, spacing, overlap, clipping and copy defects, then judge the rest. Use when reviewing a screen, dashboard, or interface's visual design.",
+	},
+	{
+		id: "1833e10d-fa12-4bc2-89bd-a53e89d0bea0",
+		name: "frontend-design",
+		description:
+			"Designing interfaces with a deliberate point of view: plan before pixels, avoid the generic-default look, typography and colour discipline, a quality floor that is not negotiable. Use when creating or improving web UI.",
+	},
+	{
+		id: "ff391b81-2f95-4678-8ed3-9b4dbf32d67b",
+		name: "financial-analysis",
+		description:
+			"Financial figures done carefully: periods and fiscal calendars, units and currencies, reconciliation, magnitude sanity checks, sourced assumptions. Use for statements, budgets, pricing, and diligence numbers.",
+	},
+	{
+		id: "f5c6a351-eee5-4734-8f5d-9c25218777c7",
+		name: "data-analysis",
+		description:
+			"Analysing data rigorously: profile before trust (keys, missingness), reproducible queries, provenance per number, units and sanity checks. Use when exploring datasets, computing metrics, or answering data questions.",
+	},
+	{
+		id: "c85d2815-1e6c-4c95-a389-835d8bdbbc3c",
+		name: "scheduling",
+		description:
+			"Scheduling across time zones: confirm times in the attendee's own zone, use IANA zone names, mind DST edges, buffers and calendar etiquette. Use when booking meetings or calls with people in other zones.",
+	},
+	{
+		id: "1b5f5d1b-1dff-43d2-a7f0-b1767b32fad0",
+		name: "skill-authoring",
+		description:
+			"Writing and improving agent skills: description as routing signal, progressive disclosure, token budgets, testing before shipping, and improving from repeated mistakes. Use when authoring, editing, or reviewing a skill.",
+	},
+	{
+		id: "cf095fdb-51d9-4557-a3c4-69e2c7255e8b",
+		name: "writing",
+		description:
+			"Writing that sounds human: strip AI tells (em dashes, filler, hype, tacked-on tricolons), plain language, active voice, reader-first structure. Use when drafting or editing copy, docs, posts, or messages.",
+	},
+	{
+		id: "f0ed3d6e-e5c1-4cbd-a880-bc7c9720e481",
+		name: "responding-to-review",
+		description:
+			"Answering review findings: verify each claim before implementing, no performative agreement, per-item fix/reject/defer with evidence, one batched remediation round. Use when responding to review or remediation rounds.",
+	},
+	{
+		id: "f37a2198-28fc-4d19-86e4-a2d7cfd1ac06",
+		name: "verification-before-completion",
+		description:
+			"Proving work works before claiming it does: exercise the real path, read the actual output, gather fresh evidence per claim, and say what remains unverified. Use before reporting done, handing off, or posting results.",
+	},
+	{
+		id: "f2cf7d41-ce56-41d2-9055-d806301256bb",
+		name: "systematic-debugging",
+		description:
+			"Root-causing defects instead of guessing: reproduce, isolate, instrument component boundaries, kill hypotheses, and recognise when to question the design. Use on any bug, flaky test, or unexplained behaviour.",
+	},
+	{
+		id: "4dcb0acf-0207-4f3e-8136-4fb746873a9b",
+		name: "test-driven-development",
+		description:
+			"Writing code with tests first: RED-GREEN-REFACTOR, reproduce bugs as failing tests before fixing, and avoid testing anti-patterns. Use when implementing behaviour, fixing a defect, or asked to add tests.",
+	},
+	{
+		id: "cef88714-e870-473a-a1ff-4755cdc762d0",
+		name: "code-review",
+		description:
+			"Reviewing code for defects: diff-first reading, severity classification, evidence over inference, finding caps, and terminal verdicts. Use when reviewing a diff, PR, or patch, or auditing someone else's work.",
+	},
+	{
+		id: "48cfb32f-ee43-422d-848b-9bc7e46fe63f",
+		name: "engineering-principles",
+		description:
+			"Practical engineering judgement: smallest change, subtract before adding, data structures before logic, idempotent operations, migrate callers then delete. Use when designing, building, or reviewing changes.",
+	},
+].map((item, index) => ({
+	...item,
 	document_version: 1 as const,
 	visibility: "public" as const,
 	content_revision: 1,
@@ -2539,7 +2687,7 @@ const PUBLIC_HUB_SKILLS: HubSkillRow[] = [
  * The catalogue is a paginated read (`/v1/skills`), and both observers - the tab
  * strip's page-1 query and the library's page-1 query - share one cache entry,
  * so a frame of this story can show that the two numbers come from one answer:
- * six skills, six on the tab, six in the sentence. The bridge advertises
+ * the catalogue total on the tab and in the sentence. The bridge advertises
  * `hub_skills`; without it the tab (and this read) would not exist.
  */
 export const SkillsCount: Story = {
@@ -2549,7 +2697,7 @@ export const SkillsCount: Story = {
 			skillsCapability: true,
 			publicSkills: PUBLIC_HUB_SKILLS,
 		});
-		holdShutter('[data-testid="hub-skill-status"]', "6 skills");
+		holdShutter('[data-testid="hub-skill-status"]', "14 skills");
 		return <AgentHubPage />;
 	},
 	play: async () => {

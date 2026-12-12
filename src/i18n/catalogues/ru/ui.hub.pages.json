@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "Поиск команд по названию, роли или задаче",
 	"ui.hub.pages.teams.add": "Добавить команду",
 	"ui.hub.pages.teams.add_named": "Добавить команду «{name}»",
+	"ui.hub.pages.teams.sign_in": "Чтобы добавить команду, войдите в аккаунт на этом устройстве.",
+	"ui.hub.pages.teams.add_sign_in": "Вы не вошли в аккаунт на этом устройстве. Войдите и ещё раз попробуйте добавить команду.",
+	"ui.hub.pages.teams.add_failed": "Не удалось добавить команду.",
+	"ui.hub.pages.teams.adding": "Добавление…",
+	"ui.hub.pages.teams.added": "Команда «{name}» добавлена.",
+	"ui.hub.pages.teams.page_only": "Поиск ведётся только среди команд на этой странице.",
 	"ui.hub.pages.agent.preview": "Предпросмотр агента «{name}»",
 	"ui.hub.pages.agent.details": "Подробнее"
 }

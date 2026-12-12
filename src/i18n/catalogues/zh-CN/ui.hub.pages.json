@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "按名称、角色或任务搜索团队",
 	"ui.hub.pages.teams.add": "添加团队",
 	"ui.hub.pages.teams.add_named": "添加团队“{name}”",
+	"ui.hub.pages.teams.sign_in": "在此设备上登录后即可添加团队。",
+	"ui.hub.pages.teams.add_sign_in": "此设备尚未登录。登录后再添加该团队。",
+	"ui.hub.pages.teams.add_failed": "无法添加该团队。",
+	"ui.hub.pages.teams.adding": "正在添加……",
+	"ui.hub.pages.teams.added": "已添加团队“{name}”。",
+	"ui.hub.pages.teams.page_only": "仅搜索本页的团队。",
 	"ui.hub.pages.agent.preview": "预览智能体“{name}”",
 	"ui.hub.pages.agent.details": "查看全部详情"
 }

@@ -191,6 +191,7 @@ const DOM_GLOBALS = [
 	"HTMLDivElement",
 	"Element",
 	"Node",
+	"NodeFilter",
 	"Event",
 	"MouseEvent",
 	"CustomEvent",
@@ -731,7 +732,7 @@ test("the count follows the scope chip, and each scope is one read", async () =>
 			directory.querySelector('input[type="search"]'),
 			"support desk",
 		);
-		assert.equal(directory.querySelectorAll("[data-hub-row]").length, 1);
+		assert.equal(directory.querySelectorAll("[data-hub-item]").length, 1);
 		assert.ok(directory.textContent.includes("Support Desk"));
 		assert.deepEqual(
 			mounted.orgTeamReads,
@@ -816,6 +817,9 @@ test("agent preview, full details and Back preserve search, page, scroll and foc
 		await click(dom, query('[aria-label="Next page"]'));
 		await settle(() => text(dom).includes("Page 2 of 2"), "agent page changed");
 		const details = () => query('[data-testid="agent-hub-full-details"]');
+		const dialog = () => query('[role="dialog"]');
+		const headingFocused = () =>
+			document.activeElement === dialog()?.querySelector("h2");
 		assert.equal(trigger().getAttribute("aria-expanded"), "false");
 		await click(dom, details());
 		await settle(
@@ -829,13 +833,32 @@ test("agent preview, full details and Back preserve search, page, scroll and foc
 		);
 		assert.equal(trigger().getAttribute("aria-expanded"), "false");
 		await click(dom, trigger());
-		assert.ok(query('[data-testid="agent-like-heart"]'));
+		assert.ok(headingFocused(), "the preview starts at its title, never Like");
+		assert.ok(!query('[role="tooltip"]'));
+		await act(async () => {
+			document.activeElement.dispatchEvent(
+				new dom.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await settle(
+			() => !dialog() && document.activeElement === trigger(),
+			"one Escape closes the preview and restores focus",
+		);
+		await click(dom, trigger());
+		assert.ok(dialog().querySelector('[data-testid="agent-like-heart"]'));
 		assert.equal(query('[data-testid="agent-like-count"]'), null);
 		assert.equal(query('[data-testid="agent-favourite-count"]'), null);
 		assert.equal(trigger().getAttribute("aria-expanded"), "true");
 		assert.ok(document.getElementById(trigger().getAttribute("aria-controls")));
 		trigger().closest("[data-lo-pane-edge-cues]").scrollTop = 64;
-		await click(dom, query('[data-testid="agent-hub-full-details"]'));
+		await click(
+			dom,
+			dialog().querySelector('[data-testid="agent-hub-full-details"]'),
+		);
 		await settle(
 			() => query('[aria-label="Back to Agent Hub"]') && !trigger(),
 			"agent detail route",
@@ -847,9 +870,9 @@ test("agent preview, full details and Back preserve search, page, scroll and foc
 		);
 		assert.equal(search().value, "support");
 		assert.equal(trigger().getAttribute("aria-expanded"), "true");
-		assert.equal(
-			document.activeElement,
-			query('[data-testid="agent-hub-full-details"]'),
+		assert.ok(
+			headingFocused(),
+			"Back restores focus inside the reopened preview",
 		);
 		assert.equal(trigger().closest("[data-lo-pane-edge-cues]").scrollTop, 64);
 		assert.equal(tab(dom, "agents").getAttribute("aria-selected"), "true");

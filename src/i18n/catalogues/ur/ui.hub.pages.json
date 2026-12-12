@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "نام، کردار یا کام کے لحاظ سے ٹیمیں تلاش کریں",
 	"ui.hub.pages.teams.add": "ٹیم شامل کریں",
 	"ui.hub.pages.teams.add_named": "ٹیم شامل کریں: {name}",
+	"ui.hub.pages.teams.sign_in": "ٹیم شامل کرنے کے لیے اس ڈیوائس پر سائن ان کریں۔",
+	"ui.hub.pages.teams.add_sign_in": "آپ نے اس ڈیوائس پر سائن ان نہیں کیا۔ سائن ان کریں، پھر ٹیم دوبارہ شامل کریں۔",
+	"ui.hub.pages.teams.add_failed": "ٹیم شامل نہیں ہو سکی۔",
+	"ui.hub.pages.teams.adding": "شامل ہو رہی ہے…",
+	"ui.hub.pages.teams.added": "ٹیم “{name}” شامل ہو گئی۔",
+	"ui.hub.pages.teams.page_only": "تلاش صرف اس صفحے پر موجود ٹیموں تک محدود ہے۔",
 	"ui.hub.pages.agent.preview": "ایجنٹ “{name}” کا پیش منظر دیکھیں",
 	"ui.hub.pages.agent.details": "مکمل تفصیلات"
 }

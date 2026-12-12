@@ -63,6 +63,12 @@
 	"ui.hub.pages.teams.search": "Rechercher des équipes par nom, rôle ou tâche",
 	"ui.hub.pages.teams.add": "Ajouter l’équipe",
 	"ui.hub.pages.teams.add_named": "Ajouter l’équipe « {name} »",
+	"ui.hub.pages.teams.sign_in": "Pour ajouter une équipe, connectez-vous sur cet appareil.",
+	"ui.hub.pages.teams.add_sign_in": "Vous n’êtes pas connecté sur cet appareil. Connectez-vous, puis réessayez d’ajouter l’équipe.",
+	"ui.hub.pages.teams.add_failed": "Impossible d’ajouter l’équipe.",
+	"ui.hub.pages.teams.adding": "Ajout…",
+	"ui.hub.pages.teams.added": "Équipe « {name} » ajoutée.",
+	"ui.hub.pages.teams.page_only": "La recherche se limite aux équipes de cette page.",
 	"ui.hub.pages.agent.preview": "Aperçu de l’agent « {name} »",
 	"ui.hub.pages.agent.details": "Tous les détails"
 }
