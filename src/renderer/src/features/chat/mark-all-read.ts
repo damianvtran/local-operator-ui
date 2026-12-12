@@ -252,7 +252,8 @@ export const markAllReadDeferredSentence = (count: number): string =>
 	t("ui.notices.chat.mark_all_read_deferred", { count });
 
 /**
- * The receipt sentence for a bulk acknowledgement.
+ * Only surface exceptions. The badges and the disappearing action already
+ * confirm a complete acknowledgement; a partial success still has news.
  *
  * `warning` rather than `success` when NOTHING was cleared: the request
  * succeeded, the write did not happen, and a success toast over an empty result
@@ -263,23 +264,13 @@ export const markAllReadDeferredSentence = (count: number): string =>
  *
  * The TONE is a glyph and not a different ground, and the words carry the
  * register: `ThemedToastContainer` does not enable sonner's rich colours, so a
- * warning receipt and a success one share their ground, border and ink (design
+ * warning receipt and a success one share their ground and ink (design
  * N2). That is why the sentences below lead with the outcome — "Nothing was
  * cleared." — rather than leaving it to the icon.
  */
 export const markAllReadReceipt = (
 	receipt: MarkAllReadReceipt,
-): { tone: "success" | "warning"; message: string } => {
-	/*
-	 * The sidebar hides the action at zero eligible rows. If a caller still
-	 * invokes it, don't say there was nothing to clear when unsupported marks
-	 * were found; report the skipped marks without claiming a write.
-	 */
-	if (receipt.attempted === 0 && receipt.unsupported === 0)
-		return {
-			tone: "success",
-			message: t("ui.notices.chat.mark_all_read_nothing"),
-		};
+): { tone: "success" | "warning"; message: string } | null => {
 	/*
 	 * `unknown` MINUS `deferred`: the two sentences below would otherwise report
 	 * one item twice and, worse, report a deferral as a failure (see the type's
@@ -297,6 +288,8 @@ export const markAllReadReceipt = (
 		notCleared > 0 ? staysUnread(notCleared) : null,
 		receipt.deferred > 0 ? markAllReadDeferredSentence(receipt.deferred) : null,
 	].filter((sentence): sentence is string => sentence !== null);
+	if (remainder.length === 0 && receipt.cleared === receipt.attempted)
+		return null;
 	if (receipt.cleared === 0)
 		return {
 			tone: "warning",

@@ -154,6 +154,7 @@ import enUiInstaller from "./catalogues/en/ui.installer.json";
 import enUiInstallerSetupCause from "./catalogues/en/ui.installer.setup_cause.json";
 import enUiLibraryErrors from "./catalogues/en/ui.library.errors.json";
 import enUiLibrary from "./catalogues/en/ui.library.json";
+import enUiMediaJobs from "./catalogues/en/ui.media_jobs.json";
 import enUiMeshErrors from "./catalogues/en/ui.mesh.errors.json";
 import enUiMesh from "./catalogues/en/ui.mesh.json";
 import enUiMiniView from "./catalogues/en/ui.miniView.json";
@@ -355,6 +356,7 @@ import esUiInstaller from "./catalogues/es/ui.installer.json";
 import esUiInstallerSetupCause from "./catalogues/es/ui.installer.setup_cause.json";
 import esUiLibraryErrors from "./catalogues/es/ui.library.errors.json";
 import esUiLibrary from "./catalogues/es/ui.library.json";
+import esUiMediaJobs from "./catalogues/es/ui.media_jobs.json";
 import esUiMeshErrors from "./catalogues/es/ui.mesh.errors.json";
 import esUiMesh from "./catalogues/es/ui.mesh.json";
 import esUiMiniView from "./catalogues/es/ui.miniView.json";
@@ -556,6 +558,7 @@ import frUiInstaller from "./catalogues/fr/ui.installer.json";
 import frUiInstallerSetupCause from "./catalogues/fr/ui.installer.setup_cause.json";
 import frUiLibraryErrors from "./catalogues/fr/ui.library.errors.json";
 import frUiLibrary from "./catalogues/fr/ui.library.json";
+import frUiMediaJobs from "./catalogues/fr/ui.media_jobs.json";
 import frUiMeshErrors from "./catalogues/fr/ui.mesh.errors.json";
 import frUiMesh from "./catalogues/fr/ui.mesh.json";
 import frUiMiniView from "./catalogues/fr/ui.miniView.json";
@@ -757,6 +760,7 @@ import hiUiInstaller from "./catalogues/hi/ui.installer.json";
 import hiUiInstallerSetupCause from "./catalogues/hi/ui.installer.setup_cause.json";
 import hiUiLibraryErrors from "./catalogues/hi/ui.library.errors.json";
 import hiUiLibrary from "./catalogues/hi/ui.library.json";
+import hiUiMediaJobs from "./catalogues/hi/ui.media_jobs.json";
 import hiUiMeshErrors from "./catalogues/hi/ui.mesh.errors.json";
 import hiUiMesh from "./catalogues/hi/ui.mesh.json";
 import hiUiMiniView from "./catalogues/hi/ui.miniView.json";
@@ -958,6 +962,7 @@ import ruUiInstaller from "./catalogues/ru/ui.installer.json";
 import ruUiInstallerSetupCause from "./catalogues/ru/ui.installer.setup_cause.json";
 import ruUiLibraryErrors from "./catalogues/ru/ui.library.errors.json";
 import ruUiLibrary from "./catalogues/ru/ui.library.json";
+import ruUiMediaJobs from "./catalogues/ru/ui.media_jobs.json";
 import ruUiMeshErrors from "./catalogues/ru/ui.mesh.errors.json";
 import ruUiMesh from "./catalogues/ru/ui.mesh.json";
 import ruUiMiniView from "./catalogues/ru/ui.miniView.json";
@@ -1159,6 +1164,7 @@ import urUiInstaller from "./catalogues/ur/ui.installer.json";
 import urUiInstallerSetupCause from "./catalogues/ur/ui.installer.setup_cause.json";
 import urUiLibraryErrors from "./catalogues/ur/ui.library.errors.json";
 import urUiLibrary from "./catalogues/ur/ui.library.json";
+import urUiMediaJobs from "./catalogues/ur/ui.media_jobs.json";
 import urUiMeshErrors from "./catalogues/ur/ui.mesh.errors.json";
 import urUiMesh from "./catalogues/ur/ui.mesh.json";
 import urUiMiniView from "./catalogues/ur/ui.miniView.json";
@@ -1360,6 +1366,7 @@ import viUiInstaller from "./catalogues/vi/ui.installer.json";
 import viUiInstallerSetupCause from "./catalogues/vi/ui.installer.setup_cause.json";
 import viUiLibraryErrors from "./catalogues/vi/ui.library.errors.json";
 import viUiLibrary from "./catalogues/vi/ui.library.json";
+import viUiMediaJobs from "./catalogues/vi/ui.media_jobs.json";
 import viUiMeshErrors from "./catalogues/vi/ui.mesh.errors.json";
 import viUiMesh from "./catalogues/vi/ui.mesh.json";
 import viUiMiniView from "./catalogues/vi/ui.miniView.json";
@@ -1561,6 +1568,7 @@ import zhCNUiInstaller from "./catalogues/zh-CN/ui.installer.json";
 import zhCNUiInstallerSetupCause from "./catalogues/zh-CN/ui.installer.setup_cause.json";
 import zhCNUiLibraryErrors from "./catalogues/zh-CN/ui.library.errors.json";
 import zhCNUiLibrary from "./catalogues/zh-CN/ui.library.json";
+import zhCNUiMediaJobs from "./catalogues/zh-CN/ui.media_jobs.json";
 import zhCNUiMeshErrors from "./catalogues/zh-CN/ui.mesh.errors.json";
 import zhCNUiMesh from "./catalogues/zh-CN/ui.mesh.json";
 import zhCNUiMiniView from "./catalogues/zh-CN/ui.miniView.json";
@@ -1765,6 +1773,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiInstallerSetupCause,
 	...enUiLibraryErrors,
 	...enUiLibrary,
+	...enUiMediaJobs,
 	...enUiMeshErrors,
 	...enUiMesh,
 	...enUiMiniView,
@@ -1974,6 +1983,7 @@ export const bundledCatalogues: Readonly<
 		...esUiInstallerSetupCause,
 		...esUiLibraryErrors,
 		...esUiLibrary,
+		...esUiMediaJobs,
 		...esUiMeshErrors,
 		...esUiMesh,
 		...esUiMiniView,
@@ -2177,6 +2187,7 @@ export const bundledCatalogues: Readonly<
 		...frUiInstallerSetupCause,
 		...frUiLibraryErrors,
 		...frUiLibrary,
+		...frUiMediaJobs,
 		...frUiMeshErrors,
 		...frUiMesh,
 		...frUiMiniView,
@@ -2380,6 +2391,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiInstallerSetupCause,
 		...hiUiLibraryErrors,
 		...hiUiLibrary,
+		...hiUiMediaJobs,
 		...hiUiMeshErrors,
 		...hiUiMesh,
 		...hiUiMiniView,
@@ -2583,6 +2595,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiInstallerSetupCause,
 		...ruUiLibraryErrors,
 		...ruUiLibrary,
+		...ruUiMediaJobs,
 		...ruUiMeshErrors,
 		...ruUiMesh,
 		...ruUiMiniView,
@@ -2786,6 +2799,7 @@ export const bundledCatalogues: Readonly<
 		...urUiInstallerSetupCause,
 		...urUiLibraryErrors,
 		...urUiLibrary,
+		...urUiMediaJobs,
 		...urUiMeshErrors,
 		...urUiMesh,
 		...urUiMiniView,
@@ -2989,6 +3003,7 @@ export const bundledCatalogues: Readonly<
 		...viUiInstallerSetupCause,
 		...viUiLibraryErrors,
 		...viUiLibrary,
+		...viUiMediaJobs,
 		...viUiMeshErrors,
 		...viUiMesh,
 		...viUiMiniView,
@@ -3192,6 +3207,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiInstallerSetupCause,
 		...zhCNUiLibraryErrors,
 		...zhCNUiLibrary,
+		...zhCNUiMediaJobs,
 		...zhCNUiMeshErrors,
 		...zhCNUiMesh,
 		...zhCNUiMiniView,
@@ -11259,6 +11275,12 @@ export type MessageParams = {
 	"ui.library.time.minutes_m_ago": { minutes: number };
 	"ui.library.time.months_mo_ago": { months: number };
 	"ui.library.time.years_y_ago": { years: number };
+	"ui.media_jobs.music.partial": { total: number; ready: number };
+	"ui.media_jobs.music.save_failed": undefined;
+	"ui.media_jobs.stop_requested": undefined;
+	"ui.media_jobs.video.queued": undefined;
+	"ui.media_jobs.video.stop_requested": undefined;
+	"ui.media_jobs.video.unavailable": undefined;
 	"ui.mesh.errors.move_refused": undefined;
 	"ui.mesh.approval.answer_window": { duration: string };
 	"ui.mesh.approval.applying": undefined;

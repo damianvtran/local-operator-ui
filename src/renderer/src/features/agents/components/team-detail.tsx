@@ -59,7 +59,7 @@ import { USER_TEXT_ALIGN, t, userTextDir } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useQueryClient } from "@tanstack/react-query";
 import { Minus, Plus } from "lucide-react";
 import {
@@ -664,15 +664,6 @@ export function TeamDetail({
 			 * teams list, a second window) is keyed by prefix on this one.
 			 */
 			void queryClient.invalidateQueries({ queryKey: ["desktop", "team"] });
-			/*
-			 * "CREATED" FOR A CREATE, "SAVED" FOR AN EDIT (review round 1, UX nit):
-			 * the agent form already said Created, so the same act had two names.
-			 */
-			showSuccessToast(
-				creating
-					? t("ui.notices.agents.created_named", { name: result.name })
-					: t("ui.notices.agents.saved", { name: result.name }),
-			);
 			if (creating) requestHeadingFocus();
 			requestAnimationFrame(() => headingRef.current?.focus());
 		} catch (caught) {
@@ -1670,9 +1661,7 @@ export function TeamDetail({
 								</p>
 								{/*
 								 * WHILE THE POST-SAVE RE-READ IS IN FLIGHT, THE TABLE IS MARKED, NOT
-								 * STALE AND SILENT (UX round 1, U6): the saved toast lands before the
-								 * new reading does, and a table of pre-save values under a `Saved`
-								 * toast is the "didn't save" confusion this section exists to end.
+								 * STALE AND SILENT (UX round 1, U6): pre-save values should not look current.
 								 */}
 								{effective.isFetching ? (
 									<p

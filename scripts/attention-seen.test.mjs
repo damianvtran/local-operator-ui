@@ -857,6 +857,34 @@ test("the control's copy names the extent before the click", () => {
 	);
 });
 
+test("a clean mark-all needs no toast; partial and deferred receipts still explain the remainder", async () => {
+	seed([completeRow(SESSION)]);
+	serve({
+		read: [unread(SESSION, { unseen: false, revision: [4, 4] })],
+		superseded: [],
+		unknown: [],
+	});
+	const receipt = await store.getState().markAllRead();
+	assert.equal(receipt.cleared, 1);
+	assert.equal(markAllReadReceipt(receipt), null);
+	for (const remainder of [
+		{ superseded: 1 },
+		{ unknown: 1 },
+		{ unknown: 1, deferred: 1 },
+	]) {
+		const partial = markAllReadReceipt({
+			...receipt,
+			attempted: 2,
+			...remainder,
+		});
+		assert.ok(partial?.message);
+	}
+	assert.equal(
+		markAllReadReceipt({ ...receipt, cleared: 0, unknown: 1 })?.tone,
+		"warning",
+	);
+});
+
 test("nothing unread sends no request and writes nothing", async () => {
 	const rows = [
 		{ session_id: SESSION, title: "Reconcile", status: COMPLETE },
@@ -877,6 +905,7 @@ test("nothing unread sends no request and writes nothing", async () => {
 		deferred: 0,
 		unsupported: 0,
 	});
+	assert.equal(markAllReadReceipt(receipt), null);
 	// No request, not an empty one: the wire has a 1-item floor, and a batch of
 	// zero would cost a round trip to clear nothing.
 	assert.equal(requests.length, 0, "an empty pile is not a request");

@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "视频已排队",
+	"ui.media_jobs.video.unavailable": "视频状态不可用",
+	"ui.media_jobs.video.stop_requested": "已请求停止生成视频。视频仍可能生成完毕并产生费用。",
+	"ui.media_jobs.music.partial": "{total, plural, other {{ready, number}条音轨可播放，共#条}}",
+	"ui.media_jobs.music.save_failed": "未能保存音频。请查看音乐生成状态以取回音频，无需再次付费。",
+	"ui.media_jobs.stop_requested": "已请求停止。提供商仍可能完成这项任务并收取费用。"
+}

@@ -9,7 +9,7 @@ import {
 } from "@shared/api/local-operator";
 import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { configQueryKey } from "./use-config";
 
@@ -68,8 +68,6 @@ export const useUpdateConfig = () => {
 				queryKey: configQueryKey,
 				type: "all", // Refetch all related queries at once
 			});
-
-			showSuccessToast(t("ui.notices.settings.configuration_updated"));
 		},
 		onError: (error) => {
 			console.error("Error updating configuration:", error);

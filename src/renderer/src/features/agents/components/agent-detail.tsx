@@ -313,14 +313,11 @@ let classSwitchFocusIntent: { name: string; at: number } | null = null;
 
 function AgentClassControl({
 	profile,
-	displayedName,
 	notice,
 	onNotice,
 	onChanged,
 }: {
 	profile: ReusableProfile;
-	/** The name to PRINT (her configured name for the seat; the registry name otherwise). */
-	displayedName: string;
 	/**
 	 * What the last failed press said, or null. OWNED BY THE PAGE, and that is
 	 * load-bearing rather than tidy: the re-read that every failure now performs
@@ -387,11 +384,6 @@ function AgentClassControl({
 						}),
 			);
 			onChanged(profile.name);
-			showSuccessToast(
-				next === "proactive"
-					? t("ui.notices.agents.proactive", { name: displayedName })
-					: t("ui.notices.agents.reactive", { name: displayedName }),
-			);
 		} catch (caught) {
 			/*
 			 * REVERT FIRST, then RE-READ, then say what happened - in that order and on
@@ -883,7 +875,6 @@ export function AgentDetail({
 			// the base so a second save in the same session is not a stale compare.
 			baseRevisionRef.current = result.definition_revision;
 			onSaved(result.name);
-			showSuccessToast(t("ui.notices.agents.saved", { name: result.name }));
 			// Focus lands on the pane's heading rather than `body`: the pressed
 			// button unmounts with the edit mode (UX U8).
 			requestAnimationFrame(() => headingRef.current?.focus());
@@ -1417,7 +1408,6 @@ export function AgentDetail({
 						>
 							<AgentClassControl
 								profile={profile}
-								displayedName={displayedName}
 								notice={classNotice}
 								onNotice={onClassNotice}
 								onChanged={onSaved}
@@ -1719,9 +1709,6 @@ export function AgentCreate({
 					delegate: draft.delegate,
 				},
 			});
-			showSuccessToast(
-				t("ui.notices.agents.created_named", { name: result.name }),
-			);
 			/*
 			 * The pane the page is about to open takes the caret (QA round 1, Q7): the
 			 * create form cannot focus a heading that does not exist yet.

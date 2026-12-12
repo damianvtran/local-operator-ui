@@ -20,7 +20,12 @@ import { Tooltip } from "@shared/components/ui/tooltip";
 import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { replaceErrorToast, showInfoToast } from "@shared/utils/toast-manager";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	dismissToast,
+	replaceErrorToast,
+	showInfoToast,
+} from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	Check,
@@ -53,7 +58,7 @@ import {
 	useNotificationsWrite,
 	useSessionNotifications,
 } from "../notifications-api";
-import { UNDO_WINDOW_MS, rowTimeOf, seenMarkOf } from "../notifications-model";
+import { receiptDuration, rowTimeOf, seenMarkOf } from "../notifications-model";
 import {
 	NotificationDetail,
 	copyNotificationLink,
@@ -63,6 +68,13 @@ import {
 } from "./notification-detail";
 import { RowAction, rowTimeText } from "./notification-row";
 import { PriorityBars } from "./priority-bars";
+import { useNotificationUndo } from "./use-notification-undo";
+
+const partialWriteText = (changed: number, skipped: number) =>
+	t("ui.notifications.bulk.partial", {
+		changed: formatNumber(changed),
+		skipped: formatNumber(skipped),
+	});
 
 export type DrawerTab = "asks" | "updates" | "all";
 
@@ -325,6 +337,31 @@ export type DrawerReadView = "unread" | "read";
  */
 const REFUSAL_TOAST_ID = "drawer-refusal";
 
+// Sonner outlives the keyed drawer. Keep the error visible, but only expose
+// its retry in the original chat, including when that chat has remounted.
+const DrawerRetry: FC<{ sessionId: string; retry: () => void }> = ({
+	sessionId,
+	retry,
+}) => {
+	const active = useCanonicalSessionsStore((state) => state.activeSessionId);
+	if (active !== sessionId) return null;
+	return (
+		<button
+			type="button"
+			data-button="true"
+			data-action="true"
+			onClick={() => {
+				if (useCanonicalSessionsStore.getState().activeSessionId !== sessionId)
+					return;
+				dismissToast(REFUSAL_TOAST_ID);
+				retry();
+			}}
+		>
+			{t("ui.notifications.error.retry")}
+		</button>
+	);
+};
+
 /**
  * The sentence a refused write answers with, chosen by the verb that was refused
  * (design round 1, D2; UX round 2, U3). Every refusal used to speak the mark-read
@@ -360,6 +397,12 @@ export const DrawerUpdates: FC<{
 	const [isAtTop, setIsAtTop] = useState(true);
 	const list = useSessionNotifications(sessionId, true, { atTop: isAtTop });
 	const write = useNotificationsWrite();
+	// Per-call mutate callbacks disappear on the next write or chat switch.
+	// Each promise owns its refusal/skip, but only the latest press may offer
+	// Undo. useNotificationUndo also fences offers from an unmounted drawer.
+	const latestWrite = useRef(0);
+	const { clearUndo, offerUndo, undoControl, undoFocusTarget } =
+		useNotificationUndo(write.isPending);
 	const nowMs = pinnedNow ?? Date.now();
 	/*
 	 * THE DRAWER GETS THE SAME BACK-TO-TOP AS THE REEL (QA round 4, R6-2). Its list
@@ -418,9 +461,10 @@ export const DrawerUpdates: FC<{
 			: undefined,
 	);
 	/* The same explicit read the page makes when it opens a detail. */
-	useOpenedDetailRead(openId, detail.data?.item, list.isError, (item) =>
-		write.mutate({ verb: "read", target: { items: tokensOf([item]) } }),
-	);
+	useOpenedDetailRead(openId, detail.data?.item, list.isError, (item) => {
+		latestWrite.current++;
+		write.mutate({ verb: "read", target: { items: tokensOf([item]) } });
+	});
 	useEffect(() => {
 		/* No list behind the detail, so no "newer rows above" chip for it either. */
 		const newer = openId ? 0 : list.newerCount;
@@ -659,94 +703,96 @@ export const DrawerUpdates: FC<{
 		verb: "read" | "unread" | "undismiss",
 		items: ReturnType<typeof tokensOf>,
 	) => {
-		const retry = () =>
-			write.mutate(
-				{ verb, target: { items } },
-				{
-					onSuccess: (result) => {
-						/*
-						 * CONFIRM THE UNDO (UX round 2, U4). Undone from the Read view, the
-						 * restored rows appear in a list the person is not looking at, so a
-						 * successful Undo said nothing at all where it did the most. The same
-						 * key the Notifications page confirms its own undo with: no new copy.
-						 * Only when rows really came back: a receipt that changed nothing is
-						 * not a restore, and "Restored" would be a claim the server refused.
-						 */
-						if (!result.changed?.length) return;
-						showInfoToast(t("ui.notifications.toast.undone"));
-					},
-					onError: () =>
-						/*
-						 * THE ANSWER TO THE PRESS, NOT AN UNSOLICITED REFUSAL. `showErrorToast`
-						 * dedupes one sentence per five seconds, which is right for a failure a
-						 * person did not ask for - and wrong here: a refused Undo landing inside
-						 * that window after ANY earlier notification failure published nothing,
-						 * so the person saw no answer and lost the retry. That is the case
-						 * `replaceErrorToast` exists for (its own doc names "the answer to a
-						 * press"); the hosted native scene found it when a refused dismiss, then
-						 * a refused Undo, collapsed into one card with no action.
-						 *
-						 * `REFUSAL_TOAST_ID` is the other half of that fix: `replaceErrorToast`
-						 * replaces the card NAMED BY ITS ID, so a call without one published a
-						 * second identical sentence beside the refusal already on screen
-						 * (design round 1, D1). The sentence is the refused verb's, not always
-						 * mark's.
-						 */
-						replaceErrorToast(refusalCopy(verb), {
-							id: REFUSAL_TOAST_ID,
-							action: {
-								label: t("ui.notifications.error.retry"),
-								onClick: retry,
-							},
-						}),
+		// A standalone drawer has no active-chat owner. Preserve its native
+		// Sonner action; only the fleet drawer follows session switches.
+		const followsChat =
+			useCanonicalSessionsStore.getState().activeSessionId === sessionId;
+		const retry = () => {
+			latestWrite.current++;
+			void write.mutateAsync({ verb, target: { items } }).then(
+				(result) => {
+					if (result.changed.length !== items.length || result.skipped.length)
+						showInfoToast(
+							partialWriteText(result.changed.length, result.skipped.length),
+						);
 				},
+				() =>
+					/*
+					 * THE ANSWER TO THE PRESS, NOT AN UNSOLICITED REFUSAL. `showErrorToast`
+					 * dedupes one sentence per five seconds, which is right for a failure a
+					 * person did not ask for - and wrong here: a refused Undo landing inside
+					 * that window after ANY earlier notification failure published nothing,
+					 * so the person saw no answer and lost the retry. That is the case
+					 * `replaceErrorToast` exists for (its own doc names "the answer to a
+					 * press"); the hosted native scene found it when a refused dismiss, then
+					 * a refused Undo, collapsed into one card with no action.
+					 *
+					 * `REFUSAL_TOAST_ID` is the other half of that fix: `replaceErrorToast`
+					 * replaces the card NAMED BY ITS ID, so a call without one published a
+					 * second identical sentence beside the refusal already on screen
+					 * (design round 1, D1). The sentence is the refused verb's, not always
+					 * mark's.
+					 */
+					replaceErrorToast(refusalCopy(verb), {
+						id: REFUSAL_TOAST_ID,
+						action: followsChat ? (
+							<DrawerRetry sessionId={sessionId} retry={retry} />
+						) : (
+							{ label: t("ui.notifications.error.retry"), onClick: retry }
+						),
+					}),
 			);
+		};
 		retry();
 	};
 	const applyWrite = (
 		item: DesktopNotificationItem,
 		verb: "read" | "unread" | "dismiss",
 	) => {
+		// As on the reel, retire the previous inverse before a new write can
+		// race it, including an Undo still present in a held partial receipt.
+		clearUndo();
 		/* The handoff control in the next row is the one this press used (U5). */
 		handoffAction.current = verb === "dismiss" ? "dismiss" : "read";
 		const inverse =
 			verb === "dismiss" ? "undismiss" : verb === "read" ? "unread" : "read";
-		write.mutate(
-			{ verb, target: { items: tokensOf([item]) } },
-			{
-				onSuccess: (result) => {
-					if (!result.changed.includes(item.id)) return;
-					showInfoToast(
-						verb === "dismiss"
-							? t("ui.notifications.toast.dismissed", { count: 1 })
-							: verb === "read"
-								? t("ui.notifications.toast.marked_read", {
-										count: formatNumber(1),
-									})
-								: t("ui.notifications.toast.marked_unread", {
-										count: formatNumber(1),
-									}),
-						{
-							duration: UNDO_WINDOW_MS,
-							action: {
-								label: t("ui.notifications.toast.undo"),
-								onClick: () => undoWrite(inverse, tokensOf([item])),
-							},
-						},
-					);
-				},
-				onError: () =>
-					/*
-					 * A PRESS IS ANSWERED EVERY TIME, IN THE REFUSED VERB'S OWN WORDS
-					 * (R1-3, D2/U3). The deduping path swallowed a second refused
-					 * dismiss inside the five-second window - the row visibly stays put
-					 * and nothing says why - and it always spoke the mark-read
-					 * sentence, so a refused dismiss named the wrong action while
-					 * `ui.notifications.error.dismiss` sat unused in all eight
-					 * catalogues.
-					 */
-					replaceErrorToast(refusalCopy(verb), { id: REFUSAL_TOAST_ID }),
+		const items = tokensOf([item]);
+		const press = ++latestWrite.current;
+		void write.mutateAsync({ verb, target: { items } }).then(
+			(result) => {
+				if (!result.changed.includes(item.id)) {
+					showInfoToast(partialWriteText(0, result.skipped.length));
+					return;
+				}
+				if (press !== latestWrite.current) return;
+				offerUndo(
+					verb === "dismiss"
+						? t("ui.notifications.toast.dismissed", { count: 1 })
+						: verb === "read"
+							? t("ui.notifications.toast.marked_read", {
+									count: formatNumber(1),
+								})
+							: t("ui.notifications.toast.marked_unread", {
+									count: formatNumber(1),
+								}),
+					() => undoWrite(inverse, items),
+					false,
+				);
 			},
+			() =>
+				/*
+				 * A PRESS IS ANSWERED EVERY TIME, IN THE REFUSED VERB'S OWN WORDS
+				 * (R1-3, D2/U3). The deduping path swallowed a second refused
+				 * dismiss inside the five-second window - the row visibly stays put
+				 * and nothing says why - and it always spoke the mark-read
+				 * sentence, so a refused dismiss named the wrong action while
+				 * `ui.notifications.error.dismiss` sat unused in all eight
+				 * catalogues.
+				 */
+				replaceErrorToast(refusalCopy(verb), {
+					id: REFUSAL_TOAST_ID,
+					action: undefined,
+				}),
 		);
 	};
 	/*
@@ -756,40 +802,46 @@ export const DrawerUpdates: FC<{
 	 * out of the Undo, as the reel's ledger does.
 	 */
 	const markAllRead = () => {
+		clearUndo();
 		if (document.activeElement?.hasAttribute("data-drawer-mark-all-read"))
 			focusedRow.current = { id: "bulk-action", index: 0 };
 		const tokens = tokensOf(unread);
-		write.mutate(
-			{ verb: "read", target: { items: tokens } },
-			{
-				onSuccess: (result) => {
-					const changed = new Set(result.changed);
-					const undo = tokens.filter((token) => changed.has(token.id));
-					if (undo.length === 0) return;
-					showInfoToast(
-						t("ui.notifications.toast.marked_read", {
+		const press = ++latestWrite.current;
+		void write.mutateAsync({ verb: "read", target: { items: tokens } }).then(
+			(result) => {
+				const changed = new Set(result.changed);
+				const undo = tokens.filter((token) => changed.has(token.id));
+				const partial =
+					undo.length !== tokens.length || result.skipped.length > 0;
+				const message = partial
+					? partialWriteText(undo.length, result.skipped.length)
+					: t("ui.notifications.toast.marked_read", {
 							count: formatNumber(undo.length),
-						}),
-						{
-							duration: UNDO_WINDOW_MS,
-							action: {
-								label: t("ui.notifications.toast.undo"),
-								onClick: () => undoWrite("unread", undo),
-							},
-						},
-					);
-				},
-				onError: () =>
-					/* The same answer-to-a-press rule as one row's refusal above. */
-					replaceErrorToast(t("ui.notifications.error.mark"), {
-						id: REFUSAL_TOAST_ID,
-					}),
+						});
+				if (press !== latestWrite.current) {
+					// offerUndo would retire the newer write's action, even with no inverse.
+					if (partial)
+						showInfoToast(message, { duration: receiptDuration(true) });
+					return;
+				}
+				offerUndo(
+					message,
+					undo.length ? () => undoWrite("unread", undo) : null,
+					partial,
+				);
 			},
+			() =>
+				/* The same answer-to-a-press rule as one row's refusal above. */
+				replaceErrorToast(t("ui.notifications.error.mark"), {
+					id: REFUSAL_TOAST_ID,
+					action: undefined,
+				}),
 		);
 	};
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<DrawerReadViews
+				undoFocusTarget={undoFocusTarget}
 				view={view}
 				onView={(next) => {
 					/* A view is a list: choosing one while a detail is open shows it. */
@@ -801,24 +853,29 @@ export const DrawerUpdates: FC<{
 				}}
 				unreadCount={unreadCount}
 				action={
-					/*
-					 * NOT WHILE A DETAIL IS OPEN (design round 1, D5): the bulk "Mark read"
-					 * marks the whole conversation, and it sat ~80 px above the detail's
-					 * per-item "Mark read" - same words, different reach. The segmented
-					 * control sets the row's height, so hiding it moves nothing.
-					 */
-					view === "unread" && unread.length > 0 && !openItem ? (
-						<Button
-							variant="ghost"
-							size="sm"
-							className="shrink-0"
-							data-drawer-mark-all-read=""
-							disabled={list.isError}
-							onClick={markAllRead}
-						>
-							{t("ui.notifications.drawer.mark_read")}
-						</Button>
-					) : null
+					<>
+						{undoControl}
+						{
+							/*
+							 * NOT WHILE A DETAIL IS OPEN (design round 1, D5): the bulk "Mark read"
+							 * marks the whole conversation, and it sat ~80 px above the detail's
+							 * per-item "Mark read" - same words, different reach. The segmented
+							 * control sets the row's height, so hiding it moves nothing.
+							 */
+							view === "unread" && unread.length > 0 && !openItem ? (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="shrink-0"
+									data-drawer-mark-all-read=""
+									disabled={list.isError}
+									onClick={markAllRead}
+								>
+									{t("ui.notifications.drawer.mark_read")}
+								</Button>
+							) : null
+						}
+					</>
 				}
 			/>
 			{/*
@@ -1059,11 +1116,12 @@ export const DrawerUpdates: FC<{
  * Unread count beside its label so the inbox's size is visible from either view.
  */
 const DrawerReadViews: FC<{
+	undoFocusTarget: React.Ref<HTMLButtonElement>;
 	view: DrawerReadView;
 	onView: (view: DrawerReadView) => void;
 	unreadCount: number;
 	action: React.ReactNode;
-}> = ({ view, onView, unreadCount, action }) => (
+}> = ({ view, onView, unreadCount, action, undoFocusTarget }) => (
 	<div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 pt-2">
 		<div
 			role="radiogroup"
@@ -1082,6 +1140,7 @@ const DrawerReadViews: FC<{
 					// biome-ignore lint/a11y/useSemanticElements: the reel's segmented control; native radios cannot carry the count badge inside the segment
 					role="radio"
 					aria-checked={view === value}
+					ref={view === value ? undoFocusTarget : undefined}
 					tabIndex={view === value ? 0 : -1}
 					onKeyDown={(event) => {
 						if (

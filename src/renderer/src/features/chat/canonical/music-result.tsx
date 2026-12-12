@@ -54,9 +54,11 @@ export const MusicResult = ({
 							label={audio.name || label}
 						/>
 					))}
-					{track.error && (
+					{(track.registrationError || track.error) && (
 						<p className={cn("text-body-sm text-danger")}>
-							{t("ui.music.failed")}
+							{track.registrationError
+								? t("ui.media_jobs.music.save_failed")
+								: t("ui.music.failed")}
 						</p>
 					)}
 					{cost && <p className={cn("text-body-sm text-ink-muted")}>{cost}</p>}

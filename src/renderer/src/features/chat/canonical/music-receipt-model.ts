@@ -5,6 +5,8 @@ export type MusicTrackReceipt = {
 	title: string;
 	variantIndex: number;
 	error: boolean;
+	/** Provider succeeded; local registration failed. No new purchase is needed. */
+	registrationError?: boolean;
 	cost: Record<string, unknown> | null;
 	images: TranscriptImage[];
 };
@@ -14,11 +16,12 @@ export type MusicReceipt = {
 	/**
 	 * The music job this receipt belongs to (Core's `music_receipt.job`). It
 	 * differs from the carrying row's `job_id` when a successor observer settled
-	 * the job after a cancel request (`musicJobSettlementsOf`); absent on
+	 * the job after a cancel request (`mediaJobSettlementsOf`); absent on
 	 * receipts that do not state it.
 	 */
 	job?: string;
 };
+const MUSIC_DIGEST = /^[a-f0-9]{32}$/;
 const object = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -50,15 +53,18 @@ export function musicReceiptOf(details: unknown): MusicReceipt | undefined {
 				variantIndex:
 					typeof track.variant_index === "number" ? track.variant_index : 0,
 				error:
-					typeof track.error_type === "string" ||
-					typeof track.registration_error === "string",
+					typeof track.error_type === "string" && track.error_type.length > 0,
+				...(typeof track.registration_error === "string" &&
+				track.registration_error.length > 0
+					? { registrationError: true }
+					: {}),
 				cost: object(track.cost) ? track.cost : null,
 				images: artifacts
 					.filter(
 						(artifact) =>
 							artifact.track_id === track.id &&
 							typeof artifact.digest === "string" &&
-							/^[a-f0-9]{32}$/.test(artifact.digest),
+							MUSIC_DIGEST.test(artifact.digest),
 					)
 					.map((artifact) => ({
 						id: `music:${track.id}:${artifact.artifact_id}:${artifact.role}`,

@@ -1,0 +1,65 @@
+{
+  "rendered_static": {
+    "ui.media_jobs.video.queued": "वीडियो कतार में है",
+    "ui.media_jobs.video.unavailable": "वीडियो की स्थिति उपलब्ध नहीं है",
+    "ui.media_jobs.video.stop_requested": "वीडियो बनाना रोकने का अनुरोध किया गया है। वीडियो फिर भी बन सकता है और उसका शुल्क लग सकता है।",
+    "ui.media_jobs.music.save_failed": "ऑडियो सहेजा नहीं जा सका। दोबारा भुगतान किए बिना ऑडियो पाने के लिए संगीत बनाने की स्थिति देखें।",
+    "ui.media_jobs.stop_requested": "रोकने का अनुरोध किया गया है। प्रोवाइडर फिर भी काम पूरा कर सकता है और उसका शुल्क ले सकता है।"
+  },
+  "partial_samples": [
+    {
+      "ready": 0,
+      "total": 0,
+      "category": "one",
+      "text": "तैयार ट्रैक: 0/0"
+    },
+    {
+      "ready": 0,
+      "total": 1,
+      "category": "one",
+      "text": "तैयार ट्रैक: 0/1"
+    },
+    {
+      "ready": 1,
+      "total": 2,
+      "category": "other",
+      "text": "तैयार ट्रैक: 1/2"
+    },
+    {
+      "ready": 2,
+      "total": 3,
+      "category": "other",
+      "text": "तैयार ट्रैक: 2/3"
+    },
+    {
+      "ready": 3,
+      "total": 5,
+      "category": "other",
+      "text": "तैयार ट्रैक: 3/5"
+    },
+    {
+      "ready": 4,
+      "total": 21,
+      "category": "other",
+      "text": "तैयार ट्रैक: 4/21"
+    },
+    {
+      "ready": 5,
+      "total": 22,
+      "category": "other",
+      "text": "तैयार ट्रैक: 5/22"
+    },
+    {
+      "ready": 1,
+      "total": 1.5,
+      "category": "other",
+      "text": "तैयार ट्रैक: 1/1.5"
+    },
+    {
+      "ready": 2,
+      "total": 1000000,
+      "category": "other",
+      "text": "तैयार ट्रैक: 2/10,00,000"
+    }
+  ]
+}

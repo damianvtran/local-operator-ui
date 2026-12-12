@@ -299,7 +299,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 				scheduleId: editingLegacy.id,
 				scheduleData: data,
 			});
-			showSuccessToast(t("ui.schedules.schedules_page.schedule_updated"));
 			setEditingLegacy(null);
 		} catch (error) {
 			showErrorToast(
@@ -320,7 +319,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 				scheduleId,
 				agentId: schedule?.agent_id,
 			});
-			showSuccessToast(t("ui.schedules.schedules_page.schedule_removed"));
 		} catch (error) {
 			showErrorToast(
 				error instanceof Error
@@ -339,11 +337,6 @@ export const SchedulesPage: FC<SchedulesPageProps> = ({
 				scheduleId: schedule.id,
 				scheduleData: { is_active: !schedule.is_active },
 			});
-			showSuccessToast(
-				schedule.is_active
-					? t("ui.schedules.legacy.deactivated")
-					: t("ui.schedules.legacy.activated"),
-			);
 		} catch (error) {
 			showErrorToast(
 				error instanceof Error

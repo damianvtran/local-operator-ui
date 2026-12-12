@@ -9,19 +9,15 @@
  *     it is mounted with. Its inline `TOAST_THEME` is where the close button's
  *     placement is declared, so a harness that re-typed those properties would
  *     be measuring its own copy of the bug rather than the app's;
- *   - the SHIPPED receipt copy, fired through the SHIPPED toast manager. The
- *     operator's toast is `Marked 7 chats as read.` from `markAllReadReceipt`,
- *     so the harness calls that function with a receipt instead of pasting the
- *     sentence: the words in the frame are the app's, and a copy change moves
- *     the frame rather than leaving it a picture of a string that no longer
- *     exists.
+ *   - real receipts through the SHIPPED toast manager: a clipboard write
+ *     (otherwise invisible), and a partial mark-read. A complete mark-read
+ *     already updates the badges and no longer raises a toast.
  *
  * `shape` picks the body, because the claim is about a corner of a box whose
  * height is not fixed:
  *
- *   - `one-line`    the operator's own toast: `Marked 7 chats as read.`
- *   - `multi-line`  the same receipt with the two remainder sentences under it,
- *                   which is a toast that wraps to several lines.
+ *   - `one-line`    the copy-session-id confirmation
+ *   - `multi-line`  the chat receipt with two remainder sentences
  *
  * The lifetime is held open (`Number.POSITIVE_INFINITY`, the prop the canvas
  * refusal story already uses for this) because a capture has to land and the
@@ -34,8 +30,8 @@
  */
 
 import { markAllReadReceipt } from "@renderer/features/chat/mark-all-read";
-import type { MarkAllReadReceipt } from "@renderer/features/chat/mark-all-read";
 import { ThemedToastContainer } from "@shared/components/common/themed-toast-container";
+import { t } from "@shared/i18n";
 import { DEFAULT_THEME, applyThemeToDocument } from "@shared/themes";
 import type { ThemeName } from "@shared/themes";
 import { showSuccessToast } from "@shared/utils/toast-manager";
@@ -49,38 +45,20 @@ const SHAPE = params.get("shape") ?? "one-line";
 
 applyThemeToDocument(THEME);
 
-/**
- * The two receipts, both read from the timeline the sidebar draws: what the
- * operator clicked, and the same click over a batch the backend answered only
- * in part — which is the receipt contract's own multi-sentence arm.
- */
-const RECEIPTS: Record<string, MarkAllReadReceipt> = {
-	"one-line": {
-		attempted: 7,
-		cleared: 7,
-		superseded: 0,
-		unknown: 0,
-		deferred: 0,
-		unsupported: 0,
-	},
-	"multi-line": {
+const receiptMessage = () => {
+	if (SHAPE === "one-line") return t("ui.notices.sessions.id_copied");
+	if (SHAPE !== "multi-line") throw new Error(`unknown shape ${SHAPE}`);
+	const receipt = markAllReadReceipt({
 		attempted: 10,
 		cleared: 7,
 		superseded: 2,
 		unknown: 1,
 		deferred: 0,
 		unsupported: 0,
-	},
+	});
+	if (receipt?.tone !== "success") throw new Error("expected partial receipt");
+	return receipt.message;
 };
-
-const receipt = RECEIPTS[SHAPE];
-if (!receipt) throw new Error(`unknown shape \`${SHAPE}\``);
-
-const copy = markAllReadReceipt(receipt);
-if (copy.tone !== "success")
-	throw new Error(
-		`the \`${SHAPE}\` receipt is the ${copy.tone} arm; the operator's toast is the success one`,
-	);
 
 /**
  * Fired once, from an effect rather than at module scope: the toaster
@@ -94,7 +72,7 @@ const Harness = () => {
 	useEffect(() => {
 		if (fired) return;
 		fired = true;
-		showSuccessToast(copy.message);
+		showSuccessToast(receiptMessage());
 	}, []);
 
 	return <ThemedToastContainer duration={Number.POSITIVE_INFINITY} />;

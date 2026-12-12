@@ -802,7 +802,7 @@ const PluginsManagement: FC<
 				control({ action: "remove", name: row.name, scope }),
 			).then(({ operationId, failed }) => {
 				/*
-				 * The toast says what happened (U6). There is deliberately no
+				 * The row disappearing is the receipt. There is deliberately no
 				 * Undo: the row this page holds carries a local command's
 				 * `command` but NOT its arguments or environment, so an Undo
 				 * would restore a server that runs something else - see the PR's
@@ -817,11 +817,6 @@ const PluginsManagement: FC<
 				 */
 				if (failed || operationId !== null) return;
 				void queryClient.invalidateQueries({ queryKey: pluginsQueryKey });
-				showInfoToast(
-					t("ui.settings.integrations.mcp_management_section.removed_name", {
-						name: String(row.name),
-					}),
-				);
 				if (index >= 0) setFocusAfterRemove({ index });
 			});
 			return;

@@ -268,20 +268,20 @@ import {
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
+import {
+	MediaJobSettlementsContext,
+	jobResultStatus,
+	mediaJobSettlementsOf,
+} from "./media-job-model";
 import { attachedImageLabel, imageLabel, soundLabel } from "./media-label";
 import { jobResultMentionsOutput } from "./mentioned-files";
 import { forkEntryId } from "./message-actions";
 import { AnswerActionRow } from "./message-actions-row";
+import { isMusicGenTool } from "./music-gen-tool";
 import {
 	ConnectedMusicGeneratingCard,
 	useMusicGeneratingView,
 } from "./music-generating-card";
-import {
-	MusicJobSettlementsContext,
-	isMusicGenTool,
-	jobResultStatus,
-	musicJobSettlementsOf,
-} from "./music-generating-model";
 import { MusicResult } from "./music-result";
 import { noticeText } from "./notice-copy";
 import {
@@ -433,6 +433,7 @@ import {
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
+import { VideoResult } from "./video-job-card";
 import { workingActivityHeading } from "./working-line-copy";
 import {
 	type WorkingLineState,
@@ -1561,6 +1562,11 @@ const UserRow = memo(function UserRow({
 	 * The video player's seat is the card's done body.
 	 */
 	const pictures = record.images.filter(isPictureRef);
+	const hasBubble = Boolean(
+		seal || inlineMarkdown.trim() || inlineQuotes.length,
+	);
+	const turnFocus =
+		"group-focus-visible:outline-2 group-focus-visible:outline-accent group-focus-visible:outline-offset-2";
 	/*
 	 * D2's eight-line clamp. The CAP is a class applied whenever the turn is
 	 * collapsed, from the first paint, so a long turn's first painted height IS
@@ -1610,12 +1616,18 @@ const UserRow = memo(function UserRow({
 	 */
 	useEffect(() => {
 		const content = intrinsicBodyRef.current;
-		return content ? observeUserTurnClamp(content, setOverflows) : undefined;
-	}, []);
+		return hasBubble && content
+			? observeUserTurnClamp(content, setOverflows)
+			: undefined;
+	}, [hasBubble]);
 	return (
-		<MessageContainer isUser isSmallView={isSmallView}>
+		<MessageContainer
+			isUser
+			isSmallView={isSmallView}
+			className={cn("group flex-col items-end justify-start gap-1")}
+		>
 			{/*
-			 * The turn is a COLUMN - the bubble's row, then the action line that
+			 * The turn is a COLUMN - media, the bubble's row, then the action line that
 			 * carries the controls and the stamp - and the stamp is a sibling of the
 			 * bubble rather than a line inside it.
 			 *
@@ -1634,7 +1646,98 @@ const UserRow = memo(function UserRow({
 			 * on the bubble because the toolkit's own trigger has to sit inside it
 			 * too; this column keeps the stamp out of it either way.
 			 */}
-			<div className={cn("group flex w-full flex-col items-end gap-1")}>
+			{/* Keep media out of both the bubble's intrinsic width and the
+				    prose selection. The stamp stays one small gap below either. */}
+			{(pictures.length > 0 || Boolean(record.documents?.length)) && (
+				<div
+					data-user-media=""
+					className={cn(
+						"flex max-w-full flex-wrap items-end justify-end gap-2 rounded-sm",
+						hasBubble ? "mb-1" : turnFocus,
+					)}
+				>
+					{record.documents?.map((document, index, documents) => {
+						/*
+						 * Judged by position and origin path as well as digest
+						 * (QA R5 Q2): an inline `.env` under 768 B has no digest,
+						 * and its card offered Open on the real file.
+						 */
+						const verdict = refusalVerdict(refusedAttachments, {
+							messageId: record.id,
+							kind: "document",
+							position: index,
+							count: documents.length,
+							digest: document.attachment,
+							path: document.path,
+						});
+						return (
+							<SentFileCard
+								key={document.id}
+								document={document}
+								remote={remote}
+								placementKnown={placementKnown}
+								sessionId={
+									scope &&
+									!scope.childId &&
+									canMaterialiseAttachment(capable, verdict)
+										? scope.sessionId
+										: null
+								}
+								refused={verdict === false}
+								withheld={verdict === "pending"}
+							/>
+						);
+					})}
+					{pictures.map((image, index) => (
+						/*
+						 * The picture's own handle when the wire carried one (an artifact's
+						 * `name`), else the per-message scheme. THE SCHEME KEEPS ITS
+						 * PER-MESSAGE SCOPE (UX round 1, U1): a conversation-wide counter
+						 * is not available to this render — rows mount and unmount with
+						 * the windowed transcript, so a number spanning it would RENUMBER
+						 * as the reader scrolls, and an unstable name is worse for a
+						 * screen reader than a repeated one. Within a message the
+						 * pictures are numbered; across messages the row grouping is the
+						 * context, and the picture's own handle discriminates wherever
+						 * one travelled with it.
+						 */
+						<CanonicalImage
+							key={image.id}
+							image={image}
+							size="thumbnail"
+							scope={scope}
+							label={userImageLabel(image, index, pictures.length)}
+							/*
+							 * THIS MESSAGE is the group: the reader's own attachments are one
+							 * set, so a press walks the pictures of the turn it belongs
+							 * to and never the conversation's other screenshots.
+							 */
+							group={{
+								images: pictures,
+								index,
+								labelFor: userImageLabel,
+							}}
+							pathActions={userImagePathActions(
+								image,
+								scope,
+								conversationId,
+								remote || !placementKnown,
+								canMaterialiseAttachment(
+									capable,
+									refusalVerdict(refusedAttachments, {
+										messageId: record.id,
+										kind: "image",
+										position: index,
+										count: pictures.length,
+										digest: image.attachment,
+									}),
+								),
+							)}
+						/>
+					))}
+				</div>
+			)}
+			{hasBubble && (
 				<div ref={turnRef} className="group relative flex w-full justify-end">
 					<div
 						/*
@@ -1642,10 +1745,11 @@ const UserRow = memo(function UserRow({
 						 * boundary (D10), so on window glass it takes the derived block
 						 * veil rather than staying an opaque island (`styles/index.css`,
 						 * scoped to canvas coverage - Sidebars only leaves it flat). The
-						 * reply quote and attachment tiles inside stay solid: they are
+						 * reply quote inside and attachment tiles above stay solid: they are
 						 * payload/media, not the block's own fill.
 						 */
 						data-glass-block=""
+						data-user-bubble=""
 						className={cn(
 							// THE FILL IS THE BOUNDARY, NOT AN OUTLINE (D10).
 							//
@@ -1687,7 +1791,7 @@ const UserRow = memo(function UserRow({
 							 * (operator report on the first after-frame: the ring was a
 							 * full-width green rectangle over empty gutter).
 							 */
-							"group-focus-visible:outline-2 group-focus-visible:outline-accent group-focus-visible:outline-offset-2",
+							turnFocus,
 							isSmallView
 								? "max-w-[92%] px-3 py-2.5"
 								: "max-w-[85%] px-3 py-2.5",
@@ -1724,7 +1828,7 @@ const UserRow = memo(function UserRow({
 								!expanded && "max-h-[174px] overflow-hidden",
 							)}
 							/* Fade only genuinely hidden prose, never the disclosure or
-							 * attachments below. An alpha mask dissolves the actual ink
+							 * attachments above. An alpha mask dissolves the actual ink
 							 * over any theme/window glass; an opaque ground overlay would
 							 * paint a false seam on translucent bubbles. The cap remains
 							 * unconditional on first commit; the mask changes no geometry. */
@@ -1743,9 +1847,9 @@ const UserRow = memo(function UserRow({
 								data-lo-user-turn-intrinsic
 							>
 								{/* For legacy `$skill` seal rows (`seal.request` carries only the
-								    post-`</skill>` request), render any leading quotes as inline
-								    chips above the disclosure. Ordinary user turns render their
-								    quotes inline inside `MarkdownRenderer` below. */}
+									    post-`</skill>` request), render any leading quotes as inline
+									    chips above the disclosure. Ordinary user turns render their
+									    quotes inline inside `MarkdownRenderer` below. */}
 								{seal && inlineQuotes.length > 0 && (
 									<div className="mb-1.5 flex flex-wrap gap-1.5">
 										{inlineQuotes.map((quote) => (
@@ -1954,92 +2058,6 @@ const UserRow = memo(function UserRow({
 									: t("ui.chat.user_turn.show_more")}
 							</button>
 						)}
-						{(record.documents?.length ?? 0) > 0 && (
-							<div className={cn("mt-2 flex flex-col gap-1")}>
-								{record.documents?.map((document, index, documents) => {
-									/*
-									 * Judged by position and origin path as well as digest
-									 * (QA R5 Q2): an inline `.env` under 768 B has no digest,
-									 * and its card offered Open on the real file.
-									 */
-									const verdict = refusalVerdict(refusedAttachments, {
-										messageId: record.id,
-										kind: "document",
-										position: index,
-										count: documents.length,
-										digest: document.attachment,
-										path: document.path,
-									});
-									return (
-										<SentFileCard
-											key={document.id}
-											document={document}
-											remote={remote}
-											placementKnown={placementKnown}
-											sessionId={
-												scope &&
-												!scope.childId &&
-												canMaterialiseAttachment(capable, verdict)
-													? scope.sessionId
-													: null
-											}
-											refused={verdict === false}
-											withheld={verdict === "pending"}
-										/>
-									);
-								})}
-							</div>
-						)}
-						{pictures.length > 0 && (
-							<div className={cn("mt-2 flex flex-col gap-2")}>
-								{pictures.map((image, index) => (
-									/*
-									 * The picture's own handle when the wire carried one (an artifact's
-									 * `name`), else the per-message scheme. THE SCHEME KEEPS ITS
-									 * PER-MESSAGE SCOPE (UX round 1, U1): a conversation-wide counter
-									 * is not available to this render — rows mount and unmount with
-									 * the windowed transcript, so a number spanning it would RENUMBER
-									 * as the reader scrolls, and an unstable name is worse for a
-									 * screen reader than a repeated one. Within a message the
-									 * pictures are numbered; across messages the row grouping is the
-									 * context, and the picture's own handle discriminates wherever
-									 * one travelled with it.
-									 */
-									<CanonicalImage
-										key={image.id}
-										image={image}
-										scope={scope}
-										label={userImageLabel(image, index, pictures.length)}
-										/*
-										 * THIS MESSAGE is the group: the reader's own attachments are one
-										 * set, so a press walks the pictures of the turn it belongs
-										 * to and never the conversation's other screenshots.
-										 */
-										group={{
-											images: pictures,
-											index,
-											labelFor: userImageLabel,
-										}}
-										pathActions={userImagePathActions(
-											image,
-											scope,
-											conversationId,
-											remote || !placementKnown,
-											canMaterialiseAttachment(
-												capable,
-												refusalVerdict(refusedAttachments, {
-													messageId: record.id,
-													kind: "image",
-													position: index,
-													count: pictures.length,
-													digest: image.attachment,
-												}),
-											),
-										)}
-									/>
-								))}
-							</div>
-						)}
 					</div>
 					{/*
 					 * `!link.quoteAvailable` is the one-control rule: when the reader's
@@ -2067,125 +2085,125 @@ const UserRow = memo(function UserRow({
 						/>
 					)}
 				</div>
-				{/*
-				 * THE USER TURN'S COPY CONTROL, A ROW UNDER THE MESSAGE THAT TAKES LAYOUT
-				 * SPACE (operator, 2026-10-20: "the user message, it should be a row under
-				 * the user's message that takes up space").
-				 *
-				 * MOUNTED FROM THE COLUMN AND NOT FROM INSIDE `turnRef`: that element is a
-				 * single flex ROW holding the bubble, and a second flow child inside it
-				 * would sit BESIDE the bubble rather than under it. This is the pre-494
-				 * placement restored (`git show 494bd38ee7^`), and the review round's B1
-				 * is what an in-row mount looks like: the control measures 28px wide in the
-				 * bubble's own row. As a child of the `flex-col` column it takes the
-				 * column's `gap-1` (4px) under the bubble and the full row's height.
-				 *
-				 * The row reserves its place at rest and reveals on hover
-				 * (`ACTION_ROW_REVEAL_CLASSES`, opacity-only), so the pointer arriving
-				 * moves nothing and no geometry changes between the idle and hovered
-				 * states - the evidence measures the bubble's and the next row's boxes in
-				 * both.
-				 *
-				 * THE STAMP RIDES THIS LINE AND SITS OUTSIDE THE REVEAL (operator,
-				 * 2026-10-20): every user message carries its own absolute time "at the
-				 * right of the action line, below the message, which is where `10:16 PM`
-				 * already sits", and "the time must not move the icons, and the icons must
-				 * not move the time". `ACTION_ROW_REVEAL_CLASSES` is opacity-only and the
-				 * icons keep their 32px box (`h-8`) and 4px gaps at rest, so the line's
-				 * width is the same before and after the pointer arrives; the wrapper's
-				 * `gap-2` between the icons and the stamp is static for the same reason,
-				 * and the stamps do not animate. The stamp is a SIBLING of the toolbar,
-				 * never inside it, so it is painted at rest and cannot fade with the
-				 * icons.
-				 *
-				 * IT RENDERS FOR EVERY USER MESSAGE WITH A TIME, including one that has no
-				 * words of its own (an attachment-only send): the action row is the
-				 * quotable gate's, the stamp is the message's.
-				 */}
-				<span className={cn("flex h-8 items-center gap-2")}>
-					{isQuotable(record, plainBody) && (
-						<AnswerActionRow
-							kind="user"
-							bodyText={plainBody}
-							revealId={record.id}
-							revealAt={record.ts}
-							/*
-							 * FORK IS OFFERED FROM THE MESSAGE, not only from the sidebar row
-							 * (#739): "fork the conversation from this message on". The entry id
-							 * is `forkEntryId`'s answer for THIS record - the journal entry a cut
-							 * can land at, which is what makes the picker a cut rather than a
-							 * whole-conversation copy. `conversationId` is the picker's subject and
-							 * is deliberately explicit: this transcript can be rendered for a
-							 * conversation that is not the pane's own, and a request must never be
-							 * answered with a substituted conversation.
-							 *
-							 * A transcript mounted with no conversation (the run-details child
-							 * reader) passes neither, so the row offers no Fork there.
-							 */
-							conversationId={conversationId}
-							entryId={forkEntryId(record) ?? undefined}
-						/>
-					)}
-					<TurnTimestamp timestamp={record.ts} scope="turn" />
-				</span>
-				{/*
-				 * THE WAITING LINE, ONE ROW BELOW THE MESSAGE IT IS ABOUT (spec §C).
-				 *
-				 * It says what Enter did while the turn runs - steers, queues, queues then
-				 * steers - and it is drawn ONLY while the backend holds this id in
-				 * `frontend.queued_steering` (`busy-wait.ts`), so it cannot claim a wait that
-				 * is not happening. The mode itself is the client's own record of the press;
-				 * the queue is the owner's fact (`backend session/frontend_state.py`).
-				 *
-				 * NO ICON AND NO LIVE REGION: the connection strip owns the one live region
-				 * (the undelivered line below records the same rule), and the row is a status
-				 * line the reader reaches by reading, not an interruption. It is NOT shown
-				 * beside the undelivered line: a message that failed to be delivered is not
-				 * waiting - the failure sentence is the truth about it and this would
-				 * contradict it.
-				 *
-				 * `data-busy-wait` is the rig's address for the line, the same structural-
-				 * marker rule the undelivered row follows.
-				 *
-				 * `justify-end` PLACES THE BOX; `text-end` ALIGNS WHAT WRAPS INSIDE IT
-				 * (agent review round 1, D1). A sentence long enough to take a second line
-				 * starts that line at the box's start edge - the left in LTR, under the
-				 * bubble rather than under the stamp - because the default `text-align`
-				 * never follows the flex axis. `text-end` is the writing-direction end
-				 * (right in LTR, left in RTL), which is the edge the stamp above it sits
-				 * on, so a wrapped line stays flush with the message it belongs to.
-				 */}
-				{busyWait !== null && undelivered === null && (
-					<div
-						data-busy-wait
-						className={cn(
-							"flex w-full justify-end text-end text-meta text-ink-muted",
-						)}
-					>
-						{t(BUSY_WAIT_KEYS[busyWait])}
-					</div>
+			)}
+			{/*
+			 * THE USER TURN'S COPY CONTROL, A ROW UNDER THE MESSAGE THAT TAKES LAYOUT
+			 * SPACE (operator, 2026-10-20: "the user message, it should be a row under
+			 * the user's message that takes up space").
+			 *
+			 * MOUNTED FROM THE COLUMN AND NOT FROM INSIDE `turnRef`: that element is a
+			 * single flex ROW holding the bubble, and a second flow child inside it
+			 * would sit BESIDE the bubble rather than under it. This is the pre-494
+			 * placement restored (`git show 494bd38ee7^`), and the review round's B1
+			 * is what an in-row mount looks like: the control measures 28px wide in the
+			 * bubble's own row. As a child of the `flex-col` column it takes the
+			 * column's `gap-1` (4px) under the bubble and the full row's height.
+			 *
+			 * The row reserves its place at rest and reveals on hover
+			 * (`ACTION_ROW_REVEAL_CLASSES`, opacity-only), so the pointer arriving
+			 * moves nothing and no geometry changes between the idle and hovered
+			 * states - the evidence measures the bubble's and the next row's boxes in
+			 * both.
+			 *
+			 * THE STAMP RIDES THIS LINE AND SITS OUTSIDE THE REVEAL (operator,
+			 * 2026-10-20): every user message carries its own absolute time "at the
+			 * right of the action line, below the message, which is where `10:16 PM`
+			 * already sits", and "the time must not move the icons, and the icons must
+			 * not move the time". `ACTION_ROW_REVEAL_CLASSES` is opacity-only and the
+			 * icons keep their 32px box (`h-8`) and 4px gaps at rest, so the line's
+			 * width is the same before and after the pointer arrives; the wrapper's
+			 * `gap-2` between the icons and the stamp is static for the same reason,
+			 * and the stamps do not animate. The stamp is a SIBLING of the toolbar,
+			 * never inside it, so it is painted at rest and cannot fade with the
+			 * icons.
+			 *
+			 * IT RENDERS FOR EVERY USER MESSAGE WITH A TIME, including one that has no
+			 * words of its own (an attachment-only send): the action row is the
+			 * quotable gate's, the stamp is the message's.
+			 */}
+			<span className={cn("flex h-8 items-center gap-2")}>
+				{isQuotable(record, plainBody) && (
+					<AnswerActionRow
+						kind="user"
+						bodyText={plainBody}
+						revealId={record.id}
+						revealAt={record.ts}
+						/*
+						 * FORK IS OFFERED FROM THE MESSAGE, not only from the sidebar row
+						 * (#739): "fork the conversation from this message on". The entry id
+						 * is `forkEntryId`'s answer for THIS record - the journal entry a cut
+						 * can land at, which is what makes the picker a cut rather than a
+						 * whole-conversation copy. `conversationId` is the picker's subject and
+						 * is deliberately explicit: this transcript can be rendered for a
+						 * conversation that is not the pane's own, and a request must never be
+						 * answered with a substituted conversation.
+						 *
+						 * A transcript mounted with no conversation (the run-details child
+						 * reader) passes neither, so the row offers no Fork there.
+						 */
+						conversationId={conversationId}
+						entryId={forkEntryId(record) ?? undefined}
+					/>
 				)}
-				{/*
-				 * §F3's LINE, ONE ROW UNDER THE BLOCK IT IS ABOUT.
-				 *
-				 * The sentence is fixed rather than backend-authored: what the app KNOWS
-				 * is that the owner's transcript does not hold this message (or that the
-				 * claim is still open), and both cases are the same instruction to the
-				 * reader - send it again, or take it back to edit. Nothing on the wire
-				 * separates "refused" from "the response was lost" from "the daemon was
-				 * gone", so the line states the one fact every one of them shares.
-				 *
-				 * NO LIVE REGION: the strip owns the connection's one live region and the
-				 * composer states the Send gate; a third announcement of one press is the
-				 * duplication this round removes, and the two controls are ordinary
-				 * buttons the reader reaches by reading the line.
-				 *
-				 * `data-undelivered` is the rig's address for the line
-				 * (`scripts/renderer-driver.mjs`'s `connection-drop` scene reads it), the
-				 * same structural-marker rule the row's own archive press follows.
-				 */}
-				{undelivered !== null && <UndeliveredLine undelivered={undelivered} />}
-			</div>
+				<TurnTimestamp timestamp={record.ts} scope="turn" />
+			</span>
+			{/*
+			 * THE WAITING LINE, ONE ROW BELOW THE MESSAGE IT IS ABOUT (spec §C).
+			 *
+			 * It says what Enter did while the turn runs - steers, queues, queues then
+			 * steers - and it is drawn ONLY while the backend holds this id in
+			 * `frontend.queued_steering` (`busy-wait.ts`), so it cannot claim a wait that
+			 * is not happening. The mode itself is the client's own record of the press;
+			 * the queue is the owner's fact (`backend session/frontend_state.py`).
+			 *
+			 * NO ICON AND NO LIVE REGION: the connection strip owns the one live region
+			 * (the undelivered line below records the same rule), and the row is a status
+			 * line the reader reaches by reading, not an interruption. It is NOT shown
+			 * beside the undelivered line: a message that failed to be delivered is not
+			 * waiting - the failure sentence is the truth about it and this would
+			 * contradict it.
+			 *
+			 * `data-busy-wait` is the rig's address for the line, the same structural-
+			 * marker rule the undelivered row follows.
+			 *
+			 * `justify-end` PLACES THE BOX; `text-end` ALIGNS WHAT WRAPS INSIDE IT
+			 * (agent review round 1, D1). A sentence long enough to take a second line
+			 * starts that line at the box's start edge - the left in LTR, under the
+			 * bubble rather than under the stamp - because the default `text-align`
+			 * never follows the flex axis. `text-end` is the writing-direction end
+			 * (right in LTR, left in RTL), which is the edge the stamp above it sits
+			 * on, so a wrapped line stays flush with the message it belongs to.
+			 */}
+			{busyWait !== null && undelivered === null && (
+				<div
+					data-busy-wait
+					className={cn(
+						"flex w-full justify-end text-end text-meta text-ink-muted",
+					)}
+				>
+					{t(BUSY_WAIT_KEYS[busyWait])}
+				</div>
+			)}
+			{/*
+			 * §F3's LINE, ONE ROW UNDER THE BLOCK IT IS ABOUT.
+			 *
+			 * The sentence is fixed rather than backend-authored: what the app KNOWS
+			 * is that the owner's transcript does not hold this message (or that the
+			 * claim is still open), and both cases are the same instruction to the
+			 * reader - send it again, or take it back to edit. Nothing on the wire
+			 * separates "refused" from "the response was lost" from "the daemon was
+			 * gone", so the line states the one fact every one of them shares.
+			 *
+			 * NO LIVE REGION: the strip owns the connection's one live region and the
+			 * composer states the Send gate; a third announcement of one press is the
+			 * duplication this round removes, and the two controls are ordinary
+			 * buttons the reader reaches by reading the line.
+			 *
+			 * `data-undelivered` is the rig's address for the line
+			 * (`scripts/renderer-driver.mjs`'s `connection-drop` scene reads it), the
+			 * same structural-marker rule the row's own archive press follows.
+			 */}
+			{undelivered !== null && <UndeliveredLine undelivered={undelivered} />}
 		</MessageContainer>
 	);
 });
@@ -2814,6 +2832,13 @@ const ToolRow = memo(function ToolRow({
 			</MessageContainer>
 		);
 	}
+	if (record.video) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<VideoResult receipt={record.video} scope={scope} />
+			</MessageContainer>
+		);
+	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
 	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
@@ -3305,6 +3330,15 @@ const NoticeRow = memo(function NoticeRow({
 }) {
 	useI18nLocale();
 	if (record.kind === "custom") {
+		// The display sentence can contain a failed registration's provider URL.
+		// Only the structured receipt is a player source, even in an open fold.
+		if (record.video) {
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<VideoResult receipt={record.video} scope={scope} />
+				</MessageContainer>
+			);
+		}
 		// Structured hub and Bridge receipts already have dedicated rows. The
 		// remaining receipts include old hub records with no structured payload.
 		if (
@@ -4069,6 +4103,7 @@ function recordHasStatefulLocalState(record: TranscriptRecord): boolean {
 		case "custom":
 			return Boolean(
 				record.music ||
+					record.video ||
 					record.receipt ||
 					(record.level !== "error" && isInternalReceipt(record)),
 			);
@@ -5237,30 +5272,35 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 	function CanonicalTranscript(props: CanonicalTranscriptProps) {
 		/*
-		 * Settled detached jobs by id, for the music generating card: a fact about
+		 * Settled detached jobs by id, for the media generating cards: a fact about
 		 * the LIST (the settlement is a later row), so it is derived once here and
 		 * read by context rather than threaded through every row's memo props.
 		 */
 		const records = props.transcript.records;
 		const prevSettlementsRef = useRef<{
 			records: readonly TranscriptRecord[];
-			settlements: ReturnType<typeof musicJobSettlementsOf>;
+			settlements: ReturnType<typeof mediaJobSettlementsOf>;
 		} | null>(null);
 		const settlements = useMemo(() => {
 			const prev = prevSettlementsRef.current;
 			if (prev !== null && prev.records.length === records.length) {
-				let customChanged = false;
+				let settlementChanged = false;
 				for (let i = 0; i < records.length; i += 1) {
 					const a = prev.records[i];
 					const b = records[i];
 					if (a === b) continue;
-					// Assistant/user text deltas never carry `jobId` settlements.
-					if (a.kind === "custom" || b.kind === "custom") {
-						customChanged = true;
+					// A status call can settle in place without changing list length.
+					if (
+						a.kind === "custom" ||
+						b.kind === "custom" ||
+						(a.kind === "tool" && a.toolName === "video_status") ||
+						(b.kind === "tool" && b.toolName === "video_status")
+					) {
+						settlementChanged = true;
 						break;
 					}
 				}
-				if (!customChanged) {
+				if (!settlementChanged) {
 					prevSettlementsRef.current = {
 						records,
 						settlements: prev.settlements,
@@ -5268,7 +5308,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 					return prev.settlements;
 				}
 			}
-			const next = musicJobSettlementsOf(records);
+			const next = mediaJobSettlementsOf(records);
 			prevSettlementsRef.current = { records, settlements: next };
 			return next;
 		}, [records]);
@@ -5284,11 +5324,11 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 						: null
 				}
 			>
-				<MusicJobSettlementsContext.Provider value={settlements}>
+				<MediaJobSettlementsContext.Provider value={settlements}>
 					<SpeechGateScope>
 						<CanonicalTranscriptPane {...props} />
 					</SpeechGateScope>
-				</MusicJobSettlementsContext.Provider>
+				</MediaJobSettlementsContext.Provider>
 			</ProviderRecoveryContext.Provider>
 		);
 	},
@@ -5500,6 +5540,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		epoch: number;
 		ids: Set<string>;
 		feedReady: boolean;
+		/** Survives promotion of a local echo to an owner row with the same id. */
+		sentPrompt: string | null;
 	} | null>(null);
 	/*
 	 * Whether this session/epoch has already committed painted rows to the DOM.
@@ -9388,6 +9430,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			epoch: transcript.viewEpoch,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 			feedReady: motionFeedReady,
+			sentPrompt: null,
 		};
 		slotExtents.current.clear();
 		previousSlotPlan.current = {
@@ -9432,7 +9475,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// unchanged. The common streaming case (tail row already known) exits in O(1)
 	// with `EMPTY_STRING_SET`, keeping downstream memo inputs stable.
 	let arriving: ReadonlySet<string> = EMPTY_STRING_SET;
-	if (paneIsLive && rows.length > 0) {
+	let sentPrompt = ledger.sentPrompt;
+	if (sentPrompt && !transcript.index.has(sentPrompt)) sentPrompt = null;
+	if (rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
 			lastKnown -= 1;
@@ -9441,9 +9486,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			let next: Set<string> | null = null;
 			for (let i = lastKnown + 1; i < rows.length; i += 1) {
 				const { record } = rows[i];
+				if (record.sourcePrecedes || known.has(mountKeyOf(record))) continue;
+				// The echo can precede the working line. Never infer a send from
+				// liveness, a mounted history row, or another client's message.
+				if (record.kind === "user") {
+					sentPrompt = record.local && i > 0 ? record.id : null;
+				}
 				if (
-					!record.sourcePrecedes &&
-					!known.has(mountKeyOf(record)) &&
+					paneIsLive &&
 					((motionFeedReady && ledger.feedReady) ||
 						(record.kind === "user" && record.local))
 				) {
@@ -9470,6 +9520,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// A reconnect may deliver its catch-up tail in the same commit as
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
+		ledger.sentPrompt = sentPrompt;
 		workingLinePainted.current = {
 			session: foldKey,
 			epoch: transcript.viewEpoch,
@@ -9510,6 +9561,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}, [
 		ledger,
 		known,
+		sentPrompt,
 		motionFeedReady,
 		foldKey,
 		transcript.viewEpoch,
@@ -9520,6 +9572,54 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		domWindow.enabled,
 		domWindow.prefix,
 	]);
+
+	/*
+	 * Give just the newest local send three quarters of the *inner scrollport*.
+	 * A column minimum, not padding: everything from the prompt (including
+	 * its attachments) through the foot consumes that space in normal flow.
+	 * Once full, the column grows naturally; a short answer keeps its place
+	 * on settlement. Neither case writes scrollTop — the reversed tail, the
+	 * existing send/jump action and a reader's history anchor still own it.
+	 *
+	 * Measure only the prefix. The percentage resolves against the scroller's
+	 * content box, so resizing the dock needs no JS. Entries can reflow above
+	 * us (paging, media, folds); observe them, not the column we size. A token
+	 * that doesn't change layout costs no read, and growth below the prompt
+	 * doesn't change the minimum. Use the slot shell after its leading gap but
+	 * outside the animated payload, never a possibly translated bubble.
+	 */
+	useLayoutEffect(() => {
+		const column = contentRef.current;
+		const entries = entriesRef.current;
+		if (!column || !entries || !sentPrompt) return;
+		let prefix: number | undefined;
+		const sync = () => {
+			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
+			if (!slot) {
+				// No longer in the model window (including a retracted echo).
+				column.style.minHeight = "";
+				prefix = undefined;
+				return;
+			}
+			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
+			// Scrolling away can virtualize the prompt. Keep the last minimum
+			// until it remounts rather than changing the range under the reader.
+			if (!shell) return;
+			const top =
+				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
+			if (top === prefix) return;
+			prefix = top;
+			column.style.minHeight = `calc(75% + ${top}px)`;
+		};
+		sync();
+		const observer = new ResizeObserver(sync);
+		observer.observe(entries);
+		if (startSlotRef.current) observer.observe(startSlotRef.current);
+		return () => {
+			observer.disconnect();
+			column.style.minHeight = "";
+		};
+	}, [sentPrompt]);
 
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;
@@ -10184,7 +10284,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						"relative flex w-full flex-col-reverse [scrollbar-gutter:stable_both-edges] will-change-[scroll-position] [overflow-anchor:auto] [transform:translateZ(0)]",
 						collapsed
 							? "h-0 grow-0 overflow-hidden p-0"
-							: "min-h-0 grow overflow-auto p-4",
+							: "min-h-0 grow overflow-auto px-4 pt-6 pb-4",
 					)}
 				>
 					{perf && (
@@ -10261,7 +10361,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * `styles/index.css`).
 						 */
 						className={cn(
-							"relative flex flex-col",
+							"relative flex flex-col transition-none",
+							sentPrompt && "shrink-0",
 							topAnchor && "mb-auto",
 							CHAT_MEASURE,
 						)}

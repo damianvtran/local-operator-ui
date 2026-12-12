@@ -4,9 +4,7 @@ import { userFacingMessage } from "@shared/api/local-operator/desktop-api";
  *
  * These are the panel's only route to the namespace. The reader polls while
  * the backend reports `busy` and does not retry anything else, and the
- * mutations own the user-facing sentence on both success and refusal, because
- * the backend's refusal `message` is written for a user and the surface that
- * shows it is a toast.
+ * panel refreshes on settlement. Only refusals need a separate explanation.
  */
 import {
 	createSessionVariable,
@@ -20,7 +18,7 @@ import type {
 	VariableWrite,
 } from "@shared/api/local-operator/session-variables-api";
 import { t } from "@shared/i18n";
-import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 /**
@@ -65,7 +63,7 @@ export const useSessionVariables = (
 	});
 
 /**
- * The success sentence and the refusal sentence, in one place.
+ * Use the backend's own reason when available.
  *
  * A 409 from a write carries the backend's own reason (`reserved_name`,
  * `already_exists`, `no_kernel`, ...) as its `detail.message`, and that
@@ -87,9 +85,6 @@ export const useCreateSessionVariable = () => {
 	return useMutation<unknown, Error, { sessionId: string } & VariableWrite>({
 		mutationFn: ({ sessionId, ...write }) =>
 			createSessionVariable(sessionId, write),
-		onSuccess: async () => {
-			showSuccessToast(t("ui.notices.variables.created"));
-		},
 		onError: (error) => {
 			showErrorToast(
 				userFacingMessage(error, t("ui.notices.variables.create_failed")),
@@ -105,9 +100,6 @@ export const useUpdateSessionVariable = () => {
 	return useMutation<unknown, Error, { sessionId: string } & VariableWrite>({
 		mutationFn: ({ sessionId, ...write }) =>
 			updateSessionVariable(sessionId, write),
-		onSuccess: async () => {
-			showSuccessToast(t("ui.notices.variables.updated"));
-		},
 		onError: (error) => {
 			showErrorToast(
 				userFacingMessage(error, t("ui.notices.variables.update_failed")),
@@ -128,9 +120,6 @@ export const useDeleteSessionVariable = () => {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, { sessionId: string; key: string }>({
 		mutationFn: ({ sessionId, key }) => deleteSessionVariable(sessionId, key),
-		onSuccess: async () => {
-			showSuccessToast(t("ui.notices.variables.deleted"));
-		},
 		onError: (error) => {
 			showErrorToast(
 				userFacingMessage(error, t("ui.notices.variables.delete_failed")),

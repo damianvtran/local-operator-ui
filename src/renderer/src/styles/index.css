@@ -111,6 +111,27 @@
 	}
 }
 
+/* The bars breathe about their own centres, never the SVG's origin. Matching
+ * eased ends make the travelling crest loop without a reset or blank frame. */
+@media (prefers-reduced-motion: no-preference) {
+	[data-music-motif][data-active] rect {
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: lo-music-crest 2.7s ease-in-out infinite;
+	}
+}
+@keyframes lo-music-crest {
+	0%,
+	100% {
+		transform: scaleY(1);
+		opacity: 1;
+	}
+	50% {
+		transform: scaleY(0.48);
+		opacity: 0.62;
+	}
+}
+
 /* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
  * Two grid-stacked layers share one persistent element so active->settled
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
@@ -1437,7 +1458,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
  * Under reduced motion the global cap gives every element a 0.01 ms
  * `transition-duration`. An element that has not been scrolled yet carries no
  * `data-lo-scrollbar` and so keeps the initial `transition-property: all`. A new
- * chat's first send flips this scroller from `p-0 grow-0` to `p-4 grow`, and the
+ * chat's first send expands this scroller from zero padding to its reading inset, and the
  * transition painted the start value for one frame. Measured on the built app:
  * the echo sat at y 124 for two frames, then 140.
  *
@@ -3601,6 +3622,38 @@ html[data-glass~="sidebar"]
 	animation: none;
 }
 
+/* Keep the inline picture inside CanonicalImage from reserving text descent
+ * below its tile. Sent files already use flex; other image rows stay inline. */
+[data-user-media] > .inline-block {
+	display: flex;
+}
+
+/* A quieter version of the dock's top catchlight. Only the image layer:
+ * the bubble and expanded Overview (panel or overlay) keep their fills and glass.
+ * Keep the wash at the top even when a long prompt is expanded. */
+@media (forced-colors: none) {
+	[data-user-bubble],
+	[data-overview-card="expanded"] {
+		background-image: linear-gradient(
+				90deg,
+				transparent,
+				light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 10%)) 36% 60%,
+				transparent
+			),
+			linear-gradient(
+				180deg,
+				light-dark(
+					color-mix(in srgb, var(--lo-ink) 2%, transparent),
+					rgb(255 255 255 / 3%)
+				),
+				transparent 36px
+			);
+		background-position: 9% top, center top;
+		background-size: 61% 1px, 100% 100%;
+		background-repeat: no-repeat;
+	}
+}
+
 .composer-dock-editor {
 	display: flex;
 	flex-direction: column;
@@ -3709,9 +3762,14 @@ html:not([data-glass]):has([data-workspace-inset])
 	--composer-dock-shelf-gloss: 12%;
 }
 
-/* Inset content well — solid mode mirrors `.composer-dock-editor` with full
- * theme `elevated` fill, specular top ridge, soft sheen wash and top highlight. */
-[data-quick-picker] [data-picker-well] {
+/* Inset content well and floating receipts share the composer's short ridge
+ * and faint vertical wash. Beat Sonner's injected background shorthand without
+ * replacing its geometry, transitions or close-button placement. */
+[data-quick-picker] [data-picker-well],
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
 	background-color: var(--lo-elevated);
 	background-image: linear-gradient(
 			90deg,
@@ -3730,6 +3788,40 @@ html:not([data-glass]):has([data-workspace-inset])
 	background-position: 9% top, center top;
 	background-size: 61% 1px, 100% 100%;
 	background-repeat: no-repeat;
+}
+
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	[data-close-button] {
+	border: 0;
+}
+
+/* Sonner resets outlines and supplies a grey focus shadow. Use a theme
+ * outline instead, leaving the card's one overlay shadow intact. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible,
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]
+	:is([data-close-button], [data-button]):focus-visible {
+	box-shadow: none;
+}
+
+@media (forced-colors: active) {
+	[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
+	[data-sonner-toaster]
+		[data-sonner-toast][data-styled="true"]
+		[data-close-button] {
+		background-image: none;
+		outline: 1px solid CanvasText;
+	}
+}
+
+[data-quick-picker] [data-picker-well] {
 	box-shadow: inset 0 1px 0
 		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
 }

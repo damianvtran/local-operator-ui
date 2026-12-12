@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "locale": "en",
+  "namespace": "ui.media_jobs",
+  "agent": "reviewer",
+  "session": "6730b9e15aff",
+  "model": "openai/gpt-6.3-astra",
+  "date": "2026-12-12",
+  "fallback": "None observed per reviewer",
+  "provenance": "Independent read-only reviewer session 6730b9e15aff, job 5b318b260492. Session 278fc31a19b6 transcribed the verdict from the manager-relayed report and recomputed its nine-file binding. Locale suffix scopes the receipt, not a new reviewer.",
+  "scope": "English source only. Target-locale findings are counted separately.",
+  "status": "passed",
+  "findings": [
+    {
+      "id": "EN-D1",
+      "key": "ui.media_jobs.music.save_failed",
+      "severity": "NIT",
+      "current": "couldn’t",
+      "replacement": "couldn't",
+      "disposition": "Deferred source typography."
+    }
+  ],
+  "sha256_by_path": {
+    "src/i18n/catalogues/en/ui.media_jobs.context.json": "d605887ade028621a0780aa9e95eaa68a4d8baa76fffb03157e25e4cf6ba13e3",
+    "src/i18n/catalogues/en/ui.media_jobs.json": "36de4ce5d494f41785cf67bafe6b600f272d7a443b888194482faf762c84239e",
+    "src/i18n/catalogues/es/ui.media_jobs.json": "7c9b0b952fc934d57ccd8b3016ad017c2c61160a48fb88144b0d3edcb35274ad",
+    "src/i18n/catalogues/fr/ui.media_jobs.json": "879e17e96249758d851b5569e2d21f8e92ba4c211f16950c45e1b1652a658310",
+    "src/i18n/catalogues/hi/ui.media_jobs.json": "ce7c6a308310c81a75f9b196d0e34282fcf343878c3f1bcfb1a99f3f4c2874eb",
+    "src/i18n/catalogues/ru/ui.media_jobs.json": "0ea2563f2a4359f065f4325cb7d9b01c797d8941a8f1fcf8e3b193a5efb2faaf",
+    "src/i18n/catalogues/ur/ui.media_jobs.json": "45c97e5d277a1252ddb1ca5feb3f2e4ab454cde9c6049f7820931e4bd71d543f",
+    "src/i18n/catalogues/vi/ui.media_jobs.json": "d7bff3005ef4e1aaf85c8cf15035b6b9c39deca57993ecd763958502deaaec33",
+    "src/i18n/catalogues/zh-CN/ui.media_jobs.json": "a2f73e61653c7372f3fd22f3807aadcf54de84291ef368019dcc82942bdde4a2"
+  },
+  "aggregate_sha256": "826fed4b3465839c366c4b12acadccecddcf8872396c225e641fa99cd96ef750",
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/en/ui.media_jobs/6730b9e15aff/financial-review.txt",
+      "sha256": "f76629c104f3f1205d93d2fdf19a5fcebbb78dfec03d5f7ffe41498c55c2ad25",
+      "kind": "Verbatim independent second audit report relayed by the manager; not an execution log"
+    }
+  ]
+}

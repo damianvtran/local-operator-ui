@@ -32,6 +32,7 @@ const pageBundle = await build({
 			'export { createNotificationFixture } from "./src/renderer/src/features/notifications/notifications-fixture";',
 			'export { notificationKeys, useNotificationBulkState } from "./src/renderer/src/features/notifications/notifications-api";',
 			'export { NotificationDetail } from "./src/renderer/src/features/notifications/components/notification-detail";',
+			'export { toast } from "sonner";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -634,6 +635,93 @@ const click = async (node, options = {}) => {
 };
 
 test(
+	"the page uses inline Undo for read, unread, dismiss and mark-all without receipts",
+	BOUNDED,
+	async () => {
+		const item = row(1);
+		const page = await mount({ state: "all", items: [item] });
+		const undo = () =>
+			page.container.querySelector("[data-notifications-undo]");
+		try {
+			assert.ok(await page.settle(() => page.rows().length === 1));
+			const before = PAGE.toast.getHistory().length;
+			// jsdom has no layout. Assert that the same localized button occupies
+			// the slot throughout, only its visibility and interactivity changing.
+			const slot = page.container.querySelector(
+				"[data-notifications-toolbar-trailing] button.invisible",
+			);
+			assert.ok(slot?.disabled);
+			assert.equal(slot.getAttribute("aria-hidden"), "true");
+			const label = slot.textContent;
+			for (const read of [true, false]) {
+				await click(page.container.querySelector('[data-row-action="read"]'));
+				assert.ok(await page.settle(() => item.read === read && undo()));
+				assert.ok(undo() === slot, "the existing Undo slot becomes active");
+				assert.equal(slot.textContent, label);
+				assert.ok(!slot.disabled && !slot.classList.contains("invisible"));
+			}
+			for (const control of [
+				'[data-row-action="dismiss"]',
+				"[data-notifications-mark-all]",
+			]) {
+				await click(page.container.querySelector(control));
+				assert.ok(
+					await page.settle(() => (item.dismissed || item.read) && undo()),
+				);
+				undo().focus();
+				await click(undo());
+				assert.ok(
+					await page.settle(() => !undo() && !item.read && !item.dismissed),
+				);
+				assert.ok(
+					document.activeElement ===
+						page.container.querySelector('[role="radio"][aria-checked="true"]'),
+					"consuming focused Undo returns focus to the active filter",
+				);
+				assert.ok(
+					slot.isConnected &&
+						slot.disabled &&
+						slot.classList.contains("invisible"),
+				);
+			}
+			assert.equal(PAGE.toast.getHistory().length, before);
+		} finally {
+			await page.unmount();
+		}
+	},
+);
+
+test("list Undo shortcut keeps focus on the row", BOUNDED, async () => {
+	const item = row(1);
+	const page = await mount({ state: "all", items: [item] });
+	try {
+		assert.ok(await page.settle(() => page.rows().length === 1));
+		await click(page.container.querySelector('[data-row-action="read"]'));
+		assert.ok(
+			await page.settle(
+				() =>
+					item.read &&
+					page.container.querySelector("[data-notifications-undo]"),
+			),
+		);
+		const target = page.container.querySelector("[data-notification-row]");
+		await act(async () => target.focus());
+		const key = new window.KeyboardEvent("keydown", {
+			key: "z",
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		await act(async () => target.dispatchEvent(key));
+		assert.ok(key.defaultPrevented);
+		assert.ok(await page.settle(() => !item.read));
+		assert.ok(document.activeElement === target, "the row still owns focus");
+	} finally {
+		await page.unmount();
+	}
+});
+
+test(
 	"bulk selection: header starts unchecked, row Shift-click selects a range",
 	BOUNDED,
 	async () => {
@@ -935,6 +1023,7 @@ test(
 			/* Changed after the gesture: the frozen token must skip it, not flip it. */
 			const moved = rows.find((item) => item.id === "n_row0010");
 			moved.revision += 1;
+			const before = PAGE.toast.getHistory().length;
 			await click(
 				page.container.querySelector('[data-notifications-bulk-read="read"]'),
 			);
@@ -957,6 +1046,17 @@ test(
 						),
 				),
 				"the v2 receipt's reconciliation redraws the loaded row read",
+			);
+			const [partial] = PAGE.toast.getHistory().slice(before);
+			assert.equal(
+				partial?.action?.label,
+				"Undo",
+				"a skip keeps the actionable receipt",
+			);
+			assert.equal(partial.duration, Number.POSITIVE_INFINITY);
+			assert.equal(
+				page.container.querySelector("[data-notifications-undo]"),
+				null,
 			);
 			const writes = page.fixture.requests.filter(
 				(request) => request.op === "notifications.read",
@@ -986,6 +1086,10 @@ test(
 				(request) => request.verb === "undo",
 			);
 			assert.equal(undo.length, 1);
+			assert.ok(
+				!PAGE.toast.getToasts().some(({ id }) => id === partial.id),
+				"keyboard Undo also retires the held action",
+			);
 			assert.equal(undo[0].op, "notifications.read");
 			assert.ok(Array.isArray(undo[0].target.reconcileIds));
 			/* Rows return from the authoritative reconciliation, drawn unread again. */
@@ -1241,6 +1345,7 @@ test(
 		const page = await mount({ bulk: true, state: "all", items });
 		try {
 			assert.ok(await page.settle(() => page.rows().length === 3));
+			const before = PAGE.toast.getHistory().length;
 			await click(
 				page.container.querySelector(
 					'[data-notification-row] [role="checkbox"]',
@@ -1264,18 +1369,15 @@ test(
 			assert.equal(write.target.receipt, true);
 			assert.equal(write.target.throughSeq, 3);
 			assert.equal(write.target.items.length, 1);
-			await act(async () =>
-				page.grid().dispatchEvent(
-					new window.KeyboardEvent("keydown", {
-						key: "z",
-						ctrlKey: true,
-						bubbles: true,
-					}),
-				),
-			);
+			const undo = () =>
+				page.container.querySelector("[data-notifications-undo]");
+			assert.ok(await page.settle(undo));
+			await click(undo());
 			assert.ok(
 				await page.settle(() => items.every((item) => !item.dismissed)),
 			);
+			assert.equal(undo(), null);
+			assert.equal(PAGE.toast.getHistory().length, before);
 		} finally {
 			await page.unmount();
 		}

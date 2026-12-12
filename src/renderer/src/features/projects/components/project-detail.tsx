@@ -684,7 +684,6 @@ export const ProjectDetailScreen: FC<ProjectDetailScreenProps> = ({
 							key: project.id,
 							confirmedName: typedName,
 						});
-						showSuccessToast(t("ui.projects.project_detail.project_deleted"));
 						goBack();
 					}}
 				/>

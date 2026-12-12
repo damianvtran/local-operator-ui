@@ -38,7 +38,6 @@ import {
 	goalClearedText,
 	goalDismissLabel,
 	goalDoneLabel,
-	goalDoneToastText,
 	goalStateWord,
 	loopActionLabel,
 	loopAffordance,
@@ -103,11 +102,7 @@ export const OverviewGoalsSection: FC<OverviewGoalsSectionProps> = memo(
 				showErrorToast(result.result.text);
 				return;
 			}
-			if (outcome === "dismissed") return;
-			if (outcome === "done") {
-				showInfoToast(goalDoneToastText(settled));
-				return;
-			}
+			if (outcome !== "cleared") return;
 			const toastId = showInfoToast(goalClearedText(settled), {
 				action: {
 					label: t("ui.notices.chat.undo"),
