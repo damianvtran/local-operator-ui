@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { isAbsolute, join, sep } from "node:path";
 import { readManagedSelection } from "./managed-python";
 
 /**
@@ -140,7 +140,7 @@ export function managedEnvironmentRoots(input: {
 export const VENV_PATH_ENV = "LOCAL_OPERATOR_VENV_PATH";
 
 /** `home = <path>` in a venv's `pyvenv.cfg`, as `venv` writes it. */
-const PYVENV_HOME = /^\s*home\s*=\s*(.+?)\s*$/;
+const PYVENV_HOME = /^\s*home\s*=\s*(.*?)\s*$/i;
 
 /**
  * A `home` that resolves inside a bundle's bundled-interpreter resources.
@@ -152,7 +152,7 @@ const PYVENV_HOME = /^\s*home\s*=\s*(.+?)\s*$/;
  * from.
  */
 const BUNDLED_INTERPRETER_HOME =
-	/^(.*?\.app)\/Contents\/Resources\/python(?:_aarch64)?\//;
+	/^((.*?\.app)\/Contents\/Resources\/python(?:_aarch64)?)(?:\/|$)/i;
 
 /**
  * The app-managed venv for this instance.
@@ -196,68 +196,87 @@ export function managedVenvPath(input: {
 	return join(input.home, ".config", "local-operator", name);
 }
 
-/**
- * What an app-managed venv's interpreter resolves its stdlib from.
- *
- * Three answers rather than `string | null`, because the two nulls were not the
- * same fact and the caller could not tell them apart: a venv built on a system
- * python or on the checkout's own interpreter tree names no bundle at all
- * (`none`), while a venv whose `pyvenv.cfg` names a bundle that is no longer on
- * disk (`missing`) is the state this machine is actually in - `/Applications/
- * Local Operator.app` does not exist here while the operator's venv still names
- * it. The second one used to be silent, so the start-up repair had nothing to say
- * about the one venv it exists to repair; it now names the path it could not find
- * (review/QA R3/Q3).
- */
+/** A diagnostic reference to a legacy runtime is not itself a live dependency. */
 export type VenvInterpreter =
-	/** Nothing to resolve: no venv, no `home`, or an interpreter outside a bundle. */
+	/** No venv, or its interpreter is outside the legacy bundle layout. */
 	| { kind: "none" }
-	/** A bundle this venv's interpreter resolves from, present on disk. */
 	| { kind: "bundled"; bundle: string }
-	/** A bundle the venv names that is not on disk any more. */
-	| { kind: "missing"; bundle: string };
+	| { kind: "missing"; bundle: string }
+	| { kind: "missing-tree"; tree: string }
+	| { kind: "unknown" };
 
 export function venvInterpreter(venvPath: string): VenvInterpreter {
-	let config: string;
 	try {
-		config = readFileSync(join(venvPath, "pyvenv.cfg"), "utf8");
+		// Only ENOENT proves absence. A broken link, unreadable file or
+		// ambiguous config in a surviving environment is not that proof.
+		const venv = lstatSync(venvPath, { throwIfNoEntry: false });
+		if (!venv) return { kind: "none" };
+		const config = join(venvPath, "pyvenv.cfg");
+		if (!venv.isDirectory() || !lstatSync(config).isFile())
+			return { kind: "unknown" };
+		const homes = readFileSync(config, "utf8")
+			.split("\n")
+			.map((line) => line.match(PYVENV_HOME))
+			.filter((match) => match !== null);
+		const home = homes[0]?.[1];
+		if (homes.length !== 1 || !home || !isAbsolute(home) || home.includes("\0"))
+			return { kind: "unknown" };
+		const marked = home.match(BUNDLED_INTERPRETER_HOME);
+		if (!marked) return { kind: "none" };
+
+		// A seed-only upgrade keeps the same .app path. Probe the entire old
+		// tree, not just bin/python3: an old worker may still need its stdlib.
+		const [, tree, bundle] = marked;
+		const app = lstatSync(bundle, { throwIfNoEntry: false });
+		if (!app) return { kind: "missing", bundle };
+		if (!app.isDirectory()) return { kind: "unknown" };
+		const runtime = lstatSync(tree, { throwIfNoEntry: false });
+		if (!runtime) return { kind: "missing-tree", tree };
+		return runtime.isDirectory()
+			? { kind: "bundled", bundle }
+			: { kind: "unknown" };
 	} catch {
-		// No venv, or one whose config this cannot read: nothing to resolve.
-		return { kind: "none" };
+		return { kind: "unknown" };
 	}
-	const home = config
-		.split("\n")
-		.map((line) => line.match(PYVENV_HOME))
-		.find((match) => match != null)?.[1];
-	if (!home) return { kind: "none" };
-	const resourceMarked = home.match(BUNDLED_INTERPRETER_HOME);
-	if (!resourceMarked) return { kind: "none" };
-	const bundle = resourceMarked[1];
-	return existsSync(bundle)
-		? { kind: "bundled", bundle }
-		: { kind: "missing", bundle };
+}
+
+/** A swap must not remove an interpreter from beneath a pre-split worker. */
+export function legacyEnvironmentsAllowAppUpdate(support: string): boolean {
+	return legacyVenvPaths(support).every((venv) => {
+		const { kind } = venvInterpreter(venv);
+		return kind === "none" || kind === "missing" || kind === "missing-tree";
+	});
 }
 
 /**
  * The log lines the pre-split environments deserve, as a pure function of the
  * disk - so the reporting the method claims to do is something a test can drive.
  *
- * Two facts, and they are not the same one: a venv whose interpreter is inside an
- * installed `.app` is still built on a tree that a replacement destroys, and one
- * whose bundle is already gone resolves nothing at all. Silence made them look
- * like the same healthy state, which is what R7 and Q3 were about. Neither is
- * repaired here: those environments are left byte-identical on purpose, so a
- * rollback to an older build still finds what it built.
+ * Even obsolete references are useful in the start-up log. Never repair these
+ * environments here: a rollback to an older build must find what it built.
  */
 export function legacyEnvironmentReport(support: string): string[] {
 	const lines: string[] = [];
 	for (const venv of legacyVenvPaths(support)) {
 		const resolution = venvInterpreter(venv);
 		if (resolution.kind === "none") continue;
+		let detail: string;
+		switch (resolution.kind) {
+			case "missing":
+				detail = `names an interpreter bundle that is not on disk (${resolution.bundle})`;
+				break;
+			case "missing-tree":
+				detail = `names an interpreter tree that is no longer in the bundle (${resolution.tree})`;
+				break;
+			case "unknown":
+				detail = "has an interpreter dependency that could not be determined";
+				break;
+			case "bundled":
+				detail = `is built on the interpreter inside ${resolution.bundle}`;
+				break;
+		}
 		lines.push(
-			resolution.kind === "missing"
-				? `The pre-split environment at ${venv} names an interpreter bundle that is not on disk (${resolution.bundle}); it is left exactly as it is.`
-				: `The pre-split environment at ${venv} is built on the interpreter inside ${resolution.bundle}; it is left exactly as it is, and this instance does not use it.`,
+			`The pre-split environment at ${venv} ${detail}; it is left exactly as it is.`,
 		);
 	}
 	return lines;

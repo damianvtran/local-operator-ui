@@ -29,13 +29,24 @@ normally (not `npx`, not quiet rig mode):
 
 Background pre-staging runs only after a cheap local eligibility pre-check
 (packaged macOS, preference enabled, pinned Electron `45.1.0`, installed in
-Applications, not running from a disk image, no legacy pre-split environments,
-executable `ShipIt`, same volume as `userData`, disk headroom above
-`requiredDiskBytes` / `APP_OWNED_PUBLISH_HEADROOM_BYTES`, and no pending install
-marker). It avoids the initial 3 s startup burst via a bounded unref'd delay,
-reuses verified cached `.zip` downloads without clobbering manual artifact
-paths on failure, pins active managed backend predecessors before staging, and
-releases the shared `"overnight"` update lease as soon as staging finishes.
+Applications, not running from a disk image, no unresolved or live dependency
+on a legacy bundled interpreter, executable `ShipIt`, same volume as `userData`,
+disk headroom above `requiredDiskBytes` / `APP_OWNED_PUBLISH_HEADROOM_BYTES`,
+and no pending install marker). It avoids the initial 3 s startup burst via a
+bounded unref'd delay, reuses verified cached `.zip` downloads without clobbering
+manual artifact paths on failure, pins active managed backend predecessors before
+staging, and releases the shared `"overnight"` update lease as soon as staging
+finishes.
+
+Older installations can leave `local-operator-venv` or `local-operator-venv-dev`
+for rollback. A `pyvenv.cfg` can still name the same `.app` after its old
+`Contents/Resources/python` or `python_aarch64` tree was replaced by the inert
+`python-runtime-seed`. The startup log reports the missing tree or bundle, but
+neither blocks a swap. If either environment still names a present legacy tree
+(even a partial one), or its dependency cannot be determined, automatic desktop
+staging and handoff defer. This check runs again on explicit quit and before
+an overnight cutover, including reuse of an earlier stage. It never edits or
+removes the old environments.
 
 Any manual update IPC (`download-update`, `quit-and-install`,
 `install-combined-update`, `update-backend`) or turning **Automatic updates**
@@ -50,11 +61,18 @@ stay-closed tree on entry and preserve normal relaunch + watchdog behavior.
 Only a directly launched backend from the app's own managed environment is
 eligible for overnight windowless cutover. An adopted/external backend, older
 backend without idle-update v1, a wrong or missing identity, or an unconfirmed
-release defers. Downloads/extracts (reusing an intact pre-staged desktop bundle
-when its version matches) and a candidate backend environment's smoke check
-finish before the old daemon is asked to stop. If the backend defers solely on
-`deferred owned-work` and the policy and version still match, the pre-staged
-desktop bundle is restored rather than discarded.
+release defers cutover. If an otherwise eligible windowless check finds no
+private backend stop channel (for example, a global installation), it still
+checks the desktop feed and can pre-stage a release for a later explicit quit.
+That check does not repair, stop or update the backend, install the desktop
+update, or quit the app. The same overnight hours, inactivity, preference and
+busy checks apply.
+
+For an eligible cutover, the desktop download and extraction (or reuse of an
+intact pre-staged bundle when its version matches) and a candidate backend
+environment's smoke check finish before the old daemon is asked to stop. If the
+backend defers solely on `deferred owned-work` and the policy and version still
+match, the pre-staged desktop bundle is restored rather than discarded.
 
 Backend promotion and native handoff need both a matching private FD acceptance
 and zero exit from that exact child. Unknown outcomes do not permit an install
