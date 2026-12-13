@@ -41,7 +41,8 @@ const { outputFiles } = await build({
 			export { useCanonicalSessionsStore } from './src/renderer/src/shared/store/canonical-sessions-store';
 			export { flushComposerDraftPersist, useConversationInputStore } from './src/renderer/src/shared/store/conversation-input-store';
 			export { openSettings, useSettingsDialogStore } from './src/renderer/src/features/settings/settings-dialog-store';
-			export { AIDA_SESSION, PROJECT, SESSION, catalogue, makeBridge, managedRow, mcpRow, useFixtureChatValidation } from './scripts/plugins-fixture/bridge';
+			export { AIDA_SESSION, PROJECT, SESSION, catalogue, expandedCatalogue, makeBridge, managedRow, mcpRow, newCuratedCatalogue, useFixtureChatValidation } from './scripts/plugins-fixture/bridge';
+			export { RunDetailMcp } from './src/renderer/src/features/chat/components/run-details/run-detail-mcp';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -71,13 +72,16 @@ const {
 	AIDA_SESSION,
 	applyCapabilities,
 	bundledCatalogues,
+	expandedCatalogue,
 	McpManagementSection,
 	PROJECT,
+	RunDetailMcp,
 	SESSION,
 	catalogue,
 	makeBridge,
 	managedRow,
 	mcpRow,
+	newCuratedCatalogue,
 	mcpCatalogKeys,
 	openSettings,
 	pluginCategories,
@@ -368,6 +372,7 @@ test("Slack is one card with live status and neutral, individually targeted serv
 	const { client, replaceManaged, requests } = await mount(t, {
 		servers,
 		features: guidedFeatures,
+		signInOutcome: () => ({ browser_opened: false }),
 	});
 	await settle(
 		() =>
@@ -397,10 +402,11 @@ test("Slack is one card with live status and neutral, individually targeted serv
 	await click(
 		configured("team-two").querySelector('[data-integration-action="sign_in"]'),
 	);
+	await settle(() => document.querySelector('[role="dialog"]'));
 	const dialog = document.querySelector('[role="dialog"]');
 	assert.ok(dialog.textContent.includes("team-two"));
 	assert.equal(dialog.querySelector("img, a[href], [data-plugin-mark]"), null);
-	// A same-name replacement must leave the card and dismiss the old prompt.
+	// A same-name replacement must leave the card and dismiss the fallback dialog.
 	replaceManaged("team-two", managedRow("team-two"));
 	await act(async () =>
 		client.invalidateQueries({ queryKey: mcpCatalogKeys.all }),
@@ -414,15 +420,21 @@ test("Slack is one card with live status and neutral, individually targeted serv
 	assert.equal(heading.textContent, "slack");
 	assert.ok(heading.classList.contains("sr-only"));
 	assert.ok(configured("slack").textContent.includes("8 tools"));
-	assert.equal(
-		requests.some(({ op }) =>
-			[
-				"mcp.catalog.control",
-				"plugins.install",
-				"mcp.catalog.credentials",
-			].includes(op),
-		),
-		false,
+	assert.deepEqual(
+		requests
+			.filter(({ op }) =>
+				[
+					"mcp.catalog.control",
+					"plugins.install",
+					"mcp.catalog.credentials",
+				].includes(op),
+			)
+			.map(({ op, control }) => ({
+				op,
+				action: control?.action,
+				name: control?.name,
+			})),
+		[{ op: "mcp.catalog.control", action: "login", name: "team-two" }],
 	);
 });
 
@@ -1256,14 +1268,20 @@ test("installation reveals and focuses one neutral MCP tile without losing disco
 	await enterQuery("linear");
 	assert.equal(row("linear"), null);
 	await click(signIn());
-	const dialog = document.querySelector('[role="dialog"]');
-	assert.ok(dialog);
-	assert.equal(dialog.querySelector("img"), null);
-	assert.equal(
-		requests.some((x) => x.op === "mcp.catalog.control"),
-		false,
-		"opening a credential dialog is not authorization",
+	await settle(() =>
+		requests.some(
+			({ op, control }) =>
+				op === "mcp.catalog.control" &&
+				control.action === "login" &&
+				control.name === "linear",
+		),
 	);
+	assert.equal(
+		document.querySelector('[role="dialog"]'),
+		null,
+		"direct sign-in opens the browser without an intermediate confirmation dialog",
+	);
+	assert.ok(configured("linear").textContent.includes("Signing in"));
 });
 
 test("legacy catalogue retains typed refusals and restores focus to an installed row without Manage", async (t) => {
@@ -1361,28 +1379,22 @@ test("legacy aliases reveal the actual workspace row, clearing filters and focus
 	await act(async () => openSettings({ mcp: "reauth linear" }));
 	await settle(() => configured("linear")?.contains(document.activeElement));
 	assert.equal(search().value, "");
+	// The toolbar never exposes a "Global" chip, and global rows stay quiet.
+	assert.equal(byText("Global"), undefined);
+	assert.ok(!configured("local-helper").textContent.includes("Global"));
+	assert.match(configured("linear").textContent, /This project/);
 
-	const globalToggle = () => byText("Global");
-	await click(globalToggle());
+	// Deep links with `mcpHome: true` still load the global catalogue lens.
+	await act(async () => openSettings({ mcpHome: true }));
 	await settle(
 		() => configured("linear") && row("linear") && !configured("local-helper"),
 	);
 	assertDiscoveryOnly(row("linear"));
 	assertAccount(configured("linear"), "linear", true);
 	assert.equal(configured("linear").querySelector("a[href]"), null);
-	assert.ok(
-		document.activeElement === globalToggle(),
-		"focus returns to the scope toggle",
-	);
-	assert.equal(globalToggle().getAttribute("aria-pressed"), "true");
 	assert.equal(card(configured("linear")), card(row("linear")));
+	assert.ok(!configured("linear").textContent.includes("Global"));
 	assert.ok(!configured("local-helper"));
-	await click(globalToggle());
-	await settle(
-		() =>
-			configured("local-helper") && document.activeElement === globalToggle(),
-	);
-	assert.equal(globalToggle().getAttribute("aria-pressed"), "false");
 });
 
 test("a held shelf reply cannot open a branded key dialog for an indistinguishable replacement", async (t) => {
@@ -1517,6 +1529,7 @@ test("an observable endpoint change still dismisses the neutral OAuth dialog", a
 	const { client, replaceManaged } = await mount(t, {
 		rows: [installedLinear],
 		servers: [original],
+		signInOutcome: () => ({ browser_opened: false }),
 		settleShelf: (items) =>
 			hold
 				? new Promise((resolve) => {
@@ -1560,6 +1573,7 @@ test("an observable endpoint change still dismisses the neutral OAuth dialog", a
 	await click(
 		configured("linear").querySelector('[data-integration-action="sign_in"]'),
 	);
+	await settle(() => document.querySelector('[role="dialog"]'));
 	assert.ok(document.querySelector('[role="dialog"]'));
 	hold = true;
 	let staleRead;
@@ -1793,7 +1807,7 @@ for (const [configuredName, expected] of [
 	[null, "Aida"],
 	[longChiefName, longChiefName],
 ]) {
-	test(`only guided actions use the chief's ${configuredName ? "long configured name" : "default name"}`, async (t) => {
+	test(`guided and native setup actions use the chief's ${configuredName ? "long configured name" : "default name"}`, async (t) => {
 		await mount(t, {
 			features: guidedFeatures,
 			aida: { name: configuredName },
@@ -1815,8 +1829,48 @@ for (const [configuredName, expected] of [
 			actionIds.add(label);
 		}
 		assert.equal(actionIds.size, 6);
-		assert.ok(byText("Set up in chat", row("microsoft-365")));
-		assert.ok(byText("Set up gcloud in chat", row("google-workspace")));
+		const msButton = byText(`Set up with ${expected}`, row("microsoft-365"));
+		assert.ok(msButton, "Microsoft 365 must use chief of staff name");
+		assert.equal(byText("Set up in chat", row("microsoft-365")), undefined);
+		const [msLabel, msHeading] = msButton
+			.getAttribute("aria-labelledby")
+			.split(" ");
+		assert.equal(document.getElementById(msLabel), msButton.firstElementChild);
+		assert.equal(
+			document.getElementById(msHeading),
+			row("microsoft-365").querySelector("h2"),
+		);
+		assert.ok(
+			byText(`Set up gcloud with ${expected}`, row("google-workspace")),
+			"Google Workspace gcloud must use chief of staff name",
+		);
+		assert.equal(
+			byText("Set up gcloud in chat", row("google-workspace")),
+			undefined,
+		);
+	});
+}
+
+for (const [id, buttonLabel, expectedDraft] of [
+	["microsoft-365", "Set up with Nova", "Set up Outlook for me"],
+	[
+		"google-workspace",
+		"Set up gcloud with Nova",
+		"Set up Google Cloud CLI for me",
+	],
+]) {
+	test(`${id} opens the chief of staff's chat and stages its protocol draft when Aida is available`, async (t) => {
+		const { requests } = await mount(t, {
+			features: guidedFeatures,
+			aida: { name: "Nova" },
+		});
+		await settle(() => row(id) && byText(buttonLabel, row(id)));
+		await click(byText(buttonLabel, row(id)));
+		await settle(() => arrived(AIDA_SESSION));
+		assert.equal(window.location.hash, `#/chat/${AIDA_SESSION}`);
+		assert.equal(composerRow(AIDA_SESSION).currentInput, expectedDraft);
+		assert.deepEqual(composerRow(AIDA_SESSION).submittedMessages, []);
+		assertGuidedReadAndEnsureOnly(requests, AIDA_SESSION);
 	});
 }
 
@@ -2415,3 +2469,327 @@ for (const [reason, supersede] of [
 		assertGuidedReadAndEnsureOnly(requests, AIDA_SESSION);
 	});
 }
+
+test("direct sign-in starts browser OAuth immediately without a modal, and falls back only when browser launch fails or errors occur inline", async (t) => {
+	const minerva = remote("minerva-qa", "https://mcp.qa.gominerva.com/mcp", {
+		status: "needs_sign_in",
+		auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "test", "remove"],
+	});
+	const keyOnly = remote("acme-api", "https://acme.test.invalid/mcp", {
+		status: "needs_sign_in",
+		auth: { kind: "unknown", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "add_key", "test", "remove"],
+	});
+	const noBrowser = remote("linear", "https://mcp.linear.app/mcp", {
+		status: "needs_sign_in",
+		auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "test", "remove"],
+	});
+	const { requests } = await mount(t, {
+		servers: [minerva, keyOnly, noBrowser],
+		signInOutcome: (name) => {
+			if (name === "acme-api")
+				return { status: 409, code: "oauth_unsupported" };
+			if (name === "linear")
+				return {
+					browser_opened: false,
+					authorization_url: "https://linear.test.invalid/oauth",
+				};
+			return { browser_opened: true };
+		},
+	});
+	await settle(
+		() =>
+			configured("minerva-qa") &&
+			configured("acme-api") &&
+			configured("linear"),
+	);
+
+	// 1. Happy path: immediate browser launch, zero confirmation modal.
+	await click(
+		configured("minerva-qa").querySelector(
+			'[data-integration-action="sign_in"]',
+		),
+	);
+	await settle(() =>
+		configured("minerva-qa").textContent.includes("Signing in"),
+	);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+	assert.deepEqual(
+		requests
+			.filter(({ op }) => op === "mcp.catalog.control")
+			.map(({ control }) => ({ action: control.action, name: control.name })),
+		[{ action: "login", name: "minerva-qa" }],
+	);
+
+	// 2. oauth_unsupported refusal transitions inline to Needs a key + Add key, zero modal.
+	await click(
+		configured("acme-api").querySelector('[data-integration-action="sign_in"]'),
+	);
+	await settle(() => configured("acme-api").querySelector('[role="alert"]'));
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+	assert.ok(configured("acme-api").textContent.includes("Needs a key"));
+	assert.ok(
+		configured("acme-api").querySelector('[data-integration-action="set_key"]'),
+	);
+
+	// 3. browser_opened === false opens fallback dialog directly into running phase with link.
+	await click(
+		configured("linear").querySelector('[data-integration-action="sign_in"]'),
+	);
+	await settle(() => document.querySelector('[role="dialog"]'));
+	const fallback = document.querySelector('[role="dialog"]');
+	assert.ok(fallback.textContent.includes("didn't open"));
+	assert.ok(fallback.textContent.includes("https://linear.test.invalid/oauth"));
+	assert.equal(byText("Continue in browser", fallback), undefined);
+});
+
+test("all 30 newly added curated plugins resolve descriptions, aliases, hosts, installs, and Aida setup drafts", async (t) => {
+	assert.equal(newCuratedCatalogue.length, 30);
+	const hostChecks = [
+		["mcp.cloudflare.com/mcp", "cloudflare"],
+		["workers.mcp.cloudflare.com/mcp", "cloudflare"],
+		["mcp.datadoghq.com/mcp", "datadog"],
+		["mcp.datadoghq.eu/mcp", "datadog"],
+		["mcp.us3.datadoghq.com/mcp", "datadog"],
+		["mcp.us5.datadoghq.com/mcp", "datadog"],
+		["mcp.ap1.datadoghq.com/mcp", "datadog"],
+		["mcp.ddog-gov.com/mcp", "datadog"],
+		["mcp.asana.com/sse", "asana"],
+		["mcp.canva.com/mcp", "canva"],
+		["mcp.dropbox.com/mcp", "dropbox"],
+		["mcp.box.com/mcp", "box"],
+		["mcp.intercom.com/mcp", "intercom"],
+		["mcp.zapier.com/mcp", "zapier"],
+		["api.salesforce.com/mcp", "salesforce"],
+		["mcp.zoom.us/mcp", "zoom"],
+		["mcp.airtable.com/mcp", "airtable"],
+		["mcp.monday.com/mcp", "monday"],
+		["mcp.clickup.com/mcp", "clickup"],
+		["mcp.trello.com/mcp", "trello"],
+		["mcp.granola.ai/mcp", "granola"],
+		["api.fireflies.ai/mcp", "fireflies"],
+		["mcp.miro.com/mcp", "miro"],
+		["mcp.docusign.com/mcp", "docusign"],
+		["mcp-d.docusign.com/mcp", "docusign"],
+		["mcp.paypal.com/mcp", "paypal"],
+		["mcp.squareup.com/mcp", "square"],
+		["setup.shopify.com/mcp", "shopify"],
+		["api.dashboard.plaid.com/mcp", "plaid"],
+		["mcp.webflow.com/mcp", "webflow"],
+		["mcp.netlify.com/mcp", "netlify"],
+		["mcp.wix.com/mcp", "wix"],
+		["mcp.grafana.com/mcp", "grafana-cloud"],
+		["mcp.pagerduty.com/mcp", "pagerduty"],
+		["mcp.eu.pagerduty.com/mcp", "pagerduty"],
+		["mcp.amplitude.com/mcp", "amplitude"],
+	];
+	for (const [host, expectedId] of hostChecks) {
+		const matched = pluginDirectory(expandedCatalogue, [
+			remote("custom-name", `https://${host}`),
+		]).find((entry) => entry.servers?.length)?.plugin.id;
+		assert.equal(matched, expectedId, host);
+	}
+
+	const { requests } = await mount(t, {
+		rows: expandedCatalogue,
+		features: guidedFeatures,
+	});
+	await settle(() => ids().length === expandedCatalogue.length);
+
+	// Every new plugin renders its localized English summary.
+	for (const plugin of newCuratedCatalogue) {
+		const tile = row(plugin.id);
+		assert.ok(tile, `missing tile for ${plugin.id}`);
+		const expectedSummary =
+			bundledCatalogues.en[
+				`ui.plugins.descriptions.${plugin.id.replaceAll("-", "_")}`
+			];
+		assert.ok(expectedSummary, `missing description key for ${plugin.id}`);
+		assert.ok(
+			tile.textContent.includes(expectedSummary),
+			`${plugin.id}: expected summary`,
+		);
+	}
+
+	// Alias search covers Teams, Datadog, Cloudflare, etc.
+	await enterQuery("microsoft teams");
+	assert.deepEqual(ids(), ["microsoft-365"]);
+	await enterQuery("workers dns");
+	assert.deepEqual(ids(), ["cloudflare"]);
+	await click(byText("Install", row("cloudflare")));
+	await settle(() =>
+		requests.some(
+			({ op, id }) => op === "plugins.install" && id === "cloudflare",
+		),
+	);
+	await enterQuery("dd logs metrics");
+	assert.deepEqual(ids(), ["datadog"]);
+	await enterQuery("");
+
+	// All 10 new provider_setup plugins expose Set up with Aida and stage drafts.
+	const newGuidedIds = [
+		"asana",
+		"box",
+		"salesforce",
+		"zoom",
+		"docusign",
+		"shopify",
+		"plaid",
+		"pagerduty",
+		"snowflake",
+		"databricks",
+	];
+	for (const id of newGuidedIds) {
+		assert.ok(guided(id, "Aida"), `expected Set up with Aida on ${id}`);
+	}
+	await click(guided("salesforce", "Aida"));
+	await settle(() => arrived(AIDA_SESSION));
+	assert.ok(
+		composerRow(AIDA_SESSION).currentInput.startsWith("Set up Salesforce MCP"),
+	);
+	assert.ok(
+		composerRow(AIDA_SESSION).currentInput.includes("developer.salesforce.com"),
+	);
+});
+
+test("RunDetailMcp starts browser sign-in directly on OAuth servers without a confirmation dialog", async (t) => {
+	const pressed = [];
+	const probed = [];
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "capabilities")
+					return {
+						status: 200,
+						body: {
+							result: {
+								desktop_contract: 1,
+								desktop_available: true,
+								desktop_auth: "bearer",
+								features: { mcp_auth: 1 },
+							},
+						},
+					};
+				if (
+					request.op === "mcp.control" &&
+					request.control.action === "probe"
+				) {
+					probed.push(request.control.name);
+					if (request.control.name === "hubspot") {
+						return {
+							status: 200,
+							body: {
+								result: {
+									data: {
+										name: "hubspot",
+										transport_oauth_supported: true,
+										secret_refs: [],
+										key_submission_supported: false,
+									},
+								},
+							},
+						};
+					}
+					return {
+						status: 200,
+						body: {
+							result: {
+								data: {
+									name: request.control.name,
+									transport_oauth_supported: false,
+									secret_refs: [{ id: "API_TOKEN" }],
+									key_submission_supported: true,
+								},
+							},
+						},
+					};
+				}
+				return {
+					status: 200,
+					body: { result: { data: { servers: [], operations: [] } } },
+				};
+			},
+		},
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+		window.api = undefined;
+	});
+	const makeServerRow = (name, oauthSupported) => ({
+		name,
+		status: "auth-required",
+		problem: true,
+		toolCount: null,
+		scope: "global",
+		transport: "http",
+		keyNames: [],
+		oauthSupported,
+		grant: null,
+		remedy: { kind: "grant" },
+		errorText: null,
+	});
+	await act(async () =>
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(
+					HashRouter,
+					null,
+					h(RunDetailMcp, {
+						servers: [
+							makeServerRow("linear", true),
+							makeServerRow("hubspot", null),
+							makeServerRow("key-only", null),
+						],
+						grantRunning: false,
+						paneWidth: 360,
+						remedy: {
+							sessionId: SESSION,
+							press: (row, action) => pressed.push({ name: row.name, action }),
+							pressKey: async () => false,
+							cancel: () => {},
+							reload: async () => false,
+							pendingName: null,
+							refusalFor: () => null,
+							failureFor: () => null,
+							clearFailure: () => {},
+						},
+					}),
+				),
+			),
+		),
+	);
+	const buttons = [...container.querySelectorAll('[data-mcp-remedy="grant"]')];
+	assert.equal(buttons.length, 3);
+
+	// 1. Confirmed OAuth row: starts reauth directly, zero probe and zero modal.
+	await click(buttons[0]);
+	assert.deepEqual(pressed, [{ name: "linear", action: "reauth" }]);
+	assert.deepEqual(probed, []);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+
+	// 2. Unprobed OAuth row: probes and immediately starts reauth, zero modal.
+	await click(buttons[1]);
+	await settle(() => pressed.length === 2);
+	assert.deepEqual(pressed[1], { name: "hubspot", action: "reauth" });
+	assert.deepEqual(probed, ["hubspot"]);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+
+	// 3. Unprobed key-only row: probes and opens key dialog directly.
+	await click(buttons[2]);
+	await settle(() =>
+		document
+			.querySelector('[role="dialog"]')
+			?.textContent.includes("API_TOKEN"),
+	);
+});

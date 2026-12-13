@@ -18,7 +18,7 @@
 	"ui.plugins.provider_setup_note": "Nhà cung cấp này có yêu cầu riêng về thiết lập và phê duyệt.",
 	"ui.plugins.google_verification": "Đăng nhập Gmail chưa mở cho tất cả người dùng vì cần Google xác minh.",
 	"ui.plugins.microsoft_setup": "Thiết lập qua trò chuyện",
-	"ui.plugins.microsoft_note": "Để bắt đầu thiết lập, chủ sở hữu bản cài Local Operator trên máy này phải xem lại rồi gửi bản nháp trong một cuộc trò chuyện cục bộ mới.",
+	"ui.plugins.microsoft_note": "Kết nối thư Outlook, lịch, OneDrive và SharePoint. Xem lại và gửi bản nháp thiết lập để bắt đầu.",
 	"ui.plugins.microsoft_unavailable": "Chỉ chủ sở hữu bản cài Local Operator trên máy này mới có thể thiết lập Outlook. Cần backend tương thích và một cuộc trò chuyện cục bộ.",
 	"ui.plugins.search": "Tìm phần bổ trợ",
 	"ui.plugins.clear_search": "Xóa nội dung tìm kiếm",
@@ -41,6 +41,7 @@
 	"ui.plugins.reset_filters": "Đặt lại bộ lọc",
 	"ui.plugins.docs_only": "Chỉ có tài liệu",
 	"ui.plugins.gcloud_setup": "Thiết lập gcloud qua trò chuyện",
+	"ui.plugins.gcloud_setup_with_chief": "Thiết lập gcloud cùng {name}",
 	"ui.plugins.gcloud_note": "Đăng nhập Google Cloud CLI không kết nối Gmail.",
 	"ui.plugins.setup_draft_busy": "Cuộc trò chuyện với chánh văn phòng đã có bản nháp. Hoàn tất hoặc xóa bản nháp rồi thử lại.",
 	"ui.plugins.setup_with_chief": "Thiết lập cùng {name}"

@@ -147217,31 +147217,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "2665b135ff7cfe877962e16c4088d523a2828a762f225e0017fff6e9f34236e7",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "dc2e3cfdf26528234c77326481628129282df934c19857a585db44b471ab6dd9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-es",
+					"instance": "63e1bef38f6a-plugins-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-es.json",
-					"receipt_sha256": "145397eaafad7d44031581ba66d1d3b78e32cfee76ae30feb4343700d8807bff",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-es.json",
+					"receipt_sha256": "3c2b91b4f8de7fe2e825bc96c273c2885afa0b5905ec5c9b53bcf181ebe58936",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -147399,37 +147399,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "2665b135ff7cfe877962e16c4088d523a2828a762f225e0017fff6e9f34236e7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-es.json",
+							"receipt_sha256": "145397eaafad7d44031581ba66d1d3b78e32cfee76ae30feb4343700d8807bff",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "7882bbec0891b0e5e10904c46d0d70b2227f94b0d300b6a56bb44f738eb30d15",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "004c3f656a26b5d5947af6a3cbc666db5e5b4fa3be602bd5c3f1cc15a58acc9a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-fr",
+					"instance": "63e1bef38f6a-plugins-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-fr.json",
-					"receipt_sha256": "ab2db85e5c7e7bdc9b00cbc7de57c5678d5d9ac32c55d0e3400cd0cbe59c049f",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-fr.json",
+					"receipt_sha256": "4980613b9b5c6f242a6006a0a9d668cf30813bdea60b1014b0588fed9ff8f870",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -147587,37 +147611,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "7882bbec0891b0e5e10904c46d0d70b2227f94b0d300b6a56bb44f738eb30d15",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-fr.json",
+							"receipt_sha256": "ab2db85e5c7e7bdc9b00cbc7de57c5678d5d9ac32c55d0e3400cd0cbe59c049f",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "d6d17c652ea1da878bd7cffe1674a5ccd1624348e06797b01d92268df4dfb97a",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "15545fb6c8f863b47c6f2b756a3460a6affea6ff81d6fea9c2c8142a56924fee",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-hi",
+					"instance": "63e1bef38f6a-plugins-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-hi.json",
-					"receipt_sha256": "bf6622eeea73d8c818c4a16a1f652f3a503dbde23b55c7ad0c8aac93c46dce29",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-hi.json",
+					"receipt_sha256": "96adaac7577d0aaf343bacf265ce4f0f224e76c65a170e4f5a3f3d9ff6a91f9f",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -147751,37 +147799,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "d6d17c652ea1da878bd7cffe1674a5ccd1624348e06797b01d92268df4dfb97a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-hi.json",
+							"receipt_sha256": "bf6622eeea73d8c818c4a16a1f652f3a503dbde23b55c7ad0c8aac93c46dce29",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "f519b3c4367a5235258554a58e47d2f4d2e92fdf74c2adeff890fef877fb9ea6",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "9c331764ae922dd08dc002dc99a37cbf4ac93afc1409d96c16bdad6520feb6d1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-ru",
+					"instance": "63e1bef38f6a-plugins-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-ru.json",
-					"receipt_sha256": "79b5c3414845bf45039b38c62932b96d72b8d5272caa13c5b69552fc4fc28f50",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-ru.json",
+					"receipt_sha256": "813e92418d8900f3cb25c3e2d9dcee9747c58eea33a12cecbd64a6bbf1caa604",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -147939,37 +148011,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "f519b3c4367a5235258554a58e47d2f4d2e92fdf74c2adeff890fef877fb9ea6",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-ru.json",
+							"receipt_sha256": "79b5c3414845bf45039b38c62932b96d72b8d5272caa13c5b69552fc4fc28f50",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "d7da97c7e5a967a946f965286edfbd2bcdc5008b9f0b28b8f0f96e9c34187ef7",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "0f25cab7338a2669f586e799ca68fa75cc18f4d73657e821859e2ef3f2746050",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-ur",
+					"instance": "63e1bef38f6a-plugins-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-ur.json",
-					"receipt_sha256": "573ba1301fa914eca18e287b631392128cfebfce4757eecec54ec012e62c9124",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-ur.json",
+					"receipt_sha256": "398328d4b57eec07875de8b75fdbd1c1bd59fcecae46b62189e949690e8254d8",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -148103,37 +148199,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "d7da97c7e5a967a946f965286edfbd2bcdc5008b9f0b28b8f0f96e9c34187ef7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-ur.json",
+							"receipt_sha256": "573ba1301fa914eca18e287b631392128cfebfce4757eecec54ec012e62c9124",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "ec474d43cbefcd710db4f3136ecce325bac7e64bb34d4182a92bb2a5883cc052",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "26138234fac9afff970fd98226b7a053147070d6b300dcb99b0d61d6a3b89628",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-vi",
+					"instance": "63e1bef38f6a-plugins-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-vi.json",
-					"receipt_sha256": "ecf7bc2dead972d8d026c5467a44dc7a8ea6e8d990f9e32c4d82f96c388dabd7",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-vi.json",
+					"receipt_sha256": "22919227a8e4fe53b89993b9cac8d0569787596ea668092bb7eef37ac7fea971",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -148291,37 +148411,61 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "ec474d43cbefcd710db4f3136ecce325bac7e64bb34d4182a92bb2a5883cc052",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-vi.json",
+							"receipt_sha256": "ecf7bc2dead972d8d026c5467a44dc7a8ea6e8d990f9e32c4d82f96c388dabd7",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins",
-			"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
-			"target_sha256": "b13cac7c24c30e70f0a1df8091dd2ede1b7e7a06f42206229dd34b098c552c6a",
+			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+			"target_sha256": "d3208058c7ceba7766c2057f4dca16baf5e6896fd315f6df7650efd1f3d7c5fc",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "c46112a3c6bf-zh-CN",
+					"instance": "63e1bef38f6a-plugins-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c46112a3c6bf-zh-CN.json",
-					"receipt_sha256": "4c664012f422f8c5c3c2510886310d430c75e1db59cc2052143d442b9e12928d",
-					"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-zh-CN.json",
+					"receipt_sha256": "dcbcc0b3ee1488ef8a30bab2693c0ef447a1af40fecad412954c1c14393c8df3",
+					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 				}
 			],
 			"status": "audited",
@@ -148479,344 +148623,557 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "5cfa579e6eb79483142ac76d74b95328d058a8f2ba0a56db113b62e56c2082e5",
+					"target_sha256": "b13cac7c24c30e70f0a1df8091dd2ede1b7e7a06f42206229dd34b098c552c6a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "c46112a3c6bf-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c46112a3c6bf-zh-CN.json",
+							"receipt_sha256": "4c664012f422f8c5c3c2510886310d430c75e1db59cc2052143d442b9e12928d",
+							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "6b3b2d9c6d6ca0e6eed8ea24f2c84c359c8688d7b8e8f89bddda6dad0bd4ea54",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-es",
+					"instance": "63e1bef38f6a-plugins-desc-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-es.json",
-					"receipt_sha256": "927cf88bf2087a885b1ebc74a31d54bac77f791a71a01128d42365be0aa2c2c5",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-es.json",
-					"receipt_sha256": "3b7e5bf34fe1e4f8e13bb99e78a0bed7fa9d17ddb882e3c1808db11249a8c154",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-es.json",
+					"receipt_sha256": "27ddf7651647b0fc2e3619021a0bd1c902050d651109a98b12f3837ba1f52f8f",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "28e238cc782f740588a128a73a6d7d3f7d250b23feb9e601b63ca0c6319d2f07",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-es.json",
+							"receipt_sha256": "927cf88bf2087a885b1ebc74a31d54bac77f791a71a01128d42365be0aa2c2c5",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-es.json",
+							"receipt_sha256": "3b7e5bf34fe1e4f8e13bb99e78a0bed7fa9d17ddb882e3c1808db11249a8c154",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "9bbda10d1cdee77fa1ff29da1db2414188c45c3acd29899e5f6b37a362da72e9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-fr",
+					"instance": "63e1bef38f6a-plugins-desc-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-fr.json",
-					"receipt_sha256": "8625409d476b9b4675fccf05247de4b20905d320238ba1703bc268349a5264ad",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-fr.json",
-					"receipt_sha256": "bc0ae8c14caee56d0e409d3274fcd690b8201a089bcc5f6013f472334d59e001",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-fr.json",
+					"receipt_sha256": "be490887a2219ecac63ee096bb7eee5258d0119da78e44dc8e38cfe7a20be28f",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "555f903d55d51d5dc3f3c894a33f7ba20723d0f8e490a0f7d7d2d8c0d1e5e612",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-fr.json",
+							"receipt_sha256": "8625409d476b9b4675fccf05247de4b20905d320238ba1703bc268349a5264ad",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-fr.json",
+							"receipt_sha256": "bc0ae8c14caee56d0e409d3274fcd690b8201a089bcc5f6013f472334d59e001",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "5f0dcf4260e5120e80829881caeb3170e0a083e155c591b34c0f4f9e9844200c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-hi",
+					"instance": "63e1bef38f6a-plugins-desc-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-hi.json",
-					"receipt_sha256": "dc91873428717627bc46e0cce513cad6d1c2773cb38b2b80f2ce7bd0b02d5669",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-hi.json",
-					"receipt_sha256": "415e26250ee64255a60a44e8a10474cf82117aa6b49c962ac010aa9438081847",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-hi.json",
+					"receipt_sha256": "e23b2df0c7cb417829ceca5c46202c67e8342bd2a365d4f2fb5fe17218d114af",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "ed2383c79100c9b62c073f9e9c888ff6bd1e88c00f7eaba792398aea47b2bb0d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-hi.json",
+							"receipt_sha256": "dc91873428717627bc46e0cce513cad6d1c2773cb38b2b80f2ce7bd0b02d5669",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-hi.json",
+							"receipt_sha256": "415e26250ee64255a60a44e8a10474cf82117aa6b49c962ac010aa9438081847",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "4b0c8ad083c77d1178648473c0ac25facce220815eef615ddf4d13708c2e9f19",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-ru",
+					"instance": "63e1bef38f6a-plugins-desc-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-ru.json",
-					"receipt_sha256": "51beb26c2d8fdb5e34a7a9d72374693b1df36cfae92d6847bf736668c2d337ec",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ru.json",
-					"receipt_sha256": "f20a38f1a736d264bd02a516138d5c33e1f2150361ed3994f347d7ab327a2e0e",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ru.json",
+					"receipt_sha256": "8bd12f3c233ade33cb6a560ba7d01162b946660e94f34974143bb3ce7e7dce1c",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "beeee047f06a249798b1c01970f08012690d444ca1986308c60f3f110e772b77",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-ru.json",
+							"receipt_sha256": "51beb26c2d8fdb5e34a7a9d72374693b1df36cfae92d6847bf736668c2d337ec",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ru.json",
+							"receipt_sha256": "f20a38f1a736d264bd02a516138d5c33e1f2150361ed3994f347d7ab327a2e0e",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "bf8e57ab9e86a994d717d3609469e93cc44298f3004198794446292e1e47c383",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-ur",
+					"instance": "63e1bef38f6a-plugins-desc-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-ur.json",
-					"receipt_sha256": "b065651e34f9cc9a0d8c567dd43c049890922c4e7cd64878179ba48a59437bc5",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ur.json",
-					"receipt_sha256": "30fe33f45db68801741cb057268eb53c2d587d20029d42377cf5b3ece8e93776",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-ur.json",
+					"receipt_sha256": "93f7824f7ebf7ecc0f1ff60d2b8b51b8e0062d59839e2e53760c86555404cf66",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "f639bb2a85ba0b8769094877e889d4a7b78f67954cb3b968148fbbfc4dedbdd1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-ur.json",
+							"receipt_sha256": "b065651e34f9cc9a0d8c567dd43c049890922c4e7cd64878179ba48a59437bc5",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-ur.json",
+							"receipt_sha256": "30fe33f45db68801741cb057268eb53c2d587d20029d42377cf5b3ece8e93776",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "a76a94e4ec3e281c417d7dd57a2669f6eade3672bcf687c1318d73966f779ff1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-vi",
+					"instance": "63e1bef38f6a-plugins-desc-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-vi.json",
-					"receipt_sha256": "acacd4629728467e2fc2e9bc9830239fe435937e459631b033e17905c566f30a",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-vi.json",
-					"receipt_sha256": "615d773bb6f52656af432d953c67437cab1d69ebea7ebbd1c1d97a0bb2deb31e",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-vi.json",
+					"receipt_sha256": "aa2d0b09e8c425da9a467dd13b48c5cbf23719dde767df474694dfbfee36632b",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "b094cb8f2097eb57d40a0dcec5d047c78150553ee4e42278c907bd20a56923d2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-vi.json",
+							"receipt_sha256": "acacd4629728467e2fc2e9bc9830239fe435937e459631b033e17905c566f30a",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-vi.json",
+							"receipt_sha256": "615d773bb6f52656af432d953c67437cab1d69ebea7ebbd1c1d97a0bb2deb31e",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins.descriptions",
-			"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
-			"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+			"source_sha256": "7f619fde571392bb4eb6e99b52d8d00088bd473d3b2f6caee4ad8b6b1b446ca2",
+			"target_sha256": "dad49f9e8de7db6c75304a264b49afbefaa419294d3847e607752fe284207c5b",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10"
+				"model": "Gemini 4 Neon",
+				"date": "2026-12-13",
+				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
 					"result": "clean",
-					"instance": "564020a715c5-zh-CN",
+					"instance": "63e1bef38f6a-plugins-desc-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/564020a715c5-zh-CN.json",
-					"receipt_sha256": "66465fda2d40f49199f9263bd5420a19e5d9eba3eba7c4eb939c3baf9e3dacb0",
-					"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
-					"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "d55d263261f7-plugins-descriptions-second-zh-CN",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-zh-CN.json",
-					"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
-					"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
-					"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+					"receipt": "i18n/receipts/63e1bef38f6a-plugins-desc-zh-CN.json",
+					"receipt_sha256": "c3a083613dec72e21a21c648f04826157e87ad6cd1d3c57a2d0baa760759fbaa",
+					"scope": "Wave 2 source-only audit of 30 new desktop plugin descriptions (45 total); 15 prior keys retained byte-identical.",
+					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-63e1bef38f6a-manifest.json."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "00156c7b717b83c5fa925cdb56048a5d20ae514c182ac94159837abaf79556b1",
+					"target_sha256": "fb2f9e49bae7444ce1cdd2d3bd835a4438409b64c0230f8648089802ec1994cd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "564020a715c5-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/564020a715c5-zh-CN.json",
+							"receipt_sha256": "66465fda2d40f49199f9263bd5420a19e5d9eba3eba7c4eb939c3baf9e3dacb0",
+							"scope": "All 15 new connector descriptions in this locale; semantic and mechanical audit only. Native fit and live behavior are out of scope.",
+							"note": "Independent source/copy review 1, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "d55d263261f7-plugins-descriptions-second-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d55d263261f7-plugins-descriptions-second-zh-CN.json",
+							"receipt_sha256": "1c9e3f2fddd6b356c1c5f0e6c41add52ad063fd12181fbe1a324bb5e6fc6e17f",
+							"scope": "Second independent source audit: all 15 plugin summaries; all six provider rows remain documentation or setup instructions only. Native rendering and pixel fit are not audited.",
+							"note": "Independent source/copy review 2, 15/15. Evidence map: i18n/audits/evidence/desktop-plugins-descriptions-564020a715c5-manifest.json"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",

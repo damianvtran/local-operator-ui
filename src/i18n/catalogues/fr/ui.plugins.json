@@ -18,7 +18,7 @@
 	"ui.plugins.provider_setup_note": "Ce fournisseur a ses propres exigences de configuration et d’approbation.",
 	"ui.plugins.google_verification": "La connexion à Gmail n’est pas ouverte au grand public : une vérification par Google est nécessaire.",
 	"ui.plugins.microsoft_setup": "Configurer via une conversation",
-	"ui.plugins.microsoft_note": "Pour lancer la configuration, le propriétaire de l’instance locale doit vérifier le brouillon puis l’envoyer dans une nouvelle conversation locale.",
+	"ui.plugins.microsoft_note": "Connectez la messagerie et le calendrier Outlook, OneDrive et SharePoint. Vérifiez puis envoyez le brouillon de configuration pour commencer.",
 	"ui.plugins.microsoft_unavailable": "Seul le propriétaire de l’instance locale peut configurer Outlook. Il faut un backend compatible et une conversation locale.",
 	"ui.plugins.search": "Rechercher un plug-in",
 	"ui.plugins.clear_search": "Effacer la recherche",
@@ -41,6 +41,7 @@
 	"ui.plugins.reset_filters": "Réinitialiser les filtres",
 	"ui.plugins.docs_only": "Documentation uniquement",
 	"ui.plugins.gcloud_setup": "Configurer gcloud via une conversation",
+	"ui.plugins.gcloud_setup_with_chief": "Configurer gcloud avec {name}",
 	"ui.plugins.gcloud_note": "Se connecter à Google Cloud CLI ne connecte pas Gmail.",
 	"ui.plugins.setup_draft_busy": "La conversation de la cheffe de cabinet contient déjà un brouillon. Terminez-le ou effacez-le, puis réessayez.",
 	"ui.plugins.setup_with_chief": "Configurer avec {name}"

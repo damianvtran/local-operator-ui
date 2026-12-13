@@ -168,31 +168,16 @@ export const McpManagementSection: FC<ManagementProps> = ({
 	highlightServer,
 	requestNonce,
 }) => {
-	const [override, setOverride] = useState<{ nonce?: number; home: boolean }>();
-	const currentOverride =
-		override?.nonce === requestNonce ? override : undefined;
-	const homeOnly = currentOverride?.home ?? home;
-	const focusScope = useRef(false);
 	const setupController = useProviderSetupController();
 	return (
 		<PluginsManagement
 			// A dialog or confirm for one folder must never migrate to the next.
-			key={`${sessionId ?? ""}:${homeOnly ? "home" : "workspace"}`}
-			sessionId={homeOnly ? undefined : sessionId}
-			home={homeOnly}
-			highlightServer={currentOverride ? undefined : highlightServer}
+			key={`${sessionId ?? ""}:${home ? "home" : "workspace"}`}
+			sessionId={home ? undefined : sessionId}
+			home={home}
+			highlightServer={highlightServer}
 			requestNonce={requestNonce}
-			focusScope={focusScope}
 			setupController={setupController}
-			onToggleHome={
-				sessionId
-					? () => {
-							setupController.cancel();
-							focusScope.current = true;
-							setOverride({ nonce: requestNonce, home: !homeOnly });
-						}
-					: undefined
-			}
 		/>
 	);
 };
@@ -201,19 +186,9 @@ const NO_SERVERS: readonly IntegrationRowData[] = [];
 
 const PluginsManagement: FC<
 	ManagementProps & {
-		focusScope: { current: boolean };
 		setupController: ProviderSetupController;
-		onToggleHome?: () => void;
 	}
-> = ({
-	sessionId,
-	highlightServer,
-	requestNonce,
-	home,
-	focusScope,
-	setupController,
-	onToggleHome,
-}) => {
+> = ({ sessionId, highlightServer, requestNonce, setupController }) => {
 	useI18nLocale();
 	const heading = useId();
 	const queryClient = useQueryClient();
@@ -254,8 +229,15 @@ const PluginsManagement: FC<
 	const [pending, setPending] = useState<string | null>(null);
 	const [failures, setFailures] = useState<Record<string, string>>({});
 	const [dialog, setDialog] = useState<Dialog | null>(null);
-	const [signIn, setSignIn] = useState<SignInPhase>({ kind: "ready" });
+	const [signIn, setSignIn] = useState<SignInPhase>({ kind: "starting" });
 	const [signInOperation, setSignInOperation] = useState<string | null>(null);
+	const [directSignIn, setDirectSignIn] = useState<
+		| (DeclarationTarget & {
+				action: "login" | "reauth";
+				operationId: string | null;
+		  })
+		| null
+	>(null);
 	const [keyFailure, setKeyFailure] = useState<string | null>(null);
 	const [keySaving, setKeySaving] = useState(false);
 
@@ -562,6 +544,43 @@ const PluginsManagement: FC<
 		});
 	};
 
+	// Watch an in-flight direct sign-in: open the fallback dialog ONLY if the OS
+	// failed to open the browser (`browser_opened === false`) so the copyable link
+	// stays reachable.
+	useEffect(() => {
+		if (!directSignIn) return;
+		const matchingRow = servers.find(
+			(server) =>
+				server.name === directSignIn.name &&
+				visibleIntegrationIdentity(server) === directSignIn.identity,
+		);
+		if (!matchingRow) {
+			setDirectSignIn(null);
+			return;
+		}
+		const op = directSignIn.operationId
+			? (operations.find((item) => item.id === directSignIn.operationId) ??
+				null)
+			: runningOperationFor(directSignIn.name, operations);
+		if (!op) return;
+		if (op.status === "running") {
+			if (op.browser_opened === false) {
+				setDirectSignIn(null);
+				setSignIn({ kind: "running", operation: op });
+				setSignInOperation(op.id);
+				openDialog({
+					kind: "sign_in",
+					name: directSignIn.name,
+					identity: directSignIn.identity,
+					grouped: directSignIn.grouped,
+					action: directSignIn.action,
+				});
+			}
+			return;
+		}
+		setDirectSignIn(null);
+	}, [directSignIn, operations, servers, openDialog]);
+
 	const run = async (
 		name: string,
 		key: string,
@@ -671,6 +690,56 @@ const PluginsManagement: FC<
 		}
 	};
 
+	const startDirectSignIn = async (
+		row: IntegrationRowData,
+		action: "login" | "reauth",
+		target: DeclarationTarget,
+	) => {
+		setPending(row.name);
+		setFailures(({ [row.name]: _cleared, ...rest }) => rest);
+		let openedFallback = false;
+		try {
+			const id = await control({ action, name: row.name });
+			const liveOps = (readDocument() ?? document)?.operations ?? operations;
+			const op =
+				(id ? liveOps.find((item) => item.id === id) : null) ??
+				runningOperationFor(row.name, liveOps);
+			if (op && op.status === "running" && op.browser_opened === false) {
+				openedFallback = true;
+				setSignIn({ kind: "running", operation: op });
+				setSignInOperation(op.id);
+				openDialog({ kind: "sign_in", ...target, action });
+				return;
+			}
+			if (!op || op.status === "running") {
+				setDirectSignIn({
+					...target,
+					action,
+					operationId: id ?? op?.id ?? null,
+				});
+			}
+		} catch (cause) {
+			/*
+			 * `oauth_unsupported` is the backend saying, up front, that this
+			 * server has no browser sign-in: the row must offer the key instead
+			 * (U3). A refusal carries no operation, so this is the only place the
+			 * fact can be learned.
+			 */
+			if (
+				cause instanceof DesktopControlError &&
+				cause.code === "oauth_unsupported"
+			)
+				integrations.markNeedsKey(row.name);
+			setFailures((previous) => ({
+				...previous,
+				[row.name]: integrationFailureMessage("grant", cause, grantRunning),
+			}));
+		} finally {
+			setPending(null);
+			if (!openedFallback) armRowFocusAfterOperation(row.name);
+		}
+	};
+
 	const onPrimary = (
 		row: IntegrationRowData,
 		action: PrimaryAction,
@@ -680,27 +749,30 @@ const PluginsManagement: FC<
 		switch (action.kind) {
 			case "sign_in":
 			case "reauth": {
+				const actionKind = action.kind === "reauth" ? "reauth" : "login";
 				/*
-				 * "Continue sign-in" (U4) reopens the dialog ON the grant that is
-				 * already running, rather than starting a second one: dismissing
-				 * the dialog mid-grant used to leave a "Signing in…" row whose
-				 * authorization link was unreachable.
+				 * "Continue sign-in" (U4) opens the active grant's sign-in link
+				 * directly in the browser when available; fall back to the running
+				 * dialog only when the browser did not open or no URL was returned.
 				 */
 				const running = operations.find(
 					(op) => op.name === row.name && op.status === "running",
 				);
 				if (running && isSignInAction(running)) {
+					if (running.authorization_url && running.browser_opened !== false) {
+						void openUrlTarget(running.authorization_url);
+						return;
+					}
 					setSignIn({ kind: "running", operation: running });
 					setSignInOperation(running.id);
-				} else {
-					setSignIn({ kind: "ready" });
-					setSignInOperation(null);
+					openDialog({
+						kind: "sign_in",
+						...target,
+						action: actionKind,
+					});
+					return;
 				}
-				openDialog({
-					kind: "sign_in",
-					...target,
-					action: action.kind === "reauth" ? "reauth" : "login",
-				});
+				void startDirectSignIn(row, actionKind, target);
 				return;
 			}
 			case "set_key":
@@ -861,19 +933,6 @@ const PluginsManagement: FC<
 	const canAdd = Boolean(
 		document && integrations.enabled && !integrations.resolvingCwd,
 	);
-	const canToggleHome = Boolean(
-		onToggleHome &&
-			integrations.route === "catalog" &&
-			(home || projectScopeAvailable),
-	);
-	const scopeSlotRef = useRef<HTMLButtonElement>(null);
-	useEffect(() => {
-		if (!canToggleHome || !focusScope.current) return;
-		focusScope.current = false;
-		if (window.document.activeElement === window.document.body) {
-			scopeSlotRef.current?.focus();
-		}
-	}, [canToggleHome, focusScope]);
 
 	const addForm = (
 		<AddIntegrationForm
@@ -1233,6 +1292,7 @@ const PluginsManagement: FC<
 		row: IntegrationRowData,
 		grouped: boolean,
 		nameMode?: "header" | "transport",
+		separated?: boolean,
 	) => {
 		const identity = visibleIntegrationIdentity(row);
 		const target = { name: row.name, identity, grouped };
@@ -1241,6 +1301,7 @@ const PluginsManagement: FC<
 				key={`config:${identity}`}
 				grouped={grouped}
 				nameMode={nameMode}
+				separated={separated}
 				row={row}
 				operations={operations}
 				memories={integrations.memories}
@@ -1296,35 +1357,21 @@ const PluginsManagement: FC<
 			</h2>
 			<div className="flex flex-col gap-4">
 				{directory.renderToolbar(
-					<>
-						{canToggleHome && (
-							<Button
-								ref={scopeSlotRef}
-								variant={home ? "tonal" : "ghost"}
-								size="sm"
-								className={wrapPluginAction}
-								aria-pressed={home}
-								onClick={onToggleHome}
-							>
-								{t("ui.settings.integrations.integration_model.global")}
-							</Button>
-						)}
-						{canAdd && !showAdd && (
-							<Button
-								ref={addSlotRef}
-								variant="tonal"
-								size="sm"
-								className={wrapPluginAction}
-								onClick={() => setShowAdd(true)}
-								data-tour-tag="mcp-add-server"
-							>
-								<Plus aria-hidden="true" />
-								{t(
-									"ui.settings.integrations.mcp_management_section.add_integration",
-								)}
-							</Button>
-						)}
-					</>,
+					canAdd && !showAdd ? (
+						<Button
+							ref={addSlotRef}
+							variant="tonal"
+							size="sm"
+							className={wrapPluginAction}
+							onClick={() => setShowAdd(true)}
+							data-tour-tag="mcp-add-server"
+						>
+							<Plus aria-hidden="true" />
+							{t(
+								"ui.settings.integrations.mcp_management_section.add_integration",
+							)}
+						</Button>
+					) : null,
 				)}
 				{directory.shelfFeedback}
 				{!integrations.enabled && !integrations.isLoading && (
@@ -1479,7 +1526,6 @@ const PluginsManagement: FC<
 			{dialog?.kind === "sign_in" && dialogRow ? (
 				<IntegrationSignInDialog
 					name={dialog.name}
-					action={dialog.action}
 					/*
 					 * The row's own key route, from the SAME list the row's buttons come
 					 * from (D15): the failed-sign-in copy may only name a control this

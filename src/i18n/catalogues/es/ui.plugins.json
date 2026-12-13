@@ -18,7 +18,7 @@
 	"ui.plugins.provider_setup_note": "Este proveedor tiene sus propios requisitos de configuración y aprobación.",
 	"ui.plugins.google_verification": "El público general no puede iniciar sesión en Gmail hasta que se obtenga la verificación de Google.",
 	"ui.plugins.microsoft_setup": "Configurar en el chat",
-	"ui.plugins.microsoft_note": "Para iniciar la configuración, el propietario de la instancia local debe revisar y enviar el borrador en un nuevo chat local.",
+	"ui.plugins.microsoft_note": "Conecta el correo y el calendario de Outlook, OneDrive y SharePoint. Revisa y envía el borrador de configuración para empezar.",
 	"ui.plugins.microsoft_unavailable": "Solo el propietario de la instancia local puede configurar Outlook. Se necesitan un backend compatible y un chat local.",
 	"ui.plugins.search": "Buscar complementos",
 	"ui.plugins.clear_search": "Borrar búsqueda",
@@ -41,6 +41,7 @@
 	"ui.plugins.reset_filters": "Restablecer filtros",
 	"ui.plugins.docs_only": "Solo documentación",
 	"ui.plugins.gcloud_setup": "Configurar gcloud en el chat",
+	"ui.plugins.gcloud_setup_with_chief": "Configurar gcloud con {name}",
 	"ui.plugins.gcloud_note": "Iniciar sesión en Google Cloud CLI no conecta Gmail.",
 	"ui.plugins.setup_draft_busy": "Ya hay un borrador en el chat de la jefa de gabinete. Termínalo o bórralo y vuelve a intentarlo.",
 	"ui.plugins.setup_with_chief": "Configurar con {name}"

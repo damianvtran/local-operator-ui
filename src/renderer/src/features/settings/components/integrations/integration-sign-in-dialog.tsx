@@ -35,8 +35,6 @@ import type { McpCatalogOperation } from "../../../../../../shared/desktop-contr
 import { publicSignInReason } from "./integration-model";
 
 export type SignInPhase =
-	/** Not started: the dialog explains, the user presses Continue. */
-	| { kind: "ready" }
 	/** The start request is in flight. */
 	| { kind: "starting" }
 	/** Started; `operation` is the backend's record, once the list has it. */
@@ -198,8 +196,7 @@ export function signInNextStep(
 export function signInFocusTarget(
 	phase: SignInPhase,
 	progress: { tone: "progress" | "success" | "failure" } | null,
-): "ready" | "running" | "failure" | "success" {
-	if (phase.kind === "ready") return "ready";
+): "running" | "failure" | "success" {
 	if (phase.kind === "running" && progress && progress.tone !== "progress")
 		return progress.tone === "success" ? "success" : "failure";
 	return "running";
@@ -207,8 +204,6 @@ export function signInFocusTarget(
 
 export type IntegrationSignInDialogProps = {
 	name: string;
-	/** `reauth` replaces an existing sign-in; the copy says so. */
-	action: "login" | "reauth";
 	/**
 	 * Whether the row this dialog belongs to offers the key route (D15).
 	 *
@@ -233,7 +228,6 @@ export type IntegrationSignInDialogProps = {
 
 export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 	name,
-	action,
 	keyRoute,
 	phase,
 	onStart,
@@ -316,10 +310,7 @@ export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 							)}
 						</SecondaryButton>
 					) : (
-						<SecondaryButton
-							ref={phase.kind === "ready" ? undefined : leadRef}
-							onClick={close}
-						>
+						<SecondaryButton ref={leadRef} onClick={close}>
 							{progress?.tone === "success"
 								? t("ui.settings.integrations.integration_sign_in_dialog.done")
 								: t(
@@ -327,13 +318,6 @@ export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 									)}
 						</SecondaryButton>
 					)}
-					{phase.kind === "ready" ? (
-						<PrimaryButton ref={leadRef} onClick={onStart}>
-							{t(
-								"ui.settings.integrations.integration_sign_in_dialog.continue_in_browser",
-							)}
-						</PrimaryButton>
-					) : null}
 					{phase.kind === "refused" || progress?.tone === "failure" ? (
 						<PrimaryButton
 							ref={progress?.tone === "failure" ? leadRef : undefined}
@@ -362,14 +346,6 @@ export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 				className="flex flex-col gap-3 p-1.5 text-body text-ink-muted"
 				aria-live="polite"
 			>
-				{phase.kind === "ready" ? (
-					<p className="-mx-1.5">
-						{t(
-							"ui.settings.integrations.integration_sign_in_dialog.browser_approval_notice",
-							{ name, replaces: action === "reauth" ? "yes" : "no" },
-						)}
-					</p>
-				) : null}
 				{phase.kind === "starting" ? (
 					<p className="-mx-1.5 flex items-center gap-2">
 						<Spinner size="xs" />

@@ -9,6 +9,7 @@ import type {
 	DesktopMcpState,
 	DesktopPlugin,
 	McpCatalog,
+	McpCatalogOperation,
 	McpCatalogRow,
 } from "../../src/shared/desktop-control-contract";
 
@@ -211,6 +212,224 @@ export const catalogue = [
 	),
 ];
 
+export const newCuratedCatalogue: DesktopPlugin[] = [
+	row(
+		"cloudflare",
+		"Cloudflare",
+		"oauth",
+		"cloud_hosting",
+		"Manage Workers, DNS, analytics, and Cloudflare services.",
+	),
+	row(
+		"datadog",
+		"Datadog",
+		"oauth",
+		"developer",
+		"Search logs, metrics, traces, monitors, and incidents.",
+	),
+	row(
+		"asana",
+		"Asana",
+		"provider_setup",
+		"productivity",
+		"Track tasks, projects, portfolios, and team goals.",
+	),
+	row(
+		"canva",
+		"Canva",
+		"oauth",
+		"design_media",
+		"Search, create, and export Canva designs.",
+	),
+	row(
+		"dropbox",
+		"Dropbox",
+		"oauth",
+		"productivity",
+		"Search, read, and organize Dropbox files.",
+	),
+	row(
+		"box",
+		"Box",
+		"provider_setup",
+		"productivity",
+		"Search and read files stored in Box.",
+	),
+	row(
+		"intercom",
+		"Intercom",
+		"oauth",
+		"communication",
+		"Search customer conversations, contacts, and help articles.",
+	),
+	row(
+		"zapier",
+		"Zapier",
+		"oauth",
+		"automation",
+		"Run actions across thousands of connected apps.",
+	),
+	row(
+		"salesforce",
+		"Salesforce",
+		"provider_setup",
+		"crm_commerce",
+		"Query CRM records, accounts, and sales pipelines.",
+	),
+	row(
+		"zoom",
+		"Zoom",
+		"provider_setup",
+		"communication",
+		"Access Zoom meetings, transcripts, and summaries.",
+	),
+	row(
+		"airtable",
+		"Airtable",
+		"oauth",
+		"productivity",
+		"Read and update Airtable bases, tables, and records.",
+	),
+	row(
+		"monday",
+		"monday.com",
+		"oauth",
+		"productivity",
+		"Manage monday.com boards, items, and workflows.",
+	),
+	row(
+		"clickup",
+		"ClickUp",
+		"oauth",
+		"productivity",
+		"Manage ClickUp tasks, docs, and workspaces.",
+	),
+	row(
+		"trello",
+		"Trello",
+		"oauth",
+		"productivity",
+		"Organize Trello boards, lists, and cards.",
+	),
+	row(
+		"granola",
+		"Granola",
+		"oauth",
+		"productivity",
+		"Search meeting notes and transcripts from Granola.",
+	),
+	row(
+		"fireflies",
+		"Fireflies",
+		"oauth",
+		"productivity",
+		"Search meeting transcripts, summaries, and action items.",
+	),
+	row(
+		"miro",
+		"Miro",
+		"oauth",
+		"design_media",
+		"Read and collaborate on Miro boards and diagrams.",
+	),
+	row(
+		"docusign",
+		"DocuSign",
+		"provider_setup",
+		"research_legal",
+		"Check DocuSign envelopes, agreements, and signature status.",
+	),
+	row(
+		"paypal",
+		"PayPal",
+		"oauth",
+		"crm_commerce",
+		"Look up PayPal transactions, invoices, and orders.",
+	),
+	row(
+		"square",
+		"Square",
+		"oauth",
+		"crm_commerce",
+		"Access Square payments, orders, and catalog data.",
+	),
+	row(
+		"shopify",
+		"Shopify",
+		"provider_setup",
+		"crm_commerce",
+		"Work with Shopify stores, products, and developer tools.",
+	),
+	row(
+		"plaid",
+		"Plaid",
+		"provider_setup",
+		"crm_commerce",
+		"Inspect Plaid API usage, diagnostics, and sandbox tools.",
+	),
+	row(
+		"webflow",
+		"Webflow",
+		"oauth",
+		"cloud_hosting",
+		"Manage Webflow sites, pages, and CMS collections.",
+	),
+	row(
+		"netlify",
+		"Netlify",
+		"oauth",
+		"cloud_hosting",
+		"Manage Netlify sites, deploys, and build settings.",
+	),
+	row(
+		"wix",
+		"Wix",
+		"oauth",
+		"cloud_hosting",
+		"Manage Wix sites, content, and business tools.",
+	),
+	row(
+		"grafana-cloud",
+		"Grafana Cloud",
+		"oauth",
+		"data_analytics",
+		"Query Grafana dashboards, metrics, logs, and alerts.",
+	),
+	row(
+		"pagerduty",
+		"PagerDuty",
+		"provider_setup",
+		"developer",
+		"Inspect PagerDuty incidents, schedules, and on-call alerts.",
+	),
+	row(
+		"snowflake",
+		"Snowflake",
+		"provider_setup",
+		"data_analytics",
+		"Query Snowflake data warehouses and Cortex services.",
+	),
+	row(
+		"databricks",
+		"Databricks",
+		"provider_setup",
+		"data_analytics",
+		"Query Databricks tables, SQL warehouses, and Genie spaces.",
+	),
+	row(
+		"amplitude",
+		"Amplitude",
+		"oauth",
+		"data_analytics",
+		"Analyze Amplitude product charts, cohorts, and events.",
+	),
+];
+
+export const expandedCatalogue: DesktopPlugin[] = [
+	...catalogue,
+	...newCuratedCatalogue,
+];
+
 type FixtureValidation = "live" | "missing" | "unavailable";
 const live = () => "live" as const;
 
@@ -252,6 +471,8 @@ export function makeBridge({
 	installServer = managedRow,
 	listFailures = 0,
 	servers = [],
+	operations: initialOperations = [],
+	signInOutcome,
 	projectServers,
 	legacySession,
 	settleShelf,
@@ -267,6 +488,18 @@ export function makeBridge({
 	installServer?: typeof managedRow;
 	listFailures?: number;
 	servers?: McpCatalogRow[];
+	operations?: McpCatalogOperation[];
+	/** Optional response behaviour for `login`/`reauth` catalog controls. */
+	signInOutcome?: (
+		name: string,
+		action: "login" | "reauth",
+	) =>
+		| {
+				status: 409;
+				code: string;
+				message?: string;
+		  }
+		| Partial<McpCatalogOperation>;
 	projectServers?: McpCatalogRow[];
 	legacySession?: DesktopMcpState;
 	/** The fixture may hold an in-flight reply to model the two GETs racing. */
@@ -298,6 +531,9 @@ export function makeBridge({
 	const project = new Map(
 		projectServers?.map((row) => [row.name, structuredClone(row)]),
 	);
+	let currentOperations: McpCatalogOperation[] =
+		structuredClone(initialOperations);
+	let opCounter = 0;
 	const listFor = (cwd?: string) =>
 		items.map((plugin) =>
 			cwd === PROJECT && plugin.server_name && project.has(plugin.server_name)
@@ -315,7 +551,7 @@ export function makeBridge({
 		servers: [
 			...new Map([...global, ...(cwd === PROJECT ? project : [])]).values(),
 		],
-		operations: [],
+		operations: structuredClone(currentOperations),
 	});
 	const replaceManaged = (name: string, row?: McpCatalogRow) => {
 		items = items.map((plugin) =>
@@ -452,8 +688,47 @@ export function makeBridge({
 					case "mcp.catalog":
 						return ok({ data: catalogFor(request.cwd) });
 					case "mcp.catalog.control": {
-						const { action, name, scope, url, command } = request.control;
+						const { action, name, scope, url, command, operation_id } =
+							request.control;
+						if (action === "cancel") {
+							currentOperations = currentOperations.map((op) =>
+								op.id === operation_id ? { ...op, status: "cancelled" } : op,
+							);
+							return ok({ data: catalogFor(request.cwd) });
+						}
 						if (!name) throw new Error(`Missing fixture target for ${action}`);
+						if (action === "login" || action === "reauth") {
+							const outcome = signInOutcome?.(name, action);
+							if (outcome && "code" in outcome && outcome.status === 409) {
+								return {
+									status: 409,
+									body: {
+										detail: {
+											code: outcome.code,
+											message: outcome.message ?? outcome.code,
+										},
+									},
+								};
+							}
+							const operation: McpCatalogOperation = {
+								id: `op-fixture-${++opCounter}`,
+								name,
+								action,
+								status: "running",
+								created_at: Date.now() / 1000,
+								credential_removed: false,
+								browser_opened: true,
+								authorization_url: `https://auth.test.invalid/${name}`,
+								...(outcome && !("code" in outcome) ? outcome : {}),
+							};
+							currentOperations = [
+								...currentOperations.filter((op) => op.id !== operation.id),
+								operation,
+							];
+							return ok({
+								data: { ...catalogFor(request.cwd), operation },
+							});
+						}
 						if (action === "add") {
 							const local = command !== undefined;
 							const inProject = scope === "project" && request.cwd === PROJECT;
@@ -520,6 +795,9 @@ export function makeBridge({
 		requests,
 		streamTargets,
 		replaceManaged,
+		setOperations: (next: McpCatalogOperation[]) => {
+			currentOperations = structuredClone(next);
+		},
 		setAidaSession: (sessionId: string | null) => {
 			aidaState.session_id = sessionId;
 		},

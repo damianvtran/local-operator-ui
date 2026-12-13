@@ -30,7 +30,7 @@ export function PluginDocsLink({
 			asChild
 			variant="ghost"
 			size={compact ? "icon-sm" : "sm"}
-			className={compact ? undefined : wrapPluginAction}
+			className={compact ? "-my-0.5 shrink-0" : wrapPluginAction}
 		>
 			<a
 				href={docsUrl}
@@ -56,7 +56,7 @@ function PluginMark({ plugin }: { plugin?: DesktopPlugin }) {
 		<span
 			aria-hidden="true"
 			data-plugin-mark={src ? "image" : "neutral"}
-			className="mt-0.5 flex size-6 shrink-0 items-center justify-center"
+			className="flex size-6 shrink-0 items-center justify-center"
 		>
 			{src ? (
 				<img
@@ -98,9 +98,7 @@ export function PluginTile({
 			{...props}
 		>
 			{showMark && <PluginMark plugin={plugin} />}
-			<div className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
-				{children}
-			</div>
+			<div className="flex min-w-0 flex-1 flex-col gap-1.5">{children}</div>
 		</li>
 	);
 }

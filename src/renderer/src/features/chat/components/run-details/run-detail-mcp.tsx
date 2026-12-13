@@ -31,6 +31,10 @@
  * user configured.
  */
 
+import {
+	type McpProbe,
+	fetchMcpProbe,
+} from "@shared/api/local-operator/mcp-list";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import type { WithoutParams } from "@shared/i18n";
@@ -44,7 +48,7 @@ import {
 	LoaderCircle,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SettingsAwareLink } from "../../../settings/components/settings-aware-link";
 import { McpAuthDialog } from "./mcp-auth-dialog";
 import { mcpServerSettingsRoute, mcpSettingsActionLabel } from "./mcp-failure";
@@ -659,7 +663,26 @@ export const RunDetailMcp = ({
 	hideHeader?: boolean;
 }) => {
 	useI18nLocale();
-	const [authTarget, setAuthTarget] = useState<McpServerRow | null>(null);
+	const [authTarget, setAuthTarget] = useState<{
+		row: McpServerRow;
+		initialProbe?: McpProbe;
+	} | null>(null);
+	const [probingName, setProbingName] = useState<string | null>(null);
+	const probeSessionRef = useRef(0);
+	const lastSessionRef = useRef(remedy.sessionId);
+	// Invalidate any in-flight probe when the session changes or the panel unmounts.
+	useEffect(() => {
+		if (lastSessionRef.current === remedy.sessionId) return;
+		lastSessionRef.current = remedy.sessionId;
+		probeSessionRef.current += 1;
+		setProbingName(null);
+	}, [remedy.sessionId]);
+	useEffect(
+		() => () => {
+			probeSessionRef.current += 1;
+		},
+		[],
+	);
 	if (servers.length === 0) return null;
 	const cold = mcpServersAreCold(servers);
 	/*
@@ -670,10 +693,43 @@ export const RunDetailMcp = ({
 	 * from — the TUI, another conversation, or a server this pane no longer lists.
 	 */
 	const disabledFor = (row: McpServerRow) =>
-		grantRunning && row.grant?.status !== "running";
+		(grantRunning && row.grant?.status !== "running") ||
+		probingName !== null ||
+		remedy.pendingName === row.name;
 	const start = (row: McpServerRow) => {
-		if (row.remedy?.kind === "grant" || row.remedy?.kind === "key") {
-			setAuthTarget(row);
+		if (row.remedy?.kind === "key") {
+			setAuthTarget({ row });
+			return;
+		}
+		if (row.remedy?.kind === "grant") {
+			if (row.oauthSupported === true) {
+				// Launch browser sign-in right away without an extra confirmation modal.
+				remedy.press(row, "reauth");
+				return;
+			}
+			if (!remedy.sessionId) {
+				setAuthTarget({ row });
+				return;
+			}
+			const sessionId = remedy.sessionId;
+			const token = ++probeSessionRef.current;
+			setProbingName(row.name);
+			void fetchMcpProbe(sessionId, row.name)
+				.then((probe) => {
+					if (probeSessionRef.current !== token) return;
+					if (probe.transport_oauth_supported === true) {
+						remedy.press({ ...row, remedy: { kind: "grant" } }, "reauth");
+						return;
+					}
+					setAuthTarget({ row, initialProbe: probe });
+				})
+				.catch(() => {
+					if (probeSessionRef.current !== token) return;
+					setAuthTarget({ row });
+				})
+				.finally(() => {
+					if (probeSessionRef.current === token) setProbingName(null);
+				});
 			return;
 		}
 		remedy.press(row);
@@ -749,8 +805,9 @@ export const RunDetailMcp = ({
 			</ul>
 			{authTarget ? (
 				<McpAuthDialog
-					row={authTarget}
+					row={authTarget.row}
 					action="reauth"
+					initialProbe={authTarget.initialProbe}
 					remedy={remedy}
 					onClose={() => setAuthTarget(null)}
 				/>

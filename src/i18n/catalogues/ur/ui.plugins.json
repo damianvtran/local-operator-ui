@@ -18,7 +18,7 @@
 	"ui.plugins.provider_setup_note": "اس فراہم کنندہ کی سیٹ اپ اور منظوری کے لیے اپنی شرائط ہیں۔",
 	"ui.plugins.google_verification": "عام صارفین Google سے تصدیق ہونے تک Gmail میں سائن ان نہیں کر سکتے۔",
 	"ui.plugins.microsoft_setup": "چیٹ میں سیٹ اپ کریں",
-	"ui.plugins.microsoft_note": "سیٹ اپ شروع کرنے کے لیے مقامی انسٹینس کے مالک کو نئی مقامی چیٹ میں مسودے کا جائزہ لے کر اسے بھیجنا ہوگا۔",
+	"ui.plugins.microsoft_note": "Outlook میل، کیلنڈر، OneDrive اور SharePoint منسلک کریں۔ شروع کرنے کے لیے سیٹ اپ کے مسودے کا جائزہ لیں اور اسے بھیجیں۔",
 	"ui.plugins.microsoft_unavailable": "صرف مقامی انسٹینس کا مالک Outlook کا سیٹ اپ کر سکتا ہے۔ اس کے لیے مطابقت رکھنے والا بیک اینڈ اور مقامی چیٹ چاہیے۔",
 	"ui.plugins.search": "پلگ اِنز تلاش کریں",
 	"ui.plugins.clear_search": "تلاش صاف کریں",
@@ -41,6 +41,7 @@
 	"ui.plugins.reset_filters": "فلٹرز ری سیٹ کریں",
 	"ui.plugins.docs_only": "صرف دستاویزات",
 	"ui.plugins.gcloud_setup": "چیٹ میں gcloud کا سیٹ اپ کریں",
+	"ui.plugins.gcloud_setup_with_chief": "{name} کے ساتھ gcloud کا سیٹ اپ کریں",
 	"ui.plugins.gcloud_note": "Google Cloud CLI میں سائن ان کرنے سے Gmail منسلک نہیں ہوتا۔",
 	"ui.plugins.setup_draft_busy": "چیف آف اسٹاف کی چیٹ میں پہلے سے ایک مسودہ ہے۔ اسے مکمل کریں یا صاف کریں، پھر دوبارہ کوشش کریں۔",
 	"ui.plugins.setup_with_chief": "{name} کے ساتھ سیٹ اپ کریں"

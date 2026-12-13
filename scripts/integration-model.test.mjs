@@ -188,21 +188,61 @@ test("a running sign-in reads as signing in, not as still needing one", () => {
 	assert.equal(view.busy, true);
 });
 
-test("meta names how it runs, scope only when a project file exists, and the source", () => {
+test("a failed direct sign-in surfaces its sanitized reason inline on the row", () => {
+	const failed = op("linear", {
+		action: "login",
+		status: "failed",
+		message:
+			"The server rejected the redirect address, or add its key instead.",
+	});
+	const needsSignInRow = row("linear", {
+		status: "needs_sign_in",
+		auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "test", "remove"],
+	});
+	const viewOnNeedsSignIn = m.integrationStatus(needsSignInRow, [failed]);
+	assert.equal(viewOnNeedsSignIn.label, "Sign-in didn't finish");
+	assert.equal(viewOnNeedsSignIn.tone, "warning");
+	assert.equal(
+		viewOnNeedsSignIn.detail,
+		"The server rejected the redirect address.",
+	);
+
+	const notStartedRow = row("linear", {
+		status: "not_started",
+		auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+		actions: ["sign_in", "test", "remove"],
+	});
+	const viewOnNotStarted = m.integrationStatus(notStartedRow, [failed]);
+	assert.equal(viewOnNotStarted.label, "Sign-in didn't finish");
+	assert.equal(
+		viewOnNotStarted.detail,
+		"The server rejected the redirect address.",
+	);
+});
+
+test("meta names how it runs, scope only for project rows, and the source", () => {
 	const local = row("a", { transport: "local_command" });
 	assert.deepEqual(
 		m.integrationMeta(local, false).map((part) => part.text),
 		["Local command"],
 	);
+	// Global is the silent default and is never emitted even when project scope exists.
 	assert.deepEqual(
 		m.integrationMeta(local, true).map((part) => part.text),
-		["Local command", "Global"],
+		["Local command"],
 	);
 	assert.deepEqual(
 		m
 			.integrationMeta(row("a", { scope: "project" }), true)
 			.map((part) => part.text),
 		["Remote URL", "This project"],
+	);
+	assert.deepEqual(
+		m
+			.integrationMeta(row("a", { scope: "global" }), true)
+			.map((part) => part.text),
+		["Remote URL"],
 	);
 	const codex = row("a", {
 		source: {

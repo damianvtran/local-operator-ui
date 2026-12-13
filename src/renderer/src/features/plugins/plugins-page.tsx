@@ -173,13 +173,17 @@ export function usePluginDirectory({
 	const shelfPending = enabled && (resolvingCwd || list.isPending);
 	const items =
 		enabled && !resolvingCwd ? (list.data ?? EMPTY_PLUGINS) : EMPTY_PLUGINS;
+	const hasNativeSetup = items.some(
+		(plugin) => pluginChatDraft(plugin, setupAvailable) !== null,
+	);
 	const providerSetup = useProviderSetup(
 		localDraftAvailable &&
 			Boolean(health?.online && health.snapshot?.instanceId) &&
 			desktopFeatureEnabled(capabilities.data, "aida", 1) &&
 			!list.isPlaceholderData &&
 			!list.isError &&
-			items.some((plugin) => providerSetupDraft(plugin) !== null),
+			(hasNativeSetup ||
+				items.some((plugin) => providerSetupDraft(plugin) !== null)),
 		setupController,
 	);
 	// A previous folder's shelf (placeholderData) and legacy session rows
@@ -279,9 +283,12 @@ export function usePluginDirectory({
 			!configuredMcp &&
 			providerSetup.available &&
 			providerSetupDraft(plugin) !== null;
+		const canNativeSetupWithAida = Boolean(draft) && providerSetup.available;
 		const setupLabel = `${setupLabelPrefix}-${plugin.id}`;
 		const isGoogle = plugin.setup_action === "native_google";
 		const providerManaged = plugin.setup_action === "provider_setup";
+		const labelledByProvider =
+			canSetUpWithAida || (canNativeSetupWithAida && !isGoogle);
 		// Older native descriptions promise broader scopes than these workflows.
 		// For other rows, backend prose is search metadata, not localized UI copy.
 		const description = isGoogle
@@ -296,19 +303,11 @@ export function usePluginDirectory({
 			<PluginTile
 				plugin={plugin}
 				key={`plugin:${plugin.id}`}
-				className={cn(
-					grouped && "max-w-full border-b-0 py-0",
-					configuredMcp ? "gap-1" : grouped && "w-full",
-				)}
+				className={cn(grouped && "w-full max-w-full border-b-0 py-0")}
 			>
-				<div
-					className={cn(
-						"flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5",
-						configuredMcp && "min-h-7 items-center gap-x-1",
-					)}
-				>
+				<div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
 					<h2
-						id={canSetUpWithAida ? `${setupLabel}-provider` : undefined}
+						id={labelledByProvider ? `${setupLabel}-provider` : undefined}
 						className={cn(
 							USER_TEXT_ALIGN,
 							"min-w-0 break-words text-body font-semibold text-ink",
@@ -372,7 +371,7 @@ export function usePluginDirectory({
 					</p>
 				)}
 				{(canInstall || draft || canSetUpWithAida || docsUrl) && (
-					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-2">
+					<div className="flex min-w-0 flex-wrap items-center gap-2 pt-1.5">
 						{canInstall && (
 							<Button
 								type="button"
@@ -397,13 +396,28 @@ export function usePluginDirectory({
 						{draft && (
 							<Button
 								type="button"
-								variant={isGoogle ? "ghost" : "tonal"}
+								variant="tonal"
 								size="sm"
-								className={wrapPluginAction}
+								aria-disabled={
+									canNativeSetupWithAida ? providerSetup.busy : undefined
+								}
+								aria-labelledby={
+									canNativeSetupWithAida && !isGoogle
+										? `${setupLabel} ${setupLabel}-provider`
+										: undefined
+								}
 								aria-describedby={isGoogle ? googleCloudNote : undefined}
+								className={cn(
+									wrapPluginAction,
+									canNativeSetupWithAida && "aria-disabled:text-ink-disabled",
+								)}
 								onClick={() => {
-									// Start a fresh untargeted local chat; never submit the draft.
-									// Outlook's owner check still runs on an actual Send.
+									if (canNativeSetupWithAida) {
+										void providerSetup.start(plugin);
+										return;
+									}
+									// Fallback when the chief of staff is unavailable: stage an
+									// untargeted local draft without auto-sending.
 									const id = useCanonicalSessionsStore
 										.getState()
 										.stageDraft(undefined, true);
@@ -414,11 +428,26 @@ export function usePluginDirectory({
 									navigate("/chat");
 								}}
 							>
-								{t(
-									isGoogle
-										? "ui.plugins.gcloud_setup"
-										: "ui.plugins.microsoft_setup",
-								)}
+								<span
+									id={
+										canNativeSetupWithAida && !isGoogle ? setupLabel : undefined
+									}
+									className="min-w-0 [overflow-wrap:anywhere]"
+								>
+									{canNativeSetupWithAida
+										? isGoogle
+											? t("ui.plugins.gcloud_setup_with_chief", {
+													name: providerSetup.name,
+												})
+											: t("ui.plugins.setup_with_chief", {
+													name: providerSetup.name,
+												})
+										: t(
+												isGoogle
+													? "ui.plugins.gcloud_setup"
+													: "ui.plugins.microsoft_setup",
+											)}
+								</span>
 							</Button>
 						)}
 						{canSetUpWithAida && (
@@ -457,21 +486,23 @@ export function usePluginDirectory({
 			server: IntegrationRow,
 			grouped: boolean,
 			nameMode?: "header" | "transport",
+			separated?: boolean,
 		) => ReactNode,
 	) => {
 		if (entry.kind === "configured") return renderServer(entry.server, false);
 		const { plugin, servers } = entry;
 		if (!servers.length) return renderRow(plugin, false);
-		// Keep discovery and management siblings, even when they fit side by
-		// side. The overflow and credential targets belong to the server alone.
+		// Keep discovery and management siblings so overflow and credential targets
+		// stay scoped to the server alone, while stacking cleanly on the title
+		// column (`ps-9`) so secondary details never float mid-row.
 		return (
 			<li
 				key={`group:${plugin.id}`}
-				className="min-w-0 border-hairline border-b pt-4 pb-3"
+				className="min-w-0 border-hairline border-b py-4"
 			>
-				<ul className="@container/provider flex flex-wrap items-start gap-1">
+				<ul className="@container/provider flex flex-col">
 					{renderRow(plugin, true)}
-					{servers.map((row) =>
+					{servers.map((row, index) =>
 						renderServer(
 							row,
 							true,
@@ -480,6 +511,7 @@ export function usePluginDirectory({
 								: plugin.kind === "builtin" && row.name === plugin.id
 									? "transport"
 									: undefined,
+							plugin.kind === "builtin" || index > 0,
 						),
 					)}
 				</ul>
@@ -489,14 +521,15 @@ export function usePluginDirectory({
 
 	const renderToolbar = (actions: ReactNode) => (
 		<div className="flex flex-wrap items-center gap-2">
-			<div className="relative min-w-0 flex-[1_1_16rem] @min-[37.5rem]/plugins:max-w-sm">
+			<div className="relative min-w-0 flex-[1_1_13rem] @min-[37.5rem]/plugins:max-w-sm">
 				<Search
 					aria-hidden="true"
-					className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-dim"
+					className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-dim"
 				/>
 				<Input
 					ref={search}
 					type="search"
+					inputSize="sm"
 					aria-label={t("ui.plugins.search")}
 					placeholder={t("ui.plugins.search")}
 					value={query}
@@ -504,7 +537,7 @@ export function usePluginDirectory({
 					disabled={entries.length === 0}
 					className={cn(
 						USER_TEXT_ALIGN,
-						"px-8 [&::-webkit-search-cancel-button]:hidden",
+						"ps-7 pe-7 [&::-webkit-search-cancel-button]:hidden",
 					)}
 					data-settings-escape-owner={query ? "" : undefined}
 					onChange={(event) => setQuery(event.target.value)}
@@ -519,7 +552,7 @@ export function usePluginDirectory({
 						type="button"
 						variant="ghost"
 						size="icon-sm"
-						className="absolute end-0.5 top-0.5"
+						className="absolute end-0 top-0"
 						aria-label={t("ui.plugins.clear_search")}
 						title={t("ui.plugins.clear_search")}
 						onClick={clearSearch}
@@ -536,6 +569,8 @@ export function usePluginDirectory({
 				<Button
 					type="button"
 					variant={installedOnly ? "ghost" : "tonal"}
+					size="sm"
+					className={wrapPluginAction}
 					aria-pressed={!installedOnly}
 					onClick={() => setInstalledOnly(false)}
 				>
@@ -544,6 +579,8 @@ export function usePluginDirectory({
 				<Button
 					type="button"
 					variant={installedOnly ? "tonal" : "ghost"}
+					size="sm"
+					className={wrapPluginAction}
 					aria-pressed={installedOnly}
 					onClick={() => setInstalledOnly(true)}
 				>
@@ -590,7 +627,11 @@ export function usePluginDirectory({
 					</DropdownMenuRadioGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{actions}
+			{actions ? (
+				<div className="ms-auto flex shrink-0 items-center gap-2">
+					{actions}
+				</div>
+			) : null}
 		</div>
 	);
 	const shelfFeedback = shelfPending ? (
