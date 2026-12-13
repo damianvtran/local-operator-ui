@@ -35,7 +35,13 @@ import {
 } from "./imports-model";
 import type { ImportSelection } from "./imports-model";
 
-type SessionRead = { sessions: ImportSession[]; issue: ImportIssue | null };
+type SessionRead = {
+	sessions: ImportSession[];
+	issue: ImportIssue | null;
+	// Previous picks are for display and removal only, never approval.
+	retained?: ImportSession[];
+};
+type PickSnapshot = { source: ImportSource; sessions: ImportSession[] };
 type SourceScan = {
 	locale: string;
 	revision: number;
@@ -57,21 +63,39 @@ const NO_SESSIONS: ImportSession[] = [];
 const reason = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
-const readSessions = async (source: ImportSource): Promise<SessionRead> => {
-	try {
-		return { sessions: await fetchImportSessions(source.source), issue: null };
-	} catch (cause) {
-		return {
-			sessions: [],
-			issue: {
-				message: t("ui.settings.imports.error_sessions", {
-					source: source.label,
-					reason: "",
-				}).trim(),
-				detail: reason(cause),
-			},
-		};
+const readSessions = async (
+	source: ImportSource | undefined,
+	previous?: PickSnapshot,
+): Promise<SessionRead> => {
+	let sessions: ImportSession[] = [];
+	let detail: string | undefined;
+	if (source) {
+		if (!source.detected) return { sessions, issue: null };
+		try {
+			const read = await fetchImportSessions(source.source);
+			sessions = read.sessions;
+			if (read.complete) return { sessions, issue: null };
+		} catch (cause) {
+			detail = reason(cause);
+		}
 	}
+	// A short list can still prove the presence of readable siblings. Keep
+	// only the missing picks from the last read, not its unselected rows.
+	const fresh = new Set(
+		sessions.filter(isImportableSession).map((row) => row.sourceId),
+	);
+	const retained = previous?.sessions.filter((row) => !fresh.has(row.sourceId));
+	return {
+		sessions,
+		retained,
+		issue: {
+			message: t("ui.settings.imports.error_sessions", {
+				source: source?.label ?? previous?.source.label ?? "",
+				reason: "",
+			}).trim(),
+			detail,
+		},
+	};
 };
 
 const withSourceSelection = (
@@ -124,11 +148,6 @@ export const ImportSettingsSection: FC = () => {
 	const [pickedSource, setPickedSource] = useState<ImportSourceName | null>(
 		null,
 	);
-	const [listed, setListed] = useState<{
-		scan: SourceScan;
-		source: ImportSourceName;
-		read: SessionRead;
-	} | null>(null);
 	const [search, setSearch] = useState<{
 		source: ImportSourceName | null;
 		value: string;
@@ -151,25 +170,40 @@ export const ImportSettingsSection: FC = () => {
 	// same-frame double click window before either write has been acknowledged.
 	const jobLocked = useRef(false);
 	const cancelRequested = useRef<string | null>(null);
-	const reconciledRevision = useRef(0);
+	const picks = useRef(new Map<ImportSourceName, PickSnapshot>());
 
 	const sources = scan?.sources ?? NO_SOURCES;
 	const active = sources.find((source) => source.source === pickedSource);
 	const activeSource = active?.source ?? null;
 	const discovering =
 		scan?.revision !== sourceRevision || scan.locale !== locale;
-	const inquiry = activeSource
-		? (scan?.checked.get(activeSource) ??
-			(listed?.scan === scan && listed.source === activeSource
-				? listed.read
-				: null))
-		: null;
+	const inquiry = activeSource ? scan?.checked.get(activeSource) : null;
 	const loadingSessions = Boolean(
 		!discovering && active?.detected && !scan?.issue && !inquiry,
 	);
-	const sessions = !discovering
-		? (inquiry?.sessions ?? NO_SESSIONS)
-		: NO_SESSIONS;
+	const sessions = useMemo(() => {
+		if (discovering || !inquiry || !activeSource) return NO_SESSIONS;
+		if (!inquiry.retained?.length) return inquiry.sessions;
+		const ids = selection.get(activeSource);
+		const retained = inquiry.retained.filter((row) => ids?.has(row.sourceId));
+		const stale = new Set(retained.map((row) => row.sourceId));
+		return [
+			...retained,
+			...inquiry.sessions.filter((row) => !stale.has(row.sourceId)),
+		];
+	}, [activeSource, discovering, inquiry, selection]);
+	useEffect(() => {
+		for (const name of picks.current.keys()) {
+			if (!selection.has(name)) picks.current.delete(name);
+		}
+		if (!active || discovering || !inquiry) return;
+		const ids = selection.get(active.source);
+		if (ids)
+			picks.current.set(active.source, {
+				source: active,
+				sessions: sessions.filter((row) => ids.has(row.sourceId)),
+			});
+	}, [selection, active, discovering, inquiry, sessions]);
 	const query = search?.source === activeSource ? search.value : "";
 	const supportsSourceScopedBatches =
 		scan?.supportsSourceScopedBatches === true;
@@ -186,6 +220,19 @@ export const ImportSettingsSection: FC = () => {
 		[effectiveScope, selection],
 	);
 	const overCap = scope.count > MAX_IMPORT_SESSIONS;
+	// A source can be inactive while its picks still belong to a mixed job.
+	const blocked = useMemo(() => {
+		for (const name of scope.request.sources) {
+			const read = scan?.checked.get(name);
+			if (!read?.issue) continue;
+			const available = new Set(
+				read.sessions.filter(isImportableSession).map((row) => row.sourceId),
+			);
+			if (scope.request.sessionIds[name]?.some((id) => !available.has(id)))
+				return read.issue;
+		}
+		return null;
+	}, [scope, scan]);
 	const currentReview =
 		review?.revision === reviewRevision && review.signature === scope.signature
 			? review
@@ -216,11 +263,12 @@ export const ImportSettingsSection: FC = () => {
 		let live = true;
 		const load = async () => {
 			try {
-				const { sources: found, supportsSourceScopedBatches } =
+				const { sources: discovered, supportsSourceScopedBatches } =
 					await fetchImportSources();
 				if (!live) return;
+				const found = [...discovered];
 				const checked = new Map<ImportSourceName, SessionRead>();
-				if (sourceRevision !== reconciledRevision.current) {
+				if (selectionRef.current.size) {
 					// Refresh, unlike switching sources, reconciles missing IDs on
 					// every selected source. Short reads from an unavailable service
 					// must not silently discard a selection: only successful lists
@@ -229,20 +277,20 @@ export const ImportSettingsSection: FC = () => {
 					const reads = await Promise.all(
 						[...before].map(async ([name, ids]) => {
 							const source = found.find((row) => row.source === name);
-							// A failed probe omits its row; only an explicit negative
-							// proves the store disappeared and can clear its picks.
-							if (!source) return null;
-							const read = source.detected
-								? await readSessions(source)
-								: { sessions: [], issue: null };
-							return { name, ids, read };
+							const previous = picks.current.get(name);
+							const read = await readSessions(source, previous);
+							return {
+								name,
+								ids,
+								read,
+								omitted: source ? undefined : previous?.source,
+							};
 						}),
 					);
 					if (!live) return;
 					let next = before;
-					for (const entry of reads) {
-						if (!entry) continue;
-						const { name, ids, read } = entry;
+					for (const { name, ids, read, omitted } of reads) {
+						if (omitted) found.push(omitted);
 						checked.set(name, read);
 						if (read.issue) continue;
 						const available = new Set(
@@ -256,7 +304,6 @@ export const ImportSettingsSection: FC = () => {
 						if (remaining.size !== ids.size)
 							next = withSourceSelection(next, name, remaining);
 					}
-					reconciledRevision.current = sourceRevision;
 					if (next !== before) replaceSelection(next);
 				}
 				setPickedSource((current) =>
@@ -274,6 +321,14 @@ export const ImportSettingsSection: FC = () => {
 				});
 			} catch (cause) {
 				if (!live) return;
+				const checked = new Map<ImportSourceName, SessionRead>();
+				for (const [name, snapshot] of picks.current) {
+					checked.set(name, {
+						sessions: [],
+						retained: snapshot.sessions,
+						issue: null,
+					});
+				}
 				setScan((previous) => ({
 					locale,
 					revision: sourceRevision,
@@ -285,7 +340,7 @@ export const ImportSettingsSection: FC = () => {
 						}).trim(),
 						detail: reason(cause),
 					},
-					checked: new Map(),
+					checked,
 				}));
 			}
 		};
@@ -305,8 +360,14 @@ export const ImportSettingsSection: FC = () => {
 		)
 			return;
 		let live = true;
-		void readSessions(active).then((read) => {
-			if (live) setListed({ scan, source: active.source, read });
+		void readSessions(active, picks.current.get(active.source)).then((read) => {
+			// Keep the result (including uncertainty) across source switches.
+			// Refresh replaces the entire scan and rechecks every selected ID.
+			if (live)
+				setScan({
+					...scan,
+					checked: new Map(scan.checked).set(active.source, read),
+				});
 		});
 		return () => {
 			live = false;
@@ -383,6 +444,7 @@ export const ImportSettingsSection: FC = () => {
 		if (
 			!scope.count ||
 			overCap ||
+			blocked ||
 			currentReview ||
 			discovering ||
 			scan?.issue ||
@@ -423,6 +485,7 @@ export const ImportSettingsSection: FC = () => {
 	}, [
 		scope,
 		overCap,
+		blocked,
 		currentReview,
 		reviewRevision,
 		discovering,
@@ -434,6 +497,7 @@ export const ImportSettingsSection: FC = () => {
 	const canImport = Boolean(
 		scope.count &&
 			!overCap &&
+			!blocked &&
 			preview &&
 			!previewChanged &&
 			!discovering &&
@@ -595,8 +659,12 @@ export const ImportSettingsSection: FC = () => {
 			discovering={discovering}
 			loadingSessions={loadingSessions}
 			starting={starting}
-			sourceIssue={discovering ? null : (scan?.issue ?? null)}
-			sessionIssue={discovering ? null : (inquiry?.issue ?? null)}
+			sourceIssue={
+				discovering || sessions.length ? null : (scan?.issue ?? null)
+			}
+			sessionIssue={
+				discovering || sessions.length ? null : (inquiry?.issue ?? null)
+			}
 			jobIssue={jobIssue}
 			progress={progress}
 			result={result}
@@ -613,7 +681,15 @@ export const ImportSettingsSection: FC = () => {
 			onImportAnother={() => onLeaveResult(false)}
 			onRetryImport={() => onLeaveResult(true)}
 			onRefresh={onRefresh}
-			selectionNotice={overCap ? capNotice() : selectionNotice}
+			selectionNotice={
+				overCap
+					? capNotice()
+					: ((sessions.length ? scan?.issue?.message : null) ??
+						blocked?.message ??
+						selectionNotice ??
+						(sessions.length ? inquiry?.issue?.message : null) ??
+						null)
+			}
 			onCopyPath={onCopyPath}
 		/>
 	);
