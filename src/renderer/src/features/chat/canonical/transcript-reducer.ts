@@ -128,6 +128,7 @@ import {
 	type SupplementRowState,
 	type SupplementSound,
 	type SupplementWithheld,
+	isDigest,
 	mergeSupplement,
 	supplementKeyForEntry,
 	supplementPatchFromEvent,
@@ -388,6 +389,8 @@ type TranscriptPayloadRecord =
 			id: string;
 			ts: number;
 			text: string;
+			/** Retained citation photos on this answer, in link order. */
+			images?: TranscriptImage[];
 			/** View-only placement, verified against this exact text. */
 			inlineUi?: InlineUiOverlay;
 			/** Still receiving deltas; the view shows the text without a cursor. */
@@ -1686,6 +1689,30 @@ function extractImages(
 
 /** One shared empty array, so "no images" is always the same reference. */
 const EMPTY_IMAGES: TranscriptImage[] = [];
+
+/** Only a named, final answer can own citation photos. Don't promote legacy
+ * inline images, tool artifacts or provider URLs into this gallery. */
+function answerPhotos(
+	message: Record<string, unknown>,
+	id: string,
+	previous?: TranscriptRecord,
+) {
+	if (!Array.isArray(message.content)) return;
+	const content = message.content.filter(
+		(block) =>
+			block?.kind === "image" &&
+			isDigest(block.attachment) &&
+			!block.data &&
+			!block.source_url,
+	);
+	if (!content.length) return;
+	const images = extractImages(
+		{ content },
+		id,
+		previous?.kind === "assistant" ? previous.images : undefined,
+	);
+	return images.length ? { images } : undefined;
+}
 
 /** One shared empty array, so "no files" is always the same reference. */
 const EMPTY_DOCUMENTS: TranscriptDocument[] = [];
@@ -4719,6 +4746,7 @@ function durableRecordBody(
 			ts,
 			text,
 			...(inlineUi ? { inlineUi } : {}),
+			...(toolCalls.length === 0 && answerPhotos(payload, entry.id, previous)),
 			complete: true,
 			streaming: false,
 			/* The final-response fact, read from the journal row's own payload. */
@@ -8632,6 +8660,8 @@ export function applyEvent(
 				ts: position === undefined ? now : state.records[position].ts,
 				text,
 				...(inlineUi ? { inlineUi } : {}),
+				...(toolCalls.length === 0 &&
+					answerPhotos(message, messageId, previous)),
 				...(text || inlineUi || toolCalls.length === 0
 					? { complete: true }
 					: {}),
