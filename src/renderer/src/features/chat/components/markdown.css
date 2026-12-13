@@ -269,6 +269,10 @@
 	list-style: disc;
 }
 
+.lo-markdown ol.contains-task-list:has(.lo-checklist-row) {
+	padding-inline-start: 0;
+}
+
 .lo-markdown ul.contains-task-list {
 	list-style: none;
 	padding-inline-start: 0;
@@ -282,18 +286,29 @@
 /* Mixed lists keep real bullets, aligned with the task text. Scope this to
    assistant checklists; ordinary Markdown elsewhere keeps its own layout. */
 .lo-markdown
+	:is(ul, ol).contains-task-list:has(.lo-checklist-row)
+	> li:not(.task-list-item),
+.lo-markdown li:has(> p > .lo-checklist-row) > p ~ :not(ul, ol),
+.lo-markdown .lo-checklist-note {
+	margin-inline-start: 2.875rem;
+}
+.lo-markdown .lo-checklist-note {
+	display: block;
+}
+.lo-markdown
 	ul.contains-task-list:has(.lo-checklist-row)
 	> li:not(.task-list-item) {
-	margin-inline-start: 2.875rem;
 	list-style: disc;
 }
 .lo-markdown
 	li:has(> .lo-checklist-row, > p > .lo-checklist-row)
-	> ul.contains-task-list {
+	> :is(ul, ol).contains-task-list {
 	padding-inline-start: 1.875rem;
 }
 .lo-markdown .lo-checklist-row {
 	display: flex;
+	inline-size: fit-content;
+	max-inline-size: 100%;
 	align-items: flex-start;
 	gap: 0.625rem;
 	min-height: 1.75rem;
@@ -309,7 +324,7 @@
 	border-color: var(--lo-accent);
 }
 .lo-checklist-row > span {
-	min-width: 0;
+	min-inline-size: 0;
 	flex: 1;
 }
 .lo-markdown .lo-checklist-row > span strong {

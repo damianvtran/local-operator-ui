@@ -134,6 +134,9 @@ export type MarkdownInsert = { offset: number; node: ReactNode };
 
 type MarkdownRendererProps = {
 	checklistMessageId?: string;
+	/** The projection before display-only quote and summary extraction. */
+	checklistSource?: string;
+	checklistStart?: number;
 	/** Only settled assistant prose with positive local placement can read images. */
 	localImages?: boolean;
 	inserts?: readonly MarkdownInsert[];
@@ -518,7 +521,7 @@ function ChecklistLabel({
 	children,
 }: { task: ChecklistMarker; children: ReactNode }) {
 	const id = useId();
-	const { checked, toggle, failed } = useChecklistItem(task);
+	const { checked, toggle, failed, retrying } = useChecklistItem(task);
 	return (
 		<>
 			<label
@@ -540,8 +543,13 @@ function ChecklistLabel({
 				/>
 				<span>{children}</span>
 			</label>
+			{retrying && (
+				<output className="lo-checklist-note text-ink-muted text-meta">
+					{t("ui.chat.page_chrome.status_strip.retrying")}
+				</output>
+			)}
 			{failed && (
-				<span role="alert" className="block text-danger text-meta">
+				<span role="alert" className="lo-checklist-note text-danger text-meta">
 					{t("ui.chat.canonical.transcript.checklist_failed")}
 				</span>
 			)}
@@ -1284,6 +1292,8 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 	({
 		content,
 		checklistMessageId,
+		checklistSource,
+		checklistStart = 0,
 		styleProps,
 		className,
 		localImages,
@@ -1296,14 +1306,32 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		inserts,
 		streaming = false,
 	}) => {
-		const trimmed = useMemo(() => content.trim(), [content]);
+		const trimmed = useMemo(
+			() =>
+				checklistSource !== undefined || checklistMessageId
+					? content.trimEnd()
+					: content.trim(),
+			[content, checklistSource, checklistMessageId],
+		);
 		const owner = useContext(ChecklistContext);
 		const tasks = useMemo(
 			() =>
 				owner && checklistMessageId
-					? checklistMarkers(checklistMessageId, trimmed)
+					? checklistMarkers(
+							checklistMessageId,
+							checklistSource ?? content,
+							checklistStart,
+							trimmed,
+						)
 					: null,
-			[owner, checklistMessageId, trimmed],
+			[
+				owner,
+				checklistMessageId,
+				checklistSource,
+				checklistStart,
+				content,
+				trimmed,
+			],
 		);
 		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			trimmed,

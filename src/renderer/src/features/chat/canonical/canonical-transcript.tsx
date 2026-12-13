@@ -241,11 +241,7 @@ import {
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
-import {
-	extractInlineQuotes,
-	parseReplies,
-	splitReplyPrefix,
-} from "../utils/reply-utils";
+import { extractInlineQuotes, parseReplies } from "../utils/reply-utils";
 import { type BusyWaitState, busyWaitLabels } from "./busy-wait";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
@@ -2282,7 +2278,7 @@ const AssistantRow = memo(function AssistantRow({
 	 * words instead of having them moved into a "Replying to" block.
 	 */
 	const { replies, remainingContent } = useMemo(
-		() => parseReplies(record.text),
+		() => parseReplies(record.text, { markdown: true }),
 		[record.text],
 	);
 	/*
@@ -2297,17 +2293,18 @@ const AssistantRow = memo(function AssistantRow({
 		[remainingContent, record.streaming],
 	);
 	const bodyContent = spoken ? spoken.body : remainingContent;
+	// Derive this boundary from the actual split, not a search for visible
+	// words: a quoted task can have exactly the same label as a new one.
+	const bodyStart = record.text.trimEnd().length - remainingContent.length;
 	const inserts = useMemo(() => {
 		if (!record.inlineUi || record.inlineUi.text !== record.text) return;
 		// The wire addresses untrimmed prose. Quotes and surrounding whitespace
 		// do not paint in this Markdown container; neither changes the stored text.
-		const { prefix, rest } = splitReplyPrefix(record.text);
-		const start = prefix.length + rest.length - rest.trimStart().length;
 		return record.inlineUi.widgets.map(({ offset, value }) => ({
-			offset: Math.max(0, Math.min(offset - start, bodyContent.length)),
+			offset: Math.max(0, Math.min(offset - bodyStart, bodyContent.length)),
 			node: <InlineUiHost value={value} />,
 		}));
-	}, [record.inlineUi, record.text, bodyContent.length]);
+	}, [record.inlineUi, record.text, bodyStart, bodyContent.length]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
 	 * renderer is handed `bodyContent` as received: every received character is in
@@ -2474,6 +2471,8 @@ const AssistantRow = memo(function AssistantRow({
 				) : (
 					<MarkdownRenderer
 						content={bodyContent}
+						checklistSource={record.text}
+						checklistStart={bodyStart}
 						checklistMessageId={
 							record.streaming || record.truncated
 								? undefined
