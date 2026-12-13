@@ -149356,6 +149356,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "4c42d19b353674e6b1e66e3fdf9cffdc63ccb4c35589b91bff16b56ca3518a23",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-es.json",
+					"receipt_sha256": "8dec2c4e68532343e821d979199992c4cd0c615a4988f2187a32620f17c7d866",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "2c1e82ef706bc45eb6b29d597423982ad69d97ee3e6571ce44c1f76a10f02ef5",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-fr.json",
+					"receipt_sha256": "238343fb50d36b2b399c21f831646225f571862e9020a2c8d2159c5ff825605d",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "726c18e7675da77faa539713021e1a9776a456907e785f163eab83f01ec36311",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-hi.json",
+					"receipt_sha256": "8072cc5e7502ad3879acd4c00a19f495a3011a84f823f8d03cb218c34bc7da50",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "c0d1d5381baa034d7f03b13c206fc2ec916b153b185cf4283a823cc4d2a3d8de",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-ru.json",
+					"receipt_sha256": "232f8bb14611bc2679660013da9ec3119f31e8ad9ff6ec5457fde87959ab58ab",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "0e5a17d12d40aaf5a32ca0208dc978c96766d01d1e0415214811c910632028cc",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-ur.json",
+					"receipt_sha256": "f8c4cf555e7d6d47c09ae0d468cb6b31515110d52d8132cecc1f8485464b9da7",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "37f0c886b23a0502036dc5d7fe0a6ac9ead7d2d92fc134d6f5e53e291bc97b14",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-vi.json",
+					"receipt_sha256": "774e04d6f7907e65bfbb4f9c9503ae75cc64d999955655db11611eb2dd39ef7a",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.session_mention",
+			"source_sha256": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+			"target_sha256": "9ad824cdfb339ffff128ed556b0abd443f2fdb714a3f377a668aa25ec48600ec",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "undisclosed (commit c61185dcb8; model not named in commit or audit dispatch)",
+				"date": "2026-12-13"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini 4 Neon",
+					"date": "2026-12-13",
+					"result": "clean",
+					"instance": "52a5a6831a4b-session-mention-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/52a5a6831a4b-session-mention-zh-CN.json",
+					"receipt_sha256": "c6f9d7c4e2c33c4b1dda8db1ba8bed4fd4a5c573805771d317b5a94f0e3db3e6",
+					"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb8)",
+					"note": "Independent 7-locale pass on 9 new ui.chat.session_mention keys (commit c61185dcb8); 0 findings; fr cognate Agent confirmed."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

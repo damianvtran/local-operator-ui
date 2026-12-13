@@ -1,0 +1,40 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "52a5a683-1a4b-4b19-b52f-d74891d9c676",
+	"instance": "52a5a6831a4b-session-mention-ru",
+	"model": "Gemini 4 Neon",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of commit c61185dcb80c1811b406692e31e01b593004b129 (all 9 keys in ui.chat.session_mention across 7 locales). Did not author or edit any translation catalogue.",
+	"date": "2026-12-13",
+	"branch": "feat/inline-session-mentions",
+	"reviewed_head": "c61185dcb80c1811b406692e31e01b593004b129",
+	"namespace": "ui.chat.session_mention",
+	"locale": "ru",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Full audit of all 9 new keys in ui.chat.session_mention (commit c61185dcb80c1811b406692e31e01b593004b129) against English source, context sidecar, glossary, and ru style guide.",
+	"keys_audited": [
+		"ui.chat.session_mention.agent",
+		"ui.chat.session_mention.aria_fallback",
+		"ui.chat.session_mention.aria_with_status",
+		"ui.chat.session_mention.click_to_open",
+		"ui.chat.session_mention.device",
+		"ui.chat.session_mention.folder",
+		"ui.chat.session_mention.session_id",
+		"ui.chat.session_mention.team",
+		"ui.chat.session_mention.updated"
+	],
+	"key_count": 9,
+	"sha256": {
+		"en": "7461362fe8e7d44b9e484874db0a4f94ca42b2e99749d2efba2e3a3a1ebedb90",
+		"ru": "c0d1d5381baa034d7f03b13c206fc2ec916b153b185cf4283a823cc4d2a3d8de"
+	},
+	"context_sha256": "5cb98dc999080c431d6b18f0ecbfdaca1eb5d7899174d1b11b490ee01765611d",
+	"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "~/local-operator/i18n/style-guides/ru.md",
+	"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5",
+	"checked": "9-key parity with en; valid ICU with {title} and {status} intact; glossary terms Агент, сессия (accusative сессию, genitive ID сессии), Устройство, Команда and style-guide Папка; вы imperative with proper comma before чтобы (Нажмите, чтобы открыть сессию) matching ui.chat.attachments.open_title; infinitive aria actions; impersonal Обновлено matching ui.projects.project_properties.updated; NFC; IntlMessageFormat render and 23rem hover-card slot fit verified.",
+	"findings": []
+}
