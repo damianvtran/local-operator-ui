@@ -4471,6 +4471,18 @@ export async function admitChatDraft(
 	}
 }
 
+export type SidebarCallout = {
+	atMs: number;
+	authority: string;
+	itemKeys: readonly string[];
+};
+/** Per session, keep each exact aggregate stamp and its observed item revisions.
+ * A visit is not a high-water mark: older unseen notices can surface later. */
+export type SidebarCalloutVisits = ReadonlyMap<
+	string,
+	ReadonlyMap<number, ReadonlySet<string>>
+>;
+
 /**
  * One press of a conversation, as the read receipt's re-arm reads it.
  *
@@ -4484,6 +4496,7 @@ export type ReadAckRearm = {
 	revision: number;
 	/** Only valid during this uninterrupted sidebar opening, never on Back. */
 	replyToken?: string;
+	callout?: SidebarCallout;
 };
 
 /**
@@ -5751,9 +5764,9 @@ type CanonicalSessionsState = {
 	 * (`chat-page.tsx`'s route effect, `open-conversation.ts`,
 	 * `schedules-page.tsx`). Saying so here rather than leaving the narrower claim
 	 * in place is the honest form of the rule. All opens release the retry wait.
-	 * Only an explicit sidebar activation carries a reply token. It can read
-	 * that exact reply without scrolling to it, but still needs its own live,
-	 * foreground conversation and a confirmed receipt.
+	 * Only an explicit sidebar activation carries a reply token or callout.
+	 * Reading that exact reply still needs its own live foreground conversation
+	 * and confirmed receipt. Retiring a callout is local to the drawer.
 	 *
 	 * ONE RECORD, not a log, for the reason `pinFailure` is one: there is one row
 	 * under the pointer, and a second press replaces the first rather than
@@ -5765,6 +5778,11 @@ type CanonicalSessionsState = {
 	 * restored stamp would be a gesture this window never witnessed.
 	 */
 	readAckRearm: ReadAckRearm | null;
+	/** Window-local only. The Inbox remains the authority on notification reads. */
+	visitedCallouts: {
+		authority: string;
+		bySession: SidebarCalloutVisits;
+	} | null;
 	/**
 	 * Stamp one press of a conversation for the read receipt's re-arm.
 	 *
@@ -5776,7 +5794,11 @@ type CanonicalSessionsState = {
 	 * whose retry had been pushed out by the shared ladder is what that click has to
 	 * release.
 	 */
-	rearmReadAck: (sessionId: string, replyToken?: string) => void;
+	rearmReadAck: (
+		sessionId: string,
+		replyToken?: string,
+		callout?: SidebarCallout,
+	) => void;
 	/**
 	 * What the read receipt is doing for one conversation, or nothing.
 	 *
@@ -5942,6 +5964,7 @@ type CanonicalSessionsState = {
 		sessionId: string,
 		validationTicket?: object,
 		replyToken?: string,
+		callout?: SidebarCallout,
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
@@ -6317,9 +6340,11 @@ const rearmedReadAck = (
 	current: ReadAckRearm | null,
 	sessionId: string,
 	replyToken?: string,
+	callout?: SidebarCallout,
 ): ReadAckRearm => ({
 	sessionId,
 	...(replyToken ? { replyToken } : {}),
+	...(callout ? { callout } : {}),
 	revision: (current?.revision ?? 0) + 1,
 });
 
@@ -7151,7 +7176,7 @@ function withSessionInvariants(
 	// A new sidebar open supplies its own stamp atomically and wins instead.
 	const press = state.readAckRearm;
 	if (
-		press?.replyToken &&
+		(press?.replyToken || press?.callout) &&
 		(record.readAckRearm === undefined || record.readAckRearm === press) &&
 		(record.activeDraftKey ||
 			("activeSessionId" in record &&
@@ -7490,6 +7515,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			// Null rather than a stamp at zero: no press has been made in this window,
 			// and the receipt's re-arm reads "no press" as exactly that.
 			readAckRearm: null,
+			visitedCallouts: null,
 			// Null rather than a kind at zero, for the same reason: no loop has said
 			// anything about a receipt in this window, and the rows read absence as
 			// "nothing to say" rather than as a state they should draw.
@@ -9013,12 +9039,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						outcome === "refused" ? { ...receipt, status: outcome } : null,
 				});
 			},
-			rearmReadAck: (sessionId, replyToken) => {
+			rearmReadAck: (sessionId, replyToken, callout) => {
 				set((state) => ({
 					readAckRearm: rearmedReadAck(
 						state.readAckRearm,
 						sessionId,
 						replyToken,
+						callout,
 					),
 				}));
 			},
@@ -9352,7 +9379,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return { ...state, sessions };
 				});
 			},
-			openSession: async (sessionId, validationTicket, replyToken) => {
+			openSession: async (sessionId, validationTicket, replyToken, callout) => {
 				/*
 				 * RE-SELECTING THE ROW THE VIEW IS ALREADY ON IS A NO-OP.
 				 *
@@ -9392,7 +9419,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								? { ticket: validationTicket, status: "pending" }
 								: null,
 						});
-					get().rearmReadAck(sessionId, replyToken);
+					get().rearmReadAck(sessionId, replyToken, callout);
 					return true;
 				}
 				/*
@@ -9453,6 +9480,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						state.readAckRearm,
 						sessionId,
 						replyToken,
+						callout,
 					),
 				}));
 				return true;

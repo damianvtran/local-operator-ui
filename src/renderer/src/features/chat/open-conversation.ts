@@ -6,6 +6,7 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import { recordedStreamCapabilityFlags } from "@shared/api/local-operator/desktop-stream-capabilities";
 import {
+	type SidebarCallout,
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
@@ -163,6 +164,7 @@ export function openConversation(
 	entrance: OpenEntrance = "open",
 	validationTicket?: object,
 	replyToken?: string,
+	callout?: SidebarCallout,
 ): Promise<boolean> {
 	// Before the store write, so the trace's zero is the click.
 	const traceId = beginOpenTrace(sessionId, entrance);
@@ -215,7 +217,12 @@ export function openConversation(
 		}
 	}
 	const store = useCanonicalSessionsStore.getState();
-	const pending = store.openSession(sessionId, validationTicket, replyToken);
+	const pending = store.openSession(
+		sessionId,
+		validationTicket,
+		replyToken,
+		callout,
+	);
 	const written = `/chat/${sessionId}`;
 	navigate(written);
 	void pending.then((ok) => {

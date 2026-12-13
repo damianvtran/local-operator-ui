@@ -103,7 +103,7 @@ export function DesktopNavigationRouter({ children }: { children: ReactNode }) {
 			// cleanup that could also run on reconnect or after a newer press.
 			const press = useCanonicalSessionsStore.getState().readAckRearm;
 			if (
-				press?.replyToken &&
+				(press?.replyToken || press?.callout) &&
 				!BARE_CHAT.test(address) &&
 				SAVED_CHAT.exec(address)?.[1] !== press.sessionId
 			) {

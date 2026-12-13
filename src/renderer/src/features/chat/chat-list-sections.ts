@@ -12,8 +12,8 @@
  * drew - `Active chats` and `Previous chats` - under an `All chats` toggle that
  * flattened them, so a reader had four list concepts, no time anywhere, and a
  * running chat drawn as the LAST row of `Active chats`. §C1 of the chat redesign
- * specifies one list. Pinned is partitioned before this pass. Membership
- * gives work precedence even though Unread is drawn first.
+ * specifies one list. When Unread is enabled, queued asks take
+ * precedence over pins and running work. Other work keeps its own section.
  *
  *   UNREAD     direct outcomes, unresolved questions and explicit callouts.
  *   RUNNING    a turn is live or waiting on the reader. Never collapsed, no time
@@ -279,14 +279,19 @@ export function runningOrderMs(row: CanonicalSessionRow): number | null {
 	return seconds * 1000;
 }
 
-/** One decision per chat, regardless of how many questions or notices it
- * holds. Pinned and Running continue to own their rows, not duplicate them. */
+/** The resolved fleet count (or cold catalogue fallback), never the status
+ * code: an approval/answer gate on its own is not a queued question. */
+export function hasQueuedAsk(row: CanonicalSessionRow): boolean {
+	return Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0;
+}
+
+/** One decision per chat, regardless of how many questions or notices it holds. */
 export function needsSidebarAttention(row: CanonicalSessionRow): boolean {
 	return (
 		// Questions and callouts still belong here; neither is a chat receipt.
 		Boolean(sidebarReadToken(row.attention)) ||
 		(row.agent_unread_at_ms ?? 0) > 0 ||
-		(Number.isFinite(row.asks_open) && (row.asks_open ?? 0) > 0) ||
+		hasQueuedAsk(row) ||
 		isStoppedOnReader(row)
 	);
 }
@@ -308,6 +313,7 @@ export function sectionOf(
 	basis: SidebarBasis,
 	showUnread = true,
 ): ChatListSection {
+	if (showUnread && hasQueuedAsk(row)) return "unread";
 	if (isRunningRow(row)) return "running";
 	// Unread is an optional promotion, not a filter on the calendar.
 	if (showUnread && needsSidebarAttention(row)) return "unread";
@@ -321,13 +327,9 @@ export function sectionOf(
 }
 
 /**
- * The rows of each section, in the order they are GIVEN.
- *
- * The partition is a `filter`: the order the reader sees was decided before
- * this call by the ONE arrangement (`pageOrder`), which reads the same basis
- * this function bins by - so the bin, the label and the order are three
- * readings of one clock, and a section cannot draw a row its label
- * contradicts.
+ * Stable buckets, including the two lanes within Unread. The normal page
+ * arrives already arranged, but search bypasses pageOrder: keep relevance
+ * within each lane while still putting questions above other Unread rows.
  */
 export function sectionRows(
 	rows: readonly CanonicalSessionRow[],
@@ -343,7 +345,13 @@ export function sectionRows(
 		week: [],
 		older: [],
 	};
-	for (const row of rows) out[sectionOf(row, now, basis, showUnread)].push(row);
+	const questions: CanonicalSessionRow[] = [];
+	for (const row of rows) {
+		const section = sectionOf(row, now, basis, showUnread);
+		if (section === "unread" && hasQueuedAsk(row)) questions.push(row);
+		else out[section].push(row);
+	}
+	if (questions.length) out.unread = questions.concat(out.unread);
 	return out;
 }
 

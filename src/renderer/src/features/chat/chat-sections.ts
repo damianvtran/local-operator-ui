@@ -62,9 +62,11 @@
 export function pinnedRows<T extends { pinned?: boolean }>(
 	rows: T[],
 	enabled: boolean,
+	promote?: (row: T) => boolean,
 ): T[] {
 	if (!enabled) return [];
-	return rows.filter((row) => row.pinned === true);
+	// A temporary promotion changes only section ownership, never the pin or its rank.
+	return rows.filter((row) => row.pinned === true && !promote?.(row));
 }
 
 /**
@@ -85,9 +87,10 @@ export function pinnedRows<T extends { pinned?: boolean }>(
 export function unpinnedRows<T extends { pinned?: boolean }>(
 	rows: T[],
 	enabled: boolean,
+	promote?: (row: T) => boolean,
 ): T[] {
 	// The SAME array, not a copy: with the gate shut this must be a pass-through
 	// that cannot change what the panel draws.
 	if (!enabled) return rows;
-	return rows.filter((row) => row.pinned !== true);
+	return rows.filter((row) => row.pinned !== true || promote?.(row));
 }

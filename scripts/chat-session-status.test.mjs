@@ -1009,10 +1009,47 @@ test("one accent dot for a reply, independent of a live ask, work and approval",
 	const [unavailable] = withQueuedAskStatuses([read], null);
 	assert.equal(sectionOf(unavailable, Date.now(), "active"), "unread");
 	const [notice] = withQueuedAskStatuses([read], new Map(), undefined, {
-		[read.session_id]: 111,
+		[read.session_id]: { atMs: 111, itemKeys: [] },
 	});
 	assert.equal(sectionOf(notice, Date.now(), "active"), "unread");
 	assert.doesNotMatch(cluster(notice, 0), /data-unread-dot|, unread/);
+});
+
+test("a new aggregate drops stale projection clocks and respects independent notice and remote ask facts", () => {
+	const local = askRow({
+		status: { code: "busy", label: "Working" },
+		asks_open: 1,
+	});
+	const id = local.session_id;
+	const [projected] = withQueuedAskStatuses(
+		[local],
+		new Map([[id, 1]]),
+		new Map([[id, 10]]),
+		{ [id]: { atMs: 20, itemKeys: [] } },
+	);
+	const [settled] = withQueuedAskStatuses(
+		[projected],
+		new Map(),
+		new Map(),
+		{},
+	);
+	assert.equal(settled.ask_opened_at_ms, undefined);
+	assert.equal(settled.agent_unread_at_ms, undefined);
+	assert.equal(sectionOf(settled, Date.now(), "active"), "running");
+	const [remote] = withQueuedAskStatuses(
+		[{ ...local, locality: "remote" }],
+		new Map(),
+	);
+	assert.equal(sectionOf(remote, Date.now(), "active"), "unread");
+	const [visited] = withQueuedAskStatuses(
+		[projected],
+		new Map([[id, 1]]),
+		undefined,
+		{ [id]: { atMs: 20, itemKeys: [] } },
+		new Map([[id, new Map([[20, new Set()]])]]),
+	);
+	assert.equal(visited.agent_unread_at_ms, undefined);
+	assert.equal(sectionOf(visited, Date.now(), "active"), "unread");
 });
 
 test("other codes pass through untouched", () => {
@@ -1094,12 +1131,12 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 	const source = readFileSync(SIDEBAR, "utf8").replace(/\s+/g, " ");
 	assert.match(
 		source,
-		/const matching = useMemo\( \(\) => withQueuedAskStatuses\( *searchedRows, asksBySession, askOpenedAt, agentNotices,? *\), \[searchedRows, asksBySession, askOpenedAt, agentNotices\], \);?/,
+		/const matching = useMemo\( \(\) => withQueuedAskStatuses\( *searchedRows, asksBySession, askOpenedAt, agentNotices, visitedCallouts,? *\), \[searchedRows, asksBySession, askOpenedAt, agentNotices, visitedCallouts\], \);?/,
 	);
 	// Accepts `useMemo` wrapping `pinnedRows` and `unpinnedRows` over `matching`.
 	assert.match(
 		source,
-		/const pinned = useMemo\( \(\) => pinnedRows\(matching, pinsEnabled\), \[matching, pinsEnabled\],? \); const rest = useMemo\( \(\) => unpinnedRows\(matching, pinsEnabled\), \[matching, pinsEnabled\],? \);/,
+		/const pinned = useMemo\( \(\) => pinnedRows\(matching, pinsEnabled, promote\), \[matching, pinsEnabled, promote\],? \); const rest = useMemo\( \(\) => unpinnedRows\(matching, pinsEnabled, promote\), \[matching, pinsEnabled, promote\],? \);/,
 	);
 	assert.match(
 		source,

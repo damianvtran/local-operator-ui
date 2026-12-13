@@ -237,6 +237,19 @@ test("the Created basis keeps every boundary rule, read at birth", () => {
 	);
 });
 
+test("ranked search keeps relevance within questions and the remaining Unread results", () => {
+	const one = row({ session_id: "a", agent_unread_at_ms: 1 });
+	const two = row({ session_id: "b", agent_unread_at_ms: 2 });
+	const working = row({ session_id: "c", ...BUSY, asks_open: 1 });
+	const idle = row({ session_id: "d", asks_open: 2 });
+	assert.deepEqual(sectionRows([one, working, two, idle], NOW, ACTIVE).unread, [
+		working,
+		idle,
+		one,
+		two,
+	]);
+});
+
 test("hiding Unread returns priority rows to their dates without hiding work", () => {
 	const ordered = [
 		row({ session_id: "queued", ...at(NOW), asks_open: 2 }),
@@ -779,16 +792,30 @@ test("[M-section-idle-asks1] an idle conversation with a queued ask is not runni
 	assert.equal(sectionOf(derived, NOW, ACTIVE), "unread");
 });
 
-test("[M-section-busy-asks1] a busy conversation with a queued ask stays Running, and is not stopped on the reader", () => {
+test("[M-section-busy-asks1] promote a busy question without changing work; restore Running only after the last answer", () => {
 	const [derived] = withQueuedAskStatuses(
 		[row({ ...QUEUED_ASK, live_state: "busy", ...at(NOW - HOUR) })],
 		ASK_COUNT,
 	);
 	assert.equal(isRunningRow(derived), true);
-	assert.equal(sectionOf(derived, NOW, ACTIVE), "running");
+	assert.equal(isStoppedOnReader(derived), false);
+	assert.equal(sectionOf(derived, NOW, ACTIVE), "unread");
+	assert.equal(sectionOf(derived, NOW, ACTIVE, false), "running");
+	const cold = row({ ...QUEUED_ASK, live_state: "busy", asks_open: 2 });
+	for (const count of [undefined, 2, 1, 0]) {
+		const [current] = withQueuedAskStatuses(
+			[cold],
+			count === undefined ? undefined : new Map([["s", count]]),
+		);
+		assert.equal(isRunningRow(current), true);
+		assert.equal(
+			sectionOf(current, NOW, ACTIVE),
+			count === 0 ? "running" : "unread",
+		);
+	}
 });
 
-test("[M-section-blocking] a blocking answer and an approval still file under Running", () => {
+test("[M-section-blocking] a bare gate stays Running; an approval plus a queued ask keeps the shield in Unread", () => {
 	const answer = row({ ...QUEUED_ASK, live_state: "idle" });
 	// No count: a question gate with no queue row behind it, so the code stands.
 	const [blocking] = withQueuedAskStatuses([answer], new Map());
@@ -805,5 +832,6 @@ test("[M-section-blocking] a blocking answer and an approval still file under Ru
 	assert.equal(gate.status.code, "approval");
 	assert.equal(isRunningRow(gate), true);
 	assert.equal(isStoppedOnReader(gate), true);
-	assert.equal(sectionOf(gate, NOW, ACTIVE), "running");
+	assert.equal(sectionOf(gate, NOW, ACTIVE), "unread");
+	assert.equal(sectionOf(approval, NOW, ACTIVE), "running");
 });

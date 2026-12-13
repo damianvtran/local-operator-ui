@@ -1134,6 +1134,10 @@ const CHAT_URL_BUILDERS = {
 		count: 2,
 		why: "the rule itself: the switch's own URL, and the refusal's restore",
 	},
+	"src/renderer/src/features/chat/use-sidebar-callout-visit.ts": {
+		count: 1,
+		why: "read-only route check: a retained selection on another page must not retire the pressed session's sidebar callout",
+	},
 	/*
 	 * `onboarding/components/onboarding-modal.tsx` left this table with the
 	 * create-agent step it landed on: its `/chat/${createdAgentId}` was the ONLY
