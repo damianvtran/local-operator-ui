@@ -76,5 +76,8 @@
 	"ui.settings.imports.session_importing": "आयात हो रहा है",
 	"ui.settings.imports.availability_full": "पूरा",
 	"ui.settings.imports.availability_metadata_only": "सिर्फ़ इंडेक्स",
-	"ui.settings.imports.availability_unsupported": "समर्थित नहीं"
+	"ui.settings.imports.availability_unsupported": "समर्थित नहीं",
+	"ui.settings.imports.load_more": "पुरानी बातचीतें लोड करें",
+	"ui.settings.imports.loading_more": "पुरानी बातचीतें लोड हो रही हैं…",
+	"ui.settings.imports.shown_count": "{shown, plural, one {{total, number} में से {shown, number} दिख रहा है} other {{total, number} में से {shown, number} दिख रहे हैं}}"
 }
