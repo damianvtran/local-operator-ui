@@ -698,17 +698,17 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 			frame(n, "snapshot", snapshot(id, n, entries));
 		});
 	await render({});
-	const parent = container.querySelector(
+	const parentEditor = container.querySelector(
 		"#main-editor textarea[role=combobox]",
 	);
 	const side = () => container.querySelector("[data-side-session]");
 	const child = () => side().querySelector("textarea[role=combobox]");
-	await write(parent, "/bytheway");
-	await key(parent);
+	await write(parentEditor, "/bytheway");
+	await key(parentEditor);
 	assert.equal(creates.length, 1);
 	await open(first);
 	await hydrate(first);
-	assert.equal(parent.value, "");
+	assert.equal(parentEditor.value, "");
 	assert.ok(
 		document.activeElement === child(),
 		"the new branch takes the caret",
@@ -722,7 +722,7 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 	);
 	for (const [index, field] of [
 		[1, child()],
-		[0, parent],
+		[0, parentEditor],
 	]) {
 		await update(() => field.focus());
 		await update(() => shortcut());
@@ -760,12 +760,12 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 	};
 	await hydrate(first, 4, [later]);
 	await write(child(), "Untouched newer draft");
-	await write(parent, "/btw");
-	await key(parent);
-	await write(parent, "continue the");
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	await write(parentEditor, "continue the");
 	await open(second);
 	await hydrate(second);
-	assert.ok(document.activeElement === parent);
+	assert.ok(document.activeElement === parentEditor);
 	await write(document.activeElement, "continue the parent task");
 	assert.equal(child().value, "");
 	await update(() =>
@@ -773,7 +773,7 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 	);
 	await hydrate(first, 6, [later]);
 	assert.ok(
-		document.activeElement === parent,
+		document.activeElement === parentEditor,
 		"passive tab remount cannot claim the caret",
 	);
 	assert.equal(child().value, "Untouched newer draft");
@@ -795,9 +795,9 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 	await update(() => posts[3].reject(new Error("lost accepted reply")));
 	assert.equal(side().querySelector("[data-undelivered]"), null);
 	assert.equal(child().value, "Untouched newer draft");
-	assert.equal(parent.value, "continue the parent task");
-	await write(parent, "/btw");
-	await key(parent);
+	assert.equal(parentEditor.value, "continue the parent task");
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
 	const previous = child();
 	await write(previous, "keep this editor mounted");
 	await open("12345678ba05");
@@ -810,20 +810,20 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 				(tab) => tab.sessionId === "12345678ba05",
 			),
 	);
-	await write(parent, "/btw");
-	await key(parent);
-	const submitted = parent.value;
-	await write(parent, "edit in between");
-	await write(parent, submitted);
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
+	const submitted = parentEditor.value;
+	await write(parentEditor, "edit in between");
+	await write(parentEditor, submitted);
 	await open("12345678ba06");
-	assert.ok(document.activeElement === parent);
+	assert.ok(document.activeElement === parentEditor);
 	assert.equal(
-		parent.value,
+		parentEditor.value,
 		submitted,
 		"identical text can be a different revision",
 	);
-	await write(parent, "/btw");
-	await key(parent);
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
 	const other = container.querySelector("#other-editor");
 	await update(() => other.focus());
 	await open("12345678ba04");
@@ -839,25 +839,25 @@ test("only an unchanged submitting editor hands its caret to a new side; failure
 	);
 	assert.equal(posts.length, 4);
 	// A side unmount must not clear the parent registration's Escape claim.
-	await update(() => parent.focus());
+	await update(() => parentEditor.focus());
 	await update(() => shortcut());
 	assert.equal(isDictationActive(), true);
 	await update(() =>
 		useCanvasStore.getState().closeCanvasTab(rootId, "side:12345678ba07"),
 	);
 	assert.equal(isDictationActive(), true);
-	await key(parent, "Escape");
+	await key(parentEditor, "Escape");
 	assert.equal(isDictationActive(), false);
 	// Snapshot acknowledgement can precede mounting the canvas body.
 	await render({ defer: true });
-	await write(parent, "/btw");
-	await key(parent);
+	await write(parentEditor, "/btw");
+	await key(parentEditor);
 	await open("12345678ba08");
-	await write(parent, "after the snapshot");
+	await write(parentEditor, "after the snapshot");
 	await render({});
-	assert.equal(parent.value, "after the snapshot");
+	assert.equal(parentEditor.value, "after the snapshot");
 	assert.ok(
-		document.activeElement === parent,
+		document.activeElement === parentEditor,
 		"mount does not own later typing",
 	);
 });
